@@ -555,6 +555,30 @@ impl History {
         true
     }
 
+    /// Restore an entry's line bytes, undo list, and modification flag.
+    ///
+    /// This undoes an edit already committed to history, reinstating the flag
+    /// the entry carried before that edit; unlike [`Self::set_line_bytes`],
+    /// it does not mark the entry modified.
+    pub fn restore_line_and_undo(
+        &mut self,
+        index: usize,
+        line: Vec<u8>,
+        undo_list: Vec<HistoryUndoEntry>,
+        modified: bool,
+    ) -> bool {
+        let Some(entry) = self.entries.get_mut(index) else {
+            return false;
+        };
+        if entry.line_bytes != line {
+            self.search_masks[index] = byte_bigram_mask(&line);
+            entry.line_bytes = line;
+        }
+        entry.undo_list = undo_list;
+        entry.modified = modified;
+        true
+    }
+
     /// Set undo list.
     pub fn set_undo_list(&mut self, index: usize, undo_list: Vec<HistoryUndoEntry>) -> bool {
         let Some(entry) = self.entries.get_mut(index) else {
@@ -1212,6 +1236,56 @@ mod tests {
     use super::{
         History, HistoryDirection, HistorySearchMatch, find_bytes_with_case, rfind_bytes_with_case,
     };
+
+    #[test]
+    fn restore_line_and_undo_restores_search_mask_and_modified_flag() {
+        use super::HistoryUndoEntry;
+
+        let mut history = History::new();
+        history.push("alpha old");
+        history.push("alpha new");
+        history.set_line_bytes(1, b"edited line".to_vec());
+        assert!(
+            history
+                .search_from_pos_bytes(b"edited", HistoryDirection::Previous, 1, false)
+                .is_some()
+        );
+
+        history.set_undo_list(
+            1,
+            vec![HistoryUndoEntry {
+                start: 0,
+                deleted: Vec::new(),
+                inserted: b"edited".to_vec(),
+                undo_point: Some(6),
+            }],
+        );
+        assert!(history.entries()[1].modified);
+        assert!(!history.restore_line_and_undo(history.len(), Vec::new(), Vec::new(), false));
+        assert!(history.restore_line_and_undo(1, b"alpha new".to_vec(), Vec::new(), true));
+        assert_eq!(history.entries()[1].line_bytes, b"alpha new");
+        assert!(history.entries()[1].undo_list.is_empty());
+        assert!(history.entries()[1].modified);
+        assert!(
+            history
+                .search_from_pos_bytes(b"edited", HistoryDirection::Previous, 1, false)
+                .is_none()
+        );
+        assert_eq!(
+            history.search_from_pos_bytes(b"alpha new", HistoryDirection::Previous, 1, true),
+            Some(super::HistorySearchMatch {
+                entry_index: 1,
+                byte_offset: 0,
+                line_bytes: b"alpha new".to_vec(),
+            })
+        );
+
+        history.set_line_bytes(0, b"edited old".to_vec());
+        assert!(history.entries()[0].modified);
+        assert!(history.restore_line_and_undo(0, b"alpha old".to_vec(), Vec::new(), false));
+        assert_eq!(history.entries()[0].line_bytes, b"alpha old");
+        assert!(!history.entries()[0].modified);
+    }
 
     #[test]
     fn previous_search_matches_reference_after_mutations() {

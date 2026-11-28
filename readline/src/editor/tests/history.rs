@@ -104,6 +104,58 @@ fn history_navigation_does_not_replace_an_entry_from_a_fresh_read() {
 }
 
 #[test]
+fn revert_all_at_newline_commits_edited_entry_when_traversal_moves_away() {
+    // Ctrl-P, End, " EDIT", Ctrl-P, Ctrl-C: with the option on GNU commits the
+    // edit to the entry left behind even though no line is accepted.
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"\x10\x05 EDIT\x10\x03".to_vec(),
+    )]);
+    let mut history = History::new();
+    history.push("alpha old");
+    history.push("alpha new");
+    history.reset_cursor();
+    let mut editor = Editor::new(Config::default(), terminal, history);
+    editor
+        .load_inputrc_str("set revert-all-at-newline on")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap(),
+        ReadlineResult::Interrupted
+    );
+    assert_eq!(editor.history.entries()[0].line_bytes, b"alpha old");
+    assert_eq!(editor.history.entries()[1].line_bytes, b"alpha new EDIT");
+    assert!(!editor.history.undo_list(1).unwrap().is_empty());
+}
+
+#[test]
+fn accept_restores_original_entry_after_repeated_traversals_with_revert_enabled() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"\x10\x05 EDIT\x10\x0e\x10\r".to_vec(),
+    )]);
+    let mut history = History::new();
+    history.push("alpha old");
+    history.push("alpha new");
+    history.reset_cursor();
+    let mut editor = Editor::new(Config::default(), terminal, history);
+    editor
+        .load_inputrc_str("set revert-all-at-newline on")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap(),
+        ReadlineResult::Line(b"alpha old".to_vec())
+    );
+    assert_eq!(editor.history.entries()[1].line_bytes, b"alpha new");
+    assert!(editor.history.undo_list(1).unwrap().is_empty());
+    assert!(!editor.history.entries()[1].modified);
+}
+
+#[test]
 fn history_expansion_supports_quick_substitution_and_event_search() {
     let mut history = History::new();
     history.push("echo src/lib.rs src/main.rs");

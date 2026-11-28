@@ -635,6 +635,14 @@ where
                 self.move_below_rendered_line(state)?;
                 self.terminal.flush()?;
                 if self.flag(BoolVariable::RevertAllAtNewline) {
+                    for edit in state.committed_history_edits.drain(..) {
+                        self.history.restore_line_and_undo(
+                            edit.index,
+                            edit.line_bytes,
+                            edit.undo_list,
+                            edit.modified,
+                        );
+                    }
                     self.history.revert_current_edit();
                 }
                 // Explicit History insertions allow empty entries; automatic
@@ -941,16 +949,35 @@ where
         let source_is_current = source.is_some_and(|index| self.history.get(index).is_some());
         let same_source = source_is_current && source == target;
 
-        if !self.flag(BoolVariable::RevertAllAtNewline) && source_is_current {
+        if source_is_current && let Some(index) = source {
             state.commit_pending_undo();
-            if !same_source && let Some(index) = source {
-                self.history
-                    .set_line_bytes(index, state.buffer.as_bytes().to_vec());
+            let line = state.buffer.as_bytes().to_vec();
+            let undo_list = state.undo_snapshot_lines();
+            if !same_source {
+                let original = self.history.get(index).map(|entry| {
+                    (
+                        entry.line_bytes.clone(),
+                        entry.undo_list.clone(),
+                        entry.modified,
+                    )
+                });
+                self.history.set_line_bytes(index, line);
+                if self.flag(BoolVariable::RevertAllAtNewline)
+                    && let Some((line_bytes, original_undo, modified)) = original
+                    && !state
+                        .committed_history_edits
+                        .iter()
+                        .any(|edit| edit.index == index)
+                {
+                    state.committed_history_edits.push(CommittedHistoryEdit {
+                        index,
+                        line_bytes,
+                        undo_list: original_undo,
+                        modified,
+                    });
+                }
             }
-            if let Some(index) = source {
-                self.history
-                    .set_undo_list(index, state.undo_snapshot_lines());
-            }
+            self.history.set_undo_list(index, undo_list);
         }
 
         // A line already owned by this entry is a no-op even when the buffer
@@ -967,8 +994,7 @@ where
         state.undo.undo_stack.clear();
         state.undo.pending_undo = None;
         state.undo.pending_noop_undo = false;
-        if !self.flag(BoolVariable::RevertAllAtNewline)
-            && let Some(index) = target
+        if let Some(index) = target
             && let Some(undo_list) = self.history.undo_list(index)
         {
             state.restore_undo_snapshot_lines(undo_list);

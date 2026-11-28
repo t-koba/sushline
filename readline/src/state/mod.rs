@@ -1,5 +1,6 @@
 use crate::buffer::LineBuffer;
 use crate::prompt::Prompt;
+use history::HistoryUndoEntry;
 
 mod completion;
 mod display;
@@ -48,6 +49,15 @@ pub(crate) struct OverwriteStep {
     pub(crate) control: bool,
 }
 
+/// Original state of a history entry whose edit was committed during traversal.
+#[derive(Debug, Clone)]
+pub(crate) struct CommittedHistoryEdit {
+    pub(crate) index: usize,
+    pub(crate) line_bytes: Vec<u8>,
+    pub(crate) undo_list: Vec<HistoryUndoEntry>,
+    pub(crate) modified: bool,
+}
+
 pub(crate) struct EditorState {
     pub(crate) prompt: Prompt,
     pub(crate) buffer: LineBuffer,
@@ -83,6 +93,8 @@ pub(crate) struct EditorState {
     /// Manual erases keep this set even when the bytes match again; undo and
     /// revert-line clear it when they restore the recalled text.
     pub(crate) history_modified: bool,
+    /// Entries committed while `revert-all-at-newline` was on, to restore on accept.
+    pub(crate) committed_history_edits: Vec<CommittedHistoryEdit>,
 }
 
 impl EditorState {
@@ -114,6 +126,7 @@ impl EditorState {
             original_line,
             history_entry_index: None,
             history_modified: false,
+            committed_history_edits: Vec::new(),
         }
     }
 

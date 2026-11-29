@@ -5784,6 +5784,46 @@ fn bash_readline_and_sushline_numeric_mark_prefix_parity() {
 }
 
 #[test]
+fn bash_readline_and_sushline_named_set_mark_counted_out_of_range_is_noop() {
+    // Mark byte 2 and point byte 1 survive a counted set-mark whose argument
+    // is outside the buffer, so kill-region removes only "b"; the in-range
+    // counts move the mark. Runtime observation with GNU Readline 8.3, not a
+    // general numeric rule.
+    let inputrc = "\"\\C-o\": set-mark\n\"\\C-w\": kill-region\nset bind-tty-special-chars off\n";
+    let prefix = b"abcdef\x01\x06\x06\x0f\x02";
+    for (desc, arg, expected) in [
+        ("negative", b"\x1b-\x31".as_slice(), "acdef"),
+        ("past_end", b"\x1b7".as_slice(), "acdef"),
+        ("far_past_end", b"\x1b99".as_slice(), "acdef"),
+        ("in_range_3", b"\x1b3".as_slice(), "adef"),
+        ("in_range_0", b"\x1b0".as_slice(), "bcdef"),
+        ("in_range_6", b"\x1b6".as_slice(), "a"),
+    ] {
+        let mut keys = prefix.to_vec();
+        keys.extend_from_slice(arg);
+        keys.extend_from_slice(b"\x0f\x17\r");
+        let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
+        assert_eq!(
+            accepted_line(&bash),
+            Some(expected.to_string()),
+            "{desc}: {bash}"
+        );
+        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "{desc}: bash={bash}\nsushline={sushline}"
+        );
+        assert_eq!(
+            bell_count(&sushline),
+            bell_count(&bash),
+            "{desc}: bash={bash}\nsushline={sushline}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_mark_bells_match_like_bash() {
     // exchange-point-and-mark with no mark set stays silent while
     // vi-goto-mark with no mark rings once in the tested Bash 5.3 PTY

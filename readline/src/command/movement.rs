@@ -158,12 +158,15 @@ where
             }
             EditCommand::SetMark => {
                 let _ = take_vi_motion_operator(state, command, key);
-                let mark = state
-                    .numeric_arg
-                    .take()
-                    .map(|arg| (arg.max(0) as usize).min(state.buffer.len_chars()))
-                    .unwrap_or_else(|| state.buffer.point());
-                state.mark = Some(mark);
+                // A counted set-mark outside the buffer is rejected: the
+                // argument is consumed but an existing mark survives.
+                match state.numeric_arg.take() {
+                    Some(arg) if arg >= 0 && (arg as usize) <= state.buffer.len_chars() => {
+                        state.mark = Some(arg as usize);
+                    }
+                    Some(_) => {}
+                    None => state.mark = Some(state.buffer.point()),
+                }
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }

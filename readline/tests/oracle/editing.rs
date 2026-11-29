@@ -11044,6 +11044,22 @@ fn bash_and_sushline_bytewise_insertion_inside_utf8_keeps_raw_bytes() {
     );
 }
 
+/// Paired GNU 5.3 / Readline 8.3 pin for a `backward-byte` landing inside a
+/// UTF-8 character. Ctrl-B leaves point just after `ä`; `backward-byte` then
+/// lands between its two bytes, so the inserted `Z` splits the raw bytes.
+#[test]
+fn bash_and_sushline_backward_bytewise_insertion_inside_utf8_keeps_raw_bytes() {
+    let inputrc = "\"\\C-xf\": forward-byte\n\"\\C-xb\": backward-byte\n";
+    assert_bytewise_editing_bytes(
+        "insert_ascii_backward_inside_utf8",
+        b"\xc3\xa4b\x02\x18bZ\r",
+        &[0xc3, 0x5a, 0xa4, 0x62],
+        0,
+        inputrc,
+        &[("LC_ALL", "C.UTF-8")],
+    );
+}
+
 /// Paired pre-Enter checkpoint for the same insertion. Ctrl-G after each
 /// complete key step makes the captured frame causal: the `Z` paint is present
 /// or absent before `accept-line` can affect redisplay.

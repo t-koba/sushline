@@ -624,7 +624,10 @@ fn native_console_deferred_wrap_cursor_at_edge() {
 fn native_console_bare_lf_keeps_implicit_carriage_return() {
     with_deferred_wrap_console(|console, terminal, columns| {
         terminal.enter_raw_mode().unwrap();
-        terminal.write(&"readline: ".repeat(8)).unwrap();
+        terminal.write(&"x".repeat(columns as usize)).unwrap();
+        console.assert_cursor(columns - 1, 0);
+        // Without DNAR, LF performs the implicit carriage return as well as
+        // the line feed, even when VT processing defers right-edge wrapping.
         terminal.write("\n").unwrap();
         console.assert_cursor(0, 1);
         assert_eq!(console.cell(0, 1), u16::from(b'X'));

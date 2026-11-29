@@ -884,6 +884,103 @@ set revert-all-at-newline on
     );
 }
 
+/// Pins only the measured traversal-then-interrupt path, not other interrupt
+/// or history-commit paths.
+fn assert_interrupted_history_projection(inputrc: &str) {
+    let dir = tempfile::tempdir().expect("interrupt history projection tempdir");
+    let inputrc_path = dir.path().join("inputrc");
+    fs::write(&inputrc_path, inputrc).expect("write interrupt history inputrc");
+    let bash_path = dir.path().join("bash.history");
+    let sushline_path = dir.path().join("sushline.history");
+    let seed = ["alpha old", "alpha new"];
+    let seed_commands = seed
+        .iter()
+        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    let mut bash_command = portable_pty::CommandBuilder::new("bash");
+    bash_command.env("INPUTRC", inputrc_path.as_os_str());
+    bash_command.env("SUSHLINE_HISTORY_OUT", bash_path.as_os_str());
+    bash_command.env("HISTFILE", "/dev/null");
+    bash_command.env("HISTSIZE", "100");
+    bash_command.env("HISTFILESIZE", "100");
+    bash_command.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        &format!(
+            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed_commands}; trap 'history -w "$SUSHLINE_HISTORY_OUT"; printf "SUSHLINE_INTERRUPTED\n"' INT; IFS= read -r -e -p "{READY_PROMPT}" line"#
+        ),
+    ]);
+
+    let mut sushline_command = sushline_harness_command();
+    sushline_command.env("SUSHLINE_INPUTRC", inputrc);
+    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sushline_command.env("SUSHLINE_HISTORY", seed.join("\n"));
+    sushline_command.env("SUSHLINE_HISTORY_OUT", sushline_path.as_os_str());
+    sushline_command.env("SUSHLINE_SIGINT_POLICY", "interrupted");
+    sushline_command.env("SUSHLINE_RERAISE_SIGINT_DEFAULT", "false");
+
+    // Ctrl-P, Ctrl-E, ` EDIT`, Ctrl-P. A rendered-row gate releases Ctrl-C
+    // only after the older `alpha old` entry is on screen.
+    let before_row: [(&str, &[u8]); 1] = [(READY_PROMPT, b"\x10\x05 EDIT\x10")];
+    let old_row = format!("{READY_PROMPT}alpha old");
+    let bash = run_pty_steps_until_screen_row(
+        bash_command,
+        &before_row,
+        &old_row,
+        b"\x03",
+        &[],
+        "SUSHLINE_INTERRUPTED",
+    );
+    let sushline = run_pty_steps_until_screen_row(
+        sushline_command,
+        &before_row,
+        &old_row,
+        b"\x03",
+        &[],
+        "SUSHLINE_INTERRUPTED",
+    );
+
+    let expected = b"alpha old\nalpha new EDIT\n";
+    let context = format!(
+        "inputrc={inputrc}\nbash={bash}\nsushline={sushline}\n\
+         bash history={bash_history:?}\nsushline history={sushline_history:?}",
+        bash_history = fs::read(&bash_path),
+        sushline_history = fs::read(&sushline_path),
+    );
+    for (editor, output, path) in [
+        ("bash", &bash, &bash_path),
+        ("sushline", &sushline, &sushline_path),
+    ] {
+        assert!(
+            output.contains("^C"),
+            "{editor} did not echo Ctrl-C: {context}"
+        );
+        assert!(
+            output.contains("SUSHLINE_INTERRUPTED"),
+            "{editor} did not interrupt: {context}"
+        );
+        assert!(
+            !output.contains("SUSHLINE_ACCEPTED"),
+            "{editor} accepted a line: {context}"
+        );
+        let saved =
+            fs::read(path).unwrap_or_else(|err| panic!("read {editor} history: {err}; {context}"));
+        assert_eq!(saved.as_slice(), expected, "{editor} history: {context}");
+    }
+}
+
+#[test]
+fn bash_readline_and_sushline_traversal_then_interrupt_saves_edited_history() {
+    require_oracle_host();
+    for setting in ["on", "off"] {
+        assert_interrupted_history_projection(&format!("set revert-all-at-newline {setting}\n"));
+    }
+}
+
 #[test]
 fn bash_readline_and_sushline_prefix_search_saves_partial_edit() {
     let inputrc = r#""\e[5~": history-search-backward"#;

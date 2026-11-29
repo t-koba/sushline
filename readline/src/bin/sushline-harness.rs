@@ -1,6 +1,7 @@
 use readline::{
     Config, Editor, History, HistoryExpansion, HistoryExpansionContext, Hooks, Prompt,
-    PromptEscapes, ReadlineResult, SigintPolicy, Terminal, expand_history_with_status_with_state,
+    PromptEscapes, ReadlineResult, SigintPolicy, Terminal, TerminalIo,
+    expand_history_with_status_with_state,
 };
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -459,6 +460,18 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+/// Writes the current history projection before a status marker, so a PTY
+/// caller can read a complete file as soon as it observes the marker.
+fn write_history_projection<T: TerminalIo>(line: &Editor<T>) -> bool {
+    if let Some(path) = std::env::var_os("SUSHLINE_HISTORY_OUT")
+        && let Err(err) = line.history().write_file(Path::new(&path))
+    {
+        eprintln!("SUSHLINE_HISTORY_OUT_ERROR:{err:?}");
+        return false;
+    }
+    true
+}
+
 fn main() -> ExitCode {
     let prompt = std::env::var("SUSHLINE_PROMPT").unwrap_or_default();
     let mut history = History::new();
@@ -534,12 +547,7 @@ fn main() -> ExitCode {
         };
         match line.read_line(read_prompt, &mut hooks) {
             Ok(ReadlineResult::Line(bytes)) => {
-                // Write before the marker so PTY callers can read a complete
-                // history projection as soon as acceptance is observed.
-                if let Some(path) = std::env::var_os("SUSHLINE_HISTORY_OUT")
-                    && let Err(err) = line.history().write_file(Path::new(&path))
-                {
-                    eprintln!("SUSHLINE_HISTORY_OUT_ERROR:{err:?}");
+                if !write_history_projection(&line) {
                     return ExitCode::from(1);
                 }
                 if reads == 1 {
@@ -561,6 +569,9 @@ fn main() -> ExitCode {
                 }
             }
             Ok(ReadlineResult::Interrupted) => {
+                if !write_history_projection(&line) {
+                    return ExitCode::from(1);
+                }
                 println!("SUSHLINE_INTERRUPTED");
                 if !continue_on_interrupt {
                     return ExitCode::from(130);

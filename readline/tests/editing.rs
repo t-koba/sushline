@@ -2180,6 +2180,17 @@ fn undo_groups_single_byte_inserts_up_to_twenty_chars() {
 }
 
 #[test]
+fn undo_of_earlier_insertion_restores_pre_insert_point() {
+    // GNU restores point to where the insertion began, not to the minimal
+    // diff's start after the identical trailing text (Bash 5.3 oracle).
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"aaa\x01a\x1fX\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"Xaaa".to_vec()));
+}
+
+#[test]
 fn undo_short_multibyte_run_splits_like_gnu() {
     // GNU `rl_insert_text` groups only single-byte inserts: `a` stays in one
     // entry while the complete `é` char opens its own, so one undo leaves

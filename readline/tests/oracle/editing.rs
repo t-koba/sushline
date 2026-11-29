@@ -3903,6 +3903,28 @@ fn bash_readline_and_sushline_accept_same_undo_after_midline_insert() {
 }
 
 #[test]
+fn bash_and_sushline_restore_point_after_undoing_earlier_insert() {
+    for (keys, expected) in [
+        (b"aaa\x01a\x1fX\r".as_slice(), "Xaaa"),
+        (b"aba\x02a\x1fX\r".as_slice(), "abXa"),
+    ] {
+        let bash = run_bash_readline(keys);
+        let sushline = run_sushline_harness(keys);
+
+        assert_eq!(
+            accepted_line(&bash),
+            Some(expected.to_string()),
+            "keys={keys:?}: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline),
+            Some(expected.to_string()),
+            "keys={keys:?}: {sushline}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_yank_ignores_numeric_argument() {
     // Consecutive C-u kills coalesce into one kill-ring entry here; this
     // fixture pins that coalesced-text yank, not multi-entry ring selection.

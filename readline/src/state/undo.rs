@@ -21,6 +21,10 @@ pub(crate) struct UndoState {
     /// Where undoing a counted vi replace restores point: after its first
     /// replaced unit, not after the last one.
     pub(crate) pending_replace_undo_point: Option<usize>,
+    /// Point before a pending self-insert run. A pure insertion undoes back
+    /// to where it began, even when the minimal diff places the inserted
+    /// bytes after identical trailing text.
+    pub(crate) pending_insert_undo_point: Option<usize>,
     /// Yank length when the group started; GNU only merges one-byte yanks.
     pub(crate) vi_put_undo_yank_len: Option<usize>,
 }
@@ -53,6 +57,9 @@ impl EditorState {
             // Continuing an insert run keeps the pending point open: a change
             // operator may have deliberately deferred its commit so the
             // following insert joins it in one entry.
+            if self.undo.pending_undo.is_none() {
+                self.undo.pending_insert_undo_point = Some(self.buffer.point());
+            }
             self.undo
                 .pending_undo
                 .get_or_insert_with(|| self.buffer.clone());
@@ -67,8 +74,7 @@ impl EditorState {
             return;
         }
         if !single_byte {
-            self.commit_pending_undo();
-            self.record_undo();
+            self.restart_insert_undo_run();
             return;
         }
         let capped = self
@@ -79,9 +85,15 @@ impl EditorState {
             .map(|entry| entry.inserted.len() >= 20)
             .unwrap_or(false);
         if capped {
-            self.commit_pending_undo();
-            self.record_undo();
+            self.restart_insert_undo_run();
         }
+    }
+
+    /// Close the current insert group and anchor a new one at the new point.
+    fn restart_insert_undo_run(&mut self) {
+        self.commit_pending_undo();
+        self.record_undo();
+        self.undo.pending_insert_undo_point = Some(self.buffer.point());
     }
 
     /// An identical-byte overwrite leaves the buffer unchanged, so the usual
@@ -322,12 +334,18 @@ impl EditorState {
 
     pub(crate) fn commit_pending_undo(&mut self) {
         let Some(before) = self.undo.pending_undo.take() else {
+            self.undo.pending_insert_undo_point = None;
             return;
         };
         let noop = std::mem::take(&mut self.undo.pending_noop_undo);
         let undo_point = self.undo.pending_replace_undo_point.take();
+        let insert_point = self.undo.pending_insert_undo_point.take();
         if let Some(mut entry) = UndoEntry::from_buffers(&before, &self.buffer) {
-            entry.undo_point = undo_point;
+            if undo_point.is_some() {
+                entry.undo_point = undo_point;
+            } else if entry.deleted.is_empty() {
+                entry.undo_point = insert_point;
+            }
             self.undo.undo_stack.push(entry);
         } else if noop {
             self.undo.undo_stack.push(UndoEntry {

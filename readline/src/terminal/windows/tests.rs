@@ -761,12 +761,14 @@ fn native_console_editor_redisplay_nonboundary_control() {
         assert_eq!(result, crate::ReadlineResult::Line(vec![b'x'; typed - 1]));
 
         // One glyph short of the edge: erase-to-line-end still clears from
-        // the cursor, leaving the final glyph at columns - 2.
+        // the cursor, leaving the final glyph at columns - 2. That clear is
+        // line-scoped, so the fixture's row-one fill stays untouched when no
+        // wrap sequence is emitted.
         let control = samples.iter().find(|s| s.keys_sent == typed).unwrap();
         assert_eq!(control.cursor, (columns - 1, 0));
         assert_eq!(control.last_cell, u16::from(b' '));
         assert_eq!(control.second_last_cell, u16::from(b'x'));
-        assert_eq!(control.next_row_first, u16::from(b' '));
-        assert_eq!(control.next_row_last, u16::from(b' '));
+        assert_eq!(control.next_row_first, u16::from(b'X'));
+        assert_eq!(control.next_row_last, u16::from(b'X'));
     });
 }

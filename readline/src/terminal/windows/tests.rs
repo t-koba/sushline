@@ -568,7 +568,9 @@ fn native_console_deferred_wrap_at_exact_width() {
         // be in the last cell of the first row.
         console.assert_cursor(columns - 1, 0);
         assert_eq!(console.cell(0, 0), u16::from(b'>'));
-        assert_eq!(console.cell(columns - 1, 0), u16::from(b'x'));
+        // Erase-to-line-end includes the cursor cell, leaving the boundary
+        // blank but still on row zero until redisplay writes its CRLF.
+        assert_eq!(console.cell(columns - 1, 0), u16::from(b' '));
         assert_eq!(console.cell(0, 1), u16::from(b'X'));
         assert_eq!(console.cell(columns - 1, 1), u16::from(b'X'));
         terminal.write("\r\n").unwrap();

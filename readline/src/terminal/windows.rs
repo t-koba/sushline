@@ -143,11 +143,18 @@ impl Console {
                 | ENABLE_QUICK_EDIT_MODE
                 | ENABLE_MOUSE_INPUT
                 | ENABLE_VIRTUAL_TERMINAL_INPUT);
-        let output =
-            saved.output_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-        if let Err(error) =
-            set_mode(&saved.input, input).and_then(|()| set_mode(&saved.output, output))
-        {
+        // Redisplay writes its own CRLF after a full row; DNAR keeps the
+        // console from returning and wrapping before that write.
+        let output = saved.output_mode
+            | ENABLE_PROCESSED_OUTPUT
+            | ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            | DISABLE_NEWLINE_AUTO_RETURN;
+        let setup = set_mode(&saved.input, input)
+            .and_then(|()| set_mode(&saved.output, output))
+            // DNAR alone can still wrap early with VT processing enabled, so
+            // re-assert DEC autowrap to defer the wrap to the next cell.
+            .and_then(|()| write(saved.output.as_raw_handle(), b"\x1b[?7h"));
+        if let Err(error) = setup {
             // Attempt both restorations, retaining the snapshot and lease if
             // either fails so restore_mode/Drop can retry.
             if let Err(cleanup) = self.restore() {

@@ -144,6 +144,40 @@ impl TestConsole {
         );
         mode
     }
+    fn info(&self) -> CONSOLE_SCREEN_BUFFER_INFO {
+        let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+        assert_ne!(
+            unsafe { GetConsoleScreenBufferInfo(self.output.as_raw_handle(), &mut info) },
+            0,
+            "{}",
+            io::Error::last_os_error()
+        );
+        info
+    }
+    fn assert_cursor(&self, x: i16, y: i16) {
+        let position = self.info().dwCursorPosition;
+        assert_eq!((position.X, position.Y), (x, y));
+    }
+    fn cell(&self, x: i16, y: i16) -> u16 {
+        let mut chars = [0u16; 1];
+        let mut read = 0;
+        assert_ne!(
+            unsafe {
+                ReadConsoleOutputCharacterW(
+                    self.output.as_raw_handle(),
+                    chars.as_mut_ptr(),
+                    1,
+                    COORD { X: x, Y: y },
+                    &mut read,
+                )
+            },
+            0,
+            "{}",
+            io::Error::last_os_error()
+        );
+        assert_eq!(read, 1);
+        chars[0]
+    }
     fn send(&self, records: &[INPUT_RECORD]) {
         let mut written = 0;
         assert_ne!(
@@ -211,6 +245,7 @@ fn exercise_native_console_lifecycle(console: &TestConsole) {
     );
     assert_ne!(console.mode(true) & ENABLE_WINDOW_INPUT, 0);
     assert_ne!(console.mode(false) & ENABLE_VIRTUAL_TERMINAL_PROCESSING, 0);
+    assert_ne!(console.mode(false) & DISABLE_NEWLINE_AUTO_RETURN, 0);
     assert_eq!(
         Terminal::new().enter_raw_mode().unwrap_err().kind(),
         io::ErrorKind::WouldBlock
@@ -412,4 +447,175 @@ fn native_console_editor_accepts_utf8_with_utf8_defaults() {
             .unwrap(),
         crate::ReadlineResult::Line("é".as_bytes().to_vec())
     );
+}
+
+// A narrow buffer makes the renderer's full-row boundary observable in a
+// few cells; the geometry and cursor are restored so tests cannot leak state.
+const DEFERRED_WIDTH: i16 = 24;
+const DEFERRED_ROWS: i16 = 8;
+
+struct SavedGeometry {
+    window: SMALL_RECT,
+    buffer: COORD,
+    cursor: COORD,
+}
+
+fn narrow_console(console: &TestConsole) -> SavedGeometry {
+    let info = console.info();
+    let saved = SavedGeometry {
+        window: info.srWindow,
+        buffer: info.dwSize,
+        cursor: info.dwCursorPosition,
+    };
+    let window = SMALL_RECT {
+        Left: 0,
+        Top: 0,
+        Right: DEFERRED_WIDTH - 1,
+        Bottom: DEFERRED_ROWS - 1,
+    };
+    assert_ne!(
+        unsafe { SetConsoleWindowInfo(console.output.as_raw_handle(), 1, &window) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    let buffer = COORD {
+        X: DEFERRED_WIDTH,
+        Y: DEFERRED_ROWS,
+    };
+    assert_ne!(
+        unsafe { SetConsoleScreenBufferSize(console.output.as_raw_handle(), buffer) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    let cells = DEFERRED_WIDTH as u32 * DEFERRED_ROWS as u32;
+    let mut written = 0;
+    assert_ne!(
+        unsafe {
+            FillConsoleOutputCharacterW(
+                console.output.as_raw_handle(),
+                u16::from(b'X'),
+                cells,
+                COORD { X: 0, Y: 0 },
+                &mut written,
+            )
+        },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    assert_eq!(written, cells);
+    assert_ne!(
+        unsafe { SetConsoleCursorPosition(console.output.as_raw_handle(), COORD { X: 0, Y: 0 }) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    saved
+}
+
+fn restore_geometry(console: &TestConsole, saved: &SavedGeometry) {
+    assert_ne!(
+        unsafe { SetConsoleScreenBufferSize(console.output.as_raw_handle(), saved.buffer) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    assert_ne!(
+        unsafe { SetConsoleWindowInfo(console.output.as_raw_handle(), 1, &saved.window) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    assert_ne!(
+        unsafe { SetConsoleCursorPosition(console.output.as_raw_handle(), saved.cursor) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+}
+
+fn with_deferred_wrap_console(test: impl FnOnce(&TestConsole, &mut Terminal, i16)) {
+    let console = TestConsole::new();
+    let saved = narrow_console(&console);
+    let mut terminal = Terminal::new();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        test(&console, &mut terminal, DEFERRED_WIDTH);
+    }));
+    drop(terminal);
+    restore_geometry(&console, &saved);
+    drop(console);
+    if let Err(payload) = outcome {
+        if let Some(message) = payload.downcast_ref::<String>() {
+            panic!("{message}");
+        }
+        if let Some(message) = payload.downcast_ref::<&'static str>() {
+            panic!("{message}");
+        }
+        panic!("deferred-wrap console test panicked with a non-string payload");
+    }
+}
+
+#[test]
+fn native_console_deferred_wrap_at_exact_width() {
+    with_deferred_wrap_console(|console, terminal, columns| {
+        terminal.enter_raw_mode().unwrap();
+        terminal.write("> ").unwrap();
+        terminal.write(&"x".repeat((columns - 2) as usize)).unwrap();
+        terminal.clear_after_cursor().unwrap();
+        // Redisplay has not written its CRLF yet, so the cursor must still
+        // be in the last cell of the first row.
+        console.assert_cursor(columns - 1, 0);
+        assert_eq!(console.cell(0, 0), u16::from(b'>'));
+        assert_eq!(console.cell(columns - 1, 0), u16::from(b'x'));
+        assert_eq!(console.cell(0, 1), u16::from(b'X'));
+        assert_eq!(console.cell(columns - 1, 1), u16::from(b'X'));
+        terminal.write("\r\n").unwrap();
+        console.assert_cursor(0, 1);
+    });
+}
+
+#[test]
+fn native_console_deferred_wrap_wider_text() {
+    with_deferred_wrap_console(|console, terminal, columns| {
+        terminal.enter_raw_mode().unwrap();
+        terminal.write("> ").unwrap();
+        terminal.write(&"x".repeat((columns - 2) as usize)).unwrap();
+        console.assert_cursor(columns - 1, 0);
+        // Only the next printable cell wraps; newline alone does not.
+        terminal.write("y").unwrap();
+        console.assert_cursor(1, 1);
+        assert_eq!(console.cell(0, 1), u16::from(b'y'));
+        assert_eq!(console.cell(1, 1), u16::from(b'X'));
+    });
+}
+
+#[test]
+fn native_console_deferred_wrap_backspace_at_edge() {
+    with_deferred_wrap_console(|console, terminal, columns| {
+        terminal.enter_raw_mode().unwrap();
+        terminal.write(&"x".repeat(columns as usize)).unwrap();
+        console.assert_cursor(columns - 1, 0);
+        terminal.write("\x08").unwrap();
+        console.assert_cursor(columns - 2, 0);
+        terminal.write("y").unwrap();
+        console.assert_cursor(columns - 1, 0);
+        assert_eq!(console.cell(columns - 2, 0), u16::from(b'y'));
+        assert_eq!(console.cell(0, 1), u16::from(b'X'));
+    });
+}
+
+#[test]
+fn native_console_deferred_wrap_cursor_at_edge() {
+    with_deferred_wrap_console(|console, terminal, columns| {
+        terminal.enter_raw_mode().unwrap();
+        terminal.write(&"x".repeat(columns as usize)).unwrap();
+        console.assert_cursor(columns - 1, 0);
+        terminal.write("\x1b[D").unwrap();
+        console.assert_cursor(columns - 2, 0);
+        terminal.write(&format!("\x1b[{columns}G")).unwrap();
+        console.assert_cursor(columns - 1, 0);
+        assert_eq!(console.cell(0, 1), u16::from(b'X'));
+    });
 }

@@ -1615,7 +1615,7 @@ fn append_file_follows_relative_symlink_to_existing_target() {
 }
 
 #[test]
-#[cfg_attr(not(unix), ignore = "requires Unix file modes")]
+#[cfg(unix)]
 fn full_write_creates_restrictive_file_mode_for_missing_path() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
@@ -1651,7 +1651,7 @@ fn full_write_creates_restrictive_file_mode_for_missing_path() {
 }
 
 #[test]
-#[cfg_attr(not(unix), ignore = "requires Unix file modes")]
+#[cfg(unix)]
 fn full_write_preserves_restrictive_file_mode() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
@@ -1676,7 +1676,7 @@ fn full_write_preserves_restrictive_file_mode() {
 }
 
 #[test]
-#[cfg_attr(not(unix), ignore = "requires Unix file modes")]
+#[cfg(unix)]
 fn full_write_resets_wider_existing_file_mode_to_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();

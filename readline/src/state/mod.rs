@@ -97,6 +97,13 @@ pub(crate) struct EditorState {
     pub(crate) committed_history_edits: Vec<CommittedHistoryEdit>,
 }
 
+/// Translate a stored history entry index after `removed` oldest entries were
+/// dropped from the front. References to entries that no longer exist are
+/// dropped instead of being clamped onto a surviving entry.
+pub(crate) fn shifted_history_index(index: Option<usize>, removed: usize) -> Option<usize> {
+    index.and_then(|index| index.checked_sub(removed))
+}
+
 impl EditorState {
     pub(crate) fn new(prompt: Prompt, initial_line: Option<Vec<u8>>) -> Self {
         let original_line = initial_line.unwrap_or_default();
@@ -127,6 +134,43 @@ impl EditorState {
             history_entry_index: None,
             history_modified: false,
             committed_history_edits: Vec::new(),
+        }
+    }
+
+    /// Translate every entry index held by an active read after a front trim.
+    ///
+    /// `History` keeps its own cursor and pending edit behavior; the editor's
+    /// stored references to entries have to follow the survivors so a later
+    /// write-back or reversion cannot land on an unrelated entry.
+    pub(crate) fn shift_history_indices(&mut self, removed: usize) {
+        if removed == 0 {
+            return;
+        }
+        self.history_entry_index = shifted_history_index(self.history_entry_index, removed);
+        self.committed_history_edits.retain_mut(|edit| {
+            let Some(index) = shifted_history_index(Some(edit.index), removed) else {
+                return false;
+            };
+            edit.index = index;
+            true
+        });
+        self.search.last_non_incremental_search_match_index =
+            shifted_history_index(self.search.last_non_incremental_search_match_index, removed);
+        self.completion.last_yank_arg =
+            self.completion.last_yank_arg.take().and_then(|mut yank| {
+                yank.history_index = shifted_history_index(Some(yank.history_index), removed)?;
+                Some(yank)
+            });
+        if let Some(search) = &mut self.search.reverse_search {
+            search.match_index = shifted_history_index(search.match_index, removed);
+            search.original_history_pos = search.original_history_pos.saturating_sub(removed);
+            search.original_history_entry_index =
+                shifted_history_index(search.original_history_entry_index, removed);
+        }
+        if let Some(search) = &mut self.search.non_incremental_search {
+            search.original_history_pos = search.original_history_pos.saturating_sub(removed);
+            search.original_history_entry_index =
+                shifted_history_index(search.original_history_entry_index, removed);
         }
     }
 
@@ -340,5 +384,87 @@ impl EditorState {
         self.kill.last_was_vi_put = false;
         self.search.reverse_search = None;
         self.undo.last_undo_was_insert = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shifted_history_index_follows_survivors_and_drops_removed_entries() {
+        assert_eq!(shifted_history_index(None, 1), None);
+        assert_eq!(shifted_history_index(Some(3), 0), Some(3));
+        assert_eq!(shifted_history_index(Some(3), 1), Some(2));
+        assert_eq!(shifted_history_index(Some(0), 1), None);
+        assert_eq!(shifted_history_index(Some(1), 4), None);
+    }
+
+    #[test]
+    fn shift_history_indices_translates_all_active_read_references() {
+        let mut state = EditorState::new(Prompt::new("> "), None);
+        state.history_entry_index = Some(3);
+        state.committed_history_edits = [0, 2, 3]
+            .into_iter()
+            .map(|index| CommittedHistoryEdit {
+                index,
+                line_bytes: format!("entry {index}").into_bytes(),
+                undo_list: Vec::new(),
+                modified: false,
+            })
+            .collect();
+        state.search.last_non_incremental_search_match_index = Some(1);
+        state.completion.last_yank_arg = Some(LastYankArgState {
+            history_index: 2,
+            arg: -1,
+            range: None,
+        });
+        state.search.reverse_search = Some(ReverseSearchState {
+            match_index: Some(3),
+            original_history_pos: 3,
+            original_history_entry_index: Some(2),
+            ..Default::default()
+        });
+        state.search.non_incremental_search = Some(NonIncrementalSearchState {
+            query: b"entry".to_vec(),
+            direction: SearchDirection::Backward,
+            original_line: Vec::new(),
+            original_history_pos: 3,
+            original_history_entry_index: Some(0),
+            original_undo: UndoState::default(),
+            vi: false,
+        });
+
+        state.shift_history_indices(1);
+
+        assert_eq!(state.history_entry_index, Some(2));
+        assert_eq!(
+            state
+                .committed_history_edits
+                .iter()
+                .map(|edit| (edit.index, edit.line_bytes.as_slice()))
+                .collect::<Vec<_>>(),
+            [(1, b"entry 2".as_slice()), (2, b"entry 3".as_slice())]
+        );
+        assert_eq!(
+            state.search.last_non_incremental_search_match_index,
+            Some(0)
+        );
+        assert_eq!(
+            state
+                .completion
+                .last_yank_arg
+                .as_ref()
+                .unwrap()
+                .history_index,
+            1
+        );
+        let reverse = state.search.reverse_search.as_ref().unwrap();
+        assert_eq!(reverse.original_history_pos, 2);
+        assert_eq!(reverse.match_index, Some(2));
+        assert_eq!(reverse.original_history_entry_index, Some(1));
+        let non_incremental = state.search.non_incremental_search.as_ref().unwrap();
+        assert_eq!(non_incremental.original_history_pos, 2);
+        assert_eq!(non_incremental.original_history_entry_index, None);
     }
 }

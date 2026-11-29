@@ -740,6 +740,27 @@ fn history_size_load_trim_during_navigation_resets_position_and_edit() {
 }
 
 #[test]
+fn history_size_trim_shifts_persistent_search_match_index() {
+    let mut history = History::new();
+    for entry in ["one", "two", "three", "four"] {
+        history.push(entry);
+    }
+    history.reset_cursor();
+    let terminal = MemoryTerminal::with_events(vec![]);
+    let mut editor = Editor::new_without_inputrc(Config::default(), terminal, history);
+    editor.last_non_incremental_search_match_index = Some(3);
+
+    editor.bind_api().apply_line("set history-size 3").unwrap();
+    assert_eq!(editor.last_non_incremental_search_match_index, Some(2));
+
+    editor.load_inputrc_str("set history-size 2").unwrap();
+    assert_eq!(editor.last_non_incremental_search_match_index, Some(1));
+
+    editor.load_inputrc_str("set history-size 0").unwrap();
+    assert_eq!(editor.last_non_incremental_search_match_index, None);
+}
+
+#[test]
 fn history_size_bind_set_trims_existing_history_immediately() {
     let mut history = History::new();
     for entry in ["one", "two", "three"] {

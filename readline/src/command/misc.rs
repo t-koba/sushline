@@ -364,7 +364,7 @@ where
                 });
             }
             "re-read-init-file" => {
-                self.reload_inputrc()?;
+                self.reload_inputrc_with_state(Some(state))?;
                 state.after_non_kill_command();
             }
             "tty-status" => {

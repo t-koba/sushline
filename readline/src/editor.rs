@@ -229,6 +229,7 @@ where
             &mut self.variables,
             &self.config,
             &mut self.history,
+            &mut self.last_non_incremental_search_match_index,
         )
     }
 
@@ -268,18 +269,26 @@ where
             .parse_str(source, &self.config, &mut self.keymap, &mut self.variables)
             .map_err(|e| ReadlineError::Inputrc(format!("line {}: {}", e.line, e.message)))?;
         self.set_inputrc_diagnostics(diagnostics);
-        self.enforce_history_size_limit();
+        self.enforce_history_size_limit(None);
         Ok(())
     }
 
     /// Load inputrc file.
     pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), ReadlineError> {
+        self.load_inputrc_file_with_state(path, None)
+    }
+
+    fn load_inputrc_file_with_state(
+        &mut self,
+        path: &Path,
+        state: Option<&mut EditorState>,
+    ) -> Result<(), ReadlineError> {
         let diagnostics = InputrcParser::new()
             .parse_file(path, &self.config, &mut self.keymap, &mut self.variables)
             .map_err(|e| ReadlineError::Inputrc(format!("line {}: {}", e.line, e.message)))?;
         self.set_inputrc_diagnostics(diagnostics);
         self.config.inputrc_path = InputrcPath::Path(path.to_path_buf());
-        self.enforce_history_size_limit();
+        self.enforce_history_size_limit(state);
         Ok(())
     }
 
@@ -316,12 +325,19 @@ where
 
     /// Reload inputrc.
     pub fn reload_inputrc(&mut self) -> Result<(), ReadlineError> {
+        self.reload_inputrc_with_state(None)
+    }
+
+    pub(crate) fn reload_inputrc_with_state(
+        &mut self,
+        state: Option<&mut EditorState>,
+    ) -> Result<(), ReadlineError> {
         let path = match &self.config.inputrc_path {
             InputrcPath::Disabled => return Ok(()),
             InputrcPath::Path(path) => path.clone(),
             InputrcPath::Discover => discover_inputrc_path(),
         };
-        match self.load_inputrc_file(&path) {
+        match self.load_inputrc_file_with_state(&path, state) {
             Ok(()) => Ok(()),
             Err(ReadlineError::Io(err)) if err.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(err),
@@ -654,7 +670,7 @@ where
                         self.history.push_bytes(bytes.clone());
                         self.history.reset_cursor();
                     }
-                    self.enforce_history_size_limit();
+                    self.enforce_history_size_limit(Some(state));
                 }
                 Ok(ReadlineResult::Line(bytes))
             }
@@ -876,9 +892,22 @@ where
     }
 
     /// Apply the current `history-size` to history that already exists.
-    fn enforce_history_size_limit(&mut self) {
-        let limit = self.variables.history_size_limit();
-        self.history.enforce_max_len_preserving_position(limit);
+    ///
+    /// `History` keeps its own cursor and pending edit behavior. The editor's
+    /// references to entries follow the survivors of a front trim instead.
+    fn enforce_history_size_limit(&mut self, state: Option<&mut EditorState>) {
+        let before = self.history.len();
+        self.history
+            .enforce_max_len_preserving_position(self.variables.history_size_limit());
+        let removed = before.saturating_sub(self.history.len());
+        if removed == 0 {
+            return;
+        }
+        self.last_non_incremental_search_match_index =
+            shifted_history_index(self.last_non_incremental_search_match_index, removed);
+        if let Some(state) = state {
+            state.shift_history_indices(removed);
+        }
     }
 
     pub(crate) fn read_input_event(

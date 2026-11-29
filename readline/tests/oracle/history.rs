@@ -5947,6 +5947,54 @@ fn bash_and_sushline_pin_history_size_reload_trim_during_navigation() {
 }
 
 #[test]
+fn sushline_history_size_reload_during_traversal_keeps_surviving_entries() {
+    // The harness leaves auto_add_history off. Three Ctrl-P presses recall
+    // `two`, then C-x C-r lowers the cap to three and trims `one` while the
+    // read is active. The stored recalled index and any reversion records
+    // must follow the surviving entries, so no unrelated line is rewritten.
+    let seeded = ["one", "two", "three", "four"];
+    let expected_history = b"two\nthree\nfour\n";
+    for (label, initial, reloaded, keys, accepted) in [
+        (
+            "forward_then_accept_unsaved",
+            "set history-size 5",
+            "set history-size 3",
+            &b"\x10\x10\x10\x18\x12\x0e\r"[..],
+            "",
+        ),
+        (
+            "revert_all_at_newline",
+            "set revert-all-at-newline on\nset history-size 5",
+            "set revert-all-at-newline on\nset history-size 3",
+            &b"\x10\x10\x10\x18\x12\r"[..],
+            "two",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("history projection tempdir");
+        let history_path = dir.path().join("history");
+        let output = run_sushline_harness_with_reloaded_inputrc_and_history_and_env(
+            keys,
+            initial,
+            reloaded,
+            &seeded,
+            &[(
+                "SUSHLINE_HISTORY_OUT",
+                history_path.to_string_lossy().as_ref(),
+            )],
+        );
+        let context = format!("{label}: {output}");
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some(accepted),
+            "{context}"
+        );
+        let saved = fs::read(&history_path)
+            .unwrap_or_else(|err| panic!("read saved history projection: {err}; {context}"));
+        assert_eq!(saved.as_slice(), expected_history, "{context}");
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_reverse_search_typed_unsaved_line_first() {
     let history = ["abcabc", "mid", "xabc"];
     for (desc, keys, expected, bells) in [

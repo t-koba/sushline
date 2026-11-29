@@ -1145,6 +1145,22 @@ pub(super) fn run_sushline_harness_with_reloaded_inputrc_and_history(
     reloaded_inputrc: &str,
     history: &[&str],
 ) -> String {
+    run_sushline_harness_with_reloaded_inputrc_and_history_and_env(
+        keys,
+        initial_inputrc,
+        reloaded_inputrc,
+        history,
+        &[],
+    )
+}
+
+pub(super) fn run_sushline_harness_with_reloaded_inputrc_and_history_and_env(
+    keys: &[u8],
+    initial_inputrc: &str,
+    reloaded_inputrc: &str,
+    history: &[&str],
+    env: &[(&str, &str)],
+) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, initial_inputrc).expect("write initial inputrc");
@@ -1152,6 +1168,9 @@ pub(super) fn run_sushline_harness_with_reloaded_inputrc_and_history(
     command.env("SUSHLINE_INPUTRC_FILE", path.to_string_lossy().as_ref());
     command.env("SUSHLINE_PROMPT", READY_PROMPT);
     command.env("SUSHLINE_HISTORY", history.join("\n"));
+    for (name, value) in env {
+        command.env(name, value);
+    }
     run_pty_after_prompt(command, keys, || {
         fs::write(&path, reloaded_inputrc).expect("write reloaded inputrc");
     })

@@ -4,6 +4,7 @@ use crate::keymap::{
     BIND_FUNCTION_NAMES, EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence,
     SUSHLINE_VI_REGISTER_COMMAND, bind_function_names, is_bindable_function_name_with_registers,
 };
+use crate::state::shifted_history_index;
 use crate::variables::Variables;
 use history::History;
 use std::fs;
@@ -59,6 +60,9 @@ pub struct BindApi<'a> {
     keymap: &'a mut KeyMap,
     variables: &'a mut Variables,
     history: Option<&'a mut History>,
+    /// Editor-wide index memory, which follows entries removed from the
+    /// front by a `history-size` line.
+    persistent_search_match_index: Option<&'a mut Option<usize>>,
     config: Config,
     target_map: KeyMapName,
 }
@@ -70,7 +74,7 @@ impl<'a> BindApi<'a> {
         variables: &'a mut Variables,
         config: &Config,
     ) -> Self {
-        Self::new(keymap, variables, config, None)
+        Self::new(keymap, variables, config, None, None)
     }
 
     pub(crate) fn with_history(
@@ -78,8 +82,15 @@ impl<'a> BindApi<'a> {
         variables: &'a mut Variables,
         config: &Config,
         history: &'a mut History,
+        persistent_search_match_index: &'a mut Option<usize>,
     ) -> Self {
-        Self::new(keymap, variables, config, Some(history))
+        Self::new(
+            keymap,
+            variables,
+            config,
+            Some(history),
+            Some(persistent_search_match_index),
+        )
     }
 
     fn new(
@@ -87,12 +98,14 @@ impl<'a> BindApi<'a> {
         variables: &'a mut Variables,
         config: &Config,
         history: Option<&'a mut History>,
+        persistent_search_match_index: Option<&'a mut Option<usize>>,
     ) -> Self {
         let target_map = keymap.current();
         Self {
             keymap,
             variables,
             history,
+            persistent_search_match_index,
             config: config.clone(),
             target_map,
         }
@@ -109,7 +122,12 @@ impl<'a> BindApi<'a> {
             if name.eq_ignore_ascii_case("history-size")
                 && let Some(history) = self.history.as_deref_mut()
             {
+                let before = history.len();
                 history.enforce_max_len_preserving_position(self.variables.history_size_limit());
+                let removed = before.saturating_sub(history.len());
+                if let Some(index) = self.persistent_search_match_index.as_deref_mut() {
+                    *index = shifted_history_index(*index, removed);
+                }
             }
             if name.eq_ignore_ascii_case("keymap")
                 && let Some(map) = KeyMapName::parse(value)

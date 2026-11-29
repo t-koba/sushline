@@ -723,9 +723,13 @@ where
         record_macro: bool,
     ) {
         state.display.pending_text = true;
+        let overwrites = state.overwrite_mode
+            && state.buffer.point() < state.buffer.len_chars()
+            && !state.input.quoted_single_byte;
         state.record_insert_undo(
             count == 1 && bytes.len() == 1,
             self.keymap.current() == KeyMapName::ViInsert,
+            overwrites,
         );
         for _ in 0..count {
             let start = state.buffer.byte_point();

@@ -2202,6 +2202,19 @@ fn undo_groups_insert_after_end_motion() {
 }
 
 #[test]
+fn undo_splits_overwrite_after_cursor_motion() {
+    // GNU gives an overwrite entered after a cursor motion its own undo
+    // entry, so one undo removes only the later replacement (Bash 5.3 oracle).
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"abcdef\x01\x06\x06\x06\x10X\x02\x06Y\x1f\r".to_vec(),
+    )]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-p\": overwrite-mode").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"abcXef".to_vec()));
+}
+
+#[test]
 fn undo_short_multibyte_run_splits_like_gnu() {
     // GNU `rl_insert_text` groups only single-byte inserts: `a` stays in one
     // entry while the complete `é` char opens its own, so one undo leaves

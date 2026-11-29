@@ -3978,6 +3978,40 @@ fn bash_and_sushline_group_insert_across_cursor_motion_at_group_end() {
 }
 
 #[test]
+fn bash_and_sushline_split_overwrite_undo_after_cursor_motion() {
+    // Overwriting bytes replaces text instead of extending the pending insert
+    // run, so each overwrite keeps its own undo entry even when point returns
+    // to the run's end. Plain inserts at that point still join the run.
+    let inputrc = "\"\\C-p\": overwrite-mode\n";
+    for (case, keys, expected) in [
+        (
+            "overwrite_then_undo_keeps_first_replacement",
+            b"abcdef\x01\x06\x06\x06\x10X\x02\x06Y\x1f\r".as_slice(),
+            "abcXef",
+        ),
+        (
+            "plain_insert_control_joins_run_after_motion",
+            b"abcdef\x01\x06\x06\x06X\x02\x06Y\x1f\r".as_slice(),
+            "abcdef",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+
+        assert_eq!(
+            accepted_line(&bash).as_deref(),
+            Some(expected),
+            "case={case} keys={keys:?} bash: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline).as_deref(),
+            Some(expected),
+            "case={case} keys={keys:?} sushline: {sushline}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_yank_ignores_numeric_argument() {
     // Consecutive C-u kills coalesce into one kill-ring entry here; this
     // fixture pins that coalesced-text yank, not multi-entry ring selection.

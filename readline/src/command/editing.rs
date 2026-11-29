@@ -190,9 +190,14 @@ where
                 // forms matched GNU in paired PTY runs, so no general
                 // negative-count rule is inferred (see COMPATIBILITY.md).
                 let count: u32 = if raw < 0 { 0 } else { raw as u32 };
+                let overwrites = state.overwrite_mode
+                    && state.buffer.point() < state.buffer.len_chars()
+                    && !key.iter().any(|byte| byte.is_ascii_control())
+                    && (std::str::from_utf8(key).is_ok() || self.char_motion_is_bytewise());
                 state.record_insert_undo(
                     count == 1 && key.len() == 1,
                     self.keymap.current() == KeyMapName::ViInsert,
+                    overwrites,
                 );
                 if key.iter().any(|byte| byte.is_ascii_control()) {
                     for _ in 0..count {
@@ -543,7 +548,11 @@ where
                 let raw = state.take_numeric_arg().unwrap_or(1);
                 // Like `self-insert`, negative repeat counts insert nothing.
                 let count: u32 = if raw < 0 { 0 } else { raw as u32 };
-                state.record_insert_undo(count == 1, self.keymap.current() == KeyMapName::ViInsert);
+                state.record_insert_undo(
+                    count == 1,
+                    self.keymap.current() == KeyMapName::ViInsert,
+                    false,
+                );
                 for _ in 0..count {
                     state.buffer.insert_char('\t');
                 }

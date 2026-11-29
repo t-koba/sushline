@@ -54,13 +54,22 @@ impl EditorState {
 
     /// Record the start of an insert run with GNU `rl_insert_text` grouping:
     /// only single-byte inserts extend the pending entry while it holds fewer
-    /// than 20 inserted bytes; anything wider commits the run first.
-    pub(crate) fn record_insert_undo(&mut self, single_byte: bool, vi_insert_keymap: bool) {
+    /// than 20 inserted bytes; anything wider commits the run first. An
+    /// insert that replaces bytes starts a new entry instead of resuming.
+    pub(crate) fn record_insert_undo(
+        &mut self,
+        single_byte: bool,
+        vi_insert_keymap: bool,
+        overwrites: bool,
+    ) {
         if !self.undo.last_undo_was_insert {
             // A cursor motion leaves the pending entry open. The run resumes
             // only when point is back at its end; an insert elsewhere splits
-            // it, as GNU does when the insertion is not a continuation.
+            // it, as GNU does when the insertion is not a continuation. An
+            // overwrite replaces bytes instead of extending the inserted run,
+            // so it starts its own entry even at the run's end.
             if single_byte
+                && !overwrites
                 && self.undo.pending_undo.is_some()
                 && self.undo.pending_insert_group_end == Some(self.buffer.point())
             {

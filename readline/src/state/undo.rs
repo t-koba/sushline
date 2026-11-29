@@ -25,6 +25,9 @@ pub(crate) struct UndoState {
     /// to where it began, even when the minimal diff places the inserted
     /// bytes after identical trailing text.
     pub(crate) pending_insert_undo_point: Option<usize>,
+    /// End of the pending insert run, kept across cursor motions so an
+    /// insert that resumes there joins the same undo entry.
+    pub(crate) pending_insert_group_end: Option<usize>,
     /// Yank length when the group started; GNU only merges one-byte yanks.
     pub(crate) vi_put_undo_yank_len: Option<usize>,
 }
@@ -54,16 +57,29 @@ impl EditorState {
     /// than 20 inserted bytes; anything wider commits the run first.
     pub(crate) fn record_insert_undo(&mut self, single_byte: bool, vi_insert_keymap: bool) {
         if !self.undo.last_undo_was_insert {
-            // Continuing an insert run keeps the pending point open: a change
-            // operator may have deliberately deferred its commit so the
-            // following insert joins it in one entry.
-            if self.undo.pending_undo.is_none() {
-                self.undo.pending_insert_undo_point = Some(self.buffer.point());
+            // A cursor motion leaves the pending entry open. The run resumes
+            // only when point is back at its end; an insert elsewhere splits
+            // it, as GNU does when the insertion is not a continuation.
+            if single_byte
+                && self.undo.pending_undo.is_some()
+                && self.undo.pending_insert_group_end == Some(self.buffer.point())
+            {
+                self.undo.last_undo_was_insert = true;
+            } else {
+                // A motion-held insert away from its end is a separate entry;
+                // a deferred change has no recorded insert end and keeps its
+                // pending buffer so the insert can join that change.
+                if self.undo.pending_insert_group_end.is_some() {
+                    self.commit_pending_undo();
+                }
+                if self.undo.pending_undo.is_none() {
+                    self.undo.pending_insert_undo_point = Some(self.buffer.point());
+                }
+                self.undo
+                    .pending_undo
+                    .get_or_insert_with(|| self.buffer.clone());
+                return;
             }
-            self.undo
-                .pending_undo
-                .get_or_insert_with(|| self.buffer.clone());
-            return;
         }
         // GNU's 20-byte merge cap applies to emacs insertion and to the
         // initial vi buffer, but a vi insert/replace run entered with a
@@ -333,6 +349,7 @@ impl EditorState {
     }
 
     pub(crate) fn commit_pending_undo(&mut self) {
+        self.undo.pending_insert_group_end = None;
         let Some(before) = self.undo.pending_undo.take() else {
             self.undo.pending_insert_undo_point = None;
             return;

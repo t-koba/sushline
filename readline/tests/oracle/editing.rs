@@ -3925,6 +3925,59 @@ fn bash_and_sushline_restore_point_after_undoing_earlier_insert() {
 }
 
 #[test]
+fn bash_and_sushline_group_insert_across_cursor_motion_at_group_end() {
+    // GNU keeps the pending single-byte insert entry across cursor motions
+    // when the next insert resumes at the end of that entry's inserted span.
+    for (case, keys, expected) in [
+        ("end_motion_then_insert", b"aaa\x05a\x1fX\r".as_slice(), "X"),
+        (
+            "motion_out_and_back_then_insert",
+            b"aaa\x01\x05a\x1fX\r".as_slice(),
+            "X",
+        ),
+        (
+            "back_and_forward_then_insert",
+            b"aaa\x02\x06a\x1fX\r".as_slice(),
+            "X",
+        ),
+        (
+            "repeated_end_motion_then_insert",
+            b"aaa\x05\x05a\x1fX\r".as_slice(),
+            "X",
+        ),
+        (
+            "insert_motion_insert",
+            b"aaa\x05a\x05a\x1fX\r".as_slice(),
+            "X",
+        ),
+        (
+            "control_insert_away_from_group_end",
+            b"aaa\x05a\x02a\x1fX\r".as_slice(),
+            "aaaXa",
+        ),
+        (
+            "control_insert_at_line_start",
+            b"aaa\x05\x01a\x1fX\r".as_slice(),
+            "Xaaa",
+        ),
+    ] {
+        let bash = run_bash_readline(keys);
+        let sushline = run_sushline_harness(keys);
+
+        assert_eq!(
+            accepted_line(&bash).as_deref(),
+            Some(expected),
+            "case={case}: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline).as_deref(),
+            Some(expected),
+            "case={case}: {sushline}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_yank_ignores_numeric_argument() {
     // Consecutive C-u kills coalesce into one kill-ring entry here; this
     // fixture pins that coalesced-text yank, not multi-entry ring selection.

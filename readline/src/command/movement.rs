@@ -66,7 +66,7 @@ where
                     self.ding()?;
                 }
                 self.finish_vi_motion_operator(state, op_start, key, false, None);
-                state.after_non_kill_command();
+                state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::BackwardWord => {
@@ -82,14 +82,14 @@ where
                         state.buffer.forward_word(word_breaks.as_deref(), unicode);
                     },
                 );
-                state.after_non_kill_command();
+                state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::BeginningOfLine => {
                 let op_start = take_vi_motion_operator(state, command, key);
                 state.buffer.move_beginning();
                 self.finish_vi_motion_operator(state, op_start, key, false, None);
-                state.after_non_kill_command();
+                state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::EndOfLine => {
@@ -108,7 +108,7 @@ where
                     }
                 }
                 self.finish_vi_motion_operator(state, op_start, key, true, None);
-                state.after_non_kill_command();
+                state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::ExchangePointAndMark => {
@@ -117,7 +117,7 @@ where
                 let point = state.buffer.point();
                 state.buffer.set_point(mark);
                 state.mark = Some(point);
-                state.after_non_kill_command();
+                state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::ForwardChar => {
@@ -137,7 +137,7 @@ where
                     self.ding()?;
                 }
                 self.finish_vi_motion_operator(state, op_start, key, false, None);
-                state.after_non_kill_command();
+                state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::ForwardWord => {
@@ -153,7 +153,7 @@ where
                         state.buffer.backward_word(word_breaks.as_deref(), unicode);
                     },
                 );
-                state.after_non_kill_command();
+                state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::SetMark => {
@@ -201,13 +201,13 @@ where
                 repeat(state, |state| {
                     state.buffer.move_backward_byte();
                 });
-                state.after_non_kill_command();
+                state.after_cursor_motion();
             }
             "forward-byte" => {
                 repeat(state, |state| {
                     state.buffer.move_forward_byte();
                 });
-                state.after_non_kill_command();
+                state.after_cursor_motion();
             }
             "next-screen-line" => {
                 let columns = self.tracked_terminal_columns(state);
@@ -216,7 +216,7 @@ where
                 state
                     .buffer
                     .move_screen_line(prompt_width, columns, count, self.render_options());
-                state.after_non_kill_command();
+                state.after_cursor_motion();
             }
             "previous-screen-line" => {
                 let columns = self.tracked_terminal_columns(state);
@@ -225,7 +225,7 @@ where
                 state
                     .buffer
                     .move_screen_line(prompt_width, columns, -count, self.render_options());
-                state.after_non_kill_command();
+                state.after_cursor_motion();
             }
             "shell-backward-word" => {
                 let arg = state.take_numeric_arg().unwrap_or(1);
@@ -236,7 +236,7 @@ where
                         shell_words::move_shell_backward_word(&mut state.buffer, hooks);
                     }
                 }
-                state.after_non_kill_command();
+                state.after_cursor_motion();
             }
             "shell-forward-word" => {
                 let arg = state.take_numeric_arg().unwrap_or(1);
@@ -247,7 +247,7 @@ where
                         shell_words::move_shell_forward_word(&mut state.buffer, hooks);
                     }
                 }
-                state.after_non_kill_command();
+                state.after_cursor_motion();
             }
             _ => unreachable!("named command group mismatch"),
         }

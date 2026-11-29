@@ -355,6 +355,7 @@ impl EditorState {
         self.kill.last_yank = None;
         self.search.reverse_search = None;
         self.undo.last_undo_was_insert = true;
+        self.undo.pending_insert_group_end = Some(self.buffer.point());
         self.completion.last_completion = None;
         self.completion.last_attempt = None;
         self.completion.menu_completion = None;
@@ -372,11 +373,23 @@ impl EditorState {
         Some((mark.min(point), mark.max(point)))
     }
 
+    /// A cursor motion leaves a pending insert run open: GNU keeps grouping
+    /// inserts that resume at the end of the run after moving point.
+    pub(crate) fn after_cursor_motion(&mut self) {
+        let keep_insert_run =
+            self.undo.pending_undo.is_some() && self.undo.pending_insert_group_end.is_some();
+        self.finish_non_kill_command(!keep_insert_run);
+    }
+
     pub(crate) fn after_non_kill_command(&mut self) {
+        self.finish_non_kill_command(true);
+    }
+
+    fn finish_non_kill_command(&mut self, commit_undo: bool) {
         self.note_history_edit();
         if self.vi.defer_undo_commit {
             self.vi.defer_undo_commit = false;
-        } else {
+        } else if commit_undo {
             self.commit_pending_undo();
         }
         self.kill.last_was_kill = false;

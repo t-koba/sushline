@@ -2191,6 +2191,17 @@ fn undo_of_earlier_insertion_restores_pre_insert_point() {
 }
 
 #[test]
+fn undo_groups_insert_after_end_motion() {
+    // GNU keeps the pending insert entry when point moves to the line end
+    // and the next character is inserted there (Bash 5.3 oracle).
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"aaa\x05a\x1fX\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"X".to_vec()));
+}
+
+#[test]
 fn undo_short_multibyte_run_splits_like_gnu() {
     // GNU `rl_insert_text` groups only single-byte inserts: `a` stays in one
     // entry while the complete `é` char opens its own, so one undo leaves

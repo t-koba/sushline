@@ -216,13 +216,14 @@ where
             }
             self.terminal
                 .write_bytes(&rendered_string_to_bytes(&prompt))?;
-            self.terminal.clear_after_cursor()?;
-            let rendered_output = prompt.clone();
-            let (rendered_rows, ends_at_wrap_boundary) =
-                measured_rows_for_output(&rendered_output, columns);
+            let (rendered_rows, ends_at_wrap_boundary) = measured_rows_for_output(&prompt, columns);
+            // Clear only after the wrap sequence: at an exact boundary the
+            // cursor is still on the last cell of the prompt's row, so an
+            // earlier erase-to-line-end would remove that glyph.
             if ends_at_wrap_boundary {
                 self.terminal.write(self.wrap_sequence())?;
             }
+            self.terminal.clear_after_cursor()?;
             state.display.rendered_rows = rendered_rows;
             state.display.rendered_cursor_row = state.display.rendered_rows;
             self.terminal
@@ -253,13 +254,18 @@ where
             .render_text(state.mark, self.render_options(), prompt_width);
         self.terminal
             .write_bytes(&rendered_string_to_bytes(&buffer))?;
-        self.terminal.clear_after_cursor()?;
         let rendered_output = format!("{prompt}{buffer}");
         let (rendered_rows, ends_at_wrap_boundary) =
             measured_rows_for_output(&rendered_output, columns);
+        // At an exact boundary, defer the erase until after the wrap: on a
+        // deferred-wrap console the cursor still occupies the final glyph's
+        // cell, and erase-to-line-end would clear it. The wrap moves to the
+        // pending row, where the clear is harmless; rows_back and
+        // move_to_column below restore the point afterwards.
         if ends_at_wrap_boundary {
             self.terminal.write(self.wrap_sequence())?;
         }
+        self.terminal.clear_after_cursor()?;
         let (last_row, point_row, point_col) =
             state
                 .buffer

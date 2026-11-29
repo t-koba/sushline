@@ -564,12 +564,12 @@ fn native_console_deferred_wrap_at_exact_width() {
         terminal.write("> ").unwrap();
         terminal.write(&"x".repeat((columns - 2) as usize)).unwrap();
         terminal.clear_after_cursor().unwrap();
-        // Redisplay has not written its CRLF yet, so the cursor must still
-        // be in the last cell of the first row.
+        // This primitive check clears before the wrap sequence, so the
+        // cursor must still be in the last cell of the first row.
         console.assert_cursor(columns - 1, 0);
         assert_eq!(console.cell(0, 0), u16::from(b'>'));
-        // Erase-to-line-end includes the cursor cell, leaving the boundary
-        // blank but still on row zero until redisplay writes its CRLF.
+        // Erase-to-line-end includes the cursor cell: the editor now writes
+        // its CRLF first and clears from the next row instead.
         assert_eq!(console.cell(columns - 1, 0), u16::from(b' '));
         assert_eq!(console.cell(0, 1), u16::from(b'X'));
         assert_eq!(console.cell(columns - 1, 1), u16::from(b'X'));
@@ -633,5 +633,140 @@ fn native_console_bare_lf_keeps_implicit_carriage_return() {
         terminal.write("\n").unwrap();
         console.assert_cursor(0, 1);
         assert_eq!(console.cell(0, 1), u16::from(b'X'));
+    });
+}
+
+#[derive(Debug, PartialEq)]
+struct RedisplaySample {
+    keys_sent: usize,
+    cursor: (i16, i16),
+    last_cell: u16,
+    second_last_cell: u16,
+    next_row_first: u16,
+    next_row_last: u16,
+}
+
+// Feeds the editor one native key event per redisplay and records the screen
+// immediately after each redisplay, before the next key is injected.
+struct EditorKeys<'a> {
+    console: &'a TestConsole,
+    events: Vec<INPUT_RECORD>,
+    sent: usize,
+    samples: Vec<RedisplaySample>,
+    last_column: i16,
+}
+
+impl crate::Hooks for EditorKeys<'_> {
+    fn check_signals(&mut self) -> Option<i32> {
+        let cursor = self.console.info().dwCursorPosition;
+        self.samples.push(RedisplaySample {
+            keys_sent: self.sent,
+            cursor: (cursor.X, cursor.Y),
+            last_cell: self.console.cell(self.last_column, 0),
+            second_last_cell: self.console.cell(self.last_column - 1, 0),
+            next_row_first: self.console.cell(0, 1),
+            next_row_last: self.console.cell(self.last_column, 1),
+        });
+        if let Some(event) = self.events.get(self.sent) {
+            self.console.send(&[*event]);
+            self.sent += 1;
+        }
+        None
+    }
+}
+
+fn editor_key_event(unit: u16, code: u16, flags: u32) -> INPUT_RECORD {
+    INPUT_RECORD {
+        EventType: KEY_EVENT as u16,
+        Event: INPUT_RECORD_0 {
+            KeyEvent: key(unit, code, flags, 1),
+        },
+    }
+}
+
+fn editor_redisplay_samples(
+    console: &TestConsole,
+    columns: i16,
+    typed: usize,
+) -> (crate::ReadlineResult, Vec<RedisplaySample>) {
+    assert_ne!(
+        unsafe { FlushConsoleInputBuffer(console.input.as_raw_handle()) },
+        0,
+        "{}",
+        io::Error::last_os_error()
+    );
+    let mut events: Vec<INPUT_RECORD> = (0..typed)
+        .map(|_| editor_key_event(u16::from(b'x'), u16::from(b'X'), 0))
+        .collect();
+    events.push(editor_key_event(8, 0x08, 0)); // backspace
+    events.push(editor_key_event(2, 0x42, LEFT_CTRL_PRESSED)); // backward-char
+    events.push(editor_key_event(6, 0x46, LEFT_CTRL_PRESSED)); // forward-char
+    events.push(editor_key_event(13, 0x0d, 0)); // accept-line
+    let expected = events.len();
+    let mut hooks = EditorKeys {
+        console,
+        events,
+        sent: 0,
+        samples: Vec::new(),
+        last_column: columns - 1,
+    };
+    let mut editor = crate::Editor::new(
+        crate::Config {
+            inputrc_path: crate::InputrcPath::Disabled,
+            ..crate::Config::default()
+        },
+        Terminal::new(),
+        crate::History::new(),
+    );
+    let result = editor
+        .read_line(crate::Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(hooks.sent, expected);
+    (result, hooks.samples)
+}
+
+#[test]
+fn native_console_editor_redisplay_preserves_glyph_at_wrap_boundary() {
+    with_deferred_wrap_console(|console, _terminal, columns| {
+        let typed = (columns - 2) as usize;
+        let (result, samples) = editor_redisplay_samples(console, columns, typed);
+        assert_eq!(result, crate::ReadlineResult::Line(vec![b'x'; typed - 1]));
+
+        // "> " plus (columns - 2) glyphs ends at the right edge: the editor
+        // writes its wrap, so the final glyph must survive the erase that
+        // used to run before it.
+        let boundary = samples.iter().find(|s| s.keys_sent == typed).unwrap();
+        assert_eq!(boundary.cursor, (0, 1));
+        assert_eq!(boundary.last_cell, u16::from(b'x'));
+        assert_eq!(boundary.second_last_cell, u16::from(b'x'));
+        assert_eq!(boundary.next_row_first, u16::from(b' '));
+        assert_eq!(boundary.next_row_last, u16::from(b' '));
+
+        let back = samples.iter().find(|s| s.keys_sent == typed + 1).unwrap();
+        assert_eq!(back.cursor, (columns - 1, 0));
+        assert_eq!(back.last_cell, u16::from(b' '));
+        assert_eq!(back.second_last_cell, u16::from(b'x'));
+        let left = samples.iter().find(|s| s.keys_sent == typed + 2).unwrap();
+        assert_eq!(left.cursor, (columns - 2, 0));
+        let right = samples.iter().find(|s| s.keys_sent == typed + 3).unwrap();
+        assert_eq!(right.cursor, (columns - 1, 0));
+    });
+}
+
+#[test]
+fn native_console_editor_redisplay_nonboundary_control() {
+    with_deferred_wrap_console(|console, _terminal, columns| {
+        let typed = (columns - 3) as usize;
+        let (result, samples) = editor_redisplay_samples(console, columns, typed);
+        assert_eq!(result, crate::ReadlineResult::Line(vec![b'x'; typed - 1]));
+
+        // One glyph short of the edge: erase-to-line-end still clears from
+        // the cursor, leaving the final glyph at columns - 2.
+        let control = samples.iter().find(|s| s.keys_sent == typed).unwrap();
+        assert_eq!(control.cursor, (columns - 1, 0));
+        assert_eq!(control.last_cell, u16::from(b' '));
+        assert_eq!(control.second_last_cell, u16::from(b'x'));
+        assert_eq!(control.next_row_first, u16::from(b' '));
+        assert_eq!(control.next_row_last, u16::from(b' '));
     });
 }

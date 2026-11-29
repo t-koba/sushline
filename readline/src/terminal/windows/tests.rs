@@ -245,7 +245,7 @@ fn exercise_native_console_lifecycle(console: &TestConsole) {
     );
     assert_ne!(console.mode(true) & ENABLE_WINDOW_INPUT, 0);
     assert_ne!(console.mode(false) & ENABLE_VIRTUAL_TERMINAL_PROCESSING, 0);
-    assert_ne!(console.mode(false) & DISABLE_NEWLINE_AUTO_RETURN, 0);
+    assert_eq!(console.mode(false) & DISABLE_NEWLINE_AUTO_RETURN, 0);
     assert_eq!(
         Terminal::new().enter_raw_mode().unwrap_err().kind(),
         io::ErrorKind::WouldBlock
@@ -616,6 +616,17 @@ fn native_console_deferred_wrap_cursor_at_edge() {
         console.assert_cursor(columns - 2, 0);
         terminal.write(&format!("\x1b[{columns}G")).unwrap();
         console.assert_cursor(columns - 1, 0);
+        assert_eq!(console.cell(0, 1), u16::from(b'X'));
+    });
+}
+
+#[test]
+fn native_console_bare_lf_keeps_implicit_carriage_return() {
+    with_deferred_wrap_console(|console, terminal, columns| {
+        terminal.enter_raw_mode().unwrap();
+        terminal.write(&"readline: ".repeat(8)).unwrap();
+        terminal.write("\n").unwrap();
+        console.assert_cursor(0, 1);
         assert_eq!(console.cell(0, 1), u16::from(b'X'));
     });
 }

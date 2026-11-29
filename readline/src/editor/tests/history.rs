@@ -131,6 +131,33 @@ fn revert_all_at_newline_commits_edited_entry_when_traversal_moves_away() {
 }
 
 #[test]
+fn revert_all_at_newline_commits_edited_entry_when_isearch_starts() {
+    // Ctrl-P, End, " EDIT", Ctrl-R, Ctrl-C: entering reverse isearch commits
+    // the edited recalled entry even though the option reverts on accept and
+    // no line is accepted.
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"\x10\x05 EDIT\x12\x03".to_vec(),
+    )]);
+    let mut history = History::new();
+    history.push("alpha old");
+    history.push("alpha new");
+    history.reset_cursor();
+    let mut editor = Editor::new(Config::default(), terminal, history);
+    editor
+        .load_inputrc_str("set revert-all-at-newline on")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap(),
+        ReadlineResult::Interrupted
+    );
+    assert_eq!(editor.history.entries()[0].line_bytes, b"alpha old");
+    assert_eq!(editor.history.entries()[1].line_bytes, b"alpha new EDIT");
+}
+
+#[test]
 fn accept_restores_original_entry_after_repeated_traversals_with_revert_enabled() {
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
         b"\x10\x05 EDIT\x10\x0e\x10\r".to_vec(),

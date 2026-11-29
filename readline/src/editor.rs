@@ -922,6 +922,41 @@ where
         (timeout > 0).then(|| Duration::from_millis(timeout as u64))
     }
 
+    /// Persist the displayed line into its history entry, recording the
+    /// entry's original state so accept-line can restore it when
+    /// `revert-all-at-newline` is enabled.
+    fn commit_history_edit(&mut self, state: &mut EditorState, index: usize) {
+        state.commit_pending_undo();
+        let original = if self.flag(BoolVariable::RevertAllAtNewline)
+            && !state
+                .committed_history_edits
+                .iter()
+                .any(|edit| edit.index == index)
+        {
+            self.history.get(index).map(|entry| {
+                (
+                    entry.line_bytes.clone(),
+                    entry.undo_list.clone(),
+                    entry.modified,
+                )
+            })
+        } else {
+            None
+        };
+        self.history
+            .set_line_bytes(index, state.buffer.as_bytes().to_vec());
+        self.history
+            .set_undo_list(index, state.undo_snapshot_lines());
+        if let Some((line_bytes, undo_list, modified)) = original {
+            state.committed_history_edits.push(CommittedHistoryEdit {
+                index,
+                line_bytes,
+                undo_list,
+                modified,
+            });
+        }
+    }
+
     /// Replace the buffer with a history line, preserving the edit left behind.
     ///
     /// The current history cursor normally identifies the entry represented by
@@ -950,34 +985,13 @@ where
         let same_source = source_is_current && source == target;
 
         if source_is_current && let Some(index) = source {
-            state.commit_pending_undo();
-            let line = state.buffer.as_bytes().to_vec();
-            let undo_list = state.undo_snapshot_lines();
-            if !same_source {
-                let original = self.history.get(index).map(|entry| {
-                    (
-                        entry.line_bytes.clone(),
-                        entry.undo_list.clone(),
-                        entry.modified,
-                    )
-                });
-                self.history.set_line_bytes(index, line);
-                if self.flag(BoolVariable::RevertAllAtNewline)
-                    && let Some((line_bytes, original_undo, modified)) = original
-                    && !state
-                        .committed_history_edits
-                        .iter()
-                        .any(|edit| edit.index == index)
-                {
-                    state.committed_history_edits.push(CommittedHistoryEdit {
-                        index,
-                        line_bytes,
-                        undo_list: original_undo,
-                        modified,
-                    });
-                }
+            if same_source {
+                state.commit_pending_undo();
+                self.history
+                    .set_undo_list(index, state.undo_snapshot_lines());
+            } else {
+                self.commit_history_edit(state, index);
             }
-            self.history.set_undo_list(index, undo_list);
         }
 
         // A line already owned by this entry is a no-op even when the buffer
@@ -1015,9 +1029,6 @@ where
     /// point-aware first match still belongs to the displayed line, which the
     /// caller records for the search state.
     pub(crate) fn commit_history_edit_before_search(&mut self, state: &mut EditorState) -> bool {
-        if self.flag(BoolVariable::RevertAllAtNewline) {
-            return false;
-        }
         let Some(index) = state.history_entry_index else {
             return false;
         };
@@ -1028,11 +1039,7 @@ where
         {
             return false;
         }
-        state.commit_pending_undo();
-        self.history
-            .set_line_bytes(index, state.buffer.as_bytes().to_vec());
-        self.history
-            .set_undo_list(index, state.undo_snapshot_lines());
+        self.commit_history_edit(state, index);
         true
     }
 

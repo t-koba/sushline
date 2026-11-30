@@ -68,10 +68,15 @@ where
                 } else if state.overwrite_mode {
                     state.buffer.backward_replace_char_with_space();
                     state.after_non_kill_command();
-                } else if !state.buffer.backward_delete_char() {
-                    self.ding()?;
-                    state.after_non_kill_command();
                 } else {
+                    let deleted = if self.char_motion_is_bytewise() {
+                        state.buffer.backward_delete_byte().is_some()
+                    } else {
+                        state.buffer.backward_delete_char()
+                    };
+                    if !deleted {
+                        self.ding()?;
+                    }
                     state.after_non_kill_command();
                 }
                 Ok(EditorOutcome::Continue)
@@ -375,7 +380,13 @@ where
         let forward = (arg >= 0) == nonnegative_is_forward;
         let mut killed = Vec::new();
         for _ in 0..arg.unsigned_abs() {
-            let part = if forward {
+            let part = if self.char_motion_is_bytewise() {
+                if forward {
+                    state.buffer.delete_byte()
+                } else {
+                    state.buffer.backward_delete_byte()
+                }
+            } else if forward {
                 state.buffer.delete_char_bytes()
             } else {
                 state.buffer.backward_delete_char_bytes()

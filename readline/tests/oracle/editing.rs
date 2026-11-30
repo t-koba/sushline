@@ -19898,6 +19898,30 @@ fn bash_and_sushline_byte_oriented_delete_char_removes_one_byte() {
         utf8_rc,
         &env,
     );
+    assert_bytewise_editing_bytes(
+        "byte-oriented backward delete removes one raw byte",
+        b"\xc3\xa4b\x01\x06\x7f\r",
+        b"\xa4b",
+        0,
+        byte_rc,
+        &env,
+    );
+    assert_bytewise_editing_bytes(
+        "byte-oriented counted delete forward",
+        b"\xc3\xa4bc\x01\x1b2\x04\r",
+        b"bc",
+        0,
+        byte_rc,
+        &env,
+    );
+    assert_bytewise_editing_bytes(
+        "byte-oriented counted delete backward",
+        b"\xc3\xa4bc\x01\x06\x06\x1b2\x7f\r",
+        b"bc",
+        0,
+        byte_rc,
+        &env,
+    );
 }
 
 #[test]

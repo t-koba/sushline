@@ -20230,3 +20230,57 @@ fn bash_and_sushline_vi_match_scan_and_failure_bells() {
         }
     }
 }
+
+#[test]
+fn bash_and_sushline_vi_first_print_trims_ascii_whitespace_only() {
+    let rc = "set editing-mode vi\nset input-meta on\nset convert-meta off\n";
+    let byte_rc = format!("{rc}set byte-oriented on\n");
+    for (desc, config, env, keys, expected) in [
+        (
+            "nonbreaking space",
+            rc,
+            &[("LC_ALL", "C.UTF-8")][..],
+            &b" \xc2\xa0ab\x1b^iX\r"[..],
+            " X\u{a0}ab",
+        ),
+        (
+            "ASCII space control",
+            rc,
+            &[("LC_ALL", "C.UTF-8")][..],
+            &b"  ab\x1b^iX\r"[..],
+            "  Xab",
+        ),
+        (
+            "em space",
+            rc,
+            &[("LC_ALL", "C.UTF-8")][..],
+            &b"\xe2\x80\x83ab\x1b^iX\r"[..],
+            "X\u{2003}ab",
+        ),
+        (
+            "C locale",
+            rc,
+            &[("LC_ALL", "C")][..],
+            &b" \xc2\xa0ab\x1b^iX\r"[..],
+            " X\u{a0}ab",
+        ),
+        (
+            "byte-oriented",
+            byte_rc.as_str(),
+            &[("LC_ALL", "C.UTF-8")][..],
+            &b" \xc2\xa0ab\x1b^iX\r"[..],
+            " X\u{a0}ab",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file_and_env(keys, config, env);
+        let sush = run_sushline_harness_with_inputrc_and_env(keys, config, env);
+        for (name, output) in [("bash", &bash), ("sushline", &sush)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{desc} {name} keys={keys:?}"
+            );
+            assert_eq!(bell_count(output), 0, "{desc} {name} keys={keys:?}");
+        }
+    }
+}

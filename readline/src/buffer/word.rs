@@ -1,5 +1,10 @@
 use super::LineBuffer;
 
+/// GNU Readline's `whitespace` predicate for vi motions: raw space or tab.
+fn is_vi_whitespace(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t'
+}
+
 /// Unicode decimal digits (general category Nd). Rust's `is_numeric` also
 /// includes other number categories such as U+00B2 and U+00BC, which GNU's
 /// Emacs word class leaves outside a word.
@@ -1603,11 +1608,14 @@ impl LineBuffer {
     }
 
     /// Move to first nonblank.
+    ///
+    /// GNU's `whitespace` for vi motions tests raw bytes, so only ASCII space
+    /// and tab count as indentation; non-ASCII whitespace begins a word.
     pub fn move_to_first_nonblank(&mut self) {
         self.point = self
-            .decoded_char_indices()
-            .into_iter()
-            .find_map(|(idx, ch)| (!ch.is_whitespace()).then_some(idx))
+            .bytes
+            .iter()
+            .position(|&byte| !is_vi_whitespace(byte))
             .unwrap_or(self.bytes.len());
     }
 

@@ -2346,3 +2346,49 @@ fn completion_prompts_follow_sigint_policy_without_losing_suffix() {
         }
     }
 }
+
+#[test]
+fn sigint_after_completion_confirm_abort_follows_policy() {
+    // A maintainer-confirmed GNU bug crashes after Ctrl-G at the completion
+    // confirmation prompt followed by SIGINT. Sushline has no shared cleanup
+    // argument to leave stale; pin that the whole sequence follows the
+    // configured interrupt policy and leaves usable input.
+    for policy in [
+        readline::SigintPolicy::Continue,
+        readline::SigintPolicy::Interrupted,
+    ] {
+        for signal_event in [false, true] {
+            let mut events = vec![
+                TerminalEvent::Bytes(b"abc".to_vec()),
+                TerminalEvent::Bytes(vec![0x0f]),
+                TerminalEvent::Bytes(vec![0x07]),
+            ];
+            if signal_event {
+                events.push(TerminalEvent::Signal(libc::SIGINT));
+                events.push(TerminalEvent::Bytes(b"X\r".to_vec()));
+            } else {
+                events.push(TerminalEvent::Bytes(b"\x03X\r".to_vec()));
+            }
+            let mut terminal = MemoryTerminal::with_events(events);
+            terminal.columns = 20;
+            let mut line = Editor::new(Config::default(), terminal, History::new());
+            line.set_sigint_policy(policy);
+            line.load_inputrc_str("\"\\C-o\": possible-completions\nset completion-query-items 1")
+                .unwrap();
+            let first = line
+                .read_line(Prompt::new("> "), &mut ManyCompletion)
+                .unwrap();
+            if policy == readline::SigintPolicy::Continue {
+                assert_eq!(first, ReadlineResult::Line(b"abcX".to_vec()));
+            } else {
+                assert_eq!(first, ReadlineResult::Interrupted);
+                assert_eq!(
+                    line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+                    ReadlineResult::Line(b"X".to_vec())
+                );
+            }
+            assert!(line.terminal().out.contains("Display all"));
+            assert!(line.terminal().out.contains("^C\r\n"));
+        }
+    }
+}

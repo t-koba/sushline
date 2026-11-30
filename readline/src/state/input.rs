@@ -51,6 +51,8 @@ pub(crate) struct InputState {
 pub(crate) struct PendingNamedCommand {
     pub(crate) query: String,
     pub(crate) invoking_key: Option<u8>,
+    /// Whether Backspace/DEL erased the visible `!` prefix at an empty query.
+    pub(crate) marker_hidden: bool,
     /// Bytes of a UTF-8 character that arrived in fragments.
     pub(crate) pending_bytes: Vec<u8>,
     /// Ctrl-V in the query quotes the next input byte.

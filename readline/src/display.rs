@@ -429,9 +429,10 @@ fn modified_prompt_mark(state: &EditorState, mark_modified: bool) -> &'static st
 fn named_command_prompt(state: &EditorState, mark_modified: bool) -> Option<String> {
     let pending = state.input.named_command.as_ref()?;
     Some(format!(
-        "{}{}!{}",
+        "{}{}{}{}",
         modified_prompt_mark(state, mark_modified),
         crate::buffer::escape_raw_marker(state.prompt.visible()),
+        if pending.marker_hidden { "" } else { "!" },
         escape_named_query_controls(&crate::buffer::escape_raw_marker(&pending.query))
     ))
 }

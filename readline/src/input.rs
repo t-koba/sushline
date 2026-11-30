@@ -2923,7 +2923,13 @@ where
                 if let Some(command) = state.input.named_command.as_mut() {
                     let removed =
                         command.pending_bytes.pop().is_some() || command.query.pop().is_some();
-                    state.input.changed_display |= removed;
+                    // GNU's empty-query erase backs over the visible `!`
+                    // prefix without ringing; subsequent query text remains
+                    // on that prompt-only line. Model the erased prefix so a
+                    // redraw preserves the measured screen row.
+                    let hide_marker = !removed && !command.marker_hidden;
+                    command.marker_hidden |= hide_marker;
+                    state.input.changed_display |= removed || hide_marker;
                 }
                 Ok(EditorOutcome::Continue)
             }

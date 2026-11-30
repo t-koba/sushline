@@ -16330,6 +16330,28 @@ fn bash_readline_and_sushline_clear_named_command_query_with_ctrl_u() {
 }
 
 #[test]
+fn bash_readline_and_sushline_delete_empty_named_command_query_with_backspace_or_del() {
+    if !host_carries_measured_release() {
+        eprintln!("Named-command empty-query erase behavior was measured on Readline 8.3");
+        return;
+    }
+    let inputrc = r#""\C-o": execute-named-command"#;
+    let row = "SUSHLINE_READY>abc";
+    for (key, label) in [(0x08, "Ctrl-H"), (0x7f, "DEL")] {
+        let mut keys = vec![0x0f, key];
+        keys.extend_from_slice(b"abc");
+        for (editor, output) in named_query_outputs(&keys, inputrc, &[], row) {
+            assert_screen_row(editor, &output, row);
+            assert_eq!(
+                bell_count(&output),
+                0,
+                "{label} on an empty named-command query must be silent for {editor}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_delete_named_command_query_with_ctrl_h() {
     if !host_carries_measured_release() {
         eprintln!("Named-command Ctrl-H editing was measured on Readline 8.3");

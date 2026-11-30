@@ -1313,6 +1313,28 @@ fn bash_readline_and_sushline_accept_same_revert_line_edit() {
 }
 
 #[test]
+fn emacs_revert_line_clears_the_undo_list_even_when_the_line_is_unchanged() {
+    let inputrc = r#"set editing-mode emacs
+set bell-style none
+"\C-xr": revert-line
+"\C-xu": undo"#;
+    for keys in [
+        b"abc\x18r\x18uX\r".as_slice(),
+        b"abc\x7fc\x18r\x18uX\r".as_slice(),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+        for (name, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some("X"),
+                "{name} keys={keys:?}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_accept_same_exchange_point_and_mark_edit() {
     let keys = b"abc\x01\x00\x05\x18\x18X\r";
     let bash = run_bash_readline(keys);

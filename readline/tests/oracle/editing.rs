@@ -10032,6 +10032,29 @@ fn bash_and_sushline_vi_cancelled_redo_survives_reads() {
 }
 
 #[test]
+fn bash_and_sushline_vi_insert_escape_dispatches_after_keyseq_timeout() {
+    let inputrc = concat!(
+        "set editing-mode vi\n",
+        "set show-mode-in-prompt on\n",
+        "set keyseq-timeout 100\n",
+    );
+    let before = b"a\x1b";
+    let after = b"aX\r";
+    let pause = Duration::from_millis(900);
+    let bash = run_bash_readline_paused_with_bindings(inputrc, before, pause, after);
+    let sushline = run_sushline_harness_paused_with_inputrc(inputrc, before, pause, after);
+
+    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+        assert_eq!(
+            accepted_line(output).as_deref(),
+            Some("aX"),
+            "{editor}: {output:?}"
+        );
+        assert_eq!(bell_count(output), 0, "{editor}: {output:?}");
+    }
+}
+
+#[test]
 fn bash_and_sushline_vi_replacement_esc_expires_on_keyseq_timeout() {
     // The ignored replacement ESC still introduces the next sequence when it
     // arrives promptly. After keyseq-timeout, GNU has expired that prefix and

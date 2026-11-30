@@ -1343,6 +1343,20 @@ where
             return self.handle_replace_input(state, bytes, hooks);
         }
 
+        // A binding may also prefix longer sequences (for example, vi-insert
+        // ESC and the terminal's ESC-prefixed cursor keys). While bytes are
+        // still arriving, the prefix wins; once keyseq-timeout expires, use
+        // the exact binding before treating its bytes as unbound input.
+        // Replacement ESC has its own timeout semantics: it is ignored and
+        // may still introduce a promptly arriving terminal sequence.
+        if !state.input.pending_replace_esc
+            && !state.input.pending_replace_esc_run
+            && let Some(binding) = self.keymap.lookup(self.keymap.current(), bytes).cloned()
+        {
+            state.input.prefix_meta_command_len = 0;
+            return self.apply_binding(state, binding, bytes, hooks);
+        }
+
         if matches!(self.keymap.current(), KeyMapName::ViCommand) {
             // GNU cancels a pending vi operator silently when the next key is
             // unbound; an ordinary unbound key would ring here.

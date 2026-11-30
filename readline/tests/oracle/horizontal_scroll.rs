@@ -420,6 +420,39 @@ fn bash_and_sushline_horizontal_scroll_matches_ambiguous_width() {
 }
 
 #[test]
+fn bash_and_sushline_match_combining_and_ambiguous_width_cursor_steps() {
+    if !c_utf8_locale_available() {
+        return;
+    }
+    for fixture in ["e\u{301}", "·"] {
+        let mut steps = vec![fixture.as_bytes().to_vec(), vec![0x01]]; // C-a
+        steps.extend(std::iter::repeat_n(vec![0x06], fixture.chars().count())); // C-f per scalar
+        let bash = checkpoints_with_locale(true, 80, "P>", &steps, "C.UTF-8");
+        let sushline = checkpoints_with_locale(false, 80, "P>", &steps, "C.UTF-8");
+        let expected = std::iter::once((format!("P>{fixture}"), 3))
+            .chain(std::iter::once((format!("P>{fixture}"), 2)))
+            .chain(std::iter::repeat_n(
+                (format!("P>{fixture}"), 3),
+                fixture.chars().count(),
+            ))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            bash, expected,
+            "GNU Bash 5.3 / Readline 8.3, fixture={fixture:?}"
+        );
+        assert_eq!(sushline, expected, "Sushline, fixture={fixture:?}");
+
+        let keys = [fixture.as_bytes(), b"\r"].concat();
+        let bash_accept =
+            run_bash_readline_with_bindings_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
+        let sushline_accept =
+            run_sushline_harness_with_inputrc_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
+        assert_eq!(accepted_line(&bash_accept).as_deref(), Some(fixture));
+        assert_eq!(accepted_line(&sushline_accept).as_deref(), Some(fixture));
+    }
+}
+
+#[test]
 fn bash_and_sushline_match_airplane_variation_selector_cursor_steps() {
     if !c_utf8_locale_available() {
         return;

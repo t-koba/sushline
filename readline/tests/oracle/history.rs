@@ -584,6 +584,20 @@ fn bash_readline_and_sushline_render_same_reverse_isearch_query_display() {
 
     assert_eq!(bash_search.as_deref(), Some(query_marker), "{bash}");
     assert_eq!(sushline_search.as_deref(), Some(query_marker), "{sushline}");
+    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+        let context = format!("{editor}: {output}");
+        assert_eq!(bell_count(output), 0, "Ctrl-G abort bells: {context}");
+        let query_prompt = output
+            .find("reverse-i-search")
+            .expect("the gated query prompt appears in the transcript");
+        let restored_prompt = output
+            .rfind(READY_PROMPT)
+            .expect("the original prompt is restored after abort");
+        assert!(
+            restored_prompt > query_prompt,
+            "prompt restoration: {context}"
+        );
+    }
     assert_eq!(accepted_line(&bash).as_deref(), Some(""), "{bash}");
     assert_eq!(accepted_line(&sushline).as_deref(), Some(""), "{sushline}");
 }

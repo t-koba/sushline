@@ -337,10 +337,16 @@ default Emacs abort binding and audible bells, and avoid belling commands or
 pending-input states. Sushline's built-in terminal reads the input it holds as
 a batch ([`terminal.rs`](readline/src/terminal.rs)); the editor dispatches it
 byte by byte and redraws after the batch ([`input.rs`](readline/src/input.rs)).
-This describes Sushline's input path, not GNU's internal processing. Current
-pinned oracle fixtures do not establish GNU incremental-search query-redraw
-cadence or batched-versus-split output parity. Sushline draws pending text
-before an interrupting key, so redisplay precedes the abort bell. An unfinished
+This describes Sushline's input path, not GNU's internal processing. The paired
+`bash_readline_and_sushline_render_same_reverse_isearch_query_display` fixture
+waits for the exact row `(reverse-i-search)`'a': alpha two` over history
+`alpha one`,
+`alpha two`, sends Ctrl-G only after that query is visible, and then accepts.
+Both editors restore the original prompt after the abort, ring no bells, and
+accept the empty line. This pins one query frame and abort path only; it does
+not establish GNU incremental-search redraw cadence or batched-versus-split
+output parity. Ctrl-G is not a BEL barrier in this search state. In other
+interrupting-key cases, Sushline can draw pending text before the abort bell. An unfinished
 paste cannot use Ctrl-G as a barrier because the key is payload until the
 terminator. Paste PTY tests in [`oracle/editing.rs`](readline/tests/oracle/editing.rs)
 checkpoint after the terminator and wait for an explicit completion marker

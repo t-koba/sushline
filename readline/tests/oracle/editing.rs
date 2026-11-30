@@ -225,6 +225,33 @@ fn pre_acceptance_bytes<'a>(output: &'a [u8], marker: &str) -> &'a [u8] {
     &output[..end]
 }
 
+/// Assert the exact row printed by an ambiguous named-command Tab listing.
+fn assert_named_command_candidate_row(
+    editor: &str,
+    output: &str,
+    keys: &[u8],
+    prefix: &str,
+    expected: &str,
+) {
+    assert_eq!(bell_count(output), 0, "{editor} keys={keys:?}: {output:?}");
+    assert!(
+        !output.contains("--More--"),
+        "{editor} paged the {prefix} candidate list: {output:?}"
+    );
+    let mut screen = Screen::new(24, 80);
+    screen.feed(output.as_bytes());
+    let candidate_rows: Vec<_> = screen
+        .rows_text()
+        .into_iter()
+        .filter(|row| row.starts_with(prefix))
+        .collect();
+    assert_eq!(
+        candidate_rows,
+        [expected],
+        "{editor} exact candidates for {prefix}: {output:?}"
+    );
+}
+
 #[test]
 fn bash_readline_and_sushline_accept_same_basic_emacs_edit() {
     let keys = b"abc\x01X\r";
@@ -2237,22 +2264,12 @@ fn bash_readline_and_sushline_list_ambiguous_named_command_candidates() {
             Some("Xabc"),
             "{name} keys={keys:?}: {output:?}"
         );
-        assert_eq!(bell_count(&output), 0, "{name} keys={keys:?}: {output:?}");
-        assert!(
-            !output.contains("--More--"),
-            "{name} paged the beginning-of candidate list: {output:?}"
-        );
-        let mut screen = Screen::new(24, 80);
-        screen.feed(output.as_bytes());
-        let candidate_rows: Vec<_> = screen
-            .rows_text()
-            .into_iter()
-            .filter(|row| row.starts_with("beginning-of-"))
-            .collect();
-        assert_eq!(
-            candidate_rows,
-            ["beginning-of-history  beginning-of-line"],
-            "{name} exact candidates for beginning-of-: {output:?}"
+        assert_named_command_candidate_row(
+            name,
+            &output,
+            keys,
+            "beginning-of-",
+            "beginning-of-history  beginning-of-line",
         );
     }
 }
@@ -2273,23 +2290,28 @@ fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
             Some("abcX"),
             "{name} keys={keys:?}: {output:?}"
         );
-        assert_eq!(bell_count(&output), 0, "{name} keys={keys:?}: {output:?}");
-        assert!(
-            !output.contains("--More--"),
-            "{name} paged the end-of candidate list: {output:?}"
+        assert_named_command_candidate_row(
+            name,
+            &output,
+            keys,
+            "end-of-",
+            "end-of-history  end-of-line",
         );
-        let mut screen = Screen::new(24, 80);
-        screen.feed(output.as_bytes());
-        let candidate_rows: Vec<_> = screen
-            .rows_text()
-            .into_iter()
-            .filter(|row| row.starts_with("end-of-"))
-            .collect();
-        assert_eq!(
-            candidate_rows,
-            ["end-of-history  end-of-line"],
-            "{name} exact candidates for end-of-: {output:?}"
-        );
+    }
+}
+
+#[test]
+fn bash_readline_and_sushline_list_history_search_named_command_candidates() {
+    if !host_carries_measured_release() {
+        eprintln!("Named-command history-search listing was measured on Readline 8.3");
+        return;
+    }
+    let inputrc = r#""\C-o": execute-named-command"#;
+    let keys = b"\x0fhistory-search-\t";
+    let row = "history-search-backward  history-search-forward";
+    for (editor, output) in named_query_outputs(keys, inputrc, &[], row) {
+        assert_screen_row(editor, &output, row);
+        assert_named_command_candidate_row(editor, &output, keys, "history-search-", row);
     }
 }
 

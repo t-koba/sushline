@@ -220,13 +220,12 @@ fn word_matcher(break_chars: Option<&str>, unicode: bool) -> impl Fn(char) -> bo
 }
 
 /// GNU word case commands use the declared host's one-to-one wide-character
-/// mappings. Rust supplies the base mapping; these tables record the measured
-/// glibc 2.36 C.UTF-8 corrections, including newer Unicode mappings and the
-/// Greek precomposed capitals.
-const GLIBC_UPPER_CORRECTIONS: &[(u32, u32)] = &[
+/// mappings. Rust supplies the base mapping. Scalars the measured glibc 2.36
+/// C.UTF-8 baseline leaves uncased are owned by `GLIBC_UNCASED_RUST_CASED`;
+/// only non-identity mappings need their own correction table.
+const GLIBC_UPPER_MAPPINGS: &[(u32, u32)] = &[
     (0x019B, 0x019B),
     (0x0264, 0x0264),
-    (0x1C8A, 0x1C8A),
     (0x1F80, 0x1F88),
     (0x1F81, 0x1F89),
     (0x1F82, 0x1F8A),
@@ -254,116 +253,8 @@ const GLIBC_UPPER_CORRECTIONS: &[(u32, u32)] = &[
     (0x1FB3, 0x1FBC),
     (0x1FC3, 0x1FCC),
     (0x1FF3, 0x1FFC),
-    (0xA7CD, 0xA7CD),
-    (0xA7CF, 0xA7CF),
     (0xA7D3, 0xA7D3),
     (0xA7D5, 0xA7D5),
-    (0xA7DB, 0xA7DB),
-    (0x10D70, 0x10D70),
-    (0x10D71, 0x10D71),
-    (0x10D72, 0x10D72),
-    (0x10D73, 0x10D73),
-    (0x10D74, 0x10D74),
-    (0x10D75, 0x10D75),
-    (0x10D76, 0x10D76),
-    (0x10D77, 0x10D77),
-    (0x10D78, 0x10D78),
-    (0x10D79, 0x10D79),
-    (0x10D7A, 0x10D7A),
-    (0x10D7B, 0x10D7B),
-    (0x10D7C, 0x10D7C),
-    (0x10D7D, 0x10D7D),
-    (0x10D7E, 0x10D7E),
-    (0x10D7F, 0x10D7F),
-    (0x10D80, 0x10D80),
-    (0x10D81, 0x10D81),
-    (0x10D82, 0x10D82),
-    (0x10D83, 0x10D83),
-    (0x10D84, 0x10D84),
-    (0x10D85, 0x10D85),
-    (0x16EBB, 0x16EBB),
-    (0x16EBC, 0x16EBC),
-    (0x16EBD, 0x16EBD),
-    (0x16EBE, 0x16EBE),
-    (0x16EBF, 0x16EBF),
-    (0x16EC0, 0x16EC0),
-    (0x16EC1, 0x16EC1),
-    (0x16EC2, 0x16EC2),
-    (0x16EC3, 0x16EC3),
-    (0x16EC4, 0x16EC4),
-    (0x16EC5, 0x16EC5),
-    (0x16EC6, 0x16EC6),
-    (0x16EC7, 0x16EC7),
-    (0x16EC8, 0x16EC8),
-    (0x16EC9, 0x16EC9),
-    (0x16ECA, 0x16ECA),
-    (0x16ECB, 0x16ECB),
-    (0x16ECC, 0x16ECC),
-    (0x16ECD, 0x16ECD),
-    (0x16ECE, 0x16ECE),
-    (0x16ECF, 0x16ECF),
-    (0x16ED0, 0x16ED0),
-    (0x16ED1, 0x16ED1),
-    (0x16ED2, 0x16ED2),
-    (0x16ED3, 0x16ED3),
-];
-
-const GLIBC_LOWER_CORRECTIONS: &[(u32, u32)] = &[
-    (0x1C89, 0x1C89),
-    (0xA7CB, 0xA7CB),
-    (0xA7CC, 0xA7CC),
-    (0xA7CE, 0xA7CE),
-    (0xA7D2, 0xA7D2),
-    (0xA7D4, 0xA7D4),
-    (0xA7DA, 0xA7DA),
-    (0xA7DC, 0xA7DC),
-    (0x10D50, 0x10D50),
-    (0x10D51, 0x10D51),
-    (0x10D52, 0x10D52),
-    (0x10D53, 0x10D53),
-    (0x10D54, 0x10D54),
-    (0x10D55, 0x10D55),
-    (0x10D56, 0x10D56),
-    (0x10D57, 0x10D57),
-    (0x10D58, 0x10D58),
-    (0x10D59, 0x10D59),
-    (0x10D5A, 0x10D5A),
-    (0x10D5B, 0x10D5B),
-    (0x10D5C, 0x10D5C),
-    (0x10D5D, 0x10D5D),
-    (0x10D5E, 0x10D5E),
-    (0x10D5F, 0x10D5F),
-    (0x10D60, 0x10D60),
-    (0x10D61, 0x10D61),
-    (0x10D62, 0x10D62),
-    (0x10D63, 0x10D63),
-    (0x10D64, 0x10D64),
-    (0x10D65, 0x10D65),
-    (0x16EA0, 0x16EA0),
-    (0x16EA1, 0x16EA1),
-    (0x16EA2, 0x16EA2),
-    (0x16EA3, 0x16EA3),
-    (0x16EA4, 0x16EA4),
-    (0x16EA5, 0x16EA5),
-    (0x16EA6, 0x16EA6),
-    (0x16EA7, 0x16EA7),
-    (0x16EA8, 0x16EA8),
-    (0x16EA9, 0x16EA9),
-    (0x16EAA, 0x16EAA),
-    (0x16EAB, 0x16EAB),
-    (0x16EAC, 0x16EAC),
-    (0x16EAD, 0x16EAD),
-    (0x16EAE, 0x16EAE),
-    (0x16EAF, 0x16EAF),
-    (0x16EB0, 0x16EB0),
-    (0x16EB1, 0x16EB1),
-    (0x16EB2, 0x16EB2),
-    (0x16EB3, 0x16EB3),
-    (0x16EB4, 0x16EB4),
-    (0x16EB5, 0x16EB5),
-    (0x16EB6, 0x16EB6),
-    (0x16EB7, 0x16EB7),
-    (0x16EB8, 0x16EB8),
 ];
 
 fn simple_case_mapping(ch: char, corrections: &[(u32, u32)]) -> Option<char> {
@@ -375,7 +266,10 @@ fn simple_case_mapping(ch: char, corrections: &[(u32, u32)]) -> Option<char> {
 }
 
 fn gnu_uppercase_char(ch: char) -> char {
-    if let Some(mapped) = simple_case_mapping(ch, GLIBC_UPPER_CORRECTIONS) {
+    if in_scalar_ranges(ch as u32, GLIBC_UNCASED_RUST_CASED) {
+        return ch;
+    }
+    if let Some(mapped) = simple_case_mapping(ch, GLIBC_UPPER_MAPPINGS) {
         return mapped;
     }
     let mut mapped = ch.to_uppercase();
@@ -389,8 +283,8 @@ fn is_combining_mark(ch: char) -> bool {
 }
 
 fn gnu_lowercase_char(ch: char) -> char {
-    if let Some(mapped) = simple_case_mapping(ch, GLIBC_LOWER_CORRECTIONS) {
-        return mapped;
+    if in_scalar_ranges(ch as u32, GLIBC_UNCASED_RUST_CASED) {
+        return ch;
     }
     let mut mapped = ch.to_lowercase();
     let first = mapped.next().unwrap_or(ch);
@@ -2271,5 +2165,44 @@ impl LineBuffer {
         }
         let start = command_word_start(&self.bytes, end);
         Some((start, end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The measured glibc 2.36 C.UTF-8 corrections have one owner: a scalar
+    /// in the uncased ranges is fixed by that range alone, so conversion and
+    /// classification cannot diverge when the table is updated.
+    #[test]
+    fn gnu_case_corrections_have_one_owner() {
+        for value in 0u32..=0x10FFFF {
+            let Some(ch) = char::from_u32(value) else {
+                continue;
+            };
+            if in_scalar_ranges(value, GLIBC_UNCASED_RUST_CASED) {
+                assert!(
+                    !gnu_cased(ch),
+                    "uncased range still classified: {value:04X}"
+                );
+                assert_eq!(
+                    gnu_uppercase_char(ch),
+                    ch,
+                    "uncased range has an upper map: {value:04X}"
+                );
+                assert_eq!(
+                    gnu_lowercase_char(ch),
+                    ch,
+                    "uncased range has a lower map: {value:04X}"
+                );
+            }
+        }
+        for &(value, mapped) in GLIBC_UPPER_MAPPINGS {
+            assert!(
+                mapped != value || !in_scalar_ranges(value, GLIBC_UNCASED_RUST_CASED),
+                "identity mapping duplicated in an uncased range: {value:04X}"
+            );
+        }
     }
 }

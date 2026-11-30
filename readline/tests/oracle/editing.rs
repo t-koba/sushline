@@ -576,6 +576,25 @@ fn bash_readline_and_sushline_accept_same_kill_and_yank_edit() {
 }
 
 #[test]
+fn bash_readline_and_sushline_yank_sets_mark_before_exchange() {
+    // Killing `tail`, setting the mark at byte 1, yanking at byte 3 and
+    // exchanging point and mark must leave point at the start of the yank in
+    // both editors. Without the exchange, both simply keep typing at the end.
+    let with_exchange = b"tail\x15pre\x01\x06\x00\x05\x19\x18\x18X\r";
+    let control = b"tail\x15pre\x01\x06\x00\x05\x19X\r";
+
+    let bash = run_bash_readline_with_bindings(with_exchange, "");
+    let sushline = run_sushline_harness_with_inputrc(with_exchange, "");
+    assert_eq!(accepted_line(&bash), Some("preXtail".to_string()), "{bash}");
+    assert_eq!(accepted_line(&sushline), accepted_line(&bash), "{sushline}");
+
+    let bash = run_bash_readline_with_bindings(control, "");
+    let sushline = run_sushline_harness_with_inputrc(control, "");
+    assert_eq!(accepted_line(&bash), Some("pretailX".to_string()), "{bash}");
+    assert_eq!(accepted_line(&sushline), accepted_line(&bash), "{sushline}");
+}
+
+#[test]
 fn bash_readline_and_sushline_keep_last_macro_across_reads() {
     let keys = b"\x18(ab\x18)\r\x18e\r";
     let bash = run_bash_readline_two_reads_with_inputrc_file_and_history(keys, "", &[]);

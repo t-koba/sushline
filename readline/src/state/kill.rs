@@ -74,7 +74,12 @@ impl EditorState {
             self.kill.last_yank = None;
             return false;
         };
+        let start = self.buffer.point();
         self.yank_from_index(index, false);
+        // GNU's Emacs yank leaves the mark at the start of the inserted text,
+        // so exchange-point-and-mark returns there. Vi put uses a separate
+        // path and keeps its own point/mark behavior.
+        self.mark = Some(start);
         true
     }
 

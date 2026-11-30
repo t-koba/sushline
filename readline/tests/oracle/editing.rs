@@ -2301,6 +2301,43 @@ fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
 }
 
 #[test]
+fn bash_readline_and_sushline_list_forward_named_command_candidates() {
+    if !host_carries_measured_release() {
+        eprintln!("Named-command forward-prefix listing was measured on Readline 8.3");
+        return;
+    }
+    let inputrc = r#""\C-o": execute-named-command"#;
+    let keys = b"\x0fforward-\t";
+    for (editor, output) in named_query_outputs(keys, inputrc, &[], "forward-char") {
+        assert_eq!(bell_count(&output), 0, "{editor} keys={keys:?}: {output:?}");
+        assert!(
+            !output.contains("--More--"),
+            "{editor} paged the forward candidate list: {output:?}"
+        );
+        let mut screen = Screen::new(24, 80);
+        screen.feed(output.as_bytes());
+        let rows = screen.rows_text();
+        assert!(
+            rows.iter().any(|row| row == "SUSHLINE_READY>!forward-"),
+            "{editor} must keep the query visible after listing: {output:?}"
+        );
+        let candidate_rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| row.starts_with("forward-"))
+            .collect();
+        assert_eq!(
+            candidate_rows,
+            [
+                "forward-backward-delete-char  forward-search-history",
+                "forward-byte                  forward-word",
+                "forward-char",
+            ],
+            "{editor} exact candidates for forward-: {output:?}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_list_history_search_named_command_candidates() {
     if !host_carries_measured_release() {
         eprintln!("Named-command history-search listing was measured on Readline 8.3");

@@ -1358,6 +1358,28 @@ set bell-style none
 }
 
 #[test]
+fn kill_word_leaves_the_mark_at_point() {
+    for (keys, expected) in [
+        (
+            b"abcdef\x01\x00\x06\x06\x06\x1bd\x18\x18X\r".as_slice(),
+            "abcX",
+        ),
+        (b"abcdef\x01\x00\x05\x1bd\x18\x18X\r".as_slice(), "abcdefX"),
+        (b"a-b\x01\x00\x06\x1bd\x18\x18X\r".as_slice(), "aX"),
+    ] {
+        let bash = run_bash_readline(keys);
+        let sushline = run_sushline_harness(keys);
+        for (name, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{name} keys={keys:?}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_accept_same_exchange_point_and_mark_edit() {
     let keys = b"abc\x01\x00\x05\x18\x18X\r";
     let bash = run_bash_readline(keys);

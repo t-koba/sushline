@@ -183,6 +183,12 @@ fn gnu_lowercase_char(ch: char) -> char {
     }
 }
 
+/// Identity-mapped letters that the declared GNU host still classifies as
+/// cased under C.UTF-8, unlike the broader Rust `is_lowercase` classification.
+fn gnu_identity_cased(ch: char) -> bool {
+    matches!(ch, '\u{00aa}' | '\u{00ba}')
+}
+
 /// GNU's vi word commands classify only ASCII letters, digits and underscore
 /// as word characters in a UTF-8 locale; emacs word commands keep the Unicode
 /// class there, so vi motions need their own matcher.
@@ -870,8 +876,7 @@ impl LineBuffer {
         };
         let upper = gnu_uppercase_char(ch).to_string();
         let lower = gnu_lowercase_char(ch).to_string();
-        let cased = ch.is_lowercase()
-            || ch.is_uppercase()
+        let cased = gnu_identity_cased(ch)
             || ch.to_uppercase().ne(std::iter::once(ch))
             || ch.to_lowercase().ne(std::iter::once(ch));
         if !cased {
@@ -881,6 +886,16 @@ impl LineBuffer {
             // whole run to the base when the base is final; a run with no base
             // rings, as does a final uncased character.
             let first_end = self.point + ch.len_utf8();
+            let cluster_end = self
+                .next_grapheme_boundary_checked(self.point)
+                .unwrap_or(first_end);
+            if cluster_end > first_end && !is_grapheme_extend(ch) && ch != '\u{200d}' {
+                if cluster_end < self.bytes.len() {
+                    self.point = cluster_end;
+                    return false;
+                }
+                return true;
+            }
             let mut skip_end = first_end;
             if is_grapheme_extend(ch) || ch == '\u{200d}' {
                 let cluster_end = self

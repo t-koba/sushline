@@ -518,18 +518,12 @@ fn bash_readline_and_sushline_revert_line_after_prefix_history_search() {
     );
 }
 
-#[test]
-fn bash_readline_and_sushline_render_same_reverse_isearch_query_display() {
-    let history = ["alpha one", "alpha two"];
-    let query_marker = "(reverse-i-search)`a': alpha two";
-    // Wait for the terminal model to show the exact nonempty query row before
-    // aborting; the empty-query redraw cannot satisfy this screen-state barrier.
-    let steps_before_query = [
-        (READY_PROMPT, &b"\x12"[..]),
-        ("reverse-i-search", &b"a"[..]),
-    ];
-    let steps_after_query = [(READY_PROMPT, &b"\r"[..])];
-
+fn run_reverse_isearch_display(
+    history: &[&str],
+    steps_before_rows: &[(&str, &[u8])],
+    screen_rows: &[(&str, &[u8])],
+    steps_after_rows: &[(&str, &[u8])],
+) -> (String, String) {
     let dir = tempfile::tempdir().expect("isearch display tempdir");
     let inputrc_path = dir.path().join("inputrc");
     fs::write(&inputrc_path, "").expect("write isearch display inputrc");
@@ -549,25 +543,45 @@ fn bash_readline_and_sushline_render_same_reverse_isearch_query_display() {
             r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
-    let bash = run_pty_steps_until_screen_row(
+    let bash = run_pty_steps_until_screen_rows(
         bash_command,
-        &steps_before_query,
-        query_marker,
-        b"\x07",
-        &steps_after_query,
+        steps_before_rows,
+        screen_rows,
+        steps_after_rows,
         "SUSHLINE_ACCEPTED:",
     );
 
     let mut sushline_command = sushline_harness_command();
     sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
     sushline_command.env("SUSHLINE_HISTORY", history.join("\n"));
-    let sushline = run_pty_steps_until_screen_row(
+    let sushline = run_pty_steps_until_screen_rows(
         sushline_command,
-        &steps_before_query,
-        query_marker,
-        b"\x07",
-        &steps_after_query,
+        steps_before_rows,
+        screen_rows,
+        steps_after_rows,
         "SUSHLINE_ACCEPTED:",
+    );
+    (bash, sushline)
+}
+
+#[test]
+fn bash_readline_and_sushline_render_same_reverse_isearch_query_display() {
+    let history = ["alpha one", "alpha two"];
+    let query_marker = "(reverse-i-search)`a': alpha two";
+    // Wait for the terminal model to show the exact nonempty query row before
+    // aborting; the empty-query redraw cannot satisfy this screen-state barrier.
+    let steps_before_query = [
+        (READY_PROMPT, &b"\x12"[..]),
+        ("reverse-i-search", &b"a"[..]),
+    ];
+    let steps_after_query = [(READY_PROMPT, &b"\r"[..])];
+
+    let screen_rows = [(query_marker, &b"\x07"[..])];
+    let (bash, sushline) = run_reverse_isearch_display(
+        &history,
+        &steps_before_query,
+        &screen_rows,
+        &steps_after_query,
     );
 
     let screen = super::screen::Screen::new(24, 80);
@@ -614,42 +628,11 @@ fn bash_readline_and_sushline_render_split_reverse_isearch_query_progression() {
     let screen_rows = [(a_row, &b"b"[..]), (ab_row, &b"\x07"[..])];
     let steps_after_rows = [(READY_PROMPT, &b"\r"[..])];
 
-    let dir = tempfile::tempdir().expect("split isearch tempdir");
-    let inputrc_path = dir.path().join("inputrc");
-    fs::write(&inputrc_path, "").expect("write split isearch inputrc");
-    let seed = history
-        .iter()
-        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-        .collect::<Vec<_>>()
-        .join("; ");
-    let mut bash_command = portable_pty::CommandBuilder::new("bash");
-    bash_command.env("INPUTRC", inputrc_path.as_os_str());
-    bash_command.args([
-        "--noprofile",
-        "--norc",
-        "-i",
-        "-c",
-        &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-        ),
-    ]);
-    let bash = run_pty_steps_until_screen_rows(
-        bash_command,
+    let (bash, sushline) = run_reverse_isearch_display(
+        &history,
         &steps_before_rows,
         &screen_rows,
         &steps_after_rows,
-        "SUSHLINE_ACCEPTED:",
-    );
-
-    let mut sushline_command = sushline_harness_command();
-    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sushline_command.env("SUSHLINE_HISTORY", history.join("\n"));
-    let sushline = run_pty_steps_until_screen_rows(
-        sushline_command,
-        &steps_before_rows,
-        &screen_rows,
-        &steps_after_rows,
-        "SUSHLINE_ACCEPTED:",
     );
 
     for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
@@ -664,6 +647,37 @@ fn bash_readline_and_sushline_render_split_reverse_isearch_query_progression() {
         assert!(
             restored_prompt > query_prompt,
             "prompt restoration after both query rows: {context}"
+        );
+        assert_eq!(accepted_line(output).as_deref(), Some(""), "{context}");
+    }
+}
+
+#[test]
+fn bash_readline_and_sushline_render_batched_reverse_isearch_query_display() {
+    let history = ["abacus one", "abacus two"];
+    let ab_row = "(reverse-i-search)`ab': abacus two";
+    let steps_before_rows = [(READY_PROMPT, &b"\x12ab"[..])];
+    let screen_rows = [(ab_row, &b"\x07"[..])];
+    let steps_after_rows = [(READY_PROMPT, &b"\r"[..])];
+    let (bash, sushline) = run_reverse_isearch_display(
+        &history,
+        &steps_before_rows,
+        &screen_rows,
+        &steps_after_rows,
+    );
+
+    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+        let context = format!("{editor}: {output}");
+        assert_eq!(bell_count(output), 0, "Ctrl-G abort bells: {context}");
+        let query_prompt = output
+            .find("reverse-i-search")
+            .expect("the gated batched query prompt appears in the transcript");
+        let restored_prompt = output
+            .rfind(READY_PROMPT)
+            .expect("the original prompt is restored after abort");
+        assert!(
+            restored_prompt > query_prompt,
+            "prompt restoration after batched query: {context}"
         );
         assert_eq!(accepted_line(output).as_deref(), Some(""), "{context}");
     }

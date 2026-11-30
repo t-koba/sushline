@@ -346,9 +346,12 @@ Both editors restore the original prompt after the abort, ring no bells, and
 accept the empty line. This pins one query frame and abort path only. The paired
 `bash_readline_and_sushline_render_split_reverse_isearch_query_progression`
 fixture then gates query `a` and query `ab` on their exact visible rows before
-aborting; both rows are observable in that split-key session. This does not
-establish general GNU redraw cadence or batched-versus-split output parity.
-Ctrl-G is not a BEL barrier in this search state. In other
+aborting; both rows are observable in that split-key session. The paired
+`bash_readline_and_sushline_render_batched_reverse_isearch_query_display`
+fixture sends `C-rab` in one PTY write and gates the same final `ab` row before
+aborting; the row and abort result also match there. These fixtures do not
+establish raw redisplay-byte parity or general GNU redraw cadence. Ctrl-G is
+not a BEL barrier in this search state. In other
 interrupting-key cases, Sushline can draw pending text before the abort bell. An unfinished
 paste cannot use Ctrl-G as a barrier because the key is payload until the
 terminator. Paste PTY tests in [`oracle/editing.rs`](readline/tests/oracle/editing.rs)

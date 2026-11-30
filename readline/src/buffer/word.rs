@@ -138,6 +138,32 @@ fn word_matcher(break_chars: Option<&str>, unicode: bool) -> impl Fn(char) -> bo
     }
 }
 
+/// GNU word case commands use one-to-one wide-character conversion. Rust's
+/// full mappings expand some scalars into several (ß to SS, İ to i plus a
+/// combining dot); GNU leaves letter expansions unchanged.
+fn gnu_uppercase_char(ch: char) -> char {
+    let mut mapped = ch.to_uppercase();
+    let first = mapped.next().unwrap_or(ch);
+    if mapped.next().is_none() { first } else { ch }
+}
+
+fn is_combining_mark(ch: char) -> bool {
+    matches!(ch as u32,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
+/// Rust lowers İ to `i` plus a combining dot; GNU's simple mapping keeps only
+/// the base letter. Other multi-letter expansions are left as they are.
+fn gnu_lowercase_char(ch: char) -> char {
+    let mut mapped = ch.to_lowercase();
+    let first = mapped.next().unwrap_or(ch);
+    if mapped.all(is_combining_mark) {
+        first
+    } else {
+        ch
+    }
+}
+
 /// GNU's vi word commands classify only ASCII letters, digits and underscore
 /// as word characters in a UTF-8 locale; emacs word commands keep the Unicode
 /// class there, so vi motions need their own matcher.
@@ -150,9 +176,9 @@ fn vi_word_matcher(break_chars: Option<&str>) -> impl Fn(char) -> bool + Copy + 
 
 fn capitalize_word_char(index: usize, ch: char) -> String {
     if index == 0 {
-        ch.to_uppercase().collect()
+        gnu_uppercase_char(ch).to_string()
     } else {
-        ch.to_lowercase().collect()
+        gnu_lowercase_char(ch).to_string()
     }
 }
 
@@ -581,7 +607,7 @@ impl LineBuffer {
     /// Upcase word.
     pub fn upcase_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
         self.map_next_word_by(word_matcher(break_chars, unicode), |_, ch| {
-            ch.to_uppercase().collect()
+            gnu_uppercase_char(ch).to_string()
         })
     }
 
@@ -601,14 +627,14 @@ impl LineBuffer {
         unicode: bool,
     ) -> bool {
         self.map_previous_words_by(count, word_matcher(break_chars, unicode), |_, ch| {
-            ch.to_uppercase().collect()
+            gnu_uppercase_char(ch).to_string()
         })
     }
 
     /// Downcase word.
     pub fn downcase_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
         self.map_next_word_by(word_matcher(break_chars, unicode), |_, ch| {
-            ch.to_lowercase().collect()
+            gnu_lowercase_char(ch).to_string()
         })
     }
 
@@ -628,7 +654,7 @@ impl LineBuffer {
         unicode: bool,
     ) -> bool {
         self.map_previous_words_by(count, word_matcher(break_chars, unicode), |_, ch| {
-            ch.to_lowercase().collect()
+            gnu_lowercase_char(ch).to_string()
         })
     }
 

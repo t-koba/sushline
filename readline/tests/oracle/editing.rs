@@ -20114,3 +20114,44 @@ fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
         assert_bytewise_editing_bytes(name, keys, expected, 0, byte_rc, &env);
     }
 }
+
+#[test]
+fn word_case_uses_one_to_one_unicode_mapping() {
+    let inputrc = "set editing-mode emacs\nset input-meta on\nset convert-meta off\n\"\\C-a\": beginning-of-line\n\"\\C-xu\": upcase-word\n\"\\C-xd\": downcase-word\n\"\\C-xc\": capitalize-word\n\"\\C-m\": accept-line\n";
+    let env = [("LC_ALL", "C.UTF-8")];
+    for (desc, keys, expected) in [
+        ("ascii upcase", &b"stra\x01\x18u\r"[..], &b"STRA"[..]),
+        (
+            "sharp s upcase",
+            &b"stra\xc3\x9fe\x01\x18u\r"[..],
+            &b"STRA\xc3\x9fE"[..],
+        ),
+        (
+            "leading sharp s upcase",
+            &b"\xc3\x9fa\x01\x18u\r"[..],
+            &b"\xc3\x9fA"[..],
+        ),
+        (
+            "dotted I downcase",
+            &b"\xc4\xb0STANBUL\x01\x18d\r"[..],
+            &b"istanbul"[..],
+        ),
+        (
+            "trailing dotted I downcase",
+            &b"a\xc4\xb0\x01\x18d\r"[..],
+            &b"ai"[..],
+        ),
+        (
+            "leading sharp s capitalize",
+            &b"\xc3\x9fa\x01\x18c\r"[..],
+            &b"\xc3\x9fa"[..],
+        ),
+        (
+            "trailing dotted I capitalize",
+            &b"a\xc4\xb0\x01\x18c\r"[..],
+            &b"Ai"[..],
+        ),
+    ] {
+        assert_bytewise_editing_bytes(desc, keys, expected, 0, inputrc, &env);
+    }
+}

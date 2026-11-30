@@ -10032,6 +10032,60 @@ fn bash_and_sushline_vi_cancelled_redo_survives_reads() {
 }
 
 #[test]
+fn bash_and_sushline_exact_prefix_binding_uses_timeout_or_longer_sequence() {
+    use portable_pty::CommandBuilder;
+
+    let inputrc = concat!(
+        "set keyseq-timeout 100\n",
+        "\"\\C-x\": backward-char\n",
+        "\"\\C-x\\C-a\": accept-line\n",
+    );
+
+    let before = b"ab\x18";
+    let after = b"X\r";
+    let pause = Duration::from_millis(900);
+    let dir = tempfile::tempdir().expect("prefix timeout inputrc root");
+    let path = dir.path().join("inputrc");
+    fs::write(&path, inputrc).expect("write prefix timeout inputrc");
+    let mut bash = CommandBuilder::new("bash");
+    bash.env("HOME", dir.path());
+    bash.env("HISTFILE", dir.path().join("history"));
+    bash.env("INPUTRC", &path);
+    bash.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        &format!(
+            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+            READY_PROMPT
+        ),
+    ]);
+    let bash = run_pty_paused_until(bash, before, pause, after, "SUSHLINE_ACCEPTED:");
+    let mut sushline = sushline_harness_command();
+    sushline.env("SUSHLINE_INPUTRC", inputrc);
+    sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sushline.env("SUSHLINE_HISTORY", "");
+    let sushline = run_pty_paused_until(sushline, before, pause, after, "SUSHLINE_ACCEPTED:");
+    assert_eq!(accepted_line(&bash).as_deref(), Some("aXb"), "{bash:?}");
+    assert_eq!(
+        accepted_line(&sushline).as_deref(),
+        Some("aXb"),
+        "{sushline:?}"
+    );
+
+    let keys = b"ab\x18\x01";
+    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
+    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+    assert_eq!(accepted_line(&bash).as_deref(), Some("ab"), "{bash:?}");
+    assert_eq!(
+        accepted_line(&sushline).as_deref(),
+        Some("ab"),
+        "{sushline:?}"
+    );
+}
+
+#[test]
 fn bash_and_sushline_vi_insert_escape_dispatches_after_keyseq_timeout() {
     let inputrc = concat!(
         "set editing-mode vi\n",

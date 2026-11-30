@@ -1923,12 +1923,31 @@ pub(super) fn run_pty_steps_until_screen_row(
     steps_after_row: &[(&str, &[u8])],
     stop_marker: &str,
 ) -> String {
-    let mut steps = byte_steps(steps_before_row);
-    steps.push(PtyInputStep {
-        marker: PtyStepMarker::ScreenRow(row_marker),
-        keys: after_row_keys,
-    });
-    steps.extend(byte_steps(steps_after_row));
+    run_pty_steps_until_screen_rows(
+        command,
+        steps_before_row,
+        &[(row_marker, after_row_keys)],
+        steps_after_row,
+        stop_marker,
+    )
+}
+
+/// Sends each screen-gated input only after its exact row is visible. This
+/// keeps multi-key redisplay observations causal without using elapsed time or
+/// inferring a frame boundary from terminal silence.
+pub(super) fn run_pty_steps_until_screen_rows(
+    command: CommandBuilder,
+    steps_before_rows: &[(&str, &[u8])],
+    screen_rows: &[(&str, &[u8])],
+    steps_after_rows: &[(&str, &[u8])],
+    stop_marker: &str,
+) -> String {
+    let mut steps = byte_steps(steps_before_rows);
+    steps.extend(screen_rows.iter().map(|(row, keys)| PtyInputStep {
+        marker: PtyStepMarker::ScreenRow(row),
+        keys,
+    }));
+    steps.extend(byte_steps(steps_after_rows));
     lossy_output(&run_pty_input_steps_in_dir_with_size_raw_until_count(
         command,
         &steps,

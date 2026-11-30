@@ -603,6 +603,73 @@ fn bash_readline_and_sushline_render_same_reverse_isearch_query_display() {
 }
 
 #[test]
+fn bash_readline_and_sushline_render_split_reverse_isearch_query_progression() {
+    let history = ["abacus one", "abacus two"];
+    let a_row = "(reverse-i-search)`a': abacus two";
+    let ab_row = "(reverse-i-search)`ab': abacus two";
+    let steps_before_rows = [
+        (READY_PROMPT, &b"\x12"[..]),
+        ("reverse-i-search", &b"a"[..]),
+    ];
+    let screen_rows = [(a_row, &b"b"[..]), (ab_row, &b"\x07"[..])];
+    let steps_after_rows = [(READY_PROMPT, &b"\r"[..])];
+
+    let dir = tempfile::tempdir().expect("split isearch tempdir");
+    let inputrc_path = dir.path().join("inputrc");
+    fs::write(&inputrc_path, "").expect("write split isearch inputrc");
+    let seed = history
+        .iter()
+        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut bash_command = portable_pty::CommandBuilder::new("bash");
+    bash_command.env("INPUTRC", inputrc_path.as_os_str());
+    bash_command.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        &format!(
+            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+        ),
+    ]);
+    let bash = run_pty_steps_until_screen_rows(
+        bash_command,
+        &steps_before_rows,
+        &screen_rows,
+        &steps_after_rows,
+        "SUSHLINE_ACCEPTED:",
+    );
+
+    let mut sushline_command = sushline_harness_command();
+    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sushline_command.env("SUSHLINE_HISTORY", history.join("\n"));
+    let sushline = run_pty_steps_until_screen_rows(
+        sushline_command,
+        &steps_before_rows,
+        &screen_rows,
+        &steps_after_rows,
+        "SUSHLINE_ACCEPTED:",
+    );
+
+    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+        let context = format!("{editor}: {output}");
+        assert_eq!(bell_count(output), 0, "Ctrl-G abort bells: {context}");
+        let query_prompt = output
+            .find("reverse-i-search")
+            .expect("the gated query prompt appears in the transcript");
+        let restored_prompt = output
+            .rfind(READY_PROMPT)
+            .expect("the original prompt is restored after abort");
+        assert!(
+            restored_prompt > query_prompt,
+            "prompt restoration after both query rows: {context}"
+        );
+        assert_eq!(accepted_line(output).as_deref(), Some(""), "{context}");
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_history_search_forward_newest_failure() {
     let inputrc = r#""\C-t": history-search-forward"#;
     let history = ["alpha one", "beta", "alpha two", "alpha three"];

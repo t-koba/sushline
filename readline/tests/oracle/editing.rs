@@ -147,6 +147,61 @@ fn assert_bytewise_editing_bytes(
     (bash, sush)
 }
 
+/// Assert only sushline's bytes and bells for a case whose GNU expectation is
+/// tied to the measured glibc 2.36 baseline. This keeps CI coverage of the
+/// pinned behavior on hosts with a newer libc, where GNU parity is measured
+/// separately on the baseline.
+fn assert_sushline_bytewise_editing_bytes(
+    desc: &str,
+    keys: &[u8],
+    expected: &[u8],
+    bells: usize,
+    inputrc: &str,
+    env: &[(&str, &str)],
+) {
+    use portable_pty::PtySize;
+
+    require_oracle_host();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut sush_command = sushline_harness_command();
+    sush_command.env("SUSHLINE_INPUTRC", inputrc);
+    sush_command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sush_command.env("SUSHLINE_HISTORY", "");
+    sush_command.env("SUSHLINE_ACCEPTED_HEX", "1");
+    sush_command.env("HOME", dir.path());
+    for (name, value) in env {
+        sush_command.env(name, value);
+    }
+    let size = PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let sush = run_pty_in_dir_with_size_raw_until(
+        sush_command,
+        keys,
+        dir.path(),
+        size,
+        "SUSHLINE_ACCEPTED_HEX:",
+    );
+    let expected_hex = expected
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let output = String::from_utf8_lossy(&sush);
+    assert_eq!(
+        accepted_line_after_marker(&output, "SUSHLINE_ACCEPTED_HEX:").as_deref(),
+        Some(expected_hex.as_str()),
+        "{desc}: sushline, keys={keys:?}"
+    );
+    assert_eq!(
+        bell_count(&output),
+        bells,
+        "{desc}: sushline, keys={keys:?}"
+    );
+}
+
 /// Raw output before an acceptance marker, without lossy UTF-8 substitution.
 fn pre_acceptance_bytes<'a>(output: &'a [u8], marker: &str) -> &'a [u8] {
     let marker = marker.as_bytes();
@@ -14859,18 +14914,32 @@ fn bash_and_sushline_vi_change_case_over_graphemes() {
             0,
         ),
     ] {
-        if !pinned_glibc
-            && matches!(
+        let pinned_case = matches!(
+            desc,
+            "glibc_uncased_final"
+                | "glibc_uncased_mark"
+                | "modifier_capital_final"
+                | "modifier_capital_mark"
+        );
+        if pinned_case && !pinned_glibc {
+            assert_sushline_bytewise_editing_bytes(
                 desc,
-                "glibc_uncased_final"
-                    | "glibc_uncased_mark"
-                    | "modifier_capital_final"
-                    | "modifier_capital_mark"
-            )
-        {
-            continue;
+                keys.as_bytes(),
+                expected.as_bytes(),
+                bells,
+                rc,
+                &env,
+            );
+        } else {
+            assert_bytewise_editing_bytes(
+                desc,
+                keys.as_bytes(),
+                expected.as_bytes(),
+                bells,
+                rc,
+                &env,
+            );
         }
-        assert_bytewise_editing_bytes(desc, keys.as_bytes(), expected.as_bytes(), bells, rc, &env);
     }
 }
 

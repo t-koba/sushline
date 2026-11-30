@@ -468,6 +468,34 @@ fn bash_readline_and_sushline_compose_meta_minus_and_meta_digits() {
     }
 }
 
+/// The default Emacs word class follows measured glibc C.UTF-8 `iswalnum`:
+/// newer Rust alphabetic scalars stay outside a word, while accented letters
+/// and decimal digits remain inside it.
+#[test]
+fn emacs_word_class_follows_measured_glibc_alnum() {
+    let inputrc = "set input-meta on\nset output-meta on\nset convert-meta off\n";
+    let env = [("LC_ALL", "C.UTF-8")];
+    for (name, keys, expected) in [
+        (
+            "newer_cyrillic_is_separator",
+            "a\u{1c89}b\x01\x1b\x66X\r".as_bytes(),
+            b"\x61\x58\xe1\xb2\x89\x62".as_slice(),
+        ),
+        (
+            "accented_letter_is_word",
+            "a\u{e9}b\x01\x1b\x66X\r".as_bytes(),
+            b"\x61\xc3\xa9\x62\x58".as_slice(),
+        ),
+        (
+            "arabic_digit_is_word",
+            "a\u{662}b\x01\x1b\x66X\r".as_bytes(),
+            b"\x61\xd9\xa2\x62\x58".as_slice(),
+        ),
+    ] {
+        assert_bytewise_editing_bytes(name, keys, expected, 0, inputrc, &env);
+    }
+}
+
 #[test]
 fn bash_readline_and_sushline_accept_same_wide_character_edit() {
     let keys = "あb\u{2}X\r".as_bytes();

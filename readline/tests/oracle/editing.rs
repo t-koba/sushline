@@ -20155,3 +20155,30 @@ fn word_case_uses_one_to_one_unicode_mapping() {
         assert_bytewise_editing_bytes(desc, keys, expected, 0, inputrc, &env);
     }
 }
+
+#[test]
+fn greek_ypogegrammeni_upcase_matches_gnu() {
+    let inputrc = "set editing-mode emacs\nset input-meta on\nset convert-meta off\n\"\\C-a\": beginning-of-line\n\"\\C-xu\": upcase-word\n\"\\C-m\": accept-line\n";
+    let env = [("LC_ALL", "C.UTF-8")];
+    let mut pairs = Vec::new();
+    for (start, end) in [(0x1F80, 0x1F87), (0x1F90, 0x1F97), (0x1FA0, 0x1FA7)] {
+        for scalar in start..=end {
+            pairs.push((scalar, scalar + 8));
+        }
+    }
+    pairs.extend([(0x1FB3, 0x1FBC), (0x1FC3, 0x1FCC), (0x1FF3, 0x1FFC)]);
+    for (input, expected) in pairs {
+        let input = char::from_u32(input).unwrap();
+        let expected = char::from_u32(expected).unwrap();
+        let mut keys = input.to_string().into_bytes();
+        keys.extend_from_slice(&[0x01, 0x18, b'u', b'\r']);
+        assert_bytewise_editing_bytes(
+            "greek ypogegrammeni upcase",
+            &keys,
+            expected.to_string().as_bytes(),
+            0,
+            inputrc,
+            &env,
+        );
+    }
+}

@@ -142,6 +142,20 @@ fn word_matcher(break_chars: Option<&str>, unicode: bool) -> impl Fn(char) -> bo
 /// full mappings expand some scalars into several (ß to SS, İ to i plus a
 /// combining dot); GNU leaves letter expansions unchanged.
 fn gnu_uppercase_char(ch: char) -> char {
+    // glibc's simple uppercase maps Greek ypogegrammeni letters to the
+    // precomposed capital with prosgegrammeni. Rust's full mapping instead
+    // expands them into a capital plus a separate U+0345, so it cannot supply
+    // the GNU result by itself.
+    let simple = match ch as u32 {
+        0x1F80..=0x1F87 | 0x1F90..=0x1F97 | 0x1FA0..=0x1FA7 => ch as u32 + 8,
+        0x1FB3 => 0x1FBC,
+        0x1FC3 => 0x1FCC,
+        0x1FF3 => 0x1FFC,
+        _ => 0,
+    };
+    if simple != 0 {
+        return char::from_u32(simple).unwrap_or(ch);
+    }
     let mut mapped = ch.to_uppercase();
     let first = mapped.next().unwrap_or(ch);
     if mapped.next().is_none() { first } else { ch }

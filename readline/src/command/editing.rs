@@ -104,10 +104,15 @@ where
                     } else {
                         self.delete_chars_with_numeric_argument(state, arg, true)?;
                     }
-                } else if !state.buffer.delete_char() {
-                    self.ding()?;
-                    state.after_non_kill_command();
                 } else {
+                    let deleted = if self.char_motion_is_bytewise() {
+                        state.buffer.delete_byte().is_some()
+                    } else {
+                        state.buffer.delete_char()
+                    };
+                    if !deleted {
+                        self.ding()?;
+                    }
                     state.after_non_kill_command();
                 }
                 Ok(EditorOutcome::Continue)

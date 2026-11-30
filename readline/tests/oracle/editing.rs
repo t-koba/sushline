@@ -19868,6 +19868,39 @@ fn bash_readline_and_sushline_isearch_switch_bell_and_failed_repeat() {
 }
 
 #[test]
+fn bash_and_sushline_byte_oriented_delete_char_removes_one_byte() {
+    let env = [("LC_ALL", "C.UTF-8")];
+    let byte_rc = concat!(
+        "set input-meta on\n",
+        "set output-meta on\n",
+        "set convert-meta off\n",
+        "set byte-oriented on\n",
+    );
+    let utf8_rc = concat!(
+        "set input-meta on\n",
+        "set output-meta on\n",
+        "set convert-meta off\n",
+        "set byte-oriented off\n",
+    );
+    assert_bytewise_editing_bytes(
+        "byte-oriented delete-char removes one raw byte",
+        b"\xc3\xa4b\x01\x04\r",
+        b"\xa4b",
+        0,
+        byte_rc,
+        &env,
+    );
+    assert_bytewise_editing_bytes(
+        "UTF-8 delete-char removes the whole character",
+        b"\xc3\xa4b\x01\x04\r",
+        b"b",
+        0,
+        utf8_rc,
+        &env,
+    );
+}
+
+#[test]
 fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
     // With byte-oriented on, GNU swaps the final two raw bytes of `aä`;
     // UTF-8 mode keeps the two characters intact in both editors.

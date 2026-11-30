@@ -20182,3 +20182,33 @@ fn greek_ypogegrammeni_upcase_matches_gnu() {
         );
     }
 }
+
+#[test]
+fn bash_and_sushline_vi_match_scan_and_failure_bells() {
+    let rc = "set editing-mode vi\nset bell-style audible\nset enable-bracketed-paste off\n";
+    for (keys, expected, bells) in [
+        (&b"(abc\x1b0%iX\r"[..], "X(abc", 1),
+        (&b"a(bc)\x1b0%iX\r"[..], "a(bcX)", 0),
+        (&b"a(b\x1b0%iX\r"[..], "aX(b", 1),
+        (&b"abc)\x1b0%iX\r"[..], "Xabc)", 1),
+        (&b"(abc)\x1b0%iX\r"[..], "(abcX)", 0),
+        (&b"a{b}c\x1b0%iX\r"[..], "a{bX}c", 0),
+        (&b"a[b\x1b0%iX\r"[..], "aX[b", 1),
+        (&b"abc\x1b0%iX\r"[..], "Xabc", 2),
+        (&b"\x1b0%iX\r"[..], "X", 2),
+        (&b"a\x1b0%iX\r"[..], "Xa", 2),
+        (&b"abc)\x1b$%iX\r"[..], "abcX)", 1),
+        (&b"a(b\x1b$%iX\r"[..], "a(Xb", 2),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file(keys, rc);
+        let sush = run_sushline_harness_with_inputrc(keys, rc);
+        for (name, output) in [("bash", &bash), ("sushline", &sush)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{name} keys={keys:?}"
+            );
+            assert_eq!(bell_count(output), bells, "{name} keys={keys:?}");
+        }
+    }
+}

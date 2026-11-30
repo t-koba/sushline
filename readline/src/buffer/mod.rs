@@ -415,6 +415,14 @@ impl LineBuffer {
         None
     }
 
+    /// First bracket at or after `start`, in byte order, like GNU's vi `%`
+    /// scan from point to the next bracket.
+    pub(crate) fn first_bracket_from(&self, start: usize) -> Option<(usize, char)> {
+        self.decoded_char_indices_in_range(start, self.bytes.len())
+            .into_iter()
+            .find(|(_, ch)| matches!(ch, '(' | ')' | '[' | ']' | '{' | '}'))
+    }
+
     pub(crate) fn find_matching_bracket_forward(
         &self,
         start: usize,

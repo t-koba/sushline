@@ -1149,7 +1149,7 @@ where
             }
             "vi-match" => {
                 let op_start = state.take_vi_operator();
-                self.vi_match_bracket(state);
+                self.vi_match_bracket(state)?;
                 self.finish_vi_motion_operator(state, op_start, key, true, None);
                 state.after_non_kill_command();
             }
@@ -1185,33 +1185,48 @@ impl<T> Editor<T>
 where
     T: TerminalIo,
 {
-    pub(crate) fn vi_match_bracket(&mut self, state: &mut EditorState) {
+    pub(crate) fn vi_match_bracket(
+        &mut self,
+        state: &mut EditorState,
+    ) -> Result<bool, ReadlineError> {
         let pairs = [('(', ')'), ('[', ']'), ('{', '}')];
-        let Some(ch) = state.buffer.char_at_point() else {
-            return;
+        let original = state.buffer.point();
+        let Some((pos, ch)) = state.buffer.first_bracket_from(original) else {
+            // GNU's failed forward-char scan rings once, then rl_vi_match
+            // rings again before restoring point.
+            self.ding()?;
+            self.ding()?;
+            return Ok(false);
         };
-        for (open, close) in pairs {
-            if ch == open {
-                if let Some(pos) =
-                    state
-                        .buffer
-                        .find_matching_bracket_forward(state.buffer.point(), open, close)
-                {
-                    state.buffer.set_point(pos);
-                }
-                return;
-            }
-            if ch == close {
-                if let Some(pos) =
-                    state
-                        .buffer
-                        .find_matching_bracket_backward(state.buffer.point(), open, close)
-                {
-                    state.buffer.set_point(pos);
-                }
-                return;
-            }
+        let scanned_from_original = pos != original;
+        if scanned_from_original && pairs.iter().any(|(_, close)| ch == *close) {
+            // A scan that lands on a closing bracket fails before any search
+            // and GNU restores the point it started from.
+            self.ding()?;
+            return Ok(false);
         }
+        // GNU's scan advances point to the first bracket it finds.
+        state.buffer.set_point(pos);
+        for (open, close) in pairs {
+            let matched = if ch == open {
+                state.buffer.find_matching_bracket_forward(pos, open, close)
+            } else if ch == close {
+                state
+                    .buffer
+                    .find_matching_bracket_backward(pos, open, close)
+            } else {
+                continue;
+            };
+            if let Some(match_pos) = matched {
+                state.buffer.set_point(match_pos);
+                return Ok(true);
+            }
+            // GNU leaves point on the scanned bracket when the pair is
+            // missing; only the no-bracket path restores the original point.
+            self.ding()?;
+            return Ok(false);
+        }
+        Ok(false)
     }
 
     pub(crate) fn start_or_repeat_char_search(

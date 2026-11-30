@@ -5557,6 +5557,84 @@ fn bash_readline_and_sushline_render_quoted_controls_independent_of_echo_control
 }
 
 #[test]
+fn bash_readline_and_sushline_blink_offscreen_matching_paren_with_horizontal_scroll() {
+    use portable_pty::CommandBuilder;
+
+    let inputrc = "set horizontal-scroll-mode on\nset blink-matching-paren on\n";
+    // Type the long prefix first so the matching opener is offscreen in the
+    // default 80-column PTY before the closing parenthesis triggers its blink.
+    let mut before = vec![b'('];
+    before.resize(101, b'a');
+    let accepted = format!("({})", "a".repeat(100));
+    let after = b")\r";
+    let dir = tempfile::tempdir().expect("offscreen blink root");
+    let inputrc_path = dir.path().join("inputrc");
+    fs::write(&inputrc_path, inputrc).expect("write offscreen blink inputrc");
+    let mut bash_command = CommandBuilder::new("bash");
+    bash_command.env("HOME", dir.path());
+    bash_command.env("HISTFILE", dir.path().join("history"));
+    bash_command.env("INPUTRC", &inputrc_path);
+    bash_command.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        &format!(
+            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+            READY_PROMPT
+        ),
+    ]);
+    let bash = run_pty_paused_until(
+        bash_command,
+        &before,
+        Duration::from_millis(100),
+        after,
+        "SUSHLINE_ACCEPTED:",
+    );
+    let mut sushline_command = sushline_harness_command();
+    sushline_command.env("SUSHLINE_INPUTRC", inputrc);
+    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sushline_command.env("SUSHLINE_HISTORY", "");
+    let sushline = run_pty_paused_until(
+        sushline_command,
+        &before,
+        Duration::from_millis(100),
+        after,
+        "SUSHLINE_ACCEPTED:",
+    );
+
+    assert_eq!(
+        accepted_line(&bash).as_deref(),
+        Some(accepted.as_str()),
+        "{bash:?}"
+    );
+    assert_eq!(
+        accepted_line(&sushline).as_deref(),
+        Some(accepted.as_str()),
+        "{sushline:?}"
+    );
+    let bash_before_accept = bash.split("SUSHLINE_ACCEPTED:").next().unwrap_or(&bash);
+    let sushline_before_accept = sushline
+        .split("SUSHLINE_ACCEPTED:")
+        .next()
+        .unwrap_or(&sushline);
+    let bash_opener = bash_before_accept
+        .find("SUSHLINE_READY>(a")
+        .expect("GNU renders the offscreen opener during the blink");
+    let sushline_opener = sushline_before_accept
+        .find("SUSHLINE_READY>(a")
+        .expect("Sushline renders the offscreen opener during the blink");
+    assert!(
+        bash_before_accept.rfind(")\x1b[K").unwrap_or(0) > bash_opener,
+        "GNU does not restore the trailing viewport after the blink: {bash:?}"
+    );
+    assert!(
+        sushline_before_accept.rfind(")\x1b[K").unwrap_or(0) > sushline_opener,
+        "Sushline does not restore the trailing viewport after the blink: {sushline:?}"
+    );
+}
+
+#[test]
 fn bash_readline_and_sushline_blink_matching_paren_on_self_insert() {
     let env = [("LC_ALL", "C"), ("TERM", "xterm")];
     let keys = b"()\r";

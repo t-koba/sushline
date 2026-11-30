@@ -556,8 +556,14 @@ where
                     .horizontal_line(None, self.render_options(), prompt_width)
                     .point;
             let Some(column) = state.display.horizontal.visible_column(position) else {
-                // Offscreen GNU blink semantics remain unconfirmed. Do not
-                // move to a marker, clamp to another glyph, or leave the row.
+                // GNU temporarily scrolls an offscreen opener into view to
+                // blink it, then restores the cursor's original viewport.
+                let point = state.buffer.byte_point();
+                state.buffer.set_point(match_pos);
+                self.render(state)?;
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                state.buffer.set_point(point);
+                self.render(state)?;
                 return Ok(());
             };
             self.terminal.write(escape::SAVE_CURSOR)?;

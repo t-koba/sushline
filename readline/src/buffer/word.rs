@@ -870,8 +870,10 @@ impl LineBuffer {
         };
         let upper = gnu_uppercase_char(ch).to_string();
         let lower = gnu_lowercase_char(ch).to_string();
-        let cased =
-            ch.to_uppercase().ne(std::iter::once(ch)) || ch.to_lowercase().ne(std::iter::once(ch));
+        let cased = ch.is_lowercase()
+            || ch.is_uppercase()
+            || ch.to_uppercase().ne(std::iter::once(ch))
+            || ch.to_lowercase().ne(std::iter::once(ch));
         if !cased {
             // An uncased GNU character is skipped silently when text remains
             // after the skip. A leading mark/Jamo/joiner run skips through its

@@ -2301,6 +2301,25 @@ fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
 }
 
 #[test]
+fn bash_readline_and_sushline_complete_export_named_command_prefix() {
+    if !host_carries_measured_release() {
+        eprintln!("Export named-command completion was measured on Readline 8.3");
+        return;
+    }
+    let inputrc = r#""\C-o": execute-named-command"#;
+    let keys = b"\x0fexport-\t";
+    let row = "SUSHLINE_READY>!export-completions";
+    for (editor, output) in named_query_outputs(keys, inputrc, &[], row) {
+        assert_screen_row(editor, &output, row);
+        assert_eq!(bell_count(&output), 0, "{editor} keys={keys:?}: {output:?}");
+        assert!(
+            !output.contains("--More--"),
+            "{editor} unexpectedly paged export- completion: {output:?}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_list_forward_named_command_candidates() {
     if !host_carries_measured_release() {
         eprintln!("Named-command forward-prefix listing was measured on Readline 8.3");

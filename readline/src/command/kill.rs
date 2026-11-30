@@ -139,12 +139,10 @@ where
                     (KillDirection::Forward, KillDirection::Backward),
                     &mut killed,
                 );
-                // GNU leaves the mark at point after a forward kill-word,
-                // even when there was no word to kill. Backward kills keep
-                // the previous mark.
-                if matches!(direction, KillDirection::Forward) {
-                    state.mark = Some(state.buffer.point());
-                }
+                // GNU leaves the mark at point after kill-word in emacs
+                // mode, in both argument directions and even when no word
+                // was killed.
+                state.mark = Some(state.buffer.point());
                 state.push_kill(killed, direction, self.kill_append_allowed());
                 Ok(EditorOutcome::Continue)
             }

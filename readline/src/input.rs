@@ -2919,7 +2919,7 @@ where
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
-            &[0x7f] => {
+            &[0x08] | &[0x7f] => {
                 if let Some(command) = state.input.named_command.as_mut() {
                     let removed =
                         command.pending_bytes.pop().is_some() || command.query.pop().is_some();

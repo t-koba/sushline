@@ -111,7 +111,7 @@ fn export_completions_match_bash_records() {
 
     require_oracle_host();
     let inputrc_text = "\"\\C-o\": export-completions\n";
-    let fixtures: [(&str, &str, &[&str], &str, &str); 3] = [
+    let fixtures: [(&str, &str, &[&str], &str, &str); 4] = [
         (
             "UTF-8 word",
             "probe é al",
@@ -125,6 +125,13 @@ fn export_completions_match_bash_records() {
             &["alpha", "bravo"],
             "\r\n3\r\n\r\n6:6\r\n\r\nalpha\r\nbravo\r\n",
             "probe ",
+        ),
+        (
+            "single candidate",
+            "probe al",
+            &["alpha"],
+            "\r\n1\r\nal\r\n6:8\r\nalpha\r\n",
+            "probe al",
         ),
         (
             "no matches",

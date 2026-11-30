@@ -19,10 +19,8 @@ where
         let response =
             self.completion_response(state, key, CompletionType::Complete, &mut edit, hooks);
         let mut matches = Vec::new();
-        if response.candidates.len() > 1
-            && let Some(prefix) = common_prefix_bytes(&response.candidates)
-        {
-            matches.push(prefix);
+        if response.candidates.len() > 1 {
+            matches.push(common_prefix_bytes(&response.candidates).unwrap_or_default());
         }
         matches.extend(
             response

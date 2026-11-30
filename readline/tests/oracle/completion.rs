@@ -106,82 +106,108 @@ set page-completions off"#;
 
 #[cfg(unix)]
 #[test]
-fn export_completions_match_bash_utf8_byte_range_and_accept_line() {
+fn export_completions_match_bash_utf8_and_empty_common_prefix_records() {
     use portable_pty::{CommandBuilder, PtySize};
 
     require_oracle_host();
-    let root = tempfile::tempdir().expect("completion oracle root");
-    let home = root.path().join("home");
-    fs::create_dir(&home).expect("create fixture HOME");
-    let cwd = root.path().join("cwd");
-    fs::create_dir(&cwd).expect("create completion cwd");
-    for candidate in ["alpha", "alpine"] {
-        fs::write(cwd.join(candidate), b"").expect("write completion candidate");
-    }
-    let rc = root.path().join("bashrc");
-    fs::write(
-        &rc,
-        concat!(
-            "_fixture_complete() { COMPREPLY=(alpha alpine); }\n",
-            "complete -F _fixture_complete probe\n",
-            "probe() { printf '\\037BASH_ACCEPTED:probe %s\\n' \"$*\"; }\n",
-            "PS1='READY>'\n",
-            "PROMPT_COMMAND=''\n",
+    let inputrc_text = "\"\\C-o\": export-completions\n";
+    let fixtures = [
+        (
+            "UTF-8 word",
+            "probe é al",
+            ["alpha", "alpine"],
+            "\r\n3\r\nal\r\n9:11\r\nalp\r\nalpha\r\nalpine\r\n",
+            "probe é al",
         ),
-    )
-    .expect("write Bash fixture rc");
-    let inputrc = root.path().join("inputrc");
-    fs::write(&inputrc, b"\"\\C-o\": export-completions\n")
-        .expect("write export-completions inputrc");
-    let home = home.to_string_lossy().into_owned();
-    let histfile = root.path().join("history").to_string_lossy().into_owned();
-    let inputrc = inputrc.to_string_lossy().into_owned();
-    let rc = rc.to_string_lossy().into_owned();
-    let mut command = CommandBuilder::new("bash");
-    command.args(["--noprofile", "--norc", "--rcfile", &rc, "-i"]);
-    command.env("PS1", "READY>");
-    command.env("HOME", &home);
-    command.env("HISTFILE", &histfile);
-    command.env("INPUTRC", &inputrc);
-    command.env("LC_ALL", "C.UTF-8");
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    let bashrc_command = format!(". {rc}\r");
-    let bash = String::from_utf8_lossy(&run_pty_steps_in_dir_with_size_raw_until_count(
-        command,
-        &[
-            ("READY>", bashrc_command.as_bytes()),
-            ("READY>", "probe é al\x0f\r".as_bytes()),
-        ],
-        &cwd,
-        size,
-        "BASH_ACCEPTED:probe é al",
-        1,
-        PTY_HANG_BOUND,
-    ))
-    .into_owned();
+        (
+            "empty word and empty common prefix",
+            "probe ",
+            ["alpha", "bravo"],
+            "\r\n3\r\n\r\n6:6\r\n\r\nalpha\r\nbravo\r\n",
+            "probe ",
+        ),
+    ];
 
-    let sushline = run_sushline_harness_with_inputrc_and_env_in_dir(
-        "probe é al\x0f\r".as_bytes(),
-        "\"\\C-o\": export-completions",
-        &[("HOME", &home), ("LC_ALL", "C.UTF-8")],
-        &cwd,
-    );
-
-    let records = "\r\n3\r\nal\r\n9:11\r\nalp\r\nalpha\r\nalpine\r\n";
-    for (editor, output) in [("Bash", bash.as_str()), ("Sushline", sushline.as_str())] {
-        assert!(
-            output.contains(records),
-            "{editor} export records: {output:?}"
+    for (fixture, line, candidates, records, accepted) in fixtures {
+        let root = tempfile::tempdir().expect("completion oracle root");
+        let home = root.path().join("home");
+        fs::create_dir(&home).expect("create fixture HOME");
+        let cwd = root.path().join("cwd");
+        fs::create_dir(&cwd).expect("create completion cwd");
+        for candidate in candidates {
+            fs::write(cwd.join(candidate), b"").expect("write completion candidate");
+        }
+        let rc = root.path().join("bashrc");
+        let candidates = candidates.join(" ");
+        fs::write(
+            &rc,
+            format!(
+                "_fixture_complete() {{ COMPREPLY=({candidates}); }}\n\
+                 complete -F _fixture_complete probe\n\
+                 probe() {{ printf '\\037BASH_ACCEPTED:probe %s\\n' \"$*\"; }}\n\
+                 PS1='READY>'\n\
+                 PROMPT_COMMAND=''\n"
+            ),
+        )
+        .expect("write Bash fixture rc");
+        let inputrc = root.path().join("inputrc");
+        fs::write(&inputrc, inputrc_text).expect("write export-completions inputrc");
+        let home = home.to_string_lossy().into_owned();
+        let histfile = root.path().join("history").to_string_lossy().into_owned();
+        let inputrc = inputrc.to_string_lossy().into_owned();
+        let rc = rc.to_string_lossy().into_owned();
+        let mut command = CommandBuilder::new("bash");
+        command.args(["--noprofile", "--norc", "--rcfile", &rc, "-i"]);
+        command.env("PS1", "READY>");
+        command.env("HOME", &home);
+        command.env("HISTFILE", &histfile);
+        command.env("INPUTRC", &inputrc);
+        command.env("LC_ALL", "C.UTF-8");
+        let size = PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let bashrc_command = format!(". {rc}\r");
+        let keys = format!("{line}\x0f\r");
+        let bash = String::from_utf8_lossy(&run_pty_steps_in_dir_with_size_raw_until_count(
+            command,
+            &[
+                ("READY>", bashrc_command.as_bytes()),
+                ("READY>", keys.as_bytes()),
+            ],
+            &cwd,
+            size,
+            "BASH_ACCEPTED:probe",
+            1,
+            PTY_HANG_BOUND,
+        ))
+        .into_owned();
+        let sushline = run_sushline_harness_with_inputrc_and_env_in_dir(
+            keys.as_bytes(),
+            inputrc_text,
+            &[("HOME", &home), ("LC_ALL", "C.UTF-8")],
+            &cwd,
         );
-        assert_eq!(bell_count(output), 0, "{editor}: {output:?}");
+
+        for (editor, output) in [("Bash", bash.as_str()), ("Sushline", sushline.as_str())] {
+            assert!(
+                output.contains(records),
+                "{editor} {fixture} export records: {output:?}"
+            );
+            assert_eq!(bell_count(output), 0, "{editor} {fixture}: {output:?}");
+        }
+        assert!(
+            bash.contains(&format!("\u{1f}BASH_ACCEPTED:{accepted}")),
+            "Bash {fixture}: {bash:?}"
+        );
+        assert_eq!(
+            accepted_line(&sushline).as_deref(),
+            Some(accepted),
+            "Sushline {fixture}: {sushline:?}"
+        );
     }
-    assert!(bash.contains("\u{1f}BASH_ACCEPTED:probe é al"), "{bash:?}");
-    assert_eq!(accepted_line(&sushline), Some("probe é al".to_string()));
 }
 
 #[cfg(unix)]

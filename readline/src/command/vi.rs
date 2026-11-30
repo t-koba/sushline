@@ -271,10 +271,7 @@ where
                 // GNU frees the undo list on the first entry to command mode:
                 // text typed before that point cannot be undone with `u`.
                 if !state.vi.command_mode_entered {
-                    state.undo.undo_stack.clear();
-                    state.undo.pending_undo = None;
-                    state.undo.pending_noop_undo = false;
-                    state.clear_vi_put_undo();
+                    state.clear_undo();
                     state.vi.command_mode_entered = true;
                     // The redo synthesis is separate from the undo reset: a
                     // cancelled operator persists across reads and must keep

@@ -42,6 +42,13 @@ pub(crate) struct UndoEntry {
 }
 
 impl EditorState {
+    /// Discard all undo and pending-edit state. GNU frees the undo list on
+    /// line reload, vi command entry and emacs revert-line; every call site
+    /// must reset the same fields as new undo state is added.
+    pub(crate) fn clear_undo(&mut self) {
+        self.undo = UndoState::default();
+    }
+
     pub(crate) fn record_undo(&mut self) {
         // A non-insert edit closes the pending insert run, so each command
         // gets its own undo entry. Without this, an insert immediately undone

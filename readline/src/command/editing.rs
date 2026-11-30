@@ -173,17 +173,9 @@ where
                         self.ding()?;
                     }
                 } else {
-                    // GNU frees the undo list on emacs revert-line even when
-                    // the buffer already equals the original line, so a
-                    // later undo cannot restore the discarded edits.
-                    state.undo.undo_stack.clear();
-                    state.undo.pending_undo = None;
-                    state.undo.pending_noop_undo = false;
-                    state.undo.last_undo_was_insert = false;
-                    state.undo.pending_insert_undo_point = None;
-                    state.undo.pending_insert_group_end = None;
-                    state.undo.pending_replace_undo_point = None;
-                    state.clear_vi_put_undo();
+                    // GNU frees the undo list even when the buffer already
+                    // equals the original line.
+                    state.clear_undo();
                     if state.buffer.as_bytes() == state.original_line.as_slice() {
                         self.ding()?;
                     } else {

@@ -1034,9 +1034,7 @@ where
         state.original_line = line.to_vec();
         state.history_entry_index = target;
         state.history_modified = false;
-        state.undo.undo_stack.clear();
-        state.undo.pending_undo = None;
-        state.undo.pending_noop_undo = false;
+        state.clear_undo();
         if let Some(index) = target
             && let Some(undo_list) = self.history.undo_list(index)
         {

@@ -1335,6 +1335,29 @@ set bell-style none
 }
 
 #[test]
+fn emacs_revert_line_clears_undo_after_a_no_op_on_a_recalled_history_line() {
+    let inputrc = r#"set editing-mode emacs
+set bell-style none
+"\C-xr": revert-line
+"\C-xu": undo"#;
+    for keys in [
+        b"\x10X\x7f\x18r\x18uY\r".as_slice(),
+        b"\x10X\x1fX\x18r\x18uY\r".as_slice(),
+        b"\x10\x7f\x18r\x18uY\r".as_slice(),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &["abc"]);
+        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &["abc"]);
+        for (name, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some("abcY"),
+                "{name} keys={keys:?}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_accept_same_exchange_point_and_mark_edit() {
     let keys = b"abc\x01\x00\x05\x18\x18X\r";
     let bash = run_bash_readline(keys);

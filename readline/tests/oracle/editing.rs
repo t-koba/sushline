@@ -14719,6 +14719,23 @@ fn bash_and_sushline_vi_replace_combining_grapheme_exact_bytes() {
     }
 }
 
+/// The U+10FC and U+A7F2 fixtures below describe the pinned glibc 2.36
+/// C.UTF-8 baseline; later glibc versions classify those newer letters as
+/// cased. Run those cases only where the host matches the measured baseline.
+fn host_glibc_is_236() -> bool {
+    let Ok(output) = std::process::Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+    else {
+        return false;
+    };
+    output.status.success()
+        && String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .last()
+            == Some("2.36")
+}
+
 /// Paired GNU 5.3 / Readline 8.3 pin for `~` over grapheme clusters.
 ///
 /// A cased scalar maps its whole GNU character, dropping trailing marks or a
@@ -14730,6 +14747,7 @@ fn bash_and_sushline_vi_replace_combining_grapheme_exact_bytes() {
 fn bash_and_sushline_vi_change_case_over_graphemes() {
     let rc = "set editing-mode vi\n";
     let env = [("LC_ALL", "C.UTF-8")];
+    let pinned_glibc = host_glibc_is_236();
     for (desc, keys, expected, bells) in [
         ("accent", "e\u{301}xy\x1b0~\r", "Exy", 0),
         ("accent_at_end", "e\u{301}\x1b0~\r", "E", 0),
@@ -14841,6 +14859,17 @@ fn bash_and_sushline_vi_change_case_over_graphemes() {
             0,
         ),
     ] {
+        if !pinned_glibc
+            && matches!(
+                desc,
+                "glibc_uncased_final"
+                    | "glibc_uncased_mark"
+                    | "modifier_capital_final"
+                    | "modifier_capital_mark"
+            )
+        {
+            continue;
+        }
         assert_bytewise_editing_bytes(desc, keys.as_bytes(), expected.as_bytes(), bells, rc, &env);
     }
 }

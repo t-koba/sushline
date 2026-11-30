@@ -285,3 +285,32 @@ fn continued_sigint_restores_editor_terminal_modes_before_reading_again() {
     assert_eq!(line.terminal.out.matches("\x1b[?2004l").count(), 1);
     assert_eq!(line.terminal.meta_enabled, [true, true, false]);
 }
+
+#[test]
+fn sigint_aborts_reverse_search_before_the_next_key() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"\x12needle".to_vec()),
+        TerminalEvent::Signal(libc::SIGINT),
+        TerminalEvent::Bytes(b"X\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_sigint_policy(SigintPolicy::Continue);
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"X".to_vec())
+    );
+}
+
+#[test]
+fn ctrl_c_byte_aborts_reverse_search_before_the_next_key() {
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x12needle\x03X\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_sigint_policy(SigintPolicy::Continue);
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"X".to_vec())
+    );
+}

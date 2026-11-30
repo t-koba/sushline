@@ -68,6 +68,10 @@ where
         state: &mut EditorState,
     ) -> Result<(), ReadlineError> {
         self.echo_signal_interrupt(state)?;
+        // An active search or numeric argument owns the next key. Abort that
+        // transient state so a continuing read treats the following byte as
+        // ordinary editing input, as SIGINT does in GNU Readline.
+        state.cancel_pending_command();
         state.input.interrupted = self.sigint_policy == SigintPolicy::Interrupted;
         Ok(())
     }

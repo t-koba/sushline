@@ -1192,10 +1192,13 @@ where
         let pairs = [('(', ')'), ('[', ']'), ('{', '}')];
         let original = state.buffer.point();
         let Some((pos, ch)) = state.buffer.first_bracket_from(original) else {
-            // GNU's failed forward-char scan rings once, then rl_vi_match
-            // rings again before restoring point.
+            // GNU's multibyte scan tries one forward character past the end
+            // and rings before rl_vi_match rings again. In the byte-oriented
+            // or single-byte locale scan, only rl_vi_match rings.
             self.ding()?;
-            self.ding()?;
+            if self.variables.utf8_locale() && !self.variables.is_on("byte-oriented") {
+                self.ding()?;
+            }
             return Ok(false);
         };
         let scanned_from_original = pos != original;

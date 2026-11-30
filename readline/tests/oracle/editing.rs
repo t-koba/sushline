@@ -20186,6 +20186,7 @@ fn greek_ypogegrammeni_upcase_matches_gnu() {
 #[test]
 fn bash_and_sushline_vi_match_scan_and_failure_bells() {
     let rc = "set editing-mode vi\nset bell-style audible\nset enable-bracketed-paste off\n";
+    let byte_rc = "set editing-mode vi\nset bell-style audible\nset enable-bracketed-paste off\nset byte-oriented on\n";
     for (keys, expected, bells) in [
         (&b"(abc\x1b0%iX\r"[..], "X(abc", 1),
         (&b"a(bc)\x1b0%iX\r"[..], "a(bcX)", 0),
@@ -20200,8 +20201,8 @@ fn bash_and_sushline_vi_match_scan_and_failure_bells() {
         (&b"abc)\x1b$%iX\r"[..], "abcX)", 1),
         (&b"a(b\x1b$%iX\r"[..], "a(Xb", 2),
     ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, rc);
-        let sush = run_sushline_harness_with_inputrc(keys, rc);
+        let bash = run_bash_readline_with_inputrc_file_and_env(keys, rc, &[("LC_ALL", "C.UTF-8")]);
+        let sush = run_sushline_harness_with_inputrc_and_env(keys, rc, &[("LC_ALL", "C.UTF-8")]);
         for (name, output) in [("bash", &bash), ("sushline", &sush)] {
             assert_eq!(
                 accepted_line(output).as_deref(),
@@ -20209,6 +20210,23 @@ fn bash_and_sushline_vi_match_scan_and_failure_bells() {
                 "{name} keys={keys:?}"
             );
             assert_eq!(bell_count(output), bells, "{name} keys={keys:?}");
+        }
+    }
+    for (desc, config, env, bells) in [
+        ("C locale", rc, &[("LC_ALL", "C")][..], 1),
+        ("byte-oriented", byte_rc, &[("LC_ALL", "C.UTF-8")][..], 1),
+    ] {
+        for (keys, expected) in [(&b"abc\x1b0%iX\r"[..], "Xabc"), (&b"\x1b0%iX\r"[..], "X")] {
+            let bash = run_bash_readline_with_inputrc_file_and_env(keys, config, env);
+            let sush = run_sushline_harness_with_inputrc_and_env(keys, config, env);
+            for (name, output) in [("bash", &bash), ("sushline", &sush)] {
+                assert_eq!(
+                    accepted_line(output).as_deref(),
+                    Some(expected),
+                    "{desc} {name} keys={keys:?}"
+                );
+                assert_eq!(bell_count(output), bells, "{desc} {name} keys={keys:?}");
+            }
         }
     }
 }

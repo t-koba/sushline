@@ -420,6 +420,37 @@ fn bash_and_sushline_horizontal_scroll_matches_ambiguous_width() {
 }
 
 #[test]
+fn bash_and_sushline_match_airplane_variation_selector_cursor_steps() {
+    if !c_utf8_locale_available() {
+        return;
+    }
+    let glyph = "\u{2708}\u{fe0f}";
+    let steps = vec![
+        glyph.as_bytes().to_vec(),
+        vec![0x01], // C-a: move to the line start
+        vec![0x06], // C-f: after U+2708
+        vec![0x06], // C-f: after U+FE0F
+    ];
+    let bash = checkpoints_with_locale(true, 80, "P>", &steps, "C.UTF-8");
+    let sushline = checkpoints_with_locale(false, 80, "P>", &steps, "C.UTF-8");
+    let expected = vec![
+        (format!("P>{glyph}"), 3),
+        (format!("P>{glyph}"), 2),
+        (format!("P>{glyph}"), 3),
+        (format!("P>{glyph}"), 3),
+    ];
+    assert_eq!(bash, expected, "GNU Bash 5.3 / Readline 8.3");
+    assert_eq!(sushline, expected, "Sushline");
+
+    let keys = [glyph.as_bytes(), b"\r"].concat();
+    let bash_accept = run_bash_readline_with_bindings_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
+    let sushline_accept =
+        run_sushline_harness_with_inputrc_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
+    assert_eq!(accepted_line(&bash_accept).as_deref(), Some(glyph));
+    assert_eq!(accepted_line(&sushline_accept).as_deref(), Some(glyph));
+}
+
+#[test]
 fn bash_readline_and_sushline_horizontal_scroll_reset_after_deletion() {
     let text = "0123456789".repeat(10);
     let mut steps: Vec<_> = text.bytes().map(|byte| vec![byte]).collect();

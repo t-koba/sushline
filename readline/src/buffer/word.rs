@@ -868,9 +868,11 @@ impl LineBuffer {
         let Some(ch) = self.char_at_point() else {
             return false;
         };
-        let upper: String = ch.to_uppercase().collect();
-        let lower: String = ch.to_lowercase().collect();
-        if upper == ch.to_string() && lower == ch.to_string() {
+        let upper = gnu_uppercase_char(ch).to_string();
+        let lower = gnu_lowercase_char(ch).to_string();
+        let cased =
+            ch.to_uppercase().ne(std::iter::once(ch)) || ch.to_lowercase().ne(std::iter::once(ch));
+        if !cased {
             // An uncased GNU character is skipped silently when text remains
             // after the skip. A leading mark/Jamo/joiner run skips through its
             // base when the cluster ends before the line end, or through the

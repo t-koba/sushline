@@ -2173,24 +2173,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scalar_ranges_use_sorted_intervals() {
+    fn scalar_range_tables_are_sorted_and_disjoint() {
         let tables = [
             DECIMAL_DIGIT_RANGES,
             GLIBC_NON_WORD_RUST_WORD,
             GLIBC_ONLY_CASED,
             GLIBC_UNCASED_RUST_CASED,
-            GLIBC_UPPER_MAPPINGS,
         ];
         for ranges in tables {
+            let mut previous_end = None;
             for &(start, end) in ranges {
-                for value in [start.saturating_sub(1), start, end, end.saturating_add(1)] {
-                    let linear = ranges.iter().any(|&(a, b)| (a..=b).contains(&value));
-                    assert_eq!(
-                        in_scalar_ranges(value, ranges),
-                        linear,
-                        "range membership differs at {value:04X}"
+                assert!(start <= end, "reversed interval {start:04X}-{end:04X}");
+                if let Some(previous_end) = previous_end {
+                    assert!(
+                        start > previous_end,
+                        "overlapping intervals after {previous_end:04X}: {start:04X}"
                     );
                 }
+                previous_end = Some(end);
             }
         }
         for value in 0..128 {

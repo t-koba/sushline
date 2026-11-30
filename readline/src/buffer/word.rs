@@ -74,18 +74,7 @@ const DECIMAL_DIGIT_RANGES: &[(u32, u32)] = &[
 ];
 
 fn is_decimal_digit(ch: char) -> bool {
-    let value = ch as u32;
-    DECIMAL_DIGIT_RANGES
-        .binary_search_by(|&(start, end)| {
-            if value < start {
-                std::cmp::Ordering::Greater
-            } else if value > end {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
+    in_scalar_ranges(ch as u32, DECIMAL_DIGIT_RANGES)
 }
 
 /// Rust's alphabetic property tracks a newer Unicode version than the
@@ -164,6 +153,9 @@ const GLIBC_NON_WORD_RUST_WORD: &[(u32, u32)] = &[
 ];
 
 pub(super) fn is_word_char(ch: char) -> bool {
+    if ch.is_ascii() {
+        return ch.is_ascii_alphanumeric();
+    }
     if private_byte_value(ch).is_some() {
         return false;
     }
@@ -332,8 +324,16 @@ const GLIBC_UNCASED_RUST_CASED: &[(u32, u32)] = &[
 
 fn in_scalar_ranges(value: u32, ranges: &[(u32, u32)]) -> bool {
     ranges
-        .iter()
-        .any(|&(start, end)| (start..=end).contains(&value))
+        .binary_search_by(|&(start, end)| {
+            if value < start {
+                std::cmp::Ordering::Greater
+            } else if value > end {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 
 fn gnu_cased(ch: char) -> bool {
@@ -2171,6 +2171,37 @@ impl LineBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scalar_ranges_use_sorted_intervals() {
+        let tables = [
+            DECIMAL_DIGIT_RANGES,
+            GLIBC_NON_WORD_RUST_WORD,
+            GLIBC_ONLY_CASED,
+            GLIBC_UNCASED_RUST_CASED,
+            GLIBC_UPPER_MAPPINGS,
+        ];
+        for ranges in tables {
+            for &(start, end) in ranges {
+                for value in [start.saturating_sub(1), start, end, end.saturating_add(1)] {
+                    let linear = ranges.iter().any(|&(a, b)| (a..=b).contains(&value));
+                    assert_eq!(
+                        in_scalar_ranges(value, ranges),
+                        linear,
+                        "range membership differs at {value:04X}"
+                    );
+                }
+            }
+        }
+        for value in 0..128 {
+            let ch = char::from_u32(value).unwrap();
+            assert_eq!(
+                is_word_char(ch),
+                ch.is_ascii_alphanumeric(),
+                "ASCII {value:02X}"
+            );
+        }
+    }
 
     /// The measured glibc 2.36 C.UTF-8 corrections have one owner: a scalar
     /// in the uncased ranges is fixed by that range alone, so conversion and

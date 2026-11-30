@@ -2248,15 +2248,17 @@ int main(void) {
     if (!setlocale(LC_ALL, "C.UTF-8")) return 1;
     for (unsigned long c = 0; c < 0x110000; c++) {
         unsigned int up = 0, lo = 0;
-        unsigned char cased = 0;
+        unsigned char cased = 0, word = 0;
         if (c < 0xD800 || c > 0xDFFF) {
             up = (unsigned int)towupper((wint_t)c);
             lo = (unsigned int)towlower((wint_t)c);
             cased = (iswlower((wint_t)c) || iswupper((wint_t)c)) ? 1 : 0;
+            word = iswalnum((wint_t)c) ? 1 : 0;
         }
         fwrite(&up, 4, 1, stdout);
         fwrite(&lo, 4, 1, stdout);
         fwrite(&cased, 1, 1, stdout);
+        fwrite(&word, 1, 1, stdout);
     }
     return 0;
 }
@@ -2275,18 +2277,20 @@ int main(void) {
         std::fs::remove_dir_all(&dir).expect("remove temp dir");
 
         let bytes = output.stdout;
-        assert_eq!(bytes.len(), 0x110000 * 9, "short oracle output");
+        assert_eq!(bytes.len(), 0x110000 * 10, "short oracle output");
         for value in 0u32..0x110000 {
-            let at = value as usize * 9;
+            let at = value as usize * 10;
             let upper = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
             let lower = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
             let cased = bytes[at + 8] != 0;
+            let word = bytes[at + 9] != 0;
             let Some(ch) = char::from_u32(value) else {
                 continue;
             };
             assert_eq!(gnu_uppercase_char(ch) as u32, upper, "upper {value:04X}");
             assert_eq!(gnu_lowercase_char(ch) as u32, lower, "lower {value:04X}");
             assert_eq!(gnu_cased(ch), cased, "cased {value:04X}");
+            assert_eq!(is_word_char(ch), word, "word {value:04X}");
         }
     }
 

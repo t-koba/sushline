@@ -291,7 +291,11 @@ where
                 let count = state.take_numeric_arg().unwrap_or(1);
                 if count != 0 {
                     state.record_undo();
-                    let transposed = state.buffer.transpose_chars_by_count(count);
+                    let transposed = if self.char_motion_is_bytewise() {
+                        state.buffer.transpose_bytes_by_count(count)
+                    } else {
+                        state.buffer.transpose_chars_by_count(count)
+                    };
                     if count > 0 && !transposed {
                         self.ding()?;
                     }

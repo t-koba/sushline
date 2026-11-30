@@ -594,6 +594,39 @@ impl LineBuffer {
         true
     }
 
+    /// Transpose in byte-oriented mode. GNU takes the left unit one raw byte
+    /// back but finds the right boundary with character-aware motion, so a
+    /// point at the start of a multibyte character still swaps whole following
+    /// characters while a point inside one swaps its raw bytes.
+    pub(crate) fn transpose_bytes_by_count(&mut self, count: i32) -> bool {
+        if count <= 0 || self.bytes.is_empty() {
+            return false;
+        }
+        let mut point = self.point;
+        if point == self.bytes.len() {
+            point -= 1;
+        }
+        if point == 0 {
+            return false;
+        }
+        let left_start = point - 1;
+        let bounds = self.grapheme_boundaries();
+        let right_end = bounds
+            .iter()
+            .copied()
+            .filter(|boundary| *boundary > point)
+            .nth(count as usize - 1)
+            .unwrap_or(self.bytes.len());
+        let left = self.bytes[left_start..point].to_vec();
+        let following = self.bytes[point..right_end].to_vec();
+        let mut replacement = Vec::with_capacity(following.len() + left.len());
+        replacement.extend_from_slice(&following);
+        replacement.extend_from_slice(&left);
+        self.bytes.splice(left_start..right_end, replacement);
+        self.point = right_end;
+        true
+    }
+
     fn normalized_range(&self, start: usize, end: usize) -> (usize, usize) {
         let start = start.min(self.bytes.len());
         let end = end.min(self.bytes.len()).max(start);

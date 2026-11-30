@@ -19866,3 +19866,75 @@ fn bash_readline_and_sushline_isearch_switch_bell_and_failed_repeat() {
         }
     }
 }
+
+#[test]
+fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
+    // With byte-oriented on, GNU swaps the final two raw bytes of `aä`;
+    // UTF-8 mode keeps the two characters intact in both editors.
+    let keys = b"a\xc3\xa4\x18\x01\r";
+    let env = [("LC_ALL", "C.UTF-8")];
+    let byte_rc = concat!(
+        "set input-meta on\n",
+        "set output-meta on\n",
+        "set convert-meta off\n",
+        "set byte-oriented on\n",
+        "\"\\C-x\\C-a\": transpose-chars\n"
+    );
+    let utf8_rc = concat!(
+        "set input-meta on\n",
+        "set output-meta on\n",
+        "set convert-meta off\n",
+        "\"\\C-x\\C-a\": transpose-chars\n"
+    );
+    assert_bytewise_editing_bytes(
+        "byte-oriented transpose-chars",
+        keys,
+        b"\x61\xa4\xc3",
+        0,
+        byte_rc,
+        &env,
+    );
+    assert_bytewise_editing_bytes(
+        "UTF-8 transpose-chars",
+        keys,
+        b"\xc3\xa4\x61",
+        0,
+        utf8_rc,
+        &env,
+    );
+    // GNU takes the left unit one raw byte back but keeps character-aware
+    // right boundaries, so a point at the start of a multibyte character
+    // still swaps the whole following character.
+    assert_bytewise_editing_bytes(
+        "point at ASCII and multibyte boundary",
+        b"a\xc3\xa4b\x01\x06\x18\x01\r",
+        b"\xc3\xa4ab",
+        0,
+        byte_rc,
+        &env,
+    );
+    assert_bytewise_editing_bytes(
+        "counted from ASCII and multibyte boundary",
+        b"a\xc3\xa4bc\x01\x06\x1b2\x18\x01\r",
+        b"\xc3\xa4\x62ac",
+        0,
+        byte_rc,
+        &env,
+    );
+    assert_bytewise_editing_bytes(
+        "point inside multibyte character",
+        b"a\xc3\xa4b\x01\x06\x06\x18\x01\r",
+        b"a\xa4\xc3b",
+        0,
+        byte_rc,
+        &env,
+    );
+    assert_bytewise_editing_bytes(
+        "point after multibyte character",
+        b"a\xc3\xa4b\x01\x06\x06\x06\x18\x01\r",
+        b"a\xc3\x62\xa4",
+        0,
+        byte_rc,
+        &env,
+    );
+}

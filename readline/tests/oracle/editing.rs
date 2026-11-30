@@ -14715,6 +14715,10 @@ fn bash_and_sushline_vi_change_case_over_graphemes() {
         ("multichar_mapping", "ßx\x1b0~iX\r", "ßXx", 0),
         ("dotted_capital_i", "İx\x1b0~iX\r", "iXx", 0),
         ("identity_lower_mark", "ª\u{301}x\x1b0~iX\r", "ªXx", 0),
+        ("kra_final", "\u{138}\x1b0~\r", "\u{138}", 0),
+        ("kra_mark", "\u{138}\u{301}x\x1b0~iX\r", "\u{138}Xx", 0),
+        ("curly_z_final", "\u{255}\x1b0~\r", "\u{255}", 0),
+        ("curly_z_mark", "\u{255}\u{301}x\x1b0~iX\r", "\u{255}Xx", 0),
         ("glibc_uncased_final", "\u{10fc}\x1b0~\r", "\u{10fc}", 1),
         (
             "glibc_uncased_mark",

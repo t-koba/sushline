@@ -183,10 +183,59 @@ fn gnu_lowercase_char(ch: char) -> char {
     }
 }
 
-/// Identity-mapped letters that the declared GNU host still classifies as
-/// cased under C.UTF-8, unlike the broader Rust `is_lowercase` classification.
-fn gnu_identity_cased(ch: char) -> bool {
-    matches!(ch, '\u{00aa}' | '\u{00ba}')
+/// Classification differences between the declared GNU host (glibc C.UTF-8)
+/// and Rust's Unicode case properties, measured over all scalar values.
+/// `gnu_cased` uses Rust as the base model and these compact range tables as
+/// its corrections; they are version skew, not ad-hoc per-letter exceptions.
+const GLIBC_ONLY_CASED: &[(u32, u32)] = &[
+    (0x01C5, 0x01C5),
+    (0x01C8, 0x01C8),
+    (0x01CB, 0x01CB),
+    (0x01F2, 0x01F2),
+    (0x0295, 0x0295),
+    (0x1F88, 0x1F8F),
+    (0x1F98, 0x1F9F),
+    (0x1FA8, 0x1FAF),
+    (0x1FBC, 0x1FBC),
+    (0x1FCC, 0x1FCC),
+    (0x1FFC, 0x1FFC),
+];
+
+const GLIBC_UNCASED_RUST_CASED: &[(u32, u32)] = &[
+    (0x10FC, 0x10FC),
+    (0x1C89, 0x1C8A),
+    (0xA7CB, 0xA7CF),
+    (0xA7D2, 0xA7D2),
+    (0xA7D4, 0xA7D4),
+    (0xA7DA, 0xA7DC),
+    (0xA7F1, 0xA7F4),
+    (0xAB69, 0xAB69),
+    (0x10D50, 0x10D65),
+    (0x10D70, 0x10D85),
+    (0x16EA0, 0x16EB8),
+    (0x16EBB, 0x16ED3),
+    (0x1DF25, 0x1DF2A),
+    (0x1E030, 0x1E06D),
+];
+
+fn in_scalar_ranges(value: u32, ranges: &[(u32, u32)]) -> bool {
+    ranges
+        .iter()
+        .any(|&(start, end)| (start..=end).contains(&value))
+}
+
+fn gnu_cased(ch: char) -> bool {
+    let value = ch as u32;
+    if in_scalar_ranges(value, GLIBC_ONLY_CASED) {
+        return true;
+    }
+    if in_scalar_ranges(value, GLIBC_UNCASED_RUST_CASED) {
+        return false;
+    }
+    ch.is_lowercase()
+        || ch.is_uppercase()
+        || ch.to_uppercase().ne(std::iter::once(ch))
+        || ch.to_lowercase().ne(std::iter::once(ch))
 }
 
 /// GNU's vi word commands classify only ASCII letters, digits and underscore
@@ -876,9 +925,7 @@ impl LineBuffer {
         };
         let upper = gnu_uppercase_char(ch).to_string();
         let lower = gnu_lowercase_char(ch).to_string();
-        let cased = gnu_identity_cased(ch)
-            || ch.to_uppercase().ne(std::iter::once(ch))
-            || ch.to_lowercase().ne(std::iter::once(ch));
+        let cased = gnu_cased(ch);
         if !cased {
             // An uncased GNU character is skipped silently when text remains
             // after the skip. A leading mark/Jamo/joiner run skips through its

@@ -2242,12 +2242,13 @@ mod tests {
             &source,
             r#"
 #include <locale.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <wctype.h>
 int main(void) {
     if (!setlocale(LC_ALL, "C.UTF-8")) return 1;
     for (unsigned long c = 0; c < 0x110000; c++) {
-        unsigned int up = 0, lo = 0;
+        uint32_t up = 0, lo = 0;
         unsigned char cased = 0, word = 0;
         if (c < 0xD800 || c > 0xDFFF) {
             up = (unsigned int)towupper((wint_t)c);
@@ -2255,8 +2256,8 @@ int main(void) {
             cased = (iswlower((wint_t)c) || iswupper((wint_t)c)) ? 1 : 0;
             word = iswalnum((wint_t)c) ? 1 : 0;
         }
-        fwrite(&up, 4, 1, stdout);
-        fwrite(&lo, 4, 1, stdout);
+        fwrite(&up, sizeof(up), 1, stdout);
+        fwrite(&lo, sizeof(lo), 1, stdout);
         fwrite(&cased, 1, 1, stdout);
         fwrite(&word, 1, 1, stdout);
     }
@@ -2280,8 +2281,8 @@ int main(void) {
         assert_eq!(bytes.len(), 0x110000 * 10, "short oracle output");
         for value in 0u32..0x110000 {
             let at = value as usize * 10;
-            let upper = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
-            let lower = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+            let upper = u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap());
+            let lower = u32::from_ne_bytes(bytes[at + 4..at + 8].try_into().unwrap());
             let cased = bytes[at + 8] != 0;
             let word = bytes[at + 9] != 0;
             let Some(ch) = char::from_u32(value) else {

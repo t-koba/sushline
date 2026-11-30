@@ -210,15 +210,13 @@ fn export_completions_match_bash_records() {
                 output.contains(records),
                 "{editor} {fixture} export records: {output:?}"
             );
-            if fixture == "no matches" {
-                let record_end = output.find(records).unwrap() + records.len();
-                let after_records = &output[record_end..];
-                let redraw = if editor == "Bash" { "\r\n\x1b" } else { "\x1b" };
-                assert!(
-                    after_records.starts_with(redraw),
-                    "{editor} wrote a candidate record after the empty result: {output:?}"
-                );
-            }
+            let record_end = output.find(records).unwrap() + records.len();
+            let after_records = &output[record_end..];
+            let redraw = if editor == "Bash" { "\r\n\x1b" } else { "\x1b" };
+            assert!(
+                after_records.starts_with(redraw),
+                "{editor} wrote extra data after {fixture} export records: {output:?}"
+            );
             assert_eq!(bell_count(output), 0, "{editor} {fixture}: {output:?}");
         }
         assert!(

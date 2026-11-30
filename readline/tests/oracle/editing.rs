@@ -1374,6 +1374,18 @@ fn kill_word_leaves_the_mark_at_point() {
             b"one two\x05\x00\x01\x1b-\x1bd\x18\x18X\r".as_slice(),
             "Xone two",
         ),
+        (
+            b"one two\x05\x00\x01\x1b\x7f\x18\x18X\r".as_slice(),
+            "Xone two",
+        ),
+        (
+            b"one two\x01\x00\x05\x1b\x7f\x18\x18X\r".as_slice(),
+            "one X",
+        ),
+        (
+            b"one two\x01\x00\x06\x1b-\x1b1\x1b\x7f\x18\x18X\r".as_slice(),
+            "oX",
+        ),
     ] {
         let bash = run_bash_readline(keys);
         let sushline = run_sushline_harness(keys);

@@ -5,6 +5,11 @@ fn record_kill_undo(state: &mut EditorState) {
     state.record_undo();
 }
 
+/// GNU word kills leave the Emacs mark at point after the kill.
+fn set_word_kill_mark(state: &mut EditorState) {
+    state.mark = Some(state.buffer.point());
+}
+
 impl<T> Editor<T>
 where
     T: TerminalIo,
@@ -72,6 +77,7 @@ where
                     (KillDirection::Backward, KillDirection::Forward),
                     &mut killed,
                 );
+                set_word_kill_mark(state);
                 state.push_kill(killed, direction, self.kill_append_allowed());
                 Ok(EditorOutcome::Continue)
             }
@@ -139,10 +145,7 @@ where
                     (KillDirection::Forward, KillDirection::Backward),
                     &mut killed,
                 );
-                // GNU leaves the mark at point after kill-word in emacs
-                // mode, in both argument directions and even when no word
-                // was killed.
-                state.mark = Some(state.buffer.point());
+                set_word_kill_mark(state);
                 state.push_kill(killed, direction, self.kill_append_allowed());
                 Ok(EditorOutcome::Continue)
             }

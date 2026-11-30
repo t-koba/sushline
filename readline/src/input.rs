@@ -2920,16 +2920,27 @@ where
                 Ok(EditorOutcome::Continue)
             }
             &[0x08] | &[0x7f] => {
+                let mut changed_display = false;
+                let mut ring = false;
                 if let Some(command) = state.input.named_command.as_mut() {
                     let removed =
                         command.pending_bytes.pop().is_some() || command.query.pop().is_some();
-                    // GNU's empty-query erase backs over the visible `!`
-                    // prefix without ringing; subsequent query text remains
-                    // on that prompt-only line. Model the erased prefix so a
-                    // redraw preserves the measured screen row.
-                    let hide_marker = !removed && !command.marker_hidden;
-                    command.marker_hidden |= hide_marker;
-                    state.input.changed_display |= removed || hide_marker;
+                    // GNU's first empty-query erase backs over the visible `!`
+                    // prefix without ringing; further erases ring while the
+                    // marker remains hidden. Model both outcomes so redraws
+                    // preserve the measured prompt-only line.
+                    if removed {
+                        changed_display = true;
+                    } else if command.marker_hidden {
+                        ring = true;
+                    } else {
+                        command.marker_hidden = true;
+                        changed_display = true;
+                    }
+                }
+                state.input.changed_display |= changed_display;
+                if ring {
+                    self.ding()?;
                 }
                 Ok(EditorOutcome::Continue)
             }

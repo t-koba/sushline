@@ -592,6 +592,34 @@ impl LineBuffer {
         (out, point_width)
     }
 
+    /// Display-only prefix ending before output would advance past `rows`.
+    pub(crate) fn wrapped_prefix(
+        &self,
+        prompt_width: usize,
+        columns: usize,
+        rows: usize,
+        options: RenderOptions<'_>,
+    ) -> (Self, usize) {
+        let positions = self.screen_positions(prompt_width, columns, options);
+        let mut end = 0;
+        let mut end_row = prompt_width / columns;
+        for (idx, unit) in self.decoded_units() {
+            let next = self.next_char_boundary(idx);
+            // The table has one entry per byte index, including interiors.
+            let (_, (row, col)) = positions[next];
+            // A full last row leaves a pending wrap; a literal newline
+            // would actually move the cursor off that row.
+            if row >= rows && (row != rows || col != 0 || matches!(unit, DecodedUnit::Char('\n'))) {
+                break;
+            }
+            end = next;
+            end_row = row;
+        }
+        let mut prefix = Self::from_bytes(self.bytes[..end].to_vec());
+        prefix.set_point(self.point);
+        (prefix, end_row)
+    }
+
     /// Rendered rows and point.
     pub(crate) fn rendered_rows_and_point(
         &self,

@@ -5635,6 +5635,42 @@ fn bash_readline_and_sushline_blink_offscreen_matching_paren_with_horizontal_scr
 }
 
 #[test]
+fn bash_readline_and_sushline_blink_offscreen_matching_paren_on_wrapped_line() {
+    let size = portable_pty::PtySize {
+        rows: 4,
+        cols: 20,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let inputrc = "set horizontal-scroll-mode off\nset blink-matching-paren on\n";
+    let accepted = format!("({})", "a".repeat(100));
+    let keys = format!("{accepted}\r");
+    let term = Some("xterm");
+    let bash = run_bash_readline_with_term_and_size(keys.as_bytes(), inputrc, term, size);
+    let sushline = run_sushline_harness_with_term_and_size(keys.as_bytes(), inputrc, term, size);
+
+    // A full-line repaint also contains the screenful prefix but continues
+    // with 'a'. During the blink it is followed by a cursor escape instead.
+    let start = format!("{READY_PROMPT}({}\x1b", "a".repeat(64));
+    let full = format!("{READY_PROMPT}{accepted}");
+    for (editor, output) in [("GNU", bash), ("Sushline", sushline)] {
+        assert_eq!(
+            accepted_line(&output).as_deref().map(str::as_bytes),
+            Some(accepted.as_bytes()),
+            "{editor}: {output:?}"
+        );
+        let display = output.split_once("SUSHLINE_ACCEPTED:").unwrap().0;
+        let (_, blink) = display
+            .split_once(&start)
+            .unwrap_or_else(|| panic!("{editor} does not redraw the opener: {output:?}"));
+        assert!(
+            blink.contains(&full),
+            "{editor} does not restore the trailing viewport: {output:?}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_blink_matching_paren_on_self_insert() {
     let env = [("LC_ALL", "C"), ("TERM", "xterm")];
     let keys = b"()\r";

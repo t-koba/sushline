@@ -45,15 +45,17 @@ where
         self.effective_terminal_size(size)
     }
 
-    /// Terminal columns, always at least one (normalized sizes never report zero).
-    pub(crate) fn tracked_terminal_columns(&self, state: &EditorState) -> usize {
-        (state
+    fn tracked_terminal_size(&self, state: &EditorState) -> TerminalSize {
+        state
             .display
             .last_terminal_size
             .map(|size| self.effective_terminal_size(size))
             .unwrap_or_else(|| self.usable_terminal_size())
-            .columns as usize)
-            .max(1)
+    }
+
+    /// Terminal columns, always at least one (normalized sizes never report zero).
+    pub(crate) fn tracked_terminal_columns(&self, state: &EditorState) -> usize {
+        self.tracked_terminal_size(state).columns as usize
     }
 
     pub(crate) fn completion_display_width(&self) -> usize {
@@ -542,8 +544,9 @@ where
         let Some(match_pos) = state.buffer.matching_open_paren_before_point() else {
             return Ok(());
         };
-        let prompt_width = self.current_prompt_width(state);
-        let columns = self.tracked_terminal_columns(state);
+        let (prompt, prompt_width) = self.effective_prompt(state);
+        let size = self.tracked_terminal_size(state);
+        let columns = size.columns as usize;
         if self.flag(BoolVariable::HorizontalScrollMode) {
             // Self-insert calls blink before its ordinary redisplay. First
             // update the horizontal viewport so the mapping and the screen
@@ -577,10 +580,48 @@ where
             state
                 .buffer
                 .rendered_position(match_pos, prompt_width, columns, self.render_options());
-        let (_, point_row, _) =
+        let (last_row, point_row, _) =
             state
                 .buffer
                 .rendered_rows_and_point(prompt_width, columns, self.render_options());
+        let rows = size.rows as usize;
+        let offscreen = last_row.saturating_sub(match_row) >= rows;
+        if offscreen {
+            // The full redraw scrolls the opener offscreen. Draw only the
+            // visible prefix, move to the opener, then restore the real line.
+            let (mut preview, end_row) = state.buffer.wrapped_prefix(
+                prompt_width,
+                columns,
+                rows.max(match_row + 1),
+                self.render_options(),
+            );
+            preview.set_point(match_pos);
+            let (buffer, _) = preview.render_text(state.mark, self.render_options(), prompt_width);
+            let frame = format!("{prompt}{buffer}");
+            let (_, pending_wrap) = measured_rows_for_output(&frame, columns);
+            let preview_result = (|| {
+                self.terminal.move_up(state.display.rendered_cursor_row)?;
+                self.terminal.move_to_column(0)?;
+                self.terminal.clear_to_screen_end()?;
+                self.terminal
+                    .write_bytes(&rendered_string_to_bytes(&frame))?;
+                let rows_back = end_row.saturating_sub(match_row + usize::from(pending_wrap));
+                if rows_back > 0 {
+                    self.terminal.move_up(rows_back as u16)?;
+                }
+                self.terminal.move_to_column(match_col as u16)?;
+                self.terminal.flush()
+            })();
+            preview_result?;
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            self.terminal.move_up(match_row as u16)?;
+            self.terminal.move_to_column(0)?;
+            self.terminal.clear_to_screen_end()?;
+            state.display.rendered_rows = 0;
+            state.display.rendered_cursor_row = 0;
+            self.render(state)?;
+            return Ok(());
+        }
         self.terminal.write(escape::SAVE_CURSOR)?;
         if point_row > match_row {
             self.terminal.move_up((point_row - match_row) as u16)?;

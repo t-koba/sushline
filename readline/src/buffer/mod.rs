@@ -9,6 +9,12 @@ pub(crate) use render::{
 };
 use word::*;
 
+/// GNU's forward boundary counts control scalars; render width deliberately
+/// reports them as zero, so that helper must not decide this command.
+fn transpose_forward_counts(ch: char) -> bool {
+    ch.is_control() || crate::width::char_width(ch) != 0
+}
+
 /// Word class GNU uses for one raw byte in a C locale: 0 whitespace, 1 word
 /// and 2 punctuation. With `break_chars`, every non-whitespace byte that is
 /// not a break is a word byte, including high bytes; without them, only ASCII
@@ -595,9 +601,10 @@ impl LineBuffer {
     }
 
     /// Transpose in byte-oriented mode. GNU takes the left unit one raw byte
-    /// back but finds the right boundary with character-aware motion, so a
-    /// point at the start of a multibyte character still swaps whole following
-    /// characters while a point inside one swaps its raw bytes.
+    /// back but finds the right boundary with character-aware motion that
+    /// skips zero-width scalars, so combining marks do not satisfy the count
+    /// while control scalars (wcwidth -1 in GNU) do.
+    /// A point inside a scalar ends at that scalar's next byte boundary.
     pub(crate) fn transpose_bytes_by_count(&mut self, count: i32) -> bool {
         if count <= 0 || self.bytes.is_empty() {
             return false;
@@ -610,13 +617,17 @@ impl LineBuffer {
             return false;
         }
         let left_start = point - 1;
-        let bounds = self.grapheme_boundaries();
-        let right_end = bounds
-            .iter()
-            .copied()
-            .filter(|boundary| *boundary > point)
-            .nth(count as usize - 1)
-            .unwrap_or(self.bytes.len());
+        let mut right_end = point;
+        let mut remaining = count as usize;
+        while right_end < self.bytes.len() && remaining > 0 {
+            let Some((next, ch)) = self.decoded_char_at(right_end) else {
+                break;
+            };
+            if transpose_forward_counts(ch) {
+                remaining -= 1;
+            }
+            right_end = next;
+        }
         let left = self.bytes[left_start..point].to_vec();
         let following = self.bytes[point..right_end].to_vec();
         let mut replacement = Vec::with_capacity(following.len() + left.len());

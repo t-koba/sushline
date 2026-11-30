@@ -19937,4 +19937,48 @@ fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
         byte_rc,
         &env,
     );
+    // Zero-width combining marks do not satisfy GNU's forward count, while
+    // a point inside such a scalar ends at its next byte boundary.
+    for (line, expected) in [
+        ("e\u{301}b", b"\xcc\x81\x62\x65".as_slice()),
+        ("a\u{301}b", b"\xcc\x81\x62\x61".as_slice()),
+        ("\u{301}ab", b"\x81\xcc\x61\x62".as_slice()),
+        ("e\u{301}\u{302}b", b"\xcc\x81\xcc\x82\x62\x65".as_slice()),
+    ] {
+        let keys = format!("{line}\x01\x06\x18\x01\r");
+        assert_bytewise_editing_bytes(
+            "combining-mark boundary",
+            keys.as_bytes(),
+            expected,
+            0,
+            byte_rc,
+            &env,
+        );
+    }
+    // Control scalars satisfy GNU's forward count despite zero render width.
+    // The byte is quoted-inserted so the terminal does not act on it.
+    for (name, keys, expected) in [
+        (
+            "tab",
+            b"e\x16\x09b\x01\x06\x18\x01\r".as_slice(),
+            b"\x09eb".as_slice(),
+        ),
+        (
+            "backspace",
+            b"e\x16\x08b\x01\x06\x18\x01\r".as_slice(),
+            b"\x08eb".as_slice(),
+        ),
+        (
+            "delete",
+            b"e\x16\x7fb\x01\x06\x18\x01\r".as_slice(),
+            b"\x7feb".as_slice(),
+        ),
+        (
+            "NEL",
+            b"e\x16\xc2\x85b\x01\x06\x18\x01\r".as_slice(),
+            b"\xc2\x85eb".as_slice(),
+        ),
+    ] {
+        assert_bytewise_editing_bytes(name, keys, expected, 0, byte_rc, &env);
+    }
 }

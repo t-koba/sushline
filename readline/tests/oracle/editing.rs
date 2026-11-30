@@ -2238,12 +2238,22 @@ fn bash_readline_and_sushline_list_ambiguous_named_command_candidates() {
             "{name} keys={keys:?}: {output:?}"
         );
         assert_eq!(bell_count(&output), 0, "{name} keys={keys:?}: {output:?}");
-        for candidate in ["beginning-of-history", "beginning-of-line"] {
-            assert!(
-                output.contains(candidate),
-                "{name} did not list {candidate}: {output:?}"
-            );
-        }
+        assert!(
+            !output.contains("--More--"),
+            "{name} paged the beginning-of candidate list: {output:?}"
+        );
+        let mut screen = Screen::new(24, 80);
+        screen.feed(output.as_bytes());
+        let candidate_rows: Vec<_> = screen
+            .rows_text()
+            .into_iter()
+            .filter(|row| row.starts_with("beginning-of-"))
+            .collect();
+        assert_eq!(
+            candidate_rows,
+            ["beginning-of-history  beginning-of-line"],
+            "{name} exact candidates for beginning-of-: {output:?}"
+        );
     }
 }
 

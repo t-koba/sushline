@@ -2203,6 +2203,93 @@ mod tests {
         }
     }
 
+    /// Full-scalar comparison against the declared baseline. Opt in with
+    /// `SUSHLINE_GNU_LOCALE_CHECK=1` on glibc 2.36 and Rust 1.99; other hosts
+    /// are skipped because their Unicode tables differ from the pinned model.
+    #[test]
+    fn gnu_case_model_matches_glibc_baseline() {
+        use std::process::Command;
+
+        if std::env::var_os("SUSHLINE_GNU_LOCALE_CHECK").is_none() {
+            return;
+        }
+        let libc = Command::new("getconf")
+            .arg("GNU_LIBC_VERSION")
+            .output()
+            .expect("getconf");
+        if String::from_utf8_lossy(&libc.stdout)
+            .split_whitespace()
+            .last()
+            .is_none_or(|version| version != "2.36")
+        {
+            eprintln!("skipping: glibc is not the pinned 2.36 baseline");
+            return;
+        }
+        let rustc = Command::new("rustc")
+            .arg("--version")
+            .output()
+            .expect("rustc");
+        if !String::from_utf8_lossy(&rustc.stdout).starts_with("rustc 1.99.") {
+            eprintln!("skipping: Rust is not the pinned 1.99 Unicode 17 baseline");
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!("sushline-gnu-case-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let source = dir.join("oracle.c");
+        let binary = dir.join("oracle");
+        std::fs::write(
+            &source,
+            r#"
+#include <locale.h>
+#include <stdio.h>
+#include <wctype.h>
+int main(void) {
+    if (!setlocale(LC_ALL, "C.UTF-8")) return 1;
+    for (unsigned long c = 0; c < 0x110000; c++) {
+        unsigned int up = 0, lo = 0;
+        unsigned char cased = 0;
+        if (c < 0xD800 || c > 0xDFFF) {
+            up = (unsigned int)towupper((wint_t)c);
+            lo = (unsigned int)towlower((wint_t)c);
+            cased = (iswlower((wint_t)c) || iswupper((wint_t)c)) ? 1 : 0;
+        }
+        fwrite(&up, 4, 1, stdout);
+        fwrite(&lo, 4, 1, stdout);
+        fwrite(&cased, 1, 1, stdout);
+    }
+    return 0;
+}
+"#,
+        )
+        .expect("write oracle source");
+        let compiled = Command::new("cc")
+            .args(["-O2", "-o"])
+            .arg(&binary)
+            .arg(&source)
+            .status()
+            .expect("compile oracle");
+        assert!(compiled.success(), "oracle compilation failed");
+        let output = Command::new(&binary).output().expect("run oracle");
+        assert!(output.status.success(), "oracle run failed");
+        std::fs::remove_dir_all(&dir).expect("remove temp dir");
+
+        let bytes = output.stdout;
+        assert_eq!(bytes.len(), 0x110000 * 9, "short oracle output");
+        for value in 0u32..0x110000 {
+            let at = value as usize * 9;
+            let upper = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            let lower = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+            let cased = bytes[at + 8] != 0;
+            let Some(ch) = char::from_u32(value) else {
+                continue;
+            };
+            assert_eq!(gnu_uppercase_char(ch) as u32, upper, "upper {value:04X}");
+            assert_eq!(gnu_lowercase_char(ch) as u32, lower, "lower {value:04X}");
+            assert_eq!(gnu_cased(ch), cased, "cased {value:04X}");
+        }
+    }
+
     /// The measured glibc 2.36 C.UTF-8 corrections have one owner: a scalar
     /// in the uncased ranges is fixed by that range alone, so conversion and
     /// classification cannot diverge when the table is updated.

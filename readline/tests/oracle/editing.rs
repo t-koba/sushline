@@ -106,45 +106,75 @@ fn assert_bytewise_editing_bytes(
         size,
         "BASH_ACCEPTED_HEX:",
     );
-
-    let mut sush_command = sushline_harness_command();
-    sush_command.env("SUSHLINE_INPUTRC", inputrc);
-    sush_command.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sush_command.env("SUSHLINE_HISTORY", "");
-    sush_command.env("SUSHLINE_ACCEPTED_HEX", "1");
-    sush_command.env("HOME", dir.path());
-    for (name, value) in env {
-        sush_command.env(name, value);
-    }
-    let sush = run_pty_in_dir_with_size_raw_until(
-        sush_command,
-        keys,
-        dir.path(),
-        size,
-        "SUSHLINE_ACCEPTED_HEX:",
-    );
+    let sush = run_sushline_bytewise_editing(keys, inputrc, env, dir.path(), size);
 
     let expected_hex = expected
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    for (output, marker, editor) in [
-        (&bash, "BASH_ACCEPTED_HEX:", "bash"),
-        (&sush, "SUSHLINE_ACCEPTED_HEX:", "sushline"),
-    ] {
-        let output = String::from_utf8_lossy(output);
-        assert_eq!(
-            accepted_line_after_marker(&output, marker).as_deref(),
-            Some(expected_hex.as_str()),
-            "{desc}: {editor}, keys={keys:?}"
-        );
-        assert_eq!(
-            bell_count(&output),
-            bells,
-            "{desc}: {editor}, keys={keys:?}"
-        );
-    }
+    assert_editor_bytewise_bytes(
+        &bash,
+        "BASH_ACCEPTED_HEX:",
+        "bash",
+        &expected_hex,
+        bells,
+        desc,
+        keys,
+    );
+    assert_editor_bytewise_bytes(
+        &sush,
+        "SUSHLINE_ACCEPTED_HEX:",
+        "sushline",
+        &expected_hex,
+        bells,
+        desc,
+        keys,
+    );
     (bash, sush)
+}
+
+/// Run the sushline half of a bytewise case; both wrappers use this single owner
+/// for the harness invocation and its PTY settings.
+fn run_sushline_bytewise_editing(
+    keys: &[u8],
+    inputrc: &str,
+    env: &[(&str, &str)],
+    dir: &std::path::Path,
+    size: portable_pty::PtySize,
+) -> Vec<u8> {
+    let mut sush_command = sushline_harness_command();
+    sush_command.env("SUSHLINE_INPUTRC", inputrc);
+    sush_command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sush_command.env("SUSHLINE_HISTORY", "");
+    sush_command.env("SUSHLINE_ACCEPTED_HEX", "1");
+    sush_command.env("HOME", dir);
+    for (name, value) in env {
+        sush_command.env(name, value);
+    }
+    run_pty_in_dir_with_size_raw_until(sush_command, keys, dir, size, "SUSHLINE_ACCEPTED_HEX:")
+}
+
+/// Compare one editor's exact acceptance hex and bell count with the pin.
+fn assert_editor_bytewise_bytes(
+    output: &[u8],
+    marker: &str,
+    editor: &str,
+    expected_hex: &str,
+    bells: usize,
+    desc: &str,
+    keys: &[u8],
+) {
+    let output = String::from_utf8_lossy(output);
+    assert_eq!(
+        accepted_line_after_marker(&output, marker).as_deref(),
+        Some(expected_hex),
+        "{desc}: {editor}, keys={keys:?}"
+    );
+    assert_eq!(
+        bell_count(&output),
+        bells,
+        "{desc}: {editor}, keys={keys:?}"
+    );
 }
 
 /// Assert only sushline's bytes and bells for a case whose GNU expectation is
@@ -163,42 +193,25 @@ fn assert_sushline_bytewise_editing_bytes(
 
     require_oracle_host();
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut sush_command = sushline_harness_command();
-    sush_command.env("SUSHLINE_INPUTRC", inputrc);
-    sush_command.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sush_command.env("SUSHLINE_HISTORY", "");
-    sush_command.env("SUSHLINE_ACCEPTED_HEX", "1");
-    sush_command.env("HOME", dir.path());
-    for (name, value) in env {
-        sush_command.env(name, value);
-    }
     let size = PtySize {
         rows: 24,
         cols: 80,
         pixel_width: 0,
         pixel_height: 0,
     };
-    let sush = run_pty_in_dir_with_size_raw_until(
-        sush_command,
-        keys,
-        dir.path(),
-        size,
-        "SUSHLINE_ACCEPTED_HEX:",
-    );
+    let sush = run_sushline_bytewise_editing(keys, inputrc, env, dir.path(), size);
     let expected_hex = expected
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let output = String::from_utf8_lossy(&sush);
-    assert_eq!(
-        accepted_line_after_marker(&output, "SUSHLINE_ACCEPTED_HEX:").as_deref(),
-        Some(expected_hex.as_str()),
-        "{desc}: sushline, keys={keys:?}"
-    );
-    assert_eq!(
-        bell_count(&output),
+    assert_editor_bytewise_bytes(
+        &sush,
+        "SUSHLINE_ACCEPTED_HEX:",
+        "sushline",
+        &expected_hex,
         bells,
-        "{desc}: sushline, keys={keys:?}"
+        desc,
+        keys,
     );
 }
 
@@ -14776,7 +14789,8 @@ fn bash_and_sushline_vi_replace_combining_grapheme_exact_bytes() {
 
 /// The U+10FC and U+A7F2 fixtures below describe the pinned glibc 2.36
 /// C.UTF-8 baseline; later glibc versions classify those newer letters as
-/// cased. Run those cases only where the host matches the measured baseline.
+/// cased. On the baseline the cases assert GNU and sushline parity; elsewhere
+/// they still assert sushline's pinned bytes and bells.
 fn host_glibc_is_236() -> bool {
     let Ok(output) = std::process::Command::new("getconf")
         .arg("GNU_LIBC_VERSION")

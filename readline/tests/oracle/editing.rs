@@ -14715,6 +14715,10 @@ fn bash_and_sushline_vi_change_case_over_graphemes() {
         ("multichar_mapping", "ßx\x1b0~iX\r", "ßXx", 0),
         ("dotted_capital_i", "İx\x1b0~iX\r", "iXx", 0),
         ("identity_lower_mark", "ª\u{301}x\x1b0~iX\r", "ªXx", 0),
+        ("lambda_final", "\u{19b}\x1b0~\r", "\u{19b}", 0),
+        ("lambda_mark", "\u{19b}x\x1b0~iX\r", "\u{19b}Xx", 0),
+        ("gamma_final", "\u{264}\x1b0~\r", "\u{264}", 0),
+        ("gamma_mark", "\u{264}x\x1b0~iX\r", "\u{264}Xx", 0),
         ("kra_final", "\u{138}\x1b0~\r", "\u{138}", 0),
         ("kra_mark", "\u{138}\u{301}x\x1b0~iX\r", "\u{138}Xx", 0),
         ("curly_z_final", "\u{255}\x1b0~\r", "\u{255}", 0),
@@ -20187,6 +20191,16 @@ fn word_case_uses_one_to_one_unicode_mapping() {
             "trailing dotted I capitalize",
             &b"a\xc4\xb0\x01\x18c\r"[..],
             &b"Ai"[..],
+        ),
+        (
+            "lambda upcase",
+            &b"\xc6\x9b\x01\x18u\r"[..],
+            &b"\xc6\x9b"[..],
+        ),
+        (
+            "gamma capitalize",
+            &b"\xc7\xa4\x01\x18c\r"[..],
+            &b"\xc7\xa4"[..],
         ),
     ] {
         assert_bytewise_editing_bytes(desc, keys, expected, 0, inputrc, &env);

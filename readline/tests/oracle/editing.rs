@@ -2258,6 +2258,42 @@ fn bash_readline_and_sushline_list_ambiguous_named_command_candidates() {
 }
 
 #[test]
+fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
+    if !host_carries_measured_release() {
+        eprintln!("Named-command end-of listing was measured on Readline 8.3");
+        return;
+    }
+    let keys = b"abc\x1bxend-of-\tline\rX\r";
+    for (name, output) in [
+        ("Bash", run_bash_readline_with_inputrc_file(keys, "")),
+        ("Sushline", run_sushline_harness_with_inputrc(keys, "")),
+    ] {
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some("abcX"),
+            "{name} keys={keys:?}: {output:?}"
+        );
+        assert_eq!(bell_count(&output), 0, "{name} keys={keys:?}: {output:?}");
+        assert!(
+            !output.contains("--More--"),
+            "{name} paged the end-of candidate list: {output:?}"
+        );
+        let mut screen = Screen::new(24, 80);
+        screen.feed(output.as_bytes());
+        let candidate_rows: Vec<_> = screen
+            .rows_text()
+            .into_iter()
+            .filter(|row| row.starts_with("end-of-"))
+            .collect();
+        assert_eq!(
+            candidate_rows,
+            ["end-of-history  end-of-line"],
+            "{name} exact candidates for end-of-: {output:?}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_list_empty_named_command_candidates_without_confirmation() {
     if !host_carries_measured_release() {
         eprintln!("Empty named-command listing was measured on Readline 8.3");

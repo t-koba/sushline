@@ -16374,6 +16374,30 @@ fn bash_readline_and_sushline_ring_on_repeated_empty_named_query_erase() {
 }
 
 #[test]
+fn bash_readline_and_sushline_keep_erased_marker_hidden_after_empty_clear() {
+    if !host_carries_measured_release() {
+        eprintln!("Clearing a hidden named-command marker was measured on Readline 8.3");
+        return;
+    }
+    let inputrc = r#""\C-o": execute-named-command"#;
+    let row = "SUSHLINE_READY>abc";
+    for (erase, erase_label) in [(0x7f, "DEL"), (0x08, "Ctrl-H")] {
+        for (clear, clear_label) in [(0x15, "Ctrl-U"), (0x17, "Ctrl-W")] {
+            let mut keys = vec![0x0f, erase, clear];
+            keys.extend_from_slice(b"abc");
+            for (editor, output) in named_query_outputs(&keys, inputrc, &[], row) {
+                assert_screen_row(editor, &output, row);
+                assert_eq!(
+                    bell_count(&output),
+                    1,
+                    "{erase_label} then empty {clear_label} rings once and keeps the marker hidden for {editor}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_delete_named_command_query_with_ctrl_h() {
     if !host_carries_measured_release() {
         eprintln!("Named-command Ctrl-H editing was measured on Readline 8.3");

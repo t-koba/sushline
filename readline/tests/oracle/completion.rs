@@ -106,25 +106,32 @@ set page-completions off"#;
 
 #[cfg(unix)]
 #[test]
-fn export_completions_match_bash_utf8_and_empty_common_prefix_records() {
+fn export_completions_match_bash_records() {
     use portable_pty::{CommandBuilder, PtySize};
 
     require_oracle_host();
     let inputrc_text = "\"\\C-o\": export-completions\n";
-    let fixtures = [
+    let fixtures: [(&str, &str, &[&str], &str, &str); 3] = [
         (
             "UTF-8 word",
             "probe é al",
-            ["alpha", "alpine"],
+            &["alpha", "alpine"],
             "\r\n3\r\nal\r\n9:11\r\nalp\r\nalpha\r\nalpine\r\n",
             "probe é al",
         ),
         (
             "empty word and empty common prefix",
             "probe ",
-            ["alpha", "bravo"],
+            &["alpha", "bravo"],
             "\r\n3\r\n\r\n6:6\r\n\r\nalpha\r\nbravo\r\n",
             "probe ",
+        ),
+        (
+            "no matches",
+            "probe z",
+            &[],
+            "\r\n0\r\nz\r\n6:7\r\n",
+            "probe z",
         ),
     ];
 
@@ -196,6 +203,15 @@ fn export_completions_match_bash_utf8_and_empty_common_prefix_records() {
                 output.contains(records),
                 "{editor} {fixture} export records: {output:?}"
             );
+            if fixture == "no matches" {
+                let record_end = output.find(records).unwrap() + records.len();
+                let after_records = &output[record_end..];
+                let redraw = if editor == "Bash" { "\r\n\x1b" } else { "\x1b" };
+                assert!(
+                    after_records.starts_with(redraw),
+                    "{editor} wrote a candidate record after the empty result: {output:?}"
+                );
+            }
             assert_eq!(bell_count(output), 0, "{editor} {fixture}: {output:?}");
         }
         assert!(

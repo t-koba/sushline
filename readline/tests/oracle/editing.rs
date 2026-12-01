@@ -39,8 +39,8 @@ fn final_search_query_markers<'a>(output: &'a [u8], terminator: &[u8]) -> &'a [u
     &output[start..end]
 }
 
-/// Prompt-only named-command fixtures stop when the expected row is rendered,
-/// instead of waiting for an accept line that these cases never send.
+/// Prompt-only named-command fixtures stop at a requested screen row, without
+/// sending Enter that would replace the listing evidence.
 fn named_query_outputs(
     keys: &[u8],
     inputrc: &str,
@@ -225,8 +225,8 @@ fn pre_acceptance_bytes<'a>(output: &'a [u8], marker: &str) -> &'a [u8] {
     &output[..end]
 }
 
-/// Assert the exact row printed by an ambiguous named-command Tab listing.
-fn assert_named_command_candidate_row(
+/// Assert every rendered row between the named-command query and its redraw.
+fn assert_named_command_listing_rows(
     editor: &str,
     output: &str,
     keys: &[u8],
@@ -238,17 +238,29 @@ fn assert_named_command_candidate_row(
         !output.contains("--More--"),
         "{editor} paged the {prefix} candidate list: {output:?}"
     );
-    let mut screen = Screen::new(24, 80);
-    screen.feed(output.as_bytes());
-    let candidate_rows: Vec<_> = screen
-        .rows_text()
-        .into_iter()
-        .filter(|row| row.starts_with(prefix))
+    let query_row = format!("{READY_PROMPT}!{prefix}");
+    let screen = Screen::new(24, 80);
+    let rows = screen
+        .last_rows_starting_with(output.as_bytes(), &query_row)
+        .unwrap_or_else(|| panic!("{editor} did not render {query_row:?}: {output:?}"));
+    let query_index = rows
+        .iter()
+        .position(|row| row.starts_with(&query_row))
+        .expect("query row in captured listing snapshot");
+    let listing_end = rows[query_index + 1..]
+        .iter()
+        .position(|row| row.starts_with(READY_PROMPT))
+        .map(|offset| query_index + 1 + offset)
+        .expect("post-list prompt redraw");
+    let candidate_rows: Vec<_> = rows[query_index + 1..listing_end]
+        .iter()
+        .filter(|row| !row.is_empty())
+        .cloned()
         .collect();
     assert_eq!(
         candidate_rows,
         [expected],
-        "{editor} exact candidates for {prefix}: {output:?}"
+        "{editor} exact listing region for {prefix}: {rows:?}, output={output:?}"
     );
 }
 
@@ -2264,7 +2276,7 @@ fn bash_readline_and_sushline_list_ambiguous_named_command_candidates() {
             Some("Xabc"),
             "{name} keys={keys:?}: {output:?}"
         );
-        assert_named_command_candidate_row(
+        assert_named_command_listing_rows(
             name,
             &output,
             keys,
@@ -2290,7 +2302,7 @@ fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
             Some("abcX"),
             "{name} keys={keys:?}: {output:?}"
         );
-        assert_named_command_candidate_row(
+        assert_named_command_listing_rows(
             name,
             &output,
             keys,
@@ -2363,11 +2375,14 @@ fn bash_readline_and_sushline_list_history_search_named_command_candidates() {
         return;
     }
     let inputrc = r#""\C-o": execute-named-command"#;
-    let keys = b"\x0fhistory-search-\t";
-    let row = "history-search-backward  history-search-forward";
-    for (editor, output) in named_query_outputs(keys, inputrc, &[], row) {
-        assert_screen_row(editor, &output, row);
-        assert_named_command_candidate_row(editor, &output, keys, "history-search-", row);
+    // Query one extra character after the listing so capture includes the
+    // post-list prompt redraw and every row before it.
+    let keys = b"\x0fhistory-search-\tx";
+    let stop_row = format!("{READY_PROMPT}!history-search-x");
+    let candidate_row = "history-search-backward  history-search-forward";
+    for (editor, output) in named_query_outputs(keys, inputrc, &[], &stop_row) {
+        assert_screen_row(editor, &output, &stop_row);
+        assert_named_command_listing_rows(editor, &output, keys, "history-search-", candidate_row);
     }
 }
 

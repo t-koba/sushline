@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure filesystem export records with visible-stats and mark-directories on."""
+"""Measure GNU/Sushline export records for regular, special, and raw-byte filenames."""
 
 import os
 from pathlib import Path
@@ -240,6 +240,32 @@ def run(harness):
                     print(f"Sushline export records ({label}): {sushline!r}")
                     if gnu != sushline:
                         matrix_errors.append(f"{label}: GNU and Sushline export blocks differ")
+        non_utf8 = root / "non-utf8"
+        non_utf8.mkdir()
+        (non_utf8 / "match-file").touch()
+        # Create the invalid basename through bytes; Path cannot represent it losslessly.
+        invalid_path = os.fsencode(non_utf8) + b"/match-\xff"
+        fd = os.open(invalid_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        os.close(fd)
+        inputrc.write_text(config, encoding="ascii")
+        label = "filename with invalid UTF-8 byte"
+        gnu = gnu_records(
+            measure(f"GNU Readline ({label})", probe, non_utf8, env), expected_library
+        )
+        sushline = sushline_records(
+            measure(f"Sushline ({label})", harness, non_utf8, env)
+        )
+        non_utf8_candidates = (b"./match-file", b"./match-\xff")
+        matrix_errors.extend(
+            complete_export_errors(f"GNU Readline ({label})", gnu, non_utf8_candidates)
+        )
+        matrix_errors.extend(
+            complete_export_errors(f"Sushline ({label})", sushline, non_utf8_candidates)
+        )
+        print(f"GNU export records ({label}): {gnu!r}")
+        print(f"Sushline export records ({label}): {sushline!r}")
+        if gnu != sushline:
+            matrix_errors.append(f"{label}: GNU and Sushline export blocks differ")
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))
 

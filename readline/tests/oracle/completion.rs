@@ -14,8 +14,37 @@
 
 use super::host::require_oracle_host;
 use super::pty::*;
+#[cfg(unix)]
 use super::screen::Screen;
 use std::fs;
+
+#[cfg(unix)]
+/// Return every nonempty screen row between a completion query and its redraw.
+/// Keeping the whole region catches unrelated visible candidates as well as the
+/// fixture's named candidates.
+fn visible_completion_listing_rows(
+    output: &str,
+    query_prefix: &str,
+    columns: usize,
+) -> Vec<String> {
+    let mut screen = Screen::new(24, columns);
+    screen.feed(output.as_bytes());
+    let rows = screen.rows_text();
+    let query_index = rows
+        .iter()
+        .position(|row| row.starts_with(query_prefix))
+        .expect("completion query row in captured screen");
+    let listing_end = rows[query_index + 1..]
+        .iter()
+        .position(|row| row.starts_with(READY_PROMPT))
+        .map(|offset| query_index + 1 + offset)
+        .expect("prompt redraw after completion listing");
+    rows[query_index + 1..listing_end]
+        .iter()
+        .filter(|row| !row.is_empty())
+        .cloned()
+        .collect()
+}
 
 #[cfg(unix)]
 #[test]
@@ -3157,6 +3186,15 @@ fn bash_readline_and_sushline_list_completion_candidates_in_same_sorted_order() 
     let sushline = run_sushline_harness_with_inputrc(typed.as_bytes(), inputrc);
 
     assert_same_candidate_order(&bash, &sushline, &["alpha", "beta", "gamma"]);
+    let prompt = format!("{READY_PROMPT}{}/", dir.path().display());
+    let expected_rows = vec!["alpha  beta   gamma".to_owned()];
+    for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+        assert_eq!(
+            visible_completion_listing_rows(output, &prompt, 80),
+            expected_rows,
+            "complete listing region for {implementation}: {output:?}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -3187,6 +3225,15 @@ fn filename_listing_sorts_raw_names_before_directory_markers() {
 
     assert_eq!(bash_order, vec!["a!dir/", "a!dir!file"]);
     assert_eq!(sushline_order, bash_order);
+    let prompt = format!("{READY_PROMPT}{}/", dir.path().display());
+    let expected_rows = vec!["a!dir/      a!dir!file".to_owned()];
+    for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+        assert_eq!(
+            visible_completion_listing_rows(output, &prompt, 80),
+            expected_rows,
+            "complete directory-marker listing region for {implementation}: {output:?}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -3220,7 +3267,17 @@ set page-completions off"#;
     let bash = run_bash_readline_with_inputrc_file_and_env_in_dir(keys, inputrc, &[], dir.path());
     let sushline = run_sushline_harness_with_inputrc_and_env_in_dir(keys, inputrc, &[], dir.path());
 
+    let prompt = format!("{READY_PROMPT}safe-");
+    let expected_rows = vec![
+        "safe-bell^G    safe-cr^M      safe-esc^[[2J  safe-lf^J      safe-vt^K".to_owned(),
+        "safe-bs^H      safe-del^?     safe-ff^L      safe-tab^I".to_owned(),
+    ];
     for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+        assert_eq!(
+            visible_completion_listing_rows(output, &prompt, 80),
+            expected_rows,
+            "complete control-byte listing region for {implementation}: {output:?}"
+        );
         assert_eq!(
             accepted_line(output).as_deref(),
             Some("safe-"),
@@ -7933,26 +7990,6 @@ fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
 
     // Bash 5.3 PTY runtime evidence only: this 100-column fixture checks the
     // exact 20/21 display-width boundary and the two observed row orders.
-    fn listing_rows(output: &str, prompt: &str) -> Vec<Vec<String>> {
-        let mut screen = Screen::new(24, 100);
-        screen.feed(output.as_bytes());
-        let rows = screen.rows_text();
-        let prompt_index = rows
-            .iter()
-            .position(|row| row.starts_with(prompt))
-            .expect("completion prompt in captured screen");
-        let listing_end = rows[prompt_index + 1..]
-            .iter()
-            .position(|row| row.starts_with(READY_PROMPT))
-            .map(|offset| prompt_index + 1 + offset)
-            .expect("prompt redraw after completion listing");
-        rows[prompt_index + 1..listing_end]
-            .iter()
-            .filter(|row| !row.is_empty())
-            .map(|row| row.split_whitespace().map(str::to_owned).collect())
-            .collect()
-    }
-
     let dir = tempfile::tempdir().expect("temp completion directory");
     let candidates = (1..=12)
         .map(|index| format!("alpha-{index:02}"))
@@ -7999,7 +8036,13 @@ fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
             };
             for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
                 assert_eq!(
-                    listing_rows(output, &prompt),
+                    visible_completion_listing_rows(output, &prompt, 100)
+                        .iter()
+                        .map(|row| row
+                            .split_whitespace()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>())
+                        .collect::<Vec<_>>(),
                     expected,
                     "width={width}, horizontal={horizontal_setting}, implementation={implementation}\n{output}"
                 );

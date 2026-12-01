@@ -97,7 +97,6 @@ impl Screen {
     }
 
     /// The zero-based rendered cursor position (row, column).
-    #[cfg(target_os = "linux")]
     pub(super) fn cursor(&self) -> (usize, usize) {
         (self.row, self.column)
     }

@@ -5,6 +5,7 @@
 //! GNU API/source proof or broad Bash builtin compatibility. Named shell-word
 //! movement, kill, and transpose cases also live in this module.
 
+#[cfg(unix)]
 use super::host::require_oracle_host;
 use super::pty::*;
 #[cfg(unix)]

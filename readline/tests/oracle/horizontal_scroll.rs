@@ -106,10 +106,23 @@ fn checkpoints_with_locale(
     steps: &[Vec<u8>],
     locale: &str,
 ) -> Vec<(String, usize)> {
-    checkpoint_outputs_with_locale(bash, columns, prompt, steps, locale)
-        .iter()
-        .map(|out| screen(out, columns as usize))
-        .collect()
+    checkpoints_with_locale_and_horizontal_scroll(bash, columns, prompt, steps, locale, true)
+}
+
+fn checkpoints_with_locale_and_horizontal_scroll(
+    bash: bool,
+    columns: u16,
+    prompt: &str,
+    steps: &[Vec<u8>],
+    locale: &str,
+    enabled: bool,
+) -> Vec<(String, usize)> {
+    checkpoint_outputs_with_locale_and_horizontal_scroll(
+        bash, columns, prompt, steps, locale, enabled,
+    )
+    .iter()
+    .map(|out| screen(out, columns as usize))
+    .collect()
 }
 
 fn horizontal_scroll_command(
@@ -117,9 +130,12 @@ fn horizontal_scroll_command(
     prompt: &str,
     dir: &std::path::Path,
     locale: &str,
+    horizontal_scroll_mode: bool,
 ) -> CommandBuilder {
-    let inputrc =
-        "set horizontal-scroll-mode on\nset enable-bracketed-paste off\nset bell-style audible\n";
+    let mode = if horizontal_scroll_mode { "on" } else { "off" };
+    let inputrc = format!(
+        "set horizontal-scroll-mode {mode}\nset enable-bracketed-paste off\nset bell-style audible\n"
+    );
     let mut command = if bash {
         let path = dir.join("inputrc");
         std::fs::write(&path, inputrc).unwrap();
@@ -154,8 +170,20 @@ fn checkpoint_outputs_with_locale(
     steps: &[Vec<u8>],
     locale: &str,
 ) -> Vec<String> {
+    checkpoint_outputs_with_locale_and_horizontal_scroll(bash, columns, prompt, steps, locale, true)
+}
+
+fn checkpoint_outputs_with_locale_and_horizontal_scroll(
+    bash: bool,
+    columns: u16,
+    prompt: &str,
+    steps: &[Vec<u8>],
+    locale: &str,
+    horizontal_scroll_mode: bool,
+) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
-    let command = horizontal_scroll_command(bash, prompt, dir.path(), locale);
+    let command =
+        horizontal_scroll_command(bash, prompt, dir.path(), locale, horizontal_scroll_mode);
     let wait_prompt = prompt.replace(['\x01', '\x02'], "");
     // A prompt with several lines is awaited on its last line, the one the
     // editor draws on.
@@ -187,7 +215,7 @@ fn checkpoint_outputs_raw_with_locale(
     locale: &str,
 ) -> Vec<Vec<u8>> {
     let dir = tempfile::tempdir().unwrap();
-    let command = horizontal_scroll_command(bash, prompt, dir.path(), locale);
+    let command = horizontal_scroll_command(bash, prompt, dir.path(), locale, true);
     let wait_prompt = prompt.replace(['\x01', '\x02'], "");
     run_pty_checkpoints_raw(
         command,
@@ -427,8 +455,11 @@ fn bash_and_sushline_match_combining_and_ambiguous_width_cursor_steps() {
     for fixture in ["e\u{301}", "·"] {
         let mut steps = vec![fixture.as_bytes().to_vec(), vec![0x01]]; // C-a
         steps.extend(std::iter::repeat_n(vec![0x06], fixture.chars().count())); // C-f per scalar
-        let bash = checkpoints_with_locale(true, 80, "P>", &steps, "C.UTF-8");
-        let sushline = checkpoints_with_locale(false, 80, "P>", &steps, "C.UTF-8");
+        let bash =
+            checkpoints_with_locale_and_horizontal_scroll(true, 80, "P>", &steps, "C.UTF-8", false);
+        let sushline = checkpoints_with_locale_and_horizontal_scroll(
+            false, 80, "P>", &steps, "C.UTF-8", false,
+        );
         let expected = std::iter::once((format!("P>{fixture}"), 3))
             .chain(std::iter::once((format!("P>{fixture}"), 2)))
             .chain(std::iter::repeat_n(
@@ -805,7 +836,7 @@ fn bash_and_sushline_horizontal_scroll_matches_geometry_for_bytewise_wide_tail_u
     let accepted_steps = [("P>", keys.as_slice())];
     for bash in [true, false] {
         let dir = tempfile::tempdir().expect("tempdir");
-        let command = horizontal_scroll_command(bash, "P>", dir.path(), "C.UTF-8");
+        let command = horizontal_scroll_command(bash, "P>", dir.path(), "C.UTF-8", true);
         let output = run_pty_steps_until(command, &accepted_steps, "SUSHLINE_ACCEPTED:");
         assert_eq!(
             accepted_line(&output).as_deref(),
@@ -906,7 +937,7 @@ fn bash_and_sushline_edit_through_scrolled_four_byte_glyph() {
         keys.extend([2, b'X', 6, b'Y', 12, b'\r']);
         let accepted_steps = [("P>", keys.as_slice())];
         let dir = tempfile::tempdir().expect("tempdir");
-        let command = horizontal_scroll_command(bash, "P>", dir.path(), "C.UTF-8");
+        let command = horizontal_scroll_command(bash, "P>", dir.path(), "C.UTF-8", true);
         let output = run_pty_steps_until(command, &accepted_steps, "SUSHLINE_ACCEPTED:");
         assert_eq!(
             accepted_line(&output).as_deref(),

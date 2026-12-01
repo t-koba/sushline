@@ -1,6 +1,7 @@
 //! Inputrc compatibility cases for variables, bindings, conditionals, includes,
-//! raw key bytes, and macro expansion. Bash 5.3 PTY observations are limited to
-//! the specific parser/configuration fixtures described in `COMPATIBILITY.md`.
+//! raw key bytes, and macro expansion. Bash 5.3 PTY observations are
+//! fixture-specific; this module contains the cases and `COMPATIBILITY.md`
+//! summarizes the tested surface and evidence limits.
 
 use super::pty::*;
 use portable_pty::{CommandBuilder, PtySize};

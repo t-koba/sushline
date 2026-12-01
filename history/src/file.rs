@@ -84,14 +84,14 @@ impl History {
     /// bounds count physical command lines, including blank lines that carry
     /// no entry; timestamp records are metadata and do not count. This
     /// counting is pinned against GNU History 8.3 for the tested FROM<TO cases
-    /// (see the fixture-scoped results in `COMPATIBILITY.md`).
+    /// (see the paired range fixtures in `history/tests/history.rs`).
     ///
     /// FROM below TO makes TO exclusive. Equal and reversed-bound results are
     /// Sushline product rules: equal bounds select the physical position at
     /// FROM, which may be blank and produce no entry; TO below FROM retains
     /// remaining entries through EOF. This read does not change the file; pass
-    /// `None` for an explicit suffix. Pinned GNU 8.3 results differ on the
-    /// cited edge fixtures (see `COMPATIBILITY.md`).
+    /// `None` for an explicit suffix. The paired edge fixtures are in
+    /// `history/tests/history.rs`.
     pub fn read_file_range(
         path: impl AsRef<Path>,
         from: usize,

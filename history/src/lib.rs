@@ -37,8 +37,8 @@ impl HistoryEntry {
 
     /// A GNU-style view of the stored timestamp text before its first NUL, or
     /// `None` if the entry has no timestamp. This does not control writes and is
-    /// not a general GNU compatibility guarantee; see `COMPATIBILITY.md` for the
-    /// fixture-scoped observations.
+    /// not a general GNU compatibility guarantee; paired observations are in
+    /// `history/tests/history.rs`.
     pub fn gnu_timestamp_text(&self) -> Option<&str> {
         self.timestamp
             .as_deref()
@@ -178,7 +178,7 @@ pub enum HistoryMultiline {
     /// retained one in a range fixture. For a plain file,
     /// selected physical lines form one entry, including blank lines. Pinned
     /// GNU History 8.3 range and full-file plain fixtures show the same joined
-    /// bytes; see `COMPATIBILITY.md` for the fixture-scoped observations.
+    /// bytes; the paired cases are in `history/tests/history.rs`.
     Joined,
 }
 
@@ -207,8 +207,9 @@ pub enum HistoryRangePolicy {
     /// Match the pinned GNU Readline 8.3 range-edge fixtures: equal/reversed
     /// bounds select at most one command position, stopping at a timestamp
     /// boundary at FROM. Forward ranges and explicit suffixes (`None`) are
-    /// unchanged. This is not a general GNU compatibility guarantee; see
-    /// `COMPATIBILITY.md` for the measured timestamped/plain and blank cases.
+    /// unchanged. This is not a general GNU compatibility guarantee; the
+    /// timestamped, plain-file, and blank-line matrix is in
+    /// `history/tests/history.rs`.
     GnuReadline83,
 }
 

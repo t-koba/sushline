@@ -1,6 +1,7 @@
 //! Horizontal-scroll compatibility cases compare screen/cursor outcomes across
 //! tested widths, input batches, and locales. The replay helper is a partial
-//! screen model, so claims remain limited to the fixtures in `COMPATIBILITY.md`.
+//! screen model; this module records fixture outcomes and the guide summarizes
+//! the compatibility scope and evidence limits.
 
 use super::pty::*;
 use portable_pty::{CommandBuilder, PtySize};
@@ -909,8 +910,8 @@ fn bash_and_sushline_edit_through_scrolled_four_byte_glyph() {
     // Bytewise typing scrolls the window before 🙂 completes. Both editors
     // step over its two cells, insert around it, and accept the same bytes.
     // Only relative caret movement is compared here: the absolute cursor
-    // columns and window starts stay editor-specific (43 versus 52 in the
-    // tail fixture), as recorded in COMPATIBILITY.md.
+    // columns and window starts stay editor-specific (43 versus 52 in this
+    // tail fixture).
     let base = "0123456789".repeat(10);
     let text = format!("{base}🙂");
     let mut steps: Vec<Vec<u8>> = text.as_bytes().iter().map(|byte| vec![*byte]).collect();

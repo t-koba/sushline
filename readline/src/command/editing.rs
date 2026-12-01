@@ -200,7 +200,8 @@ where
                 // the pinned negative self-insert fixture accepts the empty
                 // line. Only sign-only and zero-then-negative quoted-insert
                 // forms matched GNU in paired PTY runs, so no general
-                // negative-count rule is inferred (see COMPATIBILITY.md).
+                // negative-count rule is inferred; paired cases are in
+                // `readline/tests/oracle/editing.rs`.
                 let count: u32 = if raw < 0 { 0 } else { raw as u32 };
                 let overwrites = state.overwrite_mode
                     && state.buffer.point() < state.buffer.len_chars()

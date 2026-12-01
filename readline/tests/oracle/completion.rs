@@ -1,16 +1,9 @@
 //! Completion compatibility cases for command/filename completion, quoting,
 //! insertion, menu/listing, options, and tested locale behavior. Bash 5.3 PTY
-//! evidence includes Bash-only oracle observations and Bash/Sushline comparisons;
-//! claims remain fixture-scoped, with current boundaries in `COMPATIBILITY.md`.
-//! This is not GNU API/source proof or broad Bash builtin compatibility.
-//! This module also hosts shell-word
-//! movement, kill, and transpose fixtures cited by the Moving, Text Editing, and
-//! Killing rows:
-//! (`bash_readline_and_sushline_accept_same_named_command_word_motion`,
-//! `bash_readline_and_sushline_accept_same_command_word_motion_over_metacharacters`,
-//! `bash_readline_and_sushline_accept_same_shell_kill_word`, and
-//! `bash_readline_and_sushline_accept_same_shell_transpose_words`); their
-//! overlap/uniqueness against other oracle cases has not yet been assessed.
+//! evidence includes Bash-only observations and Bash/Sushline comparisons;
+//! claims are fixture-scoped as summarized in `COMPATIBILITY.md`. This is not
+//! GNU API/source proof or broad Bash builtin compatibility. Named shell-word
+//! movement, kill, and transpose cases also live in this module.
 
 use super::host::require_oracle_host;
 use super::pty::*;

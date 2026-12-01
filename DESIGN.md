@@ -347,8 +347,10 @@ metadata.
 points take the grouping policy. The options-taking range read/load APIs also
 accept `HistoryReadOptions::range_policy`: `Sushline` preserves equal-position
 and reversed-through-EOF defaults; opt-in `GnuReadline83` selects the pinned
-GNU 8.3 edge results documented in `COMPATIBILITY.md`. Forward ranges and
-explicit `None` suffixes are unchanged. Full-file imports ignore this option.
+GNU Readline 8.3 edge behavior described by the public `HistoryRangePolicy`
+rustdoc and exercised by the range-policy matrix in `history/tests/history.rs`.
+Forward ranges and explicit `None` suffixes are unchanged. Full-file imports
+ignore this option.
 The editor can add accepted lines automatically when configured, but long-term
 save timing remains controlled by the embedder.
 

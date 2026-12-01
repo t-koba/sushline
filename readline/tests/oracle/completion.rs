@@ -3211,6 +3211,7 @@ fn bash_readline_and_sushline_show_all_for_tested_ambiguous_and_unmodified_filen
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn bash_readline_and_sushline_list_completion_candidates_in_same_sorted_order() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -86,6 +86,8 @@ jobs:
         run: cargo clippy -p sushline-readline --lib --no-default-features --locked -- -D warnings
       - name: Compile every workspace target for Windows
         run: cargo check --workspace --all-targets --no-default-features --locked
+      - name: Compile the default-feature Bash oracle tests on Windows
+        run: cargo check -p sushline-readline --test oracle --locked
       - name: Resolve home directories from environment fallbacks
         run: cargo test -p sushline-readline --lib --no-default-features --locked home::tests -- --test-threads=1
       - name: Preserve Unicode and reject unrepresentable tilde paths

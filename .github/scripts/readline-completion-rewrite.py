@@ -14,6 +14,47 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def assert_gnu_export(stdout):
+    marker = b"READLINE_ACCEPTED:"
+    expected_accepted = b"READLINE_ACCEPTED:./real-\n"
+    require(stdout.endswith(expected_accepted), "Unexpected GNU accepted line")
+    marker_start = stdout.rfind(marker)
+    require(marker_start >= 0, "Missing GNU accepted-line marker")
+    lines = stdout[:marker_start].splitlines()
+    header = [b"3", b"./typed-name", b"0:12"]
+    starts = [
+        index for index in range(len(lines) - len(header) + 1)
+        if lines[index:index + len(header)] == header
+    ]
+    require(len(starts) == 1, "Missing or ambiguous GNU export header")
+    start = starts[0]
+    expected = header + [b"./real-", b"./real-one", b"./real-two"]
+    require(lines[start:start + len(expected)] == expected, "Unexpected GNU export records")
+    actual_candidates = [line for line in lines[start + len(header):] if line.startswith(b"./")]
+    require(
+        actual_candidates == expected[len(header):],
+        f"GNU exported an unexpected candidate row: {actual_candidates!r}",
+    )
+
+
+def self_test_export_records():
+    output = (
+        b"readline_release=8.3\nreadline_library=/pinned/libreadline.so\n"
+        b"\r\n3\n./typed-name\n0:12\n./real-\n./real-one\n./real-two\n"
+        b"\x1b[0mREADLINE_ACCEPTED:./real-\n"
+    )
+    assert_gnu_export(output)
+    mutated = output.replace(
+        b"./real-two\n", b"./real-two\n./real-unrelated\n", 1
+    )
+    try:
+        assert_gnu_export(mutated)
+    except SystemExit:
+        pass
+    else:
+        raise SystemExit("GNU export validator accepted an injected candidate row")
+
+
 def measure(label, executable, cwd, env):
     master, slave = os.openpty()
     try:
@@ -34,6 +75,7 @@ def measure(label, executable, cwd, env):
 
 
 def run(harness):
+    self_test_export_records()
     require(os.environ.get("READLINE_ORACLE_VERSION") == "8.3", "Readline 8.3 is required")
     prefix = Path.home() / ".cache/sushline/readline-oracle"
     include = prefix / "include"
@@ -87,11 +129,7 @@ def run(harness):
         "The hook did not receive the filename component for export and completion",
     )
     # Export counts the common prefix as one record before the two candidates.
-    require(
-        b"\n3\n./typed-name\n0:12\n./real-\n./real-one\n./real-two\n" in gnu.stdout
-        and gnu.stdout.endswith(b"READLINE_ACCEPTED:./real-\n"),
-        "Readline did not export and insert the expected rewritten matches",
-    )
+    assert_gnu_export(gnu.stdout)
     require(
         b"\n0\n./typed-name\n0:12\n" in sushline.stdout
         and sushline.stdout.endswith(b"SUSHLINE_ACCEPTED:./typed-name\n"),
@@ -100,6 +138,9 @@ def run(harness):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit(f"Usage: {sys.argv[0]} <sushline-harness>")
-    run(Path(sys.argv[1]).resolve(strict=True))
+    if sys.argv[1:] == ["--self-test"]:
+        self_test_export_records()
+    elif len(sys.argv) == 2:
+        run(Path(sys.argv[1]).resolve(strict=True))
+    else:
+        raise SystemExit(f"Usage: {sys.argv[0]} <sushline-harness> | --self-test")

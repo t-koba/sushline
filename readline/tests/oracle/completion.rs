@@ -47,6 +47,18 @@ fn visible_completion_listing_rows(
 }
 
 #[cfg(unix)]
+fn visible_completion_listing_tokens(
+    output: &str,
+    query_prefix: &str,
+    columns: usize,
+) -> Vec<Vec<String>> {
+    visible_completion_listing_rows(output, query_prefix, columns)
+        .into_iter()
+        .map(|row| row.split_whitespace().map(str::to_owned).collect())
+        .collect()
+}
+
+#[cfg(unix)]
 #[test]
 fn bash_and_sushline_compare_resize_during_completion_query() {
     use portable_pty::{CommandBuilder, PtySize};
@@ -8059,13 +8071,7 @@ fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
             };
             for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
                 assert_eq!(
-                    visible_completion_listing_rows(output, &prompt, 100)
-                        .iter()
-                        .map(|row| row
-                            .split_whitespace()
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>())
-                        .collect::<Vec<_>>(),
+                    visible_completion_listing_tokens(output, &prompt, 100),
                     expected,
                     "width={width}, horizontal={horizontal_setting}, implementation={implementation}\n{output}"
                 );
@@ -10951,6 +10957,7 @@ fn bash_readline_and_sushline_display_visible_filename_stats_for_tested_types() 
         .expect("chmod executable fixture");
     symlink(cwd.path().join("alpha-file"), cwd.path().join("alpha-link"))
         .expect("symlink to regular-file fixture");
+    fs::write(cwd.path().join("alpha-extra"), "").expect("write regular-file fixture");
 
     let keys = b"al\x0f\r";
     let env = [("LS_COLORS", "")];
@@ -10958,6 +10965,7 @@ fn bash_readline_and_sushline_display_visible_filename_stats_for_tested_types() 
 set completion-query-items 999
 set mark-directories off
 set colored-stats off"#;
+    let prompt = format!("{READY_PROMPT}al");
 
     for (visible_stats, should_mark) in [(None, false), (Some("off"), false), (Some("on"), true)] {
         let inputrc = visible_stats.map_or_else(
@@ -10969,11 +10977,41 @@ set colored-stats off"#;
         let sushline =
             run_sushline_harness_with_inputrc_and_env_in_dir(keys, &inputrc, &env, cwd.path());
 
+        let expected_row: Vec<String> = if should_mark {
+            [
+                "alpha-dir/",
+                "alpha-exec*",
+                "alpha-extra",
+                "alpha-file",
+                "alpha-link@",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        } else {
+            [
+                "alpha-dir",
+                "alpha-exec",
+                "alpha-extra",
+                "alpha-file",
+                "alpha-link",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        };
+        let expected_rows = vec![expected_row];
         for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+            assert_eq!(
+                visible_completion_listing_tokens(output, &prompt, 80),
+                expected_rows,
+                "complete visible-stat listing for {implementation}, visible-stats={visible_stats:?}: {output:?}"
+            );
             for (name, marker) in [
                 ("alpha-dir", Some('/')),
                 ("alpha-exec", Some('*')),
                 ("alpha-link", Some('@')),
+                ("alpha-extra", None),
                 ("alpha-file", None),
             ] {
                 assert!(
@@ -11086,13 +11124,43 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
         .expect("chmod executable fixture");
     symlink(dir.path().join("alpha-file"), dir.path().join("alpha-link")).expect("symlink fixture");
+    fs::write(dir.path().join("alpha-extra"), "").expect("write regular-file fixture");
 
     let typed = format!("{}/al\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/al", dir.path().display());
+    let expected_listing_rows = |visible_stats: bool| {
+        let executable = if visible_stats {
+            "alpha-exec*"
+        } else {
+            "alpha-exec"
+        };
+        let link = if visible_stats {
+            "alpha-link@"
+        } else {
+            "alpha-link"
+        };
+        vec![vec![
+            "alpha-dir/".to_owned(),
+            executable.to_owned(),
+            "alpha-extra".to_owned(),
+            "alpha-file".to_owned(),
+            link.to_owned(),
+        ]]
+    };
+    let assert_listing_rows = |output: &str, context: &str, visible_stats: bool| {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_listing_rows(visible_stats),
+            "complete colored-stat listing for {context}: {output:?}"
+        );
+    };
     let binding = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999";
     let enabled = format!("{binding}\nset colored-stats on");
     let explicit = "di=35:fi=31:ex=32:ln=36";
 
     let (bash, sushline) = run_pair(typed.as_bytes(), &enabled, Some(explicit));
+    assert_listing_rows(&bash, "Bash", false);
+    assert_listing_rows(&sushline, "Sushline", false);
     for output in [&bash, &sushline] {
         assert_directory_color(output, "35");
         assert_color(output, "alpha-file", "31", "");
@@ -11103,7 +11171,7 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
     // Bash 5.3 PTY runtime evidence for this regular-file case only: the
     // common prefix is highlighted before the remaining filename keeps fi=31.
     let prefix_dir = tempfile::tempdir().expect("tempdir");
-    for name in ["alpha-one", "alpha-two"] {
+    for name in ["alpha-one", "alpha-two", "alpha-three"] {
         fs::write(prefix_dir.path().join(name), "").expect("write prefix fixture");
     }
     let prefix_typed = format!("{}/al\x0f\r", prefix_dir.path().display());
@@ -11119,12 +11187,28 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
         prefix_inputrc,
         &prefix_env,
     );
+    let prefix_prompt = format!("{READY_PROMPT}{}/al", prefix_dir.path().display());
+    let expected_prefix_rows = vec![vec![
+        "alpha-one".to_owned(),
+        "alpha-three".to_owned(),
+        "alpha-two".to_owned(),
+    ]];
+    assert_eq!(
+        visible_completion_listing_tokens(&bash, &prefix_prompt, 80),
+        expected_prefix_rows,
+        "complete colored-prefix listing for Bash: {bash:?}"
+    );
+    assert_eq!(
+        visible_completion_listing_tokens(&sushline, &prefix_prompt, 80),
+        expected_prefix_rows,
+        "complete colored-prefix listing for Sushline: {sushline:?}"
+    );
     for output in [&bash, &sushline] {
         assert!(
             output.contains("\x1b[01;35malpha-\x1b[0m"),
             "missing highlighted full shared prefix in {output:?}"
         );
-        for suffix in ["one", "two"] {
+        for suffix in ["one", "three", "two"] {
             assert!(
                 output.contains(&format!("\x1b[31m{suffix}\x1b[0m")),
                 "file type color must remain on suffix {suffix:?}: {output:?}"
@@ -11140,6 +11224,8 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
     // final fi assignment wins; no other duplicate token is covered here.
     let duplicate_colors = "fi=31:fi=32";
     let (bash, sushline) = run_pair(typed.as_bytes(), &enabled, Some(duplicate_colors));
+    assert_listing_rows(&bash, "Bash", false);
+    assert_listing_rows(&sushline, "Sushline", false);
     for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
         assert_color(output, "alpha-file", "32", "");
         assert!(
@@ -11151,6 +11237,8 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
     // Runtime-only Bash 5.3 oracle for a symlink to this regular-file fixture:
     // ln=target takes the target's tested fi style, without emitting `target`.
     let (bash, sushline) = run_pair(typed.as_bytes(), &enabled, Some("ln=target:fi=31"));
+    assert_listing_rows(&bash, "Bash", false);
+    assert_listing_rows(&sushline, "Sushline", false);
     for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
         assert_color(output, "alpha-link", "31", "");
         assert!(
@@ -11161,6 +11249,8 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
 
     let colored_and_visible = format!("{binding}\nset colored-stats on\nset visible-stats on");
     let (bash, sushline) = run_pair(typed.as_bytes(), &colored_and_visible, Some(explicit));
+    assert_listing_rows(&bash, "Bash", true);
+    assert_listing_rows(&sushline, "Sushline", true);
     for output in [&bash, &sushline] {
         assert_colored_executable_marker(output, "32");
     }
@@ -11172,8 +11262,16 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
         format!("{binding}\nset colored-stats off"),
     ] {
         let (bash, sushline) = run_pair(typed.as_bytes(), &inputrc, Some(explicit));
+        assert_listing_rows(&bash, "Bash", false);
+        assert_listing_rows(&sushline, "Sushline", false);
         for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
-            for name in ["alpha-dir/", "alpha-file", "alpha-exec", "alpha-link"] {
+            for name in [
+                "alpha-dir/",
+                "alpha-file",
+                "alpha-exec",
+                "alpha-extra",
+                "alpha-link",
+            ] {
                 assert_plain(output, name);
             }
             assert!(
@@ -11189,11 +11287,15 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
     // tested default styles; a missing type entry falls back independently.
     for ls_colors in [None, Some("")] {
         let (bash, sushline) = run_pair(typed.as_bytes(), &enabled, ls_colors);
+        assert_listing_rows(&bash, "Bash", false);
+        assert_listing_rows(&sushline, "Sushline", false);
         assert_fallbacks(&bash);
         assert_fallbacks(&sushline);
     }
 
     let (bash, sushline) = run_pair(typed.as_bytes(), &enabled, Some("fi=31"));
+    assert_listing_rows(&bash, "Bash", false);
+    assert_listing_rows(&sushline, "Sushline", false);
     for output in [&bash, &sushline] {
         assert_directory_color(output, "01;34");
         assert_color(output, "alpha-file", "31", "");
@@ -11202,6 +11304,8 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
     }
 
     let (bash, sushline) = run_pair(typed.as_bytes(), &enabled, Some("di=35"));
+    assert_listing_rows(&bash, "Bash", false);
+    assert_listing_rows(&sushline, "Sushline", false);
     for output in [&bash, &sushline] {
         assert_directory_color(output, "35");
         assert_plain(output, "alpha-file");

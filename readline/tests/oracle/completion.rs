@@ -14,6 +14,7 @@
 
 use super::host::require_oracle_host;
 use super::pty::*;
+use super::screen::Screen;
 use std::fs;
 
 #[cfg(unix)]
@@ -7932,36 +7933,24 @@ fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
 
     // Bash 5.3 PTY runtime evidence only: this 100-column fixture checks the
     // exact 20/21 display-width boundary and the two observed row orders.
-    fn candidate_rows(output: &str, candidates: &[String]) -> Vec<Vec<String>> {
-        let mut positions = candidates
+    fn listing_rows(output: &str, prompt: &str) -> Vec<Vec<String>> {
+        let mut screen = Screen::new(24, 100);
+        screen.feed(output.as_bytes());
+        let rows = screen.rows_text();
+        let prompt_index = rows
             .iter()
-            .map(|candidate| {
-                let position = output
-                    .find(candidate)
-                    .unwrap_or_else(|| panic!("missing {candidate:?} in {output:?}"));
-                assert_eq!(
-                    output.matches(candidate).count(),
-                    1,
-                    "candidate {candidate:?} appeared more than once in {output:?}"
-                );
-                (position, candidate.clone())
-            })
-            .collect::<Vec<_>>();
-        positions.sort_by_key(|(position, _)| *position);
-
-        let mut rows = Vec::<Vec<String>>::new();
-        let mut previous_end = None;
-        for (position, candidate) in positions {
-            if previous_end.is_some_and(|end| output[end..position].contains('\n')) {
-                rows.push(Vec::new());
-            }
-            if rows.is_empty() {
-                rows.push(Vec::new());
-            }
-            rows.last_mut().unwrap().push(candidate.clone());
-            previous_end = Some(position + candidate.len());
-        }
-        rows
+            .position(|row| row.starts_with(prompt))
+            .expect("completion prompt in captured screen");
+        let listing_end = rows[prompt_index + 1..]
+            .iter()
+            .position(|row| row.starts_with(READY_PROMPT))
+            .map(|offset| prompt_index + 1 + offset)
+            .expect("prompt redraw after completion listing");
+        rows[prompt_index + 1..listing_end]
+            .iter()
+            .filter(|row| !row.is_empty())
+            .map(|row| row.split_whitespace().map(str::to_owned).collect())
+            .collect()
     }
 
     let dir = tempfile::tempdir().expect("temp completion directory");
@@ -7977,6 +7966,7 @@ fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
         pixel_width: 0,
         pixel_height: 0,
     };
+    let prompt = format!("{READY_PROMPT}{}/a", dir.path().display());
 
     for width in [20, 21] {
         for horizontal in [true, false] {
@@ -8009,7 +7999,7 @@ fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
             };
             for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
                 assert_eq!(
-                    candidate_rows(output, &candidates),
+                    listing_rows(output, &prompt),
                     expected,
                     "width={width}, horizontal={horizontal_setting}, implementation={implementation}\n{output}"
                 );

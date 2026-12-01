@@ -92,26 +92,29 @@ def special_candidates(label, records):
     return dict(found)
 
 
-def assert_complete_export(label, records, candidates):
-    require(records.endswith(b"\n"), f"{label}: unterminated export record")
-    lines = records[:-1].split(b"\n")
+def complete_export_errors(label, records, candidates):
+    errors = []
+    terminated = records.endswith(b"\n")
+    if not terminated:
+        errors.append(f"{label}: unterminated export record")
+    lines = (records[:-1] if terminated else records).split(b"\n")
     header = [str(len(candidates) + 1).encode(), b"./mat", b"6:11", b"./match-"]
-    require(lines[:4] == header, f"{label}: unexpected export header {lines[:4]!r}")
+    if lines[:4] != header:
+        errors.append(f"{label}: unexpected export header {lines[:4]!r}")
     rows = lines[4:]
-    require(len(rows) == len(candidates), f"{label}: unexpected row count {len(rows)}")
+    if len(rows) != len(candidates):
+        errors.append(f"{label}: unexpected row count {len(rows)}")
     markers = (b"*", b"/", b"@", b"|", b"=")
     seen = set()
     for row in rows:
         name = row[:-1] if row[-1:] in markers else row
-        require(
-            name in candidates and name not in seen,
-            f"{label}: unexpected or duplicate candidate record {row!r}",
-        )
+        if name not in candidates or name in seen:
+            errors.append(f"{label}: unexpected or duplicate candidate record {row!r}")
         seen.add(name)
-    require(
-        seen == set(candidates),
-        f"{label}: missing candidate records {set(candidates) - seen!r}",
-    )
+    missing = set(candidates) - seen
+    if missing:
+        errors.append(f"{label}: missing candidate records {missing!r}")
+    return errors
 
 
 def run(harness):
@@ -204,6 +207,7 @@ def run(harness):
             b"./match-run",
             b"./match-socket",
         )
+        matrix_errors = []
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.bind(str(matrix / "match-socket"))
             for visible_stats, mark_directories in (("off", "on"), ("on", "off")):
@@ -226,10 +230,18 @@ def run(harness):
                     sushline = sushline_records(
                         measure(f"Sushline ({label})", harness, matrix, env)
                     )
-                    assert_complete_export(f"GNU Readline ({label})", gnu, matrix_candidates)
-                    assert_complete_export(f"Sushline ({label})", sushline, matrix_candidates)
-                    require(gnu == sushline, f"{label}: GNU and Sushline export blocks differ")
-                    print(f"Complete export blocks match ({label}): {gnu!r}")
+                    matrix_errors.extend(
+                        complete_export_errors(f"GNU Readline ({label})", gnu, matrix_candidates)
+                    )
+                    matrix_errors.extend(
+                        complete_export_errors(f"Sushline ({label})", sushline, matrix_candidates)
+                    )
+                    print(f"GNU export records ({label}): {gnu!r}")
+                    print(f"Sushline export records ({label}): {sushline!r}")
+                    if gnu != sushline:
+                        matrix_errors.append(f"{label}: GNU and Sushline export blocks differ")
+        if matrix_errors:
+            raise SystemExit("\n".join(matrix_errors))
 
 
 if __name__ == "__main__":

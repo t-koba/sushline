@@ -5756,6 +5756,43 @@ fn bash_readline_and_sushline_blink_offscreen_matching_paren_with_horizontal_scr
         sushline_before_accept.rfind(")\x1b[K").unwrap_or(0) > sushline_opener,
         "Sushline does not restore the trailing viewport after the blink: {sushline:?}"
     );
+    #[cfg(target_os = "linux")]
+    for (editor, output, opener, restore_start) in [
+        ("GNU", bash_before_accept, bash_opener, "\r"),
+        (
+            "Sushline",
+            sushline_before_accept,
+            sushline_opener,
+            "\x1b[1G",
+        ),
+    ] {
+        let restore_end = output
+            .rfind(")\x1b[K")
+            .expect("trailing viewport restoration");
+        let restore_start = output[..restore_end]
+            .rfind(restore_start)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{editor} has no cursor restoration before the trailing viewport: {output:?}"
+                )
+            });
+        assert!(
+            restore_start > opener,
+            "{editor} restores after blinking: {output:?}"
+        );
+        let mut screen = Screen::new(24, 80);
+        screen.feed(&output.as_bytes()[..restore_start]);
+        assert_eq!(
+            screen.cursor(),
+            (0, READY_PROMPT.len()),
+            "{editor} must place the transient blink cursor on the opener before restoration: {output:?}"
+        );
+        assert_eq!(
+            screen.rows_text()[0].chars().nth(READY_PROMPT.len()),
+            Some('('),
+            "{editor}'s transient cursor position must identify the opener: {output:?}"
+        );
+    }
 }
 
 #[test]

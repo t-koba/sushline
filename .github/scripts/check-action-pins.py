@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 WORKFLOW = Path(".github/workflows/ci.yml")
+MEASUREMENT_WORKFLOW = Path(".github/workflows/readline-unicode-width.yml")
 USES_KEY = re.compile(
     r"^\s*(?:-\s*)?(?:uses|['\"]uses['\"])\s*:|[\[{,]\s*(?:uses|['\"]uses['\"])\s*:"
 )
@@ -241,6 +242,88 @@ def check_routes(text):
             "Preserve the mixed full-file raw-probe refresh gate")
 
 
+READLINE_IDENTITY_KEYS = (
+    "READLINE_ORACLE_VERSION",
+    "READLINE_ORACLE_SHA256",
+    "READLINE_ORACLE_CONFIGURE_FLAGS",
+)
+
+
+def workflow_env_fields(text):
+    lines = [line.split(" #", 1)[0].rstrip() for _, line in workflow_lines(text)]
+    env_blocks = [block for block in sections(lines, r"[A-Za-z_][\w-]*:.*")
+                  if block[0] == "env:"]
+    require(len(env_blocks) == 1, "Expected one workflow environment mapping")
+    return fields(env_blocks[0][1:], 2)
+
+
+def readline_cache_keys(text):
+    return [line.strip().partition(":")[2].strip()
+            for line in text.splitlines() if line.strip().startswith("key: readline-")]
+
+
+def check_measurement_workflow(text, ci_text):
+    lines = [line.split(" #", 1)[0].rstrip() for _, line in workflow_lines(text)]
+    require(lines[0] == "name: readline-unicode-width",
+            "The named Unicode measurement workflow must retain its dispatch name")
+    top = sections(lines, r"[A-Za-z_][\w-]*:.*")
+    triggers = [block for block in top if block[0] == "on:"]
+    require(len(triggers) == 1 and triggers[0] == ["on:", "  workflow_dispatch:"],
+            "The Unicode measurement workflow must be dispatch-only with no inputs")
+    job_roots = [block for block in top if block[0] == "jobs:"]
+    require(len(job_roots) == 1
+            and [job[0] for job in sections(job_roots[0][1:], r"  [\w-]+:")]
+                == ["  primary:", "  replica:"],
+            "Require one primary and one fresh-runner Unicode report")
+    ci_identity = workflow_env_fields(ci_text)
+    report_identity = workflow_env_fields(text)
+    require(all(report_identity.get(key) == ci_identity.get(key)
+                for key in READLINE_IDENTITY_KEYS),
+            "Named workflow must use the pinned CI Readline oracle identity")
+    ci_keys, report_keys = readline_cache_keys(ci_text), readline_cache_keys(text)
+    require(len(ci_keys) == 2 and len(set(ci_keys)) == 1
+            and report_keys == ci_keys,
+            "Both Unicode runners must restore the exact CI Readline cache")
+    for required, count, message in (
+        ("run: bash .github/scripts/install-readline-oracle.sh", 2,
+         "Install the pinned Readline once in each runner"),
+        ("run: bash .github/scripts/readline-unicode-width.sh", 2,
+         "Measure Unicode widths once in each runner"),
+        ("ref: ${{ github.sha }}", 2, "Check out the dispatched commit in both runners"),
+        ("uses: actions/upload-artifact@", 2, "Retain both Unicode reports"),
+        ("if: always()", 2, "Retain reports even after a failed measurement"),
+        ("if-no-files-found: error", 2, "Require both reports"),
+    ):
+        require(text.count(required) == count, message)
+    require(text.count("uses: actions/cache@") == 1
+            and text.count("uses: actions/cache/restore@") == 1
+            and "    needs: primary\n" in text
+            and "          fail-on-cache-miss: true\n" in text,
+            "The independent runner must depend on and restore the primary cache")
+
+
+def measurement_self_test(text, ci_text):
+    check_measurement_workflow(text, ci_text)
+    mutations = (
+        ("  workflow_dispatch:\n", "  push:\n", "dispatch-only"),
+        ("name: readline-unicode-width", "name: ci", "dispatch name"),
+        ("    needs: primary", "    needs: other", "runner must depend"),
+        ("        run: bash .github/scripts/readline-unicode-width.sh\n", "", "Measure Unicode"),
+        ("          ref: ${{ github.sha }}", "          ref: alpha", "Check out"),
+        ('  READLINE_ORACLE_VERSION: "8.3"',
+         '  READLINE_ORACLE_VERSION: "8.4"', "identity"),
+    )
+    for old, new, diagnostic in mutations:
+        require(old in text, f"Missing Unicode workflow mutation target: {old}")
+        try:
+            check_measurement_workflow(text.replace(old, new, 1), ci_text)
+        except ValueError as error:
+            require(diagnostic in str(error),
+                    f"Unexpected Unicode route failure for {old!r}: {error}")
+        else:
+            raise ValueError(f"Accepted Unicode workflow regression: {old} -> {new}")
+
+
 def self_test():
     sha = "a" * 40
     accepted = (
@@ -368,15 +451,25 @@ def main():
     elif sys.argv[1:]:
         raise ValueError
 
-    text = WORKFLOW.read_text(encoding="utf-8")
-    lines = invalid_lines(text)
-    if lines:
-        joined = ", ".join(str(line) for line in lines)
-        print(f"Non-immutable or unsupported action reference on line(s): {joined}", file=sys.stderr)
-        return 1
-    check_routes(text)
+    workflow_paths = sorted(Path(".github/workflows").glob("*.yml"))
+    require(WORKFLOW in workflow_paths, "Missing primary CI workflow")
+    require(MEASUREMENT_WORKFLOW in workflow_paths,
+            "Missing named Unicode measurement workflow")
+    texts = {}
+    for workflow in workflow_paths:
+        text = workflow.read_text(encoding="utf-8")
+        texts[workflow] = text
+        lines = invalid_lines(text)
+        if lines:
+            joined = ", ".join(str(line) for line in lines)
+            print(f"Non-immutable or unsupported action reference in {workflow}: "
+                  f"line(s) {joined}", file=sys.stderr)
+            return 1
+    check_routes(texts[WORKFLOW])
+    check_measurement_workflow(texts[MEASUREMENT_WORKFLOW], texts[WORKFLOW])
     if sys.argv[1:] == ["--self-test"]:
-        route_self_test(text)
+        route_self_test(texts[WORKFLOW])
+        measurement_self_test(texts[MEASUREMENT_WORKFLOW], texts[WORKFLOW])
     print("Workflow action pins and oracle event routes are valid.")
     return 0
 

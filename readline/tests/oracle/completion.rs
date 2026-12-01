@@ -213,9 +213,9 @@ fn export_completions_match_bash_records() {
             format!(
                 "_fixture_complete() {{ COMPREPLY=({candidates}); }}\n\
                  complete -F _fixture_complete probe\n\
-                 probe() {{ printf '\\037BASH_ACCEPTED:probe %s\\n' \"$*\"; }}\n\
-                 PS1='READY>'\n\
-                 PROMPT_COMMAND=''\n"
+                 READLINE_PROMPT='READ_READY>'\n\
+                 BASH_ACCEPTED_MARKER=$'\\037BASH_ACCEPTED:'\n\
+                 BASH_ACCEPTED_END='BASH_ACCEPTED_END'\n"
             ),
         )
         .expect("write Bash fixture rc");
@@ -226,8 +226,8 @@ fn export_completions_match_bash_records() {
         let inputrc = inputrc.to_string_lossy().into_owned();
         let rc = rc.to_string_lossy().into_owned();
         let mut command = CommandBuilder::new("bash");
-        command.args(["--noprofile", "--norc", "--rcfile", &rc, "-i"]);
-        command.env("PS1", "READY>");
+        let bash_script = "stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p \"$READLINE_PROMPT\" line; printf '%s%s\\n%s\\n' \"$BASH_ACCEPTED_MARKER\" \"$line\" \"$BASH_ACCEPTED_END\"";
+        command.args(["--noprofile", "--rcfile", &rc, "-i", "-c", bash_script]);
         command.env("HOME", &home);
         command.env("HISTFILE", &histfile);
         command.env("INPUTRC", &inputrc);
@@ -238,17 +238,13 @@ fn export_completions_match_bash_records() {
             pixel_width: 0,
             pixel_height: 0,
         };
-        let bashrc_command = format!(". {rc}\r");
         let keys = format!("{line}\x0f\r");
         let bash = String::from_utf8_lossy(&run_pty_steps_in_dir_with_size_raw_until_count(
             command,
-            &[
-                ("READY>", bashrc_command.as_bytes()),
-                ("READY>", keys.as_bytes()),
-            ],
+            &[("READ_READY>", keys.as_bytes())],
             &cwd,
             size,
-            "BASH_ACCEPTED:probe",
+            "BASH_ACCEPTED_END",
             1,
             PTY_HANG_BOUND,
         ))
@@ -274,8 +270,9 @@ fn export_completions_match_bash_records() {
             );
             assert_eq!(bell_count(output), 0, "{editor} {fixture}: {output:?}");
         }
-        assert!(
-            bash.contains(&format!("\u{1f}BASH_ACCEPTED:{accepted}")),
+        assert_eq!(
+            accepted_line_after_marker(&bash, "\u{1f}BASH_ACCEPTED:").as_deref(),
+            Some(accepted),
             "Bash {fixture}: {bash:?}"
         );
         assert_eq!(

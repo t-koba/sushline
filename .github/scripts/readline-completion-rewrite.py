@@ -31,10 +31,9 @@ def assert_gnu_export(stdout):
     ]
     require(len(starts) == 1, "Missing or ambiguous GNU export records")
     block_end = starts[0] + len(expected_block)
-    # The pinned Readline transcript emits one SGR reset after the final record.
-    # Reject every other byte or record through the accepted-line marker.
+    # The pinned transcript puts the accepted marker directly after the final record.
     require(
-        before_marker[block_end:] == b"\x1b[0m",
+        block_end == marker_start,
         "Unexpected GNU output between export records and accepted line",
     )
 
@@ -43,12 +42,13 @@ def self_test_export_records():
     output = (
         b"readline_release=8.3\nreadline_library=/pinned/libreadline.so\n"
         b"\r\n3\n./typed-name\n0:12\n./real-\n./real-one\n./real-two\n"
-        b"\x1b[0mREADLINE_ACCEPTED:./real-\n"
+        b"READLINE_ACCEPTED:./real-\n"
     )
     assert_gnu_export(output)
     for injected, label in (
         (b"./real-unrelated\n", "candidate"),
         (b"unexpected-record\n", "non-candidate record"),
+        (b"\x1b[0m", "SGR reset"),
     ):
         mutated = output.replace(b"./real-two\n", b"./real-two\n" + injected, 1)
         try:

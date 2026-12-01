@@ -268,6 +268,68 @@ fn export_completions_match_bash_records() {
 
 #[cfg(unix)]
 #[test]
+fn export_filename_suffix_records_match_readline_8_3() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Filename export suffixes were measured on Readline 8.3");
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("completion oracle root");
+    let home = root.path().join("home");
+    fs::create_dir(&home).expect("create fixture HOME");
+    let cwd = root.path().join("cwd");
+    fs::create_dir(&cwd).expect("create completion cwd");
+    fs::create_dir(cwd.join("match-dir")).expect("create matching directory");
+    fs::write(cwd.join("match-file"), b"").expect("create ordinary match");
+    let executable = cwd.join("match-run");
+    fs::write(&executable, b"").expect("create executable match");
+    let mut permissions = fs::metadata(&executable)
+        .expect("stat executable match")
+        .permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&executable, permissions).expect("mark executable match");
+
+    let inputrc = "\"\\C-o\": export-completions\nset mark-directories on\nset visible-stats on\n";
+    let line = "probe ./match-";
+    let records =
+        "\r\n4\r\n./match-\r\n6:14\r\n./match-\r\n./match-dir/\r\n./match-file\r\n./match-run*\r\n";
+    let keys = format!("{line}\x0f\r");
+    let home = home.to_string_lossy().into_owned();
+    let env = [("HOME", home.as_str()), ("LC_ALL", "C.UTF-8")];
+    let bash =
+        run_bash_readline_with_inputrc_file_and_env_in_dir(keys.as_bytes(), inputrc, &env, &cwd);
+    let sushline =
+        run_sushline_harness_with_inputrc_and_env_in_dir(keys.as_bytes(), inputrc, &env, &cwd);
+
+    for (editor, output) in [("Bash", bash.as_str()), ("Sushline", sushline.as_str())] {
+        let start = output
+            .find(records)
+            .unwrap_or_else(|| panic!("{editor} exported filename records: {output:?}"));
+        assert_eq!(
+            output.matches(records).count(),
+            1,
+            "{editor} duplicated exported filename records: {output:?}"
+        );
+        let after_records = &output[start + records.len()..];
+        let redraw = if editor == "Bash" { "\r\n\x1b" } else { "\x1b" };
+        assert!(
+            after_records.starts_with(redraw),
+            "{editor} wrote extra data after filename export records: {output:?}"
+        );
+        assert_eq!(bell_count(output), 0, "{editor}: {output:?}");
+        assert_eq!(
+            accepted_line(output).as_deref(),
+            Some(line),
+            "{editor}: {output:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn empty_initial_single_quote_prefix_matches_bash_5_3() {
     // Keep the inputrc file outside cwd so it cannot affect the empty-prefix matches.
     // X marks the insertion point; these are fixture-scoped Bash PTY observations.

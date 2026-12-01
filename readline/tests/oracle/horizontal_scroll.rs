@@ -473,13 +473,24 @@ fn bash_and_sushline_match_combining_and_ambiguous_width_cursor_steps() {
         );
         assert_eq!(sushline, expected, "Sushline, fixture={fixture:?}");
 
-        let keys = [fixture.as_bytes(), b"\r"].concat();
+        // The accepted bytes pin the insertion point after C-f even where
+        // the combining scalar leaves the visible column unchanged.
+        let mut keys = fixture.as_bytes().to_vec();
+        keys.extend_from_slice(&[0x01, 0x06]); // C-a, C-f
+        keys.extend_from_slice(b"X\r");
         let bash_accept =
             run_bash_readline_with_bindings_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
         let sushline_accept =
             run_sushline_harness_with_inputrc_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
-        assert_eq!(accepted_line(&bash_accept).as_deref(), Some(fixture));
-        assert_eq!(accepted_line(&sushline_accept).as_deref(), Some(fixture));
+        let expected = format!("{fixture}X");
+        assert_eq!(
+            accepted_line(&bash_accept).as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            accepted_line(&sushline_accept).as_deref(),
+            Some(expected.as_str())
+        );
     }
 }
 
@@ -506,12 +517,23 @@ fn bash_and_sushline_match_airplane_variation_selector_cursor_steps() {
     assert_eq!(bash, expected, "GNU Bash 5.3 / Readline 8.3");
     assert_eq!(sushline, expected, "Sushline");
 
-    let keys = [glyph.as_bytes(), b"\r"].concat();
+    // Inserting X after one C-f proves the motion crossed U+FE0F, whose zero
+    // cell width leaves the screen cursor unchanged.
+    let mut keys = glyph.as_bytes().to_vec();
+    keys.extend_from_slice(&[0x01, 0x06]); // C-a, C-f
+    keys.extend_from_slice(b"X\r");
     let bash_accept = run_bash_readline_with_bindings_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
     let sushline_accept =
         run_sushline_harness_with_inputrc_and_env(&keys, "", &[("LC_ALL", "C.UTF-8")]);
-    assert_eq!(accepted_line(&bash_accept).as_deref(), Some(glyph));
-    assert_eq!(accepted_line(&sushline_accept).as_deref(), Some(glyph));
+    let expected = format!("{glyph}X");
+    assert_eq!(
+        accepted_line(&bash_accept).as_deref(),
+        Some(expected.as_str())
+    );
+    assert_eq!(
+        accepted_line(&sushline_accept).as_deref(),
+        Some(expected.as_str())
+    );
 }
 
 #[test]

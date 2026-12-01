@@ -62,14 +62,17 @@ fn exported_candidate_bytes(
     if !filenames {
         return exported;
     }
-    if filename_directory_completion(word, candidate, options)
+    let marker = visible_stats
+        .then(|| visible_stats_marker_bytes(candidate))
+        .flatten()
+        .filter(|marker| *marker != '/');
+    if let Some(marker) = marker {
+        exported.push(marker as u8);
+    } else if filename_directory_completion(word, candidate, options)
         .is_some_and(|directory| directory.append_slash)
+        && !exported.ends_with(b"/")
     {
-        if !exported.ends_with(b"/") {
-            exported.push(b'/');
-        }
-    } else if visible_stats && visible_stats_marker_bytes(candidate) == Some('*') {
-        exported.push(b'*');
+        exported.push(b'/');
     }
     exported
 }
@@ -80,6 +83,65 @@ mod tests {
     use crate::completion::filename::FilenameOptions;
     use crate::variables::Variables;
     use std::os::unix::fs::PermissionsExt;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn exported_visible_stats_mark_special_files_like_readline() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::net::UnixListener;
+
+        let root = tempfile::tempdir().unwrap();
+        let target_dir = root.path().join("target-dir");
+        let target_file = root.path().join("target-file");
+        std::fs::create_dir(&target_dir).unwrap();
+        std::fs::write(&target_file, b"").unwrap();
+
+        let symlink_dir = root.path().join("match-link-dir");
+        let symlink_file = root.path().join("match-link-file");
+        std::os::unix::fs::symlink(&target_dir, &symlink_dir).unwrap();
+        std::os::unix::fs::symlink(&target_file, &symlink_file).unwrap();
+
+        let fifo = root.path().join("match-fifo");
+        let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a NUL-terminated temporary fixture path and the
+        // mode is a valid permission mask; the FIFO is removed with the tempdir.
+        assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+
+        let socket = root.path().join("match-socket");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        let word = format!("{}/match-", root.path().display()).into_bytes();
+        let record = |path: &std::path::Path, options: &FilenameOptions| {
+            let path = path.as_os_str().as_bytes();
+            exported_candidate_bytes(&word, path, true, options, true)
+        };
+
+        for mark_symlinked_directories in ["off", "on"] {
+            let mut variables = Variables::default();
+            variables.insert("mark-directories".to_owned(), "on".to_owned());
+            variables.insert(
+                "mark-symlinked-directories".to_owned(),
+                mark_symlinked_directories.to_owned(),
+            );
+            let options = FilenameOptions::from_variables(&variables);
+            assert_eq!(
+                record(&fifo, &options),
+                [fifo.as_os_str().as_bytes(), b"|"].concat()
+            );
+            assert_eq!(
+                record(&symlink_dir, &options),
+                [symlink_dir.as_os_str().as_bytes(), b"@"].concat()
+            );
+            assert_eq!(
+                record(&symlink_file, &options),
+                [symlink_file.as_os_str().as_bytes(), b"@"].concat()
+            );
+            assert_eq!(
+                record(&socket, &options),
+                [socket.as_os_str().as_bytes(), b"="].concat()
+            );
+        }
+    }
 
     #[test]
     fn exported_filename_records_include_only_measured_suffixes() {

@@ -231,7 +231,7 @@ fn assert_named_command_listing_rows(
     output: &str,
     keys: &[u8],
     prefix: &str,
-    expected: &str,
+    expected: &[&str],
 ) {
     assert_eq!(bell_count(output), 0, "{editor} keys={keys:?}: {output:?}");
     assert!(
@@ -239,10 +239,9 @@ fn assert_named_command_listing_rows(
         "{editor} paged the {prefix} candidate list: {output:?}"
     );
     let query_row = format!("{READY_PROMPT}!{prefix}");
-    let screen = Screen::new(24, 80);
-    let rows = screen
-        .last_rows_starting_with(output.as_bytes(), &query_row)
-        .unwrap_or_else(|| panic!("{editor} did not render {query_row:?}: {output:?}"));
+    let mut screen = Screen::new(24, 80);
+    screen.feed(output.as_bytes());
+    let rows = screen.rows_text();
     let query_index = rows
         .iter()
         .position(|row| row.starts_with(&query_row))
@@ -255,11 +254,10 @@ fn assert_named_command_listing_rows(
     let candidate_rows: Vec<_> = rows[query_index + 1..listing_end]
         .iter()
         .filter(|row| !row.is_empty())
-        .cloned()
+        .map(String::as_str)
         .collect();
     assert_eq!(
-        candidate_rows,
-        [expected],
+        candidate_rows, expected,
         "{editor} exact listing region for {prefix}: {rows:?}, output={output:?}"
     );
 }
@@ -2281,7 +2279,7 @@ fn bash_readline_and_sushline_list_ambiguous_named_command_candidates() {
             &output,
             keys,
             "beginning-of-",
-            "beginning-of-history  beginning-of-line",
+            &["beginning-of-history  beginning-of-line"],
         );
     }
 }
@@ -2307,7 +2305,7 @@ fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
             &output,
             keys,
             "end-of-",
-            "end-of-history  end-of-line",
+            &["end-of-history  end-of-line"],
         );
     }
 }
@@ -2338,33 +2336,16 @@ fn bash_readline_and_sushline_list_forward_named_command_candidates() {
         return;
     }
     let inputrc = r#""\C-o": execute-named-command"#;
-    let keys = b"\x0fforward-\t";
-    for (editor, output) in named_query_outputs(keys, inputrc, &[], "forward-char") {
-        assert_eq!(bell_count(&output), 0, "{editor} keys={keys:?}: {output:?}");
-        assert!(
-            !output.contains("--More--"),
-            "{editor} paged the forward candidate list: {output:?}"
-        );
-        let mut screen = Screen::new(24, 80);
-        screen.feed(output.as_bytes());
-        let rows = screen.rows_text();
-        assert!(
-            rows.iter().any(|row| row == "SUSHLINE_READY>!forward-"),
-            "{editor} must keep the query visible after listing: {output:?}"
-        );
-        let candidate_rows: Vec<_> = rows
-            .into_iter()
-            .filter(|row| row.starts_with("forward-"))
-            .collect();
-        assert_eq!(
-            candidate_rows,
-            [
-                "forward-backward-delete-char  forward-search-history",
-                "forward-byte                  forward-word",
-                "forward-char",
-            ],
-            "{editor} exact candidates for forward-: {output:?}"
-        );
+    let keys = b"\x0fforward-\tx";
+    let stop_row = format!("{READY_PROMPT}!forward-x");
+    let expected = [
+        "forward-backward-delete-char  forward-search-history",
+        "forward-byte                  forward-word",
+        "forward-char",
+    ];
+    for (editor, output) in named_query_outputs(keys, inputrc, &[], &stop_row) {
+        assert_screen_row(editor, &output, &stop_row);
+        assert_named_command_listing_rows(editor, &output, keys, "forward-", &expected);
     }
 }
 
@@ -2382,7 +2363,13 @@ fn bash_readline_and_sushline_list_history_search_named_command_candidates() {
     let candidate_row = "history-search-backward  history-search-forward";
     for (editor, output) in named_query_outputs(keys, inputrc, &[], &stop_row) {
         assert_screen_row(editor, &output, &stop_row);
-        assert_named_command_listing_rows(editor, &output, keys, "history-search-", candidate_row);
+        assert_named_command_listing_rows(
+            editor,
+            &output,
+            keys,
+            "history-search-",
+            &[candidate_row],
+        );
     }
 }
 

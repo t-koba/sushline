@@ -3,10 +3,19 @@
 
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
 import tty
+
+
+SPECIAL_CANDIDATES = (
+    b"./match-fifo",
+    b"./match-link-dir",
+    b"./match-link-file",
+    b"./match-socket",
+)
 
 
 def require(condition, message):
@@ -34,6 +43,53 @@ def measure(label, executable, cwd, env):
     print(f"{label}: exit={result.returncode}\nstdout={result.stdout!r}\nstderr={result.stderr!r}")
     require(result.returncode == 0, f"{label} failed")
     return result.stdout
+
+
+def gnu_records(stdout, expected_library):
+    version, _, rest = stdout.partition(b"\n")
+    library_line, _, stdout = rest.partition(b"\n")
+    require(version == b"readline_release=8.3", "Unexpected GNU Readline runtime version")
+    key, _, loaded = library_line.partition(b"=")
+    require(
+        key == b"readline_library" and loaded and Path(os.fsdecode(loaded)).resolve() == expected_library,
+        "The probe did not load the pinned GNU Readline library",
+    )
+    records, _, accepted = stdout.partition(b"\r\n")[2].partition(b"READLINE_ACCEPTED:")
+    require(accepted == b"probe ./mat\n", "Unexpected GNU Readline accepted line")
+    return records
+
+
+def sushline_records(stdout):
+    # Sushline redraws after export; the record block ends before that redraw.
+    records, redraw, tail = stdout.partition(b"\r\n")[2].partition(b"\x1b[")
+    require(redraw, "Missing Sushline redraw after export")
+    display, _, accepted = tail.partition(b"\r\n")
+    require(
+        b"\n" not in display and accepted == b"SUSHLINE_ACCEPTED:probe ./mat\n",
+        "Unexpected Sushline redraw or accepted line",
+    )
+    return records
+
+
+def special_candidates(label, records):
+    # The count includes the common prefix. Do not assign markers to types.
+    header = b"5\n./mat\n6:11\n./match-\n"
+    require(records.startswith(header), f"{label}: unexpected export header")
+    require(records.endswith(b"\n"), f"{label}: unterminated export record")
+    found = []
+    seen = set()
+    markers = (b"*", b"/", b"@", b"|", b"=")
+    for row in records[len(header):-1].split(b"\n"):
+        name = row[:-1] if row[-1:] in markers else row
+        require(
+            name in SPECIAL_CANDIDATES and name not in seen,
+            f"{label}: unexpected or duplicate candidate record {row!r}",
+        )
+        seen.add(name)
+        found.append((name, row))
+    order = tuple(name for name, _ in found)
+    require(order == SPECIAL_CANDIDATES, f"{label}: unexpected candidate order {order!r}")
+    return dict(found)
 
 
 def run(harness):
@@ -66,43 +122,43 @@ def run(harness):
             (cwd / name).touch()
             (cwd / name).chmod(mode)
         inputrc = root / "inputrc"
-        inputrc.write_text(
+        config = (
             'set enable-bracketed-paste off\n'
             'set visible-stats on\n'
             'set mark-directories on\n'
-            '"\\C-o": export-completions\n',
-            encoding="ascii",
+            '"\\C-o": export-completions\n'
         )
+        inputrc.write_text(config, encoding="ascii")
         env = {"LC_ALL": "C", "TERM": "dumb", "INPUTRC": str(inputrc), "SUSHLINE_PROMPT": "probe> "}
-        gnu = measure("GNU Readline", probe, cwd, env)
-        sushline = measure("Sushline", harness, cwd, env)
+        gnu = gnu_records(measure("GNU Readline", probe, cwd, env), expected_library)
+        sushline = sushline_records(measure("Sushline", harness, cwd, env))
+        normal = b"4\n./mat\n6:11\n./match-\n./match-dir/\n./match-file\n./match-run*\n"
+        require(gnu == normal, "Unexpected GNU Readline export records")
+        require(sushline == normal, "Unexpected Sushline export records")
 
-    version, _, rest = gnu.partition(b"\n")
-    library_line, _, gnu = rest.partition(b"\n")
-    require(version == b"readline_release=8.3", "Unexpected GNU Readline runtime version")
-    key, _, loaded = library_line.partition(b"=")
-    require(
-        key == b"readline_library" and loaded and Path(os.fsdecode(loaded)).resolve() == expected_library,
-        "The probe did not load the pinned GNU Readline library",
-    )
-
-    # The count includes the common prefix. Measure the marked and unmarked records separately.
-    header = b"4\n./mat\n6:11\n./match-\n"
-    require(
-        gnu.partition(b"\r\n")[2] == header + b"./match-dir/\n./match-file\n./match-run*\n"
-        b"READLINE_ACCEPTED:probe ./mat\n",
-        "Unexpected GNU Readline export records or accepted line",
-    )
-    # Sushline redraws after export; check all records before that redraw.
-    records, redraw, tail = sushline.partition(b"\r\n")[2].partition(b"\x1b[")
-    require(
-        records == header + b"./match-dir\n./match-file\n./match-run\n" and redraw,
-        "Unexpected Sushline export records",
-    )
-    require(
-        tail.rpartition(b"\r\n")[2] == b"SUSHLINE_ACCEPTED:probe ./mat\n",
-        "Unexpected Sushline accepted line",
-    )
+        # Keep symlink targets out of the candidate set and leave the normal fixture intact.
+        special = root / "special"
+        special.mkdir()
+        (special / "target-dir").mkdir()
+        (special / "target-file").touch()
+        (special / "match-link-dir").symlink_to("target-dir")
+        (special / "match-link-file").symlink_to("target-file")
+        os.mkfifo(special / "match-fifo")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.bind(str(special / "match-socket"))
+            for setting in ("off", "on"):
+                case = f"mark-symlinked-directories {setting}"
+                inputrc.write_text(f"{config}set {case}\n", encoding="ascii")
+                gnu_label = f"GNU Readline ({case})"
+                sushline_label = f"Sushline ({case})"
+                gnu = gnu_records(measure(gnu_label, probe, special, env), expected_library)
+                sushline = sushline_records(measure(sushline_label, harness, special, env))
+                gnu_rows = special_candidates(gnu_label, gnu)
+                sushline_rows = special_candidates(sushline_label, sushline)
+                print(f"Special-file export records ({case}; mark-directories on):")
+                print(f"{'GNU Readline':<26} Sushline")
+                for name in SPECIAL_CANDIDATES:
+                    print(f"{gnu_rows[name]!r:<26} {sushline_rows[name]!r}")
 
 
 if __name__ == "__main__":

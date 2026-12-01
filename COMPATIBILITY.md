@@ -57,9 +57,13 @@ prefix plus four candidates), byte range `6:11`, and the accepted line
 `probe ./mat`. The expanded flag matrix reports eight records, the same byte
 range and accepted line in each case. Sushline applies these suffixes only to
 exported records, leaving candidate insertion and accepted input unchanged; the
-evidence covers only the measured Linux fixture types and settings. Filename
-quoting, tilde expansion, and display of non-UTF-8 names depend on the
-application, platform, or locale; comparisons cover selected cases only.
+evidence covers only the measured Linux fixture types and settings. For one
+additional Linux fixture with basename byte `0xff`, pinned GNU Bash 5.3/Readline
+8.3 and Sushline produce identical byte-escaped export blocks:
+`b'3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n'`; both accept
+`probe ./mat`. This does not establish general display of non-UTF-8 names.
+Filename quoting, tilde expansion, and display beyond measured cases depend on
+the application, platform, or locale; comparisons cover selected cases only.
 
 ### History expansion and storage
 

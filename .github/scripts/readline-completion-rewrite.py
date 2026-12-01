@@ -20,20 +20,22 @@ def assert_gnu_export(stdout):
     require(stdout.endswith(expected_accepted), "Unexpected GNU accepted line")
     marker_start = stdout.rfind(marker)
     require(marker_start >= 0, "Missing GNU accepted-line marker")
-    lines = stdout[:marker_start].splitlines()
-    header = [b"3", b"./typed-name", b"0:12"]
+    before_marker = stdout[:marker_start]
+    expected_block = (
+        b"3\n./typed-name\n0:12\n./real-\n./real-one\n./real-two\n"
+    )
     starts = [
-        index for index in range(len(lines) - len(header) + 1)
-        if lines[index:index + len(header)] == header
+        index for index in range(len(before_marker))
+        if before_marker.startswith(expected_block, index)
+        and (index == 0 or before_marker[index - 1] in b"\r\n")
     ]
-    require(len(starts) == 1, "Missing or ambiguous GNU export header")
-    start = starts[0]
-    expected = header + [b"./real-", b"./real-one", b"./real-two"]
-    require(lines[start:start + len(expected)] == expected, "Unexpected GNU export records")
-    actual_candidates = [line for line in lines[start + len(header):] if line.startswith(b"./")]
+    require(len(starts) == 1, "Missing or ambiguous GNU export records")
+    block_end = starts[0] + len(expected_block)
+    # The pinned Readline transcript emits one SGR reset after the final record.
+    # Reject every other byte or record through the accepted-line marker.
     require(
-        actual_candidates == expected[len(header):],
-        f"GNU exported an unexpected candidate row: {actual_candidates!r}",
+        before_marker[block_end:] == b"\x1b[0m",
+        "Unexpected GNU output between export records and accepted line",
     )
 
 
@@ -44,15 +46,17 @@ def self_test_export_records():
         b"\x1b[0mREADLINE_ACCEPTED:./real-\n"
     )
     assert_gnu_export(output)
-    mutated = output.replace(
-        b"./real-two\n", b"./real-two\n./real-unrelated\n", 1
-    )
-    try:
-        assert_gnu_export(mutated)
-    except SystemExit:
-        pass
-    else:
-        raise SystemExit("GNU export validator accepted an injected candidate row")
+    for injected, label in (
+        (b"./real-unrelated\n", "candidate"),
+        (b"unexpected-record\n", "non-candidate record"),
+    ):
+        mutated = output.replace(b"./real-two\n", b"./real-two\n" + injected, 1)
+        try:
+            assert_gnu_export(mutated)
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f"GNU export validator accepted an injected {label}")
 
 
 def measure(label, executable, cwd, env):

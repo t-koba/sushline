@@ -3,6 +3,7 @@ use readline::{
     PromptEscapes, ReadlineResult, SigintPolicy, Terminal, TerminalIo,
     expand_history_with_status_with_state,
 };
+use std::cell::LazyCell;
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::{fs, path::Path};
@@ -41,17 +42,25 @@ impl Hooks for HarnessApplication {
         &mut self,
         context: HistoryExpansionContext<'_>,
     ) -> Result<HistoryExpansion, String> {
-        let line = context.line;
-        expand_history_with_status_with_state(
-            line,
-            context.history,
-            context.histchars,
-            context.policy,
-            context.expansion_state,
-            |idx| inhibits_history_expansion(line, idx),
-        )
-        .map_err(|err| err.message())
+        expand_shell_history(context, classify_shell_bangs)
     }
+}
+
+fn expand_shell_history(
+    context: HistoryExpansionContext<'_>,
+    classify: impl FnOnce(&[u8]) -> Vec<Option<ShellBang>>,
+) -> Result<HistoryExpansion, String> {
+    let line = context.line;
+    let inhibitions = LazyCell::new(|| ShellBangInhibitions::new(line, classify(line)));
+    expand_history_with_status_with_state(
+        line,
+        context.history,
+        context.histchars,
+        context.policy,
+        context.expansion_state,
+        |idx| inhibitions.inhibits(line, idx),
+    )
+    .map_err(|err| err.message())
 }
 
 // The harness embeds Sushline in a shell-like prompt, so it installs the
@@ -71,50 +80,66 @@ enum ShellBang {
     Quoted,
 }
 
-fn inhibits_history_expansion(line: &[u8], idx: usize) -> bool {
-    let bangs = classify_shell_bangs(line);
-    // GNU history_expand fails the whole line when any unescaped, unquoted,
-    // non-comment event ends in a bare colon with no word designator, so the
-    // paired fixture pins that coexistence line as fully literal.
-    if bangs.iter().enumerate().any(|(at, bang)| {
-        matches!(bang, Some(ShellBang::BareColon))
-            || matches!(bang, Some(ShellBang::Plain) if bang_has_bare_colon(line, at))
-    }) {
-        return true;
-    }
-    // Bash's quote-aware pre-scan consumes a bang after any backslash run.
-    // Its expansion pass uses backslash parity, so an even run becomes a
-    // live candidate again when another ordinary event triggers that pass.
-    if line.get(idx) == Some(&b'!') && idx > 0 && line[idx - 1] == b'\\' {
-        let mut cursor = idx;
-        while cursor > 0 && line[cursor - 1] == b'\\' {
-            cursor -= 1;
-        }
-        let other_event = bangs
-            .iter()
-            .enumerate()
-            .any(|(at, bang)| at.abs_diff(idx) > 1 && matches!(bang, Some(ShellBang::Plain)));
-        if (idx - cursor) % 2 == 1 || !other_event {
-            return true;
-        }
-    }
-    match bangs.get(idx).copied().flatten() {
-        Some(ShellBang::Dollar)
-        | Some(ShellBang::BareColon)
-        | Some(ShellBang::Replacement)
-        | Some(ShellBang::Quoted) => true,
-        Some(ShellBang::Bracket(close)) => {
-            if bangs
-                .iter()
-                .any(|bang| matches!(bang, Some(ShellBang::Plain)))
-            {
-                line.get(idx + 1) == Some(&close)
-            } else {
-                true
+enum ShellBangInhibitions {
+    All,
+    PerBang {
+        bangs: Vec<Option<ShellBang>>,
+        plain_bounds: Option<(usize, usize)>,
+    },
+}
+
+impl ShellBangInhibitions {
+    fn new(line: &[u8], bangs: Vec<Option<ShellBang>>) -> Self {
+        let mut plain_bounds = None;
+        for (at, bang) in bangs.iter().enumerate() {
+            match bang {
+                Some(ShellBang::Plain) if !bang_colon_scan(line, at).0 => {
+                    plain_bounds = Some((plain_bounds.map_or(at, |(first, _)| first), at));
+                }
+                // GNU history_expand fails the whole line on a bare colon.
+                Some(ShellBang::BareColon | ShellBang::Plain) => return Self::All,
+                _ => {}
             }
         }
-        Some(ShellBang::Plain) => bang_has_bare_colon(line, idx),
-        None => false,
+        Self::PerBang {
+            bangs,
+            plain_bounds,
+        }
+    }
+
+    fn inhibits(&self, line: &[u8], idx: usize) -> bool {
+        let Self::PerBang {
+            bangs,
+            plain_bounds,
+        } = self
+        else {
+            return true;
+        };
+        // Bash's pre-scan consumes a bang after any backslash run. An even
+        // run becomes live in the expansion pass only if another ordinary
+        // event triggers it. Checking the endpoints suffices to find an
+        // ordinary event more than one byte away.
+        if line.get(idx) == Some(&b'!')
+            && idx > 0
+            && line[idx - 1] == b'\\'
+            && (is_escaped(line, idx)
+                || !plain_bounds
+                    .is_some_and(|(first, last)| first.abs_diff(idx) > 1 || last.abs_diff(idx) > 1))
+        {
+            return true;
+        }
+        match bangs.get(idx).copied().flatten() {
+            Some(
+                ShellBang::Dollar
+                | ShellBang::BareColon
+                | ShellBang::Replacement
+                | ShellBang::Quoted,
+            ) => true,
+            Some(ShellBang::Bracket(close)) => {
+                plain_bounds.is_none() || line.get(idx + 1) == Some(&close)
+            }
+            Some(ShellBang::Plain) | None => false,
+        }
     }
 }
 
@@ -146,10 +171,6 @@ const NO_EXPAND: &[u8] = b" \t\n\r=;&|()<>";
 /// expand; this is fixture evidence only, not a general modifier grammar
 /// claim. The same scan reports the measured substitution extent for bangs
 /// that own the colon.
-fn bang_has_bare_colon(line: &[u8], idx: usize) -> bool {
-    bang_colon_scan(line, idx).0
-}
-
 fn bang_colon_scan(line: &[u8], idx: usize) -> (bool, Option<usize>, Vec<usize>) {
     let mut substitution = None;
     let mut quote_positions = Vec::new();
@@ -592,8 +613,38 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::environment_variable_names;
-    use std::ffi::OsString;
+    #[cfg(unix)]
+    use super::{OsString, environment_variable_names};
+    use super::{classify_shell_bangs, expand_shell_history};
+    use readline::{History, HistoryChars, HistoryExpansionContext, HistoryExpansionPolicy};
+    use std::cell::Cell;
+
+    #[test]
+    fn classifies_shell_bangs_only_once_and_only_when_needed() {
+        let mut history = History::new();
+        history.push("cmd");
+        let plain = b"cmd ".repeat(128);
+        let marked = b"!! ".repeat(128);
+        for (line, passes) in [(&marked, 1), (&plain, 0)] {
+            let classifications = Cell::new(0);
+            let result = expand_shell_history(
+                HistoryExpansionContext {
+                    line,
+                    history: &history,
+                    histchars: HistoryChars::parse("!^#"),
+                    policy: &HistoryExpansionPolicy::default(),
+                    expansion_state: &mut Default::default(),
+                },
+                |line| {
+                    classifications.set(classifications.get() + 1);
+                    classify_shell_bangs(line)
+                },
+            )
+            .unwrap();
+            assert_eq!(result.line, plain);
+            assert_eq!(classifications.get(), passes);
+        }
+    }
 
     #[cfg(unix)]
     #[test]

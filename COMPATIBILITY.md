@@ -43,9 +43,14 @@ programmable and application-default candidates, name sources, word boundaries,
 and quoting or glob policy. `Hooks::rewrite_filename_prefix` can change the
 prefix used by built-in filesystem completion without changing the directory
 or the spelling of matches. `export-completions` reports candidates and a
-byte range; paired cases check its records and the accepted line. Filename
-quoting, tilde expansion, and display of non-UTF-8 names depend on the
-application, platform, or locale; comparisons cover selected cases only.
+byte range; paired cases check its records and the accepted line. One direct
+Readline 8.3 fixture with `mark-directories` and `visible-stats` enabled reports
+`/` on directory records, `*` on executable-file records, and no suffix on an
+ordinary file. Sushline applies these markers only to exported records, leaving
+candidate insertion and accepted input unchanged; this evidence covers only
+those fixture types and settings. Filename quoting, tilde expansion, and display
+of non-UTF-8 names depend on the application, platform, or locale; comparisons
+cover selected cases only.
 
 ### History expansion and storage
 

@@ -27,6 +27,19 @@ fn visible_completion_listing_rows(
     query_prefix: &str,
     columns: usize,
 ) -> Vec<String> {
+    visible_completion_listing_rows_until(output, query_prefix, columns, |row| {
+        row.starts_with(READY_PROMPT) || row.starts_with("SUSHLINE_ACCEPTED:")
+    })
+}
+
+#[cfg(unix)]
+fn visible_completion_listing_rows_until(
+    output: &str,
+    query_prefix: &str,
+    columns: usize,
+    is_listing_end: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    // Replay at the terminal width with room to retain rows that scroll past.
     let mut screen = Screen::new(24, columns);
     screen.feed(output.as_bytes());
     let rows = screen.rows_text();
@@ -36,9 +49,9 @@ fn visible_completion_listing_rows(
         .expect("completion query row in captured screen");
     let listing_end = rows[query_index + 1..]
         .iter()
-        .position(|row| row.starts_with(READY_PROMPT) || row.starts_with("SUSHLINE_ACCEPTED:"))
+        .position(|row| is_listing_end(row))
         .map(|offset| query_index + 1 + offset)
-        .expect("prompt redraw or accepted-line marker after completion listing");
+        .expect("completion listing end in captured screen");
     rows[query_index + 1..listing_end]
         .iter()
         .filter(|row| !row.is_empty())
@@ -8125,11 +8138,10 @@ fn bash_readline_and_sushline_query_completion_items_at_measured_boundaries() {
 #[cfg(unix)]
 #[test]
 fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size() {
-    use portable_pty::PtySize;
+    use portable_pty::{CommandBuilder, PtySize};
 
-    // Bash 5.3 PTY runtime evidence, not Readline source proof: this fixture
-    // and 8x40 terminal show the first seven long, one-column candidates before
-    // the pager; `q` stops the list. No general column/layout behavior is claimed.
+    // Bash 5.3 / Readline 8.3 and Sushline show seven one-column rows before
+    // the pager at 8x40, or all ten with paging disabled. This is fixture-scoped.
     let dir = tempfile::tempdir().expect("temp completion directory");
     let candidates = (1..=10)
         .map(|index| format!("alpha-long-completion-item-{index:02}"))
@@ -8150,31 +8162,60 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
         );
         let inputrc_path = dir.path().join("inputrc");
         fs::write(&inputrc_path, &inputrc).expect("write inputrc");
-        let inputrc_path = inputrc_path.to_str().expect("UTF-8 inputrc path");
-        let env = [("INPUTRC", inputrc_path)];
-        let keys = format!("{}/al\x0fq\r", dir.path().display());
-
-        let bash = run_bash_readline_with_size_and_env(keys.as_bytes(), "", &[], size, &env);
-        let sushline = run_sushline_harness_with_size(keys.as_bytes(), &inputrc, &[], size);
         let pager_visible = page_completions == "on";
+        // Keep the input on one row even when the temporary directory path is long.
+        let mut steps = vec![(READY_PROMPT, b"./al\x0fq\r".as_slice())];
+        if pager_visible {
+            steps[0].1 = b"./al\x0f";
+            steps.push(("--More--", b"q\r"));
+        }
 
-        for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
-            for (index, candidate) in candidates.iter().enumerate() {
-                let expected = if !pager_visible || index < expected_count {
-                    1
-                } else {
-                    0
-                };
-                assert_eq!(
-                    output.matches(candidate).count(),
-                    expected,
-                    "candidate={candidate:?}, page-completions={page_completions}, implementation={implementation}\n{output}"
-                );
-            }
+        let mut bash = CommandBuilder::new("bash");
+        bash.env("INPUTRC", inputrc_path.as_os_str());
+        bash.args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            &format!(
+                r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            ),
+        ]);
+        let mut sushline = sushline_harness_command();
+        sushline.env("SUSHLINE_INPUTRC", &inputrc);
+        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+        sushline.env("SUSHLINE_HISTORY", "");
+
+        for (implementation, command) in [("bash", bash), ("sushline", sushline)] {
+            let raw = run_pty_steps_in_dir_with_size_raw_until_count(
+                command,
+                &steps,
+                dir.path(),
+                size,
+                "SUSHLINE_ACCEPTED:",
+                1,
+                PTY_HANG_BOUND,
+            );
+            let output = String::from_utf8_lossy(&raw);
             assert_eq!(
                 output.contains("--More--"),
                 pager_visible,
                 "page-completions={page_completions}, implementation={implementation}\n{output}"
+            );
+            let columns = size.cols.into();
+            let rows = if pager_visible {
+                // Inspect the first page before `q` clears the pager line.
+                let page = output.split_inclusive("--More--").next().unwrap();
+                visible_completion_listing_rows_until(page, READY_PROMPT, columns, |row| {
+                    row == "--More--"
+                })
+            } else {
+                visible_completion_listing_rows(&output, READY_PROMPT, columns)
+            };
+            assert_eq!(
+                rows,
+                candidates[..expected_count],
+                "listing rows: page-completions={page_completions}, implementation={implementation}\n{output}"
             );
         }
     }

@@ -4432,6 +4432,10 @@ jobs:
           path: ${{ runner.temp }}/readline_crlf_set_value.json
           if-no-files-found: error
           retention-days: 14
+      - name: Measure filename completion rewrite against the pinned release
+        run: |
+          cargo build --locked -p sushline-readline --bin sushline-harness
+          python3 .github/scripts/readline-completion-rewrite.py target/debug/sushline-harness
       - name: Run the oracle suite
         run: |
           set -euo pipefail

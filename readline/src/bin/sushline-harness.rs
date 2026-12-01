@@ -48,10 +48,10 @@ impl Hooks for HarnessApplication {
 
 fn expand_shell_history(
     context: HistoryExpansionContext<'_>,
-    classify: impl FnOnce(&[u8]) -> Vec<Option<ShellBang>>,
+    classify: impl FnOnce(&[u8]) -> ShellBangInhibitions,
 ) -> Result<HistoryExpansion, String> {
     let line = context.line;
-    let inhibitions = LazyCell::new(|| ShellBangInhibitions::new(line, classify(line)));
+    let inhibitions = LazyCell::new(|| classify(line));
     expand_history_with_status_with_state(
         line,
         context.history,
@@ -89,11 +89,11 @@ enum ShellBangInhibitions {
 }
 
 impl ShellBangInhibitions {
-    fn new(line: &[u8], bangs: Vec<Option<ShellBang>>) -> Self {
+    fn new(bangs: Vec<Option<ShellBang>>, scans: &BangScans<'_>) -> Self {
         let mut plain_bounds = None;
         for (at, bang) in bangs.iter().enumerate() {
             match bang {
-                Some(ShellBang::Plain) if !bang_colon_scan(line, at).0 => {
+                Some(ShellBang::Plain) if !scans.for_bang(at).bare_colon => {
                     plain_bounds = Some((plain_bounds.map_or(at, |(first, _)| first), at));
                 }
                 // GNU history_expand fails the whole line on a bare colon.
@@ -145,165 +145,208 @@ impl ShellBangInhibitions {
 
 const NO_EXPAND: &[u8] = b" \t\n\r=;&|()<>";
 
-/// A colon right after the event designator with no word designator leaves
-/// the leading bang literal in the measured shell prompt. A `!?...?` search
-/// designator ends at its closing unescaped `?`, so a colon or whitespace
-/// inside the needle is not the selector. The scan stops at whitespace or a
-/// quote after the event boundary so it does not reach into later words.
-/// A colon followed by a non-whitespace designator or modifier token is
-/// consumed and scanning continues, so a trailing bare colon after a measured
-/// word designator still fails the whole line. A colon immediately preceded
-/// by a backslash is never the selector, whether the run before it is odd or
-/// even. An odd backslash run, or an even run not followed by a bang that
-/// starts a live event, ends the selector scan; an even run followed by a
-/// valid event bang reaches that event, so its trailing bare colon still
-/// fails the whole line. A bang followed by a no-expand character, quote or
-/// backslash is not such an event.
-/// A measured substitution modifier (`s` with
-/// an optional `g`/`a`/`G` prefix) consumes its old text to the matching
-/// delimiter and an unterminated replacement to end of line, so a colon
-/// inside the measured replacement is not the selector; after the measured
-/// substitution the scan continues only on a following colon, otherwise the
-/// trailing text ends the scan as expandable. A closed measured substitution
-/// followed by a bare colon still fails the whole line. In the paired
-/// fixture, bare `!$:` and numeric `!$:0` stay literal while plain `!$` and
-/// measured alphabetic modifier starts (including `gs`, `as`, and `s`)
-/// expand; this is fixture evidence only, not a general modifier grammar
-/// claim. The same scan reports the measured substitution extent for bangs
-/// that own the colon.
-fn bang_colon_scan(line: &[u8], idx: usize) -> (bool, Option<usize>, Vec<usize>) {
-    let mut substitution = None;
-    let mut quote_positions = Vec::new();
-    let mut cursor = idx + 1;
-    if line.get(cursor) == Some(&b'?') {
-        cursor += 1;
-        loop {
-            match line.get(cursor) {
-                None => return (false, substitution, quote_positions),
-                Some(&b'?') if !is_escaped(line, cursor) => {
-                    cursor += 1;
-                    break;
-                }
-                _ => cursor += 1,
-            }
-        }
-    }
-    if line.get(idx + 1) == Some(&b'$')
-        && line.get(idx + 2) == Some(&b':')
-        && !line.get(idx + 3).is_some_and(u8::is_ascii_alphabetic)
-    {
-        return (true, substitution, quote_positions);
-    }
-    while let Some(&byte) = line.get(cursor) {
-        if byte == b'\\' {
-            let mut run = cursor;
-            while line.get(run) == Some(&b'\\') {
-                run += 1;
-            }
-            let live_bang = line.get(run) == Some(&b'!')
-                && line.get(run + 1).is_some_and(|next| {
-                    !NO_EXPAND.contains(next) && !matches!(next, b'\'' | b'\"' | b'\\')
-                });
-            if (run - cursor) % 2 == 1 || !live_bang {
-                return (false, substitution, quote_positions);
-            }
-            cursor = run;
-            continue;
-        }
-        if byte.is_ascii_whitespace() || byte == b'\'' || byte == b'"' {
-            return (false, substitution, quote_positions);
-        }
-        if byte == b':' {
-            if line
-                .get(cursor + 1)
-                .is_none_or(|next| next.is_ascii_whitespace())
-            {
-                return (true, substitution, quote_positions);
-            }
-            if let Some((end, quotes)) = substitution_end(line, cursor + 1) {
-                substitution = Some(end);
-                quote_positions.extend(quotes);
-                if line.get(end) == Some(&b':') {
-                    cursor = end;
-                    continue;
-                }
-                return (false, substitution, quote_positions);
-            }
-            cursor += 1;
-            continue;
-        }
-        cursor += 1;
-    }
-    (false, substitution, quote_positions)
+#[derive(Clone, Copy, Default)]
+struct ColonScan {
+    bare_colon: bool,
+    // Zero means no substitution or no single-quote delimiter, respectively.
+    substitution_end: usize,
+    first_quote: usize,
 }
 
-fn substitution_end(line: &[u8], start: usize) -> Option<(usize, Vec<usize>)> {
-    let mut pos = start;
-    if matches!(line.get(pos), Some(b'g' | b'a' | b'G')) && line.get(pos + 1) == Some(&b's') {
-        pos += 2;
-    } else if line.get(pos) == Some(&b's') {
-        pos += 1;
+/// Index the measured colon scan from right to left so bangs that reach the
+/// same suffix reuse its result. Search and substitution delimiters jump to
+/// the next unescaped occurrence instead of revisiting their bodies.
+struct BangScans<'a> {
+    line: &'a [u8],
+    next_same: Vec<usize>, // line.len() is the end-of-line sentinel
+    suffixes: Vec<ColonScan>,
+    last_bracket: usize,
+    last_brace: usize,
+}
+
+impl<'a> BangScans<'a> {
+    fn new(line: &'a [u8]) -> Self {
+        let len = line.len();
+        let mut scans = Self {
+            line,
+            next_same: vec![len; len + 1],
+            suffixes: vec![ColonScan::default(); len + 1],
+            last_bracket: 0,
+            last_brace: 0,
+        };
+        let mut last = [len; 256];
+        let mut escaped = false;
+        for (idx, &byte) in line.iter().enumerate() {
+            #[cfg(test)]
+            tests::count_suffix_work();
+            match byte {
+                b']' => scans.last_bracket = idx,
+                b'}' => scans.last_brace = idx,
+                _ => {}
+            }
+            // Backslash always escapes in a substitution body, even if
+            // backslash itself was chosen as the delimiter.
+            if !escaped && byte != b'\\' {
+                let prev = &mut last[usize::from(byte)];
+                if *prev != len {
+                    scans.next_same[*prev] = idx;
+                }
+                *prev = idx;
+            }
+            escaped = !escaped && byte == b'\\';
+        }
+
+        let mut run_end = len;
+        for (idx, &byte) in line.iter().enumerate().rev() {
+            #[cfg(test)]
+            tests::count_suffix_work();
+            if byte != b'\\' {
+                run_end = idx;
+            }
+            scans.suffixes[idx] = match byte {
+                b'\\' => {
+                    // Only an even run followed by a live bang can reach
+                    // another colon; an escaped colon is never a selector.
+                    let live_bang = line.get(run_end) == Some(&b'!')
+                        && line.get(run_end + 1).is_some_and(|next| {
+                            !NO_EXPAND.contains(next) && !matches!(next, b'\'' | b'"' | b'\\')
+                        });
+                    if (run_end - idx).is_multiple_of(2) && live_bang {
+                        scans.suffixes[run_end]
+                    } else {
+                        ColonScan::default()
+                    }
+                }
+                b'\'' | b'"' => ColonScan::default(),
+                byte if byte.is_ascii_whitespace() => ColonScan::default(),
+                b':' if line.get(idx + 1).is_none_or(u8::is_ascii_whitespace) => ColonScan {
+                    bare_colon: true,
+                    ..ColonScan::default()
+                },
+                b':' => {
+                    if let Some(delimiter) = substitution_delimiter(line, idx + 1) {
+                        let (_, _, end) = scans.substitution_extent(delimiter);
+                        let mut tail = scans.after_substitution(end);
+                        // Keep the last substitution reached through a
+                        // following colon, not just the first one.
+                        tail.substitution_end = tail.substitution_end.max(end);
+                        if line[delimiter] == b'\'' {
+                            tail.first_quote = delimiter;
+                        }
+                        tail
+                    } else {
+                        scans.suffixes[idx + 1]
+                    }
+                }
+                _ => scans.suffixes[idx + 1],
+            };
+        }
+        scans
+    }
+
+    fn for_bang(&self, idx: usize) -> ColonScan {
+        #[cfg(test)]
+        tests::count_suffix_work();
+        let cursor = idx + 1;
+        match self.line.get(cursor) {
+            // A search needle can contain colons and whitespace.
+            Some(b'?') => self.suffixes[(self.next_same[cursor] + 1).min(self.line.len())],
+            // The measured !$: and !$:0 stay literal, unlike !$:s/old/new/.
+            Some(b'$')
+                if self.line.get(cursor + 1) == Some(&b':')
+                    && !self
+                        .line
+                        .get(cursor + 2)
+                        .is_some_and(u8::is_ascii_alphabetic) =>
+            {
+                ColonScan {
+                    bare_colon: true,
+                    ..ColonScan::default()
+                }
+            }
+            _ => self.suffixes[cursor],
+        }
+    }
+
+    /// Closing delimiters (or EOF), and the first byte beyond the substitution.
+    fn substitution_extent(&self, delimiter: usize) -> (usize, usize, usize) {
+        let old_end = self.next_same[delimiter];
+        let new_end = self.next_same[old_end];
+        (old_end, new_end, (new_end + 1).min(self.line.len()))
+    }
+
+    fn after_substitution(&self, end: usize) -> ColonScan {
+        if self.line.get(end) == Some(&b':') {
+            self.suffixes[end]
+        } else {
+            ColonScan::default()
+        }
+    }
+
+    fn bracket_delimiter(&self, idx: usize) -> Option<u8> {
+        if idx > 0 && self.line[idx - 1] == b'[' && idx < self.last_bracket {
+            Some(b']')
+        } else if idx > 1 && self.line[idx - 2..idx] == *b"${" && idx < self.last_brace {
+            Some(b'}')
+        } else {
+            None
+        }
+    }
+
+    fn substitution_quotes(&self, preliminary: &[Option<u8>]) -> Vec<bool> {
+        let len = self.line.len();
+        let mut starts = vec![false; len];
+        let mut quotes = vec![false; len];
+        for idx in 0..len {
+            if bang_is_candidate(self.line, idx, preliminary) {
+                let first = self.for_bang(idx).first_quote;
+                if first != 0 {
+                    starts[first] = true;
+                }
+            }
+            // All starts are reached from earlier indices, so each quote
+            // chain node is processed once even when several bangs reach it.
+            if starts[idx] {
+                #[cfg(test)]
+                tests::count_suffix_work();
+                let (old_end, new_end, end) = self.substitution_extent(idx);
+                for mark in [idx, old_end, new_end].into_iter().filter(|&at| at < len) {
+                    quotes[mark] = true;
+                }
+                let next = self.after_substitution(end).first_quote;
+                if next != 0 {
+                    starts[next] = true;
+                }
+            }
+        }
+        quotes
+    }
+}
+
+fn substitution_delimiter(line: &[u8], start: usize) -> Option<usize> {
+    let pos = if matches!(line.get(start), Some(b'g' | b'a' | b'G'))
+        && line.get(start + 1) == Some(&b's')
+    {
+        start + 2
+    } else if line.get(start) == Some(&b's') {
+        start + 1
     } else {
         return None;
-    }
-    let delimiter = line.get(pos).copied()?;
-    let mut quote_positions = Vec::new();
-    if delimiter == b'\'' {
-        quote_positions.push(pos);
-    }
-    pos += 1;
-    loop {
-        match line.get(pos).copied() {
-            None => return Some((pos, quote_positions)),
-            Some(b'\\') => {
-                pos += 1;
-                if line.get(pos).is_some() {
-                    pos += 1;
-                }
-            }
-            Some(byte) if byte == delimiter => {
-                if delimiter == b'\'' {
-                    quote_positions.push(pos);
-                }
-                pos += 1;
-                break;
-            }
-            _ => pos += 1,
-        }
-    }
-    loop {
-        match line.get(pos).copied() {
-            None => return Some((pos, quote_positions)),
-            Some(b'\\') => {
-                pos += 1;
-                if line.get(pos).is_some() {
-                    pos += 1;
-                }
-            }
-            Some(byte) if byte == delimiter => {
-                if delimiter == b'\'' {
-                    quote_positions.push(pos);
-                }
-                pos += 1;
-                break;
-            }
-            _ => pos += 1,
-        }
-    }
-    Some((pos, quote_positions))
+    };
+    (pos < line.len()).then_some(pos)
 }
 
 const WORD_DELIMITERS: &[u8] = b" \t\n;&()|<>";
 
 /// Quote state before each byte. Quotes consumed as substitution delimiters
 /// are skipped, so a shell quote is not opened for the substitution syntax.
-fn shell_quote_states(line: &[u8], substitution_quotes: &[usize]) -> Vec<Option<u8>> {
+fn shell_quote_states(line: &[u8], substitution_quotes: &[bool]) -> Vec<Option<u8>> {
     let mut quote = None;
     let mut states = vec![None; line.len()];
     let mut at_word_start = true;
     for (i, byte) in line.iter().enumerate() {
         states[i] = quote;
-        if substitution_quotes.contains(&i) {
+        if substitution_quotes.get(i) == Some(&true) {
             // A delimiter quote is syntax: it does not open a shell quote,
             // but it can close a real quote that was already open.
             if quote == Some(*byte) && !is_escaped(line, i) {
@@ -351,15 +394,10 @@ fn bang_is_candidate(line: &[u8], idx: usize, quotes: &[Option<u8>]) -> bool {
 /// opened inside a measured substitution; a quote consumed as the
 /// substitution delimiter does not open shell quote state, but it closes a
 /// real single quote already open before it.
-fn classify_shell_bangs(line: &[u8]) -> Vec<Option<ShellBang>> {
+fn classify_shell_bangs(line: &[u8]) -> ShellBangInhibitions {
+    let scans = BangScans::new(line);
     let preliminary = shell_quote_states(line, &[]);
-    let mut substitution_quotes = Vec::new();
-    for idx in 0..line.len() {
-        if bang_is_candidate(line, idx, &preliminary) {
-            substitution_quotes.extend(bang_colon_scan(line, idx).2);
-        }
-    }
-    let quotes = shell_quote_states(line, &substitution_quotes);
+    let quotes = shell_quote_states(line, &scans.substitution_quotes(&preliminary));
     let mut bangs = vec![None; line.len()];
     let mut at_word_start = true;
     for (i, byte) in line.iter().enumerate() {
@@ -380,7 +418,7 @@ fn classify_shell_bangs(line: &[u8]) -> Vec<Option<ShellBang>> {
         if bang_is_candidate(line, i, &quotes) {
             bangs[i] = Some(if idx_is_dollar_bang(line, i) {
                 ShellBang::Dollar
-            } else if let Some(close) = bracket_bang_delimiter(line, i) {
+            } else if let Some(close) = scans.bracket_delimiter(i) {
                 ShellBang::Bracket(close)
             } else if line.get(i + 1) == Some(&b':')
                 && line.get(i + 2).is_none_or(|next| b" \t\n\r".contains(next))
@@ -392,48 +430,26 @@ fn classify_shell_bangs(line: &[u8]) -> Vec<Option<ShellBang>> {
         }
         at_word_start = WORD_DELIMITERS.contains(byte);
     }
-    let candidates: Vec<usize> = bangs
-        .iter()
-        .enumerate()
-        .filter_map(|(at, bang)| match bang {
-            Some(ShellBang::Replacement | ShellBang::Quoted) => None,
-            Some(_) => Some(at),
-            None => None,
-        })
-        .collect();
     let mut covered_until = 0;
-    for at in candidates {
-        if at < covered_until {
+    for at in 0..bangs.len() {
+        if at < covered_until || matches!(bangs[at], None | Some(ShellBang::Quoted)) {
             continue;
         }
-        if let Some(end) = bang_colon_scan(line, at).1 {
-            for bang in bangs.iter_mut().take(end).skip(at + 1) {
+        let end = scans.for_bang(at).substitution_end;
+        if end != 0 {
+            for bang in &mut bangs[at + 1..end] {
                 if bang.is_some() {
                     *bang = Some(ShellBang::Replacement);
                 }
             }
-            covered_until = covered_until.max(end);
+            covered_until = end;
         }
     }
-    bangs
+    ShellBangInhibitions::new(bangs, &scans)
 }
 
 fn idx_is_dollar_bang(line: &[u8], idx: usize) -> bool {
     idx > 1 && line[idx - 1] == b'$' && line[idx] == b'!'
-}
-
-fn bracket_bang_delimiter(line: &[u8], idx: usize) -> Option<u8> {
-    if idx > 0 && line[idx - 1] == b'[' && line[idx + 1..].contains(&b']') {
-        Some(b']')
-    } else if idx > 1
-        && line[idx - 1] == b'{'
-        && line[idx - 2] == b'$'
-        && line[idx + 1..].contains(&b'}')
-    {
-        Some(b'}')
-    } else {
-        None
-    }
 }
 
 fn is_escaped(line: &[u8], idx: usize) -> bool {
@@ -619,13 +635,54 @@ mod tests {
     use readline::{History, HistoryChars, HistoryExpansionContext, HistoryExpansionPolicy};
     use std::cell::Cell;
 
+    std::thread_local! {
+        static SUFFIX_WORK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn count_suffix_work() {
+        SUFFIX_WORK.set(SUFFIX_WORK.get() + 1);
+    }
+
+    #[test]
+    fn shell_bang_suffix_work_scales_linearly() {
+        let mut history = History::new();
+        history.push("x matched");
+        // Work units: indexed bytes in each construction pass, bang queries,
+        // and visited substitution quote-chain nodes (none in this fixture).
+        for (repeats, expected) in [(128, 1026), (256, 2050), (512, 4098)] {
+            let mut line = vec![b'x'];
+            line.extend(b"$!x".repeat(repeats));
+            SUFFIX_WORK.set(0);
+            let result = expand_shell_history(
+                HistoryExpansionContext {
+                    line: &line,
+                    history: &history,
+                    histchars: HistoryChars::parse("!^#"),
+                    policy: &HistoryExpansionPolicy::default(),
+                    expansion_state: &mut Default::default(),
+                },
+                classify_shell_bangs,
+            )
+            .unwrap();
+            assert_eq!(result.line, line);
+            let work = SUFFIX_WORK.get();
+            println!("{repeats} repetitions: {work} suffix work units");
+            assert_eq!(work, expected);
+        }
+    }
+
     #[test]
     fn classifies_shell_bangs_only_once_and_only_when_needed() {
         let mut history = History::new();
         history.push("cmd");
         let plain = b"cmd ".repeat(128);
         let marked = b"!! ".repeat(128);
-        for (line, passes) in [(&marked, 1), (&plain, 0)] {
+        for (line, expected, passes) in [
+            (marked.as_slice(), plain.as_slice(), 1),
+            (&plain, &plain, 0),
+            // The second modifier's delimiter quotes must not hide !cmd.
+            (b"!!:s/d/a/:s'a'b' !cmd", b"cmb cmd", 1),
+        ] {
             let classifications = Cell::new(0);
             let result = expand_shell_history(
                 HistoryExpansionContext {
@@ -641,7 +698,7 @@ mod tests {
                 },
             )
             .unwrap();
-            assert_eq!(result.line, plain);
+            assert_eq!(result.line, expected);
             assert_eq!(classifications.get(), passes);
         }
     }

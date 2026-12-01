@@ -92,6 +92,28 @@ def special_candidates(label, records):
     return dict(found)
 
 
+def assert_complete_export(label, records, candidates):
+    require(records.endswith(b"\n"), f"{label}: unterminated export record")
+    lines = records[:-1].split(b"\n")
+    header = [str(len(candidates) + 1).encode(), b"./mat", b"6:11", b"./match-"]
+    require(lines[:4] == header, f"{label}: unexpected export header {lines[:4]!r}")
+    rows = lines[4:]
+    require(len(rows) == len(candidates), f"{label}: unexpected row count {len(rows)}")
+    markers = (b"*", b"/", b"@", b"|", b"=")
+    seen = set()
+    for row in rows:
+        name = row[:-1] if row[-1:] in markers else row
+        require(
+            name in candidates and name not in seen,
+            f"{label}: unexpected or duplicate candidate record {row!r}",
+        )
+        seen.add(name)
+    require(
+        seen == set(candidates),
+        f"{label}: missing candidate records {set(candidates) - seen!r}",
+    )
+
+
 def run(harness):
     require(os.environ.get("READLINE_ORACLE_VERSION") == "8.3", "Readline 8.3 is required")
     prefix = Path.home() / ".cache/sushline/readline-oracle"
@@ -159,6 +181,55 @@ def run(harness):
                 print(f"{'GNU Readline':<26} Sushline")
                 for name in SPECIAL_CANDIDATES:
                     print(f"{gnu_rows[name]!r:<26} {sushline_rows[name]!r}")
+
+        # Measure the remaining visible-stats/mark-directories combinations
+        # in a complete listing that also includes ordinary directories and files.
+        matrix = root / "flag-matrix"
+        matrix.mkdir()
+        (matrix / "match-dir").mkdir()
+        for name, mode in (("match-file", 0o644), ("match-run", 0o755)):
+            (matrix / name).touch()
+            (matrix / name).chmod(mode)
+        (matrix / "target-dir").mkdir()
+        (matrix / "target-file").touch()
+        (matrix / "match-link-dir").symlink_to("target-dir")
+        (matrix / "match-link-file").symlink_to("target-file")
+        os.mkfifo(matrix / "match-fifo")
+        matrix_candidates = (
+            b"./match-dir",
+            b"./match-file",
+            b"./match-fifo",
+            b"./match-link-dir",
+            b"./match-link-file",
+            b"./match-run",
+            b"./match-socket",
+        )
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.bind(str(matrix / "match-socket"))
+            for visible_stats, mark_directories in (("off", "on"), ("on", "off")):
+                for mark_symlinked_directories in ("off", "on"):
+                    label = (
+                        f"visible-stats {visible_stats}; mark-directories {mark_directories}; "
+                        f"mark-symlinked-directories {mark_symlinked_directories}"
+                    )
+                    inputrc.write_text(
+                        "set enable-bracketed-paste off\n"
+                        f"set visible-stats {visible_stats}\n"
+                        f"set mark-directories {mark_directories}\n"
+                        f"set mark-symlinked-directories {mark_symlinked_directories}\n"
+                        '"\\C-o": export-completions\n',
+                        encoding="ascii",
+                    )
+                    gnu = gnu_records(
+                        measure(f"GNU Readline ({label})", probe, matrix, env), expected_library
+                    )
+                    sushline = sushline_records(
+                        measure(f"Sushline ({label})", harness, matrix, env)
+                    )
+                    assert_complete_export(f"GNU Readline ({label})", gnu, matrix_candidates)
+                    assert_complete_export(f"Sushline ({label})", sushline, matrix_candidates)
+                    require(gnu == sushline, f"{label}: GNU and Sushline export blocks differ")
+                    print(f"Complete export blocks match ({label}): {gnu!r}")
 
 
 if __name__ == "__main__":

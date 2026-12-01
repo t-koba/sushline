@@ -176,12 +176,16 @@ where
             empty_application_response = response.candidates.is_empty();
             if empty_application_response {
                 if options.default {
-                    response =
-                        complete_filenames_in_context(&filename_context, &self.filename_options());
+                    response = complete_filenames_in_context(
+                        &filename_context,
+                        &self.filename_options(),
+                        hooks,
+                    );
                 } else if options.dirnames {
                     response = complete_directories_in_context(
                         &filename_context,
                         &self.filename_options(),
+                        hooks,
                     );
                 }
                 builtin_filename_fallback |=
@@ -194,7 +198,7 @@ where
             // callback replacements full-word, while matching these built-in
             // directory candidates against the active filename segment.
             response.candidates.extend(
-                complete_directories_in_context(&filename_context, &self.filename_options())
+                complete_directories_in_context(&filename_context, &self.filename_options(), hooks)
                     .candidates,
             );
             builtin_filename_fallback |= empty_application_response;
@@ -259,7 +263,7 @@ where
             }
             CompletionType::Filename | CompletionType::PossibleFilenameCompletions => {
                 builtin_filenames = true;
-                complete_filenames_in_context(filename_context, &self.filename_options())
+                complete_filenames_in_context(filename_context, &self.filename_options(), hooks)
             }
             CompletionType::Complete
             | CompletionType::MenuComplete

@@ -69,6 +69,7 @@ pub(super) fn default_application_completion(
         complete_filenames_in_context(
             filename_context,
             &FilenameOptions::from_variables(variables),
+            hooks,
         ),
         true,
     )
@@ -321,7 +322,7 @@ pub(crate) fn glob_complete_bytes(
         return filename_matches_response(matches);
     }
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
-        return complete_filenames_bytes(word, &FilenameOptions::from_variables(variables));
+        return complete_filenames_bytes(word, &FilenameOptions::from_variables(variables), hooks);
     }
     let (dir_bytes, pattern, display_dir) = split_word_path_bytes(word);
     let Some(dir) = path_from_bytes(&dir_bytes) else {

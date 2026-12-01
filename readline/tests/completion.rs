@@ -1983,6 +1983,184 @@ fn possible_completions_after_point_moves_to_previous_visual_row_redraws_from_or
     assert!(line.terminal().moved_up.contains(&4));
 }
 
+#[derive(Default)]
+struct FilenameRewrite {
+    response: Option<CompletionResponse>,
+    calls: usize,
+}
+
+impl Hooks for FilenameRewrite {
+    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        self.response.clone()
+    }
+
+    fn rewrite_filename_prefix(&mut self, filename: &[u8]) -> Option<Vec<u8>> {
+        assert_eq!(filename, b"typed-name");
+        self.calls += 1;
+        Some(b"rea".to_vec())
+    }
+}
+
+fn run_filename_rewrite(
+    input: &[u8],
+    command: &str,
+    hooks: &mut impl Hooks,
+) -> (ReadlineResult, String) {
+    let mut terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+    terminal.columns = 512;
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .load_inputrc_str(&format!("\"\\C-o\": {command}\n\"\\C-i\": complete"))
+        .unwrap();
+    let accepted = editor.read_line(Prompt::new("probe> "), hooks).unwrap();
+    let out = &editor.terminal().out;
+    let (_, below_input) = out.split_once("\r\n").unwrap_or_else(|| panic!("{out:?}"));
+    let (listing, _) = below_input
+        .split_once("probe> ")
+        .unwrap_or_else(|| panic!("{out:?}"));
+    (accepted, listing.to_owned())
+}
+
+#[test]
+fn filename_rewrite_matches_the_readline_8_3_fixture() {
+    const CHILD: &str = "SUSHLINE_FILENAME_REWRITE_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        // Run the relative-path fixture without changing the test runner's CWD.
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["real-one", "real-two", "other"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "filename_rewrite_matches_the_readline_8_3_fixture",
+            ])
+            .current_dir(dir.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let input = b"./typed-name\x0f\t\r";
+    let mut hooks = FilenameRewrite::default();
+    assert_eq!(
+        run_filename_rewrite(input, "export-completions", &mut hooks),
+        (
+            ReadlineResult::Line(b"./real-".to_vec()),
+            "3\n./typed-name\n0:12\n./real-\n./real-one\n./real-two\n".into()
+        )
+    );
+    assert_eq!(hooks.calls, 2);
+    assert_eq!(
+        run_filename_rewrite(input, "export-completions", &mut ()),
+        (
+            ReadlineResult::Line(b"./typed-name".to_vec()),
+            "0\n./typed-name\n0:12\n".into()
+        )
+    );
+    assert_eq!(
+        run_filename_rewrite(
+            b"./typed-name\x0f\r",
+            "possible-filename-completions",
+            &mut hooks
+        ),
+        (
+            ReadlineResult::Line(b"./typed-name".to_vec()),
+            "real-one  real-two\r\n".into()
+        )
+    );
+}
+
+#[test]
+fn filename_rewrite_only_matches_builtin_fallback_candidates() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("real-file"), "").unwrap();
+    std::fs::create_dir(dir.path().join("real-folder")).unwrap();
+    let directory = dir.path().display();
+    // The filename spans a quote boundary, so the callback must see dequoted bytes.
+    let input = format!("'{directory}/typed'-name");
+    let keys = format!("{input}\x0f\r");
+    let application = format!("{directory}/typed-name-from-app");
+    let for_app = || {
+        vec![CompletionCandidate {
+            replacement: application.as_bytes().to_vec(),
+            display: None,
+        }]
+    };
+    for (candidates, default, dirnames, plusdirs, calls, expected) in [
+        (
+            vec![],
+            true,
+            false,
+            false,
+            1,
+            format!("{directory}/real-f\n{directory}/real-file\n{directory}/real-folder\n"),
+        ),
+        (
+            vec![],
+            false,
+            true,
+            false,
+            1,
+            format!("{directory}/real-folder\n"),
+        ),
+        (
+            for_app(),
+            false,
+            false,
+            true,
+            1,
+            format!("{directory}/\n{directory}/real-folder\n{application}\n"),
+        ),
+        (
+            for_app(),
+            false,
+            false,
+            false,
+            0,
+            format!("{application}\n"),
+        ),
+    ] {
+        let mut hooks = FilenameRewrite {
+            response: Some(CompletionResponse {
+                candidates,
+                options: CompletionOptions {
+                    filenames: true,
+                    default,
+                    dirnames,
+                    plusdirs,
+                    ..Default::default()
+                },
+            }),
+            calls: 0,
+        };
+        let (accepted, output) =
+            run_filename_rewrite(keys.as_bytes(), "export-completions", &mut hooks);
+        assert_eq!(accepted, ReadlineResult::Line(input.as_bytes().to_vec()));
+        assert_eq!(hooks.calls, calls);
+        let count = expected.lines().count();
+        let word = format!("{directory}/typed-name");
+        assert_eq!(
+            output,
+            format!("{count}\n{word}\n0:{}\n{expected}", input.len())
+        );
+    }
+}
+
 #[test]
 fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
     struct Hook;

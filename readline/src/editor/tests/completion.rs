@@ -23,6 +23,7 @@ fn default_filename_completion_generates_candidates() {
     let response = complete_filenames_bytes(
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
+        &mut (),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-file"));
@@ -40,6 +41,7 @@ fn filename_completion_preserves_non_utf8_names_as_raw_bytes() {
     let response = complete_filenames_bytes(
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
+        &mut (),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(
@@ -62,6 +64,7 @@ fn filename_completion_honors_mark_directories_and_map_case() {
     let response = complete_filenames_bytes(
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
+        &mut (),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-dir"));
@@ -83,6 +86,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
     let response = complete_filenames_bytes(
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
+        &mut (),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -98,6 +102,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
     let response = complete_filenames_bytes(
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
+        &mut (),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -108,6 +113,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
     let response = complete_filenames_bytes(
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
+        &mut (),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -133,8 +139,11 @@ fn raw_filename_completion_does_not_append_space_after_marked_directory() {
     word.push(b'a');
 
     let line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    let response =
-        complete_filenames_bytes(&word, &FilenameOptions::from_variables(&line.variables));
+    let response = complete_filenames_bytes(
+        &word,
+        &FilenameOptions::from_variables(&line.variables),
+        &mut (),
+    );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
     assert!(response.candidates[0].replacement.ends_with(&[b'a', 0xff]));

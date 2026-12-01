@@ -180,6 +180,16 @@ pub trait Hooks {
         None
     }
 
+    /// Rewrites the dequoted filename component before built-in filesystem
+    /// prefix matching, like GNU Readline's `rl_completion_rewrite_hook`.
+    ///
+    /// Return `None` to match the original component (the default). The
+    /// directory being searched is unchanged, matches retain their filesystem
+    /// spellings, and application-provided candidates are not rewritten.
+    fn rewrite_filename_prefix(&mut self, _filename: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Quotes a completion candidate for insertion.
     ///
     /// Returned bytes supply the replacement spelling. During ANSI-C filename

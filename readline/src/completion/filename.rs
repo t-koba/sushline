@@ -1,4 +1,5 @@
 use crate::completion::{CompletionCandidate, CompletionContext, CompletionResponse};
+use crate::hooks::Hooks;
 use crate::locale::LocaleLowercase;
 use crate::variables::Variables;
 use std::fs;
@@ -35,25 +36,31 @@ impl FilenameOptions {
     }
 }
 
-pub(crate) fn complete_filenames_bytes(word: &[u8], opts: &FilenameOptions) -> CompletionResponse {
-    complete_filenames_with_tilde_context(word, opts, LeadingTildeContext::Unquoted)
+pub(crate) fn complete_filenames_bytes(
+    word: &[u8],
+    opts: &FilenameOptions,
+    hooks: &mut dyn Hooks,
+) -> CompletionResponse {
+    complete_filenames_with_tilde_context(word, opts, LeadingTildeContext::Unquoted, hooks)
 }
 
 pub(crate) fn complete_filenames_in_context(
     context: &CompletionContext,
     opts: &FilenameOptions,
+    hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
     let tilde_context = leading_tilde_context(context);
     if context.word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
         return filename_response(Vec::new(), 0);
     }
-    complete_filenames_with_tilde_context(&context.word, opts, tilde_context)
+    complete_filenames_with_tilde_context(&context.word, opts, tilde_context, hooks)
 }
 
 fn complete_filenames_with_tilde_context(
     word: &[u8],
     opts: &FilenameOptions,
     tilde_context: LeadingTildeContext,
+    hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
     // In the measured Bash 5.3 cases, an unquoted ~/ resolves against HOME
     // for lookup regardless of expand-tilde, while the option controls whether
@@ -99,6 +106,8 @@ fn complete_filenames_with_tilde_context(
     let mut candidates = Vec::new();
     let mut directory_candidate_count = 0;
     if let Ok(entries) = fs::read_dir(&dir) {
+        let rewritten_prefix = hooks.rewrite_filename_prefix(prefix);
+        let prefix = rewritten_prefix.as_deref().unwrap_or(prefix);
         for entry in entries.flatten() {
             let os_name = entry.file_name();
             let Some(name_bytes) = os_str_to_completion_bytes(&os_name) else {
@@ -128,7 +137,7 @@ fn complete_filenames_with_tilde_context(
             );
         }
 
-        // Bash includes the current and parent directories when the typed
+        // Bash includes the current and parent directories when the matching
         // prefix explicitly starts with a dot. Do not add them for an empty
         // prefix, and only synthesize them once the requested directory opened.
         if !prefix.is_empty() && prefix.first() == Some(&b'.') {
@@ -248,15 +257,16 @@ pub(crate) fn complete_directories_bytes(
     word: &[u8],
     opts: &FilenameOptions,
 ) -> CompletionResponse {
-    filter_directory_candidates(complete_filenames_bytes(word, opts), word, opts)
+    filter_directory_candidates(complete_filenames_bytes(word, opts, &mut ()), word, opts)
 }
 
 pub(crate) fn complete_directories_in_context(
     context: &CompletionContext,
     opts: &FilenameOptions,
+    hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
     filter_directory_candidates(
-        complete_filenames_in_context(context, opts),
+        complete_filenames_in_context(context, opts, hooks),
         &context.word,
         opts,
     )
@@ -1059,7 +1069,7 @@ mod tests {
             // Check both a partial basename and a trailing directory separator.
             for prefix in ["rep", ""] {
                 let word = format!("{parent}{separator}{prefix}").into_bytes();
-                let response = complete_filenames_bytes(&word, &test_options());
+                let response = complete_filenames_bytes(&word, &test_options(), &mut ());
                 assert_eq!(response.candidates.len(), 1);
                 let candidate = &response.candidates[0];
                 assert_eq!(candidate.replacement_bytes(), expected);
@@ -1127,7 +1137,7 @@ mod tests {
         let opts = test_options();
         for prefix in ["rep", ""] {
             let word = format!("{drive}{prefix}").into_bytes();
-            let response = complete_filenames_bytes(&word, &opts);
+            let response = complete_filenames_bytes(&word, &opts, &mut ());
             assert_eq!(
                 response.candidates.len(),
                 if prefix.is_empty() { 2 } else { 1 }
@@ -1202,7 +1212,7 @@ mod tests {
         let mut expected = os_str_to_completion_bytes(dir.path().as_os_str()).unwrap();
         expected.push(b'/');
         expected.extend_from_slice(name);
-        let response = complete_filenames_bytes(&word, &test_options());
+        let response = complete_filenames_bytes(&word, &test_options(), &mut ());
         assert_eq!(response.candidates.len(), 1);
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
         assert_eq!(filename_display_name(&expected), "part\\file");
@@ -1362,7 +1372,7 @@ mod tests {
         opts.utf8_locale = true;
         opts.lc_ctype = Some("C.UTF-8".to_string());
 
-        let response = complete_filenames_bytes(&word, &opts);
+        let response = complete_filenames_bytes(&word, &opts, &mut ());
         assert_eq!(response.candidates.len(), 1);
         assert!(
             response.candidates[0]
@@ -1450,7 +1460,7 @@ mod tests {
             .to_string_lossy()
             .into_owned()
             .into_bytes();
-        let response = complete_filenames_bytes(&word, &test_options());
+        let response = complete_filenames_bytes(&word, &test_options(), &mut ());
         assert_eq!(response.candidates.len(), 1);
         let candidate = &response.candidates[0];
         assert!(candidate.replacement_bytes().ends_with(&raw));

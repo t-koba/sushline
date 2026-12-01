@@ -5774,7 +5774,8 @@ fn bash_readline_and_sushline_blink_offscreen_matching_paren_on_wrapped_line() {
     let sushline = run_sushline_harness_with_term_and_size(keys.as_bytes(), inputrc, term, size);
 
     // A full-line repaint also contains the screenful prefix but continues
-    // with 'a'. During the blink it is followed by a cursor escape instead.
+    // with 'a'. During the blink the cursor moves to the opener before the
+    // trailing viewport is restored.
     let start = format!("{READY_PROMPT}({}\x1b", "a".repeat(64));
     let full = format!("{READY_PROMPT}{accepted}");
     for (editor, output) in [("GNU", bash), ("Sushline", sushline)] {
@@ -5784,13 +5785,41 @@ fn bash_readline_and_sushline_blink_offscreen_matching_paren_on_wrapped_line() {
             "{editor}: {output:?}"
         );
         let display = output.split_once("SUSHLINE_ACCEPTED:").unwrap().0;
-        let (_, blink) = display
-            .split_once(&start)
+        let blink_start = display
+            .find(&start)
             .unwrap_or_else(|| panic!("{editor} does not redraw the opener: {output:?}"));
+        let blink_after_prefix = blink_start + start.len();
+        let blink = &display[blink_after_prefix..];
         assert!(
             blink.contains(&full),
             "{editor} does not restore the trailing viewport: {output:?}"
         );
+        #[cfg(target_os = "linux")]
+        {
+            let restoration = match editor {
+                "GNU" => "\x1b[H\x1b[2J",
+                "Sushline" => "\x1b[1G\x1b[J",
+                _ => unreachable!(),
+            };
+            let restoration_start = display[blink_after_prefix..]
+                .find(restoration)
+                .map(|offset| blink_after_prefix + offset)
+                .unwrap_or_else(|| {
+                    panic!("{editor} does not restore the trailing viewport: {output:?}")
+                });
+            let mut screen = Screen::new(4, 20);
+            screen.feed(&display.as_bytes()[..restoration_start]);
+            assert_eq!(
+                screen.cursor(),
+                (0, READY_PROMPT.len()),
+                "{editor} must place the transient blink cursor on the opener before restoration: {output:?}"
+            );
+            assert_eq!(
+                screen.rows_text()[0].chars().nth(READY_PROMPT.len()),
+                Some('('),
+                "{editor}'s transient cursor position must identify the opener: {output:?}"
+            );
+        }
     }
 }
 

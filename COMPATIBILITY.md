@@ -44,17 +44,22 @@ and quoting or glob policy. `Hooks::rewrite_filename_prefix` can change the
 prefix used by built-in filesystem completion without changing the directory
 or the spelling of matches. `export-completions` reports candidates and a
 byte range; paired cases check its records and the accepted line. Pinned Linux
-Readline 8.3 fixtures with `mark-directories` and `visible-stats` enabled report
-`/` on ordinary directory records, `*` on executable files, and no suffix on an
-ordinary file. A special-files fixture reports `@` on symlinks, including a
-symlink to a directory with `mark-symlinked-directories` both off and on, `|` on
-a FIFO, and `=` on a Unix-domain socket. That fixture reports five export
-records (the common prefix plus four candidates), byte range `6:11`, and the
-accepted line `probe ./mat`. Sushline applies these suffixes only to exported
-records, leaving candidate insertion and accepted input unchanged; the evidence
-covers only the measured Linux fixture types and settings. Filename quoting,
-tilde expansion, and display of non-UTF-8 names depend on the application,
-platform, or locale; comparisons cover selected cases only.
+Readline 8.3 fixtures report `/` on ordinary directory records in both
+measured flag families: `visible-stats on` with `mark-directories off`, and
+`visible-stats off` with `mark-directories on`. In the latter setting, the
+measured symlinked directory also receives `/` under both
+`mark-symlinked-directories` settings. With `visible-stats` on, symlinks
+(including a symlink to a directory) receive `@` under both measured
+`mark-symlinked-directories` settings, executable files receive `*`, and a
+regular file receives no suffix. The special-files fixture reports `|` on a
+FIFO and `=` on a Unix-domain socket; it reports five export records (the common
+prefix plus four candidates), byte range `6:11`, and the accepted line
+`probe ./mat`. The expanded flag matrix reports eight records, the same byte
+range and accepted line in each case. Sushline applies these suffixes only to
+exported records, leaving candidate insertion and accepted input unchanged; the
+evidence covers only the measured Linux fixture types and settings. Filename
+quoting, tilde expansion, and display of non-UTF-8 names depend on the
+application, platform, or locale; comparisons cover selected cases only.
 
 ### History expansion and storage
 

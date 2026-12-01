@@ -64,17 +64,24 @@ fn exported_candidate_bytes(
     }
     let marker = visible_stats
         .then(|| visible_stats_marker_bytes(candidate))
-        .flatten()
-        .filter(|marker| *marker != '/');
-    if let Some(marker) = marker {
-        exported.push(marker as u8);
-    } else if filename_directory_completion(word, candidate, options)
-        .is_some_and(|directory| directory.append_slash)
-        && !exported.ends_with(b"/")
-    {
-        exported.push(b'/');
+        .flatten();
+    match marker {
+        Some('/') => append_exported_slash(&mut exported),
+        Some(marker) => exported.push(marker as u8),
+        None if options.mark_directories
+            && filename_directory_completion(word, candidate, options).is_some() =>
+        {
+            append_exported_slash(&mut exported);
+        }
+        None => {}
     }
     exported
+}
+
+fn append_exported_slash(candidate: &mut Vec<u8>) {
+    if !candidate.ends_with(b"/") {
+        candidate.push(b'/');
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -111,9 +118,9 @@ mod tests {
         let socket = root.path().join("match-socket");
         let _listener = UnixListener::bind(&socket).unwrap();
         let word = format!("{}/match-", root.path().display()).into_bytes();
-        let record = |path: &std::path::Path, options: &FilenameOptions| {
+        let record = |path: &std::path::Path, options: &FilenameOptions, visible_stats| {
             let path = path.as_os_str().as_bytes();
-            exported_candidate_bytes(&word, path, true, options, true)
+            exported_candidate_bytes(&word, path, true, options, visible_stats)
         };
 
         for mark_symlinked_directories in ["off", "on"] {
@@ -125,19 +132,23 @@ mod tests {
             );
             let options = FilenameOptions::from_variables(&variables);
             assert_eq!(
-                record(&fifo, &options),
+                record(&fifo, &options, true),
                 [fifo.as_os_str().as_bytes(), b"|"].concat()
             );
             assert_eq!(
-                record(&symlink_dir, &options),
+                record(&symlink_dir, &options, true),
                 [symlink_dir.as_os_str().as_bytes(), b"@"].concat()
             );
             assert_eq!(
-                record(&symlink_file, &options),
+                record(&symlink_dir, &options, false),
+                [symlink_dir.as_os_str().as_bytes(), b"/"].concat()
+            );
+            assert_eq!(
+                record(&symlink_file, &options, true),
                 [symlink_file.as_os_str().as_bytes(), b"@"].concat()
             );
             assert_eq!(
-                record(&socket, &options),
+                record(&socket, &options, true),
                 [socket.as_os_str().as_bytes(), b"="].concat()
             );
         }
@@ -159,28 +170,44 @@ mod tests {
         let mut variables = Variables::default();
         variables.insert("mark-directories".to_owned(), "on".to_owned());
         let options = FilenameOptions::from_variables(&variables);
+        let mut unmarked_variables = Variables::default();
+        unmarked_variables.insert("mark-directories".to_owned(), "off".to_owned());
+        let unmarked_options = FilenameOptions::from_variables(&unmarked_variables);
         let word = format!("{}/match-", root.path().display());
-        let record = |path: &std::path::Path, visible_stats| {
+        let record = |path: &std::path::Path, options: &FilenameOptions, visible_stats| {
             let path = path.to_string_lossy();
             exported_candidate_bytes(
                 word.as_bytes(),
                 path.as_bytes(),
                 true,
-                &options,
+                options,
                 visible_stats,
             )
         };
 
         let directory_record = format!("{}/", directory.display()).into_bytes();
+        let unmarked_directory_record = directory.to_string_lossy().as_bytes().to_vec();
         let ordinary_record = ordinary.to_string_lossy().as_bytes().to_vec();
         let executable_record = executable.to_string_lossy().into_owned();
-        assert_eq!(record(&directory, false), directory_record);
-        assert_eq!(record(&ordinary, true), ordinary_record);
+        assert_eq!(record(&directory, &options, false), directory_record);
+        assert_eq!(record(&directory, &options, true), directory_record);
         assert_eq!(
-            record(&executable, true),
+            record(&directory, &unmarked_options, false),
+            unmarked_directory_record
+        );
+        assert_eq!(
+            record(&directory, &unmarked_options, true),
+            directory_record
+        );
+        assert_eq!(record(&ordinary, &options, true), ordinary_record);
+        assert_eq!(
+            record(&executable, &options, true),
             format!("{executable_record}*").into_bytes()
         );
-        assert_eq!(record(&executable, false), executable_record.as_bytes());
+        assert_eq!(
+            record(&executable, &options, false),
+            executable_record.as_bytes()
+        );
         assert_eq!(
             exported_candidate_bytes(
                 word.as_bytes(),

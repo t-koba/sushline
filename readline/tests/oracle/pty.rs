@@ -1836,40 +1836,48 @@ pub(super) fn run_pty_query_then_enter_with_marker(
     query_keys: &[u8],
     final_marker: &str,
 ) -> (String, usize) {
-    let steps = [
-        PtyInputStep {
-            marker: PtyStepMarker::Bytes(READY_PROMPT),
-            keys: query_keys,
-        },
-        PtyInputStep {
-            marker: PtyStepMarker::Bytes(final_marker),
-            keys: b"\r".as_slice(),
-        },
-    ];
-    let mut boundaries = Vec::new();
-    let output = lossy_output(&run_pty_input_steps_in_dir_with_size_raw_until_count(
+    let (output, before_enter) = run_pty_steps_with_final_checkpoint(
         command,
-        &steps,
+        &[(READY_PROMPT, query_keys), (final_marker, b"\r")],
+        Path::new("/"),
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+    );
+    (lossy_output(&output), before_enter)
+}
+
+/// Return the raw transcript and its length immediately before the last input
+/// step, leaving the caller to choose the marker that acknowledges a repaint.
+pub(super) fn run_pty_steps_with_final_checkpoint(
+    command: CommandBuilder,
+    steps: &[(&str, &[u8])],
+    cwd: &Path,
+    size: PtySize,
+) -> (Vec<u8>, usize) {
+    let mut boundaries = Vec::new();
+    let output = run_pty_input_steps_in_dir_with_size_raw_until_count(
+        command,
+        &byte_steps(steps),
         PtyStepRun {
-            cwd: std::path::Path::new("/"),
-            size: PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            cwd,
+            size,
             stop_marker: "SUSHLINE_ACCEPTED:",
             stop_count: 1,
             timeout: PTY_HANG_BOUND,
             boundaries: Some(&mut boundaries),
         },
-    ));
+    );
     assert_eq!(
         boundaries.len(),
         steps.len(),
-        "each input step has one boundary: {output:?}"
+        "each input step has one boundary: {:?}",
+        String::from_utf8_lossy(&output)
     );
-    (output, boundaries[1])
+    (output, *boundaries.last().expect("last input step"))
 }
 
 /// The quoted-TAB search fixture uses the host's `read -e` prompt and a

@@ -8147,19 +8147,18 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
         pixel_width: 0,
         pixel_height: 0,
     };
-    for (page_completions, expected_count) in [("on", 7), ("off", 10)] {
-        let inputrc = format!(
+    let mut expected_page = candidates[..7].to_vec();
+    expected_page.push("--More--".to_owned());
+    for page_completions in ["on", "off"] {
+        let pager_visible = page_completions == "on";
+        let mut inputrc = format!(
             "\"\\C-o\": possible-filename-completions\nset completion-query-items 0\nset print-completions-horizontally off\nset page-completions {page_completions}"
         );
+        if pager_visible {
+            inputrc.push_str("\nset bell-style audible");
+        }
         let inputrc_path = dir.path().join("inputrc");
         fs::write(&inputrc_path, &inputrc).expect("write inputrc");
-        let pager_visible = page_completions == "on";
-        // Keep the input on one row even when the temporary directory path is long.
-        let mut steps = vec![(READY_PROMPT, b"./al\x0fq\r".as_slice())];
-        if pager_visible {
-            steps[0].1 = b"./al\x0f";
-            steps.push(("--More--", b"q\r"));
-        }
 
         let mut bash = CommandBuilder::new("bash");
         bash.env("INPUTRC", inputrc_path.as_os_str());
@@ -8178,15 +8177,33 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
         sushline.env("SUSHLINE_HISTORY", "");
 
         for (implementation, command) in [("bash", bash), ("sushline", sushline)] {
-            let raw = run_pty_steps_in_dir_with_size_raw_until_count(
-                command,
-                &steps,
-                dir.path(),
-                size,
-                "SUSHLINE_ACCEPTED:",
-                1,
-                PTY_HANG_BOUND,
-            );
+            // A relative prefix keeps the input on one row. At the pager, `z`
+            // rings without advancing or dismissing the page. Wait for that
+            // acknowledgement so even repaint bytes after `--More--` count.
+            let (raw, first_page_end) = if pager_visible {
+                let (raw, end) = run_pty_steps_with_final_checkpoint(
+                    command,
+                    &[
+                        (READY_PROMPT, b"./al\x0f"),
+                        ("--More--", b"z"),
+                        ("\x07", b"q\r"),
+                    ],
+                    dir.path(),
+                    size,
+                );
+                (raw, Some(end))
+            } else {
+                let raw = run_pty_steps_in_dir_with_size_raw_until_count(
+                    command,
+                    &[(READY_PROMPT, b"./al\x0fq\r")],
+                    dir.path(),
+                    size,
+                    "SUSHLINE_ACCEPTED:",
+                    1,
+                    PTY_HANG_BOUND,
+                );
+                (raw, None)
+            };
             let output = String::from_utf8_lossy(&raw);
             assert_eq!(
                 output.contains("--More--"),
@@ -8194,20 +8211,26 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
                 "page-completions={page_completions}, implementation={implementation}\n{output}"
             );
             let columns = size.cols.into();
-            let rows = if pager_visible {
-                // Inspect the first page before `q` clears the pager line.
-                let page = output.split_inclusive("--More--").next().unwrap();
-                visible_completion_listing_rows_until(page, READY_PROMPT, columns, |row| {
-                    row == "--More--"
-                })
+            if let Some(end) = first_page_end {
+                let mut screen = Screen::new(size.rows.into(), columns);
+                screen.feed(&raw[..end]);
+                assert_eq!(
+                    screen.rows_text(),
+                    expected_page,
+                    "first page: implementation={implementation}\n{output:?}"
+                );
+                assert_eq!(
+                    accepted_line(&output).as_deref(),
+                    Some("./al"),
+                    "{output:?}"
+                );
             } else {
-                visible_completion_listing_rows(&output, READY_PROMPT, columns)
-            };
-            assert_eq!(
-                rows,
-                candidates[..expected_count],
-                "listing rows: page-completions={page_completions}, implementation={implementation}\n{output}"
-            );
+                assert_eq!(
+                    visible_completion_listing_rows(&output, READY_PROMPT, columns),
+                    candidates,
+                    "unpaged listing: implementation={implementation}\n{output}"
+                );
+            }
         }
     }
 }

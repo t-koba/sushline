@@ -55,7 +55,7 @@ impl Screen {
             match character {
                 '\x1b' => self.escape(&mut characters),
                 '\r' => self.column = 0,
-                '\n' => self.row = (self.row + 1).min(self.rows - 1),
+                '\n' => self.advance_row(),
                 '\x08' => self.column = self.column.saturating_sub(1),
                 '\t' => self.column = ((self.column / 8) + 1) * 8,
                 '\x07' => {}
@@ -153,6 +153,15 @@ impl Screen {
         }
     }
 
+    fn advance_row(&mut self) {
+        if self.row == self.rows - 1 {
+            self.cells.rotate_left(1);
+            self.cells[self.row].fill_with(|| Some(" ".to_string()));
+        } else {
+            self.row += 1;
+        }
+    }
+
     fn put(&mut self, character: char) {
         if character.is_control() {
             return;
@@ -174,7 +183,7 @@ impl Screen {
             return;
         }
         if self.column + width > self.columns {
-            self.row = (self.row + 1).min(self.rows - 1);
+            self.advance_row();
             self.column = 0;
         }
         for column in self.column..self.column + width {

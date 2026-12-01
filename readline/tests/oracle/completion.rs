@@ -11979,6 +11979,7 @@ fn bash_and_sushline_pin_unpaged_listing_resize() {
     for index in 1..=12 {
         fs::write(cwd.join(format!("alpha-{index:02}")), b"").expect("unpaged candidate");
     }
+    fs::write(cwd.join("alpha-extra"), b"").expect("unpaged extra candidate");
     let home = root.path().join("home");
     fs::create_dir(&home).expect("unpaged resize home");
     let inputrc = r#""\C-o": possible-filename-completions
@@ -11993,9 +11994,10 @@ set print-completions-horizontally off"#;
         pixel_width: 0,
         pixel_height: 0,
     };
-    let line = format!("{}/al", cwd.display());
-    let completion_keys = format!("{line}\x0f");
-    let steps = [(READY_PROMPT, completion_keys.as_bytes())];
+    // Bash 5.3/Readline 8.3 PTY rows below are fixture-scoped to 14x40 and
+    // 8x20 terminals. The short query fits both widths; resize precedes listing.
+    let line = "al".to_owned();
+    let steps = [(READY_PROMPT, line.as_bytes())];
 
     for (label, rows, cols) in [("taller", 14, 40), ("narrow", 8, 20)] {
         for (editor, mut command) in [
@@ -12030,7 +12032,7 @@ set print-completions-horizontally off"#;
                 &cwd,
                 initial_size,
                 PtyResizeAction {
-                    marker: READY_PROMPT,
+                    marker: &line,
                     size: PtySize {
                         rows,
                         cols,
@@ -12038,21 +12040,34 @@ set print-completions-horizontally off"#;
                         pixel_height: 0,
                     },
                     post_resize_marker: None,
-                    after_keys: b"\r",
+                    after_keys: b"\x0f\r",
                 },
                 "SUSHLINE_ACCEPTED:",
             );
-            let candidates = (1..=12)
-                .filter(|index| output.contains(&format!("alpha-{index:02}")))
-                .count();
+            let prompt = format!("{READY_PROMPT}{line}");
+            let expected_rows = match (label, editor) {
+                ("taller", "Bash" | "Sushline") => vec![
+                    "alpha-01     alpha-06     alpha-11".to_owned(),
+                    "alpha-02     alpha-07     alpha-12".to_owned(),
+                    "alpha-03     alpha-08     alpha-extra".to_owned(),
+                    "alpha-04     alpha-09".to_owned(),
+                    "alpha-05     alpha-10".to_owned(),
+                ],
+                ("narrow", "Bash" | "Sushline") => (1..=12)
+                    .map(|index| format!("alpha-{index:02}"))
+                    .chain(std::iter::once("alpha-extra".to_owned()))
+                    .collect(),
+                unexpected => panic!("unexpected resize/editor pair {unexpected:?}"),
+            };
+            assert_eq!(
+                visible_completion_listing_rows(&output, &prompt, cols as usize),
+                expected_rows,
+                "{label} {editor}: complete unpaged listing rows changed\n{output:?}"
+            );
             assert_eq!(
                 accepted_line(&output).as_deref(),
                 Some(line.as_str()),
                 "{label} {editor}: accepted line changed\n{output:?}"
-            );
-            assert_eq!(
-                candidates, 12,
-                "{label} {editor}: unpaged listing lost candidates\n{output:?}"
             );
             assert!(
                 !output.contains("--More--"),

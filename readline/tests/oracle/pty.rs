@@ -1489,7 +1489,14 @@ pub(super) fn run_pty_in_dir_with_size_raw_until(
 ) -> Vec<u8> {
     command.env("TERM", "xterm-256color");
     command.cwd(cwd);
-    run_pty_with_size_until_after_prompt_inner_raw(command, keys, size, stop_marker, None::<fn()>)
+    run_pty_with_size_until_after_prompt_inner_raw(
+        command,
+        keys,
+        size,
+        READY_PROMPT.as_bytes(),
+        stop_marker,
+        None::<fn()>,
+    )
 }
 
 /// Run a command under a PTY until it exits, and report its exit status.
@@ -2244,6 +2251,28 @@ fn run_pty_with_size_until_preserving_term(
     run_pty_with_size_until_after_prompt_inner(command, keys, size, stop_marker, None::<fn()>)
 }
 
+/// Run a PTY command after a caller-selected readiness sequence. This covers
+/// readers with an intentionally empty prompt, where [`READY_PROMPT`] is not
+/// emitted by the editor.
+pub(super) fn run_pty_with_size_until_output(
+    mut command: CommandBuilder,
+    keys: &[u8],
+    size: PtySize,
+    ready_marker: &[u8],
+    stop_marker: &str,
+) -> String {
+    command.env("TERM", "xterm-256color");
+    command.cwd("/");
+    lossy_output(&run_pty_with_size_until_after_prompt_inner_raw(
+        command,
+        keys,
+        size,
+        ready_marker,
+        stop_marker,
+        None::<fn()>,
+    ))
+}
+
 fn run_pty_with_size_until_after_prompt_inner<F: FnOnce()>(
     command: CommandBuilder,
     keys: &[u8],
@@ -2255,6 +2284,7 @@ fn run_pty_with_size_until_after_prompt_inner<F: FnOnce()>(
         command,
         keys,
         size,
+        READY_PROMPT.as_bytes(),
         stop_marker,
         after_prompt,
     ))
@@ -2264,6 +2294,7 @@ fn run_pty_with_size_until_after_prompt_inner_raw<F: FnOnce()>(
     command: CommandBuilder,
     keys: &[u8],
     size: PtySize,
+    ready_marker: &[u8],
     stop_marker: &str,
     mut after_prompt: Option<F>,
 ) -> Vec<u8> {
@@ -2281,7 +2312,7 @@ fn run_pty_with_size_until_after_prompt_inner_raw<F: FnOnce()>(
         match session.read(Duration::from_millis(20)) {
             PtyOutput::Chunk(chunk) => {
                 out.extend_from_slice(&chunk);
-                if !sent_keys && find_bytes(&out, READY_PROMPT.as_bytes()).is_some() {
+                if !sent_keys && find_bytes(&out, ready_marker).is_some() {
                     if let Some(after_prompt) = after_prompt.take() {
                         after_prompt();
                     }

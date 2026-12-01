@@ -5,6 +5,74 @@
 use super::pty::*;
 use portable_pty::PtySize;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_emit_newline_for_empty_prompt_empty_line() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+
+    require_oracle_host();
+    assert!(
+        host_carries(MEASURED_RELEASE),
+        "empty-prompt fixture requires GNU Readline 8.3"
+    );
+    let size = PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    use portable_pty::CommandBuilder;
+
+    let root = tempfile::tempdir().expect("empty-prompt PTY root");
+    let inputrc = root.path().join("inputrc");
+    std::fs::write(&inputrc, "").expect("write empty inputrc");
+    let mut bash = CommandBuilder::new("bash");
+    bash.env("INPUTRC", inputrc.to_string_lossy().as_ref());
+    bash.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; printf '%s' 'SUSHLINE_READY>'; IFS= read -r -e -p '' line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+    ]);
+    let bash =
+        run_pty_with_size_until_output(bash, b"\r", size, b"\x1b[?2004h", "SUSHLINE_ACCEPTED:");
+
+    let mut sushline = sushline_harness_command();
+    sushline.env("SUSHLINE_INPUTRC", "");
+    sushline.env("SUSHLINE_PROMPT", "");
+    sushline.env("SUSHLINE_HISTORY", "");
+    sushline.env("SUSHLINE_PRELUDE", "SUSHLINE_READY>");
+    let sushline =
+        run_pty_with_size_until_output(sushline, b"\r", size, b"\x1b[?2004h", "SUSHLINE_ACCEPTED:");
+
+    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+        assert_eq!(
+            accepted_line_after_marker(output, "SUSHLINE_ACCEPTED:").as_deref(),
+            Some(""),
+            "{editor}: {output:?}"
+        );
+        let marker = b"SUSHLINE_ACCEPTED:";
+        let marker_start = output
+            .as_bytes()
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .expect("post-read accepted-line marker");
+        let ready = b"\x1b[?2004h";
+        let ready_end = output
+            .as_bytes()
+            .windows(ready.len())
+            .position(|window| window == ready)
+            .expect("Readline terminal-mode ready sequence")
+            + ready.len();
+        assert!(
+            output.as_bytes()[ready_end..marker_start].contains(&b'\n'),
+            "{editor} must write a newline after entering the read and before the post-read marker: {output:?}"
+        );
+    }
+}
+
 #[test]
 fn bash_readline_and_sushline_accept_same_edit_under_narrow_terminal() {
     let keys = b"abcdef ghijkl\x01X\r";

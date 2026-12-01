@@ -200,31 +200,20 @@ fn export_completions_match_bash_records() {
         for candidate in candidates {
             fs::write(cwd.join(candidate), b"").expect("write completion candidate");
         }
-        let rc = root.path().join("bashrc");
-        let candidates = candidates.join(" ");
-        fs::write(
-            &rc,
-            format!(
-                "_fixture_complete() {{ COMPREPLY=({candidates}); }}\n\
-                 complete -F _fixture_complete probe\n\
-                 READLINE_PROMPT='READ_READY>'\n\
-                 BASH_ACCEPTED_MARKER=$'\\037BASH_ACCEPTED:'\n\
-                 BASH_ACCEPTED_END='BASH_ACCEPTED_END'\n"
-            ),
-        )
-        .expect("write Bash fixture rc");
         let inputrc = root.path().join("inputrc");
         fs::write(&inputrc, inputrc_text).expect("write export-completions inputrc");
         let home = home.to_string_lossy().into_owned();
         let histfile = root.path().join("history").to_string_lossy().into_owned();
         let inputrc = inputrc.to_string_lossy().into_owned();
-        let rc = rc.to_string_lossy().into_owned();
         let mut command = CommandBuilder::new("bash");
         let bash_script = "stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p \"$READLINE_PROMPT\" line; printf '%s%s\\n%s\\n' \"$BASH_ACCEPTED_MARKER\" \"$line\" \"$BASH_ACCEPTED_END\"";
-        command.args(["--noprofile", "--rcfile", &rc, "-i", "-c", bash_script]);
+        command.args(["--noprofile", "--norc", "-i", "-c", bash_script]);
         command.env("HOME", &home);
         command.env("HISTFILE", &histfile);
         command.env("INPUTRC", &inputrc);
+        command.env("READLINE_PROMPT", "READ_READY>");
+        command.env("BASH_ACCEPTED_MARKER", "\u{1f}BASH_ACCEPTED:");
+        command.env("BASH_ACCEPTED_END", "BASH_ACCEPTED_END");
         command.env("LC_ALL", "C.UTF-8");
         let size = PtySize {
             rows: 24,

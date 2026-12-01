@@ -19,7 +19,7 @@ use super::screen::Screen;
 use std::fs;
 
 #[cfg(unix)]
-/// Return every nonempty screen row between a completion query and its redraw.
+/// Return every nonempty screen row between a completion query and its redraw or acceptance.
 /// Keeping the whole region catches unrelated visible candidates as well as the
 /// fixture's named candidates.
 fn visible_completion_listing_rows(
@@ -36,9 +36,9 @@ fn visible_completion_listing_rows(
         .expect("completion query row in captured screen");
     let listing_end = rows[query_index + 1..]
         .iter()
-        .position(|row| row.starts_with(READY_PROMPT))
+        .position(|row| row.starts_with(READY_PROMPT) || row.starts_with("SUSHLINE_ACCEPTED:"))
         .map(|offset| query_index + 1 + offset)
-        .expect("prompt redraw after completion listing");
+        .expect("prompt redraw or accepted-line marker after completion listing");
     rows[query_index + 1..listing_end]
         .iter()
         .filter(|row| !row.is_empty())
@@ -2724,6 +2724,7 @@ fn bash_readline_and_sushline_possible_completions_mark_directory_display_slashe
     fs::create_dir(dir.path().join("alpha-dir")).expect("mkdir regular fixture");
     fs::create_dir(dir.path().join("target-dir")).expect("mkdir symlink target");
     symlink(dir.path().join("target-dir"), dir.path().join("alpha-link")).expect("symlink fixture");
+    fs::write(dir.path().join("alpha-extra"), "").expect("write regular candidate");
     let typed = format!("{}/al\x0f\r", dir.path().display());
 
     for (mark_directories, mark_symlinked_directories, display_slash) in [
@@ -2744,7 +2745,18 @@ fn bash_readline_and_sushline_possible_completions_mark_directory_display_slashe
         let bash = run_bash_readline_with_inputrc_file(typed.as_bytes(), &inputrc);
         let sushline = run_sushline_harness_with_inputrc(typed.as_bytes(), &inputrc);
 
+        let prompt = format!("{READY_PROMPT}{}/al", dir.path().display());
+        let expected_rows = if display_slash {
+            vec!["alpha-dir/   alpha-extra  alpha-link/".to_owned()]
+        } else {
+            vec!["alpha-dir    alpha-extra  alpha-link".to_owned()]
+        };
         for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+            assert_eq!(
+                visible_completion_listing_rows(output, &prompt, 80),
+                expected_rows,
+                "complete directory-marker listing region for {implementation}, inputrc={inputrc:?}: {output:?}"
+            );
             for candidate in ["alpha-dir", "alpha-link"] {
                 let rendered = format!("{candidate}{}", if display_slash { "/" } else { "" });
                 assert!(
@@ -3125,7 +3137,7 @@ fn bash_readline_and_sushline_disable_completion_match_bash_5_3() {
 #[test]
 fn bash_readline_and_sushline_show_all_for_tested_ambiguous_and_unmodified_filename_completion() {
     let dir = tempfile::tempdir().expect("temp completion directory");
-    for name in ["alpha-one", "alpha-two"] {
+    for name in ["alpha-one", "alpha-two", "alpha-three"] {
         fs::write(dir.path().join(name), "").expect("write completion fixture");
     }
 
@@ -3146,7 +3158,18 @@ fn bash_readline_and_sushline_show_all_for_tested_ambiguous_and_unmodified_filen
         let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), &inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), &inputrc);
 
+        let prompt = format!("{READY_PROMPT}{typed}");
+        let expected_rows = if should_list {
+            vec!["alpha-one    alpha-three  alpha-two".to_owned()]
+        } else {
+            Vec::new()
+        };
         for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+            assert_eq!(
+                visible_completion_listing_rows(output, &prompt, 80),
+                expected_rows,
+                "complete show-all listing region for {implementation}, prefix={prefix:?}: {output:?}"
+            );
             assert_eq!(
                 accepted_line(output),
                 Some(expected.clone()),

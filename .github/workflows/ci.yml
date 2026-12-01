@@ -4436,6 +4436,8 @@ jobs:
         run: |
           cargo build --locked -p sushline-readline --bin sushline-harness
           python3 .github/scripts/readline-completion-rewrite.py target/debug/sushline-harness
+      - name: Measure filesystem completion export markers against the pinned release
+        run: python3 .github/scripts/readline-completion-export-stats.py target/debug/sushline-harness
       - name: Run the oracle suite
         run: |
           set -euo pipefail

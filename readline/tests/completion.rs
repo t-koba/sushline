@@ -2108,7 +2108,7 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
             false,
             false,
             1,
-            format!("{directory}/real-f\n{directory}/real-file\n{directory}/real-folder\n"),
+            format!("{directory}/real-f\n{directory}/real-file\n{directory}/real-folder/\n"),
         ),
         (
             vec![],
@@ -2116,7 +2116,7 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
             true,
             false,
             1,
-            format!("{directory}/real-folder\n"),
+            format!("{directory}/real-folder/\n"),
         ),
         (
             for_app(),
@@ -2124,7 +2124,7 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
             false,
             true,
             1,
-            format!("{directory}/\n{directory}/real-folder\n{application}\n"),
+            format!("{directory}/\n{directory}/real-folder/\n{application}\n"),
         ),
         (
             for_app(),

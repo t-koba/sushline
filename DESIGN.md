@@ -327,6 +327,10 @@ an unescaped opener in the completion-word prefix even when later closed. These
 fields are not a per-byte shell quoted-position query. `CompletionResponse`
 returns byte replacements, optional display text, and completion options such as
 filename quoting, suffix/prefix insertion, sorting, and append behavior.
+`Hooks::completion_word_breaks` selects boundary bytes;
+`completion_word_break_is_quoted` can keep a specific raw-line position from
+splitting the word, including dynamic-history and spell-correction prefixes.
+This affects boundary selection only, not dequoting or candidate insertion.
 
 The editor owns the mechanics of applying completions, displaying candidates,
 menu cycling, and repeated completion state. Completion sources may be built in

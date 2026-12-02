@@ -1971,10 +1971,20 @@ impl LineBuffer {
 
     /// Word before point.
     pub fn word_before_point(&self, break_chars: Option<&[u8]>) -> Vec<u8> {
+        self.word_before_point_with_quoted_breaks(break_chars, &mut |_, _| false)
+    }
+
+    pub(crate) fn word_before_point_with_quoted_breaks(
+        &self,
+        break_chars: Option<&[u8]>,
+        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+    ) -> Vec<u8> {
         let mut start = self.point;
         while let Some((prev, ch)) = self.prev_char(start) {
             let is_boundary = match break_chars {
-                Some(break_chars) => is_break_byte(ch, break_chars),
+                Some(break_chars) => {
+                    is_break_byte(ch, break_chars) && !is_quoted(self.as_bytes(), prev)
+                }
                 None => !is_word_char(ch),
             };
             if is_boundary {
@@ -1987,26 +1997,48 @@ impl LineBuffer {
 
     /// Completion word bounds.
     pub fn completion_word_bounds(&self, break_chars: Option<&[u8]>) -> (usize, usize) {
-        self.completion_word_bounds_at(self.point, break_chars)
+        self.completion_word_bounds_with_quoted_breaks(break_chars, &mut |_, _| false)
+    }
+
+    pub(crate) fn completion_word_bounds_with_quoted_breaks(
+        &self,
+        break_chars: Option<&[u8]>,
+        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+    ) -> (usize, usize) {
+        self.completion_word_bounds_at(self.point, break_chars, is_quoted, None)
     }
 
     /// Vi completion word bounds.
     pub fn vi_completion_word_bounds(&self, break_chars: Option<&[u8]>) -> (usize, usize) {
+        self.vi_completion_word_bounds_with_quoted_breaks(break_chars, &mut |_, _| false)
+    }
+
+    pub(crate) fn vi_completion_word_bounds_with_quoted_breaks(
+        &self,
+        break_chars: Option<&[u8]>,
+        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+    ) -> (usize, usize) {
         let break_chars = break_chars.unwrap_or(DEFAULT_COMPLETION_BREAK_CHARS);
         let mut point = self.point;
-        if self
-            .char_at(point)
-            .is_some_and(|ch| !is_break_byte(ch, break_chars))
+        let point_char = self.char_at(point);
+        let point_break_quoted = point_char
+            .filter(|ch| is_break_byte(*ch, break_chars))
+            .map(|_| is_quoted(self.as_bytes(), point));
+        if point_char
+            .is_some_and(|ch| !is_break_byte(ch, break_chars) || point_break_quoted == Some(true))
         {
             point = self.next_char_boundary(point);
         }
-        self.completion_word_bounds_at(point, Some(break_chars))
+        let cached_break = point_break_quoted.map(|quoted| (self.point, quoted));
+        self.completion_word_bounds_at(point, Some(break_chars), is_quoted, cached_break)
     }
 
     fn completion_word_bounds_at(
         &self,
         point: usize,
         break_chars: Option<&[u8]>,
+        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+        cached_break: Option<(usize, bool)>,
     ) -> (usize, usize) {
         let break_chars = break_chars.unwrap_or(DEFAULT_COMPLETION_BREAK_CHARS);
         let mut start = 0;
@@ -2035,7 +2067,12 @@ impl LineBuffer {
                 continue;
             }
             if is_break_byte(ch, break_chars) {
-                start = idx + ch.len_utf8();
+                let quoted = cached_break
+                    .filter(|(cached_index, _)| *cached_index == idx)
+                    .map_or_else(|| is_quoted(self.as_bytes(), idx), |(_, quoted)| quoted);
+                if !quoted {
+                    start = idx + ch.len_utf8();
+                }
             }
         }
         (start, point.min(self.bytes.len()))
@@ -2171,6 +2208,31 @@ impl LineBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quoted_break_predicate_applies_to_emacs_and_vi_completion_bounds() {
+        let mut buffer = LineBuffer::from_bytes(b"pre^ fix".to_vec());
+        buffer.set_point(5);
+        let is_caret_quoted =
+            |line: &[u8], index: usize| index > 0 && line.get(index - 1) == Some(&b'^');
+
+        assert_eq!(buffer.completion_word_bounds(Some(b" ")), (5, 5));
+        assert_eq!(buffer.vi_completion_word_bounds(Some(b" ")), (5, 6));
+        assert_eq!(
+            buffer.completion_word_bounds_with_quoted_breaks(
+                Some(b" "),
+                &mut is_caret_quoted.clone(),
+            ),
+            (0, 5)
+        );
+        assert_eq!(
+            buffer.vi_completion_word_bounds_with_quoted_breaks(
+                Some(b" "),
+                &mut is_caret_quoted.clone(),
+            ),
+            (0, 6)
+        );
+    }
 
     #[test]
     fn scalar_range_tables_are_sorted_and_disjoint() {

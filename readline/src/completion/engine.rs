@@ -244,10 +244,14 @@ where
         hooks: &mut impl Hooks,
     ) -> CompletionEdit {
         let word_breaks = self.completion_word_breaks(hooks);
+        let mut is_quoted = |line: &[u8], byte_index: usize| {
+            hooks.completion_word_break_is_quoted(line, byte_index)
+        };
         completion_edit(
             state,
             &word_breaks,
             matches!(self.keymap.current(), KeyMapName::ViCommand),
+            &mut is_quoted,
         )
     }
 

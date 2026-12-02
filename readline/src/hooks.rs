@@ -339,6 +339,19 @@ pub trait Hooks {
         None
     }
 
+    /// Returns whether a configured completion word-break byte is quoted by
+    /// application syntax and therefore should not split the completion word.
+    /// `byte_index` is an absolute byte offset into the raw `line`; the callback
+    /// is used only for configured break bytes. In regular completion,
+    /// Sushline still handles its own shell quotes and backslash escapes in
+    /// regular completion; dynamic-history and spell-correction prefixes stay
+    /// raw. This changes boundaries only and
+    /// does not dequote the word. The default `false` preserves ordinary break
+    /// behavior.
+    fn completion_word_break_is_quoted(&mut self, _line: &[u8], _byte_index: usize) -> bool {
+        false
+    }
+
     /// Returns editing word-break bytes.
     fn editing_word_breaks(&mut self) -> Option<Vec<u8>> {
         None

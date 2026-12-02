@@ -119,11 +119,16 @@ pub(super) fn completion_edit(
     state: &EditorState,
     break_chars: &[u8],
     include_point_char: bool,
+    is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
 ) -> CompletionEdit {
     let (mut start, end) = if include_point_char {
-        state.buffer.vi_completion_word_bounds(Some(break_chars))
+        state
+            .buffer
+            .vi_completion_word_bounds_with_quoted_breaks(Some(break_chars), is_quoted)
     } else {
-        state.buffer.completion_word_bounds(Some(break_chars))
+        state
+            .buffer
+            .completion_word_bounds_with_quoted_breaks(Some(break_chars), is_quoted)
     };
     let bytes = state.buffer.as_bytes();
     if start > 0 && matches!(bytes.get(start - 1), Some(b'\'' | b'"')) {
@@ -531,7 +536,7 @@ mod tests {
             (br"run C:\dir\\&break\child", br"C:\dir\&break\child"),
         ] {
             let state = EditorState::new(Prompt::new(""), Some(raw.to_vec()));
-            let mut edit = super::completion_edit(&state, b" \t\n&", false);
+            let mut edit = super::completion_edit(&state, b" \t\n&", false, &mut |_, _| false);
             let generic_start = edit.start;
             assert!(generic_start > 4, "fixture must split under generic bounds");
             let context = CompletionContext {

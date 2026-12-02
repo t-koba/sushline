@@ -49,6 +49,71 @@ fn completion_context_exposes_editor_quote_metadata() {
 }
 
 #[test]
+fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
+    struct Capture(Option<CompletionContext>);
+
+    impl Hooks for Capture {
+        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+            Some(b" ".to_vec())
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.0 = Some(request.context);
+            Some(CompletionResponse::default())
+        }
+    }
+
+    struct CaretCapture(Option<CompletionContext>);
+
+    impl Hooks for CaretCapture {
+        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+            Some(b" ".to_vec())
+        }
+
+        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+            assert_eq!(line.get(byte_index), Some(&b' '));
+            byte_index > 0 && line[byte_index - 1] == b'^'
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.0 = Some(request.context);
+            Some(CompletionResponse::default())
+        }
+    }
+
+    fn read(input: &[u8], hooks: &mut impl Hooks) -> ReadlineResult {
+        let terminal =
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
+        editor.load_inputrc_str(r#""\C-o": complete"#).unwrap();
+        editor.read_line(Prompt::new(""), hooks).unwrap()
+    }
+
+    let input = b"run pre\xff^ fix";
+    let mut default_hook = Capture(None);
+    assert_eq!(
+        read(input, &mut default_hook),
+        ReadlineResult::Line(input.to_vec())
+    );
+    let default_context = default_hook.0.expect("completion request");
+    assert_eq!(default_context.word_start, 10);
+    assert_eq!(default_context.word, b"fix");
+
+    let mut caret_hook = CaretCapture(None);
+    assert_eq!(
+        read(input, &mut caret_hook),
+        ReadlineResult::Line(input.to_vec())
+    );
+    let caret_context = caret_hook.0.expect("completion request");
+    assert_eq!(caret_context.word_start, 4);
+    assert_eq!(caret_context.word, b"pre\xff^ fix");
+}
+
+#[test]
 fn bare_tilde_filename_directory_escaping_respects_home_state() {
     const CHILD: &str = "SUSHLINE_BARE_TILDE_COMPLETION_TEST";
     if std::env::var_os(CHILD).is_some() {

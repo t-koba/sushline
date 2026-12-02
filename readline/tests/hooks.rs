@@ -7,7 +7,7 @@ use readline::{
     CompletionCandidate, CompletionContext, CompletionOptions, CompletionRequest,
     CompletionResponse, CompletionType, Config, Edit, Editor, History, HistoryExpansion,
     HistoryExpansionContext, Hooks, LineExpansionContext, Prompt, QuoteContext, ReadlineResult,
-    TerminalEvent,
+    SpellCorrectionContext, TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -161,6 +161,101 @@ fn expand_line_receives_context_and_can_set_point() {
     );
     assert_eq!(result, ReadlineResult::Line(b"w!xyz".to_vec()));
     assert!(hooks.seen);
+}
+
+#[test]
+fn dynamic_history_uses_application_quoted_break_predicate() {
+    struct QuotedBreakFilter {
+        context: Option<CompletionContext>,
+    }
+
+    impl Hooks for QuotedBreakFilter {
+        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+            Some(b" ".to_vec())
+        }
+
+        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+            assert_eq!(line.get(byte_index), Some(&b' '));
+            byte_index > 0 && line[byte_index - 1] == b'^'
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            assert!(candidates.is_empty());
+            self.context = Some(context.clone());
+        }
+    }
+
+    let input = b"run pre\xff^ fi";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        [input.as_slice(), b"\x0f\r"].concat(),
+    )]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .load_inputrc_str(r#""\C-o": dynamic-complete-history"#)
+        .unwrap();
+    let mut hooks = QuotedBreakFilter { context: None };
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(input.to_vec())
+    );
+    let context = hooks.context.expect("history filter context");
+    assert_eq!(context.word_start, 4);
+    assert_eq!(context.word, b"pre\xff^ fi");
+}
+
+#[test]
+fn spell_correction_uses_application_quoted_break_predicate() {
+    struct QuotedBreakSpellCorrection {
+        context: Option<(usize, usize, Vec<u8>)>,
+    }
+
+    impl Hooks for QuotedBreakSpellCorrection {
+        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+            Some(b" ".to_vec())
+        }
+
+        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+            assert_eq!(line.get(byte_index), Some(&b' '));
+            byte_index > 0 && line[byte_index - 1] == b'^'
+        }
+
+        fn spell_correct(&mut self, context: SpellCorrectionContext<'_>) -> Option<Vec<u8>> {
+            self.context = Some((context.word_start, context.word_end, context.word.to_vec()));
+            None
+        }
+    }
+
+    let input = b"run pre\xff^ fi";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        [input.as_slice(), b"\x0f\r"].concat(),
+    )]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .load_inputrc_str(r#""\C-o": spell-correct-word"#)
+        .unwrap();
+    let mut hooks = QuotedBreakSpellCorrection { context: None };
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(input.to_vec())
+    );
+    assert_eq!(
+        hooks.context,
+        Some((4, input.len(), b"pre\xff^ fi".to_vec()))
+    );
 }
 
 #[test]

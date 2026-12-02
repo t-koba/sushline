@@ -551,7 +551,14 @@ where
             "spell-correct-word" => {
                 state.record_undo();
                 let word_breaks = self.completion_word_breaks(hooks);
-                let word = state.buffer.word_before_point(Some(&word_breaks));
+                let word = {
+                    let mut is_quoted = |line: &[u8], byte_index: usize| {
+                        hooks.completion_word_break_is_quoted(line, byte_index)
+                    };
+                    state
+                        .buffer
+                        .word_before_point_with_quoted_breaks(Some(&word_breaks), &mut is_quoted)
+                };
                 let end = state.buffer.point();
                 let start = end.saturating_sub(word.len());
                 if let Some(corrected) = hooks.spell_correct(SpellCorrectionContext {

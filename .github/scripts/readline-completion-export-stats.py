@@ -177,6 +177,19 @@ def run(harness):
         require(prefix_gnu == prefix_expected, "Unexpected GNU common-prefix directory export records")
         require(prefix_sushline == prefix_expected, "Unexpected Sushline common-prefix directory export records")
 
+        mixed_names = root / "match-file-and-matinee"
+        mixed_names.mkdir()
+        for name in ("match-file", "matinee"):
+            (mixed_names / name).touch()
+        label = "match-file and matinee"
+        gnu = gnu_records(
+            measure(f"GNU Readline ({label})", probe, mixed_names, env), expected_library
+        )
+        sushline = sushline_records(measure(f"Sushline ({label})", harness, mixed_names, env))
+        print(f"GNU export records ({label}): {gnu!r}")
+        print(f"Sushline export records ({label}): {sushline!r}")
+        require(gnu == sushline, f"{label}: GNU and Sushline export blocks differ")
+
         controls = (
             ("line-feed", b"\n", b"^J"),
             ("tab", b"\t", b"^I"),

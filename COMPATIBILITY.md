@@ -89,7 +89,10 @@ to `export-completions`. In `C.UTF-8`, the adjacent `\xc3\xaa` and repeated
 `\xc3\xa9` make the prefix row `b'./match-'`; in `C`, it is `b'./match-\xc3'`.
 Both locales report four records (the prefix plus three sorted unique
 candidates), word `./mat`, byte range `6:11`, and accepted line `probe ./mat`.
-These fixtures do not establish general Unicode or display parity.
+When these generators instead supply `./match-file` twice, both editors in `C`
+and `C.UTF-8` export the same block as with a single `./match-file` candidate:
+`b'1\n./mat\n6:11\n./match-file\n'`, with no separate prefix row. Both accept
+`probe ./mat`. These fixtures do not establish general Unicode or display parity.
 Filename quoting, tilde expansion, and display beyond
 measured cases depend on the application, platform, or locale; comparisons cover
 selected cases only.

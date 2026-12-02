@@ -18,12 +18,19 @@ static char *duplicate_match(const char *text, int state) {
     return (size_t)state < sizeof candidates / sizeof *candidates ? strdup(candidates[state]) : NULL;
 }
 
+static char *repeat_single_match(const char *text, int state) {
+    (void)text;
+    return state == 0 || state == 1 ? strdup("./match-file") : NULL;
+}
+
+static rl_compentry_func_t *generate_match;
+
 static char **duplicate_matches(const char *text, int start, int end) {
     (void)start;
     (void)end;
     rl_filename_completion_desired = 1;
     rl_attempted_completion_over = 1;
-    return rl_completion_matches(text, duplicate_match);
+    return rl_completion_matches(text, generate_match);
 }
 
 int main(void) {
@@ -37,8 +44,11 @@ int main(void) {
     if (rl_readline_version != RL_READLINE_VERSION) return EXIT_FAILURE;
     if (!setlocale(LC_ALL, "")) return EXIT_FAILURE;
 
-    if (getenv("READLINE_PROBE_DUPLICATE_MATCHES"))
+    const char *fixture = getenv("READLINE_PROBE_DUPLICATE_MATCHES");
+    if (fixture) {
+        generate_match = strcmp(fixture, "single") == 0 ? repeat_single_match : duplicate_match;
         rl_attempted_completion_function = duplicate_matches;
+    }
 
     char *line = readline("probe> ");
     if (!line) return EXIT_FAILURE;

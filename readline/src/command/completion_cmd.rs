@@ -1,5 +1,6 @@
 use super::*;
-use crate::completion::CompletionType;
+use crate::completion::display::common_prefix_bytes;
+use crate::completion::{CompletionCandidate, CompletionContext, CompletionType};
 use history::expansion::{HistoryExpansionPolicy, command_words};
 
 #[derive(Clone, Copy)]
@@ -199,7 +200,7 @@ where
             }
             "dabbrev-expand" | "dynamic-complete-history" => {
                 state.record_undo();
-                self.dynamic_complete_history(state, hooks)?;
+                self.dynamic_complete_history(state, key, hooks)?;
                 state.after_non_kill_command();
             }
             "export-completions" => {
@@ -219,6 +220,7 @@ where
     pub(crate) fn dynamic_complete_history(
         &mut self,
         state: &mut EditorState,
+        key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         let word_breaks = self.completion_word_breaks(hooks);
@@ -226,7 +228,7 @@ where
         if prefix.is_empty() {
             return Ok(());
         }
-        let mut matches = Vec::new();
+        let mut matches: Vec<CompletionCandidate> = Vec::new();
         for word in self
             .history
             .entries()
@@ -235,18 +237,29 @@ where
             .flat_map(|entry| self.shell_words(&entry.line_bytes, hooks))
             .filter(|word| word.starts_with(&prefix) && word.as_slice() != prefix.as_slice())
         {
-            if !matches.iter().any(|seen| seen == &word) {
-                matches.push(word);
+            if !matches.iter().any(|seen| seen.replacement == word) {
+                matches.push(CompletionCandidate::plain(word));
             }
         }
+        let point = state.buffer.byte_point();
+        let context = CompletionContext {
+            line: state.buffer.as_bytes().to_vec(),
+            point,
+            word_start: point - prefix.len(),
+            word_end: point,
+            word: prefix,
+            key: key.to_vec(),
+            completion_type: CompletionType::DynamicHistory,
+        };
+        hooks.filter_completion_candidates(&context, &mut matches);
         if matches.is_empty() {
-            self.ding()?;
-            return Ok(());
+            return self.ding();
         }
-        if let Some(common) = common_history_completion_prefix(&matches)
-            && common.len() > prefix.len()
+        if let Some(common) = common_prefix_bytes(&matches)
+            && let Some(suffix) = common.strip_prefix(context.word.as_slice())
+            && !suffix.is_empty()
         {
-            state.buffer.insert_bytes(&common[prefix.len()..]);
+            state.buffer.insert_bytes(suffix);
         }
         if matches.len() > 1 {
             self.ding()?;
@@ -338,8 +351,4 @@ where
             .shell_words(line)
             .unwrap_or_else(|| command_words(line, &HistoryExpansionPolicy::default()))
     }
-}
-
-fn common_history_completion_prefix(words: &[Vec<u8>]) -> Option<Vec<u8>> {
-    crate::completion::display::longest_common_bytes_prefix(words.iter().map(Vec::as_slice))
 }

@@ -202,11 +202,19 @@ pub trait Hooks {
 
     /// Filters the candidates for a completion request, including built-in matches.
     ///
-    /// Called once for each new response (even if empty), with the original
-    /// request context, after fallbacks and any completion-option rewriting,
-    /// but before sorting, deduplication, or use of the candidates. Cycling a
-    /// saved menu does not call it again. The default leaves candidates unchanged;
-    /// response options, quoting, and insertion remain under editor control.
+    /// In the regular completion pipeline, called once for each new response
+    /// (even if empty), with the original request context, after fallbacks and
+    /// any completion-option rewriting but before sorting, deduplication, or use
+    /// of the candidates. Cycling a saved menu does not call it again.
+    ///
+    /// `dynamic-complete-history` and `dabbrev-expand` call this hook for a
+    /// nonempty word prefix with [`crate::CompletionType::DynamicHistory`] and
+    /// deduplicated candidates in reverse history order. They do not call
+    /// [`Self::complete`]. The editor inserts only a common extension of the
+    /// typed prefix; an empty filtered list is treated as no match.
+    ///
+    /// The default leaves candidates unchanged; response options, quoting, and
+    /// insertion remain under editor control.
     fn filter_completion_candidates(
         &mut self,
         _context: &CompletionContext,

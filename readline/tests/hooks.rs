@@ -4,9 +4,10 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, CompletionType,
-    Config, Edit, Editor, History, HistoryExpansion, HistoryExpansionContext, Hooks,
-    LineExpansionContext, Prompt, QuoteContext, ReadlineResult, TerminalEvent,
+    CompletionCandidate, CompletionContext, CompletionOptions, CompletionRequest,
+    CompletionResponse, CompletionType, Config, Edit, Editor, History, HistoryExpansion,
+    HistoryExpansionContext, Hooks, LineExpansionContext, Prompt, QuoteContext, ReadlineResult,
+    TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -356,7 +357,7 @@ fn primary_and_default_completion_rewrite_candidates_before_filtering() {
 
         fn filter_completion_candidates(
             &mut self,
-            _: &readline::CompletionContext,
+            _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
         ) {
             assert_eq!(candidates.len(), 1);
@@ -380,6 +381,65 @@ fn primary_and_default_completion_rewrite_candidates_before_filtering() {
         assert_eq!(result, ReadlineResult::Line(b"alpha.rs".to_vec()));
         assert_eq!(hooks.filter_calls, 1);
     }
+}
+
+#[test]
+fn dynamic_history_completion_filters_candidates_without_calling_complete() {
+    struct FilterHook {
+        calls: usize,
+    }
+
+    impl Hooks for FilterHook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            panic!("dynamic history completion must not call complete");
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            assert_eq!(
+                *context,
+                CompletionContext {
+                    line: b"al".to_vec(),
+                    point: 2,
+                    word_start: 0,
+                    word_end: 2,
+                    word: b"al".to_vec(),
+                    key: b"\x0f".to_vec(),
+                    completion_type: CompletionType::DynamicHistory,
+                }
+            );
+            assert_eq!(
+                candidates
+                    .iter()
+                    .map(CompletionCandidate::replacement_bytes)
+                    .collect::<Vec<_>>(),
+                [b"alpine".as_slice(), b"alpha".as_slice()]
+            );
+            candidates.clear();
+            self.calls += 1;
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\x0f\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut history = History::new();
+    history.push("echo alpha");
+    history.push("echo alpine");
+    let mut editor = Editor::new(config, terminal, history);
+    editor
+        .load_inputrc_str(r#""\C-o": dynamic-complete-history"#)
+        .unwrap();
+    let mut hooks = FilterHook { calls: 0 };
+    let result = editor.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(hooks.calls, 1);
+    assert_eq!(result, ReadlineResult::Line(b"al".to_vec()));
+    assert_eq!(editor.terminal().out.matches('\x07').count(), 1);
 }
 
 #[test]

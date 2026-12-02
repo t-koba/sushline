@@ -272,17 +272,11 @@ def run(harness):
         sushline = sushline_records(
             measure(f"Sushline ({label})", harness, non_utf8, env)
         )
-        non_utf8_candidates = (b"./match-file", b"./match-\xff")
-        matrix_errors.extend(
-            complete_export_errors(f"GNU Readline ({label})", gnu, non_utf8_candidates)
-        )
-        matrix_errors.extend(
-            complete_export_errors(f"Sushline ({label})", sushline, non_utf8_candidates)
-        )
+        expected_non_utf8 = b"3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n"
+        require(gnu == expected_non_utf8, f"Unexpected GNU Readline ({label}) records: {gnu!r}")
+        require(sushline == expected_non_utf8, f"Unexpected Sushline ({label}) records: {sushline!r}")
         print(f"GNU export records ({label}): {gnu!r}")
         print(f"Sushline export records ({label}): {sushline!r}")
-        if gnu != sushline:
-            matrix_errors.append(f"{label}: GNU and Sushline export blocks differ")
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))
 

@@ -60,8 +60,10 @@ when that row names an existing directory. The special-files fixture reports
 range and accepted line in each case. Sushline applies these suffixes only to
 exported records, leaving candidate insertion and accepted input unchanged; the
 evidence covers only the measured Linux fixture types and settings. For one
-additional Linux fixture with basename byte `0xff`, pinned GNU Bash 5.3/Readline
-8.3 and Sushline produce identical byte-escaped export blocks:
+additional Linux fixture with basename byte `0xff`, the direct C-driver probe
+verifies the loaded GNU Readline 8.3 library and compares its records with
+Sushline, without a Bash host; both produce identical byte-escaped export
+blocks:
 `b'3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n'`; both accept
 `probe ./mat`. This does not establish general display of non-UTF-8 names.
 Filename quoting, tilde expansion, and display beyond measured cases depend on

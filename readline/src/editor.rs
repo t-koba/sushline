@@ -463,6 +463,11 @@ where
         self.report_inputrc_diagnostics()?;
         self.render(&mut state)?;
 
+        if let Some(edit) = hooks.pre_input() {
+            crate::command::apply_edit(&mut state, edit);
+            self.render(&mut state)?;
+        }
+
         // A keyboard-macro replay that accepted a line continues in this
         // prompt, like GNU Readline, which keeps the macro bytes in the
         // input stream across the accept-line that ended the previous read.

@@ -79,6 +79,11 @@ The `complete` hook is for programmable completion. `default_complete` is the
 application-owned default path used when no compspec exists or when an empty
 programmable result requests `bashdefault`.
 
+`pre_input` runs after the initial prompt is rendered and before pending macro
+replay or terminal input. Returning an `Edit` initializes the line as one
+undoable editor edit; the editor redisplays it. The default `None` leaves the
+initial line unchanged.
+
 `filter_completion_candidates` receives the original request context and the
 combined candidate vector, including built-in filename matches. It runs once
 per new response (even an empty one), after fallback selection and any

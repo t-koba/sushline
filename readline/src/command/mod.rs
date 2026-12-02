@@ -1,6 +1,6 @@
 use crate::buffer::LineBuffer;
 use crate::editor::{Editor, EditorOutcome, ReadlineError};
-use crate::hooks::{CommandContext, Hooks};
+use crate::hooks::{CommandContext, Edit, Hooks};
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::state::*;
 use crate::terminal::TerminalIo;
@@ -24,6 +24,19 @@ pub(crate) struct CharSearchBehavior {
 }
 
 use completion_cmd::named_completion_command;
+
+pub(crate) fn apply_edit(state: &mut EditorState, edit: Edit) {
+    state.record_undo();
+    if let Some(line) = edit.line {
+        state.buffer = LineBuffer::from_bytes(line);
+    }
+    if let Some(point) = edit.point {
+        state.buffer.set_point(point);
+    }
+    if let Some(mark) = edit.mark {
+        state.mark = mark;
+    }
+}
 
 impl<T> Editor<T>
 where
@@ -175,16 +188,7 @@ where
             keymap: self.keymap.current(),
         };
         if let Some(edit) = hooks.on_command(context) {
-            state.record_undo();
-            if let Some(line) = edit.line {
-                state.buffer = LineBuffer::from_bytes(line);
-            }
-            if let Some(point) = edit.point {
-                state.buffer.set_point(point);
-            }
-            if let Some(mark) = edit.mark {
-                state.mark = mark;
-            }
+            apply_edit(state, edit);
         }
         state.after_non_kill_command();
         Ok(EditorOutcome::Continue)

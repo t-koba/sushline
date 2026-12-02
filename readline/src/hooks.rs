@@ -139,6 +139,15 @@ pub trait Hooks {
         None
     }
 
+    /// Initializes the line after its prompt is shown and before input is read.
+    ///
+    /// Called once for each `Editor::read_line`, before pending keyboard-macro
+    /// replay or terminal input. Returning an [`Edit`] applies one editor-owned
+    /// undo group and redisplays the line. `None` preserves the initial line.
+    fn pre_input(&mut self) -> Option<Edit> {
+        None
+    }
+
     /// Performs application-owned whole-line expansion for commands such as
     /// `shell-expand-line`.
     ///

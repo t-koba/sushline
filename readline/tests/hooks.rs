@@ -62,6 +62,39 @@ fn print_last_keyboard_macro_uses_application_display_hook() {
 }
 
 #[test]
+fn pre_input_hook_initializes_line_before_first_key() {
+    struct PrefillHook {
+        calls: usize,
+    }
+
+    impl Hooks for PrefillHook {
+        fn pre_input(&mut self) -> Option<Edit> {
+            self.calls += 1;
+            Some(Edit {
+                line: Some(b"base".to_vec()),
+                point: Some(2),
+                mark: None,
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"X\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = PrefillHook { calls: 0 };
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"baXse".to_vec())
+    );
+    assert_eq!(hooks.calls, 1);
+    assert!(editor.terminal().out.contains("base"));
+}
+
+#[test]
 fn default_history_expansion_is_builtin_and_hooks_can_pass_through() {
     let result = line_with_history(
         vec![

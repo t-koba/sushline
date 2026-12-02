@@ -155,7 +155,7 @@ pub(super) fn completion_edit(
         filename_segment: None,
         builtin_filename_completion: false,
         #[cfg(windows)]
-        filename_start: windows_filename_word_start(&bytes[..end], break_chars),
+        filename_start: windows_filename_word_start(bytes, end, break_chars, is_quoted),
         #[cfg(windows)]
         hook_word: None,
     }
@@ -201,8 +201,14 @@ fn native_filename_escape(next: u8) -> bool {
     next.is_ascii_whitespace() || b"\"'`$!&|;<>()[]{}*?~#".contains(&next)
 }
 
-#[cfg(windows)]
-fn windows_filename_word_start(raw: &[u8], break_chars: &[u8]) -> usize {
+#[cfg(any(windows, test))]
+fn windows_filename_word_start(
+    line: &[u8],
+    end: usize,
+    break_chars: &[u8],
+    is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+) -> usize {
+    let raw = &line[..end];
     let mut start = 0;
     let mut quote = None;
     let mut idx = 0;
@@ -222,7 +228,7 @@ fn windows_filename_word_start(raw: &[u8], break_chars: &[u8]) -> usize {
             }
         } else if matches!(byte, b'\'' | b'"') {
             quote = Some(byte);
-        } else if byte.is_ascii() && break_chars.contains(&byte) {
+        } else if byte.is_ascii() && break_chars.contains(&byte) && !is_quoted(line, idx - 1) {
             start = idx;
         }
     }
@@ -493,6 +499,23 @@ mod tests {
     };
 
     #[test]
+    fn native_filename_bounds_honor_application_quoted_breaks() {
+        let line = b"run pre^ fix";
+        let mut is_caret_quoted = |raw: &[u8], byte_index: usize| {
+            assert_eq!(raw, line);
+            raw.get(byte_index) == Some(&b' ') && byte_index > 0 && raw[byte_index - 1] == b'^'
+        };
+        assert_eq!(
+            super::windows_filename_word_start(line, line.len(), b" ", &mut is_caret_quoted,),
+            4
+        );
+        assert_eq!(
+            super::windows_filename_word_start(line, line.len(), b" ", &mut |_, _| false,),
+            9
+        );
+    }
+
+    #[test]
     fn native_filename_dequoting_preserves_separators_but_not_shell_escapes() {
         for (raw, expected) in [
             (br"C:\temp\rep".as_slice(), br"C:\temp\rep".as_slice()),
@@ -518,6 +541,39 @@ mod tests {
                 dequote_completion_word_bytes(raw).0,
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_filename_bounds_honor_application_quoted_breaks() {
+        use crate::{
+            completion::{CompletionContext, CompletionType},
+            prompt::Prompt,
+            state::EditorState,
+        };
+
+        let raw = b"run pre^ fix";
+        let state = EditorState::new(Prompt::new(""), Some(raw.to_vec()));
+        let mut is_caret_quoted = |line: &[u8], byte_index: usize| {
+            assert_eq!(line, raw);
+            line.get(byte_index) == Some(&b' ') && byte_index > 0 && line[byte_index - 1] == b'^'
+        };
+        let edit = super::completion_edit(&state, b" ", false, &mut is_caret_quoted);
+        let context = CompletionContext {
+            line: raw.to_vec(),
+            point: raw.len(),
+            word_start: edit.start,
+            word_end: edit.end,
+            word: edit.word_bytes.clone(),
+            quote_character: edit.quote,
+            found_quote: edit.found_quote,
+            key: b"\t".to_vec(),
+            completion_type: CompletionType::Complete,
+        };
+
+        let native = super::filename_completion_context(&context, None, &edit);
+        assert_eq!(native.word_start, 4);
+        assert_eq!(native.word, b"pre^ fix");
     }
 
     #[cfg(windows)]

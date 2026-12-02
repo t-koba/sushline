@@ -545,7 +545,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_filename_bounds_honor_application_quoted_breaks() {
+    fn windows_paths_honor_application_quoted_breaks() {
         use crate::{
             completion::{CompletionContext, CompletionType},
             prompt::Prompt,

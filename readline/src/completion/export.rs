@@ -85,14 +85,19 @@ fn exported_common_prefix_bytes(
     };
     let start = tail_start + offset;
     let width = prefix[start].leading_ones() as usize;
+    // A split only counts when a strict majority complete a valid scalar.
     if width > prefix.len() - start
         && width <= 4
-        && candidates.iter().all(|candidate| {
-            candidate
-                .replacement_bytes()
-                .get(start..start + width)
-                .is_some_and(|scalar| std::str::from_utf8(scalar).is_ok())
-        })
+        && candidates
+            .iter()
+            .filter(|candidate| {
+                candidate
+                    .replacement_bytes()
+                    .get(start..start + width)
+                    .is_some_and(|scalar| std::str::from_utf8(scalar).is_ok())
+            })
+            .count()
+            > candidates.len() / 2
     {
         prefix.truncate(start);
     }
@@ -304,25 +309,42 @@ mod tests {
     }
 
     #[test]
-    fn common_prefix_export_trims_only_scalars_split_in_every_filename() {
+    fn common_prefix_export_trims_scalars_split_in_a_strict_majority_of_filenames() {
         type Bytes = &'static [u8];
-        let cases: &[([Bytes; 2], Bytes, Bytes)] = &[
-            ([b"\xc3\xa9", b"\xc3\xaa"], b"\xc3", b""),
-            ([b"\xff\xc3\xa9", b"\xff\xc3\xaa"], b"\xff\xc3", b"\xff"),
-            ([b"\xc3x", b"\xc3y"], b"\xc3", b"\xc3"),
-            ([b"\xc3\xa9", b"\xc3"], b"\xc3", b"\xc3"),
-            ([b"\xc3\xa9", b"\xc3x"], b"\xc3", b"\xc3"),
-            ([b"\xc3\xa9a", b"\xc3\xa9b"], b"\xc3\xa9", b"\xc3\xa9"),
-            ([b"\xe0\x80\x80", b"\xe0\x80\x81"], b"\xe0\x80", b"\xe0\x80"),
+        let cases: &[(&[Bytes], Bytes, Bytes)] = &[
+            (&[b"\xc3\xa9", b"\xc3\xaa"], b"\xc3", b""),
+            (&[b"\xff\xc3\xa9", b"\xff\xc3\xaa"], b"\xff\xc3", b"\xff"),
             (
-                [b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x81"],
+                &[b"\xff\xc3\xa9", b"\xff\xc3\xaa", b"\xff\xc3\xff"],
+                b"\xff\xc3",
+                b"\xff",
+            ),
+            (
+                &[b"\xff\xc3\xa9", b"\xff\xc3\xff"],
+                b"\xff\xc3",
+                b"\xff\xc3",
+            ),
+            (&[b"\xc3x", b"\xc3y"], b"\xc3", b"\xc3"),
+            (&[b"\xc3\xa9", b"\xc3"], b"\xc3", b"\xc3"),
+            (&[b"\xc3\xa9", b"\xc3x"], b"\xc3", b"\xc3"),
+            (&[b"\xc3\xa9a", b"\xc3\xa9b"], b"\xc3\xa9", b"\xc3\xa9"),
+            (
+                &[b"\xe0\x80\x80", b"\xe0\x80\x81"],
+                b"\xe0\x80",
+                b"\xe0\x80",
+            ),
+            (
+                &[b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x81"],
                 b"\xf0\x9f\x98",
                 b"",
             ),
         ];
         let filename = |suffix: &[u8]| [b"./match-", suffix].concat();
         for &(suffixes, raw_prefix, utf8_prefix) in cases {
-            let candidates = suffixes.map(|suffix| CompletionCandidate::plain(filename(suffix)));
+            let candidates: Vec<_> = suffixes
+                .iter()
+                .map(|suffix| CompletionCandidate::plain(filename(suffix)))
+                .collect();
             for (filenames, utf8_locale, expected) in [
                 (true, true, utf8_prefix),
                 (true, false, raw_prefix),

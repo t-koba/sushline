@@ -225,26 +225,33 @@ def run(harness):
                 require(gnu == expected, f"Unexpected GNU Readline ({label}) records: {gnu!r}")
                 require(sushline == expected, f"Unexpected Sushline ({label}) records: {sushline!r}")
 
-        prefix_pairs = (
-            ("split scalar", b"\xc3\xa9", b"\xc3\xaa", b"\xc3", b""),
-            ("split three-byte scalar", b"\xe2\x82\xac", b"\xe2\x82\xbd", b"\xe2\x82", b""),
-            ("split four-byte scalar", b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x83", b"\xf0\x9f\x98", b""),
-            ("split scalar after raw byte", b"\xff\xc3\xa9", b"\xff\xc3\xaa", b"\xff\xc3", b"\xff"),
-            ("invalid continuations", b"\xc3x", b"\xc3y", b"\xc3", b"\xc3"),
-            ("candidate ends at lead byte", b"\xc3", b"\xc3\xa9", b"\xc3", b"\xc3"),
+        prefix_cases = (
+            ("split scalar", (b"\xc3\xa9", b"\xc3\xaa"), b"\xc3", b""),
+            ("split three-byte scalar", (b"\xe2\x82\xac", b"\xe2\x82\xbd"), b"\xe2\x82", b""),
+            ("split four-byte scalar", (b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x83"), b"\xf0\x9f\x98", b""),
+            ("split scalar after raw byte", (b"\xff\xc3\xa9", b"\xff\xc3\xaa"), b"\xff\xc3", b"\xff"),
+            (
+                "majority split after raw byte",
+                (b"\xff\xc3\xa9", b"\xff\xc3\xaa", b"\xff\xc3\xff"),
+                b"\xff\xc3", b"\xff",
+            ),
+            ("mixed pair after raw byte", (b"\xff\xc3\xa9", b"\xff\xc3\xff"), b"\xff\xc3", b"\xff\xc3"),
+            ("invalid continuations", (b"\xc3x", b"\xc3y"), b"\xc3", b"\xc3"),
+            ("candidate ends at lead byte", (b"\xc3", b"\xc3\xa9"), b"\xc3", b"\xc3"),
         )
-        for case, first, second, c_prefix, utf8_prefix in prefix_pairs:
+        for case, suffixes, c_prefix, utf8_prefix in prefix_cases:
             prefix_case = root / case
             prefix_case.mkdir()
-            for suffix in (first, second):
-                path = os.fsencode(prefix_case) + b"/match-" + suffix
+            candidates = tuple(b"./match-" + suffix for suffix in suffixes)
+            for candidate in candidates:
+                path = os.path.join(os.fsencode(prefix_case), candidate)
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
                 os.close(fd)
             for locale, prefix in (("C", c_prefix), ("C.UTF-8", utf8_prefix)):
                 prefix_env = {**env, "LC_ALL": locale}
                 expected = b"\n".join((
-                    b"3", b"./mat", b"6:11", b"./match-" + prefix,
-                    b"./match-" + first, b"./match-" + second, b"",
+                    str(len(candidates) + 1).encode(), b"./mat", b"6:11", b"./match-" + prefix,
+                    *candidates, b"",
                 ))
                 label = f"{case}; locale {locale}"
                 gnu = gnu_records(

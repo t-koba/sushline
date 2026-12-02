@@ -3,7 +3,7 @@ mod common;
 use common::MemoryTerminal;
 use readline::{
     CompletionCandidate, CompletionRequest, CompletionResponse, Config, Edit, Editor, History,
-    Hooks, InputrcPath, Prompt, ReadlineError, ReadlineResult, TerminalEvent,
+    Hooks, InputrcPath, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, TerminalEvent,
 };
 use std::io;
 use std::task::Poll;
@@ -103,6 +103,112 @@ fn session_snapshot_tracks_raw_line_point_and_mark_until_read_finishes() {
 }
 
 #[test]
+fn host_edit_sets_raw_line_point_and_mark_and_cancels_a_partial_key() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set keyseq-timeout 60000\n\"\\eX\": accept-line")
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"\x1b"), &mut ()).unwrap(), Poll::Pending);
+    assert!(read.next_timeout().is_some());
+    // An empty edit is a no-op and does not discard the pending sequence.
+    read.apply_edit(Edit::default()).unwrap();
+    assert!(read.next_timeout().is_some());
+
+    read.apply_edit(Edit {
+        line: Some(b"\xffab".to_vec()),
+        point: Some(1),
+        mark: Some(Some(2)),
+    })
+    .unwrap();
+    assert_eq!(
+        read.snapshot(),
+        Some(ReadLineSnapshot {
+            line: b"\xffab",
+            point: 1,
+            mark: Some(2),
+        })
+    );
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(
+        read.feed(bytes(b"X\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"\xffXab".to_vec()))
+    );
+    assert!(read.apply_edit(Edit::default()).is_err());
+}
+
+#[test]
+fn host_edit_is_one_undo_group_between_typed_edits() {
+    let mut editor = editor(24);
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"before"), &mut ()).unwrap(), Poll::Pending);
+    read.apply_edit(Edit {
+        line: Some(b"host".to_vec()),
+        ..Edit::default()
+    })
+    .unwrap();
+    assert_eq!(read.feed(bytes(b"!\x1f"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"host");
+    assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"before");
+    assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
+    assert!(read.snapshot().unwrap().line.is_empty());
+}
+
+#[test]
+fn failed_host_edit_redraw_ends_the_session_and_restores_terminal_modes() {
+    let mut editor = editor(24);
+    // The edited prompt plus line wraps at column four and writes CRLF.
+    editor.terminal_mut().columns = 4;
+    editor.terminal_mut().fail_on_write = Some("\r\n");
+    editor
+        .load_inputrc_str("set enable-bracketed-paste on")
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert!(matches!(
+        read.apply_edit(Edit { line: Some(b"ab".to_vec()), ..Edit::default() }),
+        Err(ReadlineError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe
+    ));
+    assert!(read.snapshot().is_none());
+    assert!(read.poll(&mut ()).is_err());
+    drop(read);
+    assert_eq!(editor.terminal().restores, 1);
+    assert!(editor.terminal().out.ends_with("\x1b[?2004l"));
+}
+
+#[test]
+fn host_edit_rebases_an_in_progress_bracketed_paste() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set enable-bracketed-paste on")
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"old\x1b[200~one\x1b[20"), &mut ())
+            .unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"old");
+    read.apply_edit(Edit {
+        line: Some(b"ab".to_vec()),
+        point: Some(1),
+        ..Edit::default()
+    })
+    .unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"ab");
+    assert_eq!(read.feed(bytes(b"1~"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot(),
+        Some(ReadLineSnapshot {
+            line: b"aoneb",
+            point: 4,
+            mark: Some(1),
+        })
+    );
+}
+
+#[test]
 fn host_message_redraws_the_line_without_changing_the_edit_or_history() {
     let mut editor = editor(24);
     editor.history_mut().push("previous");
@@ -186,30 +292,36 @@ fn host_can_wait_for_a_partial_key_and_cancel_or_finish_the_stream() {
     );
 }
 
-#[test]
-fn completion_confirmation_and_pager_wait_for_host_events() {
-    struct Completions;
-    impl Hooks for Completions {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: ["first", "second"]
-                    .into_iter()
-                    .map(|text| CompletionCandidate {
-                        replacement: text.as_bytes().to_vec(),
-                        display: None,
-                    })
-                    .collect(),
-                options: Default::default(),
-            })
-        }
+struct Completions;
+impl Hooks for Completions {
+    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        Some(CompletionResponse {
+            common_prefix: None,
+            candidates: ["first", "second"]
+                .into_iter()
+                .map(|text| CompletionCandidate {
+                    replacement: text.as_bytes().to_vec(),
+                    display: None,
+                })
+                .collect(),
+            options: Default::default(),
+        })
     }
+}
+
+fn completion_editor() -> Editor<MemoryTerminal> {
     let mut editor = editor(2);
     editor
         .load_inputrc_str(
             "set completion-query-items 1\nset page-completions on\nset completion-display-width 8",
         )
         .unwrap();
+    editor
+}
+
+#[test]
+fn completion_confirmation_and_pager_wait_for_host_events() {
+    let mut editor = completion_editor();
     let mut read = editor
         .start_read_line(Prompt::new("> "), &mut Completions)
         .unwrap();
@@ -237,6 +349,61 @@ fn completion_confirmation_and_pager_wait_for_host_events() {
     );
     assert!(output.contains("\r\nwaiting for pager\r\n> \r\n--More--"));
     assert!(!output.contains("second"));
+}
+
+#[test]
+fn host_edit_dismisses_completion_confirmation_and_pager() {
+    for (keys, prompt) in [
+        (&b"\x1b?"[..], "Display all 2 possibilities? (y or n)"),
+        (&b"\x1b?y"[..], "--More--"),
+    ] {
+        let mut editor = completion_editor();
+        let mut hooks = Completions;
+        let mut read = editor
+            .start_read_line(Prompt::new("> "), &mut hooks)
+            .unwrap();
+        assert_eq!(read.feed(bytes(keys), &mut hooks).unwrap(), Poll::Pending);
+        read.apply_edit(Edit {
+            line: Some(b"host".to_vec()),
+            ..Edit::default()
+        })
+        .unwrap();
+        assert_eq!(
+            read.feed(bytes(b"y\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"hosty".to_vec()))
+        );
+        drop(read);
+        let output = &editor.terminal().out;
+        assert!(
+            output.contains(&format!("{prompt}\r\n> host")),
+            "{output:?}"
+        );
+        assert!(!output.contains("second"));
+    }
+}
+
+#[test]
+fn host_edit_discards_the_saved_menu_candidates() {
+    let mut editor = editor(24);
+    editor.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+    let mut hooks = Completions;
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"first ");
+    read.apply_edit(Edit {
+        line: Some(b"host ".to_vec()),
+        ..Edit::default()
+    })
+    .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"host first ".to_vec()))
+    );
 }
 
 #[test]

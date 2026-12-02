@@ -77,20 +77,26 @@ acceptance. The editor applies the operations in order after the hook returns,
 stops at acceptance, and owns redisplay and read finalization.
 
 During an active read, `ReadLineSession::snapshot` returns a read-only view
-of the raw line bytes, byte point, and mark after the last processed event. It
-does not advance the read and returns `None` after completion or failure. The
-host can call `ReadLineSession::write_message` to post UTF-8 text below the
-rendered line. Unlike
-`CommandEditor::message`, this writes synchronously rather than queuing a
-command operation. The editor appends CRLF and redraws the prompt and buffer
-at the editing position without advancing input or changing history, the mark,
-or key deadlines. If completion is waiting for an answer, the confirmation or
-pager prompt is shown again and still receives the next input. Pass display
-text without cursor-moving controls or a final newline; use CRLF for internal
-line breaks. The method exposes neither the terminal backend nor arbitrary
-terminal operations. Success leaves the read active; an I/O failure ends it
-and runs terminal-mode cleanup, as with `feed` and `poll`. Calls after the
-session ends fail without output.
+of the raw line bytes, byte point, and mark without advancing input. It
+returns `None` after completion or failure.
+
+`ReadLineSession::apply_edit` uses the same `Edit` as application commands to
+set line bytes, point, and/or mark. The editor dismisses completion confirmation
+as `n` or pagination as `q`, discards saved completion state, and cancels partial
+commands, searches, and key deadlines. It tracks the change as a history edit
+when applicable and groups the line change separately for undo. An in-progress
+bracketed paste keeps its buffered bytes and completes at the edited point.
+
+`ReadLineSession::write_message` posts UTF-8 text below the rendered line and
+appends CRLF. Pass text without cursor-moving controls or a final newline;
+use CRLF for internal line breaks. Unlike an edit, a message preserves the
+line, mark, history, and key deadlines, and restores any active completion
+question or pager prompt.
+
+Both operations redraw synchronously, without consuming host input or exposing
+the terminal backend. Success leaves the read active; an I/O failure ends it and
+runs terminal-mode cleanup, as with `feed` and `poll`. Calls after the session
+ends fail without output.
 
 The default `expand_history` implementation runs sushline's built-in history
 expander with the `HistoryExpansionContext::expansion_state` session and returns

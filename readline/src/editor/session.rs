@@ -1,4 +1,6 @@
 use super::{Editor, EditorOutcome, EditorState, Hooks, Prompt, ReadlineError, ReadlineResult};
+use crate::Edit;
+use crate::completion::display::CompletionDisplay;
 use crate::terminal::{TerminalEvent, TerminalIo};
 use std::io;
 use std::ops::ControlFlow;
@@ -110,9 +112,9 @@ impl<T: TerminalIo> Editor<T> {
 impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// Return the current line, point, and mark without changing the read.
     ///
-    /// The snapshot reflects the current state after startup and all input
-    /// processed by successful [`Self::feed`] or [`Self::poll`] calls. Taking a
-    /// snapshot does not poll the session. It is `None` after the read ends.
+    /// The snapshot reflects the current state after startup, processed input,
+    /// and successful [`Self::apply_edit`] calls. Taking a snapshot does not
+    /// poll the session. It is `None` after the read ends.
     pub fn snapshot(&self) -> Option<ReadLineSnapshot<'_>> {
         let read = self.active.as_ref()?;
         Some(ReadLineSnapshot {
@@ -120,6 +122,47 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             point: read.state.buffer.byte_point(),
             mark: read.state.mark,
         })
+    }
+
+    /// Set the raw line bytes, byte point, and/or mark, and redraw synchronously.
+    /// A change to the line is a separate undo group. This does not consume
+    /// host input or run hooks. It dismisses completion confirmation as `n`
+    /// or a pager as `q`, discards saved completion state, and cancels partial
+    /// commands (including searches and key deadlines). An in-progress
+    /// bracketed paste keeps its buffered bytes and finishes at the edited point.
+    ///
+    /// Success leaves the session active. An I/O error ends the session and
+    /// triggers terminal cleanup. Calls after the read ends fail without output.
+    pub fn apply_edit(&mut self, edit: Edit) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        if edit == Edit::default() {
+            self.active = Some(read);
+            return Ok(());
+        }
+        let editor = &mut *read.cleanup.editor;
+        let state = &mut read.state;
+        let dismiss = match state.completion.display {
+            Some(CompletionDisplay::Confirm { .. }) => Some(b'n'),
+            Some(CompletionDisplay::More(_)) => Some(b'q'),
+            None => None,
+        };
+        if let Some(byte) = dismiss {
+            editor.handle_completion_byte(state, byte)?;
+        }
+        state.completion = Default::default();
+        state.cancel_pending_command();
+        state.search.history_navigation_needle = None;
+        read.pending_key_timeout = None;
+
+        crate::command::apply_edit(state, edit);
+        state.note_history_edit();
+        state.commit_pending_undo();
+        if state.paste.bracketed_paste {
+            state.paste.bracketed_paste_start = Some(state.buffer.point());
+        }
+        editor.render(state)?;
+        self.active = Some(read);
+        Ok(())
     }
 
     /// Synchronously post UTF-8 text below the rendered line, append `\r\n`,

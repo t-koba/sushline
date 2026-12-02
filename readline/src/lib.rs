@@ -38,8 +38,8 @@ pub use history::{
     History, HistoryDirection, HistoryEntry, HistoryMultiline, HistorySearchMatch, HistoryState,
 };
 pub use hooks::{
-    CommandContext, Edit, HistoryExpansionContext, Hooks, LineExpansionContext, QuoteContext,
-    SpellCorrectionContext,
+    CommandContext, CommandEditor, Edit, HistoryExpansionContext, Hooks, LineExpansionContext,
+    QuoteContext, SpellCorrectionContext,
 };
 pub use inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
 pub use keymap::KeyMapName;

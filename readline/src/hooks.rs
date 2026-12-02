@@ -21,7 +21,7 @@ pub struct Edit {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// CommandContext.
+/// Read-only snapshot of the editing state when an application command starts.
 pub struct CommandContext<'a> {
     /// Command.
     pub command: &'a str,
@@ -37,6 +37,51 @@ pub struct CommandContext<'a> {
     pub key: &'a [u8],
     /// Keymap.
     pub keymap: KeyMapName,
+}
+
+/// Queues editor operations for one [`Hooks::on_command`] call.
+///
+/// The editor applies operations in order after the hook returns, up to and
+/// including the first acceptance. The hook has no direct terminal or editor
+/// state access; its [`CommandContext`] describes the line before any operations.
+pub struct CommandEditor {
+    pub(crate) operations: Vec<CommandOperation>,
+}
+
+pub(crate) enum CommandOperation {
+    InsertText(Vec<u8>),
+    Message(String),
+    AcceptLine,
+    ApplyEdit(Edit),
+}
+
+impl CommandEditor {
+    /// Insert bytes at the current point and advance it past them, as one undoable edit.
+    /// Does nothing for an empty slice.
+    pub fn insert_text(&mut self, text: &[u8]) {
+        if !text.is_empty() {
+            self.operations
+                .push(CommandOperation::InsertText(text.to_vec()));
+        }
+    }
+
+    /// Write a message below the rendered line and let the editor redisplay the line.
+    /// The editor appends a newline; use `\r\n` for internal line breaks and omit
+    /// cursor-moving controls and the final newline.
+    pub fn message(&mut self, text: &str) {
+        self.operations
+            .push(CommandOperation::Message(text.to_owned()));
+    }
+
+    /// Accept the current line as with Enter, ignoring any later operations.
+    pub fn accept_line(&mut self) {
+        self.operations.push(CommandOperation::AcceptLine);
+    }
+
+    /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
+    pub fn apply_edit(&mut self, edit: Edit) {
+        self.operations.push(CommandOperation::ApplyEdit(edit));
+    }
 }
 
 #[derive(Debug)]
@@ -134,10 +179,9 @@ pub trait Hooks {
         None
     }
 
-    /// Allows the embedder to intercept an editing command.
-    fn on_command(&mut self, _context: CommandContext<'_>) -> Option<Edit> {
-        None
-    }
+    /// Runs a bound application command or an application command invoked by name.
+    /// The default queues no operations.
+    fn on_command(&mut self, _context: CommandContext<'_>, _editor: &mut CommandEditor) {}
 
     /// Initializes the line after its prompt is shown and before input is read.
     ///

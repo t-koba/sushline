@@ -56,7 +56,7 @@ Rationale:
 Sushline accesses embedding-program behavior through
 `sushline::readline::Hooks`.
 
-Main hook types are `CommandContext`, `HistoryExpansionContext`,
+Main hook types are `CommandContext`, `CommandEditor`, `HistoryExpansionContext`,
 `LineExpansionContext`, `SpellCorrectionContext`, `QuoteContext`,
 `CompletionRequest`, `CompletionContext`, `CompletionResponse`,
 `CompletionCandidate`, `CompletionDisplayContext`, and `Edit`. Hook methods
@@ -70,6 +70,11 @@ not store hooks; each `read_line` call receives `&mut impl Hooks`, which lets an
 embedder borrow application state for exactly one read. Hook methods use
 `&mut self` uniformly because real embedders commonly update shell state,
 completion caches, or signal flags while answering a request.
+
+`on_command` receives a read-only snapshot in `CommandContext`. Its
+`CommandEditor` queues insertion, replacement, display messages, and line
+acceptance. The editor applies the operations in order after the hook returns,
+stops at acceptance, and owns redisplay and read finalization.
 
 The default `expand_history` implementation runs sushline's built-in history
 expander with the `HistoryExpansionContext::expansion_state` session and returns

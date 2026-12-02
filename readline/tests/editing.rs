@@ -2,8 +2,8 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    Config, Edit, Editor, History, Hooks, InputrcPath, LineExpansionContext, Prompt,
-    ReadlineResult, SpellCorrectionContext, TerminalEvent,
+    CommandContext, CommandEditor, Config, Edit, Editor, History, Hooks, InputrcPath,
+    LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext, TerminalEvent,
 };
 
 struct EditingHook;
@@ -632,31 +632,90 @@ fn bind_x_hook_can_update_line_point_and_mark() {
     struct BoundCommandHook;
 
     impl Hooks for BoundCommandHook {
-        fn on_command(&mut self, context: readline::CommandContext<'_>) -> Option<Edit> {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
             assert_eq!(context.command, "rewrite");
             assert_eq!(context.line, b"abc");
             assert_eq!(context.point, 3);
             assert_eq!(context.mark, None);
-            Some(Edit {
+            editor.apply_edit(Edit {
                 line: Some(b"aXYZc".to_vec()),
                 point: Some(4),
                 mark: Some(Some(1)),
-            })
+            });
         }
     }
 
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"abc".to_vec()),
         TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
+        TerminalEvent::Bytes(b"\x17\r".to_vec()),
     ]);
     let mut hooks = BoundCommandHook;
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.bind_api()
         .bind_application_command("\"\\C-o\"", "rewrite")
         .unwrap();
+    line.load_inputrc_str(r#""\C-w": kill-region"#).unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("aXYZc".as_bytes().to_vec()));
+    assert_eq!(result, ReadlineResult::Line(b"ac".to_vec()));
+}
+
+#[test]
+fn bound_command_inserts_displays_and_accepts() {
+    struct Widget;
+
+    impl Hooks for Widget {
+        fn on_command(&mut self, _context: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.insert_text(b"b");
+            editor.message("Completed the line");
+            editor.accept_line();
+            editor.insert_text(b"ignored");
+            editor.message("Ignored message");
+        }
+    }
+
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ac\x02\x0fZ\r".to_vec())]);
+    let config = Config {
+        auto_add_history: true,
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "widget")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut Widget).unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(b"abc".to_vec()));
+    assert_eq!(line.history().len(), 1);
+    assert_eq!(line.history().entries()[0].line_bytes, b"abc");
+    let output = &line.terminal().out;
+    assert!(
+        output.ends_with("> ac\r\nCompleted the line\r\n> abc\r\n"),
+        "{output:?}"
+    );
+    assert!(!output.contains("Ignored message"));
+}
+
+#[test]
+fn undo_restores_point_and_bytes_before_bound_command_insertion() {
+    struct Insert;
+
+    impl Hooks for Insert {
+        fn on_command(&mut self, _context: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.insert_text(b"a");
+        }
+    }
+
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"aaa\x01\x0f\x1fX\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "insert")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut Insert).unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(b"Xaaa".to_vec()));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::buffer::LineBuffer;
 use crate::editor::{Editor, EditorOutcome, ReadlineError};
-use crate::hooks::{CommandContext, Edit, Hooks};
+use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, Hooks};
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::state::*;
 use crate::terminal::TerminalIo;
@@ -167,7 +167,7 @@ where
         }
     }
 
-    /// Invoke an embedder-owned command with the same context and edit
+    /// Invoke an embedder-owned command with the same context and operation
     /// handling as a `KeyBinding::ApplicationCommand` binding.
     pub(crate) fn apply_application_command(
         &mut self,
@@ -187,10 +187,47 @@ where
             key,
             keymap: self.keymap.current(),
         };
-        if let Some(edit) = hooks.on_command(context) {
-            apply_edit(state, edit);
+        let mut editor = CommandEditor {
+            operations: Vec::new(),
+        };
+        hooks.on_command(context, &mut editor);
+
+        let mut posted_message = false;
+        let mut accept = false;
+        for operation in editor.operations {
+            match operation {
+                CommandOperation::InsertText(text) => {
+                    state.record_undo();
+                    state.undo.pending_insert_undo_point = Some(state.buffer.point());
+                    state.buffer.insert_bytes(&text);
+                }
+                CommandOperation::Message(text) => {
+                    if !posted_message {
+                        self.move_below_rendered_line(state)?;
+                        posted_message = true;
+                    }
+                    self.write_tracked(state, &text)?;
+                    self.write_tracked_newline(state)?;
+                }
+                CommandOperation::AcceptLine => {
+                    accept = true;
+                    break;
+                }
+                CommandOperation::ApplyEdit(edit) => apply_edit(state, edit),
+            }
+        }
+        if posted_message {
+            // Redraw from below the messages rather than clearing them with the old frame.
+            state.display.rendered_rows = 0;
+            state.display.rendered_cursor_row = 0;
         }
         state.after_non_kill_command();
-        Ok(EditorOutcome::Continue)
+        if accept {
+            // Accepted input skips the normal post-command redisplay.
+            self.render(state)?;
+            Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
+        } else {
+            Ok(EditorOutcome::Continue)
+        }
     }
 }

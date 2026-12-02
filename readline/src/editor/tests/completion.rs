@@ -422,15 +422,10 @@ fn named_command_completion_then_embedder_execution() {
         fn on_command(
             &mut self,
             context: crate::hooks::CommandContext<'_>,
-        ) -> Option<crate::hooks::Edit> {
+            editor: &mut crate::hooks::CommandEditor,
+        ) {
             self.invoked.push(context.command.as_bytes().to_vec());
-            let mut line = context.line.to_vec();
-            line.extend_from_slice(b"X");
-            Some(crate::hooks::Edit {
-                line: Some(line),
-                point: None,
-                mark: None,
-            })
+            editor.insert_text(b"X");
         }
     }
 
@@ -485,7 +480,8 @@ fn application_command_binding_passes_readline_context_and_applies_edit() {
         fn on_command(
             &mut self,
             context: crate::hooks::CommandContext<'_>,
-        ) -> Option<crate::hooks::Edit> {
+            editor: &mut crate::hooks::CommandEditor,
+        ) {
             self.seen.push(SeenCommand {
                 command: context.command.to_string(),
                 line: context.line.to_vec(),
@@ -495,11 +491,11 @@ fn application_command_binding_passes_readline_context_and_applies_edit() {
                 key: context.key.to_vec(),
                 keymap: context.keymap,
             });
-            Some(crate::hooks::Edit {
+            editor.apply_edit(crate::hooks::Edit {
                 line: Some(b"rewritten".to_vec()),
                 point: Some(3),
                 mark: Some(Some(1)),
-            })
+            });
         }
     }
 

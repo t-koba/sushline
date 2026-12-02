@@ -388,6 +388,44 @@ fn is_break_byte(ch: char, break_chars: &[u8]) -> bool {
     ch.is_ascii() && break_chars.contains(&(ch as u8))
 }
 
+// Completion bounds use raw bytes and share the same scanner for ordinary words
+// and native filenames, which only differ in their unquoted backslash handling.
+pub(crate) fn completion_word_start(
+    line: &[u8],
+    end: usize,
+    break_chars: &[u8],
+    quote_chars: Option<&[u8]>,
+    escapes_unquoted: impl Fn(u8) -> bool,
+    is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+) -> usize {
+    let quote_chars = quote_chars.unwrap_or(b"'\"");
+    let raw = &line[..end];
+    let mut start = 0;
+    let mut quote = None;
+    let mut idx = 0;
+    while let Some(&byte) = raw.get(idx) {
+        idx += 1;
+        match quote {
+            Some(active) if byte == active => quote = None,
+            _ if byte == b'\\'
+                && quote != Some(b'\'')
+                && (quote.is_some() || !quote_chars.contains(&byte)) =>
+            {
+                if raw
+                    .get(idx)
+                    .is_some_and(|&next| quote.is_some() || escapes_unquoted(next))
+                {
+                    idx += 1;
+                }
+            }
+            None if quote_chars.contains(&byte) => quote = Some(byte),
+            None if break_chars.contains(&byte) && !is_quoted(line, idx - 1) => start = idx,
+            _ => {}
+        }
+    }
+    start
+}
+
 pub(super) fn command_word_end(bytes: &[u8], mut idx: usize) -> usize {
     let mut quote = None;
     let mut escaped = false;
@@ -1997,85 +2035,44 @@ impl LineBuffer {
 
     /// Completion word bounds.
     pub fn completion_word_bounds(&self, break_chars: Option<&[u8]>) -> (usize, usize) {
-        self.completion_word_bounds_with_quoted_breaks(break_chars, &mut |_, _| false)
+        self.completion_word_bounds_with_quoted_breaks(break_chars, None, false, &mut |_, _| false)
+    }
+
+    /// Vi completion word bounds.
+    pub fn vi_completion_word_bounds(&self, break_chars: Option<&[u8]>) -> (usize, usize) {
+        self.completion_word_bounds_with_quoted_breaks(break_chars, None, true, &mut |_, _| false)
     }
 
     pub(crate) fn completion_word_bounds_with_quoted_breaks(
         &self,
         break_chars: Option<&[u8]>,
-        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
-    ) -> (usize, usize) {
-        self.completion_word_bounds_at(self.point, break_chars, is_quoted, None)
-    }
-
-    /// Vi completion word bounds.
-    pub fn vi_completion_word_bounds(&self, break_chars: Option<&[u8]>) -> (usize, usize) {
-        self.vi_completion_word_bounds_with_quoted_breaks(break_chars, &mut |_, _| false)
-    }
-
-    pub(crate) fn vi_completion_word_bounds_with_quoted_breaks(
-        &self,
-        break_chars: Option<&[u8]>,
+        quote_chars: Option<&[u8]>,
+        include_point_char: bool,
         is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
     ) -> (usize, usize) {
         let break_chars = break_chars.unwrap_or(DEFAULT_COMPLETION_BREAK_CHARS);
-        let mut point = self.point;
-        let point_char = self.char_at(point);
-        let point_break_quoted = point_char
-            .filter(|ch| is_break_byte(*ch, break_chars))
-            .map(|_| is_quoted(self.as_bytes(), point));
-        if point_char
-            .is_some_and(|ch| !is_break_byte(ch, break_chars) || point_break_quoted == Some(true))
-        {
-            point = self.next_char_boundary(point);
-        }
-        let cached_break = point_break_quoted.map(|quoted| (self.point, quoted));
-        self.completion_word_bounds_at(point, Some(break_chars), is_quoted, cached_break)
-    }
-
-    fn completion_word_bounds_at(
-        &self,
-        point: usize,
-        break_chars: Option<&[u8]>,
-        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
-        cached_break: Option<(usize, bool)>,
-    ) -> (usize, usize) {
-        let break_chars = break_chars.unwrap_or(DEFAULT_COMPLETION_BREAK_CHARS);
-        let mut start = 0;
-        let mut quote = None;
-        let mut escaped = false;
-        for (idx, ch) in self.decoded_char_indices() {
-            if idx >= point {
-                break;
+        let mut end = self.point;
+        let mut point_break_quoted = None;
+        if include_point_char && let Some(byte) = self.bytes.get(self.point) {
+            if break_chars.contains(byte) {
+                point_break_quoted = Some(is_quoted(&self.bytes, self.point));
             }
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == '\\' && quote != Some('\'') {
-                escaped = true;
-                continue;
-            }
-            if let Some(active_quote) = quote {
-                if ch == active_quote {
-                    quote = None;
-                }
-                continue;
-            }
-            if matches!(ch, '\'' | '"') {
-                quote = Some(ch);
-                continue;
-            }
-            if is_break_byte(ch, break_chars) {
-                let quoted = cached_break
-                    .filter(|(cached_index, _)| *cached_index == idx)
-                    .map_or_else(|| is_quoted(self.as_bytes(), idx), |(_, quoted)| quoted);
-                if !quoted {
-                    start = idx + ch.len_utf8();
-                }
+            if point_break_quoted != Some(false) {
+                end = self.next_char_boundary(self.point);
             }
         }
-        (start, point.min(self.bytes.len()))
+        let start = completion_word_start(
+            &self.bytes,
+            end,
+            break_chars,
+            quote_chars,
+            |_| true,
+            &mut |line, index| match point_break_quoted {
+                Some(quoted) if index == self.point => quoted,
+                _ => is_quoted(line, index),
+            },
+        );
+        (start, end)
     }
 
     /// Backward word.
@@ -2221,13 +2218,17 @@ mod tests {
         assert_eq!(
             buffer.completion_word_bounds_with_quoted_breaks(
                 Some(b" "),
+                None,
+                false,
                 &mut is_caret_quoted.clone(),
             ),
             (0, 5)
         );
         assert_eq!(
-            buffer.vi_completion_word_bounds_with_quoted_breaks(
+            buffer.completion_word_bounds_with_quoted_breaks(
                 Some(b" "),
+                None,
+                true,
                 &mut is_caret_quoted.clone(),
             ),
             (0, 6)

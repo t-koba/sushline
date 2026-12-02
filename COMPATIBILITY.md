@@ -311,8 +311,6 @@ prefix, while `Some(empty)` suppresses common-prefix insertion. Public tests:
 [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs), and
 [session](readline/tests/session.rs).
 
-`Hooks::completion_word_breaks` and
-`Hooks::completion_word_break_is_quoted` select word boundaries.
 `Hooks::command_names`, `Hooks::user_names`, `Hooks::host_names`, and
 `Hooks::variable_names` supply their completion sources;
 `Hooks::named_command_names` supplies names to the `execute-named-command`
@@ -323,22 +321,35 @@ the match-list display with `Hooks::display_completion_matches`. Candidate
 filtering runs after fallback and completion-option rewriting but before
 sorting, deduplication, display, or insertion; it also filters built-in filename,
 dynamic-history, and `dabbrev-expand` matches. Filename-prefix rewriting
-affects only built-in filesystem lookup. There is no directory or stat hook, general completion-word
-rewrite hook, or per-call control of the quote character or closing-quote
-suppression.
+affects only built-in filesystem lookup. There is no directory or stat hook,
+general completion-word rewrite hook, or per-response control of parser-selected
+quote metadata or closing-quote suppression.
 
-`CompletionContext::quote_character` is the parser-selected marker (including
+Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
+defaults to space, tab, and newline. `Hooks::completion_quote_characters`
+replaces the default apostrophe and double-quote delimiters for boundary
+selection only; an empty set disables them. A configured break can also be
+suppressed at a raw-line position by `Hooks::completion_word_break_is_quoted`.
+`Hooks::completion_special_prefixes` defaults to no retention. It includes
+only the immediately preceding byte that actually split the word, if that
+byte is in both the word-break and special-prefix sets. The replacement range
+then includes that byte and the callback word retains it as-is. These policies
+also apply to Windows native filename bounds, without changing their native
+separator rules. Editing and shell-word boundaries are independent, and
+raw dynamic-history and spell-correction prefixes continue to use only the
+break set and quoted-break predicate.
+
+Shell dequoting and metadata are separate from boundary selection.
+`CompletionContext::quote_character` is the shell parser's marker (including
 the apostrophe for ANSI-C `$'` completion); `found_quote` reports an unescaped
-opener in the completion-word prefix, even if later closed. It does not say the
-point is currently quoted, expose per-byte quoted positions, or dequote text for
-the application. `Hooks::completion_word_break_is_quoted` can suppress a
-configured break byte at a position, including Windows native filename bounds,
-but it changes only the boundary: it does not define eligible quote bytes or
-retain a special prefix in the completion word. Configurable completer and
-filename quote-character sets and retained special-prefix bytes remain a
-separate completion capability gap.
-Filename lookup rewriting, quote-set selection, quoted-break suppression, and
-output quoting are distinct stages.
+opener in the selected word's prefix even if it later closed. Neither field
+reports application delimiters or exposes per-byte quoted positions.
+
+`Hooks::filename_quote_characters` adds raw bytes to the shell backslash escapes
+used by the unquoted filename fallback; `None` adds none. It applies only to
+filename candidates with filename quoting enabled. Quoted spellings and the
+existing single-quoted spelling for filenames with line feeds are unchanged.
+`Hooks::quote_completion` can still override the built-in replacement spelling.
 
 ## Deliberate choices and known differences
 

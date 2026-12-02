@@ -1,8 +1,13 @@
+use std::ops::Range;
+
+#[cfg(any(windows, test))]
+use crate::buffer::completion_word_start;
 use crate::state::EditorState;
 
 #[derive(Clone, Debug)]
 pub(crate) struct CompletionEdit {
     pub(crate) start: usize,
+    body_start: usize,
     pub(crate) end: usize,
     pub(crate) word_bytes: Vec<u8>,
     pub(crate) quote: Option<char>,
@@ -15,7 +20,7 @@ pub(crate) struct CompletionEdit {
     pub(super) filename_segment: Option<FilenameSegment>,
     pub(super) builtin_filename_completion: bool,
     #[cfg(windows)]
-    filename_start: usize,
+    filename_prefix: Range<usize>,
     // Native bounds apply only after callbacks decline. Retain their original
     // word for quote hooks, whose returned spelling still replaces that word.
     #[cfg(windows)]
@@ -39,12 +44,13 @@ impl CompletionEdit {
         if _context.word_start < self.start {
             self.hook_word = Some((self.start, self.word_bytes.clone(), self.quote));
             self.start = _context.word_start;
-            let raw = &self.line[self.start..self.end];
-            let (word, quote, _, found_quote) = dequote_completion_word_with_opening(raw, true);
+            self.body_start = self.filename_prefix.end;
+            let (word, quote, found_quote) =
+                dequote_completion_prefix(&self.line, self.filename_prefix.clone(), self.end, true);
             self.word_bytes = word;
             self.quote = quote;
             self.found_quote = found_quote;
-            self.ansi_c_quote = raw.starts_with(b"$'");
+            self.ansi_c_quote = self.line[self.body_start..self.end].starts_with(b"$'");
         }
         self.filename_segment = segment;
         self.builtin_filename_completion = true;
@@ -63,14 +69,14 @@ impl CompletionEdit {
         let Some(quote) = self.quote.filter(|quote| matches!(quote, '\'' | '"')) else {
             return false;
         };
-        let Some(raw) = self.line.get(self.start..self.end) else {
+        let Some(raw) = self.line.get(self.body_start..self.end) else {
             return false;
         };
         let quote_byte = quote as u8;
         if raw.first() != Some(&quote_byte) {
             return false;
         }
-        let Some(after_opening_quote) = self.line.get(self.start + 1..) else {
+        let Some(after_opening_quote) = self.line.get(self.body_start + 1..) else {
             return false;
         };
         let has_closing_quote = if quote == '"' {
@@ -85,16 +91,23 @@ impl CompletionEdit {
         if self.ansi_c_quote {
             return None;
         }
-        let raw = self.line.get(self.start..self.end)?;
+        let raw = self.line.get(self.body_start..self.end)?;
         let (_, quote, opening, _) = dequote_completion_word_with_opening(raw, false);
         let opening = opening.filter(|opening| *opening > 0)?;
         if !matches!(quote, Some('\'' | '"')) || opening + 1 == raw.len() {
             return None;
         }
+        let raw_start = self.body_start + opening;
         Some(FilenameSegment {
-            raw_start: self.start + opening,
+            raw_start,
             word_bytes: dequote_completion_word_bytes(&raw[opening..]).0,
-            word_prefix: dequote_completion_word_bytes(&raw[..opening]).0,
+            word_prefix: dequote_completion_prefix(
+                &self.line,
+                self.start..self.body_start,
+                raw_start,
+                false,
+            )
+            .0,
         })
     }
 }
@@ -118,33 +131,25 @@ fn contains_unescaped_double_quote(bytes: &[u8]) -> bool {
 pub(super) fn completion_edit(
     state: &EditorState,
     break_chars: &[u8],
+    quote_chars: Option<&[u8]>,
+    special_prefixes: &[u8],
     include_point_char: bool,
     is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
 ) -> CompletionEdit {
-    let (mut start, end) = if include_point_char {
-        state
-            .buffer
-            .vi_completion_word_bounds_with_quoted_breaks(Some(break_chars), is_quoted)
-    } else {
-        state
-            .buffer
-            .completion_word_bounds_with_quoted_breaks(Some(break_chars), is_quoted)
-    };
+    let (body_start, end) = state.buffer.completion_word_bounds_with_quoted_breaks(
+        Some(break_chars),
+        quote_chars,
+        include_point_char,
+        is_quoted,
+    );
     let bytes = state.buffer.as_bytes();
-    if start > 0 && matches!(bytes.get(start - 1), Some(b'\'' | b'"')) {
-        start -= 1;
-    }
-    let raw_bytes = state
-        .buffer
-        .as_bytes()
-        .get(start..end)
-        .unwrap_or_default()
-        .to_vec();
-    let ansi_c_quote = raw_bytes.starts_with(b"$'");
-    let (word_bytes, quote, _, found_quote) =
-        dequote_completion_word_with_opening(&raw_bytes, false);
+    let prefix = retained_completion_prefix(bytes, body_start, special_prefixes);
+    let start = prefix.start;
+    let ansi_c_quote = bytes[body_start..end].starts_with(b"$'");
+    let (word_bytes, quote, found_quote) = dequote_completion_prefix(bytes, prefix, end, false);
     CompletionEdit {
         start,
+        body_start,
         end,
         word_bytes,
         quote,
@@ -155,10 +160,34 @@ pub(super) fn completion_edit(
         filename_segment: None,
         builtin_filename_completion: false,
         #[cfg(windows)]
-        filename_start: windows_filename_word_start(bytes, end, break_chars, is_quoted),
+        filename_prefix: retained_completion_prefix(
+            bytes,
+            windows_filename_word_start(bytes, end, break_chars, quote_chars, is_quoted),
+            special_prefixes,
+        ),
         #[cfg(windows)]
         hook_word: None,
     }
+}
+
+fn retained_completion_prefix(line: &[u8], start: usize, special_prefixes: &[u8]) -> Range<usize> {
+    // A nonzero start is always immediately after an actual, unquoted break.
+    let retain = start > 0 && special_prefixes.contains(&line[start - 1]);
+    start - usize::from(retain)..start
+}
+
+fn dequote_completion_prefix(
+    line: &[u8],
+    prefix: Range<usize>,
+    end: usize,
+    native_separators: bool,
+) -> (Vec<u8>, Option<char>, bool) {
+    let (mut word, quote, _, found_quote) =
+        dequote_completion_word_with_opening(&line[prefix.end..end], native_separators);
+    if !prefix.is_empty() {
+        word.insert(0, line[prefix.start]);
+    }
+    (word, quote, found_quote)
 }
 
 pub(super) fn dequote_completion_word_bytes(raw: &[u8]) -> (Vec<u8>, Option<char>) {
@@ -179,17 +208,19 @@ pub(super) fn filename_completion_context(
     _edit: &CompletionEdit,
 ) -> crate::completion::CompletionContext {
     let mut context = context.clone();
-    #[cfg(windows)]
-    {
-        context.word_start = _edit.filename_start;
-    }
+    #[cfg(not(windows))]
     if let Some(segment) = segment {
         context.word_start = segment.raw_start;
         context.word = segment.word_bytes.clone();
     }
     #[cfg(windows)]
-    if let Some(raw) = context.line.get(context.word_start..context.word_end) {
-        context.word = dequote_completion_word_with_opening(raw, true).0;
+    {
+        let prefix = segment.map_or_else(
+            || _edit.filename_prefix.clone(),
+            |segment| segment.raw_start..segment.raw_start,
+        );
+        context.word_start = prefix.start;
+        context.word = dequote_completion_prefix(&context.line, prefix, context.word_end, true).0;
     }
     context
 }
@@ -206,33 +237,17 @@ fn windows_filename_word_start(
     line: &[u8],
     end: usize,
     break_chars: &[u8],
+    quote_chars: Option<&[u8]>,
     is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
 ) -> usize {
-    let raw = &line[..end];
-    let mut start = 0;
-    let mut quote = None;
-    let mut idx = 0;
-    while let Some(&byte) = raw.get(idx) {
-        idx += 1;
-        if byte == b'\\' && quote != Some(b'\'') {
-            if quote.is_some()
-                || raw
-                    .get(idx)
-                    .is_some_and(|&next| native_filename_escape(next))
-            {
-                idx += usize::from(idx < raw.len());
-            }
-        } else if let Some(active) = quote {
-            if byte == active {
-                quote = None;
-            }
-        } else if matches!(byte, b'\'' | b'"') {
-            quote = Some(byte);
-        } else if byte.is_ascii() && break_chars.contains(&byte) && !is_quoted(line, idx - 1) {
-            start = idx;
-        }
-    }
-    start
+    completion_word_start(
+        line,
+        end,
+        break_chars,
+        quote_chars,
+        native_filename_escape,
+        is_quoted,
+    )
 }
 
 fn dequote_completion_word_with_opening(
@@ -332,6 +347,7 @@ pub(super) fn quote_filename_bytes(
         escape_leading_hash,
         single_quote_line_feeds,
         false,
+        b"",
     )
 }
 
@@ -343,20 +359,15 @@ pub(super) fn quote_filename_bytes_with_separators(
     escape_leading_hash: bool,
     single_quote_line_feeds: bool,
     native_separators: bool,
+    extra_escaped_bytes: &[u8],
 ) -> Vec<u8> {
     if single_quote_line_feeds && bytes.contains(&b'\n') {
         return quote_single_quoted_bytes(bytes);
     }
     let mut out = Vec::with_capacity(bytes.len());
-    if escape_leading_tilde && bytes.first() == Some(&b'~') {
-        out.push(b'\\');
-    }
-    if escape_leading_hash && bytes.first() == Some(&b'#') {
-        out.push(b'\\');
-    }
     let escape_closing_brackets = bytes.contains(&b'[');
     let escape_brace_expansion = bytes.contains(&b'{');
-    for byte in bytes {
+    for (index, byte) in bytes.iter().enumerate() {
         if matches!(
             byte,
             b' ' | b'\t'
@@ -380,6 +391,10 @@ pub(super) fn quote_filename_bytes_with_separators(
         ) || (*byte == b'\\' && !native_separators)
             || (*byte == b']' && escape_closing_brackets)
             || (escape_brace_expansion && matches!(*byte, b'}' | b','))
+            || (index == 0
+                && ((*byte == b'~' && escape_leading_tilde)
+                    || (*byte == b'#' && escape_leading_hash)))
+            || extra_escaped_bytes.contains(byte)
         {
             out.push(b'\\');
         }
@@ -506,11 +521,11 @@ mod tests {
             raw.get(byte_index) == Some(&b' ') && byte_index > 0 && raw[byte_index - 1] == b'^'
         };
         assert_eq!(
-            super::windows_filename_word_start(line, line.len(), b" ", &mut is_caret_quoted,),
+            super::windows_filename_word_start(line, line.len(), b" ", None, &mut is_caret_quoted,),
             4
         );
         assert_eq!(
-            super::windows_filename_word_start(line, line.len(), b" ", &mut |_, _| false,),
+            super::windows_filename_word_start(line, line.len(), b" ", None, &mut |_, _| false,),
             9
         );
     }
@@ -545,20 +560,21 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_paths_honor_application_quoted_breaks() {
+    fn windows_paths_honor_application_completion_boundaries() {
         use crate::{
             completion::{CompletionContext, CompletionType},
             prompt::Prompt,
             state::EditorState,
         };
 
-        let raw = b"run pre^ fix";
+        let raw = br"run @^C:\dir two^~ fix";
         let state = EditorState::new(Prompt::new(""), Some(raw.to_vec()));
-        let mut is_caret_quoted = |line: &[u8], byte_index: usize| {
+        let mut is_tilde_quoted = |line: &[u8], byte_index: usize| {
             assert_eq!(line, raw);
-            line.get(byte_index) == Some(&b' ') && byte_index > 0 && line[byte_index - 1] == b'^'
+            raw.get(byte_index) == Some(&b' ') && byte_index > 0 && line[byte_index - 1] == b'~'
         };
-        let edit = super::completion_edit(&state, b" ", false, &mut is_caret_quoted);
+        let edit =
+            super::completion_edit(&state, b" @", Some(b"^"), b"@", false, &mut is_tilde_quoted);
         let context = CompletionContext {
             line: raw.to_vec(),
             point: raw.len(),
@@ -573,7 +589,7 @@ mod tests {
 
         let native = super::filename_completion_context(&context, None, &edit);
         assert_eq!(native.word_start, 4);
-        assert_eq!(native.word, b"pre^ fix");
+        assert_eq!(native.word, br"@^C:\dir two^~ fix");
     }
 
     #[cfg(windows)]
@@ -592,7 +608,8 @@ mod tests {
             (br"run C:\dir\\&break\child", br"C:\dir\&break\child"),
         ] {
             let state = EditorState::new(Prompt::new(""), Some(raw.to_vec()));
-            let mut edit = super::completion_edit(&state, b" \t\n&", false, &mut |_, _| false);
+            let mut edit =
+                super::completion_edit(&state, b" \t\n&", None, b"", false, &mut |_, _| false);
             let generic_start = edit.start;
             assert!(generic_start > 4, "fixture must split under generic bounds");
             let context = CompletionContext {
@@ -635,7 +652,7 @@ mod tests {
             let mut word = value.to_vec();
             for _ in 0..2 {
                 let quoted =
-                    super::quote_filename_bytes_with_separators(&word, true, true, true, true);
+                    super::quote_filename_bytes_with_separators(&word, true, true, true, true, b"");
                 assert_eq!(quoted, expected);
                 word = super::dequote_completion_word_with_opening(&quoted, true).0;
                 assert_eq!(word, value);

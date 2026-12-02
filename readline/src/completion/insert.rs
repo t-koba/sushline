@@ -17,6 +17,7 @@ pub(super) struct CompletionReplacement {
     pub(super) is_directory: bool,
     pub(super) ansi_c_suffix_bytes: usize,
     pub(super) quote_hook_used: bool,
+    pub(super) extra_escaped_bytes: Vec<u8>,
 }
 
 pub(super) fn closed_ansi_c_safe_candidate(
@@ -25,6 +26,7 @@ pub(super) fn closed_ansi_c_safe_candidate(
     completion_type: CompletionType,
     is_directory: bool,
     quote_hook_used: bool,
+    extra_escaped_bytes: &[u8],
     suffix: &[u8],
 ) -> Option<Vec<u8>> {
     let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
@@ -34,7 +36,11 @@ pub(super) fn closed_ansi_c_safe_candidate(
         && edit.point == edit.end;
     let safe_unquoted_candidate =
         quote_filename_bytes(candidate.replacement_bytes(), true, true, true).as_slice()
-            == candidate.replacement_bytes();
+            == candidate.replacement_bytes()
+            && !candidate
+                .replacement_bytes()
+                .iter()
+                .any(|byte| extra_escaped_bytes.contains(byte));
     // An explicit application quote hook owns its spelling, even for a safe word.
     (edit.ansi_c_quote
         && matches!(
@@ -291,6 +297,7 @@ where
                 is_directory,
                 ansi_c_suffix_bytes,
                 quote_hook_used,
+                extra_escaped_bytes,
             } = self.completion_replacement_with_directory(
                 &response,
                 edit,
@@ -305,6 +312,7 @@ where
                 completion_type,
                 is_directory,
                 quote_hook_used,
+                &extra_escaped_bytes,
                 &suffix,
             ) {
                 // A closed ANSI-C word needs no delimiters around a shell-safe
@@ -702,7 +710,7 @@ where
         completion_type: CompletionType,
         options: RequoteOptions,
         hooks: &mut impl Hooks,
-    ) -> (Vec<u8>, bool) {
+    ) -> (Vec<u8>, bool, Vec<u8>) {
         // Quote hooks still replace the full callback word. Present a full
         // semantic value, not the built-in provider's segment-relative candidate.
         let full_value = edit.filename_segment.as_ref().map(|segment| {
@@ -729,8 +737,16 @@ where
             completion_type,
             quote_filename: options.quote_filename,
         }) {
-            return (quoted, true);
+            return (quoted, true, Vec::new());
         }
+        let extra_escaped_bytes = if options.quote_filename
+            && options.filename_candidates
+            && (edit.quote.is_none() || edit.ansi_c_quote)
+        {
+            hooks.filename_quote_characters().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let raw_start = edit
             .filename_segment
             .as_ref()
@@ -839,6 +855,7 @@ where
                 escape_leading_hash,
                 single_quote_line_feeds,
                 cfg!(windows) && edit.builtin_filename_completion && options.filename_candidates,
+                &extra_escaped_bytes,
             ),
             _ => value.to_vec(),
         };
@@ -849,7 +866,7 @@ where
         } else {
             replacement
         };
-        (replacement, false)
+        (replacement, false, extra_escaped_bytes)
     }
 
     pub(super) fn requote_common_prefix(
@@ -941,19 +958,20 @@ where
         if append_slash {
             raw.push(b'/');
         }
-        let (replacement, quote_hook_used) = self.requote_completion_bytes_with_hook(
-            &raw,
-            edit,
-            completion_type,
-            RequoteOptions {
-                quote_filename: response.options.quote_filename(),
-                filename_candidates: response.options.filenames,
-                close_quote,
-                close_ansi_c_quote,
-                slash_after_quote: append_slash && directory_needs_quote,
-            },
-            hooks,
-        );
+        let (replacement, quote_hook_used, extra_escaped_bytes) = self
+            .requote_completion_bytes_with_hook(
+                &raw,
+                edit,
+                completion_type,
+                RequoteOptions {
+                    quote_filename: response.options.quote_filename(),
+                    filename_candidates: response.options.filenames,
+                    close_quote,
+                    close_ansi_c_quote,
+                    slash_after_quote: append_slash && directory_needs_quote,
+                },
+                hooks,
+            );
         let is_directory =
             filename_directory.is_some() || candidate.replacement_bytes().ends_with(b"/");
         let ansi_c_suffix_bytes = if edit.ansi_c_quote && response.options.quote_filename() {
@@ -966,6 +984,7 @@ where
             is_directory,
             ansi_c_suffix_bytes,
             quote_hook_used,
+            extra_escaped_bytes,
         }
     }
 }

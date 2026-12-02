@@ -372,11 +372,25 @@ as a byte prefix; an invalid override falls back to the derived longest
 byte-prefix, and `Some(empty)` suppresses common-prefix insertion.
 `CompletionOptions::preserve_duplicates` opts out of replacement-byte
 deduplication; false keeps the existing first-occurrence behavior after sorting.
-`Hooks::completion_word_breaks` selects boundary bytes;
-`completion_word_break_is_quoted` can keep a specific raw-line position from
-splitting the word, including Windows native filename bounds, dynamic-history,
-and spell-correction prefixes.
-This affects boundary selection only, not dequoting or candidate insertion.
+Boundary selection comes first. In the shared raw-byte completion scanner,
+`Hooks::completion_word_breaks` selects break bytes,
+`completion_quote_characters` selects delimiters (default apostrophe and
+double quote; `Some` replaces the set), and `completion_word_break_is_quoted`
+can suppress a break at a specific raw-line position. Windows native filename
+lookup uses the same policies with its native separator handling. Only an
+actual immediately preceding break in `completion_special_prefixes` is added
+to the replacement range and prepended raw to the shell-dequoted word. Custom
+boundary delimiters and retained prefixes are not fed into the shell quote
+metadata rules as additional quote syntax. Editing and shell-word commands do
+not use these new policies; raw dynamic-history and spell-correction prefixes
+still use the break set and quoted-break predicate only.
+
+Filename lookup may rewrite its dequoted component before matching. On
+insertion, `quote_completion` owns the spelling when it returns bytes. Only
+when it declines and filename quoting is enabled does `filename_quote_characters`
+add bytes to the backslash-escaping pass for unquoted filename candidates.
+Existing shell escapes and quoted spellings, including the single-quoted
+line-feed fallback, are unchanged. The default adds no escapes.
 
 The editor owns the mechanics of applying completions, displaying candidates,
 menu cycling, and repeated completion state. Completion sources may be built in

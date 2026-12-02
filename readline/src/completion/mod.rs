@@ -59,16 +59,19 @@ pub struct CompletionContext {
     pub line: Vec<u8>,
     /// Point.
     pub point: usize,
-    /// Word start.
+    /// Start of the completion word in `line`, as a byte offset, including any
+    /// boundary byte retained by [`crate::Hooks::completion_special_prefixes`].
     pub word_start: usize,
-    /// Word end.
+    /// End of the completion word in `line`, as an exclusive byte offset.
     pub word_end: usize,
-    /// Word.
+    /// Completion word bytes. Ordinary completion dequotes the selected word
+    /// using shell rules, with any retained boundary byte prepended unchanged.
     pub word: Vec<u8>,
     /// Completion quote character selected by the editor's parser at this point,
     /// if any. This is completion metadata, not a per-byte shell quote query;
     /// ANSI-C `$'` words retain the apostrophe marker used by that completion
-    /// mode.
+    /// mode. [`crate::Hooks::completion_quote_characters`] selects boundaries,
+    /// not the shell parser's quote markers.
     pub quote_character: Option<char>,
     /// Whether the parser found an unescaped quote opener in the completion word
     /// prefix, even if that quote was later closed. This does not by itself mean
@@ -138,11 +141,13 @@ pub enum CompletionAction {
 pub struct CompletionOptions {
     /// Nospace.
     pub nospace: bool,
-    /// Filenames.
+    /// Treat candidates as filenames for insertion, including filename quoting
+    /// unless `noquote` disables it.
     pub filenames: bool,
-    /// Fullquote.
+    /// Force filename-style quoting, overriding `noquote`. Extra bytes from
+    /// [`crate::Hooks::filename_quote_characters`] still apply only to filenames.
     pub fullquote: bool,
-    /// Noquote.
+    /// Disable default filename quoting unless `fullquote` is set.
     pub noquote: bool,
     /// Nosort.
     pub nosort: bool,

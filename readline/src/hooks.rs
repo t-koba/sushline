@@ -140,11 +140,11 @@ pub struct QuoteContext<'a> {
     pub line: &'a [u8],
     /// Point.
     pub point: usize,
-    /// Word start.
+    /// Start of the replacement range in the line, as a byte offset.
     pub word_start: usize,
-    /// Word end.
+    /// End of the replacement range in the line, as an exclusive byte offset.
     pub word_end: usize,
-    /// Word.
+    /// The completion word, including any retained boundary byte.
     pub word: &'a [u8],
     /// Quote.
     pub quote: Option<char>,
@@ -334,8 +334,36 @@ pub trait Hooks {
         Vec::new()
     }
 
-    /// Returns completion word-break bytes.
+    /// Returns completion word-break bytes. `None` uses space, tab, and newline.
     fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Returns raw quote delimiter bytes for completion word-boundary selection.
+    /// `None` uses the built-in apostrophe and double quote; `Some` replaces
+    /// that set, and an empty set disables boundary quote delimiters. A delimiter
+    /// protects breaks until it closes. This does not change shell dequoting or
+    /// the rules for [`CompletionContext::quote_character`] and
+    /// [`CompletionContext::found_quote`].
+    fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Returns raw bytes eligible for retention at the start of the completion
+    /// word. `None` retains no bytes. Only the single byte that actually split
+    /// the word is eligible, and it must also be in the completion word-break
+    /// set. It is added to the replacement range and prepended unchanged to
+    /// the shell-dequoted word. Editing and shell-word boundaries are unchanged.
+    fn completion_special_prefixes(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Returns additional bytes to backslash-escape when the built-in unquoted
+    /// filename fallback escapes a candidate. `None` adds no bytes to the
+    /// normal shell escaping rules. Applies only to filename candidates when
+    /// filename quoting is enabled, not to quoted spellings or replacements
+    /// supplied by [`Hooks::quote_completion`].
+    fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
         None
     }
 

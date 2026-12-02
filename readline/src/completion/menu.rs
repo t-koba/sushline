@@ -154,15 +154,20 @@ where
         } else {
             suffix.first().copied()
         };
-        let (mut replacement_bytes, is_directory, ansi_c_suffix_bytes, quote_hook_used) = self
-            .menu_complete_replacement(
-                &response,
-                &context,
-                next_index,
-                hooks,
-                completion_type,
-                next_byte,
-            );
+        let (
+            mut replacement_bytes,
+            is_directory,
+            ansi_c_suffix_bytes,
+            quote_hook_used,
+            extra_escaped_bytes,
+        ) = self.menu_complete_replacement(
+            &response,
+            &context,
+            next_index,
+            hooks,
+            completion_type,
+            next_byte,
+        );
         if old_menu_complete && ring_on_prefix {
             replacement_bytes.clone_from(&context.original);
         }
@@ -174,6 +179,7 @@ where
                 completion_type,
                 is_directory,
                 quote_hook_used,
+                &extra_escaped_bytes,
                 &suffix,
             ) {
                 replacement_bytes = unquoted;
@@ -324,13 +330,13 @@ where
         hooks: &mut impl Hooks,
         completion_type: CompletionType,
         next_byte: Option<u8>,
-    ) -> (Vec<u8>, bool, usize, bool) {
+    ) -> (Vec<u8>, bool, usize, bool, Vec<u8>) {
         if next_index == 0 {
             // No prefix to insert means preserving the original raw word, not erasing it.
             let replacement = self
                 .requote_common_prefix(response, &context.edit, completion_type, hooks)
                 .unwrap_or_else(|| context.original.clone());
-            return (replacement, false, 0, false);
+            return (replacement, false, 0, false, Vec::new());
         }
         let candidate = &response.candidates[next_index - 1];
         let CompletionReplacement {
@@ -338,6 +344,7 @@ where
             is_directory,
             ansi_c_suffix_bytes,
             quote_hook_used,
+            extra_escaped_bytes,
         } = self.completion_replacement_with_directory(
             response,
             &context.edit,
@@ -351,6 +358,7 @@ where
             is_directory,
             ansi_c_suffix_bytes,
             quote_hook_used,
+            extra_escaped_bytes,
         )
     }
 

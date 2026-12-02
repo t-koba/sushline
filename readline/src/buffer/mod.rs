@@ -7,6 +7,8 @@ pub(crate) use render::{
     append_bytes_lossless, bytes_decoded_lossless, bytes_lossless, display_search_query_bytes,
     escape_raw_marker, rendered_string_to_bytes,
 };
+#[cfg(any(windows, test))]
+pub(crate) use word::completion_word_start;
 use word::*;
 
 /// GNU's forward boundary counts control scalars; render width deliberately

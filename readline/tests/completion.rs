@@ -7,6 +7,18 @@ use readline::{
     History, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent,
 };
 
+fn complete_line(input: &[u8], hooks: &mut impl Hooks) -> ReadlineResult {
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor.load_inputrc_str(r#""\C-o": complete"#).unwrap();
+    editor.read_line(Prompt::new(""), hooks).unwrap()
+}
+
 #[test]
 fn completion_context_exposes_editor_quote_metadata() {
     struct Capture(Option<CompletionContext>);
@@ -28,24 +40,246 @@ fn completion_context_exposes_editor_quote_metadata() {
         (b"echo 'first''again", Some('\''), true),
         (b"echo before'after", None, true),
     ] {
-        let terminal =
-            MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
-        let config = Config {
-            inputrc_path: readline::InputrcPath::Disabled,
-            ..Config::default()
-        };
-        let mut editor = Editor::new(config, terminal, History::new());
-        editor.load_inputrc_str(r#""\C-o": complete"#).unwrap();
         let mut hooks = Capture(None);
-
         assert_eq!(
-            editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+            complete_line(input, &mut hooks),
             ReadlineResult::Line(input.to_vec())
         );
         let context = hooks.0.expect("completion request");
         assert_eq!(context.quote_character, quote, "input: {input:?}");
         assert_eq!(context.found_quote, found, "input: {input:?}");
     }
+}
+
+#[test]
+fn completion_quote_delimiters_select_word_without_changing_shell_dequoting() {
+    #[derive(Default)]
+    struct Capture<'a> {
+        delimiters: Option<&'a [u8]>,
+        context: Option<CompletionContext>,
+    }
+
+    impl Hooks for Capture<'_> {
+        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+            self.delimiters.map(<[u8]>::to_vec)
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.context = Some(request.context);
+            Some(CompletionResponse::default())
+        }
+    }
+
+    for (input, delimiters, start, word, quote) in [
+        (
+            b"run ^two words^".as_slice(),
+            Some(b"^".as_slice()),
+            4,
+            b"^two words^".as_slice(),
+            None,
+        ),
+        (b"run ^two words^", None, 9, b"words^", None),
+        (b"run ^two words^ next", Some(b"^"), 16, b"next", None),
+        (
+            b"run \xfftwo words",
+            Some(b"\xff"),
+            4,
+            b"\xfftwo words",
+            None,
+        ),
+        (b"run 'two words", None, 4, b"two words", Some('\'')),
+        (b"run 'two words", Some(b""), 9, b"words", None),
+        (b"run 'one", Some(b"^"), 4, b"one", Some('\'')),
+    ] {
+        let mut hooks = Capture {
+            delimiters,
+            ..Capture::default()
+        };
+        assert_eq!(
+            complete_line(input, &mut hooks),
+            ReadlineResult::Line(input.to_vec())
+        );
+        let context = hooks.context.expect("completion request");
+        assert_eq!(
+            (context.word_start, context.word_end),
+            (start, input.len()),
+            "{input:?}"
+        );
+        assert_eq!(context.word, word, "{input:?}");
+        assert_eq!(context.quote_character, quote, "{input:?}");
+        assert_eq!(context.found_quote, quote.is_some(), "{input:?}");
+    }
+}
+
+#[test]
+fn completion_retains_only_the_immediately_preceding_configured_break() {
+    struct Capture<'a> {
+        breaks: &'a [u8],
+        prefixes: Option<&'a [u8]>,
+        context: Option<CompletionContext>,
+    }
+
+    impl Hooks for Capture<'_> {
+        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+            Some(self.breaks.to_vec())
+        }
+
+        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+            Some(Vec::new())
+        }
+
+        fn completion_special_prefixes(&mut self) -> Option<Vec<u8>> {
+            self.prefixes.map(<[u8]>::to_vec)
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            let mut replacement = request.context.word.clone();
+            replacement.push(b'b');
+            self.context = Some(request.context);
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate {
+                    replacement,
+                    display: None,
+                }],
+                options: CompletionOptions {
+                    suppress_append: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    for (input, breaks, prefixes, start, word) in [
+        (
+            b"run x:@a".as_slice(),
+            b" :@".as_slice(),
+            None,
+            7,
+            b"a".as_slice(),
+        ),
+        (b"run x:@a", b" :@", Some(b":@".as_slice()), 6, b"@a"),
+        (b"run x:@a", b" :", Some(b"@"), 6, b"@a"),
+        (b"run x:@ a", b" :@", Some(b":@"), 8, b"a"),
+        (b"run x'a", b" '", Some(b"'"), 5, b"'a"),
+        (b"run x:\xffa", b" :\xff", Some(b"\xff"), 6, b"\xffa"),
+    ] {
+        let mut hooks = Capture {
+            breaks,
+            prefixes,
+            context: None,
+        };
+        assert_eq!(
+            complete_line(input, &mut hooks),
+            ReadlineResult::Line([input, b"b"].concat())
+        );
+        let context = hooks.context.expect("completion request");
+        assert_eq!(
+            (context.word_start, context.word_end),
+            (start, input.len()),
+            "{input:?}"
+        );
+        assert_eq!(context.word, word, "{input:?}");
+        assert_eq!(
+            (context.quote_character, context.found_quote),
+            (None, false)
+        );
+    }
+}
+
+#[test]
+fn filename_quote_bytes_extend_only_the_unquoted_filename_fallback() {
+    struct FilenameQuotes {
+        extra: bool,
+        options: CompletionOptions,
+        override_quoting: bool,
+    }
+
+    impl Hooks for FilenameQuotes {
+        fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
+            self.extra.then(|| b"#:\xff".to_vec())
+        }
+
+        fn quote_completion(&mut self, _context: QuoteContext<'_>) -> Option<Vec<u8>> {
+            self.override_quoting.then(|| b"custom\xff".to_vec())
+        }
+
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate {
+                    replacement: b"#a:\xff b".to_vec(),
+                    display: None,
+                }],
+                options: self.options.clone(),
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    for (input, extra, filenames, noquote, fullquote, override_quoting, expected) in [
+        (
+            b"a".as_slice(),
+            false,
+            true,
+            false,
+            false,
+            false,
+            b"\\#a:\xff\\ b".as_slice(),
+        ),
+        (b"a", true, true, false, false, false, b"\\#a\\:\\\xff\\ b"),
+        (b"a", true, true, true, false, false, b"#a:\xff b"),
+        (b"a", true, true, true, true, false, b"\\#a\\:\\\xff\\ b"),
+        (b"a", true, false, false, true, false, b"#a:\xff\\ b"),
+        (b"a", true, true, false, false, true, b"custom\xff"),
+        (b"'a", true, true, false, false, false, b"'#a:\xff b'"),
+    ] {
+        let mut hooks = FilenameQuotes {
+            extra,
+            options: CompletionOptions {
+                filenames,
+                noquote,
+                fullquote,
+                suppress_append: true,
+                ..CompletionOptions::default()
+            },
+            override_quoting,
+        };
+        assert_eq!(
+            complete_line(input, &mut hooks),
+            ReadlineResult::Line(expected.to_vec())
+        );
+    }
+}
+
+#[test]
+fn filename_quote_bytes_prevent_unquoting_a_closed_ansi_c_filename() {
+    struct FilenameQuote;
+
+    impl Hooks for FilenameQuote {
+        fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
+            Some(vec![0xff])
+        }
+
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate {
+                    replacement: b"safe\xff".to_vec(),
+                    display: None,
+                }],
+                options: CompletionOptions {
+                    filenames: true,
+                    suppress_append: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    assert_eq!(
+        complete_line(b"$'a'", &mut FilenameQuote),
+        ReadlineResult::Line(b"$'safe\xff'".to_vec())
+    );
 }
 
 #[test]
@@ -200,22 +434,10 @@ fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
         }
     }
 
-    fn read(input: &[u8], hooks: &mut impl Hooks) -> ReadlineResult {
-        let terminal =
-            MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
-        let config = Config {
-            inputrc_path: readline::InputrcPath::Disabled,
-            ..Config::default()
-        };
-        let mut editor = Editor::new(config, terminal, History::new());
-        editor.load_inputrc_str(r#""\C-o": complete"#).unwrap();
-        editor.read_line(Prompt::new(""), hooks).unwrap()
-    }
-
     let input = b"run pre\xff^ fix";
     let mut default_hook = Capture(None);
     assert_eq!(
-        read(input, &mut default_hook),
+        complete_line(input, &mut default_hook),
         ReadlineResult::Line(input.to_vec())
     );
     let default_context = default_hook.0.expect("completion request");
@@ -224,7 +446,7 @@ fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
 
     let mut caret_hook = CaretCapture(None);
     assert_eq!(
-        read(input, &mut caret_hook),
+        complete_line(input, &mut caret_hook),
         ReadlineResult::Line(input.to_vec())
     );
     let caret_context = caret_hook.0.expect("completion request");

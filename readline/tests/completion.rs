@@ -2208,12 +2208,16 @@ fn export_completions_writes_machine_readable_records() {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate {
+                        replacement: b"alpine".to_vec(),
+                        display: None,
+                    },
+                    CompletionCandidate {
                         replacement: b"alpha".to_vec(),
                         display: Some("alpha display".to_string()),
                     },
                     CompletionCandidate {
                         replacement: b"alpine".to_vec(),
-                        display: None,
+                        display: Some("aardvark duplicate display".to_string()),
                     },
                 ],
                 ..Default::default()
@@ -2230,10 +2234,12 @@ fn export_completions_writes_machine_readable_records() {
     line.load_inputrc_str("\"\\C-o\": export-completions")
         .unwrap();
     let _ = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert!(line.terminal().out.contains("\r\n3\nal\n0:2\n"));
-    assert!(line.terminal().out.contains("alp\n"));
-    assert!(line.terminal().out.contains("alpha\n"));
-    assert!(line.terminal().out.contains("alpine\n"));
+    // Deduplicate before sorting: the later display key must not move alpine ahead of alpha.
+    assert!(
+        line.terminal()
+            .out
+            .contains("\r\n3\nal\n0:2\nalp\nalpha\nalpine\n")
+    );
 }
 
 #[test]

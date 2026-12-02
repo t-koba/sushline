@@ -1,5 +1,5 @@
 use crate::completion::builtin::visible_stats_marker_bytes;
-use crate::completion::display::common_prefix_bytes;
+use crate::completion::display::{common_prefix_bytes, sort_completion_response};
 use crate::completion::filename::{
     FilenameOptions, escape_filename_control_bytes, filename_directory_completion,
 };
@@ -20,8 +20,15 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         let mut edit = self.completion_edit(state, hooks);
-        let response =
-            self.completion_response(state, key, CompletionType::Complete, &mut edit, hooks);
+        // Readline computes the export prefix in generation order, before sorting rows.
+        let mut response = self.completion_response(
+            state,
+            key,
+            CompletionType::Complete,
+            &mut edit,
+            hooks,
+            false,
+        );
         let filename_options = FilenameOptions::from_variables(&self.variables);
         let visible_stats = self.variable_is_on("visible-stats");
         let mut matches = Vec::new();
@@ -39,6 +46,7 @@ where
                 visible_stats,
             ));
         }
+        sort_completion_response(&mut response);
         matches.extend(response.candidates.iter().map(|candidate| {
             exported_candidate_bytes(
                 &edit.word_bytes,
@@ -85,20 +93,17 @@ fn exported_common_prefix_bytes(
     };
     let start = tail_start + offset;
     let width = prefix[start].leading_ones() as usize;
-    // Trim the split only when at least two candidates complete a valid scalar.
+    let scalar_at_split = |candidate: &CompletionCandidate| {
+        let bytes = candidate.replacement_bytes().get(start..start + width)?;
+        std::str::from_utf8(bytes).ok()?.chars().next()
+    };
+    // A malformed candidate breaks adjacency; two valid but equal scalars don't trim.
     if width > prefix.len() - start
         && width <= 4
-        && candidates
-            .iter()
-            .filter(|candidate| {
-                candidate
-                    .replacement_bytes()
-                    .get(start..start + width)
-                    .is_some_and(|scalar| std::str::from_utf8(scalar).is_ok())
-            })
-            .take(2)
-            .count()
-            == 2
+        && candidates.windows(2).any(|pair| {
+            matches!((scalar_at_split(&pair[0]), scalar_at_split(&pair[1])),
+                (Some(a), Some(b)) if a != b)
+        })
     {
         prefix.truncate(start);
     }
@@ -310,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn common_prefix_export_trims_split_scalars_completed_by_at_least_two_filenames() {
+    fn common_prefix_export_trims_split_scalars_for_adjacent_distinct_valid_completions() {
         type Bytes = &'static [u8];
         let cases: &[(&[Bytes], Bytes, Bytes)] = &[
             (&[b"\xc3\xa9", b"\xc3\xaa"], b"\xc3", b""),
@@ -322,13 +327,28 @@ mod tests {
             ),
             (
                 &[
-                    b"\xff\xc3\xa9",
-                    b"\xff\xc3\xaa",
-                    b"\xff\xc3\xff",
                     b"\xff\xc3x",
+                    b"\xff\xc3\xff",
+                    b"\xff\xc3\xaa",
+                    b"\xff\xc3\xa9",
                 ],
                 b"\xff\xc3",
                 b"\xff",
+            ),
+            (
+                &[
+                    b"\xff\xc3x",
+                    b"\xff\xc3\xaa",
+                    b"\xff\xc3\xff",
+                    b"\xff\xc3\xa9",
+                ],
+                b"\xff\xc3",
+                b"\xff\xc3",
+            ),
+            (
+                &[b"\xff\xc3\xa9a", b"\xff\xc3\xa9b", b"\xff\xc3\xff"],
+                b"\xff\xc3",
+                b"\xff\xc3",
             ),
             (
                 &[b"\xff\xc3\xa9", b"\xff\xc3\xff"],

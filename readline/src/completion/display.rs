@@ -67,6 +67,9 @@ pub(crate) fn sort_completion_response(response: &mut CompletionResponse) {
             compare_with_current_locale(a, b)
         });
     }
+}
+
+pub(crate) fn dedup_completion_response(response: &mut CompletionResponse) {
     let mut seen = HashSet::new();
     response
         .candidates

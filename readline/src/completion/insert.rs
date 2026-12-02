@@ -611,7 +611,7 @@ where
     ) -> Result<(), ReadlineError> {
         let mut edit = self.completion_edit(state, hooks);
         let response =
-            self.completion_response(state, key, CompletionType::Complete, &mut edit, hooks);
+            self.completion_response(state, key, CompletionType::Complete, &mut edit, hooks, true);
         if response.candidates.is_empty() {
             self.ding()?;
             return Ok(());

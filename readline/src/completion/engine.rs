@@ -55,7 +55,8 @@ where
         }
 
         let mut edit = self.completion_edit(state, hooks);
-        let response = self.completion_response(state, key, completion_type, &mut edit, hooks);
+        let response =
+            self.completion_response(state, key, completion_type, &mut edit, hooks, true);
         match completion_type {
             CompletionType::PossibleCompletions
             | CompletionType::PossibleCommandCompletions
@@ -128,6 +129,24 @@ where
     }
 
     pub(super) fn completion_response(
+        &mut self,
+        state: &EditorState,
+        key: &[u8],
+        completion_type: CompletionType,
+        edit: &mut CompletionEdit,
+        hooks: &mut impl Hooks,
+        sort_candidates: bool,
+    ) -> CompletionResponse {
+        let mut response =
+            self.generate_completion_response(state, key, completion_type, edit, hooks);
+        if sort_candidates {
+            sort_completion_response(&mut response);
+        }
+        dedup_completion_response(&mut response);
+        response
+    }
+
+    fn generate_completion_response(
         &mut self,
         state: &EditorState,
         key: &[u8],
@@ -207,7 +226,6 @@ where
             edit.select_builtin_filename(&filename_context, segment);
         }
         apply_extended_completion_options(&mut response);
-        sort_completion_response(&mut response);
         response
     }
 
@@ -251,7 +269,7 @@ where
         let kind = request.context.completion_type;
         let filename_context = filename_context.unwrap_or(&request.context);
         let mut builtin_filenames = false;
-        let mut response = match kind {
+        let response = match kind {
             CompletionType::Command | CompletionType::PossibleCommandCompletions => {
                 complete_commands_with_hooks_bytes(&request.context.word, hooks)
             }
@@ -290,7 +308,6 @@ where
             CompletionType::DynamicHistory => CompletionResponse::default(),
             CompletionType::ViComplete => unreachable!("vi-complete is normalized before dispatch"),
         };
-        sort_completion_response(&mut response);
         (response, builtin_filenames)
     }
 }

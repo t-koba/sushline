@@ -164,9 +164,13 @@ impl TestConsole {
         // A host may report pending wrap at the last cell or just past it.
         assert!(
             y == row && (x == columns - 1 || x == columns),
-            "cursor at ({x}, {y}) for {columns} columns (buffer: {:?}, window: {:?})",
-            info.dwSize,
-            info.srWindow
+            "cursor at ({x}, {y}) for {columns} columns (buffer {}x{}, window {}..{} by {}..{})",
+            info.dwSize.X,
+            info.dwSize.Y,
+            info.srWindow.Left,
+            info.srWindow.Right,
+            info.srWindow.Top,
+            info.srWindow.Bottom
         );
     }
     fn assert_full_row(&self, columns: i16) {
@@ -520,8 +524,8 @@ fn narrow_console(console: &TestConsole) -> (CONSOLE_SCREEN_BUFFER_INFO, i16) {
     );
     assert_eq!(
         info.dwSize.X as u16, size.columns,
-        "buffer and viewport widths differ: buffer {:?}, window {:?}",
-        info.dwSize, window
+        "buffer width {} differs from viewport {} (window columns {}..{})",
+        info.dwSize.X, size.columns, window.Left, window.Right
     );
     let cells = info.dwSize.X as u32 * 2;
     let mut written = 0;

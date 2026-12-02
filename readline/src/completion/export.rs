@@ -37,9 +37,9 @@ where
                 self.variables.utf8_locale(),
             )
         });
-        // Keep each first candidate and its display sort key, as before.
-        dedup_completion_response(&mut response);
+        // Preserve the existing row order: sort by display key before deduplication.
         sort_completion_response(&mut response);
+        dedup_completion_response(&mut response);
 
         let filename_options = FilenameOptions::from_variables(&self.variables);
         let visible_stats = self.variable_is_on("visible-stats");

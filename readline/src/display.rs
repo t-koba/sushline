@@ -181,6 +181,29 @@ where
         if state.completion.display.is_some() {
             return Ok(());
         }
+        self.render_line(state)
+    }
+
+    pub(super) fn write_session_message(
+        &mut self,
+        state: &mut EditorState,
+        text: &str,
+    ) -> io::Result<()> {
+        self.move_below_rendered_line(state)?;
+        self.terminal.write(text)?;
+        self.write_tracked_newline(state)?;
+        // Start a new frame so redisplay never clears the posted text.
+        state.display.rendered_rows = 0;
+        state.display.rendered_cursor_row = 0;
+        self.render_line(state)?;
+        if state.completion.display.is_some() {
+            self.move_below_rendered_line(state)?;
+            self.show_completion_prompt(state)?;
+        }
+        Ok(())
+    }
+
+    fn render_line(&mut self, state: &mut EditorState) -> io::Result<()> {
         state.display.pending_text = false;
         if state.display.rendered_rows > 0 {
             if state.display.rendered_cursor_row > 0 {

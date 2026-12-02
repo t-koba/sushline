@@ -377,19 +377,12 @@ where
             && response.candidates.len() > 1
             && response.candidates.len() >= query_items as usize
         {
-            self.write_tracked(
-                state,
-                &format!(
-                    "Display all {} possibilities? (y or n)",
-                    response.candidates.len()
-                ),
-            )?;
-            self.terminal.flush()?;
             let filenames = response
                 .options
                 .filenames
                 .then(|| (response.clone(), word.to_vec()));
             state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
+            self.show_completion_prompt(state)?;
             return Ok(());
         }
         self.show_completion_items(state, display_items, terminal_width)
@@ -499,11 +492,26 @@ where
             self.write_tracked_newline(state)?;
         }
         if lines.len() != 0 {
-            self.terminal.write(MORE_PROMPT)?;
-            self.terminal.flush()?;
             state.completion.display = Some(CompletionDisplay::More(lines));
+            self.show_completion_prompt(state)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn show_completion_prompt(
+        &mut self,
+        state: &mut EditorState,
+    ) -> std::io::Result<()> {
+        match &state.completion.display {
+            Some(CompletionDisplay::Confirm { items, .. }) => self.write_tracked(
+                state,
+                &format!("Display all {} possibilities? (y or n)", items.len()),
+            )?,
+            // The pager replaces this prompt in place, so track its origin.
+            Some(CompletionDisplay::More(_)) => self.terminal.write(MORE_PROMPT)?,
+            None => return Ok(()),
+        }
+        self.terminal.flush()
     }
 
     fn completion_display_items(&self, response: &CompletionResponse, word: &[u8]) -> Vec<String> {

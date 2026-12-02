@@ -8,6 +8,8 @@ use readline::{TerminalEvent, TerminalIo, TerminalSize};
 pub struct MemoryTerminal {
     events: VecDeque<TerminalEvent>,
     pub reject_reads: bool,
+    pub fail_on_write: Option<&'static str>,
+    pub restores: usize,
     pub out: String,
     pub diagnostic_bytes: Vec<u8>,
     pub columns: u16,
@@ -25,6 +27,8 @@ impl MemoryTerminal {
         Self {
             events: events.into(),
             reject_reads: false,
+            fail_on_write: None,
+            restores: 0,
             out: String::new(),
             diagnostic_bytes: Vec::new(),
             columns: 80,
@@ -45,6 +49,7 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn restore_mode(&mut self) -> io::Result<()> {
+        self.restores += 1;
         Ok(())
     }
 
@@ -54,6 +59,9 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn write(&mut self, text: &str) -> io::Result<()> {
+        if self.fail_on_write == Some(text) {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         self.out.push_str(text);
         Ok(())
     }

@@ -93,7 +93,25 @@ impl<T: TerminalIo> Editor<T> {
     }
 }
 
-impl<T: TerminalIo> ReadLineSession<'_, T> {
+impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
+    /// Synchronously post UTF-8 text below the rendered line, append `\r\n`,
+    /// and redraw the prompt and buffer at the same editing position.
+    /// Use `\r\n` for internal line breaks and omit cursor-moving controls
+    /// and the final newline. While completion awaits an answer, its question
+    /// or pager prompt is restored as the active display.
+    ///
+    /// This does not advance input or change history, mark, or key deadlines.
+    /// An I/O error ends the session and triggers terminal cleanup. Calling
+    /// this method after the session ends returns an error without writing.
+    pub fn write_message(&mut self, text: &str) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.cleanup
+            .editor
+            .write_session_message(&mut read.state, text)?;
+        self.active = Some(read);
+        Ok(())
+    }
+
     /// Advance the read with one host-supplied event, without waiting for input.
     ///
     /// Checks queued work and hook signals first. If that completes the read,
@@ -129,17 +147,20 @@ impl<T: TerminalIo> ReadLineSession<'_, T> {
         self.active.as_ref()?.remaining_key_timeout(Instant::now())
     }
 
+    fn take_active(&mut self) -> Result<ActiveRead<'a, T>, ReadlineError> {
+        // Own the guard during calls into the backend and hooks so cleanup
+        // also runs if a caller catches an unwind and keeps the session.
+        self.active
+            .take()
+            .ok_or_else(|| io::Error::other("line read session has ended").into())
+    }
+
     fn advance(
         &mut self,
         event: Option<TerminalEvent>,
         hooks: &mut impl Hooks,
     ) -> Result<Poll<ReadlineResult>, ReadlineError> {
-        // Own the guard during calls into the backend and hooks so cleanup
-        // also runs if a caller catches an unwind and keeps the session.
-        let mut read = self
-            .active
-            .take()
-            .ok_or_else(|| io::Error::other("line read session has ended"))?;
+        let mut read = self.take_active()?;
         let timer = read.pending_key_timeout;
         let result = match read.prepare(hooks, &mut Instant::now)? {
             ControlFlow::Break(result) => {

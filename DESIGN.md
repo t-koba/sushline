@@ -76,6 +76,19 @@ completion caches, or signal flags while answering a request.
 acceptance. The editor applies the operations in order after the hook returns,
 stops at acceptance, and owns redisplay and read finalization.
 
+During an active read, the host can call `ReadLineSession::write_message` to
+post UTF-8 text below the rendered line. Unlike
+`CommandEditor::message`, this writes synchronously rather than queuing a
+command operation. The editor appends CRLF and redraws the prompt and buffer
+at the editing position without advancing input or changing history, the mark,
+or key deadlines. If completion is waiting for an answer, the confirmation or
+pager prompt is shown again and still receives the next input. Pass display
+text without cursor-moving controls or a final newline; use CRLF for internal
+line breaks. The method exposes neither the terminal backend nor arbitrary
+terminal operations. Success leaves the read active; an I/O failure ends it
+and runs terminal-mode cleanup, as with `feed` and `poll`. Calls after the
+session ends fail without output.
+
 The default `expand_history` implementation runs sushline's built-in history
 expander with the `HistoryExpansionContext::expansion_state` session and returns
 `HistoryExpansion`, including print-only status. Embedders that want to suppress

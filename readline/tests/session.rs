@@ -3,8 +3,9 @@ mod common;
 use common::MemoryTerminal;
 use readline::{
     CompletionCandidate, CompletionRequest, CompletionResponse, Config, Editor, History, Hooks,
-    InputrcPath, Prompt, ReadlineResult, TerminalEvent,
+    InputrcPath, Prompt, ReadlineError, ReadlineResult, TerminalEvent,
 };
+use std::io;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -53,6 +54,56 @@ fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
 }
 
 #[test]
+fn host_message_redraws_the_line_without_changing_the_edit_or_history() {
+    let mut editor = editor(24);
+    editor.history_mut().push("previous");
+    editor.history_mut().reset_cursor();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    // Edit a recalled entry, leaving point before the final character.
+    assert_eq!(
+        read.feed(bytes(b"\x10\x02X"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    read.write_message("café").unwrap();
+    assert_eq!(read.feed(bytes(b"!"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"previouX!s".to_vec()))
+    );
+    assert!(read.write_message("not written").is_err());
+    drop(read);
+
+    let terminal = editor.terminal();
+    assert_eq!(
+        terminal.out,
+        "> > previous> previous> previouXs\r\ncafé\r\n> previouXs> previouX!s\r\n"
+    );
+    assert_eq!(
+        terminal.moved_columns,
+        [0, 2, 0, 10, 0, 9, 0, 10, 0, 10, 0, 11]
+    );
+    assert_eq!(editor.history().where_history(), 0);
+    assert_eq!(editor.history().entries().len(), 1);
+    assert_eq!(editor.history().entries()[0].line(), "previous");
+}
+
+#[test]
+fn failed_host_message_ends_the_session_and_restores_terminal_modes() {
+    let mut editor = editor(24);
+    editor.terminal_mut().fail_on_write = Some("failed message");
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert!(matches!(
+        read.write_message("failed message"),
+        Err(ReadlineError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe
+    ));
+    assert!(read.poll(&mut ()).is_err());
+    drop(read);
+    assert_eq!(editor.terminal().restores, 1);
+}
+
+#[test]
 fn host_can_wait_for_a_partial_key_and_cancel_or_finish_the_stream() {
     let mut editor = editor(24);
     editor
@@ -65,6 +116,8 @@ fn host_can_wait_for_a_partial_key_and_cancel_or_finish_the_stream() {
     assert_eq!(read.feed(bytes(b"\x1b"), &mut ()).unwrap(), Poll::Pending);
     let before = read.next_timeout().unwrap();
     assert!(before <= Duration::from_secs(60));
+    read.write_message("still waiting").unwrap();
+    assert!(read.next_timeout().unwrap() <= before);
     assert_eq!(
         read.feed(TerminalEvent::Wakeup, &mut ()).unwrap(),
         Poll::Pending
@@ -115,18 +168,24 @@ fn completion_confirmation_and_pager_wait_for_host_events() {
         Poll::Pending
     );
     assert_eq!(read.poll(&mut Completions).unwrap(), Poll::Pending);
+    read.write_message("waiting for confirmation").unwrap();
     assert_eq!(
         read.feed(bytes(b"y"), &mut Completions).unwrap(),
         Poll::Pending
     );
+    read.write_message("waiting for pager").unwrap();
     assert_eq!(
         read.feed(bytes(b"qhello\r"), &mut Completions).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"hello".to_vec()))
     );
     drop(read);
     let output = &editor.terminal().out;
-    assert!(output.contains("Display all 2 possibilities?"));
-    assert!(output.contains("--More--"));
+    assert!(
+        output.contains(
+            "\r\nwaiting for confirmation\r\n> \r\nDisplay all 2 possibilities? (y or n)"
+        )
+    );
+    assert!(output.contains("\r\nwaiting for pager\r\n> \r\n--More--"));
     assert!(!output.contains("second"));
 }
 

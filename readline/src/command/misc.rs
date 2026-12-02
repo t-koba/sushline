@@ -191,8 +191,12 @@ where
             }
             EditCommand::PrintLastKbdMacro => {
                 if let Some(macro_bytes) = &state.macro_state.last_keyboard_macro {
-                    let display =
-                        crate::keymap::KeySequence::new(macro_bytes.clone()).display_inputrc_body();
+                    let display = hooks
+                        .display_keyboard_macro(macro_bytes)
+                        .unwrap_or_else(|| {
+                            crate::keymap::KeySequence::new(macro_bytes.clone())
+                                .display_inputrc_body()
+                        });
                     self.write_below_rendered_line(state, &display)?;
                     self.write_tracked_newline(state)?;
                 }

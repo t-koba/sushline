@@ -123,6 +123,14 @@ pub trait Hooks {
         None
     }
 
+    /// Returns application-selected text for displaying a completed keyboard macro.
+    ///
+    /// The editor writes the text below the current line and appends its normal
+    /// newline. Returning `None` uses the inputrc-escaped macro representation.
+    fn display_keyboard_macro(&mut self, _macro_bytes: &[u8]) -> Option<String> {
+        None
+    }
+
     /// Allows the embedder to intercept an editing command.
     fn on_command(&mut self, _context: CommandContext<'_>) -> Option<Edit> {
         None

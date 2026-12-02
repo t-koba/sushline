@@ -35,6 +35,33 @@ fn line_with_history(
 }
 
 #[test]
+fn print_last_keyboard_macro_uses_application_display_hook() {
+    struct MacroDisplayHook {
+        seen: Option<Vec<u8>>,
+    }
+
+    impl Hooks for MacroDisplayHook {
+        fn display_keyboard_macro(&mut self, macro_bytes: &[u8]) -> Option<String> {
+            self.seen = Some(macro_bytes.to_vec());
+            Some("custom macro display".to_string())
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"\x18(\x01X\x18)\x0f\r".to_vec(),
+    )]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str(r#""\C-o": print-last-kbd-macro"#)
+        .unwrap();
+    let mut hooks = MacroDisplayHook { seen: None };
+
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"X".to_vec()));
+    assert_eq!(hooks.seen, Some(b"\x01X".to_vec()));
+    assert!(line.terminal().out.contains("custom macro display"));
+}
+
+#[test]
 fn default_history_expansion_is_builtin_and_hooks_can_pass_through() {
     let result = line_with_history(
         vec![

@@ -284,6 +284,25 @@ def run(harness):
         for i, suffixes in enumerate(permutations((x, ff, aa, a9)), 1):
             check_prefix_case(f"two valid completions among four {i}", suffixes, b"\xff\xc3", b"\xff")
 
+        # Filesystem enumeration cannot supply the same candidate twice. Use
+        # generators on both sides and invoke export-completions in each editor.
+        repeated = (b"./match-\xc3\xa9", b"./match-\xc3x", b"./match-\xc3\xaa", b"./match-\xc3\xa9")
+        rows = b"./match-\xc3x\n./match-\xc3\xa9\n./match-\xc3\xaa\n"
+        for locale, prefix in (("C", b"./match-\xc3"), ("C.UTF-8", b"./match-")):
+            label = f"duplicate in generated sequence; locale {locale}"
+            duplicate_env = {**env, "LC_ALL": locale}
+            gnu_env = {**duplicate_env, "READLINE_PROBE_DUPLICATE_MATCHES": "1"}
+            sushline_env = {**duplicate_env, "SUSHLINE_FILENAME_COMPLETIONS": b"\n".join(repeated)}
+            gnu = gnu_records(
+                measure(f"GNU Readline ({label})", probe, no_candidates, gnu_env), expected_library
+            )
+            sushline = sushline_records(
+                measure(f"Sushline ({label})", harness, no_candidates, sushline_env)
+            )
+            expected = b"4\n./mat\n6:11\n" + prefix + b"\n" + rows
+            require(gnu == expected, f"GNU Readline ({label}): expected {expected!r}, got {gnu!r}")
+            require(sushline == expected, f"Sushline ({label}): expected {expected!r}, got {sushline!r}")
+
         # Keep symlink targets out of the candidate set and leave the normal fixture intact.
         special = root / "special"
         special.mkdir()

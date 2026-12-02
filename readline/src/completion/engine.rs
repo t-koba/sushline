@@ -55,8 +55,7 @@ where
         }
 
         let mut edit = self.completion_edit(state, hooks);
-        let response =
-            self.completion_response(state, key, completion_type, &mut edit, hooks, true);
+        let response = self.completion_response(state, key, completion_type, &mut edit, hooks);
         match completion_type {
             CompletionType::PossibleCompletions
             | CompletionType::PossibleCommandCompletions
@@ -135,18 +134,15 @@ where
         completion_type: CompletionType,
         edit: &mut CompletionEdit,
         hooks: &mut impl Hooks,
-        sort_candidates: bool,
     ) -> CompletionResponse {
         let mut response =
             self.generate_completion_response(state, key, completion_type, edit, hooks);
-        if sort_candidates {
-            sort_completion_response(&mut response);
-        }
+        sort_completion_response(&mut response);
         dedup_completion_response(&mut response);
         response
     }
 
-    fn generate_completion_response(
+    pub(super) fn generate_completion_response(
         &mut self,
         state: &EditorState,
         key: &[u8],

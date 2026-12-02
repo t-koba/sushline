@@ -1,7 +1,7 @@
 use readline::{
-    Config, Editor, History, HistoryExpansion, HistoryExpansionContext, Hooks, Prompt,
-    PromptEscapes, ReadlineResult, SigintPolicy, Terminal, TerminalIo,
-    expand_history_with_status_with_state,
+    CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, Config, Editor,
+    History, HistoryExpansion, HistoryExpansionContext, Hooks, Prompt, PromptEscapes,
+    ReadlineResult, SigintPolicy, Terminal, TerminalIo, expand_history_with_status_with_state,
 };
 use std::cell::LazyCell;
 use std::ffi::OsString;
@@ -11,6 +11,25 @@ use std::{fs, path::Path};
 struct HarnessApplication;
 
 impl Hooks for HarnessApplication {
+    fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        // The export oracle supplies newline-separated raw filename candidates.
+        let candidates = std::env::var_os("SUSHLINE_FILENAME_COMPLETIONS")?;
+        Some(CompletionResponse {
+            candidates: candidates
+                .as_encoded_bytes()
+                .split(|&byte| byte == b'\n')
+                .map(|replacement| CompletionCandidate {
+                    replacement: replacement.to_vec(),
+                    display: None,
+                })
+                .collect(),
+            options: CompletionOptions {
+                filenames: true,
+                ..Default::default()
+            },
+        })
+    }
+
     fn command_names(&mut self) -> Vec<Vec<u8>> {
         let mut names = vec![b"echo".to_vec()];
         for dir in std::env::var_os("PATH")

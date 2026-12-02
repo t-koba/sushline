@@ -1,5 +1,7 @@
 use crate::completion::builtin::visible_stats_marker_bytes;
-use crate::completion::display::{common_prefix_bytes, sort_completion_response};
+use crate::completion::display::{
+    common_prefix_bytes, dedup_completion_response, sort_completion_response,
+};
 use crate::completion::filename::{
     FilenameOptions, escape_filename_control_bytes, filename_directory_completion,
 };
@@ -20,24 +22,29 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         let mut edit = self.completion_edit(state, hooks);
-        // Readline computes the export prefix in generation order, before sorting rows.
-        let mut response = self.completion_response(
+        let mut response = self.generate_completion_response(
             state,
             key,
             CompletionType::Complete,
             &mut edit,
             hooks,
-            false,
         );
-        let filename_options = FilenameOptions::from_variables(&self.variables);
-        let visible_stats = self.variable_is_on("visible-stats");
-        let mut matches = Vec::new();
-        if response.candidates.len() > 1 {
-            let prefix = exported_common_prefix_bytes(
+        // Readline computes the prefix from generation order, including duplicates.
+        let prefix = (response.candidates.len() > 1).then(|| {
+            exported_common_prefix_bytes(
                 &response.candidates,
                 response.options.filenames,
                 self.variables.utf8_locale(),
-            );
+            )
+        });
+        // Keep each first candidate and its display sort key, as before.
+        dedup_completion_response(&mut response);
+        sort_completion_response(&mut response);
+
+        let filename_options = FilenameOptions::from_variables(&self.variables);
+        let visible_stats = self.variable_is_on("visible-stats");
+        let mut matches = Vec::new();
+        if let Some(prefix) = prefix.filter(|_| response.candidates.len() > 1) {
             matches.push(exported_candidate_bytes(
                 &edit.word_bytes,
                 &prefix,
@@ -46,7 +53,6 @@ where
                 visible_stats,
             ));
         }
-        sort_completion_response(&mut response);
         matches.extend(response.candidates.iter().map(|candidate| {
             exported_candidate_bytes(
                 &edit.word_bytes,

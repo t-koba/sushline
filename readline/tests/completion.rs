@@ -2200,7 +2200,7 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
 }
 
 #[test]
-fn export_completions_writes_machine_readable_records() {
+fn export_completions_sorts_unique_rows_using_first_display_key() {
     struct Hook;
     impl Hooks for Hook {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
@@ -2208,15 +2208,15 @@ fn export_completions_writes_machine_readable_records() {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate {
+                        replacement: b"alpha".to_vec(),
+                        display: Some("zulu display".to_string()),
+                    },
+                    CompletionCandidate {
                         replacement: b"alpine".to_vec(),
                         display: None,
                     },
                     CompletionCandidate {
                         replacement: b"alpha".to_vec(),
-                        display: Some("alpha display".to_string()),
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpine".to_vec(),
                         display: Some("aardvark duplicate display".to_string()),
                     },
                 ],
@@ -2234,11 +2234,11 @@ fn export_completions_writes_machine_readable_records() {
     line.load_inputrc_str("\"\\C-o\": export-completions")
         .unwrap();
     let _ = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    // Deduplicate before sorting: the later display key must not move alpine ahead of alpha.
+    // Use the first display key for alpha, so it sorts after alpine despite the later duplicate.
     assert!(
         line.terminal()
             .out
-            .contains("\r\n3\nal\n0:2\nalp\nalpha\nalpine\n")
+            .contains("\r\n3\nal\n0:2\nalp\nalpine\nalpha\n")
     );
 }
 

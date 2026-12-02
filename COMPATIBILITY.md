@@ -83,7 +83,12 @@ valid scalars at that boundary. For the four suffixes beginning with
 Of the 24 generation-order permutations, 12 have the two valid scalars
 adjacent and drop the lead; the other 12 retain it. `C` retains it regardless
 of order. Both locales retain it when only one candidate completes a valid
-scalar. Exported candidate rows remain sorted and accepted input is unchanged.
+scalar. A direct Readline 8.3 generator and a Sushline completion hook supply
+`[b'./match-\xc3\xa9', b'./match-\xc3x', b'./match-\xc3\xaa', b'./match-\xc3\xa9']`
+to `export-completions`. In `C.UTF-8`, the adjacent `\xc3\xaa` and repeated
+`\xc3\xa9` make the prefix row `b'./match-'`; in `C`, it is `b'./match-\xc3'`.
+Both locales report four records (the prefix plus three sorted unique
+candidates), word `./mat`, byte range `6:11`, and accepted line `probe ./mat`.
 These fixtures do not establish general Unicode or display parity.
 Filename quoting, tilde expansion, and display beyond
 measured cases depend on the application, platform, or locale; comparisons cover

@@ -29,6 +29,50 @@ fn default_filename_completion_generates_candidates() {
     assert!(response.candidates[0].replacement.ends_with(b"alpha-file"));
 }
 
+#[cfg(unix)]
+#[test]
+fn export_completions_uses_duplicates_to_compute_the_prefix() {
+    use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
+
+    struct Hook;
+    impl Hooks for Hook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: [
+                    b"./match-\xc3\xa9".as_slice(),
+                    b"./match-\xc3x",
+                    b"./match-\xc3\xaa",
+                    b"./match-\xc3\xa9",
+                ]
+                .into_iter()
+                .map(|bytes| CompletionCandidate::plain(bytes.to_vec()))
+                .collect(),
+                options: CompletionOptions {
+                    filenames: true,
+                    ..Default::default()
+                },
+            })
+        }
+    }
+
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"probe ./mat\x0f\r".to_vec())])
+            .with_utf8_byte_io();
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("set mark-directories off\n\"\\C-o\": export-completions")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut Hook).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"probe ./mat".to_vec()));
+    // MemoryTerminal renders invalid bytes lossily; the oracle checks raw bytes.
+    assert!(
+        line.terminal()
+            .out
+            .contains("\r\n4\n./mat\n6:11\n./match-\n./match-�x\n./match-é\n./match-ê\n"),
+        "{:?}",
+        line.terminal().out
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn filename_completion_preserves_non_utf8_names_as_raw_bytes() {

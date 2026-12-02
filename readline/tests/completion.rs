@@ -828,7 +828,7 @@ fn menu_complete_replaces_previous_candidate() {
 }
 
 #[test]
-fn menu_complete_wraps_to_common_prefix_at_end() {
+fn menu_complete_wraps_to_empty_common_prefix_without_erasing_input() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"a".to_vec()),
         TerminalEvent::Bytes(vec![0x0f]),
@@ -843,7 +843,7 @@ fn menu_complete_wraps_to_common_prefix_at_end() {
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    assert_eq!(result, ReadlineResult::Line(b"a".to_vec()));
 }
 
 #[test]
@@ -1172,6 +1172,50 @@ fn menu_complete_display_prefix_is_first_menu_choice() {
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line("alpha".as_bytes().to_vec()));
+}
+
+#[test]
+fn menu_complete_empty_common_prefix_preserves_original_word() {
+    struct EmptyPrefixCompletion;
+
+    impl Hooks for EmptyPrefixCompletion {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate {
+                        replacement: b"alpha".to_vec(),
+                        display: None,
+                    },
+                    CompletionCandidate {
+                        replacement: b"alpine".to_vec(),
+                        display: None,
+                    },
+                ],
+                common_prefix: Some(Vec::new()),
+                options: CompletionOptions::default(),
+            })
+        }
+    }
+
+    for (input, expected) in [
+        (b"al\x0f\r".as_slice(), b"al".as_slice()),
+        (b"al\x0f\x0f\x0f\x0f\r".as_slice(), b"al".as_slice()),
+        (b"'al\x0f\r".as_slice(), b"'al".as_slice()),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+        let mut editor = Editor::new(Config::default(), terminal, History::new());
+        editor
+            .load_inputrc_str("\"\\C-o\": menu-complete\nset menu-complete-display-prefix on")
+            .unwrap();
+
+        assert_eq!(
+            editor
+                .read_line(Prompt::new("> "), &mut EmptyPrefixCompletion)
+                .unwrap(),
+            ReadlineResult::Line(expected.to_vec()),
+            "input: {input:?}"
+        );
+    }
 }
 
 #[test]

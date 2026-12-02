@@ -326,13 +326,11 @@ where
         next_byte: Option<u8>,
     ) -> (Vec<u8>, bool, usize, bool) {
         if next_index == 0 {
-            return (
-                self.requote_common_prefix(response, &context.edit, completion_type, hooks)
-                    .unwrap_or_default(),
-                false,
-                0,
-                false,
-            );
+            // No prefix to insert means preserving the original raw word, not erasing it.
+            let replacement = self
+                .requote_common_prefix(response, &context.edit, completion_type, hooks)
+                .unwrap_or_else(|| context.original.clone());
+            return (replacement, false, 0, false);
         }
         let candidate = &response.candidates[next_index - 1];
         let CompletionReplacement {

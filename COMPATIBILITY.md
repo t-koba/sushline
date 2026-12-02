@@ -74,13 +74,14 @@ and DEL (`^?`), including a common-prefix row containing TAB; accepted input
 remains `probe ./mat`. For valid UTF-8 names `match-é` and `match-ê`, the paired
 fixture also preserves only complete characters in the common-prefix row under
 `C.UTF-8`, while `C` retains the measured partial prefix byte; this is not a
-Unicode-width probe. In the paired GNU Readline 8.3/Sushline export fixture,
-three raw basenames ending in `b'\xff\xc3\xa9'`, `b'\xff\xc3\xaa'`, and
-`b'\xff\xc3\xff'` produce the prefix `b'./match-\xff'` in `C.UTF-8` and
-`b'./match-\xff\xc3'` in `C`, while the measured one-valid/one-invalid
-two-candidate control retains `b'./match-\xff\xc3'` in both locales.
-These are selected cases, not a claim about general Unicode
-display. Filename quoting, tilde expansion, and display beyond
+Unicode-width probe. In paired GNU Readline 8.3/Sushline fixtures
+with a raw `0xff` before the split scalar, `C.UTF-8` exports `b'./match-\xff'`
+when two of three or two of four candidates complete a valid scalar; `C`
+retains `b'./match-\xff\xc3'`. The four-candidate result holds in both creation
+orders. With only one valid completion among two or three candidates, both
+locales retain the raw lead byte. Candidate records and accepted input are
+unchanged. These fixtures do not establish general Unicode or display parity.
+Filename quoting, tilde expansion, and display beyond
 measured cases depend on the application, platform, or locale; comparisons cover
 selected cases only.
 

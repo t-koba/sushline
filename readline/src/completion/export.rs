@@ -85,7 +85,7 @@ fn exported_common_prefix_bytes(
     };
     let start = tail_start + offset;
     let width = prefix[start].leading_ones() as usize;
-    // A split only counts when a strict majority complete a valid scalar.
+    // Trim the split only when at least two candidates complete a valid scalar.
     if width > prefix.len() - start
         && width <= 4
         && candidates
@@ -96,8 +96,9 @@ fn exported_common_prefix_bytes(
                     .get(start..start + width)
                     .is_some_and(|scalar| std::str::from_utf8(scalar).is_ok())
             })
+            .take(2)
             .count()
-            > candidates.len() / 2
+            == 2
     {
         prefix.truncate(start);
     }
@@ -309,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn common_prefix_export_trims_scalars_split_in_a_strict_majority_of_filenames() {
+    fn common_prefix_export_trims_split_scalars_completed_by_at_least_two_filenames() {
         type Bytes = &'static [u8];
         let cases: &[(&[Bytes], Bytes, Bytes)] = &[
             (&[b"\xc3\xa9", b"\xc3\xaa"], b"\xc3", b""),
@@ -320,7 +321,22 @@ mod tests {
                 b"\xff",
             ),
             (
+                &[
+                    b"\xff\xc3\xa9",
+                    b"\xff\xc3\xaa",
+                    b"\xff\xc3\xff",
+                    b"\xff\xc3x",
+                ],
+                b"\xff\xc3",
+                b"\xff",
+            ),
+            (
                 &[b"\xff\xc3\xa9", b"\xff\xc3\xff"],
+                b"\xff\xc3",
+                b"\xff\xc3",
+            ),
+            (
+                &[b"\xff\xc3\xa9", b"\xff\xc3\xff", b"\xff\xc3x"],
                 b"\xff\xc3",
                 b"\xff\xc3",
             ),

@@ -225,34 +225,15 @@ def run(harness):
                 require(gnu == expected, f"Unexpected GNU Readline ({label}) records: {gnu!r}")
                 require(sushline == expected, f"Unexpected Sushline ({label}) records: {sushline!r}")
 
-        prefix_cases = (
-            ("split scalar", (b"\xc3\xa9", b"\xc3\xaa"), b"\xc3", b""),
-            ("split three-byte scalar", (b"\xe2\x82\xac", b"\xe2\x82\xbd"), b"\xe2\x82", b""),
-            ("split four-byte scalar", (b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x83"), b"\xf0\x9f\x98", b""),
-            ("split scalar after raw byte", (b"\xff\xc3\xa9", b"\xff\xc3\xaa"), b"\xff\xc3", b"\xff"),
-            (
-                "majority split after raw byte",
-                (b"\xff\xc3\xa9", b"\xff\xc3\xaa", b"\xff\xc3\xff"),
-                b"\xff\xc3", b"\xff",
-            ),
-            ("mixed pair after raw byte", (b"\xff\xc3\xa9", b"\xff\xc3\xff"), b"\xff\xc3", b"\xff\xc3"),
-            ("invalid continuations", (b"\xc3x", b"\xc3y"), b"\xc3", b"\xc3"),
-            ("candidate ends at lead byte", (b"\xc3", b"\xc3\xa9"), b"\xc3", b"\xc3"),
-        )
-        for case, suffixes, c_prefix, utf8_prefix in prefix_cases:
+        def check_prefix_case(case, suffixes, c_expected, utf8_expected):
             prefix_case = root / case
             prefix_case.mkdir()
-            candidates = tuple(b"./match-" + suffix for suffix in suffixes)
-            for candidate in candidates:
-                path = os.path.join(os.fsencode(prefix_case), candidate)
+            for suffix in suffixes:
+                path = os.path.join(os.fsencode(prefix_case), b"match-" + suffix)
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
                 os.close(fd)
-            for locale, prefix in (("C", c_prefix), ("C.UTF-8", utf8_prefix)):
+            for locale, expected in (("C", c_expected), ("C.UTF-8", utf8_expected)):
                 prefix_env = {**env, "LC_ALL": locale}
-                expected = b"\n".join((
-                    str(len(candidates) + 1).encode(), b"./mat", b"6:11", b"./match-" + prefix,
-                    *candidates, b"",
-                ))
                 label = f"{case}; locale {locale}"
                 gnu = gnu_records(
                     measure(f"GNU Readline ({label})", probe, prefix_case, prefix_env),
@@ -263,6 +244,54 @@ def run(harness):
                 )
                 require(gnu == expected, f"Unexpected GNU Readline ({label}) records: {gnu!r}")
                 require(sushline == expected, f"Unexpected Sushline ({label}) records: {sushline!r}")
+
+        prefix_cases = (
+            ("split scalar", (b"\xc3\xa9", b"\xc3\xaa"), b"\xc3", b""),
+            ("split three-byte scalar", (b"\xe2\x82\xac", b"\xe2\x82\xbd"), b"\xe2\x82", b""),
+            ("split four-byte scalar", (b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x83"), b"\xf0\x9f\x98", b""),
+            ("split scalar after raw byte", (b"\xff\xc3\xa9", b"\xff\xc3\xaa"), b"\xff\xc3", b"\xff"),
+            (
+                "two valid completions among three after raw byte",
+                (b"\xff\xc3\xa9", b"\xff\xc3\xaa", b"\xff\xc3\xff"),
+                b"\xff\xc3", b"\xff",
+            ),
+            ("mixed pair after raw byte", (b"\xff\xc3\xa9", b"\xff\xc3\xff"), b"\xff\xc3", b"\xff\xc3"),
+            ("invalid continuations", (b"\xc3x", b"\xc3y"), b"\xc3", b"\xc3"),
+            ("candidate ends at lead byte", (b"\xc3", b"\xc3\xa9"), b"\xc3", b"\xc3"),
+        )
+        for case, suffixes, c_prefix, utf8_prefix in prefix_cases:
+            candidates = tuple(b"./match-" + suffix for suffix in suffixes)
+            c_expected, utf8_expected = (
+                b"\n".join((
+                    str(len(candidates) + 1).encode(), b"./mat", b"6:11", b"./match-" + prefix,
+                    *candidates, b"",
+                ))
+                for prefix in (c_prefix, utf8_prefix)
+            )
+            check_prefix_case(case, suffixes, c_expected, utf8_expected)
+
+        four_suffixes = (b"\xff\xc3\xa9", b"\xff\xc3\xaa", b"\xff\xc3\xff", b"\xff\xc3x")
+        four_rows = (
+            b"./match-\xff\xc3x\n./match-\xff\xc3\xa9\n"
+            b"./match-\xff\xc3\xaa\n./match-\xff\xc3\xff\n"
+        )
+        four_c = b"5\n./mat\n6:11\n./match-\xff\xc3\n" + four_rows
+        four_utf8 = b"5\n./mat\n6:11\n./match-\xff\n" + four_rows
+        for order, suffixes in (("forward", four_suffixes), ("reverse", four_suffixes[::-1])):
+            check_prefix_case(
+                f"two valid completions among four; {order} creation", suffixes, four_c, four_utf8,
+            )
+
+        one_of_three = (
+            b"4\n./mat\n6:11\n./match-\xff\xc3\n"
+            b"./match-\xff\xc3x\n./match-\xff\xc3\xa9\n./match-\xff\xc3\xff\n"
+        )
+        check_prefix_case(
+            "one valid completion among three",
+            (b"\xff\xc3\xa9", b"\xff\xc3\xff", b"\xff\xc3x"),
+            one_of_three,
+            one_of_three,
+        )
 
         # Keep symlink targets out of the candidate set and leave the normal fixture intact.
         special = root / "special"

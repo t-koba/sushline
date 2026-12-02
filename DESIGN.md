@@ -141,10 +141,12 @@ expansion, programmable and default completion, candidate filtering,
 match-list display, completion quoting, glob expansion, command/user/host/variable
 name sources, completion/editing word breaks, and shell word spans/words.
 
-`BindApi` and inputrc configure built-in function bindings and can bind named
-application commands. `Hooks::on_command` receives the name with a read-only
-context and queues changes through `CommandEditor`; it has no function pointer,
-mutable editor, or terminal handle. `KeyMapName` exposes the built-in maps, but
+`BindApi` and inputrc configure built-in function bindings and select the
+built-in maps. `BindApi::bind_application_command` and its `bind -x` operation
+install named application commands; inputrc does not install them.
+`Hooks::on_command` receives the name with a read-only context and queues
+changes through `CommandEditor`; it has no function pointer, mutable editor, or
+terminal handle. `KeyMapName` exposes the built-in maps, but
 application-defined keymap creation and registration are not public.
 
 ## Editor Runtime State

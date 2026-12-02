@@ -38,70 +38,87 @@ as bytes; tested line-ending behavior does not imply general CRLF support.
 ### Completion
 
 The editor handles candidate insertion, listing and pagination, menu cycling,
-and filename completion with built-in quoting. Rust hooks can supply
-programmable and application-default candidates, name sources, word boundaries,
-and quoting or glob policy. `Hooks::rewrite_filename_prefix` can change the
-prefix used by built-in filesystem completion without changing the directory
-or the spelling of matches. `export-completions` reports candidates and a
-byte range; paired cases check its records and the accepted line. Pinned Linux
-Readline 8.3 fixtures report `/` on ordinary directory records in both
-measured flag families: `visible-stats on` with `mark-directories off`, and
-`visible-stats off` with `mark-directories on`. In the latter setting, the
-measured symlinked directory also receives `/` under both
-`mark-symlinked-directories` settings. With `visible-stats` on, symlinks
+filename completion, and built-in quoting. Rust hooks can supply programmable
+and application-default candidates, name sources, word boundaries, and quoting
+or glob policy. `Hooks::rewrite_filename_prefix` can change the prefix used by
+built-in filesystem completion without changing the directory or match
+spellings. `export-completions` reports candidates and a byte range; paired cases check
+its records and the accepted line.
+
+#### Exported filename suffixes
+
+Pinned Linux Readline 8.3 filename fixtures report `/` on ordinary directory
+records in both measured flag families: `visible-stats on` with
+`mark-directories off`, and `visible-stats off` with `mark-directories on`. In
+the latter setting, the measured symlinked directory also receives `/` under
+both `mark-symlinked-directories` settings. With `visible-stats` on, symlinks
 (including a symlink to a directory) receive `@` under both measured
 `mark-symlinked-directories` settings, executable files receive `*`, and a
-regular file receives no suffix. A paired case with `visible-stats on` and
-`mark-directories on` also marks the exported common-prefix row with `/`
-when that row names an existing directory. The special-files fixture reports
-`|` on a FIFO and `=` on a Unix-domain socket; it reports five export records
-(the common prefix plus four candidates), byte range `6:11`, and the accepted line
-`probe ./mat`; its complete ordered block is pinned under both measured
-`mark-symlinked-directories` settings. The expanded flag matrix includes the
-measured `visible-stats off` / `mark-directories off` case and pins its eight
-unsuffixed rows, byte range, and accepted line. Sushline applies these suffixes only to
-exported records, leaving candidate insertion and accepted input unchanged; the
-evidence covers only the measured Linux fixture types and settings. For one
-additional Linux fixture with basename byte `0xff`, the direct C-driver probe
-verifies the loaded GNU Readline 8.3 library and compares its records with
-Sushline, without a Bash host; both produce identical byte-escaped export
-blocks:
-`b'3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n'`; both accept
-`probe ./mat`. This does not establish general display of non-UTF-8 names. A
-separate paired direct C-driver fixture sets `LC_ALL` to `C` and `C.UTF-8` and
-checks caret-escaped records for LF (`^J`), TAB (`^I`), CR (`^M`), ESC (`^[`),
-and DEL (`^?`), including a common-prefix row containing TAB; accepted input
-remains `probe ./mat`. For valid UTF-8 names `match-é` and `match-ê`, the paired
-fixture also preserves only complete characters in the common-prefix row under
-`C.UTF-8`, while `C` retains the measured partial prefix byte; this is not a
-Unicode-width probe. In paired GNU Readline 8.3/Sushline filename fixtures
-with a raw `0xff` before a split `0xc3` lead, `C.UTF-8` drops the lead exactly
-when two adjacent candidates in filesystem enumeration order complete distinct
-valid scalars at that boundary. For the four suffixes beginning with
-`\xff\xc3`, the order of final bytes `[x, ff, aa, a9]` yields
-`b'./match-\xff'`, while `[x, aa, ff, a9]` yields `b'./match-\xff\xc3'`.
-Of the 24 generation-order permutations, 12 have the two valid scalars
-adjacent and drop the lead; the other 12 retain it. `C` retains it regardless
-of order. Both locales retain it when only one candidate completes a valid
-scalar. A direct Readline 8.3 generator and a Sushline completion hook supply
+regular file receives no suffix. A paired case with `visible-stats on` and `mark-directories on` also marks
+the exported common-prefix row with `/` when that row names an existing
+directory.
+
+The special-files fixture reports `|` on a FIFO and `=` on a Unix-domain
+socket. It has five export records (the common prefix plus four candidates),
+byte range `6:11`, and accepted line `probe ./mat`; its complete ordered block
+is pinned under both measured `mark-symlinked-directories` settings. The
+expanded flag matrix also pins the `visible-stats off` /
+`mark-directories off` case: eight unsuffixed rows, byte range, and accepted
+line. Sushline applies these suffixes only to exported records, leaving
+candidate insertion and accepted input unchanged. Evidence covers only the
+measured Linux fixture types and settings.
+
+#### Raw filename and control bytes
+
+For one additional Linux fixture with basename byte `0xff`, a direct C-driver
+probe verifies the loaded GNU Readline 8.3 library and compares its records
+with Sushline without a Bash host. Both produce identical byte-escaped export
+blocks: `b'3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n'`; both accept
+`probe ./mat`. This does not establish general display of non-UTF-8 names.
+
+A separate paired direct C-driver fixture sets `LC_ALL` to `C` and `C.UTF-8`
+and checks caret-escaped records for LF (`^J`), TAB (`^I`), CR (`^M`), ESC
+(`^[`), and DEL (`^?`), including a common-prefix row containing TAB; accepted
+input remains `probe ./mat`.
+
+#### Common-prefix behavior
+
+For valid UTF-8 names `match-é` and `match-ê`, the paired fixture preserves
+only complete characters in the common-prefix row under `C.UTF-8`, while `C`
+retains the measured partial prefix byte. This is not a Unicode-width probe.
+
+In paired GNU Readline 8.3/Sushline filename fixtures with a raw `0xff` before
+a split `0xc3` lead, `C.UTF-8` drops the lead exactly when two adjacent
+candidates in filesystem enumeration order complete distinct valid scalars at
+that boundary. For the four suffixes beginning with `\xff\xc3`, final-byte
+order `[x, ff, aa, a9]` yields `b'./match-\xff'`; `[x, aa, ff, a9]` yields
+`b'./match-\xff\xc3'`. Of 24 generation-order permutations, 12 have the two
+valid scalars adjacent and drop the lead; the other 12 retain it. `C` retains
+it regardless of order, and both locales retain it when only one candidate
+completes a valid scalar.
+
+A direct Readline 8.3 generator and Sushline completion hook also supply
 `[b'./match-\xc3\xa9', b'./match-\xc3x', b'./match-\xc3\xaa', b'./match-\xc3\xa9']`
 to `export-completions`. In `C.UTF-8`, the adjacent `\xc3\xaa` and repeated
-`\xc3\xa9` make the prefix row `b'./match-'`; in `C`, it is `b'./match-\xc3'`.
-Both locales report four records (the prefix plus three sorted unique
-candidates), word `./mat`, byte range `6:11`, and accepted line `probe ./mat`.
-For the generated sequence
+`\xc3\xa9` make the prefix row `b'./match-'`; in `C`, it is
+`b'./match-\xc3'`. Both locales report four records (the prefix plus three
+sorted unique candidates), word `./mat`, byte range `6:11`, and accepted line
+`probe ./mat`.
+
+For the sequence
 `[b'./match-\xc3\xa9x', b'./match-\xc3\xa9y', b'./match-\xc3x', b'./match-\xc3\xff']`,
 the adjacent valid completions at the split are both `é`. Both editors retain
 `b'./match-\xc3'` as the prefix row in `C` and `C.UTF-8` and report five records
 (the prefix plus four sorted candidates), with the same word, byte range, and
 accepted line.
+
 When these generators instead supply `./match-file` twice, both editors in `C`
 and `C.UTF-8` export the same block as with a single `./match-file` candidate:
 `b'1\n./mat\n6:11\n./match-file\n'`, with no separate prefix row. Both accept
-`probe ./mat`. These fixtures do not establish general Unicode or display parity.
-Filename quoting, tilde expansion, and display beyond
-measured cases depend on the application, platform, or locale; comparisons cover
-selected cases only.
+`probe ./mat`. These fixtures do not establish general Unicode or display
+parity. Filename quoting, tilde expansion, and display beyond measured cases
+depend on the application, platform, or locale; comparisons cover selected
+cases only.
 
 ### History expansion and storage
 

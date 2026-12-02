@@ -10,22 +10,26 @@
 #error The probe requires Readline 8.3 headers
 #endif
 
-static char *duplicate_match(const char *text, int state) {
-    static const char *const candidates[] = {
-        "./match-\xc3\xa9", "./match-\xc3x", "./match-\xc3\xaa", "./match-\xc3\xa9",
-    };
+static const char *const duplicate_candidates[] = {
+    "./match-\xc3\xa9", "./match-\xc3x", "./match-\xc3\xaa", "./match-\xc3\xa9", NULL,
+};
+
+static const char *const single_candidates[] = {
+    "./match-file", "./match-file", NULL,
+};
+
+static const char *const equal_scalar_candidates[] = {
+    "./match-\xc3\xa9x", "./match-\xc3\xa9y", "./match-\xc3x", "./match-\xc3\xff", NULL,
+};
+
+static const char *const *generated_candidates;
+
+static char *generate_match(const char *text, int state) {
     (void)text;
-    return (size_t)state < sizeof candidates / sizeof *candidates ? strdup(candidates[state]) : NULL;
+    return generated_candidates[state] ? strdup(generated_candidates[state]) : NULL;
 }
 
-static char *repeat_single_match(const char *text, int state) {
-    (void)text;
-    return state == 0 || state == 1 ? strdup("./match-file") : NULL;
-}
-
-static rl_compentry_func_t *generate_match;
-
-static char **duplicate_matches(const char *text, int start, int end) {
+static char **attempted_completion(const char *text, int start, int end) {
     (void)start;
     (void)end;
     rl_filename_completion_desired = 1;
@@ -44,10 +48,13 @@ int main(void) {
     if (rl_readline_version != RL_READLINE_VERSION) return EXIT_FAILURE;
     if (!setlocale(LC_ALL, "")) return EXIT_FAILURE;
 
-    const char *fixture = getenv("READLINE_PROBE_DUPLICATE_MATCHES");
+    const char *fixture = getenv("READLINE_PROBE_GENERATED_MATCHES");
     if (fixture) {
-        generate_match = strcmp(fixture, "single") == 0 ? repeat_single_match : duplicate_match;
-        rl_attempted_completion_function = duplicate_matches;
+        if (strcmp(fixture, "duplicate") == 0) generated_candidates = duplicate_candidates;
+        else if (strcmp(fixture, "single") == 0) generated_candidates = single_candidates;
+        else if (strcmp(fixture, "equal-scalar") == 0) generated_candidates = equal_scalar_candidates;
+        else return EXIT_FAILURE;
+        rl_attempted_completion_function = attempted_completion;
     }
 
     char *line = readline("probe> ");

@@ -286,13 +286,12 @@ def run(harness):
         for i, suffixes in enumerate(permutations((x, ff, aa, a9)), 1):
             check_prefix_case(f"two valid completions among four {i}", suffixes, b"\xff\xc3", b"\xff")
 
-        # Filesystem enumeration cannot supply the same candidate twice. Use
-        # generators on both sides and invoke export-completions in each editor.
+        # Generators preserve the exact input order and can repeat candidates.
         def check_generated_case(case, locale, fixture, candidates, expected):
             label = f"{case}; locale {locale}"
-            duplicate_env = {**env, "LC_ALL": locale}
-            gnu_env = {**duplicate_env, "READLINE_PROBE_DUPLICATE_MATCHES": fixture}
-            sushline_env = {**duplicate_env, "SUSHLINE_FILENAME_COMPLETIONS": b"\n".join(candidates)}
+            locale_env = {**env, "LC_ALL": locale}
+            gnu_env = {**locale_env, "READLINE_PROBE_GENERATED_MATCHES": fixture}
+            sushline_env = {**locale_env, "SUSHLINE_FILENAME_COMPLETIONS": b"\n".join(candidates)}
             gnu = gnu_records(
                 measure(f"GNU Readline ({label})", probe, no_candidates, gnu_env), expected_library
             )
@@ -304,12 +303,21 @@ def run(harness):
 
         repeated = (b"./match-\xc3\xa9", b"./match-\xc3x", b"./match-\xc3\xaa", b"./match-\xc3\xa9")
         rows = b"./match-\xc3x\n./match-\xc3\xa9\n./match-\xc3\xaa\n"
+        equal_scalar = (b"./match-\xc3\xa9x", b"./match-\xc3\xa9y", b"./match-\xc3x", b"./match-\xc3\xff")
+        equal_scalar_expected = (
+            b"5\n./mat\n6:11\n./match-\xc3\n"
+            b"./match-\xc3x\n./match-\xc3\xa9x\n./match-\xc3\xa9y\n./match-\xc3\xff\n"
+        )
         for locale, prefix in (("C", b"./match-\xc3"), ("C.UTF-8", b"./match-")):
             expected = b"4\n./mat\n6:11\n" + prefix + b"\n" + rows
-            check_generated_case("duplicate in generated sequence", locale, "1", repeated, expected)
+            check_generated_case("duplicate in generated sequence", locale, "duplicate", repeated, expected)
             check_generated_case(
                 "two copies of one filename candidate", locale, "single",
                 (b"./match-file", b"./match-file"), single_expected,
+            )
+            check_generated_case(
+                "adjacent equal scalars before malformed candidates", locale, "equal-scalar",
+                equal_scalar, equal_scalar_expected,
             )
 
         # Keep symlink targets out of the candidate set and leave the normal fixture intact.

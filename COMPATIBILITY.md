@@ -89,6 +89,12 @@ to `export-completions`. In `C.UTF-8`, the adjacent `\xc3\xaa` and repeated
 `\xc3\xa9` make the prefix row `b'./match-'`; in `C`, it is `b'./match-\xc3'`.
 Both locales report four records (the prefix plus three sorted unique
 candidates), word `./mat`, byte range `6:11`, and accepted line `probe ./mat`.
+For the generated sequence
+`[b'./match-\xc3\xa9x', b'./match-\xc3\xa9y', b'./match-\xc3x', b'./match-\xc3\xff']`,
+the adjacent valid completions at the split are both `é`. Both editors retain
+`b'./match-\xc3'` as the prefix row in `C` and `C.UTF-8` and report five records
+(the prefix plus four sorted candidates), with the same word, byte range, and
+accepted line.
 When these generators instead supply `./match-file` twice, both editors in `C`
 and `C.UTF-8` export the same block as with a single `./match-file` candidate:
 `b'1\n./mat\n6:11\n./match-file\n'`, with no separate prefix row. Both accept

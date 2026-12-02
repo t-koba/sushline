@@ -162,6 +162,7 @@ where
             },
         };
         let mut response = self.resolve_completion_response(&request, edit, hooks);
+        apply_extended_completion_options(&mut response);
         hooks.filter_completion_candidates(&request.context, &mut response.candidates);
         response
     }
@@ -232,7 +233,6 @@ where
         if builtin_filename_fallback {
             edit.select_builtin_filename(&filename_context, segment);
         }
-        apply_extended_completion_options(&mut response);
         response
     }
 

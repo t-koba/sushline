@@ -325,6 +325,64 @@ fn complete_none_and_bashdefault_use_default_complete() {
 }
 
 #[test]
+fn primary_and_default_completion_rewrite_candidates_before_filtering() {
+    struct CompletionHook {
+        use_default: bool,
+        filter_calls: usize,
+    }
+
+    fn response() -> CompletionResponse {
+        CompletionResponse {
+            candidates: vec![CompletionCandidate {
+                replacement: b"alpha".to_vec(),
+                display: None,
+            }],
+            options: CompletionOptions {
+                replacement_suffix: Some(b".rs".to_vec()),
+                nospace: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    impl Hooks for CompletionHook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            (!self.use_default).then(response)
+        }
+
+        fn default_complete(&mut self, _: &CompletionRequest) -> Option<CompletionResponse> {
+            self.use_default.then(response)
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _: &readline::CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].replacement_bytes(), b"alpha.rs");
+            self.filter_calls += 1;
+        }
+    }
+
+    for use_default in [false, true] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut line = Editor::new(config, terminal, History::new());
+        let mut hooks = CompletionHook {
+            use_default,
+            filter_calls: 0,
+        };
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(result, ReadlineResult::Line(b"alpha.rs".to_vec()));
+        assert_eq!(hooks.filter_calls, 1);
+    }
+}
+
+#[test]
 fn glob_expand_uses_byte_patterns() {
     struct GlobHook;
     impl Hooks for GlobHook {

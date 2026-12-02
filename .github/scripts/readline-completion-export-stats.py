@@ -214,6 +214,30 @@ def run(harness):
                 require(gnu == expected, f"Unexpected GNU Readline ({label}) records: {gnu!r}")
                 require(sushline == expected, f"Unexpected Sushline ({label}) records: {sushline!r}")
 
+        utf8_case = root / "utf8-common-prefix"
+        utf8_case.mkdir()
+        for name in (b"match-\xc3\xa9", b"match-\xc3\xaa"):
+            path = os.fsencode(utf8_case) + b"/" + name
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            os.close(fd)
+        for locale, prefix in (("C", b"./match-\xc3"), ("C.UTF-8", b"./match-")):
+            utf8_env = env.copy()
+            utf8_env["LC_ALL"] = locale
+            expected = (
+                b"3\n./mat\n6:11\n" + prefix + b"\n"
+                b"./match-\xc3\xa9\n./match-\xc3\xaa\n"
+            )
+            label = f"UTF-8 common prefix; locale {locale}"
+            gnu = gnu_records(
+                measure(f"GNU Readline ({label})", probe, utf8_case, utf8_env),
+                expected_library,
+            )
+            sushline = sushline_records(
+                measure(f"Sushline ({label})", harness, utf8_case, utf8_env)
+            )
+            require(gnu == expected, f"Unexpected GNU Readline ({label}) records: {gnu!r}")
+            require(sushline == expected, f"Unexpected Sushline ({label}) records: {sushline!r}")
+
         # Keep symlink targets out of the candidate set and leave the normal fixture intact.
         special = root / "special"
         special.mkdir()

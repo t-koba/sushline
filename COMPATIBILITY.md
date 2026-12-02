@@ -69,8 +69,11 @@ blocks:
 separate paired direct C-driver fixture sets `LC_ALL` to `C` and `C.UTF-8` and
 checks caret-escaped records for LF (`^J`), TAB (`^I`), CR (`^M`), ESC (`^[`),
 and DEL (`^?`), including a common-prefix row containing TAB; accepted input
-remains `probe ./mat`. These are selected ASCII controls, not a claim about
-general Unicode display. Filename quoting, tilde expansion, and display beyond
+remains `probe ./mat`. For valid UTF-8 names `match-é` and `match-ê`, the paired
+fixture also preserves only complete characters in the common-prefix row under
+`C.UTF-8`, while `C` retains the measured partial prefix byte; this is not a
+Unicode-width probe. These are selected cases, not a claim about general Unicode
+display. Filename quoting, tilde expansion, and display beyond
 measured cases depend on the application, platform, or locale; comparisons cover
 selected cases only.
 

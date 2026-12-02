@@ -26,7 +26,11 @@ where
         let visible_stats = self.variable_is_on("visible-stats");
         let mut matches = Vec::new();
         if response.candidates.len() > 1 {
-            let prefix = common_prefix_bytes(&response.candidates).unwrap_or_default();
+            let prefix = exported_common_prefix_bytes(
+                common_prefix_bytes(&response.candidates).unwrap_or_default(),
+                response.options.filenames,
+                self.variables.utf8_locale(),
+            );
             matches.push(exported_candidate_bytes(
                 &edit.word_bytes,
                 &prefix,
@@ -58,6 +62,21 @@ where
         state.completion.last_completion = Some(response);
         Ok(())
     }
+}
+
+fn exported_common_prefix_bytes(
+    mut prefix: Vec<u8>,
+    filenames: bool,
+    utf8_locale: bool,
+) -> Vec<u8> {
+    if filenames
+        && utf8_locale
+        && let Err(error) = std::str::from_utf8(&prefix)
+        && error.error_len().is_none()
+    {
+        prefix.truncate(error.valid_up_to());
+    }
+    prefix
 }
 
 fn exported_candidate_bytes(
@@ -95,7 +114,7 @@ fn append_exported_slash(candidate: &mut Vec<u8>) {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::exported_candidate_bytes;
+    use super::{exported_candidate_bytes, exported_common_prefix_bytes};
     use crate::completion::filename::FilenameOptions;
     use crate::variables::Variables;
     use std::os::unix::fs::PermissionsExt;
@@ -260,6 +279,31 @@ mod tests {
         assert_eq!(
             exported_candidate_bytes(b"./mat", b"./match-\n", false, &options, false),
             b"./match-\n",
+        );
+    }
+    #[test]
+    fn common_prefix_export_respects_utf8_boundaries_without_sanitizing_raw_bytes() {
+        let partial = b"./match-\xc3";
+        assert_eq!(
+            exported_common_prefix_bytes(partial.to_vec(), true, true),
+            b"./match-",
+        );
+        assert_eq!(
+            exported_common_prefix_bytes(partial.to_vec(), true, false),
+            partial,
+        );
+        assert_eq!(
+            exported_common_prefix_bytes(partial.to_vec(), false, true),
+            partial,
+        );
+        assert_eq!(
+            exported_common_prefix_bytes(b"./match-\xc3\xa9".to_vec(), true, true),
+            b"./match-\xc3\xa9",
+        );
+        let invalid = b"./match-\xff\xc3";
+        assert_eq!(
+            exported_common_prefix_bytes(invalid.to_vec(), true, true),
+            invalid,
         );
     }
 }

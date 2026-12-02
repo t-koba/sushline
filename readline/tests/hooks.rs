@@ -1072,6 +1072,7 @@ fn closed_ansi_c_safe_candidate_without_filename_option_is_unquoted() {
                     display: None,
                 }],
                 options: CompletionOptions {
+                    preserve_duplicates: false,
                     fullquote: self.fullquote,
                     ..CompletionOptions::default()
                 },
@@ -2777,6 +2778,7 @@ fn fullquote_only_changes_quoted_match_listing_for_ordinary_quotes() {
                     },
                 ],
                 options: CompletionOptions {
+                    preserve_duplicates: false,
                     fullquote: self.fullquote,
                     ..CompletionOptions::default()
                 },

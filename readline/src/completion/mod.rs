@@ -146,6 +146,10 @@ pub struct CompletionOptions {
     pub noquote: bool,
     /// Nosort.
     pub nosort: bool,
+    /// Preserve duplicate replacement candidates instead of keeping only the
+    /// first candidate for each replacement after sorting. False (the default)
+    /// keeps the existing first-occurrence behavior.
+    pub preserve_duplicates: bool,
     /// Bashdefault.
     pub bashdefault: bool,
     /// Default.

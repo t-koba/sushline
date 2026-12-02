@@ -335,6 +335,8 @@ LCD insertion, list-prefix decoration or abbreviation, brace completion, and
 exported matches. It is honored only when nonempty candidate sets all share it
 as a byte prefix; an invalid override falls back to the derived longest
 byte-prefix, and `Some(empty)` suppresses common-prefix insertion.
+`CompletionOptions::preserve_duplicates` opts out of replacement-byte
+deduplication; false keeps the existing first-occurrence behavior after sorting.
 `Hooks::completion_word_breaks` selects boundary bytes;
 `completion_word_break_is_quoted` can keep a specific raw-line position from
 splitting the word, including Windows native filename bounds, dynamic-history,

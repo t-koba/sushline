@@ -145,6 +145,50 @@ fn export_completions_uses_response_common_prefix_override() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn export_completions_can_preserve_duplicate_replacements() {
+    use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
+
+    struct Hook(bool);
+    impl Hooks for Hook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: [b"./match-alpha".as_slice(), b"./match-alpha"]
+                    .into_iter()
+                    .map(|bytes| CompletionCandidate {
+                        replacement: bytes.to_vec(),
+                        display: None,
+                    })
+                    .collect(),
+                options: CompletionOptions {
+                    preserve_duplicates: self.0,
+                    ..Default::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    for (preserve_duplicates, expected) in [(false, 1), (true, 3)] {
+        let terminal =
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"probe ./mat\x0f\r".to_vec())])
+                .with_utf8_byte_io();
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": export-completions")
+            .unwrap();
+        assert_eq!(
+            line.read_line(Prompt::new("> "), &mut Hook(preserve_duplicates))
+                .unwrap(),
+            ReadlineResult::Line(b"probe ./mat".to_vec())
+        );
+        assert_eq!(
+            line.terminal().out.matches("./match-alpha").count(),
+            expected
+        );
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn filename_completion_preserves_non_utf8_names_as_raw_bytes() {

@@ -1382,6 +1382,43 @@ fn completion_sort_removes_duplicate_replacements_even_when_display_differs() {
 }
 
 #[test]
+fn completion_can_preserve_duplicate_replacements_with_distinct_display_text() {
+    struct Hook;
+    impl Hooks for Hook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate {
+                        replacement: b"same".to_vec(),
+                        display: Some("first label".to_string()),
+                    },
+                    CompletionCandidate {
+                        replacement: b"same".to_vec(),
+                        display: Some("second label".to_string()),
+                    },
+                ],
+                options: CompletionOptions {
+                    preserve_duplicates: true,
+                    ..Default::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let mut editor = Editor::new(Config::default(), terminal, History::new());
+    editor
+        .load_inputrc_str(r#""\C-o": possible-completions"#)
+        .unwrap();
+    let _ = editor.read_line(Prompt::new(""), &mut Hook).unwrap();
+
+    let output = &editor.terminal().out;
+    assert!(output.contains("first label"), "{output:?}");
+    assert!(output.contains("second label"), "{output:?}");
+}
+
+#[test]
 fn completion_nosort_preserves_first_occurrence_but_still_removes_duplicates() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(vec![0x0f]),

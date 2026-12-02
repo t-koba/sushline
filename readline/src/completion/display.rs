@@ -84,6 +84,9 @@ pub(crate) fn sort_completion_response(response: &mut CompletionResponse) {
 }
 
 pub(crate) fn dedup_completion_response(response: &mut CompletionResponse) {
+    if response.options.preserve_duplicates {
+        return;
+    }
     let mut seen = HashSet::new();
     response
         .candidates
@@ -108,6 +111,7 @@ pub(crate) fn merge_completion_options(
     target.nospace |= source.nospace;
     target.noquote |= source.noquote;
     target.nosort |= source.nosort;
+    target.preserve_duplicates |= source.preserve_duplicates;
     target.filenames |= source.filenames;
     target.fullquote |= source.fullquote;
     target.plusdirs |= source.plusdirs;
@@ -656,8 +660,11 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{completion_columns, response_common_prefix_bytes};
-    use crate::completion::{CompletionCandidate, CompletionResponse};
+    use super::{
+        completion_columns, dedup_completion_response, merge_completion_options,
+        response_common_prefix_bytes,
+    };
+    use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
 
     fn response(prefix: Option<&[u8]>) -> CompletionResponse {
         CompletionResponse {
@@ -699,6 +706,30 @@ mod tests {
         raw.candidates[0].replacement = b"a\xff-one".to_vec();
         raw.candidates[1].replacement = b"a\xff-two".to_vec();
         assert_eq!(response_common_prefix_bytes(&raw), Some(b"a\xff".to_vec()));
+    }
+
+    #[test]
+    fn duplicate_retention_option_survives_fallback_merge_and_dedup() {
+        let mut options = CompletionOptions::default();
+        merge_completion_options(
+            &mut options,
+            CompletionOptions {
+                preserve_duplicates: true,
+                ..CompletionOptions::default()
+            },
+        );
+        assert!(options.preserve_duplicates);
+
+        let mut response = CompletionResponse {
+            candidates: vec![
+                CompletionCandidate::plain(b"same".to_vec()),
+                CompletionCandidate::plain(b"same".to_vec()),
+            ],
+            options,
+            ..CompletionResponse::default()
+        };
+        dedup_completion_response(&mut response);
+        assert_eq!(response.candidates.len(), 2);
     }
 
     #[test]

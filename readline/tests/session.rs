@@ -1,0 +1,155 @@
+mod common;
+
+use common::MemoryTerminal;
+use readline::{
+    CompletionCandidate, CompletionRequest, CompletionResponse, Config, Editor, History, Hooks,
+    InputrcPath, Prompt, ReadlineResult, TerminalEvent,
+};
+use std::task::Poll;
+use std::time::Duration;
+
+fn editor(rows: u16) -> Editor<MemoryTerminal> {
+    let mut terminal = MemoryTerminal::with_events(Vec::new());
+    terminal.reject_reads = true;
+    terminal.rows = rows;
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    Editor::new(config, terminal, History::new())
+}
+
+fn bytes(input: &[u8]) -> TerminalEvent {
+    TerminalEvent::Bytes(input.to_vec())
+}
+
+#[test]
+fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set enable-bracketed-paste on")
+        .unwrap();
+    let mut hooks = ();
+    let prompt = || Prompt::new("> ");
+    let mut read = editor.start_read_line(prompt(), &mut hooks).unwrap();
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"hello"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.feed(bytes(b"\rnext\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"hello".to_vec()))
+    );
+    assert!(read.poll(&mut hooks).is_err());
+    drop(read);
+    assert!(editor.terminal().out.ends_with("\x1b[?2004l"));
+
+    let mut read = editor.start_read_line(prompt(), &mut hooks).unwrap();
+    assert_eq!(
+        read.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"next".to_vec()))
+    );
+}
+
+#[test]
+fn host_can_wait_for_a_partial_key_and_cancel_or_finish_the_stream() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str(
+            "set enable-bracketed-paste on\nset keyseq-timeout 60000\n\"\\eX\": accept-line",
+        )
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(read.feed(bytes(b"\x1b"), &mut ()).unwrap(), Poll::Pending);
+    let before = read.next_timeout().unwrap();
+    assert!(before <= Duration::from_secs(60));
+    assert_eq!(
+        read.feed(TerminalEvent::Wakeup, &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert!(read.next_timeout().unwrap() <= before);
+    drop(read);
+    assert!(editor.terminal().out.ends_with("\x1b[?2004l"));
+
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"partial"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.feed(TerminalEvent::Eof, &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"partial".to_vec()))
+    );
+}
+
+#[test]
+fn completion_confirmation_and_pager_wait_for_host_events() {
+    struct Completions;
+    impl Hooks for Completions {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: ["first", "second"]
+                    .into_iter()
+                    .map(|text| CompletionCandidate {
+                        replacement: text.as_bytes().to_vec(),
+                        display: None,
+                    })
+                    .collect(),
+                options: Default::default(),
+            })
+        }
+    }
+    let mut editor = editor(2);
+    editor
+        .load_inputrc_str(
+            "set completion-query-items 1\nset page-completions on\nset completion-display-width 8",
+        )
+        .unwrap();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut Completions)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x1b?"), &mut Completions).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.poll(&mut Completions).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"y"), &mut Completions).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.feed(bytes(b"qhello\r"), &mut Completions).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"hello".to_vec()))
+    );
+    drop(read);
+    let output = &editor.terminal().out;
+    assert!(output.contains("Display all 2 possibilities?"));
+    assert!(output.contains("--More--"));
+    assert!(!output.contains("second"));
+}
+
+#[test]
+fn host_timeout_resolves_a_partial_key_sequence() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set keyseq-timeout 60000\n\"ab\": accept-line")
+        .unwrap();
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"a"), &mut hooks).unwrap(), Poll::Pending);
+    assert!(read.next_timeout().is_some());
+    assert_eq!(
+        read.feed(TerminalEvent::Timeout, &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"a".to_vec()))
+    );
+}

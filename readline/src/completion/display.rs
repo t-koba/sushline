@@ -298,25 +298,25 @@ use crate::completion::filename::{
     FilenameOptions, filename_directory_completion, filename_display_name, filename_ls_color_code,
 };
 use crate::editor::{Editor, ReadlineError};
-#[cfg(test)]
-use crate::prompt::Prompt;
 use crate::state::EditorState;
-use crate::terminal::{TerminalEvent, TerminalIo};
+use crate::terminal::TerminalIo;
 use crate::variables::BoolVariable;
+
+const MORE_PROMPT: &str = "--More--";
+
+#[derive(Debug)]
+pub(crate) enum CompletionDisplay {
+    Confirm {
+        filenames: Option<(CompletionResponse, Vec<u8>)>,
+        items: Vec<String>,
+    },
+    More(std::vec::IntoIter<String>),
+}
 
 impl<T> Editor<T>
 where
     T: TerminalIo,
 {
-    #[cfg(test)]
-    pub(crate) fn display_completions(
-        &mut self,
-        response: &CompletionResponse,
-    ) -> Result<(), ReadlineError> {
-        let mut state = EditorState::new(Prompt::new(""), None);
-        self.display_completions_for_word(&mut state, response, b"", &mut ())
-    }
-
     pub(crate) fn display_completions_for_word(
         &mut self,
         state: &mut EditorState,
@@ -352,9 +352,9 @@ where
             return Ok(());
         }
 
-        let mut items = self.completion_display_items(response, word);
-        let mut display_items = CompletionDisplayItems::new(&items);
-        let mut terminal_width = self.completion_display_width();
+        let items = self.completion_display_items(response, word);
+        let display_items = CompletionDisplayItems::new(&items);
+        let terminal_width = self.completion_display_width(state);
         if let Some(text) = hooks.display_completion_matches(CompletionDisplayContext {
             candidates: &response.candidates,
             longest_match_width: display_items.longest_match_width,
@@ -371,12 +371,12 @@ where
             .get("completion-query-items")
             .and_then(|value| value.parse::<isize>().ok())
             .unwrap_or(100);
+        self.move_below_rendered_line(state)?;
         if confirm_many
             && query_items > 0
             && response.candidates.len() > 1
             && response.candidates.len() >= query_items as usize
         {
-            self.move_below_rendered_line(state)?;
             self.write_tracked(
                 state,
                 &format!(
@@ -385,130 +385,123 @@ where
                 ),
             )?;
             self.terminal.flush()?;
-            // A resize changes the display, not the answer to this prompt.
-            loop {
-                match self.read_completion_response(hooks)? {
-                    TerminalEvent::Resize(_) => continue,
-                    TerminalEvent::Bytes(bytes) if bytes.as_slice() == [0x03] => {
-                        self.handle_input_interrupt(state)?;
-                        return Ok(());
-                    }
-                    TerminalEvent::Bytes(bytes) if bytes.as_slice() == [0x07] => {
-                        self.ding()?;
-                        self.write_tracked_newline(state)?;
-                        return Ok(());
-                    }
-                    TerminalEvent::Bytes(bytes) if matches!(bytes.as_slice(), b"n" | b"N") => {
-                        self.write_tracked_newline(state)?;
-                        return Ok(());
-                    }
-                    TerminalEvent::Bytes(bytes)
-                        if matches!(bytes.as_slice(), b"y" | b"Y" | b" ") =>
-                    {
-                        break;
-                    }
-                    TerminalEvent::Bytes(_) => {
-                        self.ding_for_completion_confirmation()?;
-                    }
-                    TerminalEvent::Timeout | TerminalEvent::Wakeup => {
-                        unreachable!("indefinite completion waits absorb wakeups")
-                    }
-                    TerminalEvent::Signal(signal) => {
-                        if self.handle_terminal_signal(state, signal)?.is_some() {
-                            state.input.interrupted = true;
-                        }
-                        return Ok(());
-                    }
-                }
-            }
-
-            // The terminal width and filename decorations may have changed
-            // while waiting for the answer.
-            if response.options.filenames {
-                items = self.completion_display_items(response, word);
-                display_items = CompletionDisplayItems::new(&items);
-            }
-            terminal_width = self.completion_display_width();
-            self.write_tracked_newline(state)?;
-        } else {
-            self.move_below_rendered_line(state)?;
+            let filenames = response
+                .options
+                .filenames
+                .then(|| (response.clone(), word.to_vec()));
+            state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
+            return Ok(());
         }
-        let lines = display_items.format(
-            terminal_width,
-            self.variable_is_on("print-completions-horizontally"),
-            false,
-        );
-        let mut page_rows = self.terminal_screen_rows().saturating_sub(1).max(1);
-        let mut idx = 0;
-        let mut page_remaining = page_rows;
-        while idx < lines.len() {
-            if self.flag(BoolVariable::PageCompletions) && idx > 0 && page_remaining == 0 {
-                let more_prompt = "--More--";
-                self.terminal.write(more_prompt)?;
-                self.terminal.flush()?;
-                // Unrecognized keys ring without consuming a page; keep
-                // waiting at the same prompt, as the pinned host does.
-                loop {
-                    match self.read_completion_response(hooks)? {
-                        TerminalEvent::Bytes(bytes) if bytes.as_slice() == [0x07] => {
-                            self.ding()?;
-                            self.write_tracked_newline(state)?;
-                            return Ok(());
-                        }
-                        TerminalEvent::Bytes(bytes) if bytes.as_slice() == [0x03] => {
-                            self.handle_input_interrupt(state)?;
-                            return Ok(());
-                        }
-                        TerminalEvent::Bytes(bytes)
-                            if matches!(bytes.as_slice(), b"q" | b"Q" | b"n" | b"N") =>
-                        {
-                            self.write_tracked_newline(state)?;
-                            return Ok(());
-                        }
-                        TerminalEvent::Bytes(bytes)
-                            if matches!(bytes.as_slice(), b"\r" | b"\n") =>
-                        {
-                            page_remaining = 1;
-                            break;
-                        }
-                        TerminalEvent::Bytes(bytes)
-                            if matches!(bytes.as_slice(), b" " | b"y" | b"Y") =>
-                        {
-                            page_rows = self.terminal_screen_rows().saturating_sub(1).max(1);
-                            page_remaining = page_rows;
-                            break;
-                        }
-                        TerminalEvent::Resize(size) => {
-                            state.display.last_terminal_size = Some(size);
-                            continue;
-                        }
-                        TerminalEvent::Bytes(_) => {
-                            self.ding()?;
-                        }
-                        TerminalEvent::Timeout | TerminalEvent::Wakeup => {
-                            unreachable!("indefinite completion waits absorb wakeups")
-                        }
-                        TerminalEvent::Signal(signal) => {
-                            if self.handle_terminal_signal(state, signal)?.is_some() {
-                                state.input.interrupted = true;
-                            }
-                            return Ok(());
-                        }
+        self.show_completion_items(state, display_items, terminal_width)
+    }
+
+    /// Process one response byte without starting a nested terminal read.
+    pub(crate) fn handle_completion_byte(
+        &mut self,
+        state: &mut EditorState,
+        byte: u8,
+    ) -> Result<(), ReadlineError> {
+        let display = state
+            .completion
+            .display
+            .take()
+            .expect("completion is awaiting input");
+        match byte {
+            0x03 => return self.handle_input_interrupt(state),
+            0x07 => {
+                self.ding()?;
+                return self.write_tracked_newline(state).map_err(Into::into);
+            }
+            _ => {}
+        }
+        match display {
+            CompletionDisplay::Confirm {
+                filenames,
+                mut items,
+            } => match byte {
+                b'n' | b'N' => self.write_tracked_newline(state).map_err(Into::into),
+                b'y' | b'Y' | b' ' => {
+                    // Geometry and filename decorations can change while waiting.
+                    if let Some((response, word)) = filenames {
+                        items = self.completion_display_items(&response, &word);
                     }
+                    self.write_tracked_newline(state)?;
+                    self.show_completion_items(
+                        state,
+                        CompletionDisplayItems::new(&items),
+                        self.completion_display_width(state),
+                    )
                 }
+                _ => {
+                    self.ding_for_completion_confirmation()?;
+                    state.completion.display =
+                        Some(CompletionDisplay::Confirm { filenames, items });
+                    Ok(())
+                }
+            },
+            CompletionDisplay::More(lines) => {
+                let rows = match byte {
+                    b'q' | b'Q' | b'n' | b'N' => {
+                        return self.write_tracked_newline(state).map_err(Into::into);
+                    }
+                    b'\r' | b'\n' => 1,
+                    b' ' | b'y' | b'Y' => self.completion_page_rows(state),
+                    _ => {
+                        self.ding()?;
+                        state.completion.display = Some(CompletionDisplay::More(lines));
+                        return Ok(());
+                    }
+                };
                 let columns = self.tracked_terminal_columns(state);
-                let more_rows = rendered_rows_for_output(more_prompt, columns);
+                let more_rows = rendered_rows_for_output(MORE_PROMPT, columns);
                 if more_rows > 0 {
                     self.terminal.move_up(more_rows)?;
                 }
                 self.terminal.move_to_column(0)?;
                 self.terminal.clear_to_screen_end()?;
+                self.show_completion_page(state, lines, rows)
             }
-            let line_bytes = crate::buffer::rendered_string_to_bytes(&lines[idx]);
-            self.write_tracked_bytes(state, &line_bytes)?;
+        }
+    }
+
+    fn show_completion_items(
+        &mut self,
+        state: &mut EditorState,
+        items: CompletionDisplayItems<'_>,
+        width: usize,
+    ) -> Result<(), ReadlineError> {
+        let lines = items.format(
+            width,
+            self.variable_is_on("print-completions-horizontally"),
+            false,
+        );
+        let rows = if self.flag(BoolVariable::PageCompletions) {
+            self.completion_page_rows(state)
+        } else {
+            lines.len()
+        };
+        self.show_completion_page(state, lines.into_iter(), rows)
+    }
+
+    fn completion_page_rows(&self, state: &EditorState) -> usize {
+        self.terminal_screen_rows(state).saturating_sub(1).max(1)
+    }
+
+    fn show_completion_page(
+        &mut self,
+        state: &mut EditorState,
+        mut lines: std::vec::IntoIter<String>,
+        rows: usize,
+    ) -> Result<(), ReadlineError> {
+        for line in lines.by_ref().take(rows) {
+            let bytes = crate::buffer::rendered_string_to_bytes(&line);
+            self.write_tracked_bytes(state, &bytes)?;
             self.write_tracked_newline(state)?;
-            idx += 1;
-            page_remaining = page_remaining.saturating_sub(1);
+        }
+        if lines.len() != 0 {
+            self.terminal.write(MORE_PROMPT)?;
+            self.terminal.flush()?;
+            state.completion.display = Some(CompletionDisplay::More(lines));
         }
         Ok(())
     }

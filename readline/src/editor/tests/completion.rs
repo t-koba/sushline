@@ -1,5 +1,37 @@
 use super::*;
 
+fn list_completions(
+    line: &mut Editor<MemoryTerminal>,
+    response: &CompletionResponse,
+    check_signals: impl FnMut() -> Option<i32>,
+) -> ReadlineResult {
+    struct ListHook<'a, F> {
+        response: &'a CompletionResponse,
+        check_signals: F,
+    }
+    impl<F: FnMut() -> Option<i32>> Hooks for ListHook<'_, F> {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(self.response.clone())
+        }
+
+        fn check_signals(&mut self) -> Option<i32> {
+            (self.check_signals)()
+        }
+    }
+    line.terminal
+        .events
+        .push_front(TerminalEvent::Bytes(b"\x1b?".to_vec()));
+    line.terminal.events.push_back(TerminalEvent::Eof);
+    line.read_line(
+        Prompt::new("> "),
+        &mut ListHook {
+            response,
+            check_signals,
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn revert_line_restores_initial_prefill() {
     let terminal = MemoryTerminal::with_events(vec![
@@ -654,7 +686,7 @@ fn colored_completion_prefix_highlights_shared_non_utf8_prefix() {
         ],
         options: Default::default(),
     };
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
     assert!(
         line.terminal.out.contains("\x1b["),
         "shared non-UTF8 prefix should be highlighted: {:?}",
@@ -686,7 +718,7 @@ fn colored_completion_prefix_highlights_shared_non_utf8_filename_prefix() {
             ..Default::default()
         },
     };
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
     assert!(
         line.terminal.out.contains("\x1b["),
         "shared non-UTF8 filename prefix should be highlighted: {:?}",
@@ -716,7 +748,7 @@ fn prefix_display_length_abbreviates_shared_non_utf8_filename_prefix() {
             ..Default::default()
         },
     };
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
     assert!(
         line.terminal.out.contains("..."),
         "shared non-UTF8 filename prefix should abbreviate: {:?}",
@@ -746,7 +778,7 @@ fn prefix_display_length_abbreviates_dir_prefixed_non_utf8_filename_prefix() {
             ..Default::default()
         },
     };
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
     assert!(
         line.terminal.out.contains("..."),
         "shared dir-prefixed non-UTF8 filename prefix should abbreviate: {:?}",
@@ -773,22 +805,13 @@ fn possible_completions_uses_query_and_visible_stats() {
         ],
         options: Default::default(),
     };
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
     assert!(line.terminal.out.contains("Display all 2 possibilities?"));
     assert!(line.terminal.out.contains("alpha "));
 }
 
 #[test]
 fn completion_query_wakeup_rechecks_hooks_without_answering_prompt() {
-    struct CountingHook(usize);
-
-    impl Hooks for CountingHook {
-        fn check_signals(&mut self) -> Option<i32> {
-            self.0 += 1;
-            None
-        }
-    }
-
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Wakeup,
         TerminalEvent::Bytes(b"n".to_vec()),
@@ -806,13 +829,14 @@ fn completion_query_wakeup_rechecks_hooks_without_answering_prompt() {
             .collect(),
         options: Default::default(),
     };
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let mut hooks = CountingHook(0);
+    let mut checks = 0;
+    list_completions(&mut line, &response, || {
+        checks += 1;
+        None
+    });
 
-    line.display_completions_for_word(&mut state, &response, b"", &mut hooks)
-        .unwrap();
-
-    assert_eq!(hooks.0, 2);
+    // Before the list command, before and after the wakeup, and before EOF.
+    assert_eq!(checks, 4);
     assert!(line.terminal.out.contains("Display all 2 possibilities?"));
     assert!(!line.terminal.out.contains("alpha"));
     assert!(!line.terminal.out.contains("beta"));
@@ -825,7 +849,7 @@ fn completion_pager_resize_does_not_advance_page_and_consumes_quit() {
             columns: 32,
             rows: 5,
         }),
-        TerminalEvent::Bytes(b"q\r".to_vec()),
+        TerminalEvent::Bytes(b"qx\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("set completion-query-items 0\nset page-completions on")
@@ -840,18 +864,16 @@ fn completion_pager_resize_does_not_advance_page_and_consumes_quit() {
         options: Default::default(),
     };
 
-    line.display_completions(&response).unwrap();
+    assert_eq!(
+        list_completions(&mut line, &response, || None),
+        ReadlineResult::Line(b"x".to_vec())
+    );
 
     // Resize is recorded without printing a page; q quits at the first pager
-    // prompt, leaving Enter for normal line input.
+    // prompt, leaving the suffix for normal line input.
     assert_eq!(line.terminal.out.matches("--More--").count(), 1);
     assert!(line.terminal.out.contains("candidate-22-"));
     assert!(!line.terminal.out.contains("candidate-23-"));
-    assert_eq!(
-        line.read_input_event(None).unwrap(),
-        TerminalEvent::Bytes(b"\r".to_vec())
-    );
-    assert!(line.terminal.events.is_empty());
 }
 
 #[test]
@@ -877,24 +899,16 @@ fn completion_query_resize_does_not_answer_prompt() {
         options: Default::default(),
     };
 
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
 
     assert!(line.terminal.out.contains("Display all 2 possibilities?"));
     assert!(!line.terminal.out.contains("alpha"));
     assert!(!line.terminal.out.contains("beta"));
 }
 
+#[cfg(unix)]
 #[test]
 fn completion_query_wakeup_delivers_hook_signal() {
-    struct AfterWakeHook(usize);
-
-    impl Hooks for AfterWakeHook {
-        fn check_signals(&mut self) -> Option<i32> {
-            self.0 += 1;
-            (self.0 == 2).then_some(libc::SIGINT)
-        }
-    }
-
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Wakeup]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("set completion-query-items 1")
@@ -909,14 +923,14 @@ fn completion_query_wakeup_delivers_hook_signal() {
             .collect(),
         options: Default::default(),
     };
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let mut hooks = AfterWakeHook(0);
+    let mut checks = 0;
+    let result = list_completions(&mut line, &response, || {
+        checks += 1;
+        (checks == 3).then_some(libc::SIGINT)
+    });
 
-    line.display_completions_for_word(&mut state, &response, b"", &mut hooks)
-        .unwrap();
-
-    assert_eq!(hooks.0, 2);
-    assert!(state.input.interrupted);
+    assert_eq!(checks, 3);
+    assert_eq!(result, ReadlineResult::Interrupted);
     assert!(line.terminal.out.contains("^C"));
 }
 
@@ -938,7 +952,7 @@ fn completion_query_is_independent_of_page_completions() {
         line.load_inputrc_str("set page-completions off\nset completion-query-items 1")
             .unwrap();
 
-        line.display_completions(&response).unwrap();
+        list_completions(&mut line, &response, || None);
         assert!(line.terminal.out.contains("Display all 24 possibilities?"));
         assert_eq!(
             line.terminal.out.contains("candidate-00-"),
@@ -981,7 +995,7 @@ fn visible_stats_marks_file_types_for_filename_completions() {
             ..Default::default()
         },
     };
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
     assert!(line.terminal.out.contains("dir/"));
     #[cfg(unix)]
     assert!(line.terminal.out.contains("run*"));
@@ -1006,7 +1020,7 @@ fn page_completions_negative_answer_suppresses_display() {
         ],
         options: Default::default(),
     };
-    line.display_completions(&response).unwrap();
+    list_completions(&mut line, &response, || None);
     assert!(line.terminal.out.contains("Display all 2 possibilities?"));
     assert!(!line.terminal.out.contains("alpha "));
 }

@@ -13,12 +13,16 @@ use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
     HistoryExpansionStatus,
 };
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Outcome of one [`Editor::read_line`] call.
+mod session;
+pub use session::ReadLineSession;
+
+/// Outcome of one blocking read or [`ReadLineSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadlineResult {
     /// The accepted, edited line contents as bytes.
@@ -119,27 +123,9 @@ where
     /// The bytes that follow an accepted line stay here, like GNU
     /// Readline's input stream, so the next read continues with them.
     pending_input: Vec<u8>,
-}
-
-// Restore promptly even when a hook unwinds while the caller retains the editor.
-struct ReadLineCleanup<'a, T: TerminalIo> {
-    editor: &'a mut Editor<T>,
-    armed: bool,
-}
-
-impl<T: TerminalIo> ReadLineCleanup<'_, T> {
-    fn finish(mut self) -> Result<(), ReadlineError> {
-        self.armed = false;
-        self.editor.cleanup_after_signal()
-    }
-}
-
-impl<T: TerminalIo> Drop for ReadLineCleanup<'_, T> {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = self.editor.cleanup_after_signal();
-        }
-    }
+    /// Host events received after queued input had already completed a read.
+    /// Advisory wakeups and expired timers are session-local and are not kept.
+    pending_events: VecDeque<TerminalEvent>,
 }
 
 impl<T> Editor<T>
@@ -199,6 +185,7 @@ where
             inputrc_diagnostics: Vec::new(),
             inputrc_report_pending: false,
             pending_input: Vec::new(),
+            pending_events: VecDeque::new(),
         }
     }
 
@@ -417,208 +404,6 @@ where
         self.last_vi_change = state.vi.last_vi_change.clone();
         self.last_change_is_cancelled_operator = state.vi.last_change_is_cancelled_operator;
         self.last_change_is_initial_insert = state.vi.last_change_is_initial_insert;
-    }
-
-    /// Read line.
-    pub fn read_line(
-        &mut self,
-        prompt: Prompt,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadlineResult, ReadlineError> {
-        self.bind_tty_special_chars();
-        if let Err(setup_err) = self.reset_after_signal() {
-            let _ = self.cleanup_after_signal();
-            return Err(setup_err);
-        }
-        let cleanup = ReadLineCleanup {
-            editor: self,
-            armed: true,
-        };
-        let result = cleanup.editor.read_line_raw(prompt, hooks);
-        let restore_result = cleanup.finish();
-        match (result, restore_result) {
-            (Ok(value), Ok(())) => Ok(value),
-            (Err(err), _) => Err(err),
-            (Ok(_), Err(err)) => Err(err),
-        }
-    }
-
-    fn read_line_raw(
-        &mut self,
-        prompt: Prompt,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_raw_with_clock(prompt, hooks, Instant::now)
-    }
-
-    fn read_line_raw_with_clock(
-        &mut self,
-        prompt: Prompt,
-        hooks: &mut impl Hooks,
-        mut now: impl FnMut() -> Instant,
-    ) -> Result<ReadlineResult, ReadlineError> {
-        self.reset_runtime_keymap_for_new_line();
-        let mut state = EditorState::new(prompt, self.pending_initial_line.take());
-        self.restore_persistent_state(&mut state);
-        self.report_inputrc_diagnostics()?;
-        self.render(&mut state)?;
-
-        if let Some(edit) = hooks.pre_input() {
-            crate::command::apply_edit(&mut state, edit);
-            self.render(&mut state)?;
-        }
-
-        // A keyboard-macro replay that accepted a line continues in this
-        // prompt, like GNU Readline, which keeps the macro bytes in the
-        // input stream across the accept-line that ended the previous read.
-        if !self.pending_macro_replay.is_empty() {
-            let remaining = std::mem::take(&mut self.pending_macro_replay);
-            let outcome = self.replay_macro_bytes(&mut state, &remaining, hooks)?;
-            if !matches!(outcome, EditorOutcome::Continue) {
-                return self.finish_outcome(&mut state, outcome);
-            }
-            self.render(&mut state)?;
-        }
-
-        let mut pending_key_timeout: Option<(Instant, Duration)> =
-            if state.input.pending_key.is_empty() {
-                None
-            } else {
-                self.keyseq_timeout().map(|timeout| (now(), timeout))
-            };
-        loop {
-            if let Some(signal) = hooks.check_signals() {
-                if let Some(result) = self.handle_checked_signal(&mut state, signal)? {
-                    self.save_persistent_state(&state);
-                    return Ok(result);
-                }
-                self.render(&mut state)?;
-                continue;
-            }
-
-            let timeout = if state.input.pending_key.is_empty() {
-                pending_key_timeout = None;
-                self.keyseq_timeout()
-            } else {
-                let read_started = now();
-                if pending_key_timeout.is_none() {
-                    pending_key_timeout =
-                        self.keyseq_timeout().map(|timeout| (read_started, timeout));
-                }
-                if pending_key_timeout.is_some_and(|(started, timeout)| {
-                    read_started.saturating_duration_since(started) >= timeout
-                }) {
-                    let pending = std::mem::take(&mut state.input.pending_key);
-                    pending_key_timeout = None;
-                    let outcome = self.handle_unbound(&mut state, &pending, hooks)?;
-                    if !matches!(outcome, EditorOutcome::Continue) {
-                        return self.finish_outcome(&mut state, outcome);
-                    }
-                    self.render(&mut state)?;
-                    continue;
-                }
-                pending_key_timeout.map(|(started, timeout)| {
-                    timeout.saturating_sub(read_started.saturating_duration_since(started))
-                })
-            };
-            let event = match self.read_input_event(timeout) {
-                Ok(event) => event,
-                Err(error)
-                    if state.paste.bracketed_paste
-                        && error.kind() != io::ErrorKind::Interrupted =>
-                {
-                    // The nested Readline paste read ends on a negative key, so
-                    // expose its accumulated bytes before reporting a fatal error.
-                    self.finish_bracketed_paste(&mut state);
-                    self.render(&mut state)?;
-                    if error.kind() == io::ErrorKind::UnexpectedEof {
-                        continue;
-                    }
-                    return Err(error.into());
-                }
-                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-                    // GNU Readline 8.3 returns a buffered partial line when a
-                    // finite input stream ends without a newline. Keep empty
-                    // stream EOF distinct, and use bytes rather than a string
-                    // conversion so the editor's byte-oriented buffer is intact.
-                    let outcome = if state.buffer.as_bytes().is_empty() {
-                        EditorOutcome::Eof
-                    } else {
-                        EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
-                    };
-                    return self.finish_outcome(&mut state, outcome);
-                }
-                Err(error) => return Err(error.into()),
-            };
-
-            match event {
-                TerminalEvent::Wakeup => continue,
-                TerminalEvent::Timeout => {
-                    if timeout.is_some() && !state.input.pending_key.is_empty() {
-                        let pending = std::mem::take(&mut state.input.pending_key);
-                        pending_key_timeout = None;
-                        let outcome = self.handle_unbound(&mut state, &pending, hooks)?;
-                        if !matches!(outcome, EditorOutcome::Continue) {
-                            return self.finish_outcome(&mut state, outcome);
-                        }
-                        self.render(&mut state)?;
-                    }
-                    continue;
-                }
-                TerminalEvent::Resize(size) => {
-                    state.display.last_terminal_size = Some(size);
-                    self.render(&mut state)?;
-                    continue;
-                }
-                TerminalEvent::Signal(signal) => {
-                    if let Some(result) = self.handle_terminal_signal(&mut state, signal)? {
-                        self.save_persistent_state(&state);
-                        return Ok(result);
-                    }
-                    self.render(&mut state)?;
-                    continue;
-                }
-                TerminalEvent::Bytes(bytes) if bytes.is_empty() => continue,
-                TerminalEvent::Bytes(bytes) => {
-                    let (outcome, remainder, drawn) =
-                        self.dispatch_input_bytes(&mut state, &bytes, hooks)?;
-                    if !remainder.is_empty() {
-                        // The bytes that follow an accepted line stay in
-                        // the input stream, like GNU Readline, so the next
-                        // read continues with them.
-                        self.pending_input.extend(remainder);
-                    }
-                    if state.input.interrupted {
-                        self.save_persistent_state(&state);
-                        return Ok(ReadlineResult::Interrupted);
-                    }
-                    pending_key_timeout = if state.input.pending_key.is_empty() {
-                        None
-                    } else {
-                        self.keyseq_timeout().map(|timeout| (now(), timeout))
-                    };
-                    if matches!(outcome, EditorOutcome::Continue) {
-                        // The batch's text is drawn when the batch ends,
-                        // unless a key already drew it.
-                        if !drawn || state.display.pending_text {
-                            self.render(&mut state)?;
-                        }
-                    } else {
-                        return self.finish_outcome(&mut state, outcome);
-                    }
-                }
-            }
-        }
-    }
-
-    fn handle_checked_signal(
-        &mut self,
-        state: &mut EditorState,
-        signal: i32,
-    ) -> Result<Option<ReadlineResult>, ReadlineError> {
-        // Hook-observed signals take the same restore/echo/reraise path as
-        // terminal signals so `^C` output and raw-mode re-entry agree.
-        self.handle_terminal_signal(state, signal)
     }
 
     pub(crate) fn echo_signal_interrupt(
@@ -912,38 +697,6 @@ where
             shifted_history_index(self.last_non_incremental_search_match_index, removed);
         if let Some(state) = state {
             state.shift_history_indices(removed);
-        }
-    }
-
-    pub(crate) fn read_input_event(
-        &mut self,
-        timeout: Option<Duration>,
-    ) -> io::Result<TerminalEvent> {
-        if !self.pending_input.is_empty() {
-            return Ok(TerminalEvent::Bytes(std::mem::take(
-                &mut self.pending_input,
-            )));
-        }
-        self.terminal.read_event(timeout)
-    }
-
-    pub(crate) fn read_completion_response(
-        &mut self,
-        hooks: &mut impl Hooks,
-    ) -> io::Result<TerminalEvent> {
-        loop {
-            if let Some(signal) = hooks.check_signals() {
-                return Ok(TerminalEvent::Signal(signal));
-            }
-            match self.read_input_event(None)? {
-                TerminalEvent::Wakeup | TerminalEvent::Timeout => continue,
-                TerminalEvent::Bytes(bytes) if bytes.len() > 1 => {
-                    let first = bytes[0];
-                    self.pending_input.extend(bytes[1..].iter().copied());
-                    return Ok(TerminalEvent::Bytes(vec![first]));
-                }
-                event => return Ok(event),
-            }
         }
     }
 

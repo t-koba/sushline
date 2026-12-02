@@ -2738,3 +2738,22 @@ fn frozen_char_search_target_survives_a_split_utf8_read() {
         assert_eq!(split, batched, "{name}");
     }
 }
+
+#[test]
+fn feed_preserves_a_nonbyte_event_if_queued_input_finishes_first() {
+    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    line.pending_input.extend(b"queued\r");
+
+    let mut session = line.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        session.feed(TerminalEvent::Eof, &mut ()).unwrap(),
+        std::task::Poll::Ready(ReadlineResult::Line(b"queued".to_vec()))
+    );
+    drop(session);
+
+    let mut next = line.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        next.poll(&mut ()).unwrap(),
+        std::task::Poll::Ready(ReadlineResult::Eof)
+    );
+}

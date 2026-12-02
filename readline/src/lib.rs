@@ -27,7 +27,7 @@ pub use completion::{
     CompletionOptions, CompletionRequest, CompletionResponse, CompletionType,
 };
 pub use config::{Config, EditingMode, InputrcPath};
-pub use editor::{Editor, ReadlineError, ReadlineResult};
+pub use editor::{Editor, ReadLineSession, ReadlineError, ReadlineResult};
 pub use history::expansion::{
     HistoryChars, HistoryEvent, HistoryExpansion, HistoryExpansionError, HistoryExpansionPolicy,
     HistoryExpansionState, expand_history, expand_history_with_state, expand_history_with_status,

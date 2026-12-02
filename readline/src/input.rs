@@ -82,6 +82,19 @@ where
         bytes: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        let mut bytes = bytes;
+        // Macro expansions can deliver multiple bytes through this path.
+        // Completion answers are input, not keys in the active keymap.
+        while state.completion.display.is_some() {
+            let Some((&byte, rest)) = bytes.split_first() else {
+                return Ok(EditorOutcome::Continue);
+            };
+            self.handle_completion_byte(state, byte)?;
+            if state.input.interrupted || rest.is_empty() {
+                return Ok(EditorOutcome::Continue);
+            }
+            bytes = rest;
+        }
         if !self.variables.is_on("sushline-vi-registers") {
             state.vi.pending_vi_register = false;
             state.vi.active_vi_register = None;
@@ -185,6 +198,17 @@ where
             let remaining = &bytes[bytes.len() - rest.len()..];
             let (byte, tail) = rest.split_at(1);
             rest = tail;
+            if state.completion.display.is_some() {
+                self.handle_completion_byte(state, byte[0])?;
+                if state.input.interrupted {
+                    return Ok((EditorOutcome::Continue, rest.to_vec(), drawn));
+                }
+                if state.completion.display.is_none() {
+                    self.render(state)?;
+                    drawn = true;
+                }
+                continue;
+            }
             if byte[0] == 0x03 && !state.input.quoted_insert && !state.paste.bracketed_paste {
                 self.handle_input_interrupt(state)?;
                 if state.input.interrupted {
@@ -222,6 +246,9 @@ where
                 self.restore_isearch_line_for_editing(state, &search, true, true);
                 let outcome = self.apply_binding(state, binding, &remaining[..len], hooks)?;
                 rest = &remaining[len..];
+                if state.input.interrupted {
+                    return Ok((outcome, rest.to_vec(), drawn));
+                }
                 if state.input.applied_command || state.input.changed_display {
                     self.render(state)?;
                     drawn = true;
@@ -279,6 +306,9 @@ where
             } else {
                 self.handle_bytes(state, byte, hooks)?
             };
+            if state.input.interrupted {
+                return Ok((outcome, rest.to_vec(), drawn));
+            }
             // GNU Readline defers the redisplay of typed text until the
             // input batch ends and redraws after every other key, so a
             // pasted line is drawn once and a command is drawn at once. A
@@ -347,7 +377,7 @@ where
             let (byte, tail) = rest.split_at(1);
             rest = tail;
             let result = self.handle_bytes(state, byte, hooks)?;
-            if !matches!(result, EditorOutcome::Continue) {
+            if state.input.interrupted || !matches!(result, EditorOutcome::Continue) {
                 outcome = result;
                 break;
             }
@@ -371,7 +401,7 @@ where
         let result = self.dispatch_macro_bytes(state, bytes, hooks);
         state.macro_state.replaying_macro = previous_replaying;
         let (outcome, remainder) = result?;
-        if !matches!(outcome, EditorOutcome::Continue) {
+        if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
             // The read ended inside the replay. GNU keeps the remaining
             // macro bytes in the input stream and continues them in the
             // next prompt.

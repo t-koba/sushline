@@ -7,6 +7,7 @@ use readline::{TerminalEvent, TerminalIo, TerminalSize};
 #[derive(Default)]
 pub struct MemoryTerminal {
     events: VecDeque<TerminalEvent>,
+    pub reject_reads: bool,
     pub out: String,
     pub diagnostic_bytes: Vec<u8>,
     pub columns: u16,
@@ -23,6 +24,7 @@ impl MemoryTerminal {
     pub fn with_events(events: Vec<TerminalEvent>) -> Self {
         Self {
             events: events.into(),
+            reject_reads: false,
             out: String::new(),
             diagnostic_bytes: Vec::new(),
             columns: 80,
@@ -47,6 +49,7 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn read_event(&mut self, _: Option<Duration>) -> io::Result<TerminalEvent> {
+        assert!(!self.reject_reads, "the host supplies input events");
         Ok(self.events.pop_front().unwrap_or(TerminalEvent::Timeout))
     }
 

@@ -59,7 +59,9 @@ where
                         let mut outcome = EditorOutcome::Continue;
                         for _ in 0..count as u32 {
                             outcome = self.replay_macro_bytes(state, &macro_bytes, hooks)?;
-                            if !matches!(outcome, EditorOutcome::Continue) {
+                            if state.input.interrupted
+                                || !matches!(outcome, EditorOutcome::Continue)
+                            {
                                 break;
                             }
                         }
@@ -229,7 +231,7 @@ where
                     // this dispatch keeps recording them like GNU Readline.
                     let (outcome, remainder) =
                         self.dispatch_macro_bytes(state, &macro_bytes, hooks)?;
-                    if !matches!(outcome, EditorOutcome::Continue) {
+                    if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
                         self.pending_macro_replay = remainder;
                     }
                     state.macro_state.last_recorded_self_insert = false;

@@ -49,6 +49,8 @@ pub struct TerminalSize {
 pub enum TerminalEvent {
     /// Input bytes read from the terminal.
     Bytes(Vec<u8>),
+    /// End of the input stream. An empty `Bytes` event is not EOF.
+    Eof,
     /// A resize notification carrying the backend's current raw dimensions.
     Resize(TerminalSize),
     /// A process signal represented by its platform signal number. The built-in
@@ -136,6 +138,8 @@ pub trait TerminalIo {
     /// `None` requests no deadline. A backend that yields early so the editor
     /// can recheck external conditions such as signals returns
     /// [`TerminalEvent::Wakeup`] instead, which does not expire pending keys.
+    /// A finite input stream can report [`TerminalEvent::Eof`] or an
+    /// [`io::ErrorKind::UnexpectedEof`] error when exhausted.
     fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent>;
     /// Writes UTF-8 text to the terminal.
     fn write(&mut self, text: &str) -> io::Result<()>;

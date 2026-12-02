@@ -58,8 +58,12 @@ where
         self.tracked_terminal_size(state).columns as usize
     }
 
-    pub(crate) fn completion_display_width(&self) -> usize {
-        let terminal_width = if let Ok(size) = self.terminal.size()
+    pub(crate) fn completion_display_width(&self, state: &EditorState) -> usize {
+        let size = state
+            .display
+            .last_terminal_size
+            .or_else(|| self.terminal.size().ok());
+        let terminal_width = if let Some(size) = size
             && size.columns > 0
         {
             self.effective_terminal_size(size).columns as usize
@@ -78,8 +82,8 @@ where
             .unwrap_or(terminal_width)
     }
 
-    pub(crate) fn terminal_screen_rows(&self) -> usize {
-        self.usable_terminal_size().rows as usize
+    pub(crate) fn terminal_screen_rows(&self, state: &EditorState) -> usize {
+        self.tracked_terminal_size(state).rows as usize
     }
 
     pub(super) fn current_prompt_width(&self, state: &EditorState) -> usize {
@@ -174,6 +178,9 @@ where
     }
 
     pub(super) fn render(&mut self, state: &mut EditorState) -> io::Result<()> {
+        if state.completion.display.is_some() {
+            return Ok(());
+        }
         state.display.pending_text = false;
         if state.display.rendered_rows > 0 {
             if state.display.rendered_cursor_row > 0 {

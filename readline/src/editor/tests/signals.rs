@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 #[test]
 fn interrupted_readline_cleans_up_terminal_modes() {
@@ -139,7 +140,7 @@ fn wakeup_does_not_restart_pending_key_sequence_deadline() {
         .unwrap();
 
     assert_eq!(
-        line.read_line_raw_with_clock(Prompt::new("> "), &mut (), clock)
+        line.read_line_with_clock(Prompt::new("> "), &mut (), clock)
             .unwrap(),
         ReadlineResult::Line(b"X".to_vec())
     );

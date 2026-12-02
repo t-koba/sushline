@@ -363,38 +363,14 @@ fn listing_candidates() -> OptionCompletion {
     }
 }
 
-fn listing_editor(answer: Option<&[u8]>) -> Editor<MemoryTerminal> {
-    // Move point before the final x, then list matches and resume typing.
-    let mut events = vec![TerminalEvent::Bytes(b"ax\x02\x0f".to_vec())];
-    if let Some(answer) = answer {
-        events.push(TerminalEvent::Bytes(answer.to_vec()));
-    }
-    events.push(TerminalEvent::Bytes(b"!\r".to_vec()));
-    let mut editor = Editor::new(
-        Config {
-            inputrc_path: readline::InputrcPath::Disabled,
-            ..Config::default()
-        },
-        MemoryTerminal::with_events(events),
-        History::new(),
-    );
-    let query_items = if answer.is_some() { 2 } else { 0 };
-    editor
-        .load_inputrc_str(&format!(
-            "\"\\C-o\": possible-completions\nset completion-display-width 32\nset completion-query-items {query_items}"
-        ))
-        .unwrap();
-    editor
-}
-
 #[test]
-fn completion_listing_hook_replaces_display_only_after_confirmation() {
-    #[derive(Default)]
-    struct CustomListing {
+fn completion_listing_hook_overrides_confirmation_or_defers_to_builtin() {
+    struct ListingHook {
+        custom: bool,
         calls: usize,
     }
 
-    impl Hooks for CustomListing {
+    impl Hooks for ListingHook {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             listing_candidates().complete(request)
         }
@@ -411,41 +387,93 @@ fn completion_listing_hook_replaces_display_only_after_confirmation() {
                 .collect::<Vec<_>>();
             assert_eq!(replacements, [b"aa", b"az"]);
             assert_eq!(context.longest_match_width, 7);
-            assert_eq!(context.terminal_width, 32);
-            Some("Custom matches\r\nPick one".to_string())
+            assert_eq!(context.terminal_width, 8);
+            self.custom
+                .then(|| "Custom matches\r\nPick one".to_string())
         }
     }
 
-    for (answer, calls, display) in [(b"y", 1, "Custom matches\r\nPick one\r\n"), (b"n", 0, "")] {
-        let mut editor = listing_editor(Some(answer));
-        let mut hooks = CustomListing::default();
+    const QUESTION: &str = "Display all 2 possibilities? (y or n)\r\n";
+    for answer in [None, Some(b'y'), Some(b'n')] {
+        // Move point before the final x, then list matches and resume typing.
+        let mut events = vec![TerminalEvent::Bytes(b"ax\x02\x0f".to_vec())];
+        if let Some(answer) = answer {
+            events.push(TerminalEvent::Bytes(vec![answer]));
+            if answer == b'y' {
+                // The narrow list spans two rows, so advance the built-in pager.
+                events.push(TerminalEvent::Bytes(b" ".to_vec()));
+            }
+        }
+        // Ctrl-C is only reached if a regression waits for more input.
+        events.push(TerminalEvent::Bytes(b"!\r\x03".to_vec()));
+        let mut terminal = MemoryTerminal::with_events(events);
+        terminal.rows = 2;
+        let mut editor = Editor::new(
+            Config {
+                inputrc_path: readline::InputrcPath::Disabled,
+                ..Config::default()
+            },
+            terminal,
+            History::new(),
+        );
+        editor
+            .load_inputrc_str(
+                "\"\\C-o\": possible-completions\nset completion-display-width 8\nset completion-query-items 2\nset page-completions on",
+            )
+            .unwrap();
+        let mut hooks = ListingHook {
+            custom: answer.is_none(),
+            calls: 0,
+        };
         assert_eq!(
             editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-            ReadlineResult::Line(b"a!x".to_vec())
+            ReadlineResult::Line(b"a!x".to_vec()),
+            "answer={answer:?}"
         );
-        assert_eq!(hooks.calls, calls);
+        assert_eq!(hooks.calls, 1, "answer={answer:?}");
         let out = &editor.terminal().out;
-        assert!(
-            out.contains(&format!(
-                "> ax\r\nDisplay all 2 possibilities? (y or n)\r\n{display}> ax"
-            )),
-            "{out:?}"
-        );
-        assert!(!out.contains("alpha界") && !out.contains("zeta"), "{out:?}");
+        assert!(out.contains("> ax\r\n"), "{out:?}");
+        assert!(out.contains("> ax"), "{out:?}");
+        if answer.is_none() {
+            assert!(out.contains("Custom matches\r\nPick one\r\n"), "{out:?}");
+            assert!(!out.contains("Display all"), "{out:?}");
+            assert!(!out.contains("alpha界") && !out.contains("zeta"), "{out:?}");
+            assert!(!out.contains("--More--"), "{out:?}");
+        } else {
+            assert!(out.contains(QUESTION), "{out:?}");
+            assert_eq!(out.contains("alpha界"), answer == Some(b'y'), "{out:?}");
+            assert_eq!(out.contains("zeta"), answer == Some(b'y'), "{out:?}");
+            assert_eq!(out.contains("--More--"), answer == Some(b'y'), "{out:?}");
+        }
     }
 }
 
 #[test]
-fn completion_listing_hook_defaults_to_builtin_layout() {
-    let mut editor = listing_editor(None);
+fn named_command_listing_does_not_confirm_at_completion_threshold() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"abc\x0fbeginning-of-\tline\rX\r\x03".to_vec(),
+    )]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .load_inputrc_str("\"\\C-o\": execute-named-command\nset completion-query-items 2")
+        .unwrap();
     assert_eq!(
-        editor
-            .read_line(Prompt::new("> "), &mut listing_candidates())
-            .unwrap(),
-        ReadlineResult::Line(b"a!x".to_vec())
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"Xabc".to_vec())
     );
     let out = &editor.terminal().out;
-    assert!(out.contains("> ax\r\nalpha界  zeta\r\n> ax"), "{out:?}");
+    assert!(
+        out.contains("beginning-of-history  beginning-of-line"),
+        "{out:?}"
+    );
+    assert!(!out.contains("Display all"), "{out:?}");
 }
 
 struct AnsiCQuoteCompletion {

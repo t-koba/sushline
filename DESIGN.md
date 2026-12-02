@@ -92,11 +92,13 @@ insertion, common-prefix selection, or menu setup. Cycling a saved menu uses
 the already-filtered matches. The default is a no-op; the hook cannot change
 response options, and the editor still owns quoting and insertion.
 
-`display_completion_matches` can replace the listing text after any large-list
-confirmation. It receives the finalized candidates and layout widths, not a
-terminal handle. The editor writes the text and restores the editing line;
-returning `None` keeps the built-in layout and pagination. The display hook
-does not affect candidate selection, quoting, or insertion.
+`display_completion_matches` receives the finalized candidates and layout widths
+before any built-in large-list confirmation, without a terminal handle. For
+`Some(text)`, the editor writes the text and restores the editing line without
+confirmation, column layout, or pagination. Returning `None` keeps the normal
+built-in path, including confirmation where applicable; named-command listing
+still skips confirmation. The hook does not affect candidate selection, quoting,
+or insertion.
 
 Most hook payloads are byte-oriented. Command, user, host, and variable name
 sources return `Vec<Vec<u8>>`; `glob_expand` accepts bytes; shell word hooks are

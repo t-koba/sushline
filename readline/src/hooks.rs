@@ -216,12 +216,12 @@ pub trait Hooks {
 
     /// Supplies replacement text when the editor lists completion matches.
     ///
-    /// Called only when a list is shown, after any large-list confirmation.
-    /// Returning `None` (the default) keeps the editor's built-in layout and
-    /// pagination. For `Some(text)`, the editor writes the text below the editing
-    /// line as returned, appends its normal newline, and redisplays the line.
-    /// Use `\r\n` for internal line breaks and omit cursor-moving controls and
-    /// the final newline. The editor does not lay out or paginate this text.
+    /// Receives finalized candidates before any built-in large-list confirmation.
+    /// Returning `None` (the default) keeps the editor's normal confirmation,
+    /// layout, and pagination. For `Some(text)`, the editor skips those steps,
+    /// writes the text below the editing line as returned, appends its normal
+    /// newline, and redisplays the line. Use `\r\n` for internal line breaks
+    /// and omit cursor-moving controls and the final newline.
     /// The hook does not change the candidates, quoting, or insertion.
     fn display_completion_matches(
         &mut self,

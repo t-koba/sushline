@@ -147,6 +147,19 @@ def run(harness):
         require(single_gnu == single_expected, "Unexpected GNU Readline single-candidate records")
         require(single_sushline == single_expected, "Unexpected Sushline single-candidate records")
 
+        no_candidates = root / "no-candidates"
+        no_candidates.mkdir()
+        empty_gnu = gnu_records(
+            measure("GNU Readline (no candidates)", probe, no_candidates, env),
+            expected_library,
+        )
+        empty_sushline = sushline_records(
+            measure("Sushline (no candidates)", harness, no_candidates, env)
+        )
+        empty_expected = b"0\n./mat\n6:11\n"
+        require(empty_gnu == empty_expected, "Unexpected GNU Readline no-match records")
+        require(empty_sushline == empty_expected, "Unexpected Sushline no-match records")
+
         prefix_case = root / "common-prefix-directory"
         prefix_case.mkdir()
         (prefix_case / "match-dir").mkdir()

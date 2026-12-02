@@ -11,14 +11,6 @@ import tempfile
 import tty
 
 
-SPECIAL_CANDIDATES = (
-    b"./match-fifo",
-    b"./match-link-dir",
-    b"./match-link-file",
-    b"./match-socket",
-)
-
-
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
@@ -70,27 +62,6 @@ def sushline_records(stdout):
         "Unexpected Sushline redraw or accepted line",
     )
     return records
-
-
-def special_candidates(label, records):
-    # The count includes the common prefix. Do not assign markers to types.
-    header = b"5\n./mat\n6:11\n./match-\n"
-    require(records.startswith(header), f"{label}: unexpected export header")
-    require(records.endswith(b"\n"), f"{label}: unterminated export record")
-    found = []
-    seen = set()
-    markers = (b"*", b"/", b"@", b"|", b"=")
-    for row in records[len(header):-1].split(b"\n"):
-        name = row[:-1] if row[-1:] in markers else row
-        require(
-            name in SPECIAL_CANDIDATES and name not in seen,
-            f"{label}: unexpected or duplicate candidate record {row!r}",
-        )
-        seen.add(name)
-        found.append((name, row))
-    order = tuple(name for name, _ in found)
-    require(order == SPECIAL_CANDIDATES, f"{label}: unexpected candidate order {order!r}")
-    return dict(found)
 
 
 def complete_export_errors(label, records, candidates):
@@ -248,6 +219,11 @@ def run(harness):
         os.mkfifo(special / "match-fifo")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.bind(str(special / "match-socket"))
+            special_expected = (
+                b"5\n./mat\n6:11\n./match-\n"
+                b"./match-fifo|\n./match-link-dir@\n"
+                b"./match-link-file@\n./match-socket=\n"
+            )
             for setting in ("off", "on"):
                 case = f"mark-symlinked-directories {setting}"
                 inputrc.write_text(f"{config}set {case}\n", encoding="ascii")
@@ -255,12 +231,11 @@ def run(harness):
                 sushline_label = f"Sushline ({case})"
                 gnu = gnu_records(measure(gnu_label, probe, special, env), expected_library)
                 sushline = sushline_records(measure(sushline_label, harness, special, env))
-                gnu_rows = special_candidates(gnu_label, gnu)
-                sushline_rows = special_candidates(sushline_label, sushline)
-                print(f"Special-file export records ({case}; mark-directories on):")
-                print(f"{'GNU Readline':<26} Sushline")
-                for name in SPECIAL_CANDIDATES:
-                    print(f"{gnu_rows[name]!r:<26} {sushline_rows[name]!r}")
+                require(gnu == special_expected, f"{gnu_label}: unexpected complete block {gnu!r}")
+                require(
+                    sushline == special_expected,
+                    f"{sushline_label}: unexpected complete block {sushline!r}",
+                )
 
         # Measure the remaining visible-stats/mark-directories combinations
         # in a complete listing that also includes ordinary directories and files.
@@ -277,17 +252,27 @@ def run(harness):
         os.mkfifo(matrix / "match-fifo")
         matrix_candidates = (
             b"./match-dir",
-            b"./match-file",
             b"./match-fifo",
+            b"./match-file",
             b"./match-link-dir",
             b"./match-link-file",
             b"./match-run",
             b"./match-socket",
         )
         matrix_errors = []
+        both_off_expected = (
+            b"8\n./mat\n6:11\n./match-\n"
+            b"./match-dir\n./match-fifo\n./match-file\n"
+            b"./match-link-dir\n./match-link-file\n"
+            b"./match-run\n./match-socket\n"
+        )
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.bind(str(matrix / "match-socket"))
-            for visible_stats, mark_directories in (("off", "on"), ("on", "off")):
+            for visible_stats, mark_directories in (
+                ("off", "off"),
+                ("off", "on"),
+                ("on", "off"),
+            ):
                 for mark_symlinked_directories in ("off", "on"):
                     label = (
                         f"visible-stats {visible_stats}; mark-directories {mark_directories}; "
@@ -315,6 +300,15 @@ def run(harness):
                     )
                     print(f"GNU export records ({label}): {gnu!r}")
                     print(f"Sushline export records ({label}): {sushline!r}")
+                    if (visible_stats, mark_directories) == ("off", "off"):
+                        if gnu != both_off_expected:
+                            matrix_errors.append(
+                                f"GNU Readline ({label}): unexpected complete block {gnu!r}"
+                            )
+                        if sushline != both_off_expected:
+                            matrix_errors.append(
+                                f"Sushline ({label}): unexpected complete block {sushline!r}"
+                            )
                     if gnu != sushline:
                         matrix_errors.append(f"{label}: GNU and Sushline export blocks differ")
         non_utf8 = root / "non-utf8"

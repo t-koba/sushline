@@ -56,8 +56,10 @@ regular file receives no suffix. A paired case with `visible-stats on` and
 when that row names an existing directory. The special-files fixture reports
 `|` on a FIFO and `=` on a Unix-domain socket; it reports five export records
 (the common prefix plus four candidates), byte range `6:11`, and the accepted line
-`probe ./mat`. The expanded flag matrix reports eight records, the same byte
-range and accepted line in each case. Sushline applies these suffixes only to
+`probe ./mat`; its complete ordered block is pinned under both measured
+`mark-symlinked-directories` settings. The expanded flag matrix includes the
+measured `visible-stats off` / `mark-directories off` case and pins its eight
+unsuffixed rows, byte range, and accepted line. Sushline applies these suffixes only to
 exported records, leaving candidate insertion and accepted input unchanged; the
 evidence covers only the measured Linux fixture types and settings. For one
 additional Linux fixture with basename byte `0xff`, the direct C-driver probe

@@ -2070,6 +2070,78 @@ $endif
 }
 
 #[test]
+fn legacy_mode_condition_matches_selectable_emacs_submaps() {
+    let config = Config::default();
+    // Both selectable Emacs starting submaps stay in the emacs family for
+    // `$if mode=`, while the vi maps keep their existing `mode=vi` meaning.
+    for start in [KeyMapName::EmacsMeta, KeyMapName::EmacsCtlx] {
+        let mut keymap = KeyMap::emacs_default();
+        keymap.set_current(start.clone());
+        let variables = Variables::default_for_config(&config);
+        assert!(
+            eval_condition(
+                "mode=emacs",
+                &config,
+                &keymap,
+                &variables,
+                &start,
+                "8.3",
+                None,
+            ),
+            "start={start:?}"
+        );
+        assert!(
+            !eval_condition("mode=vi", &config, &keymap, &variables, &start, "8.3", None,),
+            "start={start:?}"
+        );
+        let mut keymap = KeyMap::emacs_default();
+        keymap.set_current(start.clone());
+        let mut variables = Variables::default_for_config(&config);
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                concat!(
+                    "$if mode=emacs\n",
+                    "\"\\C-o\": \"IF_TRUE\"\n",
+                    "$else\n",
+                    "\"\\C-o\": \"IF_FALSE\"\n",
+                    "$endif\n",
+                ),
+                &config,
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert!(diagnostics.is_empty(), "start={start:?}: {diagnostics:?}");
+        assert_eq!(
+            keymap.lookup(&start, &[0x0f]),
+            Some(&KeyBinding::Macro(b"IF_TRUE".to_vec())),
+            "start={start:?}"
+        );
+    }
+    for start in [KeyMapName::ViCommand, KeyMapName::ViInsert] {
+        let mut keymap = KeyMap::emacs_default();
+        keymap.set_current(start.clone());
+        let variables = Variables::default_for_config(&config);
+        assert!(
+            !eval_condition(
+                "mode=emacs",
+                &config,
+                &keymap,
+                &variables,
+                &start,
+                "8.3",
+                None,
+            ),
+            "start={start:?}"
+        );
+        assert!(
+            eval_condition("mode=vi", &config, &keymap, &variables, &start, "8.3", None,),
+            "start={start:?}"
+        );
+    }
+}
+
+#[test]
 fn meta_alias_conditions_observe_the_last_write_without_coercion() {
     for (first, second) in [("input-meta", "meta-flag"), ("meta-flag", "input-meta")] {
         for (initial, last) in [("on", "off"), ("off", "on")] {

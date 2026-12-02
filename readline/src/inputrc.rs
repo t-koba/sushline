@@ -720,7 +720,9 @@ fn eval_condition(
         if name.eq_ignore_ascii_case("mode") {
             return match keymap.current_builtin() {
                 KeyMapName::ViCommand | KeyMapName::ViInsert => expected.eq_ignore_ascii_case("vi"),
-                KeyMapName::EmacsStandard => expected.eq_ignore_ascii_case("emacs"),
+                KeyMapName::EmacsStandard | KeyMapName::EmacsMeta | KeyMapName::EmacsCtlx => {
+                    expected.eq_ignore_ascii_case("emacs")
+                }
                 _ => false,
             };
         }

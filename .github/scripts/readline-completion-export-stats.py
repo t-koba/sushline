@@ -184,14 +184,20 @@ def run(harness):
         mixed_names.mkdir()
         for name in ("match-file", "matinee"):
             (mixed_names / name).touch()
-        label = "match-file and matinee"
+        label = "fully typed common prefix"
+        fully_typed_expected = b"3\n./mat\n6:11\n./mat\n./match-file\n./matinee\n"
         gnu = gnu_records(
             measure(f"GNU Readline ({label})", probe, mixed_names, env), expected_library
         )
         sushline = sushline_records(measure(f"Sushline ({label})", harness, mixed_names, env))
-        print(f"GNU export records ({label}): {gnu!r}")
-        print(f"Sushline export records ({label}): {sushline!r}")
-        require(gnu == sushline, f"{label}: GNU and Sushline export blocks differ")
+        require(
+            gnu == fully_typed_expected,
+            f"{label}: unexpected GNU Readline export records {gnu!r}",
+        )
+        require(
+            sushline == fully_typed_expected,
+            f"{label}: unexpected Sushline export records {sushline!r}",
+        )
 
         controls = (
             ("line-feed", b"\n", b"^J"),

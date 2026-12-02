@@ -2,18 +2,24 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CompletionCandidate, CompletionRequest, CompletionResponse, Config, Edit, Editor, History,
-    Hooks, InputrcPath, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, TerminalEvent,
+    CompletionCandidate, CompletionRequest, CompletionResponse, Config, Edit, EditingMode, Editor,
+    History, Hooks, InputrcPath, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult,
+    TerminalEvent,
 };
 use std::io;
 use std::task::Poll;
 use std::time::Duration;
 
 fn editor(rows: u16) -> Editor<MemoryTerminal> {
+    editor_with_mode(rows, EditingMode::Emacs)
+}
+
+fn editor_with_mode(rows: u16, editing_mode: EditingMode) -> Editor<MemoryTerminal> {
     let mut terminal = MemoryTerminal::with_events(Vec::new());
     terminal.reject_reads = true;
     terminal.rows = rows;
     let config = Config {
+        editing_mode,
         inputrc_path: InputrcPath::Disabled,
         ..Config::default()
     };
@@ -153,6 +159,35 @@ fn host_edit_is_one_undo_group_between_typed_edits() {
     assert_eq!(read.snapshot().unwrap().line, b"before");
     assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
     assert!(read.snapshot().unwrap().line.is_empty());
+}
+
+#[test]
+fn host_edit_clears_vi_replace_backspace_history_but_preserves_replace_mode() {
+    let mut editor = editor_with_mode(24, EditingMode::Vi);
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"abc\x1b0RX"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"Xbc");
+    read.apply_edit(Edit {
+        line: Some(b"123".to_vec()),
+        point: Some(1),
+        ..Edit::default()
+    })
+    .unwrap();
+
+    assert_eq!(read.feed(bytes(b"\x08"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"123");
+    assert_eq!(read.feed(bytes(b"Y"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"1Y3");
+    assert_eq!(read.feed(bytes(b"\x08"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"123");
+    assert_eq!(
+        read.feed(TerminalEvent::Eof, &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"123".to_vec()))
+    );
 }
 
 #[test]

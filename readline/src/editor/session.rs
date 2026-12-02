@@ -128,8 +128,10 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// A change to the line is a separate undo group. This does not consume
     /// host input or run hooks. It dismisses completion confirmation as `n`
     /// or a pager as `q`, discards saved completion state, and cancels partial
-    /// commands (including searches and key deadlines). An in-progress
-    /// bracketed paste keeps its buffered bytes and finishes at the edited point.
+    /// commands (including searches and key deadlines) and clears vi replace
+    /// backspace history tied to the previous buffer, while preserving replace
+    /// mode. An in-progress bracketed paste keeps its buffered bytes and finishes
+    /// at the edited point.
     ///
     /// Success leaves the session active. An I/O error ends the session and
     /// triggers terminal cleanup. Calls after the read ends fail without output.
@@ -155,6 +157,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         read.pending_key_timeout = None;
 
         crate::command::apply_edit(state, edit);
+        state.overwrite_steps.clear();
         state.note_history_edit();
         state.commit_pending_undo();
         if state.paste.bracketed_paste {

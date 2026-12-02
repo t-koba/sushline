@@ -83,9 +83,11 @@ returns `None` after completion or failure.
 `ReadLineSession::apply_edit` uses the same `Edit` as application commands to
 set line bytes, point, and/or mark. The editor dismisses completion confirmation
 as `n` or pagination as `q`, discards saved completion state, and cancels partial
-commands, searches, and key deadlines. It tracks the change as a history edit
-when applicable and groups the line change separately for undo. An in-progress
-bracketed paste keeps its buffered bytes and completes at the edited point.
+commands, searches, and key deadlines, and clears vi replace backspace
+history from the previous buffer while preserving replace mode. It tracks the
+change as a history edit when applicable and groups the line change separately
+for undo. An in-progress bracketed paste keeps its buffered bytes and completes
+at the edited point.
 
 `ReadLineSession::write_message` posts UTF-8 text below the rendered line and
 appends CRLF. Pass text without cursor-moving controls or a final newline;

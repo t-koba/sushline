@@ -20,21 +20,14 @@ def assert_gnu_export(stdout):
     require(stdout.endswith(expected_accepted), "Unexpected GNU accepted line")
     marker_start = stdout.rfind(marker)
     require(marker_start >= 0, "Missing GNU accepted-line marker")
-    before_marker = stdout[:marker_start]
-    expected_block = (
-        b"3\n./typed-name\n0:12\n./real-\n./real-one\n./real-two\n"
-    )
-    starts = [
-        index for index in range(len(before_marker))
-        if before_marker.startswith(expected_block, index)
-        and (index == 0 or before_marker[index - 1] in b"\r\n")
-    ]
-    require(len(starts) == 1, "Missing or ambiguous GNU export records")
-    block_end = starts[0] + len(expected_block)
-    # The pinned transcript puts the accepted marker directly after the final record.
+    expected_block = b"3\n./typed-name\n0:12\n./real-\n./real-one\n./real-two\n"
+    prompt_terminator = b"\r\n"
+    prompt_end = stdout.rfind(prompt_terminator, 0, marker_start)
+    require(prompt_end >= 0, "Missing GNU prompt terminator before export")
+    block_start = prompt_end + len(prompt_terminator)
     require(
-        block_end == marker_start,
-        "Unexpected GNU output between export records and accepted line",
+        stdout[block_start:marker_start] == expected_block,
+        "Unexpected complete GNU export block",
     )
 
 
@@ -45,12 +38,21 @@ def self_test_export_records():
         b"READLINE_ACCEPTED:./real-\n"
     )
     assert_gnu_export(output)
+    mutations = [
+        (
+            output.replace(b"\r\n3\n", b"\r\nunexpected-record\n3\n", 1),
+            "leading record",
+        )
+    ]
     for injected, label in (
         (b"./real-unrelated\n", "candidate"),
         (b"unexpected-record\n", "non-candidate record"),
         (b"\x1b[0m", "SGR reset"),
     ):
-        mutated = output.replace(b"./real-two\n", b"./real-two\n" + injected, 1)
+        mutations.append(
+            (output.replace(b"./real-two\n", b"./real-two\n" + injected, 1), label)
+        )
+    for mutated, label in mutations:
         try:
             assert_gnu_export(mutated)
         except SystemExit:

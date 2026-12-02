@@ -1,9 +1,9 @@
-use crate::completion::CompletionType;
 use crate::completion::builtin::visible_stats_marker_bytes;
 use crate::completion::display::common_prefix_bytes;
 use crate::completion::filename::{
     FilenameOptions, escape_filename_control_bytes, filename_directory_completion,
 };
+use crate::completion::{CompletionCandidate, CompletionType};
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
 use crate::state::EditorState;
@@ -27,7 +27,7 @@ where
         let mut matches = Vec::new();
         if response.candidates.len() > 1 {
             let prefix = exported_common_prefix_bytes(
-                common_prefix_bytes(&response.candidates).unwrap_or_default(),
+                &response.candidates,
                 response.options.filenames,
                 self.variables.utf8_locale(),
             );
@@ -65,16 +65,36 @@ where
 }
 
 fn exported_common_prefix_bytes(
-    mut prefix: Vec<u8>,
+    candidates: &[CompletionCandidate],
     filenames: bool,
     utf8_locale: bool,
 ) -> Vec<u8> {
-    if filenames
-        && utf8_locale
-        && let Err(error) = std::str::from_utf8(&prefix)
-        && error.error_len().is_none()
+    let mut prefix = common_prefix_bytes(candidates).unwrap_or_default();
+    if !filenames || !utf8_locale {
+        return prefix;
+    }
+
+    // An incomplete UTF-8 scalar spans at most three trailing bytes. Inspect
+    // only that tail so earlier malformed bytes don't hide a split scalar.
+    let tail_start = prefix.len().saturating_sub(3);
+    let Some(offset) = prefix[tail_start..]
+        .iter()
+        .rposition(|byte| byte & 0xc0 != 0x80)
+    else {
+        return prefix;
+    };
+    let start = tail_start + offset;
+    let width = prefix[start].leading_ones() as usize;
+    if width > prefix.len() - start
+        && width <= 4
+        && candidates.iter().all(|candidate| {
+            candidate
+                .replacement_bytes()
+                .get(start..start + width)
+                .is_some_and(|scalar| std::str::from_utf8(scalar).is_ok())
+        })
     {
-        prefix.truncate(error.valid_up_to());
+        prefix.truncate(start);
     }
     prefix
 }
@@ -115,6 +135,7 @@ fn append_exported_slash(candidate: &mut Vec<u8>) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{exported_candidate_bytes, exported_common_prefix_bytes};
+    use crate::completion::CompletionCandidate;
     use crate::completion::filename::FilenameOptions;
     use crate::variables::Variables;
     use std::os::unix::fs::PermissionsExt;
@@ -281,29 +302,38 @@ mod tests {
             b"./match-\n",
         );
     }
+
     #[test]
-    fn common_prefix_export_respects_utf8_boundaries_without_sanitizing_raw_bytes() {
-        let partial = b"./match-\xc3";
-        assert_eq!(
-            exported_common_prefix_bytes(partial.to_vec(), true, true),
-            b"./match-",
-        );
-        assert_eq!(
-            exported_common_prefix_bytes(partial.to_vec(), true, false),
-            partial,
-        );
-        assert_eq!(
-            exported_common_prefix_bytes(partial.to_vec(), false, true),
-            partial,
-        );
-        assert_eq!(
-            exported_common_prefix_bytes(b"./match-\xc3\xa9".to_vec(), true, true),
-            b"./match-\xc3\xa9",
-        );
-        let invalid = b"./match-\xff\xc3";
-        assert_eq!(
-            exported_common_prefix_bytes(invalid.to_vec(), true, true),
-            invalid,
-        );
+    fn common_prefix_export_trims_only_scalars_split_in_every_filename() {
+        type Bytes = &'static [u8];
+        let cases: &[([Bytes; 2], Bytes, Bytes)] = &[
+            ([b"\xc3\xa9", b"\xc3\xaa"], b"\xc3", b""),
+            ([b"\xff\xc3\xa9", b"\xff\xc3\xaa"], b"\xff\xc3", b"\xff"),
+            ([b"\xc3x", b"\xc3y"], b"\xc3", b"\xc3"),
+            ([b"\xc3\xa9", b"\xc3"], b"\xc3", b"\xc3"),
+            ([b"\xc3\xa9", b"\xc3x"], b"\xc3", b"\xc3"),
+            ([b"\xc3\xa9a", b"\xc3\xa9b"], b"\xc3\xa9", b"\xc3\xa9"),
+            ([b"\xe0\x80\x80", b"\xe0\x80\x81"], b"\xe0\x80", b"\xe0\x80"),
+            (
+                [b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x81"],
+                b"\xf0\x9f\x98",
+                b"",
+            ),
+        ];
+        let filename = |suffix: &[u8]| [b"./match-", suffix].concat();
+        for &(suffixes, raw_prefix, utf8_prefix) in cases {
+            let candidates = suffixes.map(|suffix| CompletionCandidate::plain(filename(suffix)));
+            for (filenames, utf8_locale, expected) in [
+                (true, true, utf8_prefix),
+                (true, false, raw_prefix),
+                (false, true, raw_prefix),
+            ] {
+                assert_eq!(
+                    exported_common_prefix_bytes(&candidates, filenames, utf8_locale),
+                    filename(expected),
+                    "{suffixes:?}; filenames={filenames}; UTF-8={utf8_locale}",
+                );
+            }
+        }
     }
 }

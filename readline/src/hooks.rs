@@ -1,4 +1,6 @@
-use crate::completion::{CompletionRequest, CompletionResponse, CompletionType};
+use crate::completion::{
+    CompletionDisplayContext, CompletionRequest, CompletionResponse, CompletionType,
+};
 use crate::keymap::KeyMapName;
 use history::History;
 use history::expansion::{
@@ -185,6 +187,22 @@ pub trait Hooks {
     /// Performs application-owned default completion, including
     /// `bashdefault` fallback and command-position completion.
     fn default_complete(&mut self, _request: &CompletionRequest) -> Option<CompletionResponse> {
+        None
+    }
+
+    /// Supplies replacement text when the editor lists completion matches.
+    ///
+    /// Called only when a list is shown, after any large-list confirmation.
+    /// Returning `None` (the default) keeps the editor's built-in layout and
+    /// pagination. For `Some(text)`, the editor writes the text below the editing
+    /// line as returned, appends its normal newline, and redisplays the line.
+    /// Use `\r\n` for internal line breaks and omit cursor-moving controls and
+    /// the final newline. The editor does not lay out or paginate this text.
+    /// The hook does not change the candidates, quoting, or insertion.
+    fn display_completion_matches(
+        &mut self,
+        _context: CompletionDisplayContext<'_>,
+    ) -> Option<String> {
         None
     }
 

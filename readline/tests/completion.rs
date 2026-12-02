@@ -2,9 +2,9 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CompletionAction, CompletionCandidate, CompletionOptions, CompletionRequest,
-    CompletionResponse, CompletionType, Config, Editor, History, Hooks, Prompt, QuoteContext,
-    ReadlineResult, TerminalEvent,
+    CompletionAction, CompletionCandidate, CompletionDisplayContext, CompletionOptions,
+    CompletionRequest, CompletionResponse, CompletionType, Config, Editor, History, Hooks, Prompt,
+    QuoteContext, ReadlineResult, TerminalEvent,
 };
 
 #[test]
@@ -295,6 +295,104 @@ impl Hooks for OptionCompletion {
             options: self.options.clone(),
         })
     }
+}
+
+fn listing_candidates() -> OptionCompletion {
+    OptionCompletion {
+        options: CompletionOptions::default(),
+        candidates: [("az", "zeta"), ("aa", "alpha界"), ("az", "zz-duplicate")]
+            .into_iter()
+            .map(|(replacement, display)| CompletionCandidate {
+                replacement: replacement.as_bytes().to_vec(),
+                display: Some(display.to_string()),
+            })
+            .collect(),
+    }
+}
+
+fn listing_editor(answer: Option<&[u8]>) -> Editor<MemoryTerminal> {
+    // Move point before the final x, then list matches and resume typing.
+    let mut events = vec![TerminalEvent::Bytes(b"ax\x02\x0f".to_vec())];
+    if let Some(answer) = answer {
+        events.push(TerminalEvent::Bytes(answer.to_vec()));
+    }
+    events.push(TerminalEvent::Bytes(b"!\r".to_vec()));
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        MemoryTerminal::with_events(events),
+        History::new(),
+    );
+    let query_items = if answer.is_some() { 2 } else { 0 };
+    editor
+        .load_inputrc_str(&format!(
+            "\"\\C-o\": possible-completions\nset completion-display-width 32\nset completion-query-items {query_items}"
+        ))
+        .unwrap();
+    editor
+}
+
+#[test]
+fn completion_listing_hook_replaces_display_only_after_confirmation() {
+    #[derive(Default)]
+    struct CustomListing {
+        calls: usize,
+    }
+
+    impl Hooks for CustomListing {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            listing_candidates().complete(request)
+        }
+
+        fn display_completion_matches(
+            &mut self,
+            context: CompletionDisplayContext<'_>,
+        ) -> Option<String> {
+            self.calls += 1;
+            let replacements = context
+                .candidates
+                .iter()
+                .map(CompletionCandidate::replacement_bytes)
+                .collect::<Vec<_>>();
+            assert_eq!(replacements, [b"aa", b"az"]);
+            assert_eq!(context.longest_match_width, 7);
+            assert_eq!(context.terminal_width, 32);
+            Some("Custom matches\r\nPick one".to_string())
+        }
+    }
+
+    for (answer, calls, display) in [(b"y", 1, "Custom matches\r\nPick one\r\n"), (b"n", 0, "")] {
+        let mut editor = listing_editor(Some(answer));
+        let mut hooks = CustomListing::default();
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+            ReadlineResult::Line(b"a!x".to_vec())
+        );
+        assert_eq!(hooks.calls, calls);
+        let out = &editor.terminal().out;
+        assert!(
+            out.contains(&format!(
+                "> ax\r\nDisplay all 2 possibilities? (y or n)\r\n{display}> ax"
+            )),
+            "{out:?}"
+        );
+        assert!(!out.contains("alpha界") && !out.contains("zeta"), "{out:?}");
+    }
+}
+
+#[test]
+fn completion_listing_hook_defaults_to_builtin_layout() {
+    let mut editor = listing_editor(None);
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut listing_candidates())
+            .unwrap(),
+        ReadlineResult::Line(b"a!x".to_vec())
+    );
+    let out = &editor.terminal().out;
+    assert!(out.contains("> ax\r\nalpha界  zeta\r\n> ax"), "{out:?}");
 }
 
 struct AnsiCQuoteCompletion {

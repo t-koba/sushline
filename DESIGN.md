@@ -58,11 +58,11 @@ Sushline accesses embedding-program behavior through
 
 Main hook types are `CommandContext`, `HistoryExpansionContext`,
 `LineExpansionContext`, `SpellCorrectionContext`, `QuoteContext`,
-`CompletionRequest`, `CompletionResponse`, and `Edit`. Hook methods cover
-line expansion, history expansion, completion sources, completion quoting,
-glob expansion, command/user/host/variable name sources, shell word policy,
-application commands, status text, spelling correction, signals, and version
-text.
+`CompletionRequest`, `CompletionResponse`, `CompletionDisplayContext`, and
+`Edit`. Hook methods cover line and history expansion, completion sources,
+match-list display, quoting, glob expansion, command/user/host/variable name
+sources, shell word policy, application commands, status text, spelling
+correction, signals, and version text.
 
 `Hooks` is intentionally a single trait with default methods. `Editor` does
 not store hooks; each `read_line` call receives `&mut impl Hooks`, which lets an
@@ -74,9 +74,15 @@ The default `expand_history` implementation runs sushline's built-in history
 expander with the `HistoryExpansionContext::expansion_state` session and returns
 `HistoryExpansion`, including print-only status. Embedders that want to suppress
 expansion return `HistoryExpansion::unchanged(line)`.
-Completion uses two distinct hooks: `complete` is programmable completion, and
-`default_complete` is the application-owned default path used when no compspec
-exists or when an empty programmable result requests `bashdefault`.
+The `complete` hook is for programmable completion. `default_complete` is the
+application-owned default path used when no compspec exists or when an empty
+programmable result requests `bashdefault`.
+
+`display_completion_matches` can replace the listing text after any large-list
+confirmation. It receives the finalized candidates and layout widths, not a
+terminal handle. The editor writes the text and restores the editing line;
+returning `None` keeps the built-in layout and pagination. The display hook
+does not affect candidate selection, quoting, or insertion.
 
 Most hook payloads are byte-oriented. Command, user, host, and variable name
 sources return `Vec<Vec<u8>>`; `glob_expand` accepts bytes; shell word hooks are
@@ -86,9 +92,9 @@ spans, but a words-only hook does not affect shell-word movement.
 
 The current hook surface consists of signal/status hooks, command interception,
 line expansion, alias expansion, external editing, spelling correction, history
-expansion, programmable and default completion, completion quoting, glob
-expansion, command/user/host/variable name sources, completion/editing word
-breaks, and shell word spans/words.
+expansion, programmable and default completion, match-list display, completion
+quoting, glob expansion, command/user/host/variable name sources,
+completion/editing word breaks, and shell word spans/words.
 
 `bind` and inputrc accept function names from multiple functional areas.
 Editor-owned functions are handled internally; application-owned functions are

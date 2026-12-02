@@ -565,16 +565,17 @@ fn completion_display_honors_layout_variables() {
         "gamma".to_string(),
         "delta".to_string(),
     ];
+    let items = CompletionDisplayItems::new(&items);
     assert_eq!(
-        format_completion_items_with_trailing(&items, 16, false, false),
+        items.format(16, false, false),
         vec!["alpha  gamma", "beta   delta"]
     );
     assert_eq!(
-        format_completion_items_with_trailing(&items, 16, true, false),
+        items.format(16, true, false),
         vec!["alpha  beta", "gamma  delta"]
     );
     assert_eq!(
-        format_completion_items_with_trailing(&items, 16, false, true),
+        items.format(16, false, true),
         vec!["alpha  gamma  ", "beta   delta  "]
     );
 }
@@ -585,12 +586,10 @@ fn completion_display_reserves_final_column_at_width_boundary() {
         .map(|index| format!("alpha-{index:02}"))
         .collect::<Vec<_>>();
 
+    let display = CompletionDisplayItems::new(&items);
+    assert_eq!(display.format(20, true, false), items);
     assert_eq!(
-        format_completion_items_with_trailing(&items, 20, true, false),
-        items
-    );
-    assert_eq!(
-        format_completion_items_with_trailing(&items, 21, true, false),
+        display.format(21, true, false),
         vec![
             "alpha-01  alpha-02",
             "alpha-03  alpha-04",

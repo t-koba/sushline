@@ -102,6 +102,19 @@ impl CompletionCandidate {
     }
 }
 
+/// Read-only layout information for [`crate::Hooks::display_completion_matches`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompletionDisplayContext<'a> {
+    /// Finalized candidates in the editor's list order, before column layout.
+    pub candidates: &'a [CompletionCandidate],
+    /// Width of the widest item as prepared for the built-in list, in terminal
+    /// cells, excluding column padding.
+    pub longest_match_width: usize,
+    /// Available width in terminal columns, including any limit set by
+    /// `completion-display-width`.
+    pub terminal_width: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// CompletionAction.
 pub enum CompletionAction {

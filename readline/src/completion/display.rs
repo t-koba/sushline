@@ -1,4 +1,4 @@
-use crate::completion::{CompletionCandidate, CompletionResponse};
+use crate::completion::{CompletionCandidate, CompletionDisplayContext, CompletionResponse};
 use crate::hooks::Hooks;
 use crate::width::{rendered_rows_for_output, visible_width};
 use std::cmp::Ordering;
@@ -157,46 +157,64 @@ fn completion_columns(item_count: usize, display_width: usize, item_width: usize
         .min(item_count.max(1))
 }
 
-pub(crate) fn format_completion_items_with_trailing(
-    items: &[String],
-    display_width: usize,
-    horizontally: bool,
-    keep_trailing_padding: bool,
-) -> Vec<String> {
-    if items.is_empty() {
-        return Vec::new();
+pub(crate) struct CompletionDisplayItems<'a> {
+    items: &'a [String],
+    widths: Vec<usize>,
+    longest_match_width: usize,
+}
+
+impl<'a> CompletionDisplayItems<'a> {
+    pub(crate) fn new(items: &'a [String]) -> Self {
+        let widths: Vec<_> = items.iter().map(|item| visible_width(item)).collect();
+        let longest_match_width = widths.iter().copied().max().unwrap_or(0);
+        Self {
+            items,
+            widths,
+            longest_match_width,
+        }
     }
-    let widths: Vec<usize> = items.iter().map(|item| visible_width(item)).collect();
-    let item_width = widths.iter().copied().max().unwrap_or(0) + 2;
-    let columns = completion_columns(items.len(), display_width, item_width);
-    let rows = items.len().div_ceil(columns);
-    let mut lines = Vec::with_capacity(rows);
-    for row in 0..rows {
-        let mut line = String::new();
-        for col in 0..columns {
-            let idx = if horizontally {
-                row * columns + col
+
+    pub(crate) fn format(
+        &self,
+        display_width: usize,
+        horizontally: bool,
+        keep_trailing_padding: bool,
+    ) -> Vec<String> {
+        let items = self.items;
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let item_width = self.longest_match_width + 2;
+        let columns = completion_columns(items.len(), display_width, item_width);
+        let rows = items.len().div_ceil(columns);
+        let mut lines = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let mut line = String::new();
+            for col in 0..columns {
+                let idx = if horizontally {
+                    row * columns + col
+                } else {
+                    col * rows + row
+                };
+                let Some(item) = items.get(idx) else {
+                    continue;
+                };
+                line.push_str(item);
+                let padding = item_width.saturating_sub(self.widths[idx]);
+                if col + 1 < columns || keep_trailing_padding {
+                    line.extend(std::iter::repeat_n(' ', padding));
+                }
+            }
+            if keep_trailing_padding {
+                lines.push(line);
             } else {
-                col * rows + row
-            };
-            let Some(item) = items.get(idx) else {
-                continue;
-            };
-            line.push_str(item);
-            let padding = item_width.saturating_sub(widths[idx]);
-            if col + 1 < columns || keep_trailing_padding {
-                line.extend(std::iter::repeat_n(' ', padding));
+                let end = line.trim_end().len();
+                line.truncate(end);
+                lines.push(line);
             }
         }
-        if keep_trailing_padding {
-            lines.push(line);
-        } else {
-            let end = line.trim_end().len();
-            line.truncate(end);
-            lines.push(line);
-        }
+        lines
     }
-    lines
 }
 
 pub(crate) fn color_completion_prefix(item: &str, replacement: &str, prefix: &str) -> String {
@@ -506,14 +524,26 @@ where
             }
         }
 
+        let items = CompletionDisplayItems::new(&items);
+        let terminal_width = self.completion_display_width();
+        let custom_text = hooks.display_completion_matches(CompletionDisplayContext {
+            candidates: &response.candidates,
+            longest_match_width: items.longest_match_width,
+            terminal_width,
+        });
+
         if displayed_query {
             self.write_tracked_newline(state)?;
         } else {
             self.move_below_rendered_line(state)?;
         }
-        let lines = format_completion_items_with_trailing(
-            &items,
-            self.completion_display_width(),
+        if let Some(text) = custom_text {
+            self.write_tracked(state, &text)?;
+            self.write_tracked_newline(state)?;
+            return Ok(());
+        }
+        let lines = items.format(
+            terminal_width,
             self.variable_is_on("print-completions-horizontally"),
             false,
         );

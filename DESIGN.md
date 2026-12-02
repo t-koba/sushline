@@ -141,9 +141,11 @@ expansion, programmable and default completion, candidate filtering,
 match-list display, completion quoting, glob expansion, command/user/host/variable
 name sources, completion/editing word breaks, and shell word spans/words.
 
-`bind` and inputrc accept function names from multiple functional areas.
-Editor-owned functions are handled internally; application-owned functions are
-dispatched through hooks.
+`BindApi` and inputrc configure built-in function bindings and can bind named
+application commands. `Hooks::on_command` receives the name with a read-only
+context and queues changes through `CommandEditor`; it has no function pointer,
+mutable editor, or terminal handle. `KeyMapName` exposes the built-in maps, but
+application-defined keymap creation and registration are not public.
 
 ## Editor Runtime State
 

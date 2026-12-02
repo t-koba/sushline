@@ -159,22 +159,179 @@ live terminal I/O there.
 
 ## Embedding API map
 
-This map covers the public Rust embedding surface by capability, not as a
-symbol-for-symbol C interface. “Supported” means an API exists and is exercised
-through the public Rust interface; it does not promise GNU callback timing or a
-C ABI. The public exports are listed in [`readline/src/lib.rs`](readline/src/lib.rs).
+Reference: [GNU Readline 8.3 manual](https://tiswww.case.edu/php/chet/readline/readline.html),
+Chapter 2, “Programming with GNU Readline.” This map groups its functions,
+variables, callbacks, and terminal services by application task; it is not a
+symbol-for-symbol C interface. “Supported” means the Rust surface exists and is
+exercised by public Rust tests. Differences in ownership, callback timing, and
+terminal policy are boundaries, not hidden claims of parity. Public exports are
+listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 
-| Capability | Supported Rust paths and evidence | Boundaries and remaining gaps |
-|---|---|---|
-| Editor state and keymaps | `Editor`, `Config`, and `Variables` keep state per editor; `Editor::bind_api` and inputrc bind/unbind and textually print built-in keymaps. [Editor API](readline/src/editor.rs), [binding API](readline/src/bind.rs), [binding tests](readline/tests/bind.rs) | No process-global editor state. `ReadLineSession::snapshot` exposes the active raw line, byte point, and mark; outside an active session or command context there is no general editor-state API, current-keymap or undo-state access, or save/restore of a read. There is no public keymap creation/copy/disposal, structured key-sequence-to-function or general invoked-key query, or arbitrary key-sequence invocation API; `CommandContext` supplies the active command's line, point, mark, key, and keymap. |
-| Line lifecycle | The host prepares a `Prompt` for `Editor::read_line` or `Editor::start_read_line`. `Hooks::pre_input` can set line bytes, point, and mark once after the initial prompt is drawn, before pending macro replay or terminal input. [Hook API](readline/src/hooks.rs), [prefill test](readline/tests/hooks.rs) | No pre-prompt startup hook, mode for an already-written prompt, fixed-character read or empty-line erase control, idle hook, or whole-line timeout. Backend and key-sequence timeouts are not line deadlines. |
-| Completion policy | `Hooks::complete` and `default_complete` return candidates with [`CompletionOptions`](readline/src/completion/mod.rs) such as quoting and append policy, filtering, and replacement affixes. Word-break and name-source hooks, `quote_completion`, `glob_expand`, and `rewrite_filename_prefix` customize parts of the pipeline. `filter_completion_candidates` sees option-rewritten candidates from either provider and can also filter history candidates for `dynamic-complete-history` and `dabbrev-expand`. [Completion API](readline/src/hooks.rs), [provider and history filter tests](readline/tests/hooks.rs), [completion tests](readline/tests/completion.rs) | The `CompletionContext` carried by `CompletionRequest` includes the editor's `quote_character` and `found_quote` metadata: the former is the completion quote marker selected by Sushline's parser (including the apostrophe marker for ANSI-C `$'` completion), and the latter reports an unescaped quote opener in the completion-word prefix even if later closed. This is not a per-byte quoted-position query or app-defined dequoting, although `Hooks::completion_word_break_is_quoted` can keep a configured break byte from splitting completion, dynamic-history, and spell-correction words. The callback changes boundaries only and does not unquote text. `rewrite_filename_prefix` changes only the built-in filesystem lookup prefix. `CompletionResponse::common_prefix` optionally supplies a raw-byte shared prefix used by insertion, list decoration/abbreviation, brace completion, and exported matches; the editor honors it only when at least one candidate exists and every replacement starts with those bytes, otherwise it derives the longest byte prefix as before. `Some(empty)` explicitly suppresses common-prefix insertion. There is no directory/stat or general completion-word rewrite hook. `CompletionOptions::preserve_duplicates` retains duplicate replacement candidates when requested; its default keeps the first candidate after sorting, as before. Beyond response quoting options, there are no per-call controls for the quote character or closing-quote suppression. |
-| Completion display and live output | `Hooks::display_completion_matches` can return list text in place of built-in confirmation, layout, and pagination; `None` keeps those defaults. `ReadLineSession::write_message` posts UTF-8 text below the rendered line, appends CRLF, and redraws the active edit without advancing input. [Display hook](readline/src/hooks.rs), [completion tests](readline/tests/completion.rs), [session tests](readline/tests/session.rs) | The hook is for match lists only. Session messages are synchronous and do not expose raw terminal I/O or update the prompt. An I/O error ends the session and triggers terminal cleanup. |
-| Shell and history policy | `Hooks::expand_history`, `expand_aliases`, `expand_line`, `edit_and_execute`, `spell_correct`, `shell_word_spans`, and `shell_words`; [hook API](readline/src/hooks.rs), [hook tests](readline/tests/hooks.rs), [history tests](readline/tests/history.rs) | The embedder supplies shell-specific behavior; Sushline provides editing mechanics and a built-in history-expansion default, not a shell runtime. |
-| Status and library displays | `Hooks::version`, `tty_status`, and `display_keyboard_macro`; [hook API](readline/src/hooks.rs), [status tests](readline/tests/editing.rs), [macro-display test](readline/tests/hooks.rs) | These provide values or text for specific commands; the editor retains terminal writes and redraw. |
-| Application commands | `Hooks::on_command` receives a read-only `CommandContext` and a `CommandEditor` to queue undoable insertion, messages below the editing line, acceptance, or an `Edit` to set line bytes, point, and mark. [Hook API](readline/src/hooks.rs), [application-command tests](readline/tests/editing.rs) | Operations apply in order after the hook returns and stop at acceptance. There is no live state access, direct terminal access, or arbitrary editor-command invocation through the handle. |
-| Terminal and signals | Sushline owns redisplay and terminal modes over a replaceable `TerminalIo` backend. `TerminalIo::size` and resize events provide terminal geometry; the backend can report `TerminalEvent::Signal`; `SigintPolicy` configures SIGINT handling, and `Hooks::check_signals` lets the host report pending application signals. [Terminal API](readline/src/terminal.rs), [signal tests](readline/tests/signals.rs) | `check_signals` polls for signals; it is not a notification when the editor receives one. No signal-event callback, general event hook, or input-availability hook. |
-| Host event-loop input | `Editor::start_read_line` borrows the editor for a `ReadLineSession`. The host feeds `TerminalEvent`s, polls for a result or a pending key-sequence deadline, and can inspect the raw line, byte point, and mark with `snapshot` or change them with `apply_edit`. Line changes form separate undo groups and redraw synchronously without reading from `TerminalIo`. `Editor::read_line` drives the same editing loop by waiting on the backend. [Session API](readline/src/editor/session.rs), [public tests](readline/tests/session.rs) | Host edits dismiss completion confirmation (`n`) or pagination (`q`), discard saved completions, cancel partial commands and searches, clear vi replace backspace history from the old buffer, reset key deadlines, and move any buffered bracketed paste to the edited point. An I/O error ends the session and triggers terminal cleanup. Snapshots and edits require an active read. The host supplies input, wakeups and timer scheduling. No async runtime or GNU callback timing guarantee. |
+### Read a line and identify the application (§2.1, §2.3)
+
+`Config.application_name` selects the inputrc application identity. `Prompt` and
+`Editor::read_line` provide the prompt and blocking read; `Editor::start_read_line`
+starts the same editor-owned read for a host event loop. `ReadlineResult::Line`
+returns the accepted raw bytes. `Hooks::pre_input` can initialize line bytes,
+point, and mark after the prompt is drawn. Public tests: [session](readline/tests/session.rs),
+[stream EOF](readline/tests/stream_eof.rs), and [hooks](readline/tests/hooks.rs).
+
+The caller constructs an `Editor` with a `TerminalIo` backend and a
+[`History`](history/src/lib.rs) instance for history storage, navigation,
+persistence, and expansion. There are no process-global streams or editor state;
+this is the Rust-owned alternative to a C `readline()` call and its `FILE *` streams. `TerminalIo`
+abstracts terminal input and output. The pre-input hook
+runs after the prompt, not before editor startup; there is no separate
+pre-prompt hook, already-printed-prompt mode, or live prompt-update API.
+
+### Variables and active-read state (§2.3)
+
+`Config`, `Variables`, `Editor::variables`, `Editor::variables_mut`, and the
+inputrc and `BindApi` interfaces configure each editor. While a read is active,
+`ReadLineSession::snapshot` exposes raw line bytes, byte point, and mark;
+`ReadLineSession::apply_edit` applies an [`Edit`](readline/src/hooks.rs) to those
+fields. `CommandContext` gives application commands the same read-only line
+snapshot. Public tests: [variables](readline/tests/variables.rs),
+[inputrc and binding](readline/tests/bind.rs), [session](readline/tests/session.rs),
+and [editing](readline/tests/editing.rs).
+
+The variable set is the set Sushline implements, not a complete mirror of
+GNU's variables. Unknown or unsupported inputrc variables are diagnosed rather
+than silently treated as implemented. Active state is per-read and Rust-owned:
+there is no mutable global line pointer or general `rl_readline_state`-style
+flag API. The host can provide events through a session and an application
+command can accept through `CommandEditor::accept_line`; there is no direct
+pending-input variable, fixed-character read option, or whole-line timeout
+option.
+
+### Application commands, bindings, and keymaps (§2.2; §2.4.1–2.4.4)
+
+`BindApi::bind_application_command` binds an application-owned command name;
+`Hooks::on_command` receives that name and a read-only `CommandContext`
+(including key and keymap), plus a `CommandEditor` to queue `insert_text`,
+`apply_edit`, `message`, or `accept_line`. Operations apply in order after the
+hook returns and stop at acceptance. `BindApi` and inputrc bind keys to built-in
+functions and select Emacs/vi maps; `BindApi` also queries and prints function names,
+bindings, variables, and macros. Public tests: [binding](readline/tests/bind.rs),
+[application commands](readline/tests/editing.rs), and [hooks](readline/tests/hooks.rs).
+
+Application commands are names dispatched to a Rust hook, not C function
+pointers, and the hook receives no mutable editor or terminal handle.
+`KeyMapName` identifies the built-in maps; Sushline does not yet expose public
+creation, copying, or registration of application-defined keymaps. A host can
+send key bytes through `ReadLineSession::feed`, but there is no direct
+command-invocation method. Custom keymap construction is a
+remaining capability gap.
+
+### Application behavior and status output (§2.2; §2.4.10–2.4.11)
+
+`Hooks::expand_history` uses the history library's built-in expansion by default;
+`Hooks::expand_aliases`, `Hooks::expand_line`,
+`Hooks::edit_and_execute`, and `Hooks::spell_correct` let the embedder provide
+shell-specific behavior. `Hooks::shell_word_spans` and
+`Hooks::shell_words` let embedders supply shell-aware word boundaries and words.
+`Hooks::version`, `Hooks::tty_status`, and `Hooks::display_keyboard_macro`
+provide application version and status text or custom macro-display text for
+their named commands.
+The editor owns terminal output and redisplay; `Hooks::version` is not a runtime
+query for the Readline library version. Public tests: [hooks](readline/tests/hooks.rs),
+[history](readline/tests/history.rs), [editing](readline/tests/editing.rs), and
+[completion](readline/tests/completion.rs).
+
+Sushline provides editing mechanics and a history-expansion default, not a shell
+runtime; the embedder supplies shell behavior and application status policy.
+
+### Editing, undo, redisplay, and output (§2.4.5–2.4.7)
+
+The editor owns the active line buffer, undo stack, and redisplay, including its
+built-in undo command. A custom command queues `CommandEditor::insert_text` or
+`CommandEditor::apply_edit`; a host can use `ReadLineSession::apply_edit` between
+input events. Edits use raw bytes and byte indexes. A line change forms one
+separate undo group and redraws synchronously without reading host input or
+running hooks. It cancels stale partial commands, searches, completion state,
+and key deadlines; clears old vi replace-backspace history without leaving
+replace mode; and rebases buffered bracketed paste at the edited point.
+`Hooks::display_completion_matches` can replace the built-in match-list
+confirmation, layout, and pagination (`None` keeps those defaults).
+`CommandEditor::message` and `ReadLineSession::write_message` post UTF-8 text
+below the rendered line and redraw it without advancing input (the session
+appends CRLF). Public tests:
+[editing](readline/tests/editing.rs), [session](readline/tests/session.rs),
+[completion](readline/tests/completion.rs), and [hooks](readline/tests/hooks.rs).
+
+Applications cannot mutate the active buffer through a borrowed pointer, add
+arbitrary undo records, or call a standalone redisplay function. Changes go
+through editor-owned operations so history, cursor state, undo, and terminal
+output remain coherent.
+
+### Input events, terminal management, and signals (§2.4.8–2.4.12; §2.5)
+
+`Editor::read_line` drives `TerminalIo::read_event`; a `ReadLineSession` instead
+accepts host-supplied `TerminalEvent`s through `feed` and can be advanced with
+`poll`. The host owns wakeups and scheduling for session timers. `TerminalIo`
+provides a replaceable terminal backend, while `TerminalEvent`, `SigintPolicy`,
+and `Hooks::check_signals` represent terminal events and host signal policy.
+Public tests: [session](readline/tests/session.rs) and
+[signals](readline/tests/signals.rs); [`TerminalIo`](readline/src/terminal.rs)
+defines the backend contract.
+
+There is no `rl_event_hook`-, input-availability-hook, or signal-event callback
+inside the blocking loop: a host needing event control uses the event-loop
+session, and `Hooks::check_signals` polls for application signals.
+`TerminalIo::size` reports geometry; `TerminalEvent::Resize` and
+`TerminalEvent::Signal` carry backend events. The editor owns redisplay; each
+backend owns raw-mode setup and cleanup; there are no public
+`prep_terminal`/`deprep_terminal` calls. A custom `TerminalIo` can supply
+application-specific terminal behavior without exposing terminal writes to
+editing hooks. A session is not a `Future`: the host schedules polling and
+input, there is no GNU callback-timing guarantee, and an I/O error ends the
+read with terminal cleanup. Windows behavior is covered by the selected native
+terminal checks, not by a claim of GNU terminal parity.
+
+### Completion customization (§2.6)
+
+`Hooks::complete` and `Hooks::default_complete` use `CompletionRequest`,
+`CompletionResponse`, and `CompletionOptions` for programmable and
+application-default candidates. Options cover filename quoting
+(`filenames`, `fullquote`, `noquote`), append and suppress policy,
+replacement/filter affixes, fallback controls, sorting (`nosort`), the `action`
+(`CompletionAction::Replace` or `CompletionAction::DisplayOnly`), and duplicate
+retention. `preserve_duplicates` defaults to false, so duplicate replacements
+are removed. A response may supply a raw-byte `common_prefix` for insertion, list decoration or
+abbreviation, brace completion, and exported matches. It is used only when candidates exist
+and all replacements share it; an invalid override falls back to the derived
+prefix, while `Some(empty)` suppresses common-prefix insertion. Public tests:
+[completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs), and
+[session](readline/tests/session.rs).
+
+`Hooks::completion_word_breaks` and
+`Hooks::completion_word_break_is_quoted` select word boundaries.
+`Hooks::command_names`, `Hooks::user_names`, `Hooks::host_names`, and
+`Hooks::variable_names` supply their completion sources;
+`Hooks::named_command_names` supplies names to the `execute-named-command`
+prompt. Other hooks filter candidates through `Hooks::filter_completion_candidates` and
+rewrite the built-in filename lookup prefix with `Hooks::rewrite_filename_prefix`, quote with
+`Hooks::quote_completion`, expand globs with `Hooks::glob_expand`, and replace
+the match-list display with `Hooks::display_completion_matches`. Candidate
+filtering runs after fallback and completion-option rewriting but before
+sorting, deduplication, display, or insertion; it also filters built-in filename,
+dynamic-history, and `dabbrev-expand` matches. Filename-prefix rewriting
+affects only built-in filesystem lookup. There is no directory or stat hook, general completion-word
+rewrite hook, or per-call control of the quote character or closing-quote
+suppression.
+
+`CompletionContext::quote_character` is the parser-selected marker (including
+the apostrophe for ANSI-C `$'` completion); `found_quote` reports an unescaped
+opener in the completion-word prefix, even if later closed. It does not say the
+point is currently quoted, expose per-byte quoted positions, or dequote text for
+the application. `Hooks::completion_word_break_is_quoted` can suppress a
+configured break byte at a position, including Windows native filename bounds,
+but it changes only the boundary: it does not define eligible quote bytes or
+retain a special prefix in the completion word. Configurable completer and
+filename quote-character sets and retained special-prefix bytes remain a
+separate completion capability gap.
+Filename lookup rewriting, quote-set selection, quoted-break suppression, and
+output quoting are distinct stages.
 
 ## Deliberate choices and known differences
 

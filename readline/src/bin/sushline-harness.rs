@@ -675,7 +675,9 @@ mod tests {
         history.push("x matched");
         // Work units: indexed bytes in each construction pass, bang queries,
         // and visited substitution quote-chain nodes (none in this fixture).
-        for (repeats, expected) in [(128, 1026), (256, 2050), (512, 4098)] {
+        // Inhibited dollar bangs are classified but do not query substitution ownership.
+        for repeats in [128, 256, 512] {
+            let expected = 7 * repeats + 2;
             let mut line = vec![b'x'];
             line.extend(b"$!x".repeat(repeats));
             SUFFIX_WORK.set(0);

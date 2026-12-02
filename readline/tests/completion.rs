@@ -2,9 +2,9 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CompletionAction, CompletionCandidate, CompletionDisplayContext, CompletionOptions,
-    CompletionRequest, CompletionResponse, CompletionType, Config, Editor, History, Hooks, Prompt,
-    QuoteContext, ReadlineResult, TerminalEvent,
+    CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
+    CompletionOptions, CompletionRequest, CompletionResponse, CompletionType, Config, Editor,
+    History, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent,
 };
 
 #[test]
@@ -78,6 +78,59 @@ fn bare_tilde_filename_directory_escaping_respects_home_state() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn completion_candidate_filter_can_remove_builtin_filename_match() {
+    #[derive(Default)]
+    struct RemoveMatch(Option<CompletionContext>);
+
+    impl Hooks for RemoveMatch {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.0 = Some(request.context);
+            None
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            assert_eq!(self.0.take().as_ref(), Some(context));
+            assert_eq!(candidates.len(), 1);
+            assert!(candidates[0].replacement_bytes().ends_with(b"/match file"));
+            candidates.clear();
+        }
+    }
+
+    fn read(input: &str, hooks: &mut impl Hooks) -> ReadlineResult {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+            [input.as_bytes(), b"\x0f\r"].concat(),
+        )]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
+        editor.load_inputrc_str("\"\\C-o\": complete").unwrap();
+        editor.read_line(Prompt::new("> "), hooks).unwrap()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("match file"), "").unwrap();
+    let directory = dir.path().display();
+    // The built-in provider uses the reopened segment; the filter sees the full request.
+    let input = format!("echo 'prefix'x'{directory}/mat");
+    assert_eq!(
+        read(&input, &mut ()),
+        ReadlineResult::Line(format!("echo 'prefix'x'{directory}/match file' ").into_bytes())
+    );
+    let mut hooks = RemoveMatch::default();
+    assert_eq!(
+        read(&input, &mut hooks),
+        ReadlineResult::Line(input.into_bytes())
+    );
+    assert_eq!(hooks.0, None);
 }
 
 #[test]
@@ -553,27 +606,48 @@ fn menu_complete_keeps_state_after_wrapping_to_common_prefix() {
 fn menu_complete_reuses_initial_completion_response() {
     struct WordDependentCompletion {
         calls: usize,
+        filter_calls: usize,
     }
     impl Hooks for WordDependentCompletion {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             self.calls += 1;
             assert_eq!(request.context.word.as_slice(), b"a");
             Some(CompletionResponse {
-                candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
+                candidates: ["alpine", "albert", "alpha", "alpha"]
+                    .into_iter()
+                    .map(|name| CompletionCandidate {
+                        replacement: name.as_bytes().to_vec(),
                         display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpine".to_vec(),
-                        display: None,
-                    },
-                ],
+                    })
+                    .collect(),
                 options: CompletionOptions {
                     nospace: true,
+                    replacement_suffix: Some(b".rs".to_vec()),
                     ..Default::default()
                 },
             })
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            self.filter_calls += 1;
+            let replacements: Vec<_> = candidates
+                .iter()
+                .map(CompletionCandidate::replacement_bytes)
+                .collect();
+            assert_eq!(
+                replacements,
+                [
+                    b"alpine.rs".as_slice(),
+                    b"albert.rs",
+                    b"alpha.rs",
+                    b"alpha.rs"
+                ]
+            );
+            candidates.retain(|candidate| candidate.replacement_bytes() != b"albert.rs");
         }
     }
 
@@ -583,12 +657,15 @@ fn menu_complete_reuses_initial_completion_response() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut hooks = WordDependentCompletion { calls: 0 };
+    let mut hooks = WordDependentCompletion {
+        calls: 0,
+        filter_calls: 0,
+    };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("alpine".as_bytes().to_vec()));
-    assert_eq!(hooks.calls, 1);
+    assert_eq!(result, ReadlineResult::Line(b"alpine.rs".to_vec()));
+    assert_eq!((hooks.calls, hooks.filter_calls), (1, 1));
 }
 
 #[test]
@@ -2266,7 +2343,7 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             assert_eq!(request.context.word.as_slice(), b"al");
             Some(CompletionResponse {
-                candidates: [b"alpha".as_slice(), b"alpine".as_slice()]
+                candidates: [b"algae".as_slice(), b"alpha", b"alpine"]
                     .into_iter()
                     .map(|replacement| CompletionCandidate {
                         replacement: replacement.to_vec(),
@@ -2275,6 +2352,15 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
                     .collect(),
                 ..Default::default()
             })
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            // Export computes its common prefix before sorting and deduplication.
+            candidates.retain(|candidate| candidate.replacement_bytes() != b"algae");
         }
     }
 

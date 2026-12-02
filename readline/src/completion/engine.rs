@@ -150,9 +150,6 @@ where
         edit: &mut CompletionEdit,
         hooks: &mut impl Hooks,
     ) -> CompletionResponse {
-        // Callbacks always see the full word; restore this scope only if a
-        // built-in provider is ultimately selected.
-        let segment = edit.reopened_filename_segment();
         let request = CompletionRequest {
             context: CompletionContext {
                 line: state.buffer.as_bytes().to_vec(),
@@ -164,11 +161,25 @@ where
                 completion_type,
             },
         };
+        let mut response = self.resolve_completion_response(&request, edit, hooks);
+        hooks.filter_completion_candidates(&request.context, &mut response.candidates);
+        response
+    }
+
+    fn resolve_completion_response(
+        &mut self,
+        request: &CompletionRequest,
+        edit: &mut CompletionEdit,
+        hooks: &mut impl Hooks,
+    ) -> CompletionResponse {
+        // Callbacks always see the full word; restore this scope only if a
+        // built-in provider is ultimately selected.
+        let segment = edit.reopened_filename_segment();
         let filename_context =
             filename_completion_context(&request.context, segment.as_ref(), edit);
         let Some(mut response) = hooks.complete(request.clone()) else {
             let (response, builtin_filenames) =
-                self.default_completion(&request, hooks, Some(&filename_context));
+                self.default_completion(request, hooks, Some(&filename_context));
             if builtin_filenames {
                 edit.select_builtin_filename(&filename_context, segment);
             }
@@ -184,7 +195,7 @@ where
         {
             let options = std::mem::take(&mut response.options);
             if options.bashdefault
-                && let Some(application_response) = hooks.default_complete(&request)
+                && let Some(application_response) = hooks.default_complete(request)
             {
                 response = application_response;
             }

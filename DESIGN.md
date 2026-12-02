@@ -58,11 +58,12 @@ Sushline accesses embedding-program behavior through
 
 Main hook types are `CommandContext`, `HistoryExpansionContext`,
 `LineExpansionContext`, `SpellCorrectionContext`, `QuoteContext`,
-`CompletionRequest`, `CompletionResponse`, `CompletionDisplayContext`, and
-`Edit`. Hook methods cover line and history expansion, completion sources,
-match-list display, quoting, glob expansion, command/user/host/variable name
-sources, shell word policy, application commands, status text, spelling
-correction, signals, and version text.
+`CompletionRequest`, `CompletionContext`, `CompletionResponse`,
+`CompletionCandidate`, `CompletionDisplayContext`, and `Edit`. Hook methods
+cover line and history expansion, completion sources and filtering, match-list
+display, quoting, glob expansion, command/user/host/variable name sources,
+shell word policy, application commands, status text, spelling correction,
+signals, and version text.
 
 `Hooks` is intentionally a single trait with default methods. `Editor` does
 not store hooks; each `read_line` call receives `&mut impl Hooks`, which lets an
@@ -78,6 +79,14 @@ The `complete` hook is for programmable completion. `default_complete` is the
 application-owned default path used when no compspec exists or when an empty
 programmable result requests `bashdefault`.
 
+`filter_completion_candidates` receives the original request context and the
+combined candidate vector, including built-in filename matches. It runs once
+per new response (even an empty one), after fallback selection and any
+completion-option rewriting but before sorting, deduplication, display,
+insertion, common-prefix selection, or menu setup. Cycling a saved menu uses
+the already-filtered matches. The default is a no-op; the hook cannot change
+response options, and the editor still owns quoting and insertion.
+
 `display_completion_matches` can replace the listing text after any large-list
 confirmation. It receives the finalized candidates and layout widths, not a
 terminal handle. The editor writes the text and restores the editing line;
@@ -92,9 +101,9 @@ spans, but a words-only hook does not affect shell-word movement.
 
 The current hook surface consists of signal/status hooks, command interception,
 line expansion, alias expansion, external editing, spelling correction, history
-expansion, programmable and default completion, match-list display, completion
-quoting, glob expansion, command/user/host/variable name sources,
-completion/editing word breaks, and shell word spans/words.
+expansion, programmable and default completion, candidate filtering,
+match-list display, completion quoting, glob expansion, command/user/host/variable
+name sources, completion/editing word breaks, and shell word spans/words.
 
 `bind` and inputrc accept function names from multiple functional areas.
 Editor-owned functions are handled internally; application-owned functions are

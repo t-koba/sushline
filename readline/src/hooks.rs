@@ -1,5 +1,6 @@
 use crate::completion::{
-    CompletionDisplayContext, CompletionRequest, CompletionResponse, CompletionType,
+    CompletionCandidate, CompletionContext, CompletionDisplayContext, CompletionRequest,
+    CompletionResponse, CompletionType,
 };
 use crate::keymap::KeyMapName;
 use history::History;
@@ -188,6 +189,20 @@ pub trait Hooks {
     /// `bashdefault` fallback and command-position completion.
     fn default_complete(&mut self, _request: &CompletionRequest) -> Option<CompletionResponse> {
         None
+    }
+
+    /// Filters the candidates for a completion request, including built-in matches.
+    ///
+    /// Called once for each new response (even if empty), with the original
+    /// request context, after fallbacks and any completion-option rewriting,
+    /// but before sorting, deduplication, or use of the candidates. Cycling a
+    /// saved menu does not call it again. The default leaves candidates unchanged;
+    /// response options, quoting, and insertion remain under editor control.
+    fn filter_completion_candidates(
+        &mut self,
+        _context: &CompletionContext,
+        _candidates: &mut Vec<CompletionCandidate>,
+    ) {
     }
 
     /// Supplies replacement text when the editor lists completion matches.

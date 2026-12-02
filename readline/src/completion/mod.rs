@@ -65,6 +65,15 @@ pub struct CompletionContext {
     pub word_end: usize,
     /// Word.
     pub word: Vec<u8>,
+    /// Completion quote character selected by the editor's parser at this point,
+    /// if any. This is completion metadata, not a per-byte shell quote query;
+    /// ANSI-C `$'` words retain the apostrophe marker used by that completion
+    /// mode.
+    pub quote_character: Option<char>,
+    /// Whether the parser found an unescaped quote opener in the completion word
+    /// prefix, even if that quote was later closed. This does not by itself mean
+    /// the point is currently inside a quoted region.
+    pub found_quote: bool,
     /// Key.
     pub key: Vec<u8>,
     /// Completion type.

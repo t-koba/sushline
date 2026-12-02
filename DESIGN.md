@@ -319,10 +319,14 @@ prints them while it starts up, and keeps them available through
 ## Completion Boundary
 
 Completion uses structured request and response values. `CompletionRequest`
-describes the current line, point, word range, triggering key, and completion
-type. `CompletionResponse` returns byte replacements, optional display text,
-and completion options such as filename quoting, suffix/prefix insertion,
-sorting, and append behavior.
+carries a `CompletionContext` describing the current line, point, word range,
+triggering key, completion type, and the editor parser's `quote_character` and
+`found_quote` metadata. The quote marker reflects Sushline's completion parser,
+including its apostrophe marker for ANSI-C `$'` completion; `found_quote` reports
+an unescaped opener in the completion-word prefix even when later closed. These
+fields are not a per-byte shell quoted-position query. `CompletionResponse`
+returns byte replacements, optional display text, and completion options such as
+filename quoting, suffix/prefix insertion, sorting, and append behavior.
 
 The editor owns the mechanics of applying completions, displaying candidates,
 menu cycling, and repeated completion state. Completion sources may be built in

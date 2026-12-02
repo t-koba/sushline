@@ -157,6 +157,8 @@ where
                 word_start: state.buffer.byte_index_for_char_index(edit.start),
                 word_end: state.buffer.byte_index_for_char_index(edit.end),
                 word: edit.word_bytes.clone(),
+                quote_character: edit.quote,
+                found_quote: edit.found_quote,
                 key: key.to_vec(),
                 completion_type,
             },

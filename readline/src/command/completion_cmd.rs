@@ -1,5 +1,6 @@
 use super::*;
 use crate::completion::display::common_prefix_bytes;
+use crate::completion::quoting::completion_quote_state;
 use crate::completion::{CompletionCandidate, CompletionContext, CompletionType};
 use history::expansion::{HistoryExpansionPolicy, command_words};
 
@@ -242,12 +243,17 @@ where
             }
         }
         let point = state.buffer.byte_point();
+        let word_start = point - prefix.len();
+        let (quote_character, found_quote) =
+            completion_quote_state(&state.buffer.as_bytes()[word_start..point]);
         let context = CompletionContext {
             line: state.buffer.as_bytes().to_vec(),
             point,
-            word_start: point - prefix.len(),
+            word_start,
             word_end: point,
             word: prefix,
+            quote_character,
+            found_quote,
             key: key.to_vec(),
             completion_type: CompletionType::DynamicHistory,
         };

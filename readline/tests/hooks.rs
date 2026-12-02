@@ -407,6 +407,8 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
                     word_start: 0,
                     word_end: 2,
                     word: b"al".to_vec(),
+                    quote_character: None,
+                    found_quote: false,
                     key: b"\x0f".to_vec(),
                     completion_type: CompletionType::DynamicHistory,
                 }

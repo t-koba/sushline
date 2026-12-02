@@ -6,6 +6,7 @@ pub(crate) struct CompletionEdit {
     pub(crate) end: usize,
     pub(crate) word_bytes: Vec<u8>,
     pub(crate) quote: Option<char>,
+    pub(crate) found_quote: bool,
     pub(crate) ansi_c_quote: bool,
     pub(crate) line: Vec<u8>,
     pub(crate) point: usize,
@@ -38,9 +39,11 @@ impl CompletionEdit {
         if _context.word_start < self.start {
             self.hook_word = Some((self.start, self.word_bytes.clone(), self.quote));
             self.start = _context.word_start;
-            self.word_bytes = _context.word.clone();
             let raw = &self.line[self.start..self.end];
-            self.quote = dequote_completion_word_with_opening(raw, true).1;
+            let (word, quote, _, found_quote) = dequote_completion_word_with_opening(raw, true);
+            self.word_bytes = word;
+            self.quote = quote;
+            self.found_quote = found_quote;
             self.ansi_c_quote = raw.starts_with(b"$'");
         }
         self.filename_segment = segment;
@@ -83,7 +86,7 @@ impl CompletionEdit {
             return None;
         }
         let raw = self.line.get(self.start..self.end)?;
-        let (_, quote, opening) = dequote_completion_word_with_opening(raw, false);
+        let (_, quote, opening, _) = dequote_completion_word_with_opening(raw, false);
         let opening = opening.filter(|opening| *opening > 0)?;
         if !matches!(quote, Some('\'' | '"')) || opening + 1 == raw.len() {
             return None;
@@ -133,12 +136,14 @@ pub(super) fn completion_edit(
         .unwrap_or_default()
         .to_vec();
     let ansi_c_quote = raw_bytes.starts_with(b"$'");
-    let (word_bytes, quote) = dequote_completion_word_bytes(&raw_bytes);
+    let (word_bytes, quote, _, found_quote) =
+        dequote_completion_word_with_opening(&raw_bytes, false);
     CompletionEdit {
         start,
         end,
         word_bytes,
         quote,
+        found_quote,
         ansi_c_quote,
         line: bytes.to_vec(),
         point: state.buffer.byte_point(),
@@ -152,8 +157,13 @@ pub(super) fn completion_edit(
 }
 
 pub(super) fn dequote_completion_word_bytes(raw: &[u8]) -> (Vec<u8>, Option<char>) {
-    let (word, quote, _) = dequote_completion_word_with_opening(raw, false);
+    let (word, quote, _, _) = dequote_completion_word_with_opening(raw, false);
     (word, quote)
+}
+
+pub(crate) fn completion_quote_state(raw: &[u8]) -> (Option<char>, bool) {
+    let (_, quote, _, found_quote) = dequote_completion_word_with_opening(raw, false);
+    (quote, found_quote)
 }
 
 // Only built-in filename lookup opts into native separators. Application
@@ -217,8 +227,9 @@ fn windows_filename_word_start(raw: &[u8], break_chars: &[u8]) -> usize {
 fn dequote_completion_word_with_opening(
     raw: &[u8],
     native_separators: bool,
-) -> (Vec<u8>, Option<char>, Option<usize>) {
+) -> (Vec<u8>, Option<char>, Option<usize>, bool) {
     let ansi_c_quote = raw.starts_with(b"$'");
+    let mut found_quote = ansi_c_quote;
     let mut idx = if ansi_c_quote { 2 } else { 0 };
     // A plain single- or double-quoted word can continue through unquoted escaped bytes
     // and reopened quotes. Its quote at point, not its first delimiter, governs
@@ -230,10 +241,12 @@ fn dequote_completion_word_with_opening(
         match raw.first().copied() {
             Some(b'\'') => {
                 idx = 1;
+                found_quote = true;
                 Some('\'')
             }
             Some(b'"') => {
                 idx = 1;
+                found_quote = true;
                 Some('"')
             }
             _ => None,
@@ -280,7 +293,11 @@ fn dequote_completion_word_with_opening(
         if track_quote_transitions && quote.is_none() && matches!(byte, b'\'' | b'"') {
             quote = Some(byte as char);
             opening = Some(idx - 1);
+            found_quote = true;
             continue;
+        }
+        if !ansi_c_quote && quote.is_none() && matches!(byte, b'\'' | b'"') {
+            found_quote = true;
         }
         out.push(byte);
     }
@@ -290,7 +307,7 @@ fn dequote_completion_word_with_opening(
     if escaped && !track_quote_transitions {
         out.push(b'\\');
     }
-    (out, quote, opening)
+    (out, quote, opening, found_quote)
 }
 pub(super) fn quote_filename_bytes(
     bytes: &[u8],
@@ -523,6 +540,8 @@ mod tests {
                 word_start: edit.start,
                 word_end: edit.end,
                 word: edit.word_bytes.clone(),
+                quote_character: edit.quote,
+                found_quote: edit.found_quote,
                 key: b"\t".to_vec(),
                 completion_type: CompletionType::Complete,
             };

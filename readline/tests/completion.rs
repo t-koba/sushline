@@ -8,6 +8,47 @@ use readline::{
 };
 
 #[test]
+fn completion_context_exposes_editor_quote_metadata() {
+    struct Capture(Option<CompletionContext>);
+
+    impl Hooks for Capture {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.0 = Some(request.context);
+            Some(CompletionResponse::default())
+        }
+    }
+
+    for (input, quote, found) in [
+        (b"echo plain".as_slice(), None, false),
+        (b"echo 'open", Some('\''), true),
+        (b"echo \"open", Some('"'), true),
+        (b"echo 'closed'", None, true),
+        (br"echo escaped\'quote", None, false),
+        (b"echo $'ansi", Some('\''), true),
+        (b"echo 'first''again", Some('\''), true),
+        (b"echo before'after", None, true),
+    ] {
+        let terminal =
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
+        editor.load_inputrc_str(r#""\C-o": complete"#).unwrap();
+        let mut hooks = Capture(None);
+
+        assert_eq!(
+            editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+            ReadlineResult::Line(input.to_vec())
+        );
+        let context = hooks.0.expect("completion request");
+        assert_eq!(context.quote_character, quote, "input: {input:?}");
+        assert_eq!(context.found_quote, found, "input: {input:?}");
+    }
+}
+
+#[test]
 fn bare_tilde_filename_directory_escaping_respects_home_state() {
     const CHILD: &str = "SUSHLINE_BARE_TILDE_COMPLETION_TEST";
     if std::env::var_os(CHILD).is_some() {
@@ -198,6 +239,8 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
                 word_start: 5,
                 word_end: input.len(),
                 word: format!("safef{}/e", dir.path().display()).into_bytes(),
+                quote_character: Some('\''),
+                found_quote: true,
                 key: vec![0x0f],
                 completion_type: if command == "complete" {
                     CompletionType::Complete
@@ -295,6 +338,8 @@ fn application_default_complete_receives_full_reopened_word_context() {
                 word_start: 5,
                 word_end: input.len(),
                 word: b"safe".to_vec(),
+                quote_character: Some('\''),
+                found_quote: true,
                 key: vec![0x0f],
                 completion_type: CompletionType::Complete,
             })

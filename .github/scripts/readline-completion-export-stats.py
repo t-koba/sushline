@@ -187,6 +187,8 @@ def run(harness):
 
         prefix_pairs = (
             ("split scalar", b"\xc3\xa9", b"\xc3\xaa", b"\xc3", b""),
+            ("split three-byte scalar", b"\xe2\x82\xac", b"\xe2\x82\xbd", b"\xe2\x82", b""),
+            ("split four-byte scalar", b"\xf0\x9f\x98\x80", b"\xf0\x9f\x98\x83", b"\xf0\x9f\x98", b""),
             ("split scalar after raw byte", b"\xff\xc3\xa9", b"\xff\xc3\xaa", b"\xff\xc3", b"\xff"),
             ("invalid continuations", b"\xc3x", b"\xc3y", b"\xc3", b"\xc3"),
             ("candidate ends at lead byte", b"\xc3", b"\xc3\xa9", b"\xc3", b"\xc3"),

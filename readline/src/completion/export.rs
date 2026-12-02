@@ -24,7 +24,14 @@ where
         let visible_stats = self.variable_is_on("visible-stats");
         let mut matches = Vec::new();
         if response.candidates.len() > 1 {
-            matches.push(common_prefix_bytes(&response.candidates).unwrap_or_default());
+            let prefix = common_prefix_bytes(&response.candidates).unwrap_or_default();
+            matches.push(exported_candidate_bytes(
+                &edit.word_bytes,
+                &prefix,
+                response.options.filenames,
+                &filename_options,
+                visible_stats,
+            ));
         }
         matches.extend(response.candidates.iter().map(|candidate| {
             exported_candidate_bytes(

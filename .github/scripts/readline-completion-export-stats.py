@@ -161,6 +161,23 @@ def run(harness):
         require(gnu == normal, "Unexpected GNU Readline export records")
         require(sushline == normal, "Unexpected Sushline export records")
 
+        prefix_case = root / "common-prefix-directory"
+        prefix_case.mkdir()
+        (prefix_case / "match-dir").mkdir()
+        (prefix_case / "match-dir-file").touch()
+        prefix_expected = (
+            b"3\n./mat\n6:11\n./match-dir/\n./match-dir/\n./match-dir-file\n"
+        )
+        prefix_gnu = gnu_records(
+            measure("GNU Readline (common-prefix directory)", probe, prefix_case, env),
+            expected_library,
+        )
+        prefix_sushline = sushline_records(
+            measure("Sushline (common-prefix directory)", harness, prefix_case, env)
+        )
+        require(prefix_gnu == prefix_expected, "Unexpected GNU common-prefix directory export records")
+        require(prefix_sushline == prefix_expected, "Unexpected Sushline common-prefix directory export records")
+
         # Keep symlink targets out of the candidate set and leave the normal fixture intact.
         special = root / "special"
         special.mkdir()

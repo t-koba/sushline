@@ -51,9 +51,11 @@ measured symlinked directory also receives `/` under both
 `mark-symlinked-directories` settings. With `visible-stats` on, symlinks
 (including a symlink to a directory) receive `@` under both measured
 `mark-symlinked-directories` settings, executable files receive `*`, and a
-regular file receives no suffix. The special-files fixture reports `|` on a
-FIFO and `=` on a Unix-domain socket; it reports five export records (the common
-prefix plus four candidates), byte range `6:11`, and the accepted line
+regular file receives no suffix. A paired case with `visible-stats on` and
+`mark-directories on` also marks the exported common-prefix row with `/`
+when that row names an existing directory. The special-files fixture reports
+`|` on a FIFO and `=` on a Unix-domain socket; it reports five export records
+(the common prefix plus four candidates), byte range `6:11`, and the accepted line
 `probe ./mat`. The expanded flag matrix reports eight records, the same byte
 range and accepted line in each case. Sushline applies these suffixes only to
 exported records, leaving candidate insertion and accepted input unchanged; the

@@ -762,7 +762,7 @@ where
             && !state.input.quoted_single_byte;
         state.record_insert_undo(
             count == 1 && bytes.len() == 1,
-            self.keymap.current() == KeyMapName::ViInsert,
+            self.keymap.current_builtin() == KeyMapName::ViInsert,
             overwrites,
         );
         for _ in 0..count {
@@ -1387,7 +1387,7 @@ where
             return self.apply_binding(state, binding, bytes, hooks);
         }
 
-        if matches!(self.keymap.current(), KeyMapName::ViCommand) {
+        if matches!(self.keymap.current_builtin(), KeyMapName::ViCommand) {
             // GNU cancels a pending vi operator silently when the next key is
             // unbound; an ordinary unbound key would ring here.
             let pending_operator = state.vi.vi_operator.is_some();

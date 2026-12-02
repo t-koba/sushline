@@ -2,27 +2,17 @@ use super::*;
 
 impl KeyMap {
     pub fn emacs_default() -> Self {
-        let mut this = Self {
-            current: KeyMapName::EmacsStandard,
-            ..Default::default()
-        };
-        for name in [
-            KeyMapName::EmacsStandard,
-            KeyMapName::ViCommand,
-            KeyMapName::ViInsert,
-        ] {
-            this.maps.entry(name).or_default();
-        }
+        let mut this = Self::default();
         for b in 0x20..=0x7e {
             this.bind(
-                KeyMapName::EmacsStandard,
+                &KeyMapName::EmacsStandard,
                 KeySequence::new(vec![b]),
                 KeyBinding::Command(EditCommand::SelfInsert),
             );
         }
         for b in 0x80..=0xff {
             this.bind(
-                KeyMapName::EmacsStandard,
+                &KeyMapName::EmacsStandard,
                 KeySequence::new(vec![b]),
                 KeyBinding::Command(EditCommand::SelfInsert),
             );
@@ -155,13 +145,17 @@ impl KeyMap {
 
     pub(super) fn bind_builtin(&mut self, key: &str, command: EditCommand) {
         let seq = KeySequence::parse(&format!("\"{key}\"")).expect("valid builtin key binding");
-        self.bind(KeyMapName::EmacsStandard, seq, KeyBinding::Command(command));
+        self.bind(
+            &KeyMapName::EmacsStandard,
+            seq,
+            KeyBinding::Command(command),
+        );
     }
 
     pub(super) fn bind_builtin_named(&mut self, key: &str, command: &str) {
         let seq = KeySequence::parse(&format!("\"{key}\"")).expect("valid builtin key binding");
         self.bind(
-            KeyMapName::EmacsStandard,
+            &KeyMapName::EmacsStandard,
             seq,
             KeyBinding::NamedCommand(command.to_string()),
         );
@@ -169,13 +163,13 @@ impl KeyMap {
 
     pub(super) fn bind_vi_insert(&mut self, key: &str, command: EditCommand) {
         let seq = KeySequence::parse(&format!("\"{key}\"")).expect("valid vi insert binding");
-        self.bind(KeyMapName::ViInsert, seq, KeyBinding::Command(command));
+        self.bind(&KeyMapName::ViInsert, seq, KeyBinding::Command(command));
     }
 
     pub(super) fn bind_vi_insert_named(&mut self, key: &str, command: &str) {
         let seq = KeySequence::parse(&format!("\"{key}\"")).expect("valid vi insert binding");
         self.bind(
-            KeyMapName::ViInsert,
+            &KeyMapName::ViInsert,
             seq,
             KeyBinding::NamedCommand(command.to_string()),
         );
@@ -183,13 +177,13 @@ impl KeyMap {
 
     pub(super) fn bind_vi_command(&mut self, key: &str, command: EditCommand) {
         let seq = KeySequence::parse(&format!("\"{key}\"")).expect("valid vi command binding");
-        self.bind(KeyMapName::ViCommand, seq, KeyBinding::Command(command));
+        self.bind(&KeyMapName::ViCommand, seq, KeyBinding::Command(command));
     }
 
     pub(super) fn bind_vi_command_named(&mut self, key: &str, command: &str) {
         let seq = KeySequence::parse(&format!("\"{key}\"")).expect("valid vi command binding");
         self.bind(
-            KeyMapName::ViCommand,
+            &KeyMapName::ViCommand,
             seq,
             KeyBinding::NamedCommand(command.to_string()),
         );

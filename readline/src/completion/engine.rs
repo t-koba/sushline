@@ -250,7 +250,7 @@ where
         completion_edit(
             state,
             &word_breaks,
-            matches!(self.keymap.current(), KeyMapName::ViCommand),
+            matches!(self.keymap.current_builtin(), KeyMapName::ViCommand),
             &mut is_quoted,
         )
     }

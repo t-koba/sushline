@@ -155,7 +155,7 @@ where
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::RevertLine => {
-                if self.keymap.current() == KeyMapName::ViCommand {
+                if self.keymap.current_builtin() == KeyMapName::ViCommand {
                     // GNU binds U to revert-line; in vi mode it undoes the
                     // whole undo list rather than restoring the line as it
                     // was when the read began, and leaves point at zero.
@@ -209,7 +209,7 @@ where
                     && (std::str::from_utf8(key).is_ok() || self.char_motion_is_bytewise());
                 state.record_insert_undo(
                     count == 1 && key.len() == 1,
-                    self.keymap.current() == KeyMapName::ViInsert,
+                    self.keymap.current_builtin() == KeyMapName::ViInsert,
                     overwrites,
                 );
                 if key.iter().any(|byte| byte.is_ascii_control()) {
@@ -580,7 +580,7 @@ where
                 let count: u32 = if raw < 0 { 0 } else { raw as u32 };
                 state.record_insert_undo(
                     count == 1,
-                    self.keymap.current() == KeyMapName::ViInsert,
+                    self.keymap.current_builtin() == KeyMapName::ViInsert,
                     false,
                 );
                 for _ in 0..count {

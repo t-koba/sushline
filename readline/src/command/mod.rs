@@ -185,7 +185,7 @@ where
             mark: state.mark,
             argument,
             key,
-            keymap: self.keymap.current(),
+            keymap: self.keymap.current().clone(),
         };
         let mut editor = CommandEditor {
             operations: Vec::new(),

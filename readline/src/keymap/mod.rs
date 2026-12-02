@@ -2,6 +2,7 @@ mod commands;
 mod emacs;
 mod parse;
 mod vi;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -11,8 +12,8 @@ pub(crate) use commands::{
 };
 use parse::{parse_named_keyseq, parse_quoted_keyseq};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-/// KeyMapName.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Identity of a built-in keymap or an editor-local custom map.
 pub enum KeyMapName {
     /// Emacs.
     Emacs,
@@ -28,10 +29,12 @@ pub enum KeyMapName {
     ViCommand,
     /// ViInsert.
     ViInsert,
+    /// A case-sensitive name. Constructing this value does not register it.
+    Custom(String),
 }
 
 impl KeyMapName {
-    /// Parse.
+    /// Parse a built-in name or alias, ignoring ASCII case.
     pub fn parse(value: &str) -> Option<Self> {
         match value.to_ascii_lowercase().as_str() {
             "emacs" => Some(Self::Emacs),
@@ -55,24 +58,18 @@ impl KeyMapName {
     }
 
     // Named Emacs submaps are views into the one standard-map binding store.
-    fn storage(self) -> (Self, &'static [u8]) {
-        match self.canonical() {
-            Self::EmacsMeta => (Self::EmacsStandard, b"\x1b"),
-            Self::EmacsCtlx => (Self::EmacsStandard, b"\x18"),
+    fn storage(&self) -> (&Self, &'static [u8]) {
+        match self {
+            Self::Emacs => (&Self::EmacsStandard, b""),
+            Self::EmacsMeta => (&Self::EmacsStandard, b"\x1b"),
+            Self::EmacsCtlx => (&Self::EmacsStandard, b"\x18"),
+            Self::Vi => (&Self::ViCommand, b""),
             map => (map, b""),
         }
     }
 
-    fn storage_key(self, key: &[u8]) -> (Self, KeySequence) {
-        let (map, prefix) = self.storage();
-        let mut bytes = Vec::with_capacity(prefix.len() + key.len());
-        bytes.extend_from_slice(prefix);
-        bytes.extend_from_slice(key);
-        (map, KeySequence::new(bytes))
-    }
-
-    /// As str.
-    pub fn as_str(self) -> &'static str {
+    /// Return the built-in spelling or registered custom name.
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Emacs => "emacs",
             Self::EmacsStandard => "emacs-standard",
@@ -81,9 +78,37 @@ impl KeyMapName {
             Self::Vi => "vi",
             Self::ViCommand => "vi-command",
             Self::ViInsert => "vi-insert",
+            Self::Custom(name) => name,
         }
     }
 }
+
+/// An invalid custom keymap registration or reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyMapError {
+    /// The name is empty or contains whitespace or control characters.
+    InvalidName(String),
+    /// The name is a built-in name or alias (case-insensitive).
+    ReservedName(String),
+    /// This editor already has a custom map with this name.
+    DuplicateName(String),
+    /// This editor has no custom map with this name.
+    UnknownName(String),
+}
+
+impl fmt::Display for KeyMapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (reason, name) = match self {
+            Self::InvalidName(name) => ("invalid", name),
+            Self::ReservedName(name) => ("reserved", name),
+            Self::DuplicateName(name) => ("duplicate", name),
+            Self::UnknownName(name) => ("unknown", name),
+        };
+        write!(f, "{reason} keymap name {name:?}")
+    }
+}
+
+impl std::error::Error for KeyMapError {}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 /// KeySequence.
@@ -144,6 +169,12 @@ impl KeySequence {
             }
         }
         out
+    }
+}
+
+impl Borrow<[u8]> for KeySequence {
+    fn borrow(&self) -> &[u8] {
+        self.bytes()
     }
 }
 
@@ -468,222 +499,266 @@ pub enum KeyBinding {
 /// C-x prefix. Binding, querying, or removing through either view changes the
 /// same binding; user-override protection also uses that single identity.
 pub struct KeyMap {
-    maps: BTreeMap<KeyMapName, BTreeMap<KeySequence, KeyBinding>>,
+    maps: BTreeMap<KeyMapName, MapBindings>,
     current: KeyMapName,
-    user_keys: BTreeSet<(KeyMapName, KeySequence)>,
+}
+
+#[derive(Debug, Clone)]
+struct MapBindings {
+    // Always a built-in root, even when the map has a custom identity.
+    base: KeyMapName,
+    bindings: BTreeMap<KeySequence, KeyBinding>,
+    user_keys: BTreeSet<KeySequence>,
+}
+
+impl MapBindings {
+    fn empty(base: KeyMapName) -> Self {
+        Self {
+            base,
+            bindings: BTreeMap::new(),
+            user_keys: BTreeSet::new(),
+        }
+    }
+
+    fn copy_view(&self, prefix: &[u8]) -> Self {
+        if prefix.is_empty() {
+            return self.clone();
+        }
+        let relative = |seq: &KeySequence| {
+            seq.bytes()
+                .strip_prefix(prefix)
+                .map(|bytes| KeySequence::new(bytes.to_vec()))
+        };
+        Self {
+            base: self.base.clone(),
+            bindings: self
+                .bindings
+                .iter()
+                .filter_map(|(seq, binding)| relative(seq).map(|seq| (seq, binding.clone())))
+                .collect(),
+            user_keys: self.user_keys.iter().filter_map(relative).collect(),
+        }
+    }
 }
 
 impl Default for KeyMap {
     fn default() -> Self {
         Self {
-            maps: BTreeMap::new(),
+            maps: [
+                KeyMapName::EmacsStandard,
+                KeyMapName::ViInsert,
+                KeyMapName::ViCommand,
+            ]
+            .into_iter()
+            .map(|name| (name.clone(), MapBindings::empty(name)))
+            .collect(),
             current: KeyMapName::EmacsStandard,
-            user_keys: BTreeSet::new(),
         }
     }
 }
 
 impl KeyMap {
-    /// Current.
-    pub fn current(&self) -> KeyMapName {
-        self.current
+    pub(crate) fn register(
+        &mut self,
+        name: String,
+        source: Option<&KeyMapName>,
+    ) -> Result<KeyMapName, KeyMapError> {
+        validate_custom_name(&name)?;
+        let name = KeyMapName::Custom(name);
+        if self.maps.contains_key(&name) {
+            return Err(KeyMapError::DuplicateName(name.as_str().to_owned()));
+        }
+        let map = if let Some(source) = source {
+            self.validate(source)?;
+            let (root, prefix) = source.storage();
+            self.maps[root].copy_view(prefix)
+        } else {
+            MapBindings::empty(KeyMapName::EmacsStandard)
+        };
+        self.maps.insert(name.clone(), map);
+        Ok(name)
     }
 
-    /// Set current.
+    pub(crate) fn validate(&self, name: &KeyMapName) -> Result<(), KeyMapError> {
+        if let KeyMapName::Custom(text) = name {
+            validate_custom_name(text)?;
+            if !self.maps.contains_key(name) {
+                return Err(KeyMapError::UnknownName(text.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn current(&self) -> &KeyMapName {
+        &self.current
+    }
+
     pub fn set_current(&mut self, name: KeyMapName) {
         self.current = name.canonical();
-        self.maps.entry(self.current.storage().0).or_default();
     }
 
-    /// Bind.
-    ///
-    /// Low-level binding used for built-in defaults and terminal-special
-    /// refreshes; it does not mark the key as an explicit user override.
-    pub fn bind(&mut self, map: KeyMapName, key: KeySequence, binding: KeyBinding) {
-        let (map, key) = map.storage_key(key.bytes());
-        self.maps.entry(map).or_default().insert(key, binding);
+    /// The built-in identity for compatibility configuration and mode checks.
+    pub fn builtin_map(&self, name: &KeyMapName) -> KeyMapName {
+        match name {
+            KeyMapName::Custom(_) => self.maps[name].base.clone(),
+            other => other.clone().canonical(),
+        }
     }
 
-    /// Bind user.
-    ///
-    /// Explicit user binding from inputrc or the bind API. The key is
-    /// remembered per map so terminal-special refreshes preserve it.
-    pub(crate) fn bind_user(&mut self, map: KeyMapName, key: KeySequence, binding: KeyBinding) {
-        self.user_keys.insert(map.storage_key(key.bytes()));
-        self.bind(map, key, binding);
+    pub fn current_builtin(&self) -> KeyMapName {
+        self.builtin_map(self.current())
     }
 
-    /// Is user binding.
-    ///
+    /// Low-level binding used for built-in defaults and terminal-special refreshes.
+    pub fn bind(&mut self, map: &KeyMapName, key: KeySequence, binding: KeyBinding) {
+        self.write_binding(map, key, binding, false);
+    }
+
+    pub(crate) fn bind_user(&mut self, map: &KeyMapName, key: KeySequence, binding: KeyBinding) {
+        self.write_binding(map, key, binding, true);
+    }
+
+    fn write_binding(
+        &mut self,
+        map: &KeyMapName,
+        key: KeySequence,
+        binding: KeyBinding,
+        user: bool,
+    ) {
+        let (root, prefix) = map.storage();
+        let map = self.maps.get_mut(root).expect("registered keymap");
+        let key = if prefix.is_empty() {
+            key
+        } else {
+            KeySequence::new([prefix, key.bytes()].concat())
+        };
+        if user {
+            map.user_keys.insert(key.clone());
+        }
+        map.bindings.insert(key, binding);
+    }
+
     /// Whether the key was explicitly bound or unbound by the user in this map.
-    pub(crate) fn is_user_binding(&self, map: KeyMapName, key: &KeySequence) -> bool {
-        self.user_keys.contains(&map.storage_key(key.bytes()))
+    pub(crate) fn is_user_binding(&self, map: &KeyMapName, key: &KeySequence) -> bool {
+        let (root, prefix) = map.storage();
+        self.maps[root]
+            .user_keys
+            .contains(prefixed_key(prefix, key.bytes()).as_ref())
     }
 
-    /// Lookup.
-    pub fn lookup(&self, map: KeyMapName, key: &[u8]) -> Option<&KeyBinding> {
-        let (map, key) = map.storage_key(key);
-        self.maps.get(&map).and_then(|m| m.get(&key))
+    pub fn lookup(&self, map: &KeyMapName, key: &[u8]) -> Option<&KeyBinding> {
+        let (root, prefix) = map.storage();
+        self.maps[root]
+            .bindings
+            .get(prefixed_key(prefix, key).as_ref())
     }
 
-    /// Has prefix.
-    pub fn has_prefix(&self, map: KeyMapName, prefix: &[u8]) -> bool {
-        let (map, prefix) = map.storage_key(prefix);
-        self.maps.get(&map).is_some_and(|m| {
-            m.keys().any(|seq| {
-                seq.bytes().len() > prefix.bytes().len() && seq.bytes().starts_with(prefix.bytes())
-            })
-        })
+    pub fn has_prefix(&self, map: &KeyMapName, bytes: &[u8]) -> bool {
+        let (root, prefix) = map.storage();
+        let key = prefixed_key(prefix, bytes);
+        self.maps[root]
+            .bindings
+            .keys()
+            .any(|seq| seq.bytes().len() > key.len() && seq.bytes().starts_with(key.as_ref()))
     }
 
     /// Longest matching nonempty prefix, with a length relative to the requested map.
-    /// An empty binding (including a submap root fallback) consumes no input
-    /// and is never returned.
+    /// An empty binding (including a submap root fallback) consumes no input.
     pub fn longest_matching_prefix(
         &self,
-        map: KeyMapName,
+        map: &KeyMapName,
         bytes: &[u8],
     ) -> Option<(usize, &KeyBinding)> {
-        let (storage, prefix) = map.storage();
-        let (_, bytes) = map.storage_key(bytes);
-        self.maps.get(&storage).and_then(|bindings| {
-            bindings
-                .iter()
-                .filter(|(seq, _)| {
-                    seq.bytes().len() > prefix.len()
-                        && seq.bytes().starts_with(prefix)
-                        && bytes.bytes().starts_with(seq.bytes())
-                })
-                .max_by_key(|(seq, _)| seq.bytes().len())
-                .map(|(seq, binding)| (seq.bytes().len() - prefix.len(), binding))
-        })
+        let (root, prefix) = map.storage();
+        let key = prefixed_key(prefix, bytes);
+        self.maps[root]
+            .bindings
+            .iter()
+            .filter(|(seq, _)| seq.bytes().len() > prefix.len() && key.starts_with(seq.bytes()))
+            .max_by_key(|(seq, _)| seq.bytes().len())
+            .map(|(seq, binding)| (seq.bytes().len() - prefix.len(), binding))
     }
 
-    /// Bindings for command.
-    pub fn bindings_for_command(&self, command: EditCommand) -> Vec<(KeyMapName, KeySequence)> {
-        self.bindings_for_command_name(command.as_str())
-    }
-
-    /// Bindings for command name.
-    pub fn bindings_for_command_name(&self, command: &str) -> Vec<(KeyMapName, KeySequence)> {
-        let mut out = Vec::new();
-        for (map, bindings) in &self.maps {
-            for (seq, binding) in bindings {
-                match binding {
-                    KeyBinding::Command(bound) if command_name_matches(bound.as_str(), command) => {
-                        out.push((*map, seq.clone()));
-                    }
-                    KeyBinding::NamedCommand(bound) if command_name_matches(bound, command) => {
-                        out.push((*map, seq.clone()));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        out
-    }
-
-    /// Bindings for command name in map.
     pub fn bindings_for_command_name_in_map(
         &self,
-        map: KeyMapName,
+        map: &KeyMapName,
         command: &str,
     ) -> Vec<KeySequence> {
         self.iter_map(map)
-            .filter_map(|(_, seq, binding)| match binding {
-                KeyBinding::Command(bound) if command_name_matches(bound.as_str(), command) => {
-                    Some(seq)
-                }
-                KeyBinding::NamedCommand(bound) if command_name_matches(bound, command) => {
-                    Some(seq)
-                }
-                _ => None,
-            })
+            .filter_map(|(seq, binding)| binding_matches(binding, command).then_some(seq))
             .collect()
     }
 
-    /// Unbind key.
-    ///
-    /// Explicit user removal; the key stays protected from terminal-special
-    /// refreshes even when no binding existed.
-    pub fn unbind_key(&mut self, map: KeyMapName, key: &KeySequence) -> Option<KeyBinding> {
-        self.user_keys.insert(map.storage_key(key.bytes()));
-        let (map, key) = map.storage_key(key.bytes());
-        self.maps
-            .get_mut(&map)
-            .and_then(|bindings| bindings.remove(&key))
-    }
-
-    /// Unbind command.
-    ///
-    /// Explicit user removal; removed keys stay protected from
-    /// terminal-special refreshes.
-    pub fn unbind_command(&mut self, command: &str) -> usize {
-        let mut removed = 0;
-        for (map, bindings) in self.maps.iter_mut() {
-            let removed_here: Vec<KeySequence> = bindings
-                .iter()
-                .filter(|(_, binding)| match binding {
-                    KeyBinding::Command(bound) => command_name_matches(bound.as_str(), command),
-                    KeyBinding::NamedCommand(bound) => command_name_matches(bound, command),
-                    _ => false,
-                })
-                .map(|(seq, _)| seq.clone())
-                .collect();
-            for seq in removed_here {
-                self.user_keys.insert((*map, seq));
-            }
-            let before = bindings.len();
-            bindings.retain(|_, binding| match binding {
-                KeyBinding::Command(bound) => !command_name_matches(bound.as_str(), command),
-                KeyBinding::NamedCommand(bound) => !command_name_matches(bound, command),
-                _ => true,
-            });
-            removed += before - bindings.len();
-        }
+    /// Explicit removal, protected from terminal-special refreshes even if absent.
+    pub fn unbind_key(&mut self, map: &KeyMapName, key: &KeySequence) -> Option<KeyBinding> {
+        let (root, prefix) = map.storage();
+        let map = self.maps.get_mut(root).expect("registered keymap");
+        let key = prefixed_key(prefix, key.bytes());
+        let removed = map.bindings.remove(key.as_ref());
+        map.user_keys.insert(KeySequence::new(key.into_owned()));
         removed
     }
 
-    /// Unbind command in map.
-    ///
-    /// Explicit user removal; removed keys stay protected from
-    /// terminal-special refreshes.
-    pub fn unbind_command_in_map(&mut self, map: KeyMapName, command: &str) -> usize {
-        let keys = self.bindings_for_command_name_in_map(map, command);
-        for key in &keys {
-            self.unbind_key(map, key);
-        }
-        keys.len()
+    pub fn unbind_command_in_map(&mut self, map: &KeyMapName, command: &str) -> usize {
+        let (root, prefix) = map.storage();
+        let map = self.maps.get_mut(root).expect("registered keymap");
+        let before = map.bindings.len();
+        map.bindings.retain(|seq, binding| {
+            let remove = seq.bytes().starts_with(prefix) && binding_matches(binding, command);
+            if remove {
+                map.user_keys.insert(seq.clone());
+            }
+            !remove
+        });
+        before - map.bindings.len()
     }
 
-    /// Iter.
-    pub fn iter(&self) -> impl Iterator<Item = (KeyMapName, &KeySequence, &KeyBinding)> {
-        self.maps.iter().flat_map(|(map, bindings)| {
-            bindings
+    #[cfg(test)]
+    fn iter(&self) -> impl Iterator<Item = (&KeyMapName, &KeySequence, &KeyBinding)> {
+        self.maps.iter().flat_map(|(name, map)| {
+            map.bindings
                 .iter()
-                .map(move |(seq, binding)| (*map, seq, binding))
+                .map(move |(seq, binding)| (name, seq, binding))
         })
     }
 
-    /// Iterate a map view. Submap sequences are relative to their ESC or C-x
-    /// prefix, including an empty sequence for the prefix's own fallback binding.
-    /// The all-map iterator exposes each stored root binding only once.
-    pub fn iter_map(
-        &self,
-        map: KeyMapName,
-    ) -> impl Iterator<Item = (KeyMapName, KeySequence, &KeyBinding)> {
-        let map = map.canonical();
-        let (storage, prefix) = map.storage();
-        self.maps
-            .get(&storage)
-            .into_iter()
-            .flat_map(move |bindings| {
-                bindings.iter().filter_map(move |(seq, binding)| {
-                    seq.bytes()
-                        .strip_prefix(prefix)
-                        .map(|bytes| (map, KeySequence::new(bytes.to_vec()), binding))
-                })
+    /// Iterate a map view. The prefix's own fallback appears as an empty sequence.
+    pub fn iter_map(&self, map: &KeyMapName) -> impl Iterator<Item = (KeySequence, &KeyBinding)> {
+        let (root, prefix) = map.storage();
+        self.maps[root]
+            .bindings
+            .iter()
+            .filter_map(move |(seq, binding)| {
+                seq.bytes()
+                    .strip_prefix(prefix)
+                    .map(|bytes| (KeySequence::new(bytes.to_vec()), binding))
             })
+    }
+}
+
+fn validate_custom_name(name: &str) -> Result<(), KeyMapError> {
+    if name.is_empty() || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        Err(KeyMapError::InvalidName(name.to_owned()))
+    } else if KeyMapName::parse(name).is_some() {
+        Err(KeyMapError::ReservedName(name.to_owned()))
+    } else {
+        Ok(())
+    }
+}
+
+fn prefixed_key<'a>(prefix: &[u8], key: &'a [u8]) -> Cow<'a, [u8]> {
+    if prefix.is_empty() {
+        key.into()
+    } else {
+        [prefix, key].concat().into()
+    }
+}
+
+fn binding_matches(binding: &KeyBinding, command: &str) -> bool {
+    match binding {
+        KeyBinding::Command(bound) => command_name_matches(bound.as_str(), command),
+        KeyBinding::NamedCommand(bound) => command_name_matches(bound, command),
+        _ => false,
     }
 }
 

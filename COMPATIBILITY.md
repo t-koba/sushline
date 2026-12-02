@@ -210,18 +210,25 @@ option.
 `Hooks::on_command` receives that name and a read-only `CommandContext`
 (including key and keymap), plus a `CommandEditor` to queue `insert_text`,
 `apply_edit`, `message`, or `accept_line`. Operations apply in order after the
-hook returns and stop at acceptance. `BindApi` and inputrc bind keys to built-in
-functions and select Emacs/vi maps; `BindApi` also queries and prints function names,
-bindings, variables, and macros. Public tests: [binding](readline/tests/bind.rs),
-[application commands](readline/tests/editing.rs), and [hooks](readline/tests/hooks.rs).
+hook returns and stop at acceptance. Application commands are Rust hook names,
+not C function pointers. The hook receives no mutable editor or terminal handle.
+A host can send key bytes through `ReadLineSession::feed`, but there is no
+public direct command-invocation method.
 
-Application commands are names dispatched to a Rust hook, not C function
-pointers, and the hook receives no mutable editor or terminal handle.
-`KeyMapName` identifies the built-in maps; Sushline does not yet expose public
-creation, copying, or registration of application-defined keymaps. A host can
-send key bytes through `ReadLineSession::feed`, but there is no direct
-command-invocation method. Custom keymap construction is a
-remaining capability gap.
+`Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps
+identified by `KeyMapName::Custom`. Use `Editor::bind_api_for_keymap` to
+configure or inspect a map without selecting it and `Editor::select_keymap`
+to make it the starting map for later reads. Copies preserve their source's
+editing mode and explicit binds and unbinds. Vi transitions still use the
+built-in insert and command maps within a read, without replacing the
+selected default for the next read. Maps and selections live only on the
+owning editor; they are not serialized.
+
+`KeyMapName::parse`, inputrc, and `bind -m` still select built-in maps only.
+Custom registration and default selection are Rust APIs, not inputrc syntax.
+Public tests: [binding](readline/tests/bind.rs),
+[custom keymaps](readline/tests/custom_keymaps.rs),
+[application commands](readline/tests/editing.rs), and [hooks](readline/tests/hooks.rs).
 
 ### Application behavior and status output (§2.2; §2.4.10–2.4.11)
 

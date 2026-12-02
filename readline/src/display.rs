@@ -416,7 +416,7 @@ where
         if !self.flag(BoolVariable::ShowModeInPrompt) {
             return Prompt::new("");
         }
-        let raw = match self.keymap.current() {
+        let raw = match self.keymap.current_builtin() {
             KeyMapName::ViCommand => self
                 .variables
                 .get_bytes("vi-cmd-mode-string")

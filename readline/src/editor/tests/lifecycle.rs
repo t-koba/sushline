@@ -742,7 +742,7 @@ fn vi_register_named_command_has_no_effect_when_extension_is_disabled() {
     // Raw keymap insertion bypasses the bind API intentionally: execution
     // still must not activate a disabled implementation-specific command.
     line.keymap.bind(
-        crate::keymap::KeyMapName::ViCommand,
+        &crate::keymap::KeyMapName::ViCommand,
         crate::keymap::KeySequence::new(b"Q".to_vec()),
         crate::keymap::KeyBinding::NamedCommand("vi-set-register".to_string()),
     );
@@ -822,7 +822,7 @@ fn batched_vi_register_remainder_matches_fragmented_reads() {
         line.load_inputrc_str("set editing-mode vi\nset sushline-vi-registers on")
             .unwrap();
         line.keymap.bind(
-            crate::keymap::KeyMapName::ViCommand,
+            &crate::keymap::KeyMapName::ViCommand,
             crate::keymap::KeySequence::new(b"Q".to_vec()),
             crate::keymap::KeyBinding::NamedCommand("vi-set-register".to_string()),
         );
@@ -933,7 +933,7 @@ fn batched_vi_register_invalid_chunk_matches_fragmented_reads() {
         line.load_inputrc_str("set editing-mode vi\nset sushline-vi-registers on")
             .unwrap();
         line.keymap.bind(
-            crate::keymap::KeyMapName::ViCommand,
+            &crate::keymap::KeyMapName::ViCommand,
             crate::keymap::KeySequence::new(b"Q".to_vec()),
             crate::keymap::KeyBinding::NamedCommand("vi-set-register".to_string()),
         );
@@ -1881,13 +1881,13 @@ fn emacs_submap_user_identity_protects_terminal_refreshes() {
             let mut line = Editor::new(Config::default(), terminal, History::new());
             let key = crate::keymap::KeySequence::new(vec![]);
             let binding = KeyBinding::Macro(b"USER".to_vec());
-            line.keymap.bind_user(map, key.clone(), binding.clone());
+            line.keymap.bind_user(&map, key.clone(), binding.clone());
             if remove {
-                line.keymap.unbind_key(map, &key);
+                line.keymap.unbind_key(&map, &key);
             }
             line.bind_tty_special_chars();
             assert_eq!(
-                line.keymap.lookup(KeyMapName::Emacs, &[prefix]),
+                line.keymap.lookup(&KeyMapName::Emacs, &[prefix]),
                 if remove { None } else { Some(&binding) }
             );
         }

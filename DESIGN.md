@@ -51,6 +51,28 @@ Rationale:
 - Embedders often need to pass the accepted line to a parser or process layer
   without lossy transcoding.
 
+## Keymap Ownership
+
+Each `Editor` owns its built-in bindings and custom map registry. An embedder
+can register an empty Emacs-style map with `create_keymap`, snapshot a map
+with `copy_keymap`, and configure either kind with `bind_api_for_keymap`.
+Names are case-sensitive and cannot shadow built-in names or aliases. Copies
+own their bindings and explicit overrides, including unbinds. Copying an
+Emacs Meta or Ctrl-X view makes its prefix-relative keys independent of the
+built-in Emacs map. There is no file persistence for custom maps.
+
+`select_keymap` sets the starting map for later reads on that editor. The
+active map has its own identity and editing semantics: a vi copy starts in
+its source's insert or command mode. In-read mode switches still use the
+built-in maps; the next read starts in the selected map again. Terminal
+special characters are refreshed for the starting map's mode without
+replacing explicit bindings or unbinds.
+
+`KeyMapName::parse`, inputrc, and `bind -m` resolve only built-in names.
+When inputrc is loaded while a custom map is active, unqualified bindings
+start from that map's built-in base. Inputrc does not register custom maps,
+change their bindings, or replace the editor's explicit Rust-side selection.
+
 ## Application Integration
 
 Sushline accesses embedding-program behavior through
@@ -146,8 +168,9 @@ built-in maps. `BindApi::bind_application_command` and its `bind -x` operation
 install named application commands; inputrc does not install them.
 `Hooks::on_command` receives the name with a read-only context and queues
 changes through `CommandEditor`; it has no function pointer, mutable editor, or
-terminal handle. `KeyMapName` exposes the built-in maps, but
-application-defined keymap creation and registration are not public.
+terminal handle. `KeyMapName` identifies both built-in and registered custom
+maps; their ownership and selection are per editor, as described in
+[Keymap Ownership](#keymap-ownership).
 
 ## Editor Runtime State
 

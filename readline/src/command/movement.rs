@@ -97,7 +97,7 @@ where
                 state.buffer.move_end();
                 // Vi command mode keeps point on the final character; insert
                 // mode and emacs keep it at the buffer end.
-                if matches!(self.keymap.current(), KeyMapName::ViCommand)
+                if matches!(self.keymap.current_builtin(), KeyMapName::ViCommand)
                     && !state.buffer.is_empty()
                 {
                     if self.char_motion_is_bytewise() {
@@ -127,7 +127,8 @@ where
                 // its range. Arrow keys cancel the operator above and keep the
                 // clamped vi-command motion.
                 let clamp_to_last_char =
-                    matches!(self.keymap.current(), KeyMapName::ViCommand) && op_start.is_none();
+                    matches!(self.keymap.current_builtin(), KeyMapName::ViCommand)
+                        && op_start.is_none();
                 let moved = if clamp_to_last_char {
                     move_by_char_vi_forward(state, bytewise)
                 } else {

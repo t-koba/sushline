@@ -38,7 +38,7 @@ fn reports_invalid_set_directives_like_gnu_readline() {
     assert_eq!(diagnostics[1].variable, "no-such-variable");
     assert_eq!(diagnostics[1].message, "unknown variable name");
     // The valid directive after the invalid ones still applies.
-    assert_eq!(keymap.current(), KeyMapName::ViInsert);
+    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn accepts_the_set_values_gnu_readline_accepts() {
     // GNU stores the canonical value of the variables it normalizes.
     assert_eq!(variables["bell-style"], "none");
     assert_eq!(variables["editing-mode"], "emacs");
-    assert_eq!(keymap.current(), KeyMapName::EmacsStandard);
+    assert_eq!(keymap.current(), &KeyMapName::EmacsStandard);
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn final_bare_cr_is_preserved_in_unterminated_binding() {
         )
         .unwrap();
     assert!(!matches!(
-        cr_keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        cr_keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(KeyBinding::Command(EditCommand::BackwardChar))
     ));
 
@@ -90,7 +90,7 @@ fn final_bare_cr_is_preserved_in_unterminated_binding() {
         )
         .unwrap();
     assert_eq!(
-        control_keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        control_keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::BackwardChar))
     );
 }
@@ -188,7 +188,7 @@ fn unquotes_set_values_like_gnu_readline() {
     assert_eq!(variables["editing-mode"], "vi");
     // GNU derives the keymap variable from the editing mode.
     assert_eq!(variables["keymap"], "vi-insert");
-    assert_eq!(keymap.current(), KeyMapName::ViInsert);
+    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn sushline_vi_register_command_is_opt_in_for_inputrc_bindings() {
             &mut variables,
         )
         .unwrap();
-    assert!(keymap.lookup(KeyMapName::ViCommand, b"Q").is_none());
+    assert!(keymap.lookup(&KeyMapName::ViCommand, b"Q").is_none());
 
     InputrcParser::new()
         .parse_str(
@@ -280,7 +280,7 @@ fn sushline_vi_register_command_is_opt_in_for_inputrc_bindings() {
         .unwrap();
     assert!(variables.is_on("sushline-vi-registers"));
     assert_eq!(
-        keymap.lookup(KeyMapName::ViCommand, b"Q"),
+        keymap.lookup(&KeyMapName::ViCommand, b"Q"),
         Some(&KeyBinding::NamedCommand("vi-set-register".to_string()))
     );
 }
@@ -310,11 +310,11 @@ fn parses_variables_bindings_and_conditionals() {
 
     assert_eq!(variables["editing-mode"], "emacs");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x18, 0x01]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x18, 0x01]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"echo hi".to_vec()))
     );
 }
@@ -421,7 +421,7 @@ fn ignores_invalid_editing_mode_and_keymap_values() {
             .unwrap();
     assert_eq!(variables["editing-mode"], "vi");
     assert_eq!(variables["keymap"], "vi-command");
-    assert_eq!(keymap.current(), KeyMapName::ViInsert);
+    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
 }
 
 #[test]
@@ -444,11 +444,11 @@ fn reports_unknown_directives_and_ignores_unknown_function_bindings() {
     assert_eq!(diagnostics[0].message, "unknown parser directive");
     assert!(
         keymap
-            .lookup(KeyMapName::EmacsStandard, &[0x18, 0x01])
+            .lookup(&KeyMapName::EmacsStandard, &[0x18, 0x01])
             .is_none()
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::EndOfLine))
     );
 }
@@ -485,13 +485,13 @@ fn keymap_variable_selects_binding_target_without_changing_runtime_map() {
         )
         .unwrap();
 
-    assert_eq!(keymap.current(), KeyMapName::ViInsert);
+    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
     assert!(matches!(
-        keymap.lookup(KeyMapName::ViCommand, b"q"),
+        keymap.lookup(&KeyMapName::ViCommand, b"q"),
         Some(KeyBinding::Command(EditCommand::AcceptLine))
     ));
     assert!(matches!(
-        keymap.lookup(KeyMapName::ViInsert, b"q"),
+        keymap.lookup(&KeyMapName::ViInsert, b"q"),
         Some(KeyBinding::Command(EditCommand::SelfInsert))
     ));
 }
@@ -523,19 +523,19 @@ fn parses_gnu_style_conditions_and_trailing_function_text() {
         .unwrap();
 
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x01]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x01]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"mode".to_vec()))
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x18, 0x02]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x18, 0x02]),
         None
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x1d]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x1d]),
         Some(&KeyBinding::NamedCommand("character-search".to_string()))
     );
 }
@@ -593,7 +593,7 @@ fn default_matches_new_for_version_predicates() {
             .parse_str(source, &Config::default(), &mut keymap, &mut variables)
             .unwrap();
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, b"z"),
+            keymap.lookup(&KeyMapName::EmacsStandard, b"z"),
             Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
         );
     }
@@ -613,7 +613,7 @@ fn ignores_active_include_read_errors() {
         .unwrap();
 
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::EndOfLine))
     );
 }
@@ -655,7 +655,7 @@ fn ignores_active_include_permission_denied() {
     assert!(diagnostics.is_empty());
     assert!(!variables.is_on("completion-ignore-case"));
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::EndOfLine))
     );
 }
@@ -782,7 +782,7 @@ fn bare_cr_include_path_keeps_terminal_cr() {
             variables.is_on("completion-ignore-case"),
             expected_ignore_case
         );
-        assert_eq!(keymap.current(), KeyMapName::ViInsert);
+        assert_eq!(keymap.current(), &KeyMapName::ViInsert);
     }
 }
 
@@ -815,7 +815,7 @@ fn include_paths_leave_dollar_vars_unexpanded() {
     // Would be `on` under env expansion; stays absent when left literal.
     assert!(!variables.contains_key("completion-ignore-case"));
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::EndOfLine))
     );
 }
@@ -834,7 +834,7 @@ fn unknown_tilde_user_include_is_silently_skipped() {
         .unwrap();
 
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::EndOfLine))
     );
 }
@@ -1172,7 +1172,7 @@ fn parses_valid_binding_before_non_utf8_trailing_comment() {
         .unwrap();
 
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
 }
@@ -1190,7 +1190,7 @@ fn parses_valid_binding_before_bare_non_utf8_trailing_bytes() {
         .unwrap();
 
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
 }
@@ -1232,7 +1232,7 @@ fn crlf_completion_ignore_case_set_does_not_select_lf_condition() {
 
         assert!(diagnostics.is_empty(), "{inputrc:?}: {diagnostics:?}");
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
             expected_binding.as_ref(),
             "{inputrc:?}"
         );
@@ -1257,7 +1257,7 @@ fn crlf_backward_char_binding_unbinds_unlike_lf() {
 
         assert!(diagnostics.is_empty(), "{inputrc:?}: {diagnostics:?}");
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
             expected.as_ref(),
             "{inputrc:?}"
         );
@@ -1279,7 +1279,7 @@ fn crlf_and_final_bare_cr_quoted_macros_include_quote_and_cr_unlike_lf() {
 
         assert!(diagnostics.is_empty(), "{inputrc:?}: {diagnostics:?}");
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
             Some(&KeyBinding::Macro(expected.to_vec())),
             "{inputrc:?}"
         );
@@ -1300,11 +1300,11 @@ fn parses_quoted_macros_before_valid_trailing_text() {
         .unwrap();
 
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"hello".to_vec()))
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x10]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
         Some(&KeyBinding::Macro(b"world".to_vec()))
     );
 }
@@ -1334,7 +1334,7 @@ fn parses_quoted_macros_before_non_utf8_trailing_bytes() {
             .unwrap();
 
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, key),
+            keymap.lookup(&KeyMapName::EmacsStandard, key),
             Some(&KeyBinding::Macro(expected.to_vec()))
         );
     }
@@ -1354,7 +1354,7 @@ fn binds_raw_non_utf8_byte_inside_double_quoted_key() {
         .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
         .unwrap();
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0xff]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
     // Escaped `\377` still binds the same byte through the `str` path.
@@ -1369,7 +1369,7 @@ fn binds_raw_non_utf8_byte_inside_double_quoted_key() {
         )
         .unwrap();
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0xff]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
 }
@@ -1396,12 +1396,12 @@ fn raw_non_utf8_key_respects_inactive_nested_conditionals() {
 
     for key in [0xff, 0xfe, 0xfc] {
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[key]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[key]),
             Some(&KeyBinding::Command(EditCommand::SelfInsert))
         );
     }
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0xfd]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0xfd]),
         Some(&KeyBinding::Command(EditCommand::EndOfLine))
     );
 }
@@ -1427,7 +1427,7 @@ fn raw_non_utf8_key_does_not_salvage_invalid_binding_values() {
             .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
             .unwrap();
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0xff]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
             Some(&KeyBinding::Command(EditCommand::SelfInsert))
         );
     }
@@ -1497,7 +1497,7 @@ fn parses_measured_raw_0x80_0xfe_and_0xff_binding_values() {
                 KeyBinding::Command(EditCommand::ForwardChar)
             };
             assert_eq!(
-                keymap.lookup(KeyMapName::EmacsStandard, &[0x06]),
+                keymap.lookup(&KeyMapName::EmacsStandard, &[0x06]),
                 Some(&expected)
             );
         }
@@ -1516,7 +1516,7 @@ fn non_utf8_comment_bytes_do_not_fail_surrounding_lines() {
         .unwrap();
     assert_eq!(variables["editing-mode"], "emacs");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(vec![0xff]))
     );
     // Same bytes via a file read take the byte path, not read_to_string.
@@ -1529,7 +1529,7 @@ fn non_utf8_comment_bytes_do_not_fail_surrounding_lines() {
         .parse_file(&path, &Config::default(), &mut keymap, &mut variables)
         .unwrap();
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(vec![0xff]))
     );
 }
@@ -1549,7 +1549,7 @@ fn eight_bit_escapes_do_not_abort_later_lines() {
         )
         .unwrap();
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x00]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x00]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
     assert_eq!(variables["bell-style"], "none");
@@ -1565,7 +1565,7 @@ fn eight_bit_escapes_do_not_abort_later_lines() {
         )
         .unwrap();
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, b"x"),
+        keymap.lookup(&KeyMapName::EmacsStandard, b"x"),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
     assert_eq!(variables["bell-style"], "none");
@@ -1581,7 +1581,7 @@ fn eight_bit_escapes_do_not_abort_later_lines() {
         )
         .unwrap();
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0xff]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
         Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
     );
     assert_eq!(variables["bell-style"], "none");
@@ -1649,7 +1649,7 @@ fn variable_conditions_compare_raw_case_insensitive_strings() {
                 &config,
                 &keymap,
                 &variables,
-                KeyMapName::EmacsStandard,
+                &KeyMapName::EmacsStandard,
                 "8.3",
                 None,
             ),
@@ -1662,7 +1662,7 @@ fn variable_conditions_compare_raw_case_insensitive_strings() {
         &config,
         &keymap,
         &variables,
-        KeyMapName::EmacsStandard,
+        &KeyMapName::EmacsStandard,
         "8.3",
         None,
     ));
@@ -1700,7 +1700,7 @@ fn variable_conditions_compare_only_the_first_rhs_token() {
                         &config,
                         &keymap,
                         &variables,
-                        KeyMapName::EmacsStandard,
+                        &KeyMapName::EmacsStandard,
                         "8.3",
                         None,
                     ),
@@ -1724,7 +1724,7 @@ fn variable_conditions_follow_mode_and_binding_target_not_stale_defaults() {
             &config,
             &keymap,
             &variables,
-            KeyMapName::EmacsMeta,
+            &KeyMapName::EmacsMeta,
             "8.3",
             None,
         ));
@@ -1783,7 +1783,7 @@ $endif
     assert_eq!(variables["bell-style"], "audible");
     assert_eq!(variables["completion-display-width"], "123");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsMeta, &[0x18, b'a']),
+        keymap.lookup(&KeyMapName::EmacsMeta, &[0x18, b'a']),
         Some(&KeyBinding::Macro(b"right-map".to_vec()))
     );
 }
@@ -1822,7 +1822,7 @@ fn pinned_version_mode_and_application_condition_branches() {
             .unwrap();
         assert!(diagnostics.is_empty(), "{condition}: {diagnostics:?}");
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
             Some(&KeyBinding::Macro(expected.as_bytes().to_vec())),
             "{condition}",
         );
@@ -1853,9 +1853,9 @@ fn pinned_vi_mode_condition_selects_true_branch() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(variables["editing-mode"], "vi");
     assert_eq!(variables["keymap"], "vi-insert");
-    assert_eq!(keymap.current(), KeyMapName::ViInsert);
+    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
     assert_eq!(
-        keymap.lookup(KeyMapName::ViInsert, &[0x0f]),
+        keymap.lookup(&KeyMapName::ViInsert, &[0x0f]),
         Some(&KeyBinding::Macro(b"IF_TRUE".to_vec())),
     );
 }
@@ -1883,7 +1883,7 @@ fn pinned_application_condition_case_mismatch_matches_sushline() {
         .unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"IF_TRUE".to_vec())),
     );
 }
@@ -1911,7 +1911,7 @@ fn pinned_application_condition_reverse_case_mismatch_matches_sushline() {
         .unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"IF_TRUE".to_vec())),
     );
 }
@@ -1939,7 +1939,7 @@ fn pinned_application_condition_strict_prefix_selects_false_branch() {
         .unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"IF_FALSE".to_vec())),
     );
 }
@@ -1967,7 +1967,7 @@ fn pinned_application_name_strict_prefix_selects_false_branch() {
         .unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"IF_FALSE".to_vec())),
     );
 }
@@ -2000,7 +2000,7 @@ fn legacy_mode_and_term_conditions_use_compact_assignment_syntax() {
                 &config,
                 &keymap,
                 &variables,
-                KeyMapName::EmacsStandard,
+                &KeyMapName::EmacsStandard,
                 "8.3",
                 Some("xterm-256-color"),
             ),
@@ -2029,7 +2029,7 @@ fn legacy_conditions_preserve_rhs_spacing_and_fold_ascii_case() {
                 &config,
                 &keymap,
                 &variables,
-                KeyMapName::EmacsStandard,
+                &KeyMapName::EmacsStandard,
                 "8.3",
                 Some("xterm-256-color"),
             ),
@@ -2166,12 +2166,12 @@ fn crlf_conditional_directives_report_diagnostics_and_apply_gnu_bindings() {
             .collect();
         assert_eq!(actual, diagnostics, "{case}: {inputrc:?}");
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
             Some(&ctrl_o),
             "{case}: {inputrc:?}"
         );
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0x14]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x14]),
             Some(&ctrl_t),
             "{case}: {inputrc:?}"
         );
@@ -2202,7 +2202,7 @@ fn unknown_endif_cr_reports_a_diagnostic_and_keeps_parsing() {
             "{inputrc:?}"
         );
         assert_eq!(
-            keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
             Some(&KeyBinding::Command(EditCommand::BackwardChar)),
             "{inputrc:?}"
         );
@@ -2230,7 +2230,7 @@ fn bare_endif_reports_a_diagnostic_and_keeps_parsing() {
         .collect();
     assert_eq!(actual, vec![(1, "", "$endif without matching $if", true)]);
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"X".to_vec())),
         "{inputrc:?}"
     );
@@ -2263,11 +2263,11 @@ fn bare_endif_after_unknown_endif_cr_reports_both_and_keeps_parsing() {
         ]
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Command(EditCommand::BackwardChar))
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x14]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x14]),
         Some(&KeyBinding::Macro(b"Z".to_vec()))
     );
 }
@@ -2296,7 +2296,7 @@ fn bare_else_reports_a_diagnostic_and_keeps_parsing() {
         vec![(2, "", "$else found without matching $if", true)]
     );
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"C".to_vec()))
     );
 }
@@ -2323,7 +2323,7 @@ fn bare_else_in_include_reports_the_child_path_and_line() {
     assert_eq!(reported[0].message, "$else found without matching $if");
     assert!(reported[0].directive_message);
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"X".to_vec()))
     );
 }
@@ -2342,7 +2342,7 @@ fn include_shares_conditional_frames_with_its_parent() {
         .unwrap();
     assert!(reported.is_empty(), "{reported:?}");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"C".to_vec()))
     );
 }
@@ -2368,7 +2368,7 @@ fn orphan_else_in_include_toggles_the_parents_open_frame() {
         .unwrap();
     assert!(reported.is_empty(), "{reported:?}");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"A".to_vec()))
     );
 }
@@ -2386,7 +2386,7 @@ fn top_level_unclosed_if_is_recovered_at_eof() {
         )
         .expect("open conditional at EOF is recoverable");
     assert_eq!(
-        keymap.lookup(KeyMapName::EmacsStandard, &[0x0f]),
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"C".to_vec()))
     );
 }

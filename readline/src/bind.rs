@@ -55,7 +55,10 @@ impl From<InputrcError> for BindError {
     }
 }
 
-/// BindApi.
+/// Configure and query key bindings and editor variables.
+///
+/// [`crate::Editor::bind_api_for_keymap`] can set the initial target explicitly.
+/// The textual selectors `-m` and `set keymap` still accept only built-in names.
 pub struct BindApi<'a> {
     keymap: &'a mut KeyMap,
     variables: &'a mut Variables,
@@ -100,7 +103,7 @@ impl<'a> BindApi<'a> {
         history: Option<&'a mut History>,
         persistent_search_match_index: Option<&'a mut Option<usize>>,
     ) -> Self {
-        let target_map = keymap.current();
+        let target_map = keymap.current().clone();
         Self {
             keymap,
             variables,
@@ -109,6 +112,11 @@ impl<'a> BindApi<'a> {
             config: config.clone(),
             target_map,
         }
+    }
+
+    pub(crate) fn with_target(mut self, map: KeyMapName) -> Self {
+        self.target_map = map;
+        self
     }
 
     /// Apply line.
@@ -134,11 +142,11 @@ impl<'a> BindApi<'a> {
             {
                 self.target_map = map.canonical();
             } else if name.eq_ignore_ascii_case("editing-mode") {
-                self.target_map = self.keymap.current();
+                self.target_map = self.keymap.current_builtin();
             }
             return Ok(());
         }
-        parse_binding_line_in_map(line, self.keymap, self.target_map, self.variables)
+        parse_binding_line_in_map(line, self.keymap, &self.target_map, self.variables)
             .map_err(BindError::from)
     }
 
@@ -150,7 +158,7 @@ impl<'a> BindApi<'a> {
     ) -> Result<(), BindError> {
         let seq = KeySequence::parse(key).map_err(BindError::from)?;
         self.keymap.bind_user(
-            self.target_map,
+            &self.target_map,
             seq,
             KeyBinding::ApplicationCommand(command.into()),
         );
@@ -167,7 +175,7 @@ impl<'a> BindApi<'a> {
     pub fn unbind_application_command(&mut self, key: &str) -> Result<bool, BindError> {
         let seq = KeySequence::parse(key).map_err(BindError::from)?;
         let removed = matches!(
-            self.keymap.unbind_key(self.target_map, &seq),
+            self.keymap.unbind_key(&self.target_map, &seq),
             Some(KeyBinding::ApplicationCommand(_))
         );
         Ok(removed)
@@ -306,7 +314,7 @@ impl<'a> BindApi<'a> {
     /// Unbind key.
     pub fn unbind_key(&mut self, key: &str) -> Result<bool, BindError> {
         let seq = KeySequence::parse(key).map_err(BindError::from)?;
-        Ok(self.keymap.unbind_key(self.target_map, &seq).is_some())
+        Ok(self.keymap.unbind_key(&self.target_map, &seq).is_some())
     }
 
     /// Unbind command.
@@ -316,7 +324,7 @@ impl<'a> BindApi<'a> {
                 message: format!("`{command}': unknown function name"),
             });
         }
-        Ok(self.keymap.unbind_command_in_map(self.target_map, command))
+        Ok(self.keymap.unbind_command_in_map(&self.target_map, command))
     }
 
     fn vi_registers_enabled(&self) -> bool {
@@ -332,7 +340,7 @@ impl<'a> BindApi<'a> {
             return self.print_reusable_keymap();
         }
         let mut lines = Vec::new();
-        for (_, seq, binding) in self.keymap.iter_map(self.target_map) {
+        for (seq, binding) in self.keymap.iter_map(&self.target_map) {
             match binding {
                 KeyBinding::Command(command) if filter.is_none_or(|f| f == *command) => {
                     lines.push(format!("{}: {}", seq.display_inputrc(), command.as_str()));
@@ -363,7 +371,7 @@ impl<'a> BindApi<'a> {
         for command in bind_function_names(self.vi_registers_enabled()) {
             let mut bindings = self
                 .keymap
-                .bindings_for_command_name_in_map(self.target_map, command)
+                .bindings_for_command_name_in_map(&self.target_map, command)
                 .into_iter()
                 .map(|seq| seq.display_inputrc())
                 .collect::<Vec<_>>();
@@ -376,7 +384,7 @@ impl<'a> BindApi<'a> {
                 }
             }
         }
-        for (_, seq, binding) in self.keymap.iter_map(self.target_map) {
+        for (seq, binding) in self.keymap.iter_map(&self.target_map) {
             match binding {
                 KeyBinding::NamedCommand(command)
                     if !BIND_FUNCTION_NAMES.contains(&command.as_str())
@@ -415,7 +423,7 @@ impl<'a> BindApi<'a> {
     fn function_binding_line(&self, command: &str, kind: FunctionLineKind) -> String {
         let mut bindings = self
             .keymap
-            .bindings_for_command_name_in_map(self.target_map, command)
+            .bindings_for_command_name_in_map(&self.target_map, command)
             .into_iter()
             .map(|seq| seq.display_inputrc())
             .collect::<Vec<_>>();
@@ -455,7 +463,7 @@ impl<'a> BindApi<'a> {
     fn print_macros(&self, reusable: bool) -> String {
         let mut lines = Vec::new();
         let mut fallback = None;
-        for (_, seq, binding) in self.keymap.iter_map(self.target_map) {
+        for (seq, binding) in self.keymap.iter_map(&self.target_map) {
             if let KeyBinding::Macro(value) = binding {
                 let line = if reusable {
                     format!("{}: \"{}\"", seq.display_inputrc(), escape_bytes(value))
@@ -490,7 +498,7 @@ impl<'a> BindApi<'a> {
 
     fn print_application_commands(&self, reusable: bool) -> String {
         let mut lines = Vec::new();
-        for (_, seq, binding) in self.keymap.iter_map(self.target_map) {
+        for (seq, binding) in self.keymap.iter_map(&self.target_map) {
             if let KeyBinding::ApplicationCommand(command) = binding {
                 if reusable {
                     lines.push(format!("{} \"{}\"", seq.display_inputrc(), escape(command)));

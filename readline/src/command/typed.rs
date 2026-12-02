@@ -135,7 +135,7 @@ where
     T: TerminalIo,
 {
     pub(super) fn vi_operator_blocks_command(&self, state: &EditorState, key: &[u8]) -> bool {
-        matches!(self.keymap.current(), KeyMapName::ViCommand)
+        matches!(self.keymap.current_builtin(), KeyMapName::ViCommand)
             && state.vi.vi_operator.is_some()
             && !is_vi_operator_motion_key(key)
     }

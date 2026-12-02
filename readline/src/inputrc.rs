@@ -84,7 +84,7 @@ impl InputrcParser {
         keymap: &mut KeyMap,
         variables: &mut Variables,
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
-        let mut binding_map = keymap.current();
+        let mut binding_map = keymap.current_builtin();
         let mut ctx = ParseContext {
             config,
             keymap,
@@ -117,7 +117,7 @@ impl InputrcParser {
         keymap: &mut KeyMap,
         variables: &mut Variables,
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
-        let mut binding_map = keymap.current();
+        let mut binding_map = keymap.current_builtin();
         let mut ctx = ParseContext {
             config,
             keymap,
@@ -141,7 +141,7 @@ impl InputrcParser {
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
         let bytes =
             fs::read(path).map_err(|e| InputrcError::new(0, format!("{}: {e}", path.display())))?;
-        let mut binding_map = keymap.current();
+        let mut binding_map = keymap.current_builtin();
         let mut ctx = ParseContext {
             config,
             keymap,
@@ -237,7 +237,7 @@ impl InputrcParser {
                                 ctx.config,
                                 ctx.keymap,
                                 ctx.variables,
-                                *ctx.binding_map,
+                                ctx.binding_map,
                                 self.readline_version.as_str(),
                                 std::env::var("TERM").ok().as_deref(),
                             )
@@ -336,13 +336,13 @@ impl InputrcParser {
                 {
                     *ctx.binding_map = map.canonical();
                 } else if name.eq_ignore_ascii_case("editing-mode") {
-                    *ctx.binding_map = ctx.keymap.current();
+                    *ctx.binding_map = ctx.keymap.current_builtin();
                 }
                 continue;
             }
 
             if let Err(message) =
-                parse_binding_line_in_map(line, ctx.keymap, *ctx.binding_map, ctx.variables)
+                parse_binding_line_in_map(line, ctx.keymap, ctx.binding_map, ctx.variables)
                 && !message.starts_with("unknown readline command:")
             {
                 return Err(InputrcError::new(line_no, message));
@@ -416,7 +416,7 @@ fn try_bind_raw_quoted_key(line: &[u8], ctx: &mut ParseContext<'_>) -> bool {
     }
     normalized.push('"');
     normalized.push_str(value);
-    parse_binding_line_in_map(&normalized, ctx.keymap, *ctx.binding_map, ctx.variables).is_ok()
+    parse_binding_line_in_map(&normalized, ctx.keymap, ctx.binding_map, ctx.variables).is_ok()
 }
 
 fn binding_value_prefix_bounds(line: &[u8]) -> Option<(usize, usize)> {
@@ -548,7 +548,7 @@ fn trim_ascii(line: &[u8]) -> &[u8] {
 pub fn parse_binding_line_in_map(
     line: &str,
     keymap: &mut KeyMap,
-    map: KeyMapName,
+    map: &KeyMapName,
     variables: &Variables,
 ) -> Result<(), String> {
     let Some(pos) = find_unquoted_colon(line) else {
@@ -699,7 +699,7 @@ fn eval_condition(
     config: &Config,
     keymap: &KeyMap,
     variables: &Variables,
-    binding_map: KeyMapName,
+    binding_map: &KeyMapName,
     readline_version: &str,
     terminal_name: Option<&str>,
 ) -> bool {
@@ -718,7 +718,7 @@ fn eval_condition(
             .next()
             .unwrap_or("");
         if name.eq_ignore_ascii_case("mode") {
-            return match keymap.current() {
+            return match keymap.current_builtin() {
                 KeyMapName::ViCommand | KeyMapName::ViInsert => expected.eq_ignore_ascii_case("vi"),
                 KeyMapName::EmacsStandard => expected.eq_ignore_ascii_case("emacs"),
                 _ => false,
@@ -750,13 +750,13 @@ fn eval_condition(
         }
         let expected = expected.split_ascii_whitespace().next().unwrap_or("");
         let value = match name.as_str() {
-            "editing-mode" => Some(match keymap.current().canonical() {
+            "editing-mode" => Some(match keymap.current_builtin() {
                 KeyMapName::ViCommand | KeyMapName::ViInsert => "vi",
                 _ => "emacs",
             }),
-            "keymap" => Some(match binding_map.canonical() {
-                KeyMapName::EmacsStandard => "emacs",
-                KeyMapName::ViCommand => "vi",
+            "keymap" => Some(match binding_map {
+                KeyMapName::EmacsStandard | KeyMapName::Emacs => "emacs",
+                KeyMapName::ViCommand | KeyMapName::Vi => "vi",
                 map => map.as_str(),
             }),
             _ => variables.get(&name).map(String::as_str),

@@ -5,21 +5,21 @@ pub(super) fn bind_vi_defaults(this: &mut KeyMap) {
         0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x0b, 0x0c, 0x0f, 0x11, 0x18, 0x1a, 0x1c, 0x1d, 0x1e,
     ] {
         this.bind(
-            KeyMapName::ViInsert,
+            &KeyMapName::ViInsert,
             KeySequence::new(vec![b]),
             KeyBinding::Command(EditCommand::SelfInsert),
         );
     }
     for b in 0x20..=0x7e {
         this.bind(
-            KeyMapName::ViInsert,
+            &KeyMapName::ViInsert,
             KeySequence::new(vec![b]),
             KeyBinding::Command(EditCommand::SelfInsert),
         );
     }
     for b in 0x80..=0xff {
         this.bind(
-            KeyMapName::ViInsert,
+            &KeyMapName::ViInsert,
             KeySequence::new(vec![b]),
             KeyBinding::Command(EditCommand::SelfInsert),
         );

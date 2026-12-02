@@ -20,7 +20,7 @@ pub struct Edit {
     pub mark: Option<Option<usize>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 /// Read-only snapshot of the editing state when an application command starts.
 pub struct CommandContext<'a> {
     /// Command.

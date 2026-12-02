@@ -3,7 +3,7 @@ use crate::buffer::LineBuffer;
 use crate::config::{Config, InputrcPath};
 use crate::hooks::{HistoryExpansionContext, Hooks};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser, discover_inputrc_path};
-use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapName};
+use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapError, KeyMapName, KeySequence};
 use crate::prompt::Prompt;
 use crate::state::*;
 use crate::terminal::{SigintPolicy, TerminalEvent, TerminalIo, escape};
@@ -99,6 +99,7 @@ where
     pub(crate) auto_wrap: bool,
     pub(crate) history: History,
     pub(crate) keymap: KeyMap,
+    default_keymap: Option<KeyMapName>,
     pub(crate) variables: Variables,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
     pub(crate) history_expansion_state: HistoryExpansionState,
@@ -165,6 +166,7 @@ where
             terminal,
             history,
             keymap,
+            default_keymap: None,
             variables,
             pending_initial_line: None,
             history_expansion_state: HistoryExpansionState::new(),
@@ -209,7 +211,8 @@ where
         self.initial_inputrc_error.as_deref()
     }
 
-    /// Bind api.
+    /// Bind the current runtime map. Use [`Self::bind_api_for_keymap`] to bind
+    /// a different map without waiting for a read to activate it.
     pub fn bind_api(&mut self) -> BindApi<'_> {
         BindApi::with_history(
             &mut self.keymap,
@@ -218,6 +221,39 @@ where
             &mut self.history,
             &mut self.last_non_incremental_search_match_index,
         )
+    }
+
+    /// Register an empty Emacs-style keymap without selecting it.
+    /// Names are case-sensitive, exclude whitespace and control characters,
+    /// and must not be empty or match a built-in name or alias.
+    pub fn create_keymap(&mut self, name: impl Into<String>) -> Result<KeyMapName, KeyMapError> {
+        self.keymap.register(name.into(), None)
+    }
+
+    /// Snapshot a built-in or registered custom map under a new custom name.
+    /// Bindings and explicit overrides (including unbinds) are copied. Emacs
+    /// submaps are copied as independent maps with prefix-relative keys.
+    pub fn copy_keymap(
+        &mut self,
+        source: &KeyMapName,
+        name: impl Into<String>,
+    ) -> Result<KeyMapName, KeyMapError> {
+        self.keymap.register(name.into(), Some(source))
+    }
+
+    /// Start subsequent reads in this built-in or registered custom map.
+    /// In-read mode switches still use the built-in maps and do not change
+    /// this default. The selection persists until replaced on this editor.
+    pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
+        self.keymap.validate(map)?;
+        self.default_keymap = Some(map.clone().canonical());
+        Ok(())
+    }
+
+    /// Bind or inspect a built-in or registered custom map without selecting it.
+    pub fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.keymap.validate(map)?;
+        Ok(self.bind_api().with_target(map.clone()))
     }
 
     /// Terminal.
@@ -476,64 +512,55 @@ where
         if !self.flag(BoolVariable::BindTtySpecialChars) {
             return;
         }
+        let default = self.read_keymap();
+        let vi = matches!(
+            self.keymap.builtin_map(&default),
+            KeyMapName::ViInsert | KeyMapName::ViCommand
+        );
+        let mut maps = if vi {
+            vec![KeyMapName::ViInsert, KeyMapName::ViCommand]
+        } else {
+            vec![KeyMapName::EmacsStandard]
+        };
+        if !maps.contains(&default) {
+            maps.push(default);
+        }
         for (byte, command_name) in self.terminal.tty_special_bindings() {
-            let command = if command_name == "end-of-file" {
-                EditCommand::DeleteChar
+            let binding = if command_name == "end-of-file" {
+                if vi {
+                    KeyBinding::NamedCommand("vi-eof-maybe".to_string())
+                } else {
+                    KeyBinding::Command(EditCommand::DeleteChar)
+                }
             } else if let Some(command) = EditCommand::parse(command_name) {
-                command
+                KeyBinding::Command(command)
             } else {
                 continue;
             };
-            let sequence = crate::keymap::KeySequence::new(vec![byte]);
-            for map in self.tty_special_binding_maps() {
-                if self.keymap.is_user_binding(map, &sequence) {
-                    continue;
+            let sequence = KeySequence::new(vec![byte]);
+            for map in &maps {
+                if !self.keymap.is_user_binding(map, &sequence) {
+                    self.keymap.bind(map, sequence.clone(), binding.clone());
                 }
-                let binding = if command_name == "end-of-file"
-                    && matches!(map, KeyMapName::ViCommand | KeyMapName::ViInsert)
-                {
-                    KeyBinding::NamedCommand("vi-eof-maybe".to_string())
-                } else {
-                    KeyBinding::Command(command)
-                };
-                self.keymap.bind(map, sequence.clone(), binding);
             }
         }
     }
 
     fn reset_runtime_keymap_for_new_line(&mut self) {
-        let mode = self
-            .variables
-            .get("editing-mode")
-            .map(String::as_str)
-            .unwrap_or(match self.config.editing_mode {
-                crate::config::EditingMode::Emacs => "emacs",
-                crate::config::EditingMode::Vi => "vi",
-            });
-        self.keymap.set_current(match mode {
-            "vi" => KeyMapName::ViInsert,
-            _ => KeyMapName::EmacsStandard,
-        });
+        self.keymap.set_current(self.read_keymap());
     }
 
-    fn tty_special_binding_maps(&self) -> Vec<KeyMapName> {
-        if self
-            .variables
-            .get("editing-mode")
-            .map(String::as_str)
-            .unwrap_or(match self.config.editing_mode {
-                crate::config::EditingMode::Emacs => "emacs",
-                crate::config::EditingMode::Vi => "vi",
-            })
-            == "vi"
-        {
-            vec![KeyMapName::ViInsert, KeyMapName::ViCommand]
-        } else {
-            vec![KeyMapName::EmacsStandard]
-        }
+    fn read_keymap(&self) -> KeyMapName {
+        self.default_keymap.clone().unwrap_or_else(|| {
+            if self.configured_editing_mode_is_vi() {
+                KeyMapName::ViInsert
+            } else {
+                KeyMapName::EmacsStandard
+            }
+        })
     }
 
-    pub(crate) fn effective_editing_mode_is_vi(&self) -> bool {
+    fn configured_editing_mode_is_vi(&self) -> bool {
         self.variables
             .get("editing-mode")
             .map(String::as_str)
@@ -542,6 +569,17 @@ where
                 crate::config::EditingMode::Vi => "vi",
             })
             == "vi"
+    }
+
+    pub(crate) fn effective_editing_mode_is_vi(&self) -> bool {
+        if self.default_keymap.is_some() {
+            matches!(
+                self.keymap.current_builtin(),
+                KeyMapName::ViInsert | KeyMapName::ViCommand
+            )
+        } else {
+            self.configured_editing_mode_is_vi()
+        }
     }
 
     /// Whether consecutive kills may coalesce; GNU appends only outside vi mode.
@@ -804,7 +842,7 @@ where
         // Vi command-mode recall starts at the first byte so an immediate
         // motion or edit applies to the recalled line. This placement wins
         // over a preserved point from the line that was left behind.
-        if self.keymap.current() == KeyMapName::ViCommand {
+        if self.keymap.current_builtin() == KeyMapName::ViCommand {
             state.buffer.set_point(0);
         }
     }

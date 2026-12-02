@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <readline/readline.h>
@@ -17,6 +18,7 @@ int main(void) {
     printf("readline_release=%d.%d\n", rl_readline_version >> 8, rl_readline_version & 0xff);
     printf("readline_library=%s\n", library.dli_fname);
     if (rl_readline_version != RL_READLINE_VERSION) return EXIT_FAILURE;
+    if (!setlocale(LC_ALL, "")) return EXIT_FAILURE;
 
     char *line = readline("probe> ");
     if (!line) return EXIT_FAILURE;

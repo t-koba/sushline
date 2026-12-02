@@ -1,7 +1,9 @@
 use crate::completion::CompletionType;
 use crate::completion::builtin::visible_stats_marker_bytes;
 use crate::completion::display::common_prefix_bytes;
-use crate::completion::filename::{FilenameOptions, filename_directory_completion};
+use crate::completion::filename::{
+    FilenameOptions, escape_filename_control_bytes, filename_directory_completion,
+};
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
 use crate::state::EditorState;
@@ -82,7 +84,7 @@ fn exported_candidate_bytes(
         }
         None => {}
     }
-    exported
+    escape_filename_control_bytes(&exported)
 }
 
 fn append_exported_slash(candidate: &mut Vec<u8>) {
@@ -224,6 +226,40 @@ mod tests {
                 true,
             ),
             executable_record.as_bytes()
+        );
+    }
+
+    #[test]
+    fn exported_filename_records_escape_controls_and_preserve_raw_bytes() {
+        let mut variables = Variables::default();
+        variables.insert("mark-directories".to_owned(), "off".to_owned());
+        let options = FilenameOptions::from_variables(&variables);
+        let controls: &[(u8, &[u8])] = &[
+            (b'\n', b"^J"),
+            (b'\t', b"^I"),
+            (b'\r', b"^M"),
+            (0x1b, b"^["),
+            (0x7f, b"^?"),
+        ];
+        for (control, escaped) in controls {
+            let mut candidate = b"./match-".to_vec();
+            candidate.push(*control);
+            candidate.push(b'a');
+            let mut expected = b"./match-".to_vec();
+            expected.extend_from_slice(escaped);
+            expected.push(b'a');
+            assert_eq!(
+                exported_candidate_bytes(b"./mat", &candidate, true, &options, false),
+                expected,
+            );
+        }
+        assert_eq!(
+            exported_candidate_bytes(b"./mat", b"./match-\xff", true, &options, false),
+            b"./match-\xff",
+        );
+        assert_eq!(
+            exported_candidate_bytes(b"./mat", b"./match-\n", false, &options, false),
+            b"./match-\n",
         );
     }
 }

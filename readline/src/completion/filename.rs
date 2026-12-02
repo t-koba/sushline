@@ -458,6 +458,20 @@ pub(super) fn filename_directory_completion(
     directory_completion(&path, opts)
 }
 
+pub(super) fn escape_filename_control_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut escaped = Vec::with_capacity(bytes.len());
+    for byte in bytes {
+        if *byte < 0x20 {
+            escaped.extend_from_slice(&[b'^', *byte + 0x40]);
+        } else if *byte == 0x7f {
+            escaped.extend_from_slice(b"^?");
+        } else {
+            escaped.push(*byte);
+        }
+    }
+    escaped
+}
+
 pub(super) fn filename_display_name(replacement: &[u8]) -> String {
     let without_trailing_slashes = replacement
         .iter()
@@ -470,20 +484,10 @@ pub(super) fn filename_display_name(replacement: &[u8]) -> String {
         .map(|idx| &without_trailing_slashes[idx + 1..])
         .unwrap_or(without_trailing_slashes);
     // GNU `fnprint` lists control bytes as caret notation (`^[` for ESC,
-    // `^?` for DEL) so the listing stays inert text. Render C0 and DEL the
-    // same way before any display-only wrapping; replacement bytes stay raw
-    // and non-ASCII bytes keep the lossless round-trip below.
+    // `^?` for DEL) so the listing stays inert text. Use the same byte
+    // escaping for export records while leaving replacement bytes untouched.
     let mut out = String::new();
-    for byte in name {
-        if *byte < 0x20 {
-            out.push('^');
-            out.push((*byte + 0x40) as char);
-        } else if *byte == 0x7f {
-            out.push_str("^?");
-        } else {
-            crate::buffer::append_bytes_lossless(&mut out, &[*byte]);
-        }
-    }
+    crate::buffer::append_bytes_lossless(&mut out, &escape_filename_control_bytes(name));
     out
 }
 

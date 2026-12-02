@@ -65,9 +65,14 @@ verifies the loaded GNU Readline 8.3 library and compares its records with
 Sushline, without a Bash host; both produce identical byte-escaped export
 blocks:
 `b'3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n'`; both accept
-`probe ./mat`. This does not establish general display of non-UTF-8 names.
-Filename quoting, tilde expansion, and display beyond measured cases depend on
-the application, platform, or locale; comparisons cover selected cases only.
+`probe ./mat`. This does not establish general display of non-UTF-8 names. A
+separate paired direct C-driver fixture sets `LC_ALL` to `C` and `C.UTF-8` and
+checks caret-escaped records for LF (`^J`), TAB (`^I`), CR (`^M`), ESC (`^[`),
+and DEL (`^?`), including a common-prefix row containing TAB; accepted input
+remains `probe ./mat`. These are selected ASCII controls, not a claim about
+general Unicode display. Filename quoting, tilde expansion, and display beyond
+measured cases depend on the application, platform, or locale; comparisons cover
+selected cases only.
 
 ### History expansion and storage
 

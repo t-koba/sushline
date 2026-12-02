@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Measure GNU/Sushline export records for regular, special, and raw-byte filenames."""
+"""Measure GNU/Sushline export records for regular, special, control, and raw-byte
+filenames."""
 
 import os
 from pathlib import Path
@@ -177,6 +178,41 @@ def run(harness):
         )
         require(prefix_gnu == prefix_expected, "Unexpected GNU common-prefix directory export records")
         require(prefix_sushline == prefix_expected, "Unexpected Sushline common-prefix directory export records")
+
+        controls = (
+            ("line-feed", b"\n", b"^J"),
+            ("tab", b"\t", b"^I"),
+            ("carriage-return", b"\r", b"^M"),
+            ("escape", b"\x1b", b"^["),
+            ("delete", b"\x7f", b"^?"),
+        )
+        for control_name, control, escaped in controls:
+            control_case = root / f"control-{control_name}"
+            control_case.mkdir()
+            for suffix in (b"a", b"b"):
+                path = os.fsencode(control_case) + b"/match-" + control + suffix
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                os.close(fd)
+            common_prefix = b"./match-" + escaped
+            expected = (
+                b"3\n./mat\n6:11\n"
+                + common_prefix + b"\n"
+                + common_prefix + b"a\n"
+                + common_prefix + b"b\n"
+            )
+            for locale in ("C", "C.UTF-8"):
+                control_env = env.copy()
+                control_env["LC_ALL"] = locale
+                label = f"{control_name}; locale {locale}"
+                gnu = gnu_records(
+                    measure(f"GNU Readline ({label})", probe, control_case, control_env),
+                    expected_library,
+                )
+                sushline = sushline_records(
+                    measure(f"Sushline ({label})", harness, control_case, control_env)
+                )
+                require(gnu == expected, f"Unexpected GNU Readline ({label}) records: {gnu!r}")
+                require(sushline == expected, f"Unexpected Sushline ({label}) records: {sushline!r}")
 
         # Keep symlink targets out of the candidate set and leave the normal fixture intact.
         special = root / "special"

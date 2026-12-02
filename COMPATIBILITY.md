@@ -1,6 +1,7 @@
 # Readline and History Compatibility
 
 [Target and API](#target-and-api) · [Implemented surfaces](#implemented-surfaces) ·
+[Embedding API map](#embedding-api-map) ·
 [Deliberate choices and known differences](#deliberate-choices-and-known-differences) ·
 [Non-goals and evidence](#non-goals-and-evidence)
 
@@ -156,6 +157,29 @@ checks establish selected native behavior, not GNU terminal parity. Other
 targets can supply a custom backend; the built-in backend does not perform
 live terminal I/O there.
 
+## Embedding API map
+
+This map covers the public Rust embedding surface by capability, not as a
+symbol-for-symbol C interface. “Supported” means an API exists and is exercised
+through the public Rust interface; it does not promise GNU callback timing or a
+C ABI. The public exports are listed in [`readline/src/lib.rs`](readline/src/lib.rs).
+
+| Capability | Rust path and evidence | Status and boundary |
+|---|---|---|
+| Application state and keymaps | `Editor`, `Config`, `Variables`, `Editor::bind_api`, and inputrc loading; [editor API](readline/src/editor.rs), [binding API](readline/src/bind.rs), [binding tests](readline/tests/bind.rs) | **Intentional Rust alternative.** State and keymaps belong to each `Editor`; there is no process-global `rl_readline_state` or shared global keymap. |
+| Line initialization | `Editor::read_line` and `Hooks::pre_input`; [hook API](readline/src/hooks.rs), [hook tests](readline/tests/hooks.rs) | **Supported.** The hook can initialize line bytes, point, and mark once after the prompt is shown and before macro replay or terminal input. Prompt and configuration are passed directly rather than through a global startup hook. |
+| Completion policy and display | `Hooks::complete`, `default_complete`, `filter_completion_candidates`, `display_completion_matches`, `rewrite_filename_prefix`, `quote_completion`, `glob_expand`, word-break hooks, and name sources; [completion API](readline/src/hooks.rs), [completion tests](readline/tests/completion.rs) | **Supported Rust surface.** Applications can supply, filter, and display candidates and customize filename policy. `Some` display text bypasses the built-in large-list question/layout; `None` keeps the built-in path. Candidate ordering, insertion, quoting, and terminal writes remain editor-owned. |
+| Shell and history policy | `Hooks::expand_history`, `expand_aliases`, `expand_line`, `edit_and_execute`, `spell_correct`, `shell_word_spans`, and `shell_words`; [hook API](readline/src/hooks.rs), [hook tests](readline/tests/hooks.rs), [history tests](readline/tests/history.rs) | **Supported Rust alternative.** The embedder supplies shell-specific behavior; Sushline provides the editing mechanics and built-in history-expansion default, not a shell runtime. |
+| Status and library displays | `Hooks::version`, `tty_status`, and `display_keyboard_macro`; [hook API](readline/src/hooks.rs), [status tests](readline/tests/editing.rs), [macro-display test](readline/tests/hooks.rs) | **Supported.** Hooks provide values or display text; the editor retains terminal writes and redraw. |
+| Application commands | `Hooks::on_command`, `CommandContext`, and `Edit`; [hook API](readline/src/hooks.rs), [application-command tests](readline/tests/editing.rs) | **Open gap.** A command can inspect context and return a replacement line/point/mark, but there is not yet a bounded editor handle for insertion, editor messages, or line acceptance. |
+| Terminal and signals | `TerminalIo`, `Editor::read_line`, `Hooks::check_signals`, and signal policy; [terminal API](readline/src/terminal.rs), [signal tests](readline/tests/signals.rs) | **Intentional Rust alternative.** The editor owns its read loop and redisplay through a replaceable terminal backend. Signal handling is explicit; hooks do not receive a raw terminal handle. |
+| Host event-loop input | `Editor::read_line` and `TerminalIo::read_event`; [editor API](readline/src/editor.rs), [terminal API](readline/src/terminal.rs) | **Open gap.** The public read is blocking and retains line state internally; there is no feed-and-poll session for a host to supply input events and observe completion. There are no general GNU `rl_event_hook` or `rl_input_available_hook` counterparts; `Hooks::check_signals` is signal-specific, not an event callback. |
+
+The highest-leverage remaining embedding gaps are the feed-and-poll session for
+host event loops, followed by bounded editor operations for application commands.
+This prioritization follows the breadth of integrations each capability unlocks;
+it does not claim that every GNU callback has a Rust counterpart.
+
 ## Deliberate choices and known differences
 
 - **Input and display.** Lines remain byte-oriented, including invalid UTF-8
@@ -163,11 +187,11 @@ live terminal I/O there.
   cursor placement, emitted bytes, and timing; exact redisplay parity is not
   promised. It avoids some observed GNU 8.3-p0 failure modes, including stale
   prompt tails and a very long wrapped prompt abort.
-- **Embedding and terminal policy.** Shell-owned behavior is supplied through
-  `Hooks`; there is no implicit GNU idle or input-available callback. On Unix,
-  a caught SIGINT is redelivered to the saved disposition by default; the
-  application can opt out for `SIG_DFL` as described in [README](README.md). Terminal
-  and locale capabilities can affect output.
+- **Embedding and terminal policy.** Rust embedding paths and remaining gaps
+  are mapped in [Embedding API map](#embedding-api-map). On Unix, a caught
+  SIGINT is redelivered to the saved disposition by default; the application can
+  opt out for `SIG_DFL` as described in [README](README.md). Terminal and locale
+  capabilities can affect output.
 - **Configuration and paths.** Recursive inputrc includes are bounded (default
   depth 32) with a diagnostic. Home and tilde lookup use platform-specific
   sources; named vi registers and `prefix-meta` are opt-in extensions.

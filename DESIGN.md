@@ -241,10 +241,12 @@ literal Ctrl-C bytes never trigger redelivery. When built-in catching is disable
 caller-owned dispositions remain in force and hooks can report pending signals
 through `Hooks::check_signals`.
 
-Idle and input-available policy (GNU `rl_event_hook` / `rl_input_available_hook` /
-keyboard-input timeout) belongs to the embedder's `TerminalIo::read_event`
-timeout/poll plus per-iteration `Hooks::check_signals`; Sushline performs no
-implicit idle callback, and `keyseq-timeout` drives the `read_event` timeout.
+Sushline has no general idle or input-available callback corresponding to GNU
+`rl_event_hook` or `rl_input_available_hook`. `Editor::read_line` owns its event
+loop and calls `TerminalIo::read_event` with the configured timeout;
+`Hooks::check_signals` checks application signals during that loop. Neither API
+lets a host drive editing by feeding events from its own loop. `keyseq-timeout`
+controls the editor's terminal read timeout.
 
 Terminal escape bytes that are not terminfo-backed live in
 `terminal::escape`. Terminfo remains responsible for existing capabilities such

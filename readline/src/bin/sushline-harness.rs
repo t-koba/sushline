@@ -451,7 +451,14 @@ fn classify_shell_bangs(line: &[u8]) -> ShellBangInhibitions {
     }
     let mut covered_until = 0;
     for at in 0..bangs.len() {
-        if at < covered_until || matches!(bangs[at], None | Some(ShellBang::Quoted)) {
+        // Dollar bangs are inhibited at their own index and cannot own a
+        // substitution span that would suppress later events.
+        if at < covered_until
+            || matches!(
+                bangs[at],
+                None | Some(ShellBang::Dollar | ShellBang::Quoted)
+            )
+        {
             continue;
         }
         let end = scans.for_bang(at).substitution_end;

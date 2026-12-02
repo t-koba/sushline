@@ -182,7 +182,11 @@ persistence, and expansion. There are no process-global streams or editor state;
 this is the Rust-owned alternative to a C `readline()` call and its `FILE *` streams. `TerminalIo`
 abstracts terminal input and output. The pre-input hook
 runs after the prompt, not before editor startup; there is no separate
-pre-prompt hook, already-printed-prompt mode, or live prompt-update API.
+pre-prompt hook or already-printed-prompt mode. `ReadLineSession::set_prompt`
+replaces and redraws the prompt during an active event-loop read without
+consuming input or changing the editing state. Transient editor prompts remain
+visible until dismissed, then redisplay uses the replacement prompt. Public
+tests: [session](readline/tests/session.rs).
 
 ### Variables and active-read state (§2.3)
 

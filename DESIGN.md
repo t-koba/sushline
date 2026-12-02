@@ -117,7 +117,13 @@ use CRLF for internal line breaks. Unlike an edit, a message preserves the
 line, mark, history, and key deadlines, and restores any active completion
 question or pager prompt.
 
-Both operations redraw synchronously, without consuming host input or exposing
+`ReadLineSession::set_prompt` replaces the active read's prompt and redraws
+through the editor-owned renderer without consuming input or running hooks. It
+preserves editing and pending-input state; a transient editor prompt, such as a
+completion question, remains visible until dismissed, after which redisplay
+uses the replacement prompt.
+
+These operations redraw synchronously, without consuming host input or exposing
 the terminal backend. Success leaves the read active; an I/O failure ends it and
 runs terminal-mode cleanup, as with `feed` and `poll`. Calls after the session
 ends fail without output.

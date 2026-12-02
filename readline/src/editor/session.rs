@@ -124,6 +124,25 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         })
     }
 
+    /// Replace the prompt for this active read and redraw it through the editor.
+    ///
+    /// This does not consume host input or run hooks. It preserves the line,
+    /// point, mark, undo and history state, partial input and its deadline,
+    /// completion state, and queued events. Transient editor prompts, such as a
+    /// completion question, remain visible until dismissed; subsequent normal
+    /// redisplay uses the replacement prompt. The existing [`Prompt`] marker
+    /// and escape rules apply to the supplied value.
+    ///
+    /// Success leaves the session active. An I/O error ends the session and
+    /// triggers terminal cleanup. Calls after the read ends fail without output.
+    pub fn set_prompt(&mut self, prompt: Prompt) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.state.prompt = prompt;
+        read.cleanup.editor.render(&mut read.state)?;
+        self.active = Some(read);
+        Ok(())
+    }
+
     /// Set the raw line bytes, byte point, and/or mark, and redraw synchronously.
     /// A change to the line is a separate undo group. This does not consume
     /// host input or run hooks. It dismisses completion confirmation as `n`

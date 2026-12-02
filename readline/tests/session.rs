@@ -109,6 +109,85 @@ fn session_snapshot_tracks_raw_line_point_and_mark_until_read_finishes() {
 }
 
 #[test]
+fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
+    let mut editor = editor(24);
+    editor.load_inputrc_str("\"\\C-o\": set-mark").unwrap();
+    let mut hooks = RawPrefill;
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"\x02\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.snapshot(),
+        Some(ReadLineSnapshot {
+            line: b"\xffa",
+            point: 1,
+            mark: Some(1),
+        })
+    );
+
+    read.set_prompt(Prompt::new("async> ")).unwrap();
+    assert_eq!(
+        read.snapshot(),
+        Some(ReadLineSnapshot {
+            line: b"\xffa",
+            point: 1,
+            mark: Some(1),
+        })
+    );
+    assert_eq!(
+        read.feed(bytes(b"X\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"\xffXa".to_vec()))
+    );
+    assert!(read.set_prompt(Prompt::new("not shown> ")).is_err());
+    drop(read);
+
+    assert!(editor.terminal().out.contains("async> "));
+    assert!(!editor.terminal().out.contains("not shown> "));
+}
+
+#[test]
+fn host_prompt_update_preserves_partial_key_and_its_deadline() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set keyseq-timeout 60000\n\"\\eX\": accept-line")
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert_eq!(read.feed(bytes(b"\x1b"), &mut ()).unwrap(), Poll::Pending);
+    let before = read.next_timeout().unwrap();
+    read.set_prompt(Prompt::new("async> ")).unwrap();
+    assert!(read.next_timeout().is_some_and(|after| after <= before));
+    assert_eq!(
+        read.feed(bytes(b"X"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(read);
+    assert!(editor.terminal().out.contains("async> "));
+}
+
+#[test]
+fn failed_host_prompt_redraw_ends_the_session_and_restores_terminal_modes() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 4;
+    editor.terminal_mut().fail_on_write = Some("\r\n");
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert!(matches!(
+        read.set_prompt(Prompt::new("abcd")),
+        Err(ReadlineError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe
+    ));
+    assert!(read.snapshot().is_none());
+    assert!(read.poll(&mut ()).is_err());
+    drop(read);
+    assert_eq!(editor.terminal().restores, 1);
+}
+
+#[test]
 fn host_edit_sets_raw_line_point_and_mark_and_cancels_a_partial_key() {
     let mut editor = editor(24);
     editor
@@ -365,11 +444,13 @@ fn completion_confirmation_and_pager_wait_for_host_events() {
         Poll::Pending
     );
     assert_eq!(read.poll(&mut Completions).unwrap(), Poll::Pending);
+    read.set_prompt(Prompt::new("confirm> ")).unwrap();
     read.write_message("waiting for confirmation").unwrap();
     assert_eq!(
         read.feed(bytes(b"y"), &mut Completions).unwrap(),
         Poll::Pending
     );
+    read.set_prompt(Prompt::new("pager> ")).unwrap();
     read.write_message("waiting for pager").unwrap();
     assert_eq!(
         read.feed(bytes(b"qhello\r"), &mut Completions).unwrap(),
@@ -377,12 +458,11 @@ fn completion_confirmation_and_pager_wait_for_host_events() {
     );
     drop(read);
     let output = &editor.terminal().out;
-    assert!(
-        output.contains(
-            "\r\nwaiting for confirmation\r\n> \r\nDisplay all 2 possibilities? (y or n)"
-        )
-    );
-    assert!(output.contains("\r\nwaiting for pager\r\n> \r\n--More--"));
+    assert!(output.contains(
+        "\r\nwaiting for confirmation\r\nconfirm> \r\nDisplay all 2 possibilities? (y or n)"
+    ));
+    assert!(output.contains("\r\nwaiting for pager\r\npager> \r\n--More--"));
+    assert!(output.contains("pager> hello"));
     assert!(!output.contains("second"));
 }
 

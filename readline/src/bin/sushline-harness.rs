@@ -312,33 +312,18 @@ impl<'a> BangScans<'a> {
         }
     }
 
-    fn substitution_quotes(&self, preliminary: &[Option<u8>]) -> Vec<bool> {
-        let len = self.line.len();
-        let mut starts = vec![false; len];
-        let mut quotes = vec![false; len];
-        for idx in 0..len {
-            if bang_is_candidate(self.line, idx, preliminary) {
-                let first = self.for_bang(idx).first_quote;
-                if first != 0 {
-                    starts[first] = true;
+    fn mark_substitution_quotes(&self, mut first: usize, quotes: &mut [bool]) {
+        while first != 0 {
+            #[cfg(test)]
+            tests::count_suffix_work();
+            let (old_end, new_end, end) = self.substitution_extent(first);
+            for mark in [first, old_end, new_end] {
+                if let Some(quote) = quotes.get_mut(mark) {
+                    *quote = true;
                 }
             }
-            // All starts are reached from earlier indices, so each quote
-            // chain node is processed once even when several bangs reach it.
-            if starts[idx] {
-                #[cfg(test)]
-                tests::count_suffix_work();
-                let (old_end, new_end, end) = self.substitution_extent(idx);
-                for mark in [idx, old_end, new_end].into_iter().filter(|&at| at < len) {
-                    quotes[mark] = true;
-                }
-                let next = self.after_substitution(end).first_quote;
-                if next != 0 {
-                    starts[next] = true;
-                }
-            }
+            first = self.after_substitution(end).first_quote;
         }
-        quotes
     }
 }
 
@@ -357,118 +342,60 @@ fn substitution_delimiter(line: &[u8], start: usize) -> Option<usize> {
 
 const WORD_DELIMITERS: &[u8] = b" \t\n;&()|<>";
 
-/// Quote state before each byte. Quotes consumed as substitution delimiters
-/// are skipped, so a shell quote is not opened for the substitution syntax.
-fn shell_quote_states(line: &[u8], substitution_quotes: &[bool]) -> Vec<Option<u8>> {
-    let mut quote = None;
-    let mut states = vec![None; line.len()];
-    let mut at_word_start = true;
-    for (i, byte) in line.iter().enumerate() {
-        states[i] = quote;
-        if substitution_quotes.get(i) == Some(&true) {
-            // A delimiter quote is syntax: it does not open a shell quote,
-            // but it can close a real quote that was already open.
-            if quote == Some(*byte) && !is_escaped(line, i) {
-                quote = None;
-            }
-            continue;
-        }
-        if quote.is_none() && *byte == b'#' && at_word_start {
-            break;
-        }
-        match quote {
-            Some(open @ (b'\'' | b'"')) => {
-                if *byte == open && !is_escaped(line, i) {
-                    quote = None;
-                }
-            }
-            None => {
-                if (*byte == b'\'' || *byte == b'"') && !is_escaped(line, i) {
-                    quote = Some(*byte);
-                }
-            }
-            _ => unreachable!(),
-        }
-        at_word_start = WORD_DELIMITERS.contains(byte);
-    }
-    states
-}
-
-fn bang_is_candidate(line: &[u8], idx: usize, quotes: &[Option<u8>]) -> bool {
+fn bang_is_candidate(line: &[u8], idx: usize, quote: Option<u8>) -> bool {
     line.get(idx) == Some(&b'!')
         && idx + 1 < line.len()
         && !(idx > 0 && line[idx - 1] == b'\\')
         && !line
             .get(idx + 1)
             .is_some_and(|next| NO_EXPAND.contains(next))
-        && !(quotes[idx] == Some(b'"') && line.get(idx + 1) == Some(&b'"'))
+        && !(quote == Some(b'"') && line.get(idx + 1) == Some(&b'"'))
 }
 
-/// Bangs inside a measured substitution replacement are literal replacement
-/// text: each stays inhibited at its own index but is not a candidate for the
-/// whole-line bare-colon failure. The extent is anchored to a bang that owns
-/// the colon, using the same scan as the bare-colon check, so a literal
-/// `:s/...` in ordinary text cannot swallow a later history event. A bang
-/// inside a single quote stays literal at its own index, including a quote
-/// opened inside a measured substitution; a quote consumed as the
-/// substitution delimiter does not open shell quote state, but it closes a
-/// real single quote already open before it.
 fn classify_shell_bangs(line: &[u8]) -> ShellBangInhibitions {
     let scans = BangScans::new(line);
-    let preliminary = shell_quote_states(line, &[]);
-    let quotes = shell_quote_states(line, &scans.substitution_quotes(&preliminary));
     let mut bangs = vec![None; line.len()];
-    let mut at_word_start = true;
-    for (i, byte) in line.iter().enumerate() {
-        let quote = quotes[i];
-        if quote == Some(b'\'') {
-            // A delimiter quote that closed an earlier real quote still
-            // reports that earlier quote state at its own index; it is not
-            // an opening quote and cannot contain a bang.
-            if *byte != b'\'' && *byte == b'!' {
-                bangs[i] = Some(ShellBang::Quoted);
-            }
-            at_word_start = false;
-            continue;
-        }
-        if quote.is_none() && *byte == b'#' && at_word_start {
+    let mut delimiters = vec![false; line.len()];
+    let mut quote = None;
+    let mut covered_until = 0;
+    for (i, &byte) in line.iter().enumerate() {
+        if quote.is_none() && byte == b'#' && (i == 0 || WORD_DELIMITERS.contains(&line[i - 1])) {
             break;
         }
-        if bang_is_candidate(line, i, &quotes) {
-            bangs[i] = Some(if idx_is_dollar_bang(line, i) {
+        if quote == Some(b'\'') {
+            bangs[i] = (byte == b'!').then_some(ShellBang::Quoted);
+        } else if bang_is_candidate(line, i, quote) {
+            bangs[i] = Some(if i < covered_until {
+                ShellBang::Replacement
+            } else if idx_is_dollar_bang(line, i) {
                 ShellBang::Dollar
-            } else if let Some(close) = scans.bracket_delimiter(i) {
-                ShellBang::Bracket(close)
-            } else if line.get(i + 1) == Some(&b':')
-                && line.get(i + 2).is_none_or(|next| b" \t\n\r".contains(next))
-            {
-                ShellBang::BareColon
             } else {
-                ShellBang::Plain
+                // The same owner sets the replacement span and marks its
+                // delimiters. A bang within the span cannot claim either.
+                let scan = scans.for_bang(i);
+                if scan.substitution_end != 0 {
+                    covered_until = scan.substitution_end;
+                    scans.mark_substitution_quotes(scan.first_quote, &mut delimiters);
+                }
+                if let Some(close) = scans.bracket_delimiter(i) {
+                    ShellBang::Bracket(close)
+                } else if line.get(i + 1) == Some(&b':')
+                    && line.get(i + 2).is_none_or(|next| b" \t\n\r".contains(next))
+                {
+                    ShellBang::BareColon
+                } else {
+                    ShellBang::Plain
+                }
             });
         }
-        at_word_start = WORD_DELIMITERS.contains(byte);
-    }
-    let mut covered_until = 0;
-    for at in 0..bangs.len() {
-        // Dollar bangs are inhibited at their own index and cannot own a
-        // substitution span that would suppress later events.
-        if at < covered_until
-            || matches!(
-                bangs[at],
-                None | Some(ShellBang::Dollar | ShellBang::Quoted)
-            )
-        {
-            continue;
-        }
-        let end = scans.for_bang(at).substitution_end;
-        if end != 0 {
-            for bang in &mut bangs[at + 1..end] {
-                if bang.is_some() {
-                    *bang = Some(ShellBang::Replacement);
-                }
+        if matches!(byte, b'\'' | b'"') && !is_escaped(line, i) {
+            // A substitution delimiter never opens a shell quote, but it
+            // still closes a matching quote that was already open.
+            if quote == Some(byte) {
+                quote = None;
+            } else if quote.is_none() && !delimiters[i] {
+                quote = Some(byte);
             }
-            covered_until = end;
         }
     }
     ShellBangInhibitions::new(bangs, &scans)
@@ -677,7 +604,7 @@ mod tests {
         // and visited substitution quote-chain nodes (none in this fixture).
         // Inhibited dollar bangs are classified but do not query substitution ownership.
         for repeats in [128, 256, 512] {
-            let expected = 7 * repeats + 2;
+            let expected = 6 * repeats + 2;
             let mut line = vec![b'x'];
             line.extend(b"$!x".repeat(repeats));
             SUFFIX_WORK.set(0);

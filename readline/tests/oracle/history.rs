@@ -3318,10 +3318,29 @@ fn bash_readline_and_sushline_inhibit_shell_history_expansion() {
 }
 
 #[test]
-fn bash_readline_and_sushline_skip_inhibited_dollar_bang_substitution_owners() {
+fn bash_readline_and_sushline_respect_history_substitution_ownership() {
+    // Bash 5.3 / Readline 8.3 accepted buffers after history-expand-line.
     let inputrc = r#""\C-x\C-a": history-expand-line"#;
     let history = ["UNIQUEMARKER alpha", "BRACKETMATCH beta"];
     for (typed, expected) in [
+        // An inhibited dollar bang does not turn the shell quotes into delimiters.
+        (
+            "echo $!:s'a'b' !UNIQUEMARKER ' !BRACKETMATCH",
+            "echo $!:s'a'b' !UNIQUEMARKER ' BRACKETMATCH beta",
+        ),
+        // A bang in replacement text cannot own a nested substitution.
+        (
+            "echo !BRACKETMATCH:s/a/!X:s'a'b'/ !UNIQUEMARKER",
+            "echo BRACKETMATCH bet!X:s'a'b' !UNIQUEMARKER",
+        ),
+        (
+            "echo !BRACKETMATCH:s'a'x' !UNIQUEMARKER",
+            "echo BRACKETMATCH betx UNIQUEMARKER alpha",
+        ),
+        (
+            "echo 'x !BRACKETMATCH:s'a'x' !UNIQUEMARKER",
+            "echo 'x !BRACKETMATCH:s'a'x' UNIQUEMARKER alpha",
+        ),
         (
             "echo $!:s/a/b !UNIQUEMARKER",
             "echo $!:s/a/b UNIQUEMARKER alpha",

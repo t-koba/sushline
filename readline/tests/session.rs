@@ -2,8 +2,8 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CompletionCandidate, CompletionRequest, CompletionResponse, Config, Editor, History, Hooks,
-    InputrcPath, Prompt, ReadlineError, ReadlineResult, TerminalEvent,
+    CompletionCandidate, CompletionRequest, CompletionResponse, Config, Edit, Editor, History,
+    Hooks, InputrcPath, Prompt, ReadlineError, ReadlineResult, TerminalEvent,
 };
 use std::io;
 use std::task::Poll;
@@ -51,6 +51,55 @@ fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
         read.poll(&mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"next".to_vec()))
     );
+}
+
+struct RawPrefill;
+
+impl Hooks for RawPrefill {
+    fn pre_input(&mut self) -> Option<Edit> {
+        Some(Edit {
+            line: Some(vec![0xff, b'a']),
+            point: Some(2),
+            mark: Some(None),
+        })
+    }
+}
+
+#[test]
+fn session_snapshot_tracks_raw_line_point_and_mark_until_read_finishes() {
+    let mut editor = editor(24);
+    editor.load_inputrc_str("\"\\C-o\": set-mark").unwrap();
+    let mut hooks = RawPrefill;
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+
+    let state = read.snapshot().unwrap();
+    assert_eq!(state.line, [0xff, b'a']);
+    assert_eq!(state.point, 2);
+    assert_eq!(state.mark, None);
+
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, [0xff, b'a']);
+    assert_eq!(
+        read.feed(bytes(b"\x02"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let state = read.snapshot().unwrap();
+    assert_eq!(state.line, [0xff, b'a']);
+    assert_eq!(state.point, 1);
+    assert_eq!(state.mark, None);
+
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().mark, Some(1));
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(vec![0xff, b'a']))
+    );
+    assert!(read.snapshot().is_none());
 }
 
 #[test]

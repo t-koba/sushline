@@ -17,6 +17,20 @@ pub struct ReadLineSession<'a, T: TerminalIo> {
     active: Option<ActiveRead<'a, T>>,
 }
 
+/// Read-only view of an active line read.
+///
+/// `line` contains the raw editing bytes, which need not be valid UTF-8.
+/// `point` and `mark` are byte indexes into that line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadLineSnapshot<'a> {
+    /// Current line contents as raw bytes.
+    pub line: &'a [u8],
+    /// Editing point as a byte index.
+    pub point: usize,
+    /// Mark as a byte index, if set.
+    pub mark: Option<usize>,
+}
+
 impl<T: TerminalIo> Editor<T> {
     /// Read a line, waiting for events from the terminal backend.
     pub fn read_line(
@@ -94,6 +108,20 @@ impl<T: TerminalIo> Editor<T> {
 }
 
 impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
+    /// Return the current line, point, and mark without changing the read.
+    ///
+    /// The snapshot reflects the current state after startup and all input
+    /// processed by successful [`Self::feed`] or [`Self::poll`] calls. Taking a
+    /// snapshot does not poll the session. It is `None` after the read ends.
+    pub fn snapshot(&self) -> Option<ReadLineSnapshot<'_>> {
+        let read = self.active.as_ref()?;
+        Some(ReadLineSnapshot {
+            line: read.state.buffer.as_bytes(),
+            point: read.state.buffer.byte_point(),
+            mark: read.state.mark,
+        })
+    }
+
     /// Synchronously post UTF-8 text below the rendered line, append `\r\n`,
     /// and redraw the prompt and buffer at the same editing position.
     /// Use `\r\n` for internal line breaks and omit cursor-moving controls

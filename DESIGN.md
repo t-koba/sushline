@@ -76,8 +76,11 @@ completion caches, or signal flags while answering a request.
 acceptance. The editor applies the operations in order after the hook returns,
 stops at acceptance, and owns redisplay and read finalization.
 
-During an active read, the host can call `ReadLineSession::write_message` to
-post UTF-8 text below the rendered line. Unlike
+During an active read, `ReadLineSession::snapshot` returns a read-only view
+of the raw line bytes, byte point, and mark after the last processed event. It
+does not advance the read and returns `None` after completion or failure. The
+host can call `ReadLineSession::write_message` to post UTF-8 text below the
+rendered line. Unlike
 `CommandEditor::message`, this writes synchronously rather than queuing a
 command operation. The editor appends CRLF and redraws the prompt and buffer
 at the editing position without advancing input or changing history, the mark,

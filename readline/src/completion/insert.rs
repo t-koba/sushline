@@ -1,4 +1,4 @@
-use crate::completion::display::common_prefix_bytes;
+use crate::completion::display::response_common_prefix_bytes;
 use crate::completion::filename::{
     filename_candidate_prefix_len, filename_directory_completion, is_named_user_tilde_path,
 };
@@ -626,7 +626,7 @@ where
             );
         }
 
-        let prefix = common_prefix_bytes(&response.candidates).unwrap_or_default();
+        let prefix = response_common_prefix_bytes(&response).unwrap_or_default();
         let quote_options = RequoteOptions {
             quote_filename: response.options.quote_filename(),
             filename_candidates: response.options.filenames,
@@ -870,7 +870,10 @@ where
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
     ) -> Option<(Vec<u8>, Vec<u8>)> {
-        let prefix = common_prefix_bytes(&response.candidates)?;
+        let prefix = response_common_prefix_bytes(response)?;
+        if prefix.is_empty() {
+            return None;
+        }
         let replacement = self.requote_completion_bytes(
             &prefix,
             edit,

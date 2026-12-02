@@ -329,7 +329,12 @@ including its apostrophe marker for ANSI-C `$'` completion; `found_quote` report
 an unescaped opener in the completion-word prefix even when later closed. These
 fields are not a per-byte shell quoted-position query. `CompletionResponse`
 returns byte replacements, optional display text, and completion options such as
-filename quoting, suffix/prefix insertion, sorting, and append behavior.
+filename quoting, suffix/prefix insertion, sorting, and append behavior. Its
+optional `common_prefix` is an application-supplied raw-byte prefix used for
+LCD insertion, list-prefix decoration or abbreviation, brace completion, and
+exported matches. It is honored only when nonempty candidate sets all share it
+as a byte prefix; an invalid override falls back to the derived longest
+byte-prefix, and `Some(empty)` suppresses common-prefix insertion.
 `Hooks::completion_word_breaks` selects boundary bytes;
 `completion_word_break_is_quoted` can keep a specific raw-line position from
 splitting the word, including Windows native filename bounds, dynamic-history,

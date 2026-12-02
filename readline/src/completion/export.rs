@@ -1,6 +1,6 @@
 use crate::completion::builtin::visible_stats_marker_bytes;
 use crate::completion::display::{
-    common_prefix_bytes, dedup_completion_response, sort_completion_response,
+    dedup_completion_response, response_common_prefix_bytes, sort_completion_response,
 };
 use crate::completion::filename::{
     FilenameOptions, escape_filename_control_bytes, filename_directory_completion,
@@ -33,6 +33,7 @@ where
         let prefix = (response.candidates.len() > 1).then(|| {
             exported_common_prefix_bytes(
                 &response.candidates,
+                response_common_prefix_bytes(&response).unwrap_or_default(),
                 response.options.filenames,
                 self.variables.utf8_locale(),
             )
@@ -80,10 +81,10 @@ where
 
 fn exported_common_prefix_bytes(
     candidates: &[CompletionCandidate],
+    mut prefix: Vec<u8>,
     filenames: bool,
     utf8_locale: bool,
 ) -> Vec<u8> {
-    let mut prefix = common_prefix_bytes(candidates).unwrap_or_default();
     if !filenames || !utf8_locale {
         return prefix;
     }
@@ -393,7 +394,12 @@ mod tests {
                 (false, true, raw_prefix),
             ] {
                 assert_eq!(
-                    exported_common_prefix_bytes(&candidates, filenames, utf8_locale),
+                    exported_common_prefix_bytes(
+                        &candidates,
+                        filename(raw_prefix),
+                        filenames,
+                        utf8_locale
+                    ),
                     filename(expected),
                     "{suffixes:?}; filenames={filenames}; UTF-8={utf8_locale}",
                 );

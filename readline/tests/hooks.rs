@@ -267,6 +267,7 @@ fn quote_completion_controls_hook_quoting_and_builtin_fallback() {
     impl Hooks for QuoteHook {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"alpha file".to_vec(),
                     display: None,
@@ -383,6 +384,7 @@ fn complete_none_and_bashdefault_use_default_complete() {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             self.complete_empty_with_bashdefault
                 .then(|| CompletionResponse {
+                    common_prefix: None,
                     candidates: Vec::new(),
                     options: CompletionOptions {
                         bashdefault: true,
@@ -394,6 +396,7 @@ fn complete_none_and_bashdefault_use_default_complete() {
         fn default_complete(&mut self, _: &CompletionRequest) -> Option<CompletionResponse> {
             self.default_called.set(true);
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"defaulted".to_vec(),
                     display: None,
@@ -429,6 +432,7 @@ fn primary_and_default_completion_rewrite_candidates_before_filtering() {
 
     fn response() -> CompletionResponse {
         CompletionResponse {
+            common_prefix: None,
             candidates: vec![CompletionCandidate {
                 replacement: b"alpha".to_vec(),
                 display: None,
@@ -658,6 +662,7 @@ fn reopened_quote_does_not_rescope_application_completion_candidates() {
             assert_eq!(request.context.word_end, 12);
             assert_eq!(request.context.word, b"safe");
             CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"safe-one".to_vec(),
@@ -716,6 +721,7 @@ fn fullquote_ansi_c_completion_reuses_existing_closer() {
             assert_eq!(request.context.point, request.context.line.len() - 1);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf'file".to_vec(),
                     display: None,
@@ -768,6 +774,7 @@ fn fullquote_ansi_c_completion_overrides_noquote() {
             assert_eq!(request.context.point, request.context.line.len());
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf'file".to_vec(),
                     display: None,
@@ -825,6 +832,7 @@ fn menu_nospace_ansi_c_completion_inserts_without_separator() {
             );
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"saf file-one".to_vec(),
@@ -887,6 +895,7 @@ fn ambiguous_nospace_ansi_c_completion_keeps_common_prefix_open() {
             assert_eq!(request.context.completion_type, CompletionType::Complete);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"saf file-one".to_vec(),
@@ -943,6 +952,7 @@ fn fullquote_ansi_c_completion_respects_skip_completed_text_suffix() {
             assert_eq!(request.context.completion_type, CompletionType::Complete);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf file".to_vec(),
                     display: None,
@@ -1001,6 +1011,7 @@ fn fullquote_closed_ansi_c_safe_candidate_replaces_the_quoted_word() {
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.completion_type, self.expected_type);
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"a".to_vec(),
                     display: None,
@@ -1055,6 +1066,7 @@ fn closed_ansi_c_safe_candidate_without_filename_option_is_unquoted() {
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.completion_type, self.expected_type);
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"a".to_vec(),
                     display: None,
@@ -1113,6 +1125,7 @@ fn fullquote_escaped_ansi_c_suffix_preserves_raw_overlap_behavior() {
             assert_eq!(request.context.completion_type, CompletionType::Complete);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf'file".to_vec(),
                     display: None,
@@ -1174,6 +1187,7 @@ fn fullquote_ansi_c_completion_preserves_radix_escape_suffixes_at_cursor_splits(
             assert_eq!(request.context.completion_type, self.completion_type);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"safe space-tail".to_vec(),
                     display: None,
@@ -1316,6 +1330,7 @@ fn fullquote_ansi_c_completion_preserves_radix_suffix_before_closer() {
             assert_eq!(request.context.completion_type, self.completion_type);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"safe space-tail".to_vec(),
                     display: None,
@@ -1429,6 +1444,7 @@ fn fullquote_ansi_c_completion_replaces_radix_prefix_boundaries() {
             assert_eq!(request.context.completion_type, CompletionType::Complete);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"safe space-tail".to_vec(),
                     display: None,
@@ -1501,6 +1517,7 @@ fn fullquote_ansi_c_directory_completion_marks_radix_split_suffixes() {
             assert_eq!(request.context.completion_type, self.completion_type);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -1636,6 +1653,7 @@ fn fullquote_ansi_c_symlink_directory_avoids_duplicate_typed_slash_at_radix_spli
             assert_eq!(request.context.completion_type, self.completion_type);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -1774,6 +1792,7 @@ fn fullquote_ansi_c_directory_marking_preserves_incomplete_radix_suffixes() {
             assert_eq!(request.context.completion_type, self.completion_type);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -1905,6 +1924,7 @@ fn fullquote_ansi_c_menu_completion_replaces_radix_prefix_boundaries() {
             );
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"safe space-tail".to_vec(),
                     display: None,
@@ -1976,6 +1996,7 @@ fn nospace_ansi_c_completion_respects_skip_completed_text_suffix() {
             assert_eq!(request.context.point, self.line.len() - 5);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf file".to_vec(),
                     display: None,
@@ -2050,6 +2071,7 @@ fn nospace_ansi_c_filename_completion_suppresses_trailing_space() {
             assert_eq!(request.context.point, self.line.len());
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -2116,6 +2138,7 @@ fn nospace_ansi_c_filename_completion_preserves_existing_closer() {
             assert_eq!(request.context.point, self.line.len() - 1);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -2182,6 +2205,7 @@ fn noquote_nospace_ansi_c_directory_completion_preserves_closer() {
             assert_eq!(request.context.point, self.line.len() - 1);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -2244,6 +2268,7 @@ fn noquote_ansi_c_directory_completion_stays_open() {
             assert_eq!(request.context.point, self.line.len());
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -2306,6 +2331,7 @@ fn unquoted_completion_preserves_existing_ansi_c_closer() {
             assert_eq!(request.context.word, b"saf");
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf file".to_vec(),
                     display: None,
@@ -2359,6 +2385,7 @@ fn noquote_ansi_c_completion_preserves_existing_closer_and_suffix() {
             assert_eq!(request.context.completion_type, self.completion_type);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf file".to_vec(),
                     display: None,
@@ -2438,6 +2465,7 @@ fn plain_application_completion_preserves_ansi_c_quote_context() {
             assert_eq!(request.context.completion_type, CompletionType::Complete);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"saf file".to_vec(),
                     display: None,
@@ -2480,6 +2508,7 @@ fn noquote_filename_completion_preserves_ansi_c_quote_context() {
             assert_eq!(request.context.completion_type, CompletionType::Complete);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -2550,6 +2579,7 @@ fn reopened_plusdirs_supplements_nonempty_full_word_candidates() {
             assert_eq!(request.context.completion_type, self.completion_type);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: self.candidate.clone(),
                     display: None,
@@ -2670,6 +2700,7 @@ fn reopened_segment_scopes_builtin_directory_fallbacks() {
             assert_eq!(request.context.word, self.word);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: Vec::new(),
                 options: self.options.clone(),
             })
@@ -2734,6 +2765,7 @@ fn fullquote_only_changes_quoted_match_listing_for_ordinary_quotes() {
             assert_eq!(request.context.line, self.expected_line);
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"ab".to_vec(),
@@ -2814,6 +2846,7 @@ fn show_all_if_unmodified_lists_candidates_without_common_prefix() {
             assert_eq!(request.context.word, b"");
             self.called = true;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"ab".to_vec(),

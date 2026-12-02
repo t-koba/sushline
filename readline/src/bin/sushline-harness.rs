@@ -15,6 +15,7 @@ impl Hooks for HarnessApplication {
         // The export oracle supplies newline-separated raw filename candidates.
         let candidates = std::env::var_os("SUSHLINE_FILENAME_COMPLETIONS")?;
         Some(CompletionResponse {
+            common_prefix: None,
             candidates: candidates
                 .as_encoded_bytes()
                 .split(|&byte| byte == b'\n')

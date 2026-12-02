@@ -98,6 +98,7 @@ pub(super) fn complete_commands_bytes(word: &[u8]) -> CompletionResponse {
         }
     }
     CompletionResponse {
+        common_prefix: None,
         candidates,
         options: Default::default(),
     }
@@ -137,6 +138,7 @@ pub(super) fn complete_variables(word: &[u8], hooks: &mut impl Hooks) -> Complet
         })
         .collect();
     CompletionResponse {
+        common_prefix: None,
         candidates,
         options: Default::default(),
     }
@@ -156,6 +158,7 @@ pub(super) fn complete_users(word: &[u8], hooks: &mut impl Hooks) -> CompletionR
     names.extend(hooks.user_names());
     let candidates = prefixed_byte_candidates(names, prefix, |name| join_user_completion(&name));
     CompletionResponse {
+        common_prefix: None,
         candidates,
         options: CompletionOptions {
             filenames: true,
@@ -183,6 +186,7 @@ pub(super) fn complete_hosts(word: &[u8], hooks: &mut impl Hooks) -> CompletionR
     hosts.extend(hooks.host_names());
     let candidates = prefixed_byte_candidates(hosts, prefix, |name| name);
     CompletionResponse {
+        common_prefix: None,
         candidates,
         options: Default::default(),
     }

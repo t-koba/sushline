@@ -175,6 +175,13 @@ pub struct CompletionOptions {
 pub struct CompletionResponse {
     /// Candidates.
     pub candidates: Vec<CompletionCandidate>,
+    /// Optional raw-byte prefix to use instead of deriving the longest shared
+    /// prefix from the candidates for insertion, display, and exported matches.
+    /// The override is honored only when at least one candidate exists and it
+    /// is a byte prefix of every candidate replacement; otherwise the editor
+    /// falls back to the derived prefix. An empty override deliberately
+    /// suppresses common-prefix insertion.
+    pub common_prefix: Option<Vec<u8>>,
     /// Options.
     pub options: CompletionOptions,
 }

@@ -70,6 +70,7 @@ fn export_completions_uses_duplicates_to_compute_the_prefix() {
     impl Hooks for Hook {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: [
                     b"./match-\xc3\xa9".as_slice(),
                     b"./match-\xc3x",
@@ -102,6 +103,45 @@ fn export_completions_uses_duplicates_to_compute_the_prefix() {
             .contains("\r\n4\n./mat\n6:11\n./match-\n./match-�x\n./match-é\n./match-ê\n"),
         "{:?}",
         line.terminal().out
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn export_completions_uses_response_common_prefix_override() {
+    use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
+
+    struct Hook;
+    impl Hooks for Hook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: [b"./match-alpha".as_slice(), b"./match-alphabet"]
+                    .into_iter()
+                    .map(|bytes| CompletionCandidate::plain(bytes.to_vec()))
+                    .collect(),
+                common_prefix: Some(b"./match-".to_vec()),
+                options: CompletionOptions {
+                    filenames: true,
+                    ..Default::default()
+                },
+            })
+        }
+    }
+
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"probe ./mat\x0f\r".to_vec())])
+            .with_utf8_byte_io();
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("set mark-directories off\n\"\\C-o\": export-completions")
+        .unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut Hook).unwrap(),
+        ReadlineResult::Line(b"probe ./mat".to_vec())
+    );
+    assert!(
+        line.terminal()
+            .out
+            .contains("\r\n3\n./mat\n6:11\n./match-\n./match-alpha\n./match-alphabet\n")
     );
 }
 
@@ -272,6 +312,7 @@ fn default_completion_leaves_application_context_to_hook() {
     impl Hooks for CompletionApplicationHook {
         fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![crate::completion::CompletionCandidate {
                     replacement: format!("app:{}", String::from_utf8_lossy(&request.context.word))
                         .into_bytes(),
@@ -676,6 +717,7 @@ fn colored_completion_prefix_highlights_shared_non_utf8_prefix() {
     line.load_inputrc_str("set colored-completion-prefix on")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: vec![
             crate::completion::CompletionCandidate {
                 replacement: vec![b'a', 0xff, b'1'],
@@ -705,6 +747,7 @@ fn colored_completion_prefix_highlights_shared_non_utf8_filename_prefix() {
     line.load_inputrc_str("set colored-completion-prefix on")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: vec![
             crate::completion::CompletionCandidate {
                 replacement: vec![b'a', 0xff, b'1'],
@@ -735,6 +778,7 @@ fn prefix_display_length_abbreviates_shared_non_utf8_filename_prefix() {
     line.load_inputrc_str("set completion-prefix-display-length 1")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: vec![
             crate::completion::CompletionCandidate {
                 replacement: vec![b'a', 0xff, b'X', b'1'],
@@ -765,6 +809,7 @@ fn prefix_display_length_abbreviates_dir_prefixed_non_utf8_filename_prefix() {
     line.load_inputrc_str("set completion-prefix-display-length 1")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: vec![
             crate::completion::CompletionCandidate {
                 replacement: vec![b'd', b'i', b'r', b'/', b'a', 0xff, b'X', b'1'],
@@ -795,6 +840,7 @@ fn possible_completions_uses_query_and_visible_stats() {
     line.load_inputrc_str("set completion-query-items 1\nset visible-stats on")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: vec![
             crate::completion::CompletionCandidate {
                 replacement: b"alpha".to_vec(),
@@ -822,6 +868,7 @@ fn completion_query_wakeup_rechecks_hooks_without_answering_prompt() {
     line.load_inputrc_str("set completion-query-items 1")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: [b"alpha".as_slice(), b"beta".as_slice()]
             .into_iter()
             .map(|replacement| crate::completion::CompletionCandidate {
@@ -857,6 +904,7 @@ fn completion_pager_resize_does_not_advance_page_and_consumes_quit() {
     line.load_inputrc_str("set completion-query-items 0\nset page-completions on")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: (0..48)
             .map(|index| crate::completion::CompletionCandidate {
                 replacement: format!("candidate-{index:02}-{}", "x".repeat(90)).into_bytes(),
@@ -891,6 +939,7 @@ fn completion_query_resize_does_not_answer_prompt() {
     line.load_inputrc_str("set completion-query-items 1")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: [b"alpha".as_slice(), b"beta".as_slice()]
             .into_iter()
             .map(|replacement| crate::completion::CompletionCandidate {
@@ -916,6 +965,7 @@ fn completion_query_wakeup_delivers_hook_signal() {
     line.load_inputrc_str("set completion-query-items 1")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: [b"alpha".as_slice(), b"beta".as_slice()]
             .into_iter()
             .map(|replacement| crate::completion::CompletionCandidate {
@@ -939,6 +989,7 @@ fn completion_query_wakeup_delivers_hook_signal() {
 #[test]
 fn completion_query_is_independent_of_page_completions() {
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: (0..24)
             .map(|index| crate::completion::CompletionCandidate {
                 replacement: format!("candidate-{index:02}-{}", "x".repeat(90)).into_bytes(),
@@ -982,6 +1033,7 @@ fn visible_stats_marks_file_types_for_filename_completions() {
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("set visible-stats on").unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: vec![
             crate::completion::CompletionCandidate {
                 replacement: dir.path().join("dir").display().to_string().into_bytes(),
@@ -1010,6 +1062,7 @@ fn page_completions_negative_answer_suppresses_display() {
     line.load_inputrc_str("set completion-query-items 1\nset visible-stats on")
         .unwrap();
     let response = CompletionResponse {
+        common_prefix: None,
         candidates: vec![
             crate::completion::CompletionCandidate {
                 replacement: b"alpha".to_vec(),

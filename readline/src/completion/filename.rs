@@ -207,6 +207,7 @@ fn filename_response(
 ) -> CompletionResponse {
     let single_directory = candidates.len() == 1 && directory_candidate_count == 1;
     CompletionResponse {
+        common_prefix: None,
         candidates,
         options: crate::completion::CompletionOptions {
             filenames: true,

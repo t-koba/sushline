@@ -3068,6 +3068,7 @@ where
             // An ambiguous query that cannot extend must reveal the names it
             // matches, just as ordinary completion lists its candidates.
             let response = crate::completion::CompletionResponse {
+                common_prefix: None,
                 candidates: candidates
                     .into_iter()
                     .map(crate::completion::CompletionCandidate::plain)

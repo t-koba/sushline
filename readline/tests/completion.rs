@@ -49,6 +49,125 @@ fn completion_context_exposes_editor_quote_metadata() {
 }
 
 #[test]
+fn completion_response_common_prefix_override_controls_lcd() {
+    struct Override(Option<Vec<u8>>);
+
+    impl Hooks for Override {
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate {
+                        replacement: b"alpha".to_vec(),
+                        display: None,
+                    },
+                    CompletionCandidate {
+                        replacement: b"alphabet".to_vec(),
+                        display: None,
+                    },
+                ],
+                common_prefix: self.0.clone(),
+                options: CompletionOptions::default(),
+            })
+        }
+    }
+
+    for (prefix, expected) in [
+        (None, b"alpha".as_slice()),
+        (Some(b"al".to_vec()), b"al".as_slice()),
+        (Some(Vec::new()), b"a".as_slice()),
+        (Some(b"not-a-prefix".to_vec()), b"alpha".as_slice()),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\x0f\r".to_vec())]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
+        editor.load_inputrc_str(r#""\C-o": complete"#).unwrap();
+
+        assert_eq!(
+            editor
+                .read_line(Prompt::new(""), &mut Override(prefix.clone()))
+                .unwrap(),
+            ReadlineResult::Line(expected.to_vec()),
+            "override: {prefix:?}"
+        );
+    }
+}
+
+#[test]
+fn completion_response_common_prefix_override_controls_brace_completion() {
+    struct Override;
+
+    impl Hooks for Override {
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate {
+                        replacement: b"alpha".to_vec(),
+                        display: None,
+                    },
+                    CompletionCandidate {
+                        replacement: b"alphabet".to_vec(),
+                        display: None,
+                    },
+                ],
+                common_prefix: Some(b"al".to_vec()),
+                options: CompletionOptions::default(),
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\x0f\r".to_vec())]);
+    let mut editor = Editor::new(Config::default(), terminal, History::new());
+    editor
+        .load_inputrc_str(r#""\C-o": complete-into-braces"#)
+        .unwrap();
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Override).unwrap(),
+        ReadlineResult::Line(b"al{pha,phabet} ".to_vec())
+    );
+}
+
+#[test]
+fn completion_response_common_prefix_override_controls_list_abbreviation() {
+    struct Override;
+
+    impl Hooks for Override {
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate {
+                        replacement: b"alphabet".to_vec(),
+                        display: None,
+                    },
+                    CompletionCandidate {
+                        replacement: b"alpine".to_vec(),
+                        display: None,
+                    },
+                ],
+                common_prefix: Some(b"a".to_vec()),
+                options: CompletionOptions::default(),
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let mut editor = Editor::new(Config::default(), terminal, History::new());
+    editor
+        .load_inputrc_str("\"\\C-o\": possible-completions\nset completion-prefix-display-length 1")
+        .unwrap();
+    let _ = editor.read_line(Prompt::new(""), &mut Override).unwrap();
+
+    let output = &editor.terminal().out;
+    assert!(output.contains("alphabet"), "{output:?}");
+    assert!(output.contains("alpine"), "{output:?}");
+    assert!(!output.contains("...habet"), "{output:?}");
+    assert!(!output.contains("...ine"), "{output:?}");
+}
+
+#[test]
 fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
     struct Capture(Option<CompletionContext>);
 
@@ -254,6 +373,7 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             self.contexts.push(request.context);
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: Vec::new(),
                 options: CompletionOptions {
                     default: true,
@@ -356,6 +476,7 @@ fn application_default_complete_receives_full_reopened_word_context() {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             self.complete_context = Some(request.context);
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: Vec::new(),
                 options: CompletionOptions {
                     default: true,
@@ -368,6 +489,7 @@ fn application_default_complete_receives_full_reopened_word_context() {
         fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
             self.default_context = Some(request.context.clone());
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"application-result".to_vec(),
                     display: None,
@@ -428,6 +550,7 @@ impl Hooks for StaticCompletion {
             assert_eq!(request.context.word.as_slice(), expected_word.as_bytes());
         }
         Some(CompletionResponse {
+            common_prefix: None,
             candidates: vec![
                 CompletionCandidate {
                     replacement: b"alpha".to_vec(),
@@ -454,6 +577,7 @@ struct OptionCompletion {
 impl Hooks for OptionCompletion {
     fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
         Some(CompletionResponse {
+            common_prefix: None,
             candidates: self.candidates.clone(),
             options: self.options.clone(),
         })
@@ -594,6 +718,7 @@ struct AnsiCQuoteCompletion {
 impl Hooks for AnsiCQuoteCompletion {
     fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
         Some(CompletionResponse {
+            common_prefix: None,
             candidates: self
                 .candidates
                 .iter()
@@ -627,6 +752,7 @@ struct ThreeCompletion {
 impl Hooks for ThreeCompletion {
     fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
         Some(CompletionResponse {
+            common_prefix: None,
             candidates: vec![
                 CompletionCandidate {
                     replacement: b"alpha".to_vec(),
@@ -751,6 +877,7 @@ fn menu_complete_reuses_initial_completion_response() {
             self.calls += 1;
             assert_eq!(request.context.word.as_slice(), b"a");
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: ["alpine", "albert", "alpha", "alpha"]
                     .into_iter()
                     .map(|name| CompletionCandidate {
@@ -1076,6 +1203,7 @@ fn menu_complete_single_match_completes_without_starting_menu_state() {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             self.calls += 1;
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"alpha".to_vec(),
                     display: None,
@@ -1359,6 +1487,7 @@ fn menu_completion_preserves_ansi_c_tail_for_case_insensitive_prefix_match() {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             assert_eq!(request.context.word.as_slice(), b"safe-al");
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: [b"safe-Alpha".as_slice(), b"safe-Alpine".as_slice()]
                     .into_iter()
                     .map(|replacement| CompletionCandidate {
@@ -1513,6 +1642,7 @@ fn completion_dequotes_and_requotes_current_word() {
                 "alpha"
             };
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: replacement.as_bytes().to_vec(),
                     display: None,
@@ -1570,6 +1700,7 @@ fn quote_completion_hook_receives_completion_context_inside_quotes() {
             assert_eq!(request.context.word_end, b"cat \"alp".len());
             assert_eq!(request.context.word.as_slice(), b"alp");
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"alpha $file".to_vec(),
                     display: None,
@@ -1621,6 +1752,7 @@ fn quote_completion_hook_can_quote_unquoted_filename_completions() {
     impl Hooks for LegacyQuoteHook {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"alpha file".to_vec(),
                     display: None,
@@ -2043,6 +2175,7 @@ fn completion_variables_display_and_skip_completed_text() {
     impl Hooks for AlpineCompletion {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"alpine".to_vec(),
                     display: None,
@@ -2132,6 +2265,7 @@ fn repeated_tab_uses_default_screen_size_when_terminal_reports_zero() {
     impl Hooks for AlphaCompletion {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"alpha".to_vec(),
@@ -2196,6 +2330,7 @@ fn completion_prefix_display_length_abbreviates_common_prefix() {
     impl Hooks for LongPrefixCompletion {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"longprefix-alpha".to_vec(),
@@ -2235,6 +2370,7 @@ fn filename_listing_renders_control_bytes_as_caret_notation() {
     impl Hooks for Hook {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"probe\x1b[2Jend".to_vec(),
@@ -2450,6 +2586,7 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
     ] {
         let mut hooks = FilenameRewrite {
             response: Some(CompletionResponse {
+                common_prefix: None,
                 candidates,
                 options: CompletionOptions {
                     filenames: true,
@@ -2481,6 +2618,7 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             assert_eq!(request.context.word.as_slice(), b"al");
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: [b"algae".as_slice(), b"alpha", b"alpine"]
                     .into_iter()
                     .map(|replacement| CompletionCandidate {
@@ -2528,6 +2666,7 @@ fn export_completions_sorts_before_deduplicating_replacements() {
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             assert_eq!(request.context.word.as_slice(), b"al");
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"alpha".to_vec(),
@@ -2573,6 +2712,7 @@ fn export_completions_reports_byte_offsets() {
             assert_eq!(request.context.word_start, "é ".len());
             assert_eq!(request.context.word_end, "é a".len());
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![CompletionCandidate {
                     replacement: b"alpha".to_vec(),
                     display: None,
@@ -2703,6 +2843,7 @@ struct ManyCompletion;
 impl Hooks for ManyCompletion {
     fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
         Some(CompletionResponse {
+            common_prefix: None,
             candidates: [
                 "alpha-00",
                 "bravo-01",
@@ -2773,6 +2914,7 @@ fn a_private_use_character_in_a_completion_display_is_written_as_itself() {
     impl Hooks for Hook {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: vec![
                     CompletionCandidate {
                         replacement: b"alpha".to_vec(),

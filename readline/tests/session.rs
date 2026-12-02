@@ -192,6 +192,7 @@ fn completion_confirmation_and_pager_wait_for_host_events() {
     impl Hooks for Completions {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
+                common_prefix: None,
                 candidates: ["first", "second"]
                     .into_iter()
                     .map(|text| CompletionCandidate {

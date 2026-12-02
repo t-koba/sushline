@@ -27,6 +27,20 @@ pub(crate) fn common_prefix_bytes(candidates: &[CompletionCandidate]) -> Option<
     )
 }
 
+pub(crate) fn response_common_prefix_bytes(response: &CompletionResponse) -> Option<Vec<u8>> {
+    if let Some(prefix) = response.common_prefix.as_deref()
+        && !response.candidates.is_empty()
+        && response
+            .candidates
+            .iter()
+            .all(|candidate| candidate.replacement_bytes().starts_with(prefix))
+    {
+        return Some(prefix.to_vec());
+    }
+
+    common_prefix_bytes(&response.candidates)
+}
+
 pub(crate) fn abbreviate_completion_prefix(items: &mut [String], prefix: &str) {
     if prefix.is_empty() {
         return;
@@ -566,7 +580,7 @@ where
                 item
             })
             .collect::<Vec<_>>();
-        let common_bytes = common_prefix_bytes(&response.candidates);
+        let common_bytes = response_common_prefix_bytes(response);
         let common_prefix = common_bytes
             .as_deref()
             .map(|bytes| self.render_completion_bytes(bytes));
@@ -642,7 +656,50 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::completion_columns;
+    use super::{completion_columns, response_common_prefix_bytes};
+    use crate::completion::{CompletionCandidate, CompletionResponse};
+
+    fn response(prefix: Option<&[u8]>) -> CompletionResponse {
+        CompletionResponse {
+            candidates: vec![
+                CompletionCandidate {
+                    replacement: b"alpha".to_vec(),
+                    display: None,
+                },
+                CompletionCandidate {
+                    replacement: b"alphabet".to_vec(),
+                    display: None,
+                },
+            ],
+            common_prefix: prefix.map(<[u8]>::to_vec),
+            ..CompletionResponse::default()
+        }
+    }
+
+    #[test]
+    fn common_prefix_override_is_validated_as_raw_bytes() {
+        assert_eq!(
+            response_common_prefix_bytes(&response(None)),
+            Some(b"alpha".to_vec())
+        );
+        assert_eq!(
+            response_common_prefix_bytes(&response(Some(b"al"))),
+            Some(b"al".to_vec())
+        );
+        assert_eq!(
+            response_common_prefix_bytes(&response(Some(b""))),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            response_common_prefix_bytes(&response(Some(b"\xff"))),
+            Some(b"alpha".to_vec())
+        );
+
+        let mut raw = response(Some(b"a\xff"));
+        raw.candidates[0].replacement = b"a\xff-one".to_vec();
+        raw.candidates[1].replacement = b"a\xff-two".to_vec();
+        assert_eq!(response_common_prefix_bytes(&raw), Some(b"a\xff".to_vec()));
+    }
 
     #[test]
     fn completion_columns_never_exceed_item_count() {

@@ -59,10 +59,15 @@ receives the resolved candidate spelling (including aliases) and can redirect
 filesystem classification for directory insertion, listing slashes, and
 `visible-stats` without changing candidate spellings or labels. A slash already
 in the label remains. A `None` result keeps the default classification; explicit
-file kinds bypass the hook. Rust API fixtures exercise a nonexistent spelling
-redirected to a temporary directory and a Unix alias whose visible and alternate
-paths contain non-UTF-8 bytes. These are Sushline fixtures, not a paired GNU
-hook test. In pinned GNU Readline 8.3 `complete.c` (commit
+file kinds bypass the hook. In a [paired Linux fixture](.github/scripts/readline-completion-stat-path.py),
+GNU Readline 8.3 and Sushline both classify the supplied, nonexistent
+`./alias-dir` as a directory when the stat-path hook redirects it to `./real-dir`.
+With `mark-directories on` and `visible-stats off`, both accept `probe ./alias-dir/`
+after completion with the mapping, or `b'probe ./alias-dir '` without it. With
+`visible-stats on` and `mark-directories off`, both export `./alias-dir/` with
+the mapping or `./alias-dir` without it, and accept `probe ./ali` in either case.
+Rust API fixtures separately cover non-UTF-8 bytes in both paths of a Unix alias.
+In pinned GNU Readline 8.3 `complete.c` (commit
 `8408f8668578da438709149515ea0f16127aae22`),
 `append_to_match` and `stat_char` call the stat-path hook before `stat`/`lstat`;
 `colored_stat_start` does not. Sushline also leaves `LS_COLORS` independent.

@@ -6,6 +6,13 @@ use readline::{
     LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext, TerminalEvent,
 };
 
+fn isolated_config() -> Config {
+    Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    }
+}
+
 struct EditingHook;
 
 impl Hooks for EditingHook {
@@ -43,7 +50,7 @@ fn batched_input_after_an_accepted_line_continues_in_the_next_read() {
     // GNU Readline keeps the bytes that follow an accepted line in its input
     // stream, so a batch that carries two lines feeds the next read.
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"one\rtwo\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     assert_eq!(
         line.read_line(Prompt::new("> "), &mut ()).unwrap(),
         ReadlineResult::Line(b"one".to_vec())
@@ -59,7 +66,7 @@ fn batched_text_is_drawn_once() {
     // GNU Readline processes the input that is available as one batch and
     // redisplays once, so a pasted line is drawn in one step.
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abc\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     assert_eq!(
         line.read_line(Prompt::new("P>"), &mut ()).unwrap(),
         ReadlineResult::Line(b"abc".to_vec())
@@ -81,7 +88,7 @@ fn reads_basic_edited_line() {
         TerminalEvent::Bytes(b"c".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("ac".as_bytes().to_vec()));
 }
@@ -92,7 +99,7 @@ fn copy_forward_word_excludes_skipped_leading_whitespace() {
     keys.extend_from_slice(&[0x06; 7]);
     keys.extend_from_slice(b"\x0f\x05\x19X\r");
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str(r#""\C-o": copy-forward-word"#)
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -163,7 +170,7 @@ fn copy_word_commands_honor_signed_numeric_arguments() {
         keys.extend_from_slice(argument);
         keys.extend_from_slice(b"\x0f\x05\x19X\r");
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(&format!(r#""\C-o": {command}"#))
             .unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -187,7 +194,7 @@ fn supports_inputrc_macro_binding() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": \"hello\"").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("hello".as_bytes().to_vec()));
@@ -200,7 +207,7 @@ fn inputrc_macro_body_replays_key_sequences_with_meta_variables() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": \"\\C-aX\"").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("Xabc".as_bytes().to_vec()));
@@ -209,7 +216,7 @@ fn inputrc_macro_body_replays_key_sequences_with_meta_variables() {
         TerminalEvent::Bytes(vec![0xe1]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("set input-meta on\nset convert-meta off\n\"\\M-a\": \"eight\"")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -224,7 +231,7 @@ fn negative_arguments_match_readline_line_kill_case_and_transpose_rules() {
         TerminalEvent::Bytes(b"\x1b-\x0b".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("de".as_bytes().to_vec()));
 
@@ -235,7 +242,7 @@ fn negative_arguments_match_readline_line_kill_case_and_transpose_rules() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": backward-kill-line")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -246,7 +253,7 @@ fn negative_arguments_match_readline_line_kill_case_and_transpose_rules() {
         TerminalEvent::Bytes(b"\x1b-\x1bu".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("foo BAR".as_bytes().to_vec()));
 
@@ -256,7 +263,7 @@ fn negative_arguments_match_readline_line_kill_case_and_transpose_rules() {
         TerminalEvent::Bytes(b"\x1b-\x14".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("ba".as_bytes().to_vec()));
 }
@@ -272,7 +279,7 @@ fn overwrite_mode_argument_and_backspace_replace_with_space() {
         TerminalEvent::Bytes(b"c".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": overwrite-mode").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("ac ".as_bytes().to_vec()));
@@ -286,7 +293,7 @@ fn numeric_backward_delete_char_kills_for_yank() {
         TerminalEvent::Bytes(b"\x19".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abcd".as_bytes().to_vec()));
 
@@ -297,7 +304,7 @@ fn numeric_backward_delete_char_kills_for_yank() {
         TerminalEvent::Bytes(b"\x19".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abcd".as_bytes().to_vec()));
 }
@@ -337,7 +344,7 @@ fn forward_backward_delete_char_honors_numeric_argument() {
         ("eol_uncounted", b"abcdef\x0f\r".as_slice(), "abcde"),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
@@ -385,7 +392,7 @@ fn forward_backward_delete_char_counted_kills_for_yank() {
         ("eol_uncounted", b"abcdef\x0f\x19\r".as_slice(), "abcde"),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
@@ -418,7 +425,7 @@ fn delete_char_or_list_honors_numeric_argument() {
         ("uncounted", b"abcdef\x01\x06\x06\x0f\r".as_slice(), "abdef"),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
@@ -455,7 +462,7 @@ fn delete_char_or_list_counted_deletions_kill_for_yank() {
         ),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
@@ -476,7 +483,7 @@ fn numeric_delete_char_kills_for_yank() {
         TerminalEvent::Bytes(b"\x19".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abcd".as_bytes().to_vec()));
 
@@ -488,7 +495,7 @@ fn numeric_delete_char_kills_for_yank() {
         TerminalEvent::Bytes(b"\x19".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abcd".as_bytes().to_vec()));
 
@@ -500,7 +507,7 @@ fn numeric_delete_char_kills_for_yank() {
         TerminalEvent::Bytes(b"\x19".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abcd".as_bytes().to_vec()));
 
@@ -510,7 +517,7 @@ fn numeric_delete_char_kills_for_yank() {
         TerminalEvent::Bytes(b"\x19".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abcd".as_bytes().to_vec()));
 
@@ -522,7 +529,7 @@ fn numeric_delete_char_kills_for_yank() {
         TerminalEvent::Bytes(b"\x19".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("bcd".as_bytes().to_vec()));
 }
@@ -536,7 +543,7 @@ fn byte_commands_move_over_utf8_codepoints_inside_grapheme_clusters() {
         TerminalEvent::Bytes(b"Y".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": backward-byte").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(vec![101, 204, 89, 129, 120]));
@@ -553,7 +560,7 @@ fn reverse_search_repeats_and_aborts_with_original_line() {
         TerminalEvent::Bytes(b"\x12".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(
         result,
@@ -575,7 +582,7 @@ fn reverse_search_repeats_and_aborts_with_original_line() {
         TerminalEvent::Bytes(b"\x07".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("draft".as_bytes().to_vec()));
 }
@@ -591,7 +598,7 @@ fn reverse_search_ctrl_c_byte_interrupts_instead_of_staying_in_search() {
         TerminalEvent::Bytes(b"\x03".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Interrupted);
     assert!(line.terminal().out.contains("^C\r\n"));
@@ -605,7 +612,7 @@ fn quoted_insert_ctrl_c_byte_remains_literal() {
         TerminalEvent::Bytes(b"\x03".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(vec![0x03]));
 }
@@ -620,7 +627,7 @@ fn history_preserve_point_keeps_cursor_column_on_history_navigation() {
         TerminalEvent::Bytes(b"Z".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("set history-preserve-point on")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -651,7 +658,7 @@ fn bind_x_hook_can_update_line_point_and_mark() {
         TerminalEvent::Bytes(b"\x17\r".to_vec()),
     ]);
     let mut hooks = BoundCommandHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.bind_api()
         .bind_application_command("\"\\C-o\"", "rewrite")
         .unwrap();
@@ -678,7 +685,7 @@ fn bound_command_inserts_displays_and_accepts() {
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ac\x02\x0fZ\r".to_vec())]);
     let config = Config {
         auto_add_history: true,
-        ..Config::default()
+        ..isolated_config()
     };
     let mut line = Editor::new(config, terminal, History::new());
     line.bind_api()
@@ -748,7 +755,7 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
     }
 
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x1b2\x0f\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.bind_api()
         .bind_application_command(r#""\C-o""#, "outer")
         .unwrap();
@@ -811,7 +818,7 @@ fn application_command_reentry_handles_deep_terminating_self_chain() {
     }
 
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.bind_api()
         .bind_application_command(r#""\C-o""#, "chain")
         .unwrap();
@@ -847,7 +854,7 @@ fn nested_application_command_acceptance_stops_the_whole_operation_chain() {
     }
 
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.bind_api()
         .bind_application_command(r#""\C-o""#, "outer")
         .unwrap();
@@ -871,7 +878,7 @@ fn undo_restores_point_and_bytes_before_bound_command_insertion() {
 
     let terminal =
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"aaa\x01\x0f\x1fX\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.bind_api()
         .bind_application_command(r#""\C-o""#, "insert")
         .unwrap();
@@ -916,7 +923,7 @@ fn shell_word_commands_use_hook_token_spans() {
         TerminalEvent::Bytes(b"X\r".to_vec()),
     ]);
     let mut hooks = ColonTokenHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str(inputrc).unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"aaX:bb".to_vec()));
@@ -927,7 +934,7 @@ fn shell_word_commands_use_hook_token_spans() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = ColonTokenHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str(inputrc).unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"aa:".to_vec()));
@@ -938,7 +945,7 @@ fn shell_word_commands_use_hook_token_spans() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = ColonTokenHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str(inputrc).unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"bb:aa".to_vec()));
@@ -984,7 +991,7 @@ fn shell_transpose_words_uses_counted_hook_spans() {
         }
         keys.extend_from_slice(command_keys);
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str("\"\\C-o\": shell-transpose-words")
             .unwrap();
         let result = line
@@ -1003,7 +1010,7 @@ fn negative_numeric_argument_reverses_motion_direction() {
         TerminalEvent::Bytes(vec![0x06]),
         TerminalEvent::Bytes(b"X\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("Xab".as_bytes().to_vec()));
 }
@@ -1029,7 +1036,7 @@ fn unix_word_rubout_honors_positive_numeric_count() {
         keys.extend_from_slice(argument);
         keys.extend_from_slice(suffix);
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
@@ -1055,7 +1062,7 @@ fn unix_filename_rubout_honors_positive_numeric_count() {
         keys.extend_from_slice(argument);
         keys.extend_from_slice(b"\x0f\x05\x19X\r");
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
@@ -1083,7 +1090,7 @@ fn editing_word_breaks_hook_controls_word_commands() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = WordBreakHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line("one ".as_bytes().to_vec()));
 }
@@ -1104,7 +1111,7 @@ fn editing_word_breaks_hook_preserves_non_utf8_break_byte() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = NonUtf8BreakHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": backward-kill-word")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1127,7 +1134,7 @@ fn editing_word_breaks_hook_preserves_multibyte_break() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = MultibyteBreakHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": backward-kill-word")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1142,7 +1149,7 @@ fn hook_backed_commands_use_application_supplied_behavior() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = EditingHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": edit-and-execute-command")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1157,7 +1164,7 @@ fn hook_backed_commands_use_application_supplied_behavior() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = EditingHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": shell-expand-line")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1171,7 +1178,7 @@ fn hook_backed_commands_use_application_supplied_behavior() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = EditingHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": display-shell-version")
         .unwrap();
     let _ = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1182,7 +1189,7 @@ fn hook_backed_commands_use_application_supplied_behavior() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = EditingHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": tty-status").unwrap();
     let _ = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert!(line.terminal().out.contains("speed 9600 baud"));
@@ -1193,7 +1200,7 @@ fn hook_backed_commands_use_application_supplied_behavior() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = EditingHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": spell-correct-word")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1204,7 +1211,7 @@ fn hook_backed_commands_use_application_supplied_behavior() {
         TerminalEvent::Bytes(vec![0x1b, 0x0f]),
     ]);
     let mut hooks = EditingHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str(
         "set editing-mode vi\nset keymap vi-command\n\"\\C-o\": vi-edit-and-execute-command",
     )
@@ -1223,7 +1230,7 @@ fn vi_default_v_invokes_edit_and_execute_hook() {
         TerminalEvent::Bytes(vec![0x1b, b'v']),
     ]);
     let mut hooks = EditingHook;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("set editing-mode vi").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(
@@ -1257,7 +1264,7 @@ fn contextual_shell_expand_hook_can_set_line_and_point() {
         TerminalEvent::Bytes(b"X\r".to_vec()),
     ]);
     let mut hooks = ContextShellExpandHook { seen: false };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": shell-expand-line")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1289,7 +1296,7 @@ fn contextual_spell_correct_hook_receives_line_and_word_range() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut hooks = ContextSpellHook { seen: false };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": spell-correct-word")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -1304,7 +1311,7 @@ fn edit_and_execute_without_hook_does_not_execute_application_policy() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": edit-and-execute-command")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -1322,7 +1329,7 @@ fn execute_named_command_reads_command_name_and_dispatches_it() {
         TerminalEvent::Bytes(b"X".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": execute-named-command")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -1338,7 +1345,7 @@ fn prefix_meta_metaizes_next_key() {
         TerminalEvent::Bytes(b"X".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str(
         "set convert-meta on\n\"\\C-x\": prefix-meta\n\"\\M-a\": beginning-of-line",
     )
@@ -1357,7 +1364,7 @@ fn numeric_set_mark_uses_absolute_buffer_position() {
         TerminalEvent::Bytes(vec![0x17]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-x\": set-mark\n\"\\C-w\": kill-region")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -1371,7 +1378,7 @@ fn numeric_insert_comment_toggles_existing_comment() {
         TerminalEvent::Bytes(b"\x1b1".to_vec()),
         TerminalEvent::Bytes(vec![0x0f]),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": insert-comment").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abc".as_bytes().to_vec()));
@@ -1388,7 +1395,7 @@ fn operate_and_get_next_prefills_next_readline() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("\"\\C-o\": operate-and-get-next")
         .unwrap();
     let first = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -1410,7 +1417,7 @@ fn last_keyboard_macro_persists_across_reads_for_replay() {
         TerminalEvent::Bytes(vec![0x18, b')']),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let first = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(first, ReadlineResult::Line(b"ab".to_vec()));
 
@@ -1431,7 +1438,7 @@ fn killed_text_persists_across_reads_for_yank() {
         TerminalEvent::Bytes(vec![0x15]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let first = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(first, ReadlineResult::Line(Vec::new()));
 
@@ -1478,7 +1485,7 @@ fn re_read_init_file_reloads_last_explicit_inputrc_file() {
         TerminalEvent::Bytes(b"X".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_file(&inputrc).unwrap();
     std::fs::write(
         &inputrc,
@@ -1521,7 +1528,7 @@ fn disable_completion_self_inserts_tab_key() {
         TerminalEvent::Bytes(b"\t".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("set disable-completion on").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("\t".as_bytes().to_vec()));
@@ -1536,7 +1543,7 @@ fn search_ignore_case_affects_incremental_search() {
         TerminalEvent::Bytes(b"alpha".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("set search-ignore-case on").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(
@@ -1552,7 +1559,7 @@ fn yank_pop_without_prior_yank_bells_and_preserves_line() {
         TerminalEvent::Bytes(vec![0x1d]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-]\": yank-pop").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"abc".to_vec()));
@@ -1567,7 +1574,7 @@ fn yank_pop_after_valid_yank_replaces_text_without_bell() {
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
         b"one\x15two\x15X\x19\x1d\r".to_vec(),
     )]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-]\": yank-pop").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"Xtwoone".to_vec()));
@@ -1583,7 +1590,7 @@ fn yank_with_empty_ring_bells_and_preserves_line() {
         TerminalEvent::Bytes(vec![0x19]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(Vec::new()));
     assert!(line.terminal().out.contains('\x07'), "empty yank must bell");
@@ -1630,7 +1637,7 @@ fn transpose_chars_uses_counted_target_and_endpoint_rules() {
         keys.extend_from_slice(point_keys);
         keys.extend_from_slice(command_keys);
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str("\"\\C-o\": transpose-chars").unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
@@ -1685,7 +1692,7 @@ fn transpose_words_uses_counted_targets_and_signed_arguments() {
         }
         keys.extend_from_slice(command_keys);
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str("\"\\C-o\": transpose-words").unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
@@ -1702,7 +1709,7 @@ fn delete_horizontal_space_consumes_numeric_argument() {
         TerminalEvent::Bytes(vec![0x02]),
         TerminalEvent::Bytes(b"Q\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"abcdeQf".to_vec()));
 }
@@ -1717,7 +1724,7 @@ fn yank_pop_consumes_numeric_argument() {
         TerminalEvent::Bytes(vec![0x02]),
         TerminalEvent::Bytes(b"Q\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-]\": yank-pop").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"abcdeQf".to_vec()));
@@ -1733,7 +1740,7 @@ fn yank_with_empty_ring_consumes_numeric_argument() {
         TerminalEvent::Bytes(vec![0x02]),
         TerminalEvent::Bytes(b"Q\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"abcdeQf".to_vec()));
     assert!(line.terminal().out.contains('\x07'), "empty yank must bell");
@@ -2073,14 +2080,7 @@ fn tilde_expand_controlled_home_fixture(home_mode: ControlledTildeHome) {
         b"~\x0f\r"
     };
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-    let mut line = Editor::new(
-        Config {
-            inputrc_path: InputrcPath::Disabled,
-            ..Config::default()
-        },
-        terminal,
-        History::new(),
-    );
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str(if off {
         "set expand-tilde off\n\"\\C-o\": complete-filename"
     } else if filename {
@@ -2299,7 +2299,7 @@ fn tilde_expand_preserves_named_user_trailing_slash() {
 
     for command in ["tilde-expand", "vi-tilde-expand"] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.clone())]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str(&format!("\"\\C-o\": {command}"))
             .unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -2338,7 +2338,7 @@ fn ignored_prefix_commands_consume_numeric_argument() {
             TerminalEvent::Bytes(vec![0x02]),
             TerminalEvent::Bytes(b"Q\r".to_vec()),
         ]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         if let Some(bindings) = inputrc {
             line.load_inputrc_str(bindings).unwrap();
         }
@@ -2367,7 +2367,7 @@ fn undo_groups_single_byte_inserts_up_to_twenty_chars() {
             TerminalEvent::Bytes(vec![0x1f]),
             TerminalEvent::Bytes(b"\r".to_vec()),
         ]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
             result,
@@ -2382,7 +2382,7 @@ fn undo_groups_single_byte_inserts_up_to_twenty_chars() {
         TerminalEvent::Bytes(vec![0x1f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"".to_vec()));
 
@@ -2392,7 +2392,7 @@ fn undo_groups_single_byte_inserts_up_to_twenty_chars() {
         TerminalEvent::Bytes(vec![0x1f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(
         result,
@@ -2406,7 +2406,7 @@ fn undo_of_earlier_insertion_restores_pre_insert_point() {
     // diff's start after the identical trailing text (Bash 5.3 oracle).
     let terminal =
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"aaa\x01a\x1fX\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"Xaaa".to_vec()));
 }
@@ -2417,7 +2417,7 @@ fn undo_groups_insert_after_end_motion() {
     // and the next character is inserted there (Bash 5.3 oracle).
     let terminal =
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"aaa\x05a\x1fX\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"X".to_vec()));
 }
@@ -2429,7 +2429,7 @@ fn undo_splits_overwrite_after_cursor_motion() {
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
         b"abcdef\x01\x06\x06\x06\x10X\x02\x06Y\x1f\r".to_vec(),
     )]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-p\": overwrite-mode").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"abcXef".to_vec()));
@@ -2463,7 +2463,7 @@ fn undo_short_multibyte_run_splits_like_gnu() {
         ],
     ] {
         let terminal = MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str("set input-meta on").unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(b"a".to_vec()));
@@ -2480,7 +2480,7 @@ fn undo_numeric_arg_multi_insert_opens_own_entry() {
         TerminalEvent::Bytes(vec![0x1f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"ab".to_vec()));
 
@@ -2491,7 +2491,7 @@ fn undo_numeric_arg_multi_insert_opens_own_entry() {
         TerminalEvent::Bytes(vec![0x1f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"".to_vec()));
 }
@@ -2507,7 +2507,7 @@ fn undo_multi_byte_literal_opens_own_entry() {
         TerminalEvent::Bytes(vec![0x1f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"ab".to_vec()));
 }
@@ -2521,7 +2521,7 @@ fn tab_insert_honors_numeric_argument() {
         (b"a\x0fb\r".as_slice(), "a\tb"),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
         line.load_inputrc_str("\"\\C-o\": tab-insert").unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
@@ -2538,7 +2538,7 @@ fn undo_tab_insert_extends_single_byte_entry() {
         TerminalEvent::Bytes(vec![0x1f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": tab-insert").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"".to_vec()));
@@ -2553,7 +2553,7 @@ fn clearing_prefix_commands_consume_numeric_argument() {
         TerminalEvent::Bytes(b"\x1b2\x1br".to_vec()),
         TerminalEvent::Bytes(b"Q\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"Q".to_vec()));
 
@@ -2562,7 +2562,7 @@ fn clearing_prefix_commands_consume_numeric_argument() {
         TerminalEvent::Bytes(b"\x1b2\x1f".to_vec()),
         TerminalEvent::Bytes(b"Q\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"Q".to_vec()));
 }
@@ -2575,7 +2575,7 @@ fn numeric_argument_survives_prefix_commands() {
         TerminalEvent::Bytes(b"x".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"xx".to_vec()));
 
@@ -2586,7 +2586,7 @@ fn numeric_argument_survives_prefix_commands() {
         TerminalEvent::Bytes(b"\x1b2\x06".to_vec()),
         TerminalEvent::Bytes(b"Q\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"abQcdef".to_vec()));
 }
@@ -2612,7 +2612,7 @@ fn search_exits_consume_numeric_argument() {
             TerminalEvent::Bytes(vec![0x02]),
             TerminalEvent::Bytes(b"Q\r".to_vec()),
         ]);
-        let mut line = Editor::new(Config::default(), terminal, history);
+        let mut line = Editor::new(isolated_config(), terminal, history);
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
             result,
@@ -2637,7 +2637,7 @@ fn search_exits_consume_numeric_argument() {
             TerminalEvent::Bytes(vec![0x02]),
             TerminalEvent::Bytes(b"Q\r".to_vec()),
         ]);
-        let mut line = Editor::new(Config::default(), terminal, history);
+        let mut line = Editor::new(isolated_config(), terminal, history);
         line.load_inputrc_str("\"\\C-o\": non-incremental-reverse-search-history")
             .unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -2659,7 +2659,7 @@ fn incremental_search_quoted_insert_quotes_control() {
         TerminalEvent::Bytes(vec![0x01]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"foo\x01bar".to_vec()));
 }
@@ -2681,7 +2681,7 @@ fn incremental_search_batched_quote_matches_split_reads() {
         let mut history = History::new();
         history.push("foo\x01bar");
         let terminal = MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, history);
+        let mut line = Editor::new(isolated_config(), terminal, history);
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(b"foo\x01bar".to_vec()));
     }
@@ -2697,7 +2697,7 @@ fn incremental_search_remapped_quoted_insert_quotes() {
         TerminalEvent::Bytes(vec![0x01]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("\"\\C-o\": quoted-insert").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"foo\x01bar".to_vec()));
@@ -2714,7 +2714,7 @@ fn non_incremental_search_ctrl_v_quotes_control() {
         TerminalEvent::Bytes(b"\r".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("\"\\ep\": non-incremental-reverse-search-history")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -2732,7 +2732,7 @@ fn non_incremental_search_remapped_quote_does_not_quote() {
         TerminalEvent::Bytes(b"\r".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str(
         "\"\\ep\": non-incremental-reverse-search-history\n\"\\C-o\": quoted-insert",
     )
@@ -2766,7 +2766,7 @@ fn isearch_terminators_terminate_without_execute_and_cr_accepts() {
         history.push("alpha two");
         history.reset_cursor();
         let terminal = MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, history);
+        let mut line = Editor::new(isolated_config(), terminal, history);
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(b"!alpha two".to_vec()));
     }
@@ -2792,7 +2792,7 @@ fn isearch_terminators_terminate_without_execute_and_cr_accepts() {
         history.push("alpha two");
         history.reset_cursor();
         let terminal = MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, history);
+        let mut line = Editor::new(isolated_config(), terminal, history);
         line.load_inputrc_str("set isearch-terminators z").unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(b"!alpha two".to_vec()));
@@ -2810,7 +2810,7 @@ fn isearch_terminators_terminate_without_execute_and_cr_accepts() {
         TerminalEvent::Bytes(b"!".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"alpha !two".to_vec()));
 
@@ -2824,7 +2824,7 @@ fn isearch_terminators_terminate_without_execute_and_cr_accepts() {
         TerminalEvent::Bytes(b"two".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"alpha two".to_vec()));
 
@@ -2841,7 +2841,7 @@ fn isearch_terminators_terminate_without_execute_and_cr_accepts() {
         TerminalEvent::Bytes(b"!".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"draft!".to_vec()));
 
@@ -2858,7 +2858,7 @@ fn isearch_terminators_terminate_without_execute_and_cr_accepts() {
         TerminalEvent::Bytes(b"!".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"!draft".to_vec()));
 }
@@ -2878,7 +2878,7 @@ fn isearch_terminator_point_respects_search_ignore_case() {
         TerminalEvent::Bytes(b"!".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("set search-ignore-case on").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"alpha !two".to_vec()));
@@ -2900,7 +2900,7 @@ fn incremental_search_starts_from_history_cursor() {
         TerminalEvent::Bytes(b"alpha".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"alpha one".to_vec()));
 
@@ -2916,7 +2916,7 @@ fn incremental_search_starts_from_history_cursor() {
         TerminalEvent::Bytes(b"alpha".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("\"\\C-o\": forward-search-history")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -2935,7 +2935,7 @@ fn incremental_search_starts_from_history_cursor() {
         TerminalEvent::Bytes(b"alpha".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("\"\\C-o\": forward-search-history")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -2960,7 +2960,7 @@ fn forward_isearch_terminator_point_matches_oracle() {
         TerminalEvent::Bytes(b"!".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("\"\\C-o\": forward-search-history")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -2982,7 +2982,7 @@ fn forward_isearch_terminator_point_matches_oracle() {
         TerminalEvent::Bytes(b"!".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("\"\\C-o\": forward-search-history")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -3018,7 +3018,7 @@ fn vi_search_starts_from_history_cursor_with_literal_query() {
         events.push(TerminalEvent::Bytes(b"\r".to_vec()));
         events.push(TerminalEvent::Bytes(b"\r".to_vec()));
         let terminal = MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, history);
+        let mut line = Editor::new(isolated_config(), terminal, history);
         line.load_inputrc_str("set editing-mode vi").unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
@@ -3044,7 +3044,7 @@ fn non_incremental_search_again_uses_completed_search_across_reads() {
         TerminalEvent::Bytes(b"\r".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str(
         "\"\\C-o\": non-incremental-reverse-search-history\n\"\\C-]\": non-incremental-reverse-search-history-again",
     )
@@ -3076,7 +3076,7 @@ fn excessive_forward_search_rollback_preserves_point() {
         TerminalEvent::Bytes(b"Z".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut line = Editor::new(isolated_config(), terminal, history);
     line.load_inputrc_str("set history-preserve-point on\n\"\\C-^\": history-search-forward")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -3100,7 +3100,7 @@ fn character_search_takes_a_whole_multibyte_character() {
         TerminalEvent::Bytes(b"\x04".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abc".as_bytes().to_vec()));
 }

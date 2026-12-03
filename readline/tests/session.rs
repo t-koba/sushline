@@ -43,6 +43,63 @@ fn assert_clean_row_before_prompt(output: &str, rendered: &str, next_prompt: &st
 }
 
 #[test]
+fn erase_empty_line_is_opt_in_and_only_applies_to_accept_line() {
+    let mut editor = editor(24);
+    assert_eq!(
+        editor
+            .variables()
+            .get("erase-empty-line")
+            .map(String::as_str),
+        Some("off")
+    );
+    let mut hooks = ();
+
+    let mut read = editor
+        .start_read_line(Prompt::new("default> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(read);
+    assert_eq!(editor.terminal().cleared_screen, 0);
+    assert!(editor.terminal().out.ends_with("\r\n"));
+
+    editor
+        .variables_mut()
+        .insert("erase-empty-line".into(), "on".into());
+    editor.terminal_mut().columns = 8;
+    let mut read = editor
+        .start_read_line(Prompt::new("empty> prompt"), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(read);
+    assert_eq!(editor.terminal().cleared_screen, 1);
+    assert_eq!(editor.terminal().moved_columns.last(), Some(&0));
+    assert!(
+        editor
+            .terminal()
+            .moved_up
+            .last()
+            .is_some_and(|rows| *rows > 0)
+    );
+    assert!(editor.terminal().out.ends_with("empty> prompt"));
+
+    let mut read = editor
+        .start_read_line(Prompt::new("nonempty> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"x\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"x".to_vec()))
+    );
+    drop(read);
+    assert!(editor.terminal().out.ends_with("\r\n"));
+}
+
+#[test]
 fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
     let mut editor = editor(24);
     editor

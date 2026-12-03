@@ -197,10 +197,14 @@ consuming input or changing the editing state. Transient editor prompts remain
 visible until dismissed, then redisplay uses the replacement prompt. Public
 tests: [session](readline/tests/session.rs).
 
-There is no `rl_erase_empty_line` equivalent or separate policy for erasing the
-display when an empty line is accepted. This is a low-priority presentation
-gap: it does not change the accepted bytes, and prompt lifecycle remains owned
-by the caller.
+The `erase-empty-line` boolean variable corresponds to GNU Readline's
+`rl_erase_empty_line` and defaults to `off`. When enabled, accepting an empty
+line through the normal `accept-line` command erases the rendered prompt and
+display, leaving the cursor at the beginning of the blank row instead of
+advancing below it; the returned bytes and empty-line history policy are
+unchanged. It does not apply to EOF, other acceptance commands, custom
+`CommandOperation::AcceptLine`, or nonempty lines. Public tests:
+[session](readline/tests/session.rs).
 
 ### Variables and active-read state (§2.3)
 

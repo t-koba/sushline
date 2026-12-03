@@ -80,6 +80,8 @@ pub(crate) struct EditorState {
     pub(crate) numeric_arg_universal: bool,
     pub(crate) numeric_arg_composition: NumericArgComposition,
     pub(crate) numeric_arg_tail: NumericArgLiteralTail,
+    /// The current line was accepted through the normal `accept-line` command.
+    pub(crate) accepted_by_newline: bool,
     pub(crate) mark: Option<usize>,
     pub(crate) overwrite_mode: bool,
     /// Whether typing in overwrite mode is being tracked for backspace.
@@ -126,6 +128,7 @@ impl EditorState {
             numeric_arg_universal: false,
             numeric_arg_composition: NumericArgComposition::None,
             numeric_arg_tail: NumericArgLiteralTail::None,
+            accepted_by_newline: false,
             mark: None,
             overwrite_mode: false,
             overwrite_tracking: false,

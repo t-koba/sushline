@@ -494,7 +494,14 @@ where
                 unreachable!("continue outcomes are handled in the read loop")
             }
             EditorOutcome::Accepted(bytes) => {
-                self.move_below_rendered_line(state)?;
+                if bytes.is_empty()
+                    && state.accepted_by_newline
+                    && self.flag(BoolVariable::EraseEmptyLine)
+                {
+                    self.erase_rendered_line(state)?;
+                } else {
+                    self.move_below_rendered_line(state)?;
+                }
                 self.terminal.flush()?;
                 if self.flag(BoolVariable::RevertAllAtNewline) {
                     for edit in state.committed_history_edits.drain(..) {

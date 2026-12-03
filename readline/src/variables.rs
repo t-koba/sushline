@@ -29,6 +29,8 @@ pub(crate) enum BoolVariable {
     EnableKeypad,
     /// RevertAllAtNewline.
     RevertAllAtNewline,
+    /// EraseEmptyLine.
+    EraseEmptyLine,
     /// HistoryPreservePoint.
     HistoryPreservePoint,
     /// ShowAllIfAmbiguous.
@@ -50,7 +52,7 @@ pub(crate) enum BoolVariable {
 }
 
 impl BoolVariable {
-    pub(crate) const COUNT: usize = 21;
+    pub(crate) const COUNT: usize = 22;
 
     #[cfg(test)]
     pub(crate) fn name(self) -> &'static str {
@@ -67,6 +69,7 @@ impl BoolVariable {
             Self::EnableMetaKey => "enable-meta-key",
             Self::EnableKeypad => "enable-keypad",
             Self::RevertAllAtNewline => "revert-all-at-newline",
+            Self::EraseEmptyLine => "erase-empty-line",
             Self::HistoryPreservePoint => "history-preserve-point",
             Self::ShowAllIfAmbiguous => "show-all-if-ambiguous",
             Self::ShowAllIfUnmodified => "show-all-if-unmodified",
@@ -93,6 +96,7 @@ impl BoolVariable {
             "enable-meta-key" => Self::EnableMetaKey,
             "enable-keypad" => Self::EnableKeypad,
             "revert-all-at-newline" => Self::RevertAllAtNewline,
+            "erase-empty-line" => Self::EraseEmptyLine,
             "history-preserve-point" => Self::HistoryPreservePoint,
             "show-all-if-ambiguous" => Self::ShowAllIfAmbiguous,
             "show-all-if-unmodified" => Self::ShowAllIfUnmodified,
@@ -408,6 +412,7 @@ fn default_variable_strings(
     );
     variables.insert("disable-completion".to_string(), "off".to_string());
     variables.insert("echo-control-characters".to_string(), "on".to_string());
+    variables.insert("erase-empty-line".to_string(), "off".to_string());
     variables.insert(
         "enable-active-region".to_string(),
         if terminal.active_region_colors.is_some() {
@@ -589,6 +594,7 @@ mod tests {
         BoolVariable::EnableMetaKey,
         BoolVariable::EnableKeypad,
         BoolVariable::RevertAllAtNewline,
+        BoolVariable::EraseEmptyLine,
         BoolVariable::HistoryPreservePoint,
         BoolVariable::ShowAllIfAmbiguous,
         BoolVariable::ShowAllIfUnmodified,

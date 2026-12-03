@@ -409,6 +409,18 @@ where
         Ok(())
     }
 
+    /// Erase the rendered prompt and edit display, leaving the cursor at its first row.
+    pub(crate) fn erase_rendered_line(&mut self, state: &mut EditorState) -> io::Result<()> {
+        if state.display.rendered_cursor_row > 0 {
+            self.terminal.move_up(state.display.rendered_cursor_row)?;
+        }
+        self.terminal.move_to_column(0)?;
+        self.terminal.clear_to_screen_end()?;
+        state.display.rendered_rows = 0;
+        state.display.rendered_cursor_row = 0;
+        Ok(())
+    }
+
     pub(crate) fn clear_display_and_reset(&mut self, state: &mut EditorState) -> io::Result<()> {
         self.terminal.clear_display()?;
         state.display.rendered_rows = 0;

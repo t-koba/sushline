@@ -29,6 +29,7 @@ where
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::AcceptLine => {
+                state.accepted_by_newline = true;
                 Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
             }
             EditCommand::CallLastKbdMacro => {

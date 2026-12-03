@@ -228,3 +228,39 @@ fn names_are_validated_and_inputrc_cannot_target_a_custom_default() {
         ReadlineResult::Line(b"Xabc".to_vec())
     );
 }
+
+#[test]
+fn removing_selected_custom_map_falls_back_and_releases_its_name() {
+    let mut editor = editor();
+    let map = editor
+        .copy_keymap(&KeyMapName::ViCommand, "temporary")
+        .unwrap();
+    editor.select_keymap(&map).unwrap();
+
+    editor.remove_keymap(&map).unwrap();
+    assert_eq!(editor.create_keymap("temporary").unwrap(), map);
+    // Vi-command is the source base: @ remains unbound after the selected
+    // custom map is removed, rather than resolving through a dangling name or
+    // silently falling back to the Emacs default.
+    assert_eq!(
+        read(&mut editor, &mut (), b"@\r"),
+        ReadlineResult::Line(Vec::new())
+    );
+}
+
+#[test]
+fn removing_builtin_unknown_or_invalid_maps_reports_errors() {
+    let mut editor = editor();
+    assert_eq!(
+        editor.remove_keymap(&KeyMapName::Emacs),
+        Err(KeyMapError::CannotRemoveBuiltIn("emacs".into()))
+    );
+    assert_eq!(
+        editor.remove_keymap(&KeyMapName::Custom("missing".into())),
+        Err(KeyMapError::UnknownName("missing".into()))
+    );
+    assert_eq!(
+        editor.remove_keymap(&KeyMapName::Custom("bad name".into())),
+        Err(KeyMapError::InvalidName("bad name".into()))
+    );
+}

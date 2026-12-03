@@ -247,6 +247,20 @@ where
         self.keymap.register(name.into(), Some(source))
     }
 
+    /// Remove a registered custom map and release its bindings.
+    ///
+    /// Its name can be registered again after removal. If the map is selected
+    /// for later reads or is the retained runtime map, that reference falls
+    /// back to the built-in map the custom map was based on. Built-in and
+    /// unknown maps cannot be removed.
+    pub fn remove_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
+        let fallback = self.keymap.remove_custom(map)?;
+        if self.default_keymap.as_ref() == Some(map) {
+            self.default_keymap = Some(fallback);
+        }
+        Ok(())
+    }
+
     /// Start subsequent reads in this built-in or registered custom map.
     /// In-read mode switches still use the built-in maps and do not change
     /// this default. The selection persists until replaced on this editor.

@@ -83,7 +83,7 @@ impl KeyMapName {
     }
 }
 
-/// An invalid custom keymap registration or reference.
+/// An invalid custom keymap registration, removal, or reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyMapError {
     /// The name is empty or contains whitespace or control characters.
@@ -94,17 +94,21 @@ pub enum KeyMapError {
     DuplicateName(String),
     /// This editor has no custom map with this name.
     UnknownName(String),
+    /// Built-in maps cannot be removed.
+    CannotRemoveBuiltIn(String),
 }
 
 impl fmt::Display for KeyMapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (reason, name) = match self {
-            Self::InvalidName(name) => ("invalid", name),
-            Self::ReservedName(name) => ("reserved", name),
-            Self::DuplicateName(name) => ("duplicate", name),
-            Self::UnknownName(name) => ("unknown", name),
-        };
-        write!(f, "{reason} keymap name {name:?}")
+        match self {
+            Self::InvalidName(name) => write!(f, "invalid keymap name {name:?}"),
+            Self::ReservedName(name) => write!(f, "reserved keymap name {name:?}"),
+            Self::DuplicateName(name) => write!(f, "duplicate keymap name {name:?}"),
+            Self::UnknownName(name) => write!(f, "unknown keymap name {name:?}"),
+            Self::CannotRemoveBuiltIn(name) => {
+                write!(f, "built-in keymap {name:?} cannot be removed")
+            }
+        }
     }
 }
 
@@ -587,6 +591,19 @@ impl KeyMap {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn remove_custom(&mut self, name: &KeyMapName) -> Result<KeyMapName, KeyMapError> {
+        self.validate(name)?;
+        let KeyMapName::Custom(_) = name else {
+            return Err(KeyMapError::CannotRemoveBuiltIn(name.as_str().to_owned()));
+        };
+        let removed = self.maps.remove(name).expect("validated custom keymap");
+        let fallback = removed.base;
+        if self.current == *name {
+            self.current = fallback.clone();
+        }
+        Ok(fallback)
     }
 
     pub fn current(&self) -> &KeyMapName {

@@ -59,7 +59,11 @@ with `copy_keymap`, and configure either kind with `bind_api_for_keymap`.
 Names are case-sensitive and cannot shadow built-in names or aliases. Copies
 own their bindings and explicit overrides, including unbinds. Copying an
 Emacs Meta or Ctrl-X view makes its prefix-relative keys independent of the
-built-in Emacs map. There is no file persistence for custom maps.
+built-in Emacs map. `remove_keymap` releases a custom map and frees its name for
+reuse. Removing a selected default or retained runtime map resets that
+reference to the map's built-in base as part of removal; built-in and
+unknown maps are not removable. There is no file persistence for custom
+maps.
 
 `select_keymap` sets the starting map for later reads on that editor. The
 active map has its own identity and editing semantics: a vi copy starts in

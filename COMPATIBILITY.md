@@ -262,11 +262,15 @@ configure or inspect a map without selecting it and `Editor::select_keymap`
 to make it the starting map for later reads. Copies preserve their source's
 editing mode and explicit binds and unbinds. Vi transitions still use the
 built-in insert and command maps within a read, without replacing the
-selected default for the next read. Maps and selections live only on the
-owning editor; they are not serialized.
+selected default for the next read. `Editor::remove_keymap` releases a custom
+map's bindings and frees its name for reuse. Removing a selected default or
+retained runtime map switches that reference to the map's built-in base;
+built-in and unknown maps are rejected. Maps and selections live only on the
+owning editor; they are not serialized. This lifecycle is a Rust embedding API
+capability, not a claim of GNU Readline behavioral parity.
 
 `KeyMapName::parse`, inputrc, and `bind -m` still select built-in maps only.
-Custom registration and default selection are Rust APIs, not inputrc syntax.
+Custom-map registration, selection, and removal are Rust APIs, not inputrc syntax.
 `CommandContext` exposes the current command's invocation key and keymap, but
 there is no general live editing-mode or executing-key-sequence query.
 `BindApi::print` and `apply_builtin_args` return formatted text; there are no

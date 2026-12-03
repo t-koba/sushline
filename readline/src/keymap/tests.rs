@@ -284,3 +284,16 @@ fn longest_matching_prefix_never_returns_a_direct_empty_binding() {
         Some((1, &binding))
     );
 }
+
+#[test]
+fn removing_the_current_custom_map_restores_its_builtin_base() {
+    let mut keymap = KeyMap::default();
+    let name = keymap
+        .register("temporary".into(), Some(&KeyMapName::ViCommand))
+        .unwrap();
+    keymap.set_current(name.clone());
+
+    assert_eq!(keymap.remove_custom(&name).unwrap(), KeyMapName::ViCommand);
+    assert_eq!(keymap.current(), &KeyMapName::ViCommand);
+    assert!(!keymap.maps.contains_key(&name));
+}

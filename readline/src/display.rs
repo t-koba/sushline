@@ -409,22 +409,22 @@ where
         Ok(())
     }
 
-    /// Erase only the rows occupied by the prompt and edit display.
+    /// Erase the visible rows occupied by the prompt and edit display without scrolling.
     pub(crate) fn erase_rendered_line(&mut self, state: &mut EditorState) -> io::Result<()> {
-        let last_row = state.display.rendered_rows;
-        let cursor_row = state.display.rendered_cursor_row.min(last_row);
-        if cursor_row > 0 {
-            self.terminal.move_up(cursor_row)?;
-        }
-        self.terminal.move_to_column(0)?;
-        for row in 0..=last_row {
+        let cursor_row = state
+            .display
+            .rendered_cursor_row
+            .min(state.display.rendered_rows);
+        // Empty-line acceptance leaves the cursor at the display's final row.
+        // Walk upward from there: CRLF would scroll when a prompt is taller
+        // than the screen, while cursor-up clamps at the first visible row.
+        let rows_to_clear = (cursor_row as usize + 1).min(self.terminal_screen_rows(state));
+        for row in 0..rows_to_clear {
+            self.terminal.move_to_column(0)?;
             self.terminal.clear_after_cursor()?;
-            if row < last_row {
-                self.terminal.write("\r\n")?;
+            if row + 1 < rows_to_clear {
+                self.terminal.move_up(1)?;
             }
-        }
-        if last_row > 0 {
-            self.terminal.move_up(last_row)?;
         }
         self.terminal.move_to_column(0)?;
         state.display.rendered_rows = 0;

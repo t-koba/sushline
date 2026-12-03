@@ -199,11 +199,12 @@ tests: [session](readline/tests/session.rs).
 
 The `erase-empty-line` boolean variable corresponds to GNU Readline's
 `rl_erase_empty_line` and defaults to `off`. When enabled, accepting an empty
-line through the normal `accept-line` command erases the rendered prompt and
-display, leaving the cursor at the beginning of the blank row instead of
-advancing below it; the returned bytes and empty-line history policy are
-unchanged. It does not apply to EOF, other acceptance commands, custom
-`CommandOperation::AcceptLine`, or nonempty lines. Public tests:
+line through the normal `accept-line` command erases the visible rendered prompt
+and display, leaving the cursor at the first visible row instead of advancing
+below it. If the display is taller than the terminal, offscreen scrollback rows
+remain and the erase does not scroll further; returned bytes and empty-line
+history policy are unchanged. It does not apply to EOF, other acceptance
+commands, custom `CommandOperation::AcceptLine`, or nonempty lines. Public tests:
 [session](readline/tests/session.rs).
 
 ### Variables and active-read state (§2.3)

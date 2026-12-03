@@ -103,6 +103,29 @@ fn erase_empty_line_is_opt_in_and_only_applies_to_accept_line() {
 }
 
 #[test]
+fn empty_line_erasure_of_tall_prompt_does_not_scroll() {
+    let mut editor = editor(24);
+    editor
+        .variables_mut()
+        .insert("erase-empty-line".into(), "on".into());
+    editor.terminal_mut().track_screen_rows = true;
+    let prompt = format!("{}row", "row\n".repeat(29));
+
+    let mut read = editor
+        .start_read_line(Prompt::new(prompt), &mut ())
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(read);
+
+    assert_eq!(editor.terminal().scrolls, 6);
+    assert_eq!(editor.terminal().screen_row, 0);
+    assert_eq!(editor.terminal().cleared_screen, 0);
+}
+
+#[test]
 fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
     let mut editor = editor(24);
     editor

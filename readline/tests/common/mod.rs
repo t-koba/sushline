@@ -25,6 +25,9 @@ pub struct MemoryTerminal {
     pub cleared_screen: usize,
     pub cleared_lines: usize,
     pub below_content: bool,
+    pub track_screen_rows: bool,
+    pub screen_row: u16,
+    pub scrolls: usize,
 }
 
 impl MemoryTerminal {
@@ -38,6 +41,16 @@ impl MemoryTerminal {
 
     fn write_output(&mut self, text: &str) {
         self.out.push_str(text);
+        if self.track_screen_rows {
+            let rows = self.rows.max(1);
+            for _ in text.bytes().filter(|byte| *byte == b'\n') {
+                if self.screen_row + 1 < rows {
+                    self.screen_row += 1;
+                } else {
+                    self.scrolls += 1;
+                }
+            }
+        }
         if let Some(output) = &self.shared_out {
             output.lock().unwrap().push_str(text);
         }
@@ -63,6 +76,9 @@ impl MemoryTerminal {
             cleared_screen: 0,
             cleared_lines: 0,
             below_content: false,
+            track_screen_rows: false,
+            screen_row: 0,
+            scrolls: 0,
         }
     }
 }
@@ -149,6 +165,9 @@ impl TerminalIo for MemoryTerminal {
 
     fn move_up(&mut self, rows: u16) -> io::Result<()> {
         self.moved_up.push(rows);
+        if self.track_screen_rows {
+            self.screen_row = self.screen_row.saturating_sub(rows);
+        }
         Ok(())
     }
 

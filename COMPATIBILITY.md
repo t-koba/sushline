@@ -279,10 +279,12 @@ including bytes from macro replay. See the
 Text edits are undoable but do not populate the kill ring. Application commands
 are Rust hooks, not C function pointers, and do not access the terminal or
 editor directly. `request_key` provides a continuation, not a synchronous
-`rl_read_key` call. There is no direct bell or completion-list operation
-(`rl_ring_bell`, `rl_list_matches`); listing and custom display are available
-through the completion pipeline. Messages can be shown, but there is no
-general `rl_clear_message` or saved-prompt stack (`rl_save_prompt` /
+`rl_read_key` call. `CommandEditor::ring_bell` queues a bell through the
+editor-owned output path and follows the effective `bell-style` and
+`prefer-visible-bell` policy. There is no direct completion-list operation
+(`rl_list_matches`); listing and custom display are available through the
+completion pipeline. Messages can be shown, but there is no general
+`rl_clear_message` or saved-prompt stack (`rl_save_prompt` /
 `rl_restore_prompt`).
 
 `Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps

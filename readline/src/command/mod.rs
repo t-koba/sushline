@@ -274,6 +274,7 @@ where
                     self.write_tracked(state, &text)?;
                     self.write_tracked_newline(state)?;
                 }
+                CommandOperation::RingBell => self.ding()?,
                 CommandOperation::AcceptLine => {
                     accept = true;
                     break;

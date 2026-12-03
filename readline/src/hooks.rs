@@ -57,6 +57,7 @@ pub struct CommandEditor {
 pub(crate) enum CommandOperation {
     InsertText(Vec<u8>),
     Message(String),
+    RingBell,
     AcceptLine,
     RequestKey,
     ApplyEdit(Edit),
@@ -79,6 +80,14 @@ impl CommandEditor {
     pub fn message(&mut self, text: &str) {
         self.operations
             .push(CommandOperation::Message(text.to_owned()));
+    }
+
+    /// Queue a bell using the editor's configured bell policy.
+    ///
+    /// The editor retains ownership of terminal output and applies the
+    /// effective `bell-style` and `prefer-visible-bell` settings.
+    pub fn ring_bell(&mut self) {
+        self.operations.push(CommandOperation::RingBell);
     }
 
     /// Accept the current line as with Enter, ignoring any later operations.

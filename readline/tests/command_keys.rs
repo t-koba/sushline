@@ -407,3 +407,74 @@ set convert-meta on
         Poll::Ready(ReadlineResult::Line(b"x!".to_vec()))
     );
 }
+
+#[test]
+fn application_command_bell_uses_audible_policy_in_order() {
+    struct Bell;
+    impl Hooks for Bell {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.ring_bell();
+            editor.message("feedback");
+            editor.insert_text(b"x");
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![
+        bytes(b"\x0f"),
+        bytes(b"\r"),
+    ]));
+    editor.load_inputrc_str("set bell-style audible").unwrap();
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Bell).unwrap(),
+        ReadlineResult::Line(b"x".to_vec())
+    );
+    let output = &editor.terminal().out;
+    let bell = output.find('\x07').unwrap();
+    let message = output.find("feedback").unwrap();
+    assert!(bell < message);
+}
+
+#[test]
+fn application_command_bell_uses_visible_policy_in_sessions() {
+    struct Bell;
+    impl Hooks for Bell {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.ring_bell();
+            editor.insert_text(b"x");
+        }
+    }
+
+    let mut terminal = MemoryTerminal::with_events(vec![]);
+    terminal.reject_reads = true;
+    let mut editor = editor(terminal);
+    editor.load_inputrc_str("set bell-style visible").unwrap();
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = Bell;
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"x");
+    assert!(output.lock().unwrap().contains("\x1b[?5h\x1b[?5l"));
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"x".to_vec()))
+    );
+}
+
+#[test]
+fn application_command_bell_propagates_terminal_write_errors() {
+    struct Bell;
+    impl Hooks for Bell {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.ring_bell();
+        }
+    }
+
+    let mut terminal = MemoryTerminal::with_events(vec![bytes(b"\x0f")]);
+    terminal.fail_on_write = Some("\x07");
+    let mut editor = editor(terminal);
+    editor.load_inputrc_str("set bell-style audible").unwrap();
+    assert!(editor.read_line(Prompt::new(""), &mut Bell).is_err());
+}

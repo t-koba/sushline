@@ -316,8 +316,8 @@ fn ls_color_named_code(name: &str) -> Option<String> {
 // Editor-backed completion display and paging.
 
 use crate::completion::filename::{
-    FilenameMetadata, filename_directory_completion, filename_display_name, filename_ls_color_code,
-    filename_visible_stats_marker,
+    FilenameMetadata, cached_filename_directory_completion, filename_directory_completion,
+    filename_display_name, filename_ls_color_code, filename_visible_stats_marker,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::state::EditorState;
@@ -596,17 +596,25 @@ where
                 let label_end = item.len();
                 let metadata = candidate.filename_metadata();
                 let directory_marked = filename_options.as_ref().is_some_and(|options| {
-                    options.mark_directories
-                        && !item.contains("\x1b[")
-                        && (item.ends_with('/')
-                            || filename_directory_completion(
-                                word,
-                                candidate.replacement_bytes(),
-                                options,
-                                metadata,
-                                hooks,
-                            )
-                            .is_some())
+                    if !options.mark_directories || item.contains("\x1b[") {
+                        return false;
+                    }
+                    if item.ends_with('/') {
+                        metadata
+                            .and_then(|metadata| {
+                                cached_filename_directory_completion(metadata, options)
+                            })
+                            .is_some()
+                    } else {
+                        filename_directory_completion(
+                            word,
+                            candidate.replacement_bytes(),
+                            options,
+                            metadata,
+                            hooks,
+                        )
+                        .is_some()
+                    }
                 });
                 if directory_marked && !item.ends_with('/') {
                     item.push('/');

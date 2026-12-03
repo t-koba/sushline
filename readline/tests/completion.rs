@@ -2593,6 +2593,11 @@ fn colored_stats_styles_annotated_filename_labels_before_markers() {
                 Executable,
             ),
             CompletionCandidate::with_file_kind(
+                b"virtual/runner-slash-label".to_vec(),
+                Some("remote runner/".to_owned()),
+                Executable,
+            ),
+            CompletionCandidate::with_file_kind(
                 b"virtual/link-label".to_vec(),
                 Some("remote link@".to_owned()),
                 CompletionFileKind::Symlink {
@@ -2615,6 +2620,10 @@ fn colored_stats_styles_annotated_filename_labels_before_markers() {
         without_visible_stats.contains("\x1b[01;34mremote labeled directory\x1b[0m/"),
         "pre-suffixed directory slash must remain outside SGR without visible-stats: {without_visible_stats:?}"
     );
+    assert!(
+        without_visible_stats.contains("\x1b[97;46mremote runner/\x1b[0m"),
+        "slash in an executable display label must remain part of its colored label: {without_visible_stats:?}"
+    );
 
     for expected in [
         "\x1b[97;46mdefault-runner\x1b[0m*",
@@ -2623,6 +2632,7 @@ fn colored_stats_styles_annotated_filename_labels_before_markers() {
         "\x1b[01;34mremote directory\x1b[0m/",
         "\x1b[01;34mremote labeled directory\x1b[0m/",
         "\x1b[97;46mremote labeled runner\x1b[0m*",
+        "\x1b[97;46mremote runner/\x1b[0m*",
         "\x1b[92mremote link\x1b[0m@",
     ] {
         assert!(

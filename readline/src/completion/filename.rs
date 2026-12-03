@@ -641,6 +641,16 @@ pub(super) fn filename_directory_completion(
     .directory(opts)
 }
 
+pub(super) fn cached_filename_directory_completion(
+    metadata: &FilenameMetadata,
+    opts: &FilenameOptions,
+) -> Option<DirectoryCompletion> {
+    let kind = match metadata {
+        FilenameMetadata::Annotated(kind) | FilenameMetadata::Filesystem { kind, .. } => *kind,
+    };
+    kind.directory(opts)
+}
+
 pub(crate) fn filename_visible_stats_marker(
     word: &[u8],
     replacement: &[u8],

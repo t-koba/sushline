@@ -532,27 +532,37 @@ impl Hooks for ListCompletions {
 
 #[test]
 fn application_command_lists_default_candidates_before_later_operations() {
-    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"a\x0f\r")]));
-    editor
-        .load_inputrc_str("set completion-query-items 1")
-        .unwrap();
-    let mut hooks = ListCompletions {
-        names: &["alpha", "apricot"],
-        custom_display: false,
-        types: Vec::new(),
-        display_calls: 0,
-    };
+    for prompt in ["", "this prompt wraps at twenty columns> "] {
+        let mut terminal = MemoryTerminal::with_events(vec![bytes(b"a\x0f\r")]);
+        terminal.columns = 20;
+        terminal.rows = 24;
+        terminal.trace_cursor_ops = true;
+        let mut editor = editor(terminal);
+        editor
+            .load_inputrc_str("set completion-query-items 1")
+            .unwrap();
+        let mut hooks = ListCompletions {
+            names: &["alphanumeric", "application"],
+            custom_display: false,
+            types: Vec::new(),
+            display_calls: 0,
+        };
 
-    assert_eq!(
-        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"a!".to_vec())
-    );
-    assert_eq!(hooks.types, [CompletionType::PossibleCompletions]);
-    assert_eq!(hooks.display_calls, 1);
-    let output = &editor.terminal().out;
-    assert!(output.contains("alpha"), "{output:?}");
-    assert!(output.contains("apricot"), "{output:?}");
-    assert!(!output.contains("Display all"), "{output:?}");
+        assert_eq!(
+            editor.read_line(Prompt::new(prompt), &mut hooks).unwrap(),
+            ReadlineResult::Line(b"a!".to_vec())
+        );
+        assert_eq!(hooks.types, [CompletionType::PossibleCompletions]);
+        assert_eq!(hooks.display_calls, 1);
+        let output = &editor.terminal().out;
+        // No cursor-up or screen erase may intervene between the listing
+        // and the redraw of the edited line on the next row.
+        assert!(
+            output.contains(&format!("\r\nalphanumeric\r\napplication\r\n{prompt}a!")),
+            "{output:?}"
+        );
+        assert!(!output.contains("Display all"), "{output:?}");
+    }
 }
 
 #[test]

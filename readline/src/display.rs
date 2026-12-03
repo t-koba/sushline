@@ -200,10 +200,7 @@ where
     ) -> io::Result<()> {
         self.move_below_rendered_line(state)?;
         self.terminal.write(text)?;
-        self.write_tracked_newline(state)?;
-        // Start a new frame so redisplay never clears the posted text.
-        state.display.rendered_rows = 0;
-        state.display.rendered_cursor_row = 0;
+        self.end_display_output(state)?;
         self.render_session_frame(state)
     }
 
@@ -318,6 +315,19 @@ where
 
     fn wrap_sequence(&self) -> &'static str {
         if self.auto_wrap { "\r\n" } else { "\r\n\r" }
+    }
+
+    /// End output below the edit line and start a new redisplay frame.
+    pub(crate) fn end_display_output(&mut self, state: &mut EditorState) -> io::Result<()> {
+        self.terminal.write("\r\n")?;
+        Self::reset_display_frame(state);
+        Ok(())
+    }
+
+    /// Hand redisplay the current row without clearing the previous frame.
+    pub(crate) fn reset_display_frame(state: &mut EditorState) {
+        state.display.rendered_rows = 0;
+        state.display.rendered_cursor_row = 0;
     }
 
     pub(crate) fn write_tracked_newline(&mut self, state: &mut EditorState) -> io::Result<()> {

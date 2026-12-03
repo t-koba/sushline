@@ -2911,7 +2911,7 @@ fn filename_listing_renders_control_bytes_as_caret_notation() {
 }
 
 #[test]
-fn possible_completions_after_point_moves_to_previous_visual_row_redraws_from_origin() {
+fn possible_completions_after_point_moves_to_previous_visual_row_redraws_below_listing() {
     let mut terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"abcdef".to_vec()),
         TerminalEvent::Bytes(b"\x02".to_vec()),
@@ -2920,6 +2920,7 @@ fn possible_completions_after_point_moves_to_previous_visual_row_redraws_from_or
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     terminal.columns = 8;
+    terminal.trace_cursor_ops = true;
     let mut hooks = StaticCompletion {
         expected_type: Some(CompletionType::PossibleCompletions),
         ..Default::default()
@@ -2930,7 +2931,13 @@ fn possible_completions_after_point_moves_to_previous_visual_row_redraws_from_or
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
 
     assert_eq!(result, ReadlineResult::Line(b"abcdef".to_vec()));
-    assert!(line.terminal().moved_up.contains(&4));
+    let output = &line.terminal().out;
+    // Move below the old frame from the first visual row, list, then redraw
+    // and return the cursor to the first visual row of the new frame.
+    assert!(
+        output.contains("\r\n\r\nalpha\r\nbeta\r\n> abcdef\r\n\x1b[1A"),
+        "{output:?}"
+    );
 }
 
 #[derive(Default)]

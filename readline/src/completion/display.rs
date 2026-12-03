@@ -412,9 +412,8 @@ where
             terminal_width,
         }) {
             self.move_below_rendered_line(state)?;
-            self.write_tracked(state, &text)?;
-            self.write_tracked_newline(state)?;
-            return Ok(());
+            self.terminal.write(&text)?;
+            return self.end_display_output(state).map_err(Into::into);
         }
 
         let query_items = self
@@ -457,7 +456,14 @@ where
             0x03 => return self.handle_input_interrupt(state),
             0x07 => {
                 self.ding()?;
-                return self.write_tracked_newline(state).map_err(Into::into);
+                return match display {
+                    CompletionDisplay::Confirm { .. } => {
+                        self.write_tracked_newline(state).map_err(Into::into)
+                    }
+                    CompletionDisplay::More(_) => {
+                        self.dismiss_completion_prompt(state).map_err(Into::into)
+                    }
+                };
             }
             _ => {}
         }
@@ -493,7 +499,7 @@ where
             CompletionDisplay::More(lines) => {
                 let rows = match byte {
                     b'q' | b'Q' | b'n' | b'N' => {
-                        return self.write_tracked_newline(state).map_err(Into::into);
+                        return self.dismiss_completion_prompt(state).map_err(Into::into);
                     }
                     b'\r' | b'\n' => 1,
                     b' ' | b'y' | b'Y' => self.completion_page_rows(state),
@@ -513,6 +519,16 @@ where
                 self.show_completion_page(state, lines, rows)
             }
         }
+    }
+
+    fn dismiss_completion_prompt(&mut self, state: &mut EditorState) -> std::io::Result<()> {
+        let rows = rendered_rows_for_output(MORE_PROMPT, self.tracked_terminal_columns(state));
+        if rows > 0 {
+            self.terminal.move_up(rows)?;
+        }
+        self.terminal.move_to_column(0)?;
+        self.terminal.clear_to_screen_end()?;
+        self.end_display_output(state)
     }
 
     fn show_completion_items(
@@ -552,6 +568,9 @@ where
         if lines.len() != 0 {
             state.completion.display = Some(CompletionDisplay::More(lines));
             self.show_completion_prompt(state)?;
+        } else {
+            // The final candidate ended with a newline; redraw from there.
+            Self::reset_display_frame(state);
         }
         Ok(())
     }

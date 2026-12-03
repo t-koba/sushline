@@ -25,6 +25,7 @@ pub struct MemoryTerminal {
     pub cleared_screen: usize,
     pub cleared_lines: usize,
     pub below_content: bool,
+    pub trace_cursor_ops: bool,
     pub track_screen_rows: bool,
     pub screen_row: u16,
     pub scrolls: usize,
@@ -76,6 +77,7 @@ impl MemoryTerminal {
             cleared_screen: 0,
             cleared_lines: 0,
             below_content: false,
+            trace_cursor_ops: false,
             track_screen_rows: false,
             screen_row: 0,
             scrolls: 0,
@@ -136,6 +138,9 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn clear_to_screen_end(&mut self) -> io::Result<()> {
+        if self.trace_cursor_ops {
+            self.write_output("\x1b[J");
+        }
         self.cleared_screen += 1;
         self.below_content = false;
         Ok(())
@@ -164,6 +169,9 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn move_up(&mut self, rows: u16) -> io::Result<()> {
+        if self.trace_cursor_ops {
+            self.write_output(&format!("\x1b[{rows}A"));
+        }
         self.moved_up.push(rows);
         if self.track_screen_rows {
             self.screen_row = self.screen_row.saturating_sub(rows);

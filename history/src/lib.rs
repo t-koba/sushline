@@ -308,6 +308,18 @@ pub struct HistoryState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// A history cursor and its saved edit, for restoring navigation around nested
+/// work.
+pub struct HistoryCursorState {
+    position: usize,
+    length: usize,
+    front_trims: usize,
+    clear_generation: usize,
+    current_edit: Vec<u8>,
+    pending_edit_restore: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 /// HistorySearchMatch.
 pub struct HistorySearchMatch {
     /// Entry index.
@@ -339,6 +351,8 @@ pub struct History {
     // keeps the saved edit for the first later forward move back to it, even
     // across intervening backward moves.
     pending_edit_restore: bool,
+    front_trims: usize,
+    clear_generation: usize,
 }
 
 impl History {
@@ -410,6 +424,7 @@ impl History {
     fn remove_oldest_above(&mut self, max_len: usize) -> usize {
         let remove = self.entries.len().saturating_sub(max_len);
         if remove > 0 {
+            self.front_trims = self.front_trims.saturating_add(remove);
             self.entries.drain(..remove);
             self.search_masks.drain(..remove);
             self.file_loaded_len = self.file_loaded_len.saturating_sub(remove);
@@ -452,11 +467,47 @@ impl History {
 
     /// Clear.
     pub fn clear(&mut self) {
+        self.front_trims = self.front_trims.saturating_add(self.entries.len());
+        self.clear_generation = self.clear_generation.saturating_add(1);
         self.entries.clear();
         self.search_masks.clear();
         self.file_loaded_len = 0;
         self.event_base_offset = 0;
         self.reset_cursor();
+    }
+
+    /// Save the current navigation position and its editable draft.
+    ///
+    /// Restore the returned state after nested reads that share this history;
+    /// entries remain shared, while front trims are accounted for and a clear
+    /// leaves the cursor at the new end rather than pointing into new entries.
+    pub fn cursor_state(&self) -> HistoryCursorState {
+        HistoryCursorState {
+            position: self.where_history(),
+            length: self.entries.len(),
+            front_trims: self.front_trims,
+            clear_generation: self.clear_generation,
+            current_edit: self.current_edit.clone(),
+            pending_edit_restore: self.pending_edit_restore,
+        }
+    }
+
+    /// Restore a saved cursor and draft without reverting history entries.
+    /// Returns the number of front entries removed since the snapshot so an
+    /// editor can translate its own entry indexes.
+    pub fn restore_cursor_state(&mut self, state: HistoryCursorState) -> usize {
+        let removed = self.front_trims.saturating_sub(state.front_trims);
+        let reset = self.clear_generation != state.clear_generation;
+        let position = if reset || state.position == state.length || removed > state.position {
+            self.entries.len()
+        } else {
+            state.position - removed
+        };
+        self.cursor = (position != self.entries.len()).then_some(position);
+        self.current_edit = state.current_edit;
+        self.pending_edit_restore =
+            state.pending_edit_restore || (reset || removed > state.position);
+        removed
     }
 
     /// State.
@@ -485,6 +536,9 @@ impl History {
         }
         let position = self.where_history();
         let removed = self.entries.remove(index);
+        if index == 0 {
+            self.front_trims = self.front_trims.saturating_add(1);
+        }
         self.search_masks.remove(index);
         if index < self.file_loaded_len {
             self.file_loaded_len = self.file_loaded_len.saturating_sub(1);

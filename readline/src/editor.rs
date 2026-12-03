@@ -20,7 +20,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod session;
-pub use session::{ReadLineSession, ReadLineSnapshot};
+pub use session::{ReadLineSession, ReadLineSnapshot, SuspendedReadLine};
 
 /// Outcome of one blocking read or [`ReadLineSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]

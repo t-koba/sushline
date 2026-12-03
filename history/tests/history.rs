@@ -7959,3 +7959,53 @@ fn undo_snapshot_preserves_editor_point() {
     assert!(history.set_undo_list(0, undo.clone()));
     assert_eq!(history.undo_list(0), Some(undo.as_slice()));
 }
+
+#[test]
+fn cursor_snapshot_restores_saved_edit_and_tracks_front_trims() {
+    let mut history = History::new();
+    history.push("first");
+    history.push("second");
+    history.reset_cursor();
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Previous, b"draft".to_vec()),
+        Some(b"second".to_vec())
+    );
+    let state = history.cursor_state();
+
+    history.stifle(1);
+    assert_eq!(history.entries()[0].line_bytes, b"second");
+    let removed = history.restore_cursor_state(state);
+
+    assert_eq!(removed, 1);
+    assert_eq!(history.current_history().unwrap().line_bytes, b"second");
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Next, Vec::new()),
+        Some(b"draft".to_vec())
+    );
+}
+
+#[test]
+fn cursor_snapshot_after_clear_does_not_point_into_reloaded_entries() {
+    let mut history = History::new();
+    history.push("old");
+    history.reset_cursor();
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Previous, b"draft".to_vec()),
+        Some(b"old".to_vec())
+    );
+    let state = history.cursor_state();
+
+    history.clear();
+    history.push("new");
+    assert_eq!(history.restore_cursor_state(state), 1);
+
+    assert!(history.current_history().is_none());
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Previous, Vec::new()),
+        Some(b"new".to_vec())
+    );
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Next, Vec::new()),
+        Some(b"draft".to_vec())
+    );
+}

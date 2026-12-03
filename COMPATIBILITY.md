@@ -230,11 +230,16 @@ through the session result instead, and blocking `Editor::read_line` has no line
 deadline. The callback gap is low priority for event-loop users because the
 result is observable without a callback.
 
-There is no save/restore token corresponding to `rl_save_state`/`rl_restore_state`
-for active editor state around nested reads. An active session's mutable borrow
-keeps its editor unavailable for a second read.
-This is a high-priority gap because applications cannot compose nested prompts
-on one editor while preserving the outer line and pending input.
+`ReadLineSession::suspend` consumes an active session and returns a
+`SuspendedReadLine` token. The host can start a second `ReadLineSession` on the
+same editor, complete or drop it, then call `resume` to redraw and continue the
+outer raw-byte line, point, mark, keymap/mode, and history cursor. Pending input,
+macro replay, and events are isolated during the nested read and restored ahead of
+its leftovers; history uses the same editor and auto-add policy. Deadlines remain
+absolute while suspended. Dropping the token cancels the outer read and restores
+its queued input. This Rust-owned token covers nested event-loop reads; it is not a
+general `rl_save_state`/`rl_restore_state` equivalent. Public regression tests are
+in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 
 ### Application commands, bindings, and keymaps (§2.2; §2.4.1–2.4.4)
 

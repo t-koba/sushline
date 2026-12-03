@@ -4,7 +4,7 @@ use common::MemoryTerminal;
 use readline::{
     CompletionCandidate, CompletionRequest, CompletionResponse, Config, Edit, EditingMode, Editor,
     History, Hooks, InputrcPath, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult,
-    TerminalEvent,
+    SigintPolicy, TerminalEvent,
 };
 use std::io;
 use std::task::Poll;
@@ -605,5 +605,272 @@ fn host_timeout_resolves_a_partial_key_sequence() {
     assert_eq!(
         read.feed(bytes(b"\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"a".to_vec()))
+    );
+}
+
+#[test]
+fn nested_read_restores_outer_raw_edit_and_shares_history() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        auto_add_history: true,
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = ();
+    let mut outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        outer.feed(bytes(&[0xff, b'a']), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let mut suspended = outer.suspend().unwrap();
+
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        nested.feed(bytes(b"inner\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"inner".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.snapshot(),
+        Some(ReadLineSnapshot {
+            line: b"\xffa",
+            point: 2,
+            mark: None,
+        })
+    );
+    assert_eq!(
+        outer.feed(bytes(b"!\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(vec![0xff, b'a', b'!']))
+    );
+    drop(outer);
+    assert!(
+        editor
+            .history()
+            .entries()
+            .iter()
+            .any(|entry| entry.line_bytes == b"inner")
+    );
+}
+
+#[test]
+fn nested_read_preserves_queued_input_and_events_for_the_outer_session() {
+    let mut editor = editor(24);
+    editor.set_sigint_policy(SigintPolicy::Interrupted);
+    let mut hooks = ();
+    let mut seed = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        seed.feed(bytes(b"seed\rqueued\router-queued\r"), &mut hooks)
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"seed".to_vec()))
+    );
+    drop(seed);
+
+    // The queued line completes before this event, so the event belongs to the
+    // following session rather than to this completed one.
+    let mut consume = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        consume.feed(TerminalEvent::Signal(2), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"queued".to_vec()))
+    );
+    drop(consume);
+
+    let outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        nested.feed(bytes(b"nested\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"nested".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"outer-queued".to_vec()))
+    );
+    drop(outer);
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Interrupted)
+    );
+}
+
+#[test]
+fn nested_start_error_cleans_up_without_losing_the_suspended_outer_read() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 7;
+    editor.terminal_mut().fail_on_write = Some("\r\n");
+    let mut hooks = ();
+    let mut outer = editor
+        .start_read_line(Prompt::new(">"), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"outer"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let mut suspended = outer.suspend().unwrap();
+
+    assert!(matches!(
+        suspended.start_nested_read_line(Prompt::new("nested!"), &mut hooks),
+        Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe
+    ));
+    let outer = suspended.resume().unwrap();
+    assert_eq!(outer.snapshot().unwrap().line, b"outer");
+    drop(outer);
+    assert_eq!(editor.terminal().restores, 3);
+}
+
+#[test]
+fn nested_eof_and_interruptions_leave_the_outer_session_resumable() {
+    for (event, expected) in [
+        (TerminalEvent::Eof, ReadlineResult::Eof),
+        (TerminalEvent::Signal(2), ReadlineResult::Interrupted),
+    ] {
+        let mut editor = editor(24);
+        editor.set_sigint_policy(SigintPolicy::Interrupted);
+        let mut hooks = ();
+        let mut outer = editor
+            .start_read_line(Prompt::new("outer> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            outer.feed(bytes(b"keep"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        let mut suspended = outer.suspend().unwrap();
+        let mut nested = suspended
+            .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            nested.feed(event, &mut hooks).unwrap(),
+            Poll::Ready(expected)
+        );
+        drop(nested);
+
+        let mut outer = suspended.resume().unwrap();
+        assert_eq!(outer.snapshot().unwrap().line, b"keep");
+        assert_eq!(
+            outer.feed(bytes(b"!\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"keep!".to_vec()))
+        );
+    }
+}
+
+#[test]
+fn suspended_read_drop_restores_queued_input_for_a_later_read() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let mut seed = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        seed.feed(bytes(b"seed\rnext\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"seed".to_vec()))
+    );
+    drop(seed);
+
+    let outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    drop(outer.suspend().unwrap());
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"next".to_vec()))
+    );
+    drop(next);
+    assert_eq!(editor.terminal().restores, 3);
+}
+
+#[test]
+fn nested_read_preserves_partial_key_sequence_and_absolute_deadline() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set keyseq-timeout 60000\n\"\\eX\": accept-line")
+        .unwrap();
+    let mut hooks = ();
+    let mut outer = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"\x1b"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    outer
+        .set_deadline(Some(Instant::now() + Duration::from_secs(30)))
+        .unwrap();
+    let before = outer.next_timeout().unwrap();
+    let mut suspended = outer.suspend().unwrap();
+
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        nested.feed(bytes(b"inner\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"inner".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert!(outer.next_timeout().is_some_and(|after| after <= before));
+    assert_eq!(
+        outer.feed(bytes(b"X"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+}
+
+#[test]
+fn nested_read_mode_switch_does_not_change_the_suspended_editor_mode() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("\"\\C-o\": vi-editing-mode")
+        .unwrap();
+    let mut hooks = ();
+    let mut outer = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"outer"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let mut suspended = outer.suspend().unwrap();
+
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        nested.feed(bytes(b"\x0finner\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"inner".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"outer".to_vec()))
+    );
+    drop(outer);
+    assert_eq!(
+        editor.variables().get("editing-mode").map(String::as_str),
+        Some("emacs")
     );
 }

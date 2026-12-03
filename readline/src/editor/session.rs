@@ -2,6 +2,8 @@ use super::{Editor, EditorOutcome, EditorState, Hooks, Prompt, ReadlineError, Re
 use crate::Edit;
 use crate::completion::display::CompletionDisplay;
 use crate::terminal::{TerminalEvent, TerminalIo};
+use history::HistoryCursorState;
+use std::collections::VecDeque;
 use std::io;
 use std::ops::ControlFlow;
 use std::task::Poll;
@@ -17,6 +19,25 @@ use std::time::{Duration, Instant};
 #[must_use = "dropping an active session cancels the read"]
 pub struct ReadLineSession<'a, T: TerminalIo> {
     active: Option<ActiveRead<'a, T>>,
+}
+
+/// An outer event-loop read temporarily suspended for a nested prompt.
+///
+/// Start a nested session with [`Self::start_nested_read_line`], drive it to
+/// completion (or drop it to cancel), then call [`Self::resume`] to redraw and
+/// continue the outer read with its keymap and editing-mode setting restored.
+/// Dropping this value cancels the outer read and
+/// restores its queued input, macro replay, and events to the editor.
+#[must_use = "resume the suspended read or drop it to cancel the outer read"]
+pub struct SuspendedReadLine<'a, T: TerminalIo> {
+    active: Option<ActiveRead<'a, T>>,
+    current_keymap: crate::keymap::KeyMapName,
+    editing_mode: Option<String>,
+    pending_input: Option<Vec<u8>>,
+    pending_events: Option<VecDeque<TerminalEvent>>,
+    pending_macro_replay: Option<Vec<u8>>,
+    pending_initial_line: Option<Vec<u8>>,
+    history_cursor: Option<HistoryCursorState>,
 }
 
 /// Read-only view of an active line read.
@@ -111,6 +132,36 @@ impl<T: TerminalIo> Editor<T> {
 }
 
 impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
+    /// Suspend this read so a nested event-loop read can use the same editor.
+    ///
+    /// The terminal is restored while suspended. The returned value owns the
+    /// outer editing state and saved input queues; start and finish the nested
+    /// session before calling [`SuspendedReadLine::resume`]. The outer key and
+    /// line deadlines remain absolute and continue to elapse while suspended.
+    /// Dropping the suspended value cancels the outer read.
+    pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T>, ReadlineError> {
+        let mut active = self.take_active()?;
+        active.cleanup.suspend()?;
+        let editor = &mut *active.cleanup.editor;
+        let current_keymap = editor.keymap.current().clone();
+        let editing_mode = editor.variables.get("editing-mode").cloned();
+        let pending_input = Some(std::mem::take(&mut editor.pending_input));
+        let pending_events = Some(std::mem::take(&mut editor.pending_events));
+        let pending_macro_replay = Some(std::mem::take(&mut editor.pending_macro_replay));
+        let pending_initial_line = editor.pending_initial_line.take();
+        let history_cursor = Some(editor.history.cursor_state());
+        Ok(SuspendedReadLine {
+            active: Some(active),
+            current_keymap,
+            editing_mode,
+            pending_input,
+            pending_events,
+            pending_macro_replay,
+            pending_initial_line,
+            history_cursor,
+        })
+    }
+
     /// Return the current line, point, and mark without changing the read.
     ///
     /// The snapshot reflects the current state after startup, processed input,
@@ -311,12 +362,117 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     }
 }
 
+impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
+    /// Start a nested host-driven read on the same editor.
+    ///
+    /// Drop or complete the returned session before resuming the outer read.
+    pub fn start_nested_read_line(
+        &mut self,
+        prompt: Prompt,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
+        active.cleanup.editor.start_read_line(prompt, hooks)
+    }
+
+    /// Resume and redraw the outer read after the nested session ends.
+    pub fn resume(mut self) -> Result<ReadLineSession<'a, T>, ReadlineError> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
+        Self::restore_queued_state(
+            active,
+            &mut self.pending_input,
+            &mut self.pending_events,
+            &mut self.pending_macro_replay,
+            &mut self.pending_initial_line,
+        );
+        {
+            let editor = &mut *active.cleanup.editor;
+            editor.keymap.set_current(self.current_keymap.clone());
+            if let Some(editing_mode) = self.editing_mode.take() {
+                editor
+                    .variables
+                    .insert("editing-mode".to_owned(), editing_mode);
+            }
+            if let Some(history_cursor) = self.history_cursor.take() {
+                let removed = editor.history.restore_cursor_state(history_cursor);
+                active.state.shift_history_indices(removed);
+            }
+            editor.restore_persistent_state(&mut active.state);
+            active.state.display.rendered_rows = 0;
+            active.state.display.rendered_cursor_row = 0;
+            active.state.display.last_terminal_size = None;
+        }
+        active.cleanup.resume()?;
+        active.cleanup.editor.render(&mut active.state)?;
+        Ok(ReadLineSession {
+            active: self.active.take(),
+        })
+    }
+
+    fn restore_queued_state(
+        active: &mut ActiveRead<'a, T>,
+        pending_input: &mut Option<Vec<u8>>,
+        pending_events: &mut Option<VecDeque<TerminalEvent>>,
+        pending_macro_replay: &mut Option<Vec<u8>>,
+        pending_initial_line: &mut Option<Vec<u8>>,
+    ) {
+        let editor = &mut *active.cleanup.editor;
+        if let Some(mut saved) = pending_input.take() {
+            saved.extend(std::mem::take(&mut editor.pending_input));
+            editor.pending_input = saved;
+        }
+        if let Some(mut saved) = pending_events.take() {
+            saved.append(&mut editor.pending_events);
+            editor.pending_events = saved;
+        }
+        if let Some(mut saved) = pending_macro_replay.take() {
+            saved.extend(std::mem::take(&mut editor.pending_macro_replay));
+            editor.pending_macro_replay = saved;
+        }
+        if let Some(saved) = pending_initial_line.take() {
+            editor.pending_initial_line = Some(saved);
+        }
+    }
+}
+
+impl<T: TerminalIo> Drop for SuspendedReadLine<'_, T> {
+    fn drop(&mut self) {
+        if let Some(active) = self.active.as_mut() {
+            Self::restore_queued_state(
+                active,
+                &mut self.pending_input,
+                &mut self.pending_events,
+                &mut self.pending_macro_replay,
+                &mut self.pending_initial_line,
+            );
+        }
+    }
+}
+
 struct ReadCleanup<'a, T: TerminalIo> {
     editor: &'a mut Editor<T>,
     armed: bool,
 }
 
 impl<T: TerminalIo> ReadCleanup<'_, T> {
+    fn suspend(&mut self) -> Result<(), ReadlineError> {
+        self.editor.cleanup_after_signal()?;
+        self.armed = false;
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<(), ReadlineError> {
+        self.armed = true;
+        self.editor.reset_after_signal()?;
+        Ok(())
+    }
+
     fn finish(mut self) -> Result<(), ReadlineError> {
         self.armed = false;
         self.editor.cleanup_after_signal()

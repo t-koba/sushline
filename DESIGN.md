@@ -134,6 +134,16 @@ partial-key deadline; when the line deadline is due, `poll` or `feed` returns
 kept for the next read. `TerminalEvent::Timeout` remains the key-sequence timer
 signal, and the blocking `Editor::read_line` has no line-deadline option.
 
+`ReadLineSession::suspend` moves the active read state into a `SuspendedReadLine`
+token and restores terminal mode. The token starts a nested session on the same
+editor; after that session completes or is dropped, `resume` restores the outer
+keymap, editing-mode setting, history cursor/draft, input queues, and persistent
+editor state, then redraws the outer line. History stays shared and uses the
+editor's auto-add policy, while saved input, replay bytes, and events precede
+nested leftovers. The outer deadline continues to elapse while suspended.
+Dropping the token cancels the outer read and returns its queued input to the
+editor.
+
 These operations redraw synchronously, without consuming host input or exposing
 the terminal backend. Success leaves the read active; an I/O failure ends it and
 runs terminal-mode cleanup, as with `feed` and `poll`. Calls after the session

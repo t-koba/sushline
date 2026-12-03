@@ -86,6 +86,8 @@ jobs:
         run: cargo clippy -p sushline-readline --lib --no-default-features --locked -- -D warnings
       - name: Compile every workspace target for Windows
         run: cargo check --workspace --all-targets --no-default-features --locked
+      - name: Exercise filename stat-path completions on Windows
+        run: cargo test -p sushline-readline --test completion filename_stat_path_rewrite --no-default-features --locked -- --test-threads=1
       - name: Compile the default-feature Bash oracle tests on Windows
         run: cargo check -p sushline-readline --test oracle --locked
       - name: Resolve home directories from environment fallbacks

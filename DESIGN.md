@@ -139,7 +139,8 @@ token, saves editor-level persistent memories, and restores terminal mode. The
 token starts a nested session on the same editor, so both reads share persistent
 kill, search, macro, and vi memories; after that session completes or is dropped,
 `resume` restores the outer keymap, editing-mode setting, history cursor/draft,
-input queues, and current persistent editor state, then redraws the outer line.
+input queues, and current persistent editor state, then redraws the outer line
+and any active completion confirmation or pager prompt without advancing it.
 History stays shared and uses the editor's auto-add policy, while saved input,
 replay bytes, and events precede nested leftovers. The outer deadline continues
 to elapse while suspended.

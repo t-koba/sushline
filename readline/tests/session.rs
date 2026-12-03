@@ -838,6 +838,7 @@ fn nested_read_preserves_outer_mark_and_undo_history() {
 fn nested_read_preserves_completion_confirmation_and_pager_state() {
     for (show_matches, answer) in [(false, b"n\r".as_slice()), (true, b"q\r")] {
         let mut editor = completion_editor();
+        let output = editor.terminal_mut().capture_output();
         let mut hooks = Completions;
         let mut outer = editor
             .start_read_line(Prompt::new("outer> "), &mut hooks)
@@ -860,7 +861,27 @@ fn nested_read_preserves_completion_confirmation_and_pager_state() {
         );
         drop(nested);
 
+        let output_len = output.lock().unwrap().len();
         let mut outer = suspended.resume().unwrap();
+        let restored = output.lock().unwrap().clone();
+        let prompt = if show_matches {
+            "--More--"
+        } else {
+            "Display all 2 possibilities? (y or n)"
+        };
+        let resumed_frame = &restored[output_len..];
+        assert!(
+            resumed_frame.contains("outer> "),
+            "outer line was not redrawn after resume (show_matches={show_matches}): {restored:?}"
+        );
+        assert!(
+            resumed_frame.contains(prompt),
+            "outer prompt was not redrawn after resume (show_matches={show_matches}): {restored:?}"
+        );
+        if show_matches {
+            assert!(!resumed_frame.contains("first"));
+            assert!(!resumed_frame.contains("second"));
+        }
         assert_eq!(
             outer.feed(bytes(answer), &mut hooks).unwrap(),
             Poll::Ready(ReadlineResult::Line(Vec::new())),

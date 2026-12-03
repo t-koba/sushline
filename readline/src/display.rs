@@ -184,6 +184,15 @@ where
         self.render_line(state)
     }
 
+    pub(super) fn render_session_frame(&mut self, state: &mut EditorState) -> io::Result<()> {
+        self.render_line(state)?;
+        if state.completion.display.is_some() {
+            self.move_below_rendered_line(state)?;
+            self.show_completion_prompt(state)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn write_session_message(
         &mut self,
         state: &mut EditorState,
@@ -195,12 +204,7 @@ where
         // Start a new frame so redisplay never clears the posted text.
         state.display.rendered_rows = 0;
         state.display.rendered_cursor_row = 0;
-        self.render_line(state)?;
-        if state.completion.display.is_some() {
-            self.move_below_rendered_line(state)?;
-            self.show_completion_prompt(state)?;
-        }
-        Ok(())
+        self.render_session_frame(state)
     }
 
     fn render_line(&mut self, state: &mut EditorState) -> io::Result<()> {

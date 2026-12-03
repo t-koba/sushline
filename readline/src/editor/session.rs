@@ -389,7 +389,8 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
         active.cleanup.editor.start_read_line(prompt, hooks)
     }
 
-    /// Resume and redraw the outer read after the nested session ends.
+    /// Resume and redraw the outer read after the nested session ends, including
+    /// any active completion confirmation or pager prompt without advancing it.
     pub fn resume(mut self) -> Result<ReadLineSession<'a, T>, ReadlineError> {
         let active = self
             .active
@@ -420,7 +421,10 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
             active.state.display.last_terminal_size = None;
         }
         active.cleanup.resume()?;
-        active.cleanup.editor.render(&mut active.state)?;
+        active
+            .cleanup
+            .editor
+            .render_session_frame(&mut active.state)?;
         Ok(ReadLineSession {
             active: self.active.take(),
         })

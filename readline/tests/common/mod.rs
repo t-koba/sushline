@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::io;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use readline::{TerminalEvent, TerminalIo, TerminalSize};
@@ -11,6 +12,7 @@ pub struct MemoryTerminal {
     pub fail_on_write: Option<&'static str>,
     pub restores: usize,
     pub out: String,
+    shared_out: Option<Arc<Mutex<String>>>,
     pub diagnostic_bytes: Vec<u8>,
     pub columns: u16,
     pub rows: u16,
@@ -23,6 +25,21 @@ pub struct MemoryTerminal {
 }
 
 impl MemoryTerminal {
+    // The session test reads output while the active session borrows its editor.
+    #[allow(dead_code)]
+    pub fn capture_output(&mut self) -> Arc<Mutex<String>> {
+        let output = Arc::new(Mutex::new(self.out.clone()));
+        self.shared_out = Some(output.clone());
+        output
+    }
+
+    fn write_output(&mut self, text: &str) {
+        self.out.push_str(text);
+        if let Some(output) = &self.shared_out {
+            output.lock().unwrap().push_str(text);
+        }
+    }
+
     pub fn with_events(events: Vec<TerminalEvent>) -> Self {
         Self {
             events: events.into(),
@@ -30,6 +47,7 @@ impl MemoryTerminal {
             fail_on_write: None,
             restores: 0,
             out: String::new(),
+            shared_out: None,
             diagnostic_bytes: Vec::new(),
             columns: 80,
             rows: 24,
@@ -62,12 +80,12 @@ impl TerminalIo for MemoryTerminal {
         if self.fail_on_write == Some(text) {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        self.out.push_str(text);
+        self.write_output(text);
         Ok(())
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.out.push_str(&String::from_utf8_lossy(bytes));
+        self.write_output(&String::from_utf8_lossy(bytes));
         Ok(())
     }
 
@@ -98,7 +116,7 @@ impl TerminalIo for MemoryTerminal {
 
     fn clear_display(&mut self) -> io::Result<()> {
         self.cleared_screen += 1;
-        self.out.push_str("\r\x1b[J");
+        self.write_output("\r\x1b[J");
         Ok(())
     }
 

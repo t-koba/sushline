@@ -416,8 +416,10 @@ shell-dequoted filename word only when built-in filesystem lookup is selected
 after any applicable programmable or application-default provider declines.
 Its returned bytes affect lookup paths and prefixes only; the request, byte
 range, quote metadata, and candidate spellings are not rewritten. Results
-retain filesystem basenames and the original typed directory spelling; `None`
-preserves the default. `Hooks::rewrite_filename_prefix` then changes only the
+retain filesystem basenames and the original typed directory spelling. Directory
+and visible-stat markers for unchanged matches use the filesystem entries found
+by lookup, not the typed alias. `None` preserves the default.
+`Hooks::rewrite_filename_prefix` then changes only the
 already-dequoted basename prefix, without changing the directory or match
 spellings; it is a narrow counterpart to `rl_completion_rewrite_hook`. Neither
 hook rewrites application-provided candidates or arbitrary completion words.

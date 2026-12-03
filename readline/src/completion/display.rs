@@ -134,7 +134,10 @@ pub(crate) fn merge_completion_options(
     target.action = target.action.or(source.action);
 }
 
-pub(crate) fn apply_extended_completion_options(response: &mut CompletionResponse) {
+pub(super) fn apply_extended_completion_options(
+    response: &mut CompletionResponse,
+    matches: &mut FilenameMatches,
+) {
     if let Some(prefix) = &response.options.filter_prefix {
         response
             .candidates
@@ -158,6 +161,9 @@ pub(crate) fn apply_extended_completion_options(response: &mut CompletionRespons
             .replacement_suffix
             .as_deref()
             .unwrap_or(b"");
+        if !prefix_bytes.is_empty() || !suffix_bytes.is_empty() {
+            matches.clear();
+        }
         for candidate in &mut response.candidates {
             let mut replacement_bytes = Vec::with_capacity(
                 prefix_bytes.len() + candidate.replacement_bytes().len() + suffix_bytes.len(),
@@ -312,9 +318,9 @@ fn ls_color_named_code(name: &str) -> Option<String> {
 
 // Editor-backed completion display and paging.
 
-use crate::completion::builtin::visible_stats_marker_bytes;
 use crate::completion::filename::{
-    FilenameOptions, filename_directory_completion, filename_display_name, filename_ls_color_code,
+    FilenameMatches, filename_directory_completion, filename_display_name, filename_ls_color_code,
+    filename_visible_stats_marker,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::state::EditorState;
@@ -324,9 +330,16 @@ use crate::variables::BoolVariable;
 const MORE_PROMPT: &str = "--More--";
 
 #[derive(Debug)]
+pub(crate) struct PendingFilenameDisplay {
+    response: CompletionResponse,
+    word: Vec<u8>,
+    matches: FilenameMatches,
+}
+
+#[derive(Debug)]
 pub(crate) enum CompletionDisplay {
     Confirm {
-        filenames: Option<(CompletionResponse, Vec<u8>)>,
+        filenames: Option<Box<PendingFilenameDisplay>>,
         items: Vec<String>,
     },
     More(std::vec::IntoIter<String>),
@@ -336,14 +349,15 @@ impl<T> Editor<T>
 where
     T: TerminalIo,
 {
-    pub(crate) fn display_completions_for_word(
+    pub(super) fn display_completions_for_word(
         &mut self,
         state: &mut EditorState,
         response: &CompletionResponse,
         word: &[u8],
+        matches: &FilenameMatches,
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        self.display_completions_for_word_impl(state, response, word, hooks, true)
+        self.display_completions_for_word_impl(state, response, word, matches, hooks, true)
     }
 
     /// Lists candidates without asking whether to display a large set.
@@ -355,7 +369,14 @@ where
         word: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        self.display_completions_for_word_impl(state, response, word, hooks, false)
+        self.display_completions_for_word_impl(
+            state,
+            response,
+            word,
+            &FilenameMatches::new(),
+            hooks,
+            false,
+        )
     }
 
     fn display_completions_for_word_impl(
@@ -363,6 +384,7 @@ where
         state: &mut EditorState,
         response: &CompletionResponse,
         word: &[u8],
+        matches: &FilenameMatches,
         hooks: &mut impl Hooks,
         confirm_many: bool,
     ) -> Result<(), ReadlineError> {
@@ -371,7 +393,7 @@ where
             return Ok(());
         }
 
-        let items = self.completion_display_items(response, word);
+        let items = self.completion_display_items(response, word, matches);
         let display_items = CompletionDisplayItems::new(&items);
         let terminal_width = self.completion_display_width(state);
         if let Some(text) = hooks.display_completion_matches(CompletionDisplayContext {
@@ -396,10 +418,13 @@ where
             && response.candidates.len() > 1
             && response.candidates.len() >= query_items as usize
         {
-            let filenames = response
-                .options
-                .filenames
-                .then(|| (response.clone(), word.to_vec()));
+            let filenames = response.options.filenames.then(|| {
+                Box::new(PendingFilenameDisplay {
+                    response: response.clone(),
+                    word: word.to_vec(),
+                    matches: matches.clone(),
+                })
+            });
             state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
             self.show_completion_prompt(state)?;
             return Ok(());
@@ -434,8 +459,12 @@ where
                 b'n' | b'N' => self.write_tracked_newline(state).map_err(Into::into),
                 b'y' | b'Y' | b' ' => {
                     // Geometry and filename decorations can change while waiting.
-                    if let Some((response, word)) = filenames {
-                        items = self.completion_display_items(&response, &word);
+                    if let Some(filenames) = filenames {
+                        items = self.completion_display_items(
+                            &filenames.response,
+                            &filenames.word,
+                            &filenames.matches,
+                        );
                     }
                     self.write_tracked_newline(state)?;
                     self.show_completion_items(
@@ -533,7 +562,13 @@ where
         self.terminal.flush()
     }
 
-    fn completion_display_items(&self, response: &CompletionResponse, word: &[u8]) -> Vec<String> {
+    fn completion_display_items(
+        &self,
+        response: &CompletionResponse,
+        word: &[u8],
+        matches: &FilenameMatches,
+    ) -> Vec<String> {
+        let filename_options = response.options.filenames.then(|| self.filename_options());
         let mut items = response
             .candidates
             .iter()
@@ -549,12 +584,14 @@ where
                             self.render_completion_bytes(candidate.replacement_bytes())
                         }
                     });
-                if response.options.filenames
+                let metadata = matches.get(candidate.replacement_bytes());
+                if let Some(options) = &filename_options
                     && !item.contains("\x1b[")
                     && let Some(directory) = filename_directory_completion(
                         word,
                         candidate.replacement_bytes(),
-                        &FilenameOptions::from_variables(&self.variables),
+                        options,
+                        metadata,
                     )
                     && directory.display_slash
                     && !item.ends_with('/')
@@ -577,7 +614,8 @@ where
                 }
                 if self.variable_is_on("visible-stats")
                     && response.options.filenames
-                    && let Some(marker) = visible_stats_marker_bytes(candidate.replacement_bytes())
+                    && let Some(marker) =
+                        filename_visible_stats_marker(candidate.replacement_bytes(), metadata)
                     && !item.ends_with(marker)
                 {
                     item.push(marker);

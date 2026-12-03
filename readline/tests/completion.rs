@@ -3174,7 +3174,7 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
     assert!(context.found_quote);
     assert_eq!(
         listing,
-        "4\n@/typed-name\n0:13\n@/real-\n@/real-folder\n@/real-one\n@/real-two\n"
+        "4\n@/typed-name\n0:13\n@/real-\n@/real-folder/\n@/real-one\n@/real-two\n"
     );
 
     let mut hooks = FilenameLookupRewrite {
@@ -3199,7 +3199,7 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
         run_filename_rewrite(b"@/typed-name\x0f\r", "export-completions", &mut hooks);
     assert_eq!(accepted, ReadlineResult::Line(b"@/typed-name".to_vec()));
     assert_eq!(hooks.seen, [b"@/typed-name".to_vec()]);
-    assert!(listing.contains("@/real-folder"));
+    assert!(listing.contains("@/real-folder/\n"));
     assert!(!listing.contains("@/real-one"));
 
     let default_directory = tempfile::tempdir().unwrap();
@@ -3242,6 +3242,111 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
         hooks.seen,
         [b"@/typed-name".to_vec(), b"@/typed-name".to_vec()]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn rewritten_directory_alias_keeps_metadata_for_insertion_listing_and_export() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    struct AliasLookup {
+        root: Vec<u8>,
+        replacement: Option<Vec<u8>>,
+    }
+
+    impl Hooks for AliasLookup {
+        fn rewrite_filename_lookup_word(&mut self, word: &[u8]) -> Option<Vec<u8>> {
+            let suffix = word.strip_prefix(b"@/")?;
+            let mut path = self.root.clone();
+            path.push(b'/');
+            path.extend_from_slice(suffix);
+            Some(path)
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            if let Some(replacement) = &self.replacement {
+                for candidate in candidates {
+                    candidate.replacement.clone_from(replacement);
+                    candidate.display = None;
+                }
+            }
+        }
+    }
+
+    fn run(
+        input: &[u8],
+        command: &str,
+        variables: &str,
+        hooks: &mut AliasLookup,
+    ) -> (ReadlineResult, String) {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
+        editor
+            .load_inputrc_str(&format!("{variables}\n\"\\C-o\": {command}"))
+            .unwrap();
+        let result = editor.read_line(Prompt::new("probe> "), hooks).unwrap();
+        (result, editor.terminal().out.clone())
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("child"), "").unwrap();
+    symlink(&folder, directory.path().join("link")).unwrap();
+    let mut hooks = AliasLookup {
+        root: directory.path().as_os_str().as_bytes().to_vec(),
+        replacement: None,
+    };
+
+    let (accepted, _) = run(
+        b"@/fol\x0f\x0f\r",
+        "complete",
+        "set mark-directories on",
+        &mut hooks,
+    );
+    assert_eq!(accepted, ReadlineResult::Line(b"@/folder/child ".to_vec()));
+
+    for (mark_symlinked, expected) in [("on", b"@/link/".as_slice()), ("off", b"@/link")] {
+        let (accepted, _) = run(
+            b"@/li\x0f\r",
+            "complete",
+            &format!("set mark-directories on\nset mark-symlinked-directories {mark_symlinked}"),
+            &mut hooks,
+        );
+        assert_eq!(accepted, ReadlineResult::Line(expected.to_vec()));
+    }
+
+    for command in ["possible-completions", "export-completions"] {
+        let (accepted, output) = run(
+            b"@/fol\x0f\r",
+            command,
+            "set mark-directories off\nset visible-stats on",
+            &mut hooks,
+        );
+        assert_eq!(accepted, ReadlineResult::Line(b"@/fol".to_vec()));
+        assert!(output.contains("folder/"), "{command}: {output:?}");
+    }
+
+    let executable = directory.path().join("filtered-executable");
+    std::fs::write(&executable, "").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    hooks.replacement = Some(executable.as_os_str().as_bytes().to_vec());
+    let (_, output) = run(
+        b"@/fol\x0f\r",
+        "export-completions",
+        "set mark-directories off\nset visible-stats on",
+        &mut hooks,
+    );
+    assert!(output.contains("filtered-executable*"), "{output:?}");
 }
 
 #[test]

@@ -2,6 +2,7 @@ use std::ops::Range;
 
 #[cfg(any(windows, test))]
 use crate::buffer::completion_word_start;
+use crate::completion::filename::FilenameMatches;
 use crate::state::EditorState;
 
 #[derive(Clone, Debug)]
@@ -19,6 +20,8 @@ pub(crate) struct CompletionEdit {
     // replacement range continue to describe the entire original word.
     pub(super) filename_segment: Option<FilenameSegment>,
     pub(super) builtin_filename_completion: bool,
+    // Unmatched replacements still use the spelling-based stat fallback.
+    pub(super) filename_matches: FilenameMatches,
     #[cfg(windows)]
     filename_prefix: Range<usize>,
     // Native bounds apply only after callbacks decline. Retain their original
@@ -159,6 +162,7 @@ pub(super) fn completion_edit(
         point: state.buffer.byte_point(),
         filename_segment: None,
         builtin_filename_completion: false,
+        filename_matches: FilenameMatches::new(),
         #[cfg(windows)]
         filename_prefix: retained_completion_prefix(
             bytes,

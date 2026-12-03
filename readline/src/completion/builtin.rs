@@ -1,79 +1,14 @@
 use crate::completion::filename::{
-    FilenameOptions, complete_filenames_bytes, complete_filenames_in_context, expand_tilde_bytes,
-    filename_matches_response, filenames_response, is_executable_file, join_display_dir,
-    os_str_to_completion_bytes, path_from_bytes, split_word_path_bytes,
+    FilenameMatches, FilenameOptions, complete_filenames_bytes, filename_matches_response,
+    filenames_response, is_executable_file, join_display_dir, os_str_to_completion_bytes,
+    split_word_path_bytes,
 };
-use crate::completion::{
-    CompletionCandidate, CompletionContext, CompletionOptions, CompletionRequest,
-    CompletionResponse,
-};
+use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
 use crate::hooks::Hooks;
 use crate::variables::Variables;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-pub(crate) fn visible_stats_marker_bytes(replacement: &[u8]) -> Option<char> {
-    let trimmed = trim_trailing_slashes(replacement);
-    let expanded = expand_tilde_bytes(trimmed);
-    let path = path_from_bytes(&expanded)?;
-    let metadata = path.symlink_metadata().ok()?;
-    let file_type = metadata.file_type();
-    if file_type.is_dir() {
-        Some('/')
-    } else if file_type.is_symlink() {
-        Some('@')
-    } else if is_executable_file(&path) {
-        Some('*')
-    } else {
-        visible_stats_marker_for_platform(&file_type)
-    }
-}
-
-fn trim_trailing_slashes(replacement: &[u8]) -> &[u8] {
-    let end = replacement
-        .iter()
-        .rposition(|byte| *byte != b'/')
-        .map(|pos| pos + 1)
-        .unwrap_or(0);
-    &replacement[..end]
-}
-
-#[cfg(unix)]
-pub(super) fn visible_stats_marker_for_platform(file_type: &fs::FileType) -> Option<char> {
-    use std::os::unix::fs::FileTypeExt;
-    if file_type.is_socket() {
-        Some('=')
-    } else if file_type.is_fifo() {
-        Some('|')
-    } else {
-        None
-    }
-}
-
-#[cfg(not(unix))]
-pub(super) fn visible_stats_marker_for_platform(_file_type: &fs::FileType) -> Option<char> {
-    None
-}
-
-pub(super) fn default_application_completion(
-    request: &CompletionRequest,
-    hooks: &mut impl Hooks,
-    variables: &Variables,
-    filename_context: &CompletionContext,
-) -> (CompletionResponse, bool) {
-    if let Some(response) = hooks.default_complete(request) {
-        return (response, false);
-    }
-    (
-        complete_filenames_in_context(
-            filename_context,
-            &FilenameOptions::from_variables(variables),
-            hooks,
-        ),
-        true,
-    )
-}
 
 pub(super) fn complete_commands_bytes(word: &[u8]) -> CompletionResponse {
     let mut candidates = Vec::new();
@@ -318,6 +253,7 @@ pub(crate) fn glob_complete_bytes(
     word: &[u8],
     hooks: &mut impl Hooks,
     variables: &Variables,
+    metadata: &mut FilenameMatches,
 ) -> CompletionResponse {
     use crate::completion::filename::{
         glob_match_filename_bytes, os_str_to_completion_bytes, path_from_bytes,
@@ -326,7 +262,12 @@ pub(crate) fn glob_complete_bytes(
         return filename_matches_response(matches);
     }
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
-        return complete_filenames_bytes(word, &FilenameOptions::from_variables(variables), hooks);
+        return complete_filenames_bytes(
+            word,
+            &FilenameOptions::from_variables(variables),
+            hooks,
+            metadata,
+        );
     }
     let (dir_bytes, pattern, display_dir) = split_word_path_bytes(word);
     let Some(dir) = path_from_bytes(&dir_bytes) else {

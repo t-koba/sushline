@@ -229,7 +229,13 @@ where
             return Ok(());
         }
         if response.options.action == Some(CompletionAction::DisplayOnly) {
-            self.display_completions_for_word(state, &response, edit.matching_word(), hooks)?;
+            self.display_completions_for_word(
+                state,
+                &response,
+                edit.matching_word(),
+                &edit.filename_matches,
+                hooks,
+            )?;
             return Ok(());
         }
         let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
@@ -598,7 +604,13 @@ where
                 self.ding()?;
             }
             if should_display {
-                self.display_completions_for_word(state, &response, edit.matching_word(), hooks)?;
+                self.display_completions_for_word(
+                    state,
+                    &response,
+                    edit.matching_word(),
+                    &edit.filename_matches,
+                    hooks,
+                )?;
             }
             state.completion.last_attempt = Some(CompletionAttemptState {
                 completion_type,
@@ -940,6 +952,7 @@ where
                 edit.matching_word(),
                 candidate.replacement_bytes(),
                 &self.filename_options(),
+                edit.filename_matches.get(candidate.replacement_bytes()),
             )
         } else {
             None

@@ -56,6 +56,7 @@ fn default_filename_completion_generates_candidates() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-file"));
@@ -202,6 +203,7 @@ fn filename_completion_preserves_non_utf8_names_as_raw_bytes() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(
@@ -225,6 +227,7 @@ fn filename_completion_honors_mark_directories_and_map_case() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-dir"));
@@ -247,6 +250,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -263,6 +267,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -274,6 +279,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -303,6 +309,7 @@ fn raw_filename_completion_does_not_append_space_after_marked_directory() {
         &word,
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -386,6 +393,7 @@ fn default_completion_leaves_application_context_to_hook() {
         &command.context.word,
         &command.context,
         &mut CompletionApplicationHook,
+        &mut FilenameMatches::new(),
     );
     assert_eq!(
         command_response.candidates[0].replacement.as_slice(),
@@ -398,6 +406,7 @@ fn default_completion_leaves_application_context_to_hook() {
         &filename.context.word,
         &filename.context,
         &mut (),
+        &mut FilenameMatches::new(),
     );
     assert!(
         filename_response
@@ -406,8 +415,13 @@ fn default_completion_leaves_application_context_to_hook() {
             .any(|candidate| candidate.replacement.ends_with(b"alpha-file"))
     );
     let bare = request(b"sudo sushline-c", 5);
-    let (bare_response, _) =
-        line.default_completion(&bare, &bare.context.word, &bare.context, &mut ());
+    let (bare_response, _) = line.default_completion(
+        &bare,
+        &bare.context.word,
+        &bare.context,
+        &mut (),
+        &mut FilenameMatches::new(),
+    );
     assert!(
         !bare_response
             .candidates
@@ -632,6 +646,7 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
         format!("{}/*", dir.path().display()).as_bytes(),
         &mut hooks,
         line.variables(),
+        &mut FilenameMatches::new(),
     );
     assert!(
         response
@@ -643,6 +658,7 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
         format!("{}/.*", dir.path().display()).as_bytes(),
         &mut hooks,
         line.variables(),
+        &mut FilenameMatches::new(),
     );
     assert!(
         response
@@ -1113,12 +1129,12 @@ fn visible_stats_marker_uses_raw_bytes_for_non_utf8_paths() {
     let mut replacement = dir.path().as_os_str().as_bytes().to_vec();
     replacement.push(b'/');
     replacement.extend_from_slice(&[b'v', 0xff]);
-    assert_eq!(visible_stats_marker_bytes(&replacement), Some('*'));
+    assert_eq!(filename_visible_stats_marker(&replacement, None), Some('*'));
     let mut with_slash = replacement.clone();
     with_slash.push(b'/');
-    assert_eq!(visible_stats_marker_bytes(&with_slash), Some('*'));
+    assert_eq!(filename_visible_stats_marker(&with_slash, None), Some('*'));
     let dir_name = dir.path().as_os_str().as_bytes().to_vec();
-    assert_eq!(visible_stats_marker_bytes(&dir_name), Some('/'));
+    assert_eq!(filename_visible_stats_marker(&dir_name, None), Some('/'));
 }
 
 #[cfg(windows)]

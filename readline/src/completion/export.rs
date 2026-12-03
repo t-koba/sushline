@@ -1,9 +1,9 @@
-use crate::completion::builtin::visible_stats_marker_bytes;
 use crate::completion::display::{
     dedup_completion_response, response_common_prefix_bytes, sort_completion_response,
 };
 use crate::completion::filename::{
-    FilenameOptions, escape_filename_control_bytes, filename_directory_completion,
+    FilenameMetadata, FilenameOptions, escape_filename_control_bytes,
+    filename_directory_completion, filename_visible_stats_marker,
 };
 use crate::completion::{CompletionCandidate, CompletionType};
 use crate::editor::{Editor, ReadlineError};
@@ -46,12 +46,19 @@ where
         let visible_stats = self.variable_is_on("visible-stats");
         let mut matches = Vec::new();
         if let Some(prefix) = prefix.filter(|_| response.candidates.len() > 1) {
+            let prefix_metadata = edit.filename_matches.get(prefix.as_slice()).filter(|_| {
+                response
+                    .candidates
+                    .iter()
+                    .any(|candidate| candidate.replacement_bytes() == prefix)
+            });
             matches.push(exported_candidate_bytes(
                 &edit.word_bytes,
                 &prefix,
                 response.options.filenames,
                 &filename_options,
                 visible_stats,
+                prefix_metadata,
             ));
         }
         matches.extend(response.candidates.iter().map(|candidate| {
@@ -61,6 +68,7 @@ where
                 response.options.filenames,
                 &filename_options,
                 visible_stats,
+                edit.filename_matches.get(candidate.replacement_bytes()),
             )
         }));
         self.move_below_rendered_line(state)?;
@@ -123,19 +131,20 @@ fn exported_candidate_bytes(
     filenames: bool,
     options: &FilenameOptions,
     visible_stats: bool,
+    metadata: Option<&FilenameMetadata>,
 ) -> Vec<u8> {
     let mut exported = candidate.to_vec();
     if !filenames {
         return exported;
     }
     let marker = visible_stats
-        .then(|| visible_stats_marker_bytes(candidate))
+        .then(|| filename_visible_stats_marker(candidate, metadata))
         .flatten();
     match marker {
         Some('/') => append_exported_slash(&mut exported),
         Some(marker) => exported.push(marker as u8),
         None if options.mark_directories
-            && filename_directory_completion(word, candidate, options).is_some() =>
+            && filename_directory_completion(word, candidate, options, metadata).is_some() =>
         {
             append_exported_slash(&mut exported);
         }
@@ -187,7 +196,7 @@ mod tests {
         let word = format!("{}/match-", root.path().display()).into_bytes();
         let record = |path: &std::path::Path, options: &FilenameOptions, visible_stats| {
             let path = path.as_os_str().as_bytes();
-            exported_candidate_bytes(&word, path, true, options, visible_stats)
+            exported_candidate_bytes(&word, path, true, options, visible_stats, None)
         };
 
         for mark_symlinked_directories in ["off", "on"] {
@@ -249,6 +258,7 @@ mod tests {
                 true,
                 options,
                 visible_stats,
+                None,
             )
         };
 
@@ -282,6 +292,7 @@ mod tests {
                 false,
                 &options,
                 true,
+                None,
             ),
             executable_record.as_bytes()
         );
@@ -307,16 +318,16 @@ mod tests {
             expected.extend_from_slice(escaped);
             expected.push(b'a');
             assert_eq!(
-                exported_candidate_bytes(b"./mat", &candidate, true, &options, false),
+                exported_candidate_bytes(b"./mat", &candidate, true, &options, false, None),
                 expected,
             );
         }
         assert_eq!(
-            exported_candidate_bytes(b"./mat", b"./match-\xff", true, &options, false),
+            exported_candidate_bytes(b"./mat", b"./match-\xff", true, &options, false, None),
             b"./match-\xff",
         );
         assert_eq!(
-            exported_candidate_bytes(b"./mat", b"./match-\n", false, &options, false),
+            exported_candidate_bytes(b"./mat", b"./match-\n", false, &options, false, None),
             b"./match-\n",
         );
     }

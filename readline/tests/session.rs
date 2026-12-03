@@ -660,6 +660,39 @@ fn nested_read_restores_outer_raw_edit_and_shares_history() {
 }
 
 #[test]
+fn nested_read_preserves_the_outer_kill_ring_when_resumed() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("\"\\C-u\": unix-line-discard")
+        .unwrap();
+    let mut hooks = ();
+    let mut outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"abc\x15"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(outer.snapshot().unwrap().line, b"");
+
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        nested.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"\x19\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abc".to_vec()))
+    );
+}
+
+#[test]
 fn nested_read_preserves_queued_input_and_events_for_the_outer_session() {
     let mut editor = editor(24);
     editor.set_sigint_policy(SigintPolicy::Interrupted);

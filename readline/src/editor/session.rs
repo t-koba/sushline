@@ -135,13 +135,16 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// Suspend this read so a nested event-loop read can use the same editor.
     ///
     /// The terminal is restored while suspended. The returned value owns the
-    /// outer editing state and saved input queues; start and finish the nested
-    /// session before calling [`SuspendedReadLine::resume`]. The outer key and
+    /// outer editing state and saved input queues; editor-level persistent
+    /// memories are saved before the nested session starts so both reads share
+    /// them. Start and finish the nested session before calling
+    /// [`SuspendedReadLine::resume`]. The outer key and
     /// line deadlines remain absolute and continue to elapse while suspended.
     /// Dropping the suspended value cancels the outer read.
     pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T>, ReadlineError> {
         let mut active = self.take_active()?;
         active.cleanup.suspend()?;
+        active.cleanup.editor.save_persistent_state(&active.state);
         let editor = &mut *active.cleanup.editor;
         let current_keymap = editor.keymap.current().clone();
         let editing_mode = editor.variables.get("editing-mode").cloned();

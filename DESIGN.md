@@ -135,12 +135,14 @@ kept for the next read. `TerminalEvent::Timeout` remains the key-sequence timer
 signal, and the blocking `Editor::read_line` has no line-deadline option.
 
 `ReadLineSession::suspend` moves the active read state into a `SuspendedReadLine`
-token and restores terminal mode. The token starts a nested session on the same
-editor; after that session completes or is dropped, `resume` restores the outer
-keymap, editing-mode setting, history cursor/draft, input queues, and persistent
-editor state, then redraws the outer line. History stays shared and uses the
-editor's auto-add policy, while saved input, replay bytes, and events precede
-nested leftovers. The outer deadline continues to elapse while suspended.
+token, saves editor-level persistent memories, and restores terminal mode. The
+token starts a nested session on the same editor, so both reads share persistent
+kill, search, macro, and vi memories; after that session completes or is dropped,
+`resume` restores the outer keymap, editing-mode setting, history cursor/draft,
+input queues, and current persistent editor state, then redraws the outer line.
+History stays shared and uses the editor's auto-add policy, while saved input,
+replay bytes, and events precede nested leftovers. The outer deadline continues
+to elapse while suspended.
 Dropping the token cancels the outer read and returns its queued input to the
 editor.
 

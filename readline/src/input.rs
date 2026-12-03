@@ -105,13 +105,13 @@ where
                     return Ok(EditorOutcome::Continue);
                 };
                 self.handle_completion_byte(state, byte)?;
-                if state.completion.display.is_none() && !state.input.interrupted {
-                    if let Some(outcome) = self.resume_command_after_completion(state, hooks)?
-                        && !matches!(outcome, EditorOutcome::Continue)
-                    {
-                        state.input.key_dispatch_remainder.extend_from_slice(rest);
-                        return Ok(outcome);
-                    }
+                if state.completion.display.is_none()
+                    && !state.input.interrupted
+                    && let Some(outcome) = self.resume_command_after_completion(state, hooks)?
+                    && !matches!(outcome, EditorOutcome::Continue)
+                {
+                    state.input.key_dispatch_remainder.extend_from_slice(rest);
+                    return Ok(outcome);
                 }
                 if state.input.interrupted {
                     return Ok(EditorOutcome::Continue);

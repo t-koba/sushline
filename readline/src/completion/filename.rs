@@ -123,14 +123,14 @@ impl CompletionFileKind {
         }
     }
 
+    fn is_directory(self) -> bool {
+        matches!(self, Self::Directory | Self::Symlink { to_directory: true })
+    }
+
     fn directory(self, opts: &FilenameOptions) -> Option<DirectoryCompletion> {
-        let symlink = match self {
-            Self::Directory => false,
-            Self::Symlink { to_directory: true } => true,
-            _ => return None,
-        };
-        Some(DirectoryCompletion {
-            append_slash: opts.mark_directories && (!symlink || opts.mark_symlinked_directories),
+        self.is_directory().then_some(DirectoryCompletion {
+            append_slash: opts.mark_directories
+                && (self == Self::Directory || opts.mark_symlinked_directories),
         })
     }
 }
@@ -277,16 +277,13 @@ fn complete_filenames_with_tilde_context(
 
             let path = dir.join(os_name);
             let kind = CompletionFileKind::read(&path);
+            if directories_only && !kind.is_directory() {
+                continue;
+            }
             let replacement = join_display_dir(&display_dir, name);
-            let metadata = FilenameMetadata::Filesystem {
-                path: path.clone(),
-                kind,
-            };
-            // Preserve directory suffixes in built-in candidate labels while
-            // applying the same path override used later for insertion and
-            // display. The cached kind remains the fallback when the hook
-            // declines or the platform path cannot be represented as bytes.
-            let classified_kind = if directories_only || opts.mark_directories {
+            let metadata = FilenameMetadata::Filesystem { path, kind };
+            // The stat path override affects suffix classification, not matching.
+            let classified_kind = if opts.mark_directories {
                 filename_stat_kind(
                     &display_word,
                     &replacement,
@@ -299,10 +296,7 @@ fn complete_filenames_with_tilde_context(
             } else {
                 kind
             };
-            let is_directory = classified_kind.directory(opts).is_some();
-            if directories_only && !is_directory {
-                continue;
-            }
+            let is_directory = classified_kind.is_directory();
             directory_candidate_count += usize::from(is_directory);
             let display = (is_directory || !display_dir.is_empty()).then(|| {
                 let mut label = filename_display_name(name);

@@ -2457,6 +2457,62 @@ fn filename_stat_path_rewrite_changes_classification_not_the_candidate() {
     assert_eq!(hooks.seen, [missing.as_slice(); 2]);
 }
 
+#[test]
+fn filename_stat_path_rewrite_does_not_change_dirnames_matches() {
+    struct StatPath {
+        file: String,
+        directory: String,
+        calls: usize,
+    }
+
+    impl Hooks for StatPath {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                options: CompletionOptions {
+                    dirnames: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+
+        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+            self.calls += 1;
+            if path.ends_with(b"match-file") {
+                Some(self.directory.as_bytes().to_vec())
+            } else if path.ends_with(b"match-dir") {
+                Some(self.file.as_bytes().to_vec())
+            } else {
+                None
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("match-file"), b"").unwrap();
+    std::fs::create_dir(root.path().join("match-dir")).unwrap();
+    std::fs::create_dir(root.path().join("other-dir")).unwrap();
+    let parent = root.path().to_str().unwrap().replace('\\', "/");
+    let mut hooks = StatPath {
+        file: format!("{parent}/match-file"),
+        directory: format!("{parent}/match-dir"),
+        calls: 0,
+    };
+    let word = format!("{parent}/match-");
+    let input = format!("'{word}'");
+    let (accepted, exported) = run_filename_rewrite(
+        format!("{input}\x0f\r").as_bytes(),
+        "export-completions\nset mark-directories off\nset visible-stats off",
+        &mut hooks,
+    );
+    assert_eq!(accepted, ReadlineResult::Line(input.as_bytes().to_vec()));
+    assert_eq!(
+        exported,
+        format!("1\n{word}\n0:{}\n{}\n", input.len(), hooks.directory)
+    );
+    assert_eq!(hooks.calls, 0, "directory filtering must not call the hook");
+}
+
 #[cfg(unix)]
 #[test]
 fn filename_stat_path_rewrite_uses_visible_raw_path_for_a_filesystem_alias() {

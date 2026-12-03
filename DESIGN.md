@@ -415,9 +415,19 @@ metadata rules as additional quote syntax. Editing and shell-word commands do
 not use these new policies; raw dynamic-history and spell-correction prefixes
 still use the break set and quoted-break predicate only.
 
+After boundary selection and Bash-style dequoting, `Hooks::rewrite_completion_word`
+runs once per newly generated regular request. `None` leaves the context intact;
+returned bytes replace only `word` for the programmable and application-default
+providers and candidate filter. The editor retains the original raw line, point,
+byte range, quote metadata, key, and completion type. Built-in lookup uses the
+unrewritten context, including native filename bounds on Windows. Candidate
+spellings, edit ranges, and the context passed to `quote_completion` are not
+rewritten. Cycling a saved menu and filtering raw dynamic-history prefixes
+bypass this hook.
+
 When built-in filesystem completion is selected after any applicable
 programmable or application-default provider declines,
-`rewrite_filename_lookup_word` may transform the full
+the separate `rewrite_filename_lookup_word` may transform the full
 shell-dequoted word used for path and prefix matching. The returned bytes do
 not change the request, source range, quote metadata, or candidate spellings;
 results retain filesystem basenames and the typed directory spelling. `None`

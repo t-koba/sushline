@@ -232,6 +232,19 @@ pub trait Hooks {
         .map_err(|err| err.message())
     }
 
+    /// Rewrites the word seen by application completion providers and the candidate filter.
+    ///
+    /// Called once for each newly generated regular completion request, after
+    /// shell dequoting and before [`Self::complete`] or [`Self::default_complete`].
+    /// Return `None` to keep the default word. Only the byte-oriented `word`
+    /// field changes; the raw line, range, and other context fields stay intact.
+    /// Built-in matching, candidate spellings, quoting, and editing do not use
+    /// this rewrite. For built-in filesystem lookup, see
+    /// [`Self::rewrite_filename_lookup_word`].
+    fn rewrite_completion_word(&mut self, _context: &CompletionContext) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Performs programmable completion. `None` means there is no compspec for
     /// this request and sushline should continue with built-in default paths.
     fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
@@ -247,15 +260,18 @@ pub trait Hooks {
     /// Filters the candidates for a completion request, including built-in matches.
     ///
     /// In the regular completion pipeline, called once for each new response
-    /// (even if empty), with the original request context, after fallbacks and
-    /// any completion-option rewriting but before sorting, deduplication, or use
-    /// of the candidates. Cycling a saved menu does not call it again.
+    /// (even if empty), with the same context as the application providers,
+    /// including any [`Self::rewrite_completion_word`] result. This runs after
+    /// fallbacks and completion-option rewriting but before sorting,
+    /// deduplication, or use of the candidates. Cycling a saved menu does not
+    /// call it again.
     ///
     /// `dynamic-complete-history` and `dabbrev-expand` call this hook for a
     /// nonempty word prefix with [`crate::CompletionType::DynamicHistory`] and
     /// deduplicated candidates in reverse history order. They do not call
-    /// [`Self::complete`]. The editor inserts only a common extension of the
-    /// typed prefix; an empty filtered list is treated as no match.
+    /// [`Self::complete`] or [`Self::rewrite_completion_word`]. The editor
+    /// inserts only a common extension of the typed prefix; an empty filtered
+    /// list is treated as no match.
     ///
     /// The default leaves candidates unchanged; response options, quoting, and
     /// insertion remain under editor control.

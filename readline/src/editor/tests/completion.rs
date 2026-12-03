@@ -366,48 +366,38 @@ fn default_completion_leaves_application_context_to_hook() {
             })
         }
     }
-    let mut hooks = CompletionApplicationHook;
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    let (command_response, _) = line.default_completion(
-        &CompletionRequest {
-            context: CompletionContext {
-                line: b"sushline-c".to_vec(),
-                point: 10,
-                word_start: 0,
-                word_end: 10,
-                word: b"sushline-c".to_vec(),
-                quote_character: None,
-                found_quote: false,
-                key: b"\t".to_vec(),
-                completion_type: CompletionType::Complete,
-            },
+    let request = |line: &[u8], word_start| CompletionRequest {
+        context: CompletionContext {
+            line: line.to_vec(),
+            point: line.len(),
+            word_start,
+            word_end: line.len(),
+            word: line[word_start..].to_vec(),
+            quote_character: None,
+            found_quote: false,
+            key: b"\t".to_vec(),
+            completion_type: CompletionType::Complete,
         },
-        &mut hooks,
-        None,
+    };
+    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    let command = request(b"sushline-c", 0);
+    let (command_response, _) = line.default_completion(
+        &command,
+        &command.context.word,
+        &command.context,
+        &mut CompletionApplicationHook,
     );
     assert_eq!(
         command_response.candidates[0].replacement.as_slice(),
         b"app:sushline-c"
     );
 
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    let filename_word = format!("{}/alp", dir.path().display());
+    let filename = request(format!("{}/alp", dir.path().display()).as_bytes(), 0);
     let (filename_response, _) = line.default_completion(
-        &CompletionRequest {
-            context: CompletionContext {
-                line: filename_word.as_bytes().to_vec(),
-                point: filename_word.len(),
-                word_start: 0,
-                word_end: filename_word.len(),
-                word: filename_word.as_bytes().to_vec(),
-                quote_character: None,
-                found_quote: false,
-                key: b"\t".to_vec(),
-                completion_type: CompletionType::Complete,
-            },
-        },
+        &filename,
+        &filename.context.word,
+        &filename.context,
         &mut (),
-        None,
     );
     assert!(
         filename_response
@@ -415,23 +405,9 @@ fn default_completion_leaves_application_context_to_hook() {
             .iter()
             .any(|candidate| candidate.replacement.ends_with(b"alpha-file"))
     );
-    let (bare_response, _) = line.default_completion(
-        &CompletionRequest {
-            context: CompletionContext {
-                line: b"sudo sushline-c".to_vec(),
-                point: 15,
-                word_start: 5,
-                word_end: 15,
-                word: b"sushline-c".to_vec(),
-                quote_character: None,
-                found_quote: false,
-                key: b"\t".to_vec(),
-                completion_type: CompletionType::Complete,
-            },
-        },
-        &mut (),
-        None,
-    );
+    let bare = request(b"sudo sushline-c", 5);
+    let (bare_response, _) =
+        line.default_completion(&bare, &bare.context.word, &bare.context, &mut ());
     assert!(
         !bare_response
             .candidates
@@ -1210,14 +1186,19 @@ fn windows_paths_complete_repeatedly_through_editor_with_shell_escapes() {
         override_quote: bool,
     }
     impl Hooks for Observe {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
-            // Compare callbacks against the unchanged generic scanner, even
-            // when it sees only the suffix after a leading escaped byte.
-            let buffer = crate::buffer::LineBuffer::from_bytes(request.context.line.clone());
+        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            // Compare against the generic scanner, even when it sees only
+            // the suffix after a leading escaped byte.
+            let buffer = crate::buffer::LineBuffer::from_bytes(context.line.clone());
             let (start, end) = buffer.completion_word_bounds(Some(b" \t\n&"));
-            assert!(request.context.word_start == start && request.context.word_end == end);
-            self.words.push(request.context.word.clone());
-            self.request = Some(request.context);
+            assert!(context.word_start == start && context.word_end == end);
+            self.request = Some(context.clone());
+            Some([b"app:", context.word.as_slice()].concat())
+        }
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            let original = self.request.as_ref().unwrap();
+            assert!(request.context.word.strip_prefix(b"app:") == Some(original.word.as_slice()));
+            self.words.push(request.context.word);
             None
         }
         fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
@@ -1365,9 +1346,15 @@ fn windows_paths_complete_repeatedly_through_editor_with_shell_escapes() {
                 actual.len()
             );
             assert_eq!(hooks.words.len(), 1);
-            // Both application hooks still receive the same generic word,
-            // not the native-path lookup context.
-            assert!(!hooks.words[0].starts_with(parent.as_bytes()));
+            // The rewrite starts from the generic word, not the native path.
+            assert!(
+                !hooks
+                    .request
+                    .as_ref()
+                    .unwrap()
+                    .word
+                    .starts_with(parent.as_bytes())
+            );
             if command == "complete" {
                 assert!(
                     hooks.defaults == hooks.words,

@@ -150,7 +150,7 @@ where
         edit: &mut CompletionEdit,
         hooks: &mut impl Hooks,
     ) -> CompletionResponse {
-        let request = CompletionRequest {
+        let mut request = CompletionRequest {
             context: CompletionContext {
                 line: state.buffer.as_bytes().to_vec(),
                 point: state.buffer.byte_point(),
@@ -163,7 +163,19 @@ where
                 completion_type,
             },
         };
-        let mut response = self.resolve_completion_response(&request, edit, hooks);
+        // Built-in lookup and editing retain the original word. Only a
+        // built-in filename result can select the platform's filename scope.
+        let segment = edit.reopened_filename_segment();
+        let filename_context =
+            filename_completion_context(&request.context, segment.as_ref(), edit);
+        if let Some(word) = hooks.rewrite_completion_word(&request.context) {
+            request.context.word = word;
+        }
+        let (mut response, builtin_filenames) =
+            self.resolve_completion_response(&request, &edit.word_bytes, &filename_context, hooks);
+        if builtin_filenames {
+            edit.select_builtin_filename(&filename_context, segment);
+        }
         apply_extended_completion_options(&mut response);
         hooks.filter_completion_candidates(&request.context, &mut response.candidates);
         response
@@ -172,21 +184,12 @@ where
     fn resolve_completion_response(
         &mut self,
         request: &CompletionRequest,
-        edit: &mut CompletionEdit,
+        original_word: &[u8],
+        filename_context: &CompletionContext,
         hooks: &mut impl Hooks,
-    ) -> CompletionResponse {
-        // Callbacks always see the full word; restore this scope only if a
-        // built-in provider is ultimately selected.
-        let segment = edit.reopened_filename_segment();
-        let filename_context =
-            filename_completion_context(&request.context, segment.as_ref(), edit);
+    ) -> (CompletionResponse, bool) {
         let Some(mut response) = hooks.complete(request.clone()) else {
-            let (response, builtin_filenames) =
-                self.default_completion(request, hooks, Some(&filename_context));
-            if builtin_filenames {
-                edit.select_builtin_filename(&filename_context, segment);
-            }
-            return response;
+            return self.default_completion(request, original_word, filename_context, hooks);
         };
         let mut empty_application_response = false;
         let mut builtin_filename_fallback = false;
@@ -206,13 +209,13 @@ where
             if empty_application_response {
                 if options.default {
                     response = complete_filenames_in_context(
-                        &filename_context,
+                        filename_context,
                         &self.filename_options(),
                         hooks,
                     );
                 } else if options.dirnames {
                     response = complete_directories_in_context(
-                        &filename_context,
+                        filename_context,
                         &self.filename_options(),
                         hooks,
                         true,
@@ -229,7 +232,7 @@ where
             // directory candidates against the active filename segment.
             response.candidates.extend(
                 complete_directories_in_context(
-                    &filename_context,
+                    filename_context,
                     &self.filename_options(),
                     hooks,
                     empty_application_response,
@@ -238,10 +241,7 @@ where
             );
             builtin_filename_fallback |= empty_application_response;
         }
-        if builtin_filename_fallback {
-            edit.select_builtin_filename(&filename_context, segment);
-        }
-        response
+        (response, builtin_filename_fallback)
     }
 
     pub(super) fn completion_edit(
@@ -286,21 +286,21 @@ where
     pub(crate) fn default_completion(
         &mut self,
         request: &CompletionRequest,
+        original_word: &[u8],
+        filename_context: &CompletionContext,
         hooks: &mut impl Hooks,
-        filename_context: Option<&CompletionContext>,
     ) -> (CompletionResponse, bool) {
         let kind = request.context.completion_type;
-        let filename_context = filename_context.unwrap_or(&request.context);
         let mut builtin_filenames = false;
         let response = match kind {
             CompletionType::Command | CompletionType::PossibleCommandCompletions => {
-                complete_commands_with_hooks_bytes(&request.context.word, hooks)
+                complete_commands_with_hooks_bytes(original_word, hooks)
             }
             CompletionType::Username | CompletionType::PossibleUsernameCompletions => {
-                complete_users(&request.context.word, hooks)
+                complete_users(original_word, hooks)
             }
             CompletionType::Variable | CompletionType::PossibleVariableCompletions => {
-                complete_variables(&request.context.word, hooks)
+                complete_variables(original_word, hooks)
             }
             CompletionType::Filename | CompletionType::PossibleFilenameCompletions => {
                 builtin_filenames = true;
@@ -323,10 +323,10 @@ where
             CompletionType::GlobCompleteWord
             | CompletionType::GlobExpandWord
             | CompletionType::GlobListExpansions => {
-                glob_complete_bytes(&request.context.word, hooks, &self.variables)
+                glob_complete_bytes(original_word, hooks, &self.variables)
             }
             CompletionType::Hostname | CompletionType::PossibleHostnameCompletions => {
-                complete_hosts(&request.context.word, hooks)
+                complete_hosts(original_word, hooks)
             }
             CompletionType::DynamicHistory => CompletionResponse::default(),
             CompletionType::ViComplete => unreachable!("vi-complete is normalized before dispatch"),

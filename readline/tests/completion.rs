@@ -598,6 +598,10 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
     }
 
     impl Hooks for DefaultFallback {
+        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            Some([b"application:".as_slice(), context.word.as_slice()].concat())
+        }
+
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             self.contexts.push(request.context);
             Some(CompletionResponse {
@@ -644,6 +648,8 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
             1,
             "{command} should report the ambiguous filename fallback"
         );
+        let mut expected_word = b"application:".to_vec();
+        expected_word.extend_from_slice(format!("safef{}/e", dir.path().display()).as_bytes());
         assert_eq!(
             hooks.contexts,
             vec![readline::CompletionContext {
@@ -651,7 +657,7 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
                 point: input.len(),
                 word_start: 5,
                 word_end: input.len(),
-                word: format!("safef{}/e", dir.path().display()).into_bytes(),
+                word: expected_word,
                 quote_character: Some('\''),
                 found_quote: true,
                 key: vec![0x0f],
@@ -687,78 +693,133 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
             .count(),
         1
     );
-    assert_eq!(
-        hooks.contexts[0].word,
-        format!("{}/safe", dir.path().display()).into_bytes()
-    );
+    let mut expected_word = b"application:".to_vec();
+    expected_word.extend_from_slice(format!("{}/safe", dir.path().display()).as_bytes());
+    assert_eq!(hooks.contexts[0].word, expected_word);
 }
 
 #[test]
-fn application_default_complete_receives_full_reopened_word_context() {
-    struct DefaultCompleteResponse {
-        complete_context: Option<readline::CompletionContext>,
-        default_context: Option<readline::CompletionContext>,
+fn completion_word_rewrite_only_changes_application_context_word() {
+    #[derive(Clone, Copy)]
+    enum Provider {
+        Programmable,
+        BashDefault,
+        ApplicationDefault,
     }
 
-    impl Hooks for DefaultCompleteResponse {
+    struct Capture {
+        provider: Provider,
+        replacement_word: Option<&'static [u8]>,
+        calls: Vec<(&'static str, CompletionContext)>,
+        quote_calls: usize,
+    }
+
+    const INPUT: &[u8] = b"echo 'sa'f'e";
+    const CANDIDATE: &[u8] = b"application-result";
+
+    fn response() -> CompletionResponse {
+        CompletionResponse {
+            candidates: vec![CompletionCandidate {
+                replacement: CANDIDATE.to_vec(),
+                display: None,
+            }],
+            ..Default::default()
+        }
+    }
+
+    impl Hooks for Capture {
+        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            self.calls.push(("rewrite", context.clone()));
+            self.replacement_word.map(<[u8]>::to_vec)
+        }
+
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
-            self.complete_context = Some(request.context);
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: Vec::new(),
-                options: CompletionOptions {
-                    default: true,
-                    bashdefault: true,
+            self.calls.push(("complete", request.context));
+            match self.provider {
+                Provider::Programmable => Some(response()),
+                Provider::BashDefault => Some(CompletionResponse {
+                    options: CompletionOptions {
+                        default: true,
+                        bashdefault: true,
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-            })
+                }),
+                Provider::ApplicationDefault => None,
+            }
         }
 
         fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
-            self.default_context = Some(request.context.clone());
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"application-result".to_vec(),
-                    display: None,
-                }],
-                options: CompletionOptions::default(),
-            })
+            self.calls.push(("default", request.context.clone()));
+            Some(response())
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            self.calls.push(("filter", context.clone()));
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].replacement_bytes(), CANDIDATE);
+        }
+
+        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+            self.quote_calls += 1;
+            assert_eq!(context.value, CANDIDATE);
+            assert_eq!(context.word, b"safe");
+            assert_eq!(context.line, INPUT);
+            assert_eq!(context.point, INPUT.len());
+            assert_eq!(context.word_start, 5);
+            assert_eq!(context.word_end, INPUT.len());
+            assert_eq!(context.quote, Some('\''));
+            assert_eq!(context.completion_type, CompletionType::Complete);
+            None
         }
     }
 
-    let input = b"echo 'sa'f'e";
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
-        [input.as_slice(), b"\x0f\r"].concat(),
-    )]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete").unwrap();
-    let mut hooks = DefaultCompleteResponse {
-        complete_context: None,
-        default_context: None,
+    let original = CompletionContext {
+        line: INPUT.to_vec(),
+        point: INPUT.len(),
+        word_start: 5,
+        word_end: INPUT.len(),
+        word: b"safe".to_vec(),
+        quote_character: Some('\''),
+        found_quote: true,
+        key: vec![0x0f],
+        completion_type: CompletionType::Complete,
     };
-
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-
-    assert_eq!(
-        result,
-        ReadlineResult::Line(b"echo 'application-result' ".to_vec())
-    );
-    for context in [hooks.complete_context, hooks.default_context] {
-        assert_eq!(
-            context,
-            Some(readline::CompletionContext {
-                line: input.to_vec(),
-                point: input.len(),
-                word_start: 5,
-                word_end: input.len(),
-                word: b"safe".to_vec(),
-                quote_character: Some('\''),
-                found_quote: true,
-                key: vec![0x0f],
-                completion_type: CompletionType::Complete,
-            })
-        );
+    for provider in [
+        Provider::Programmable,
+        Provider::BashDefault,
+        Provider::ApplicationDefault,
+    ] {
+        for replacement_word in [None, Some(b"app:\xff".as_slice())] {
+            let mut hooks = Capture {
+                provider,
+                replacement_word,
+                calls: Vec::new(),
+                quote_calls: 0,
+            };
+            assert_eq!(
+                complete_line(INPUT, &mut hooks),
+                ReadlineResult::Line(b"echo 'application-result' ".to_vec())
+            );
+            let application = CompletionContext {
+                word: replacement_word.unwrap_or(&original.word).to_vec(),
+                ..original.clone()
+            };
+            let mut calls = vec![
+                ("rewrite", original.clone()),
+                ("complete", application.clone()),
+            ];
+            if !matches!(provider, Provider::Programmable) {
+                calls.push(("default", application.clone()));
+            }
+            calls.push(("filter", application));
+            assert_eq!(hooks.calls, calls);
+            assert_eq!(hooks.quote_calls, 1);
+        }
     }
 }
 
@@ -1214,14 +1275,22 @@ fn menu_complete_keeps_state_after_wrapping_to_common_prefix() {
 
 #[test]
 fn menu_complete_reuses_initial_completion_response() {
+    #[derive(Default)]
     struct WordDependentCompletion {
         calls: usize,
         filter_calls: usize,
+        rewrite_calls: usize,
     }
     impl Hooks for WordDependentCompletion {
+        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            self.rewrite_calls += 1;
+            assert_eq!(context.word, b"a");
+            Some(b"app:a".to_vec())
+        }
+
         fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
             self.calls += 1;
-            assert_eq!(request.context.word.as_slice(), b"a");
+            assert_eq!(request.context.word, b"app:a");
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: ["alpine", "albert", "alpha", "alpha"]
@@ -1268,15 +1337,15 @@ fn menu_complete_reuses_initial_completion_response() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut hooks = WordDependentCompletion {
-        calls: 0,
-        filter_calls: 0,
-    };
+    let mut hooks = WordDependentCompletion::default();
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"alpine.rs".to_vec()));
-    assert_eq!((hooks.calls, hooks.filter_calls), (1, 1));
+    assert_eq!(
+        (hooks.calls, hooks.filter_calls, hooks.rewrite_calls),
+        (1, 1, 1)
+    );
 }
 
 #[test]
@@ -2643,9 +2712,14 @@ fn completion_variables_display_and_skip_completed_text() {
 }
 
 #[test]
-fn variable_completion_uses_hook_names() {
+fn variable_completion_uses_hook_names_with_original_word() {
     struct VariableHook;
     impl Hooks for VariableHook {
+        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            assert_eq!(context.word, b"$SUSH_L");
+            Some(b"$SUSH_O".to_vec())
+        }
+
         fn variable_names(&mut self) -> Vec<Vec<u8>> {
             vec![b"SUSH_LOCAL".to_vec(), b"SUSH_OTHER".to_vec()]
         }
@@ -3040,6 +3114,7 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
 
 #[derive(Default)]
 struct FilenameLookupRewrite {
+    application_word: Option<Vec<u8>>,
     rewritten_word: Option<Vec<u8>>,
     complete_response: Option<CompletionResponse>,
     default_response: Option<CompletionResponse>,
@@ -3048,6 +3123,10 @@ struct FilenameLookupRewrite {
 }
 
 impl Hooks for FilenameLookupRewrite {
+    fn rewrite_completion_word(&mut self, _: &CompletionContext) -> Option<Vec<u8>> {
+        self.application_word.clone()
+    }
+
     fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
         self.context = Some(request.context);
         self.complete_response.clone()
@@ -3078,6 +3157,7 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
         .to_vec();
 
     let mut hooks = FilenameLookupRewrite {
+        application_word: Some(b"app:typed-name".to_vec()),
         rewritten_word: Some(lookup),
         ..Default::default()
     };
@@ -3087,7 +3167,7 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
     assert_eq!(hooks.seen, [b"@/typed-name".to_vec()]);
     let context = hooks.context.expect("programmable completion context");
     assert_eq!(context.line, b"'@/typed-name");
-    assert_eq!(context.word, b"@/typed-name");
+    assert_eq!(context.word, b"app:typed-name");
     assert_eq!(context.word_start, 0);
     assert_eq!(context.word_end, 13);
     assert_eq!(context.quote_character, Some('\''));

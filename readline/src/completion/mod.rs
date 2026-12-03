@@ -66,6 +66,8 @@ pub struct CompletionContext {
     pub word_end: usize,
     /// Completion word bytes. Ordinary completion dequotes the selected word
     /// using shell rules, with any retained boundary byte prepended unchanged.
+    /// Application providers and candidate filtering may see a replacement from
+    /// [`crate::Hooks::rewrite_completion_word`] instead.
     pub word: Vec<u8>,
     /// Completion quote character selected by the editor's parser at this point,
     /// if any. This is completion metadata, not a per-byte shell quote query;

@@ -2,7 +2,7 @@ use super::insert::RequoteOptions;
 use crate::completion::builtin::*;
 use crate::completion::display::*;
 use crate::completion::filename::{
-    FilenameOptions, complete_directories_in_context, complete_filenames_in_context,
+    FilenameLookup, FilenameOptions, complete_directories_in_context, complete_filenames_in_context,
 };
 use crate::completion::quoting::*;
 use crate::completion::{CompletionContext, CompletionRequest, CompletionResponse, CompletionType};
@@ -192,16 +192,21 @@ where
                 completion_type,
             },
         };
-        // Built-in lookup and editing retain the original word. Only a
-        // built-in filename result can select the platform's filename scope.
+        // Preserve the editor's filename scope and spelling independently of
+        // both application word substitutions.
         let segment = edit.reopened_filename_segment();
         let filename_context =
             filename_completion_context(&request.context, segment.as_ref(), edit);
+        let dequoted_word = hooks.dequote_completion_word(&request.context);
+        if let Some(word) = &dequoted_word {
+            request.context.word.clone_from(word);
+        }
         if let Some(word) = hooks.rewrite_completion_word(&request.context) {
             request.context.word = word;
         }
+        let filename_lookup = FilenameLookup::new(&filename_context, dequoted_word.as_deref());
         let (mut response, builtin_filenames) =
-            self.resolve_completion_response(&request, &edit.word_bytes, &filename_context, hooks);
+            self.resolve_completion_response(&request, &edit.word_bytes, filename_lookup, hooks);
         if builtin_filenames {
             edit.select_builtin_filename(&filename_context, segment);
         }
@@ -214,11 +219,11 @@ where
         &mut self,
         request: &CompletionRequest,
         original_word: &[u8],
-        filename_context: &CompletionContext,
+        filename_lookup: FilenameLookup<'_>,
         hooks: &mut impl Hooks,
     ) -> (CompletionResponse, bool) {
         let Some(mut response) = hooks.complete(request.clone()) else {
-            return self.default_completion(request, original_word, filename_context, hooks);
+            return self.default_completion(request, original_word, filename_lookup, hooks);
         };
         let mut empty_application_response = false;
         let mut builtin_filename_fallback = false;
@@ -238,13 +243,13 @@ where
             if empty_application_response {
                 if options.default {
                     response = complete_filenames_in_context(
-                        filename_context,
+                        filename_lookup,
                         &self.filename_options(),
                         hooks,
                     );
                 } else if options.dirnames {
                     response = complete_directories_in_context(
-                        filename_context,
+                        filename_lookup,
                         &self.filename_options(),
                         hooks,
                         true,
@@ -261,7 +266,7 @@ where
             // directory candidates against the active filename segment.
             response.candidates.extend(
                 complete_directories_in_context(
-                    filename_context,
+                    filename_lookup,
                     &self.filename_options(),
                     hooks,
                     empty_application_response,
@@ -316,7 +321,7 @@ where
         &mut self,
         request: &CompletionRequest,
         original_word: &[u8],
-        filename_context: &CompletionContext,
+        filename_lookup: FilenameLookup<'_>,
         hooks: &mut impl Hooks,
     ) -> (CompletionResponse, bool) {
         let kind = request.context.completion_type;
@@ -333,7 +338,7 @@ where
             }
             CompletionType::Filename | CompletionType::PossibleFilenameCompletions => {
                 builtin_filenames = true;
-                complete_filenames_in_context(filename_context, &self.filename_options(), hooks)
+                complete_filenames_in_context(filename_lookup, &self.filename_options(), hooks)
             }
             CompletionType::Complete
             | CompletionType::MenuComplete
@@ -342,7 +347,7 @@ where
             | CompletionType::PossibleCompletions => {
                 hooks.default_complete(request).unwrap_or_else(|| {
                     builtin_filenames = true;
-                    complete_filenames_in_context(filename_context, &self.filename_options(), hooks)
+                    complete_filenames_in_context(filename_lookup, &self.filename_options(), hooks)
                 })
             }
             CompletionType::GlobCompleteWord

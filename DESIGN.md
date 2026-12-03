@@ -420,21 +420,22 @@ metadata rules as additional quote syntax. Editing and shell-word commands do
 not use these new policies; raw dynamic-history and spell-correction prefixes
 still use the break set and quoted-break predicate only.
 
-After boundary selection and Bash-style dequoting, `Hooks::rewrite_completion_word`
-runs once per newly generated regular request. `None` leaves the context intact;
-returned bytes replace only `word` for the programmable and application-default
-providers and candidate filter. The editor retains the original raw line, point,
-byte range, quote metadata, key, and completion type. Built-in lookup uses the
-unrewritten context, including native filename bounds on Windows. Candidate
-spellings, edit ranges, and the context passed to `quote_completion` are not
-rewritten. Cycling a saved menu and filtering raw dynamic-history prefixes
-bypass this hook.
+After boundary selection and Bash-style dequoting, `Hooks::dequote_completion_word`
+runs once on the original context for each newly generated regular request.
+`None` keeps existing behavior, including native Windows filename lookup. A
+returned word is shared by application completion and filesystem lookup; then
+`Hooks::rewrite_completion_word` can further change the word for application
+providers and the candidate filter only. The editor retains the original raw
+line, point, byte range, quote metadata, key, and completion type for those
+hooks. Neither word substitution changes the context passed to `quote_completion`.
+Cycling a saved menu and filtering raw dynamic-history prefixes bypass both hooks.
 
-Built-in filename lookup uses three independent byte-string rewrites. The
-`rewrite_filename_lookup_word` hook receives the shell-dequoted word and selected
-quote delimiter (`None` when unquoted); its result selects the lookup directory
-and basename prefix without changing the request, source range, quote metadata,
-or typed directory spelling. The `rewrite_filename_prefix` hook can then change
+Built-in filename lookup keeps the editor's filename context separate from the
+lookup bytes. `rewrite_filename_lookup_word` can rewrite the semantic word (or
+by default the platform's dequoted filename word) with the selected quote
+delimiter (`None` when unquoted). Its result selects the lookup directory and
+basename prefix without changing the request, source range, quote metadata, or
+typed directory spelling. The `rewrite_filename_prefix` hook can then change
 only the basename prefix. The `rewrite_filename_entry` hook transforms each raw
 basename (including `.` and `..`) before hidden-file filtering and prefix
 comparison. The result supplies the candidate basename; an empty prefix still

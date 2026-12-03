@@ -295,12 +295,31 @@ pub trait Hooks {
         .map_err(|err| err.message())
     }
 
+    /// Supplies the semantic bytes of a completion word for application-defined syntax.
+    ///
+    /// Called once per newly generated regular completion, with the original
+    /// Bash-dequoted context, before [`Self::rewrite_completion_word`]. The
+    /// default (`None`) keeps the existing word and native filename behavior.
+    /// Returned bytes replace only `word` for application providers and the
+    /// candidate filter, subject to the later application-only rewrite. They
+    /// also feed built-in filename and directory lookup, before any
+    /// [`Self::rewrite_filename_lookup_word`] result.
+    ///
+    /// This does not change word boundaries, raw input, byte offsets, quote
+    /// metadata, the directory spelling in filename candidates, or how the
+    /// editor quotes and inserts replacements. Saved menu cycles and
+    /// dynamic-history completion do not call this hook.
+    fn dequote_completion_word(&mut self, _context: &CompletionContext) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Rewrites the word seen by application completion providers and the candidate filter.
     ///
     /// Called once for each newly generated regular completion request, after
-    /// shell dequoting and before [`Self::complete`] or [`Self::default_complete`].
-    /// Return `None` to keep the default word. Only the byte-oriented `word`
-    /// field changes; the raw line, range, and other context fields stay intact.
+    /// [`Self::dequote_completion_word`] and before [`Self::complete`] or
+    /// [`Self::default_complete`]. Return `None` to keep the word as received.
+    /// Only the byte-oriented `word` field changes; the raw line, range, and
+    /// other context fields stay intact.
     /// Built-in matching, candidate spellings, quoting, and editing do not use
     /// this rewrite. For built-in filesystem lookup, see
     /// [`Self::rewrite_filename_lookup_word`].
@@ -324,7 +343,8 @@ pub trait Hooks {
     ///
     /// In the regular completion pipeline, called once for each new response
     /// (even if empty), with the same context as the application providers,
-    /// including any [`Self::rewrite_completion_word`] result. This runs after
+    /// including any [`Self::dequote_completion_word`] and
+    /// [`Self::rewrite_completion_word`] results. This runs after
     /// fallbacks and completion-option rewriting but before sorting,
     /// deduplication, or use of the candidates. Cycling a saved menu does not
     /// call it again.
@@ -332,7 +352,8 @@ pub trait Hooks {
     /// `dynamic-complete-history` and `dabbrev-expand` call this hook for a
     /// nonempty word prefix with [`crate::CompletionType::DynamicHistory`] and
     /// deduplicated candidates in reverse history order. They do not call
-    /// [`Self::complete`] or [`Self::rewrite_completion_word`]. The editor
+    /// [`Self::complete`], [`Self::dequote_completion_word`], or
+    /// [`Self::rewrite_completion_word`]. The editor
     /// inserts only a common extension of the typed prefix; an empty filtered
     /// list is treated as no match.
     ///
@@ -361,8 +382,10 @@ pub trait Hooks {
         None
     }
 
-    /// Rewrites the shell-dequoted filename word used for built-in filesystem
-    /// lookup, with the selected quote delimiter when there is one.
+    /// Rewrites the filename word used for built-in filesystem lookup, with
+    /// the selected quote delimiter when there is one. The input is the
+    /// platform's dequoted filename word unless [`Self::dequote_completion_word`]
+    /// supplied semantic bytes.
     ///
     /// Called only when built-in filename or directory lookup is selected
     /// after any applicable programmable or application-default provider
@@ -370,7 +393,7 @@ pub trait Hooks {
     /// quote context; otherwise it is the delimiter selected by the parser. The returned bytes
     /// affect path and prefix matching only; the original line, completion
     /// context, source range, quote metadata, and inserted directory spelling
-    /// are unchanged. Return `None` to use the original word (the default).
+    /// are unchanged. Return `None` to use the input word (the default).
     fn rewrite_filename_lookup_word(
         &mut self,
         _word: &[u8],

@@ -178,32 +178,49 @@ pub(crate) fn complete_filenames_bytes(
     )
 }
 
+// The lookup word can come from the application, but the filename scope,
+// quote metadata, and display spelling always come from the editor.
+#[derive(Clone, Copy)]
+pub(crate) struct FilenameLookup<'a> {
+    source: &'a CompletionContext,
+    word: &'a [u8],
+}
+
+impl<'a> FilenameLookup<'a> {
+    pub(crate) fn new(source: &'a CompletionContext, dequoted_word: Option<&'a [u8]>) -> Self {
+        Self {
+            source,
+            word: dequoted_word.unwrap_or(&source.word),
+        }
+    }
+}
+
 pub(crate) fn complete_filenames_in_context(
-    context: &CompletionContext,
+    lookup: FilenameLookup<'_>,
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
-    complete_filenames_in_context_with_rewrite(context, opts, hooks, true, false)
+    complete_filenames_in_context_with_rewrite(lookup, opts, hooks, true, false)
 }
 
 fn complete_filenames_in_context_with_rewrite(
-    context: &CompletionContext,
+    lookup: FilenameLookup<'_>,
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
     allow_lookup_rewrite: bool,
     directories_only: bool,
 ) -> CompletionResponse {
-    let tilde_context = leading_tilde_context(context);
+    let tilde_context = leading_tilde_context(lookup.source);
     let rewritten = allow_lookup_rewrite
-        .then(|| hooks.rewrite_filename_lookup_word(&context.word, context.quote_character))
+        .then(|| hooks.rewrite_filename_lookup_word(lookup.word, lookup.source.quote_character))
         .flatten();
-    let lookup_word = rewritten.as_deref().unwrap_or(&context.word);
+    let lookup_word = rewritten.as_deref().unwrap_or(lookup.word);
     if lookup_word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
         return filenames_response(Vec::new());
     }
     complete_filenames_with_tilde_context(
         lookup_word,
-        &context.word,
+        &lookup.source.word,
         opts,
         tilde_context,
         hooks,
@@ -427,12 +444,12 @@ pub(crate) fn complete_directories_bytes(
 }
 
 pub(crate) fn complete_directories_in_context(
-    context: &CompletionContext,
+    lookup: FilenameLookup<'_>,
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
     allow_lookup_rewrite: bool,
 ) -> CompletionResponse {
-    complete_filenames_in_context_with_rewrite(context, opts, hooks, allow_lookup_rewrite, true)
+    complete_filenames_in_context_with_rewrite(lookup, opts, hooks, allow_lookup_rewrite, true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

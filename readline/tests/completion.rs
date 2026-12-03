@@ -682,12 +682,13 @@ fn completion_word_rewrite_only_changes_application_context_word() {
 
     struct Capture {
         provider: Provider,
+        custom_dequoting: bool,
         replacement_word: Option<&'static [u8]>,
         calls: Vec<(&'static str, CompletionContext)>,
         quote_calls: usize,
     }
 
-    const INPUT: &[u8] = b"echo 'sa'f'e";
+    const INPUT: &[u8] = b"\xc3\xa9cho 'sa'f'\xffe";
     const CANDIDATE: &[u8] = b"application-result";
 
     fn response() -> CompletionResponse {
@@ -698,6 +699,18 @@ fn completion_word_rewrite_only_changes_application_context_word() {
     }
 
     impl Hooks for Capture {
+        fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            self.calls.push(("dequote", context.clone()));
+            self.custom_dequoting.then(|| {
+                context
+                    .word
+                    .iter()
+                    .copied()
+                    .filter(|byte| *byte != 0xff)
+                    .collect()
+            })
+        }
+
         fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
             self.calls.push(("rewrite", context.clone()));
             self.replacement_word.map(<[u8]>::to_vec)
@@ -737,10 +750,10 @@ fn completion_word_rewrite_only_changes_application_context_word() {
         fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
             self.quote_calls += 1;
             assert_eq!(context.value, CANDIDATE);
-            assert_eq!(context.word, b"safe");
+            assert_eq!(context.word, b"saf\xffe");
             assert_eq!(context.line, INPUT);
             assert_eq!(context.point, INPUT.len());
-            assert_eq!(context.word_start, 5);
+            assert_eq!(context.word_start, 6);
             assert_eq!(context.word_end, INPUT.len());
             assert_eq!(context.quote, Some('\''));
             assert_eq!(context.completion_type, CompletionType::Complete);
@@ -751,44 +764,57 @@ fn completion_word_rewrite_only_changes_application_context_word() {
     let original = CompletionContext {
         line: INPUT.to_vec(),
         point: INPUT.len(),
-        word_start: 5,
+        word_start: 6,
         word_end: INPUT.len(),
-        word: b"safe".to_vec(),
+        word: b"saf\xffe".to_vec(),
         quote_character: Some('\''),
         found_quote: true,
         key: vec![0x0f],
         completion_type: CompletionType::Complete,
     };
+    assert_eq!(().dequote_completion_word(&original), None);
     for provider in [
         Provider::Programmable,
         Provider::BashDefault,
         Provider::ApplicationDefault,
     ] {
-        for replacement_word in [None, Some(b"app:\xff".as_slice())] {
-            let mut hooks = Capture {
-                provider,
-                replacement_word,
-                calls: Vec::new(),
-                quote_calls: 0,
-            };
-            assert_eq!(
-                complete_line(INPUT, &mut hooks),
-                ReadlineResult::Line(b"echo 'application-result' ".to_vec())
-            );
-            let application = CompletionContext {
-                word: replacement_word.unwrap_or(&original.word).to_vec(),
+        for custom_dequoting in [false, true] {
+            let dequoted = CompletionContext {
+                word: if custom_dequoting {
+                    b"safe".to_vec()
+                } else {
+                    original.word.clone()
+                },
                 ..original.clone()
             };
-            let mut calls = vec![
-                ("rewrite", original.clone()),
-                ("complete", application.clone()),
-            ];
-            if !matches!(provider, Provider::Programmable) {
-                calls.push(("default", application.clone()));
+            for replacement_word in [None, Some(b"app:\xff".as_slice())] {
+                let mut hooks = Capture {
+                    provider,
+                    custom_dequoting,
+                    replacement_word,
+                    calls: Vec::new(),
+                    quote_calls: 0,
+                };
+                assert_eq!(
+                    complete_line(INPUT, &mut hooks),
+                    ReadlineResult::Line(b"\xc3\xa9cho 'application-result' ".to_vec())
+                );
+                let application = CompletionContext {
+                    word: replacement_word.unwrap_or(&dequoted.word).to_vec(),
+                    ..original.clone()
+                };
+                let mut calls = vec![
+                    ("dequote", original.clone()),
+                    ("rewrite", dequoted.clone()),
+                    ("complete", application.clone()),
+                ];
+                if !matches!(provider, Provider::Programmable) {
+                    calls.push(("default", application.clone()));
+                }
+                calls.push(("filter", application));
+                assert_eq!(hooks.calls, calls);
+                assert_eq!(hooks.quote_calls, 1);
             }
-            calls.push(("filter", application));
-            assert_eq!(hooks.calls, calls);
-            assert_eq!(hooks.quote_calls, 1);
         }
     }
 }
@@ -1228,8 +1254,15 @@ fn menu_complete_reuses_initial_completion_response() {
         calls: usize,
         filter_calls: usize,
         rewrite_calls: usize,
+        dequote_calls: usize,
     }
     impl Hooks for WordDependentCompletion {
+        fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            self.dequote_calls += 1;
+            assert_eq!(context.word, b"\xffa");
+            context.word.strip_prefix(b"\xff").map(<[u8]>::to_vec)
+        }
+
         fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
             self.rewrite_calls += 1;
             assert_eq!(context.word, b"a");
@@ -1277,7 +1310,7 @@ fn menu_complete_reuses_initial_completion_response() {
     }
 
     let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"a".to_vec()),
+        TerminalEvent::Bytes(b"\xffa".to_vec()),
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
@@ -1287,6 +1320,7 @@ fn menu_complete_reuses_initial_completion_response() {
     line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"alpine.rs".to_vec()));
+    assert_eq!(hooks.dequote_calls, 1);
     assert_eq!(
         (hooks.calls, hooks.filter_calls, hooks.rewrite_calls),
         (1, 1, 1)
@@ -3467,6 +3501,91 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
             output,
             format!("{count}\n{word}\n0:{}\n{expected}", input.len())
         );
+    }
+}
+
+#[test]
+fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
+    struct Dequote<'a> {
+        root: &'a str,
+        directories_only: bool,
+        lookup_calls: usize,
+        directory_calls: usize,
+    }
+
+    impl Hooks for Dequote<'_> {
+        fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+            // The marker is application syntax, not part of the semantic word.
+            let suffix = context.word.strip_prefix(b"@/\xff").unwrap();
+            Some([b"@/".as_slice(), suffix].concat())
+        }
+
+        fn rewrite_filename_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+            self.directory_calls += 1;
+            let expected = if cfg!(windows) {
+                b"@/".as_slice()
+            } else {
+                b"@"
+            };
+            assert_eq!(directory, expected);
+            Some(self.root.as_bytes().to_vec())
+        }
+
+        fn rewrite_completion_word(&mut self, _: &CompletionContext) -> Option<Vec<u8>> {
+            Some(b"application-only".to_vec())
+        }
+
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            self.directories_only.then(|| CompletionResponse {
+                options: CompletionOptions {
+                    dirnames: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            word: &[u8],
+            quote: Option<char>,
+        ) -> Option<Vec<u8>> {
+            self.lookup_calls += 1;
+            assert_eq!(word, b"@/report f");
+            assert_eq!(quote, Some('\''));
+            self.directories_only
+                .then(|| word.strip_suffix(b"f").unwrap().to_vec())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("report file"), b"").unwrap();
+    std::fs::create_dir(root.path().join("report dir")).unwrap();
+    let path = root.path().to_str().unwrap().replace('\\', "/");
+    let input = b"'@/\xffreport f";
+    for (directories_only, display, inserted) in [
+        (false, "report file\r\n", b"'@/report file' ".as_slice()),
+        (true, "report dir/\r\n", b"'@/report dir'/"),
+    ] {
+        let mut hooks = Dequote {
+            root: &path,
+            directories_only,
+            lookup_calls: 0,
+            directory_calls: 0,
+        };
+        let (accepted, listing) = run_filename_rewrite(
+            &[input.as_slice(), b"\x0f\r"].concat(),
+            "possible-completions\nset mark-directories on",
+            &mut hooks,
+        );
+        assert_eq!(accepted, ReadlineResult::Line(input.to_vec()));
+        assert_eq!(listing, display);
+        assert_eq!(
+            complete_line(input, &mut hooks),
+            ReadlineResult::Line(inserted.to_vec())
+        );
+        assert_eq!(hooks.lookup_calls, 2);
+        assert_eq!(hooks.directory_calls, 2);
     }
 }
 

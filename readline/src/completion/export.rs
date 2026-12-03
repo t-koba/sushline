@@ -38,7 +38,8 @@ where
                 self.variables.utf8_locale(),
             )
         });
-        // Preserve the existing row order: sort by display key before deduplication.
+        // Owned metadata moves with each row through sorting and
+        // deduplication; compute the prefix before that reordering.
         sort_completion_response(&mut response);
         dedup_completion_response(&mut response);
 
@@ -46,12 +47,13 @@ where
         let visible_stats = self.variable_is_on("visible-stats");
         let mut matches = Vec::new();
         if let Some(prefix) = prefix.filter(|_| response.candidates.len() > 1) {
-            let prefix_metadata = edit.filename_matches.get(prefix.as_slice()).filter(|_| {
-                response
-                    .candidates
-                    .iter()
-                    .any(|candidate| candidate.replacement_bytes() == prefix)
-            });
+            // An exact match uses the first sorted row, not another alias
+            // with the same spelling. A synthetic prefix has no row metadata.
+            let prefix_metadata = response
+                .candidates
+                .iter()
+                .find(|candidate| candidate.replacement_bytes() == prefix)
+                .and_then(|candidate| candidate.filename_metadata());
             matches.push(exported_candidate_bytes(
                 &edit.word_bytes,
                 &prefix,
@@ -68,7 +70,7 @@ where
                 response.options.filenames,
                 &filename_options,
                 visible_stats,
-                edit.filename_matches.get(candidate.replacement_bytes()),
+                candidate.filename_metadata(),
             )
         }));
         self.move_below_rendered_line(state)?;

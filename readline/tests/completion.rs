@@ -143,10 +143,7 @@ fn completion_retains_only_the_immediately_preceding_configured_break() {
             replacement.push(b'b');
             self.context = Some(request.context);
             Some(CompletionResponse {
-                candidates: vec![CompletionCandidate {
-                    replacement,
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(replacement)],
                 options: CompletionOptions {
                     suppress_append: true,
                     ..CompletionOptions::default()
@@ -212,10 +209,7 @@ fn filename_quote_bytes_extend_only_the_unquoted_filename_fallback() {
 
         fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
-                candidates: vec![CompletionCandidate {
-                    replacement: b"#a:\xff b".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"#a:\xff b".to_vec())],
                 options: self.options.clone(),
                 ..CompletionResponse::default()
             })
@@ -268,10 +262,7 @@ fn filename_quote_bytes_prevent_unquoting_a_closed_ansi_c_filename() {
 
         fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
-                candidates: vec![CompletionCandidate {
-                    replacement: b"safe\xff".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"safe\xff".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     suppress_append: true,
@@ -296,14 +287,8 @@ fn completion_response_common_prefix_override_controls_lcd() {
         fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"alphabet".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alphabet".to_vec()),
                 ],
                 common_prefix: self.0.clone(),
                 options: CompletionOptions::default(),
@@ -343,14 +328,8 @@ fn completion_response_common_prefix_override_controls_brace_completion() {
         fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"alphabet".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alphabet".to_vec()),
                 ],
                 common_prefix: Some(b"al".to_vec()),
                 options: CompletionOptions::default(),
@@ -378,14 +357,8 @@ fn completion_response_common_prefix_override_controls_list_abbreviation() {
         fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alphabet".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpine".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"alphabet".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
                 ],
                 common_prefix: Some(b"a".to_vec()),
                 options: CompletionOptions::default(),
@@ -719,10 +692,7 @@ fn completion_word_rewrite_only_changes_application_context_word() {
 
     fn response() -> CompletionResponse {
         CompletionResponse {
-            candidates: vec![CompletionCandidate {
-                replacement: CANDIDATE.to_vec(),
-                display: None,
-            }],
+            candidates: vec![CompletionCandidate::plain(CANDIDATE.to_vec())],
             ..Default::default()
         }
     }
@@ -841,14 +811,8 @@ impl Hooks for StaticCompletion {
         Some(CompletionResponse {
             common_prefix: None,
             candidates: vec![
-                CompletionCandidate {
-                    replacement: b"alpha".to_vec(),
-                    display: None,
-                },
-                CompletionCandidate {
-                    replacement: b"beta".to_vec(),
-                    display: None,
-                },
+                CompletionCandidate::plain(b"alpha".to_vec()),
+                CompletionCandidate::plain(b"beta".to_vec()),
             ],
             options: CompletionOptions {
                 filenames: self.filenames,
@@ -888,10 +852,7 @@ fn completion_responses_can_suppress_generated_closing_quotes() {
     let candidates = |words: &[&[u8]]| {
         words
             .iter()
-            .map(|word| CompletionCandidate {
-                replacement: word.to_vec(),
-                display: None,
-            })
+            .map(|word| CompletionCandidate::plain(word.to_vec()))
             .collect()
     };
     let run = |input: &[u8], function: &str, options: CompletionOptions, words: &[&[u8]]| {
@@ -996,9 +957,8 @@ fn listing_candidates() -> OptionCompletion {
         options: CompletionOptions::default(),
         candidates: [("az", "zeta"), ("aa", "alpha界"), ("az", "zz-duplicate")]
             .into_iter()
-            .map(|(replacement, display)| CompletionCandidate {
-                replacement: replacement.as_bytes().to_vec(),
-                display: Some(display.to_string()),
+            .map(|(replacement, display)| {
+                CompletionCandidate::new(replacement.as_bytes().to_vec(), Some(display.to_string()))
             })
             .collect(),
     }
@@ -1129,10 +1089,7 @@ impl Hooks for AnsiCQuoteCompletion {
             candidates: self
                 .candidates
                 .iter()
-                .map(|replacement| CompletionCandidate {
-                    replacement: replacement.clone(),
-                    display: None,
-                })
+                .map(|replacement| CompletionCandidate::plain(replacement.clone()))
                 .collect(),
             options: CompletionOptions {
                 filenames: true,
@@ -1161,18 +1118,9 @@ impl Hooks for ThreeCompletion {
         Some(CompletionResponse {
             common_prefix: None,
             candidates: vec![
-                CompletionCandidate {
-                    replacement: b"alpha".to_vec(),
-                    display: None,
-                },
-                CompletionCandidate {
-                    replacement: b"beta".to_vec(),
-                    display: None,
-                },
-                CompletionCandidate {
-                    replacement: b"gamma".to_vec(),
-                    display: None,
-                },
+                CompletionCandidate::plain(b"alpha".to_vec()),
+                CompletionCandidate::plain(b"beta".to_vec()),
+                CompletionCandidate::plain(b"gamma".to_vec()),
             ],
             options: self.options.clone(),
         })
@@ -1295,10 +1243,7 @@ fn menu_complete_reuses_initial_completion_response() {
                 common_prefix: None,
                 candidates: ["alpine", "albert", "alpha", "alpha"]
                     .into_iter()
-                    .map(|name| CompletionCandidate {
-                        replacement: name.as_bytes().to_vec(),
-                        display: None,
-                    })
+                    .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
                     .collect(),
                 options: CompletionOptions {
                     nospace: true,
@@ -1462,14 +1407,8 @@ fn menu_completion_numeric_exhaustion_rings_and_old_menu_keeps_prefix() {
                 ..Default::default()
             },
             candidates: vec![
-                CompletionCandidate {
-                    replacement: b"alpha".to_vec(),
-                    display: None,
-                },
-                CompletionCandidate {
-                    replacement: b"alpine".to_vec(),
-                    display: None,
-                },
+                CompletionCandidate::plain(b"alpha".to_vec()),
+                CompletionCandidate::plain(b"alpine".to_vec()),
             ],
         };
         let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1508,14 +1447,8 @@ fn repeated_numeric_menu_prefix_exhaustion_rings_once_per_action() {
                 ..Default::default()
             },
             candidates: vec![
-                CompletionCandidate {
-                    replacement: b"alpha".to_vec(),
-                    display: None,
-                },
-                CompletionCandidate {
-                    replacement: b"alpine".to_vec(),
-                    display: None,
-                },
+                CompletionCandidate::plain(b"alpha".to_vec()),
+                CompletionCandidate::plain(b"alpine".to_vec()),
             ],
         };
         let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1544,14 +1477,8 @@ fn menu_complete_display_prefix_is_first_menu_choice() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpine".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"alpha".to_vec()),
+            CompletionCandidate::plain(b"alpine".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1572,14 +1499,8 @@ fn menu_complete_display_prefix_is_first_menu_choice() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpine".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"alpha".to_vec()),
+            CompletionCandidate::plain(b"alpine".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1597,14 +1518,8 @@ fn menu_complete_empty_common_prefix_preserves_original_word() {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpine".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
                 ],
                 common_prefix: Some(Vec::new()),
                 options: CompletionOptions::default(),
@@ -1663,10 +1578,7 @@ fn menu_complete_single_match_completes_without_starting_menu_state() {
             self.calls += 1;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"alpha".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
                 options: CompletionOptions::default(),
             })
         }
@@ -1702,10 +1614,7 @@ fn menu_complete_display_only_does_not_start_menu_state() {
             action: Some(CompletionAction::DisplayOnly),
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement: b"alpha".to_vec(),
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
@@ -1731,18 +1640,9 @@ fn menu_complete_uses_programmable_filter_replacement_and_append_options() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"alpha.rs".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpha.txt".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpine.rs".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"alpha.rs".to_vec()),
+            CompletionCandidate::plain(b"alpha.txt".to_vec()),
+            CompletionCandidate::plain(b"alpine.rs".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1763,14 +1663,8 @@ fn menu_complete_uses_programmable_filter_replacement_and_append_options() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"beta".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"alpha".to_vec()),
+            CompletionCandidate::plain(b"beta".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1794,14 +1688,8 @@ fn menu_completion_respects_explicit_append_character_inside_quotes() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpine".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"alpha".to_vec()),
+            CompletionCandidate::plain(b"alpine".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1819,18 +1707,9 @@ fn completion_sort_removes_duplicate_replacements_even_when_display_differs() {
     let mut hooks = OptionCompletion {
         options: CompletionOptions::default(),
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"same".to_vec(),
-                display: Some("zeta".to_string()),
-            },
-            CompletionCandidate {
-                replacement: b"other".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"same".to_vec(),
-                display: Some("alpha".to_string()),
-            },
+            CompletionCandidate::new(b"same".to_vec(), Some("zeta".to_string())),
+            CompletionCandidate::plain(b"other".to_vec()),
+            CompletionCandidate::new(b"same".to_vec(), Some("alpha".to_string())),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1847,14 +1726,8 @@ fn completion_can_preserve_duplicate_replacements_with_distinct_display_text() {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"same".to_vec(),
-                        display: Some("first label".to_string()),
-                    },
-                    CompletionCandidate {
-                        replacement: b"same".to_vec(),
-                        display: Some("second label".to_string()),
-                    },
+                    CompletionCandidate::new(b"same".to_vec(), Some("first label".to_string())),
+                    CompletionCandidate::new(b"same".to_vec(), Some("second label".to_string())),
                 ],
                 options: CompletionOptions {
                     preserve_duplicates: true,
@@ -1889,18 +1762,9 @@ fn completion_nosort_preserves_first_occurrence_but_still_removes_duplicates() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"beta".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"beta".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"beta".to_vec()),
+            CompletionCandidate::plain(b"alpha".to_vec()),
+            CompletionCandidate::plain(b"beta".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -1986,10 +1850,7 @@ fn menu_completion_preserves_ansi_c_tail_for_case_insensitive_prefix_match() {
                 common_prefix: None,
                 candidates: [b"safe-Alpha".as_slice(), b"safe-Alpine".as_slice()]
                     .into_iter()
-                    .map(|replacement| CompletionCandidate {
-                        replacement: replacement.to_vec(),
-                        display: None,
-                    })
+                    .map(|replacement| CompletionCandidate::plain(replacement.to_vec()))
                     .collect(),
                 options: CompletionOptions {
                     filenames: true,
@@ -2139,10 +2000,7 @@ fn completion_dequotes_and_requotes_current_word() {
             };
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: replacement.as_bytes().to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(replacement.as_bytes().to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     ..Default::default()
@@ -2197,10 +2055,7 @@ fn quote_completion_hook_receives_completion_context_inside_quotes() {
             assert_eq!(request.context.word.as_slice(), b"alp");
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"alpha $file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"alpha $file".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     ..Default::default()
@@ -2249,10 +2104,7 @@ fn quote_completion_hook_can_quote_unquoted_filename_completions() {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"alpha file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"alpha file".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     ..Default::default()
@@ -2300,10 +2152,7 @@ fn filename_hook_candidates_honor_directory_marking() {
             filenames: true,
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement: replacement.clone(),
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(replacement.clone())],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete").unwrap();
@@ -2323,10 +2172,7 @@ fn filename_hook_candidates_honor_directory_marking() {
             filenames: true,
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement,
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(replacement)],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete\nset mark-directories off")
@@ -2348,10 +2194,9 @@ fn filename_hook_candidates_honor_directory_marking() {
             suppress_append: true,
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement: format!("{}/alpha-dir", dir.path().display()).into_bytes(),
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(
+            format!("{}/alpha-dir", dir.path().display()).into_bytes(),
+        )],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete").unwrap();
@@ -2372,10 +2217,9 @@ fn filename_hook_candidates_honor_directory_marking() {
             append_character: Some(':'),
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement: format!("{}/alpha-dir", dir.path().display()).into_bytes(),
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(
+            format!("{}/alpha-dir", dir.path().display()).into_bytes(),
+        )],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete\nset mark-directories off")
@@ -2485,14 +2329,8 @@ fn programmable_completion_options_control_fallbacks_and_spacing() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"zeta".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"zeta".to_vec()),
+            CompletionCandidate::plain(b"alpha".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -2548,10 +2386,7 @@ fn programmable_completion_options_cover_quote_and_directory_fallbacks() {
             noquote: true,
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement: b"alpha file".to_vec(),
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(b"alpha file".to_vec())],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete").unwrap();
@@ -2571,10 +2406,7 @@ fn programmable_completion_options_cover_quote_and_directory_fallbacks() {
             fullquote: true,
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement: b"alpha $file".to_vec(),
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(b"alpha $file".to_vec())],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete").unwrap();
@@ -2625,14 +2457,8 @@ fn programmable_completion_options_filter_transform_and_display_only() {
             ..Default::default()
         },
         candidates: vec![
-            CompletionCandidate {
-                replacement: b"alpha.rs".to_vec(),
-                display: None,
-            },
-            CompletionCandidate {
-                replacement: b"alpha.txt".to_vec(),
-                display: None,
-            },
+            CompletionCandidate::plain(b"alpha.rs".to_vec()),
+            CompletionCandidate::plain(b"alpha.txt".to_vec()),
         ],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
@@ -2653,10 +2479,7 @@ fn programmable_completion_options_filter_transform_and_display_only() {
             action: Some(CompletionAction::DisplayOnly),
             ..Default::default()
         },
-        candidates: vec![CompletionCandidate {
-            replacement: b"alpha".to_vec(),
-            display: None,
-        }],
+        candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
     };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete").unwrap();
@@ -2672,10 +2495,7 @@ fn completion_variables_display_and_skip_completed_text() {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"alpine".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"alpine".to_vec())],
                 options: Default::default(),
             })
         }
@@ -2768,14 +2588,8 @@ fn repeated_tab_uses_default_screen_size_when_terminal_reports_zero() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpine".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
                 ],
                 options: CompletionOptions::default(),
             })
@@ -2833,14 +2647,8 @@ fn completion_prefix_display_length_abbreviates_common_prefix() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"longprefix-alpha".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"longprefix-beta".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"longprefix-alpha".to_vec()),
+                    CompletionCandidate::plain(b"longprefix-beta".to_vec()),
                 ],
                 options: CompletionOptions {
                     filenames: true,
@@ -2873,14 +2681,8 @@ fn filename_listing_renders_control_bytes_as_caret_notation() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"probe\x1b[2Jend".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"probe-plain".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"probe\x1b[2Jend".to_vec()),
+                    CompletionCandidate::plain(b"probe-plain".to_vec()),
                 ],
                 options: CompletionOptions {
                     filenames: true,
@@ -3058,12 +2860,7 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
     let input = format!("'{directory}/typed'-name");
     let keys = format!("{input}\x0f\r");
     let application = format!("{directory}/typed-name-from-app");
-    let for_app = || {
-        vec![CompletionCandidate {
-            replacement: application.as_bytes().to_vec(),
-            display: None,
-        }]
-    };
+    let for_app = || vec![CompletionCandidate::plain(application.as_bytes().to_vec())];
     for (candidates, default, dirnames, plusdirs, calls, expected) in [
         (
             vec![],
@@ -3212,6 +3009,220 @@ fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {
             complete_line(&[parent.as_bytes(), prefix].concat(), &mut hooks),
             ReadlineResult::Line([parent.as_bytes(), tail].concat())
         );
+    }
+}
+
+fn assert_filename_collision(hooks: &mut impl Hooks, root: &std::path::Path, tail: &str) {
+    let parent = root.to_str().unwrap().replace('\\', "/");
+    let word = format!("{parent}/ali");
+    let keys = format!("{word}\x0f\r");
+    let suffix = if tail.ends_with('/') { "" } else { " " };
+    assert_eq!(
+        complete_line(word.as_bytes(), hooks),
+        ReadlineResult::Line(format!("{parent}/{tail}{suffix}").into_bytes())
+    );
+    let (_, listing) = run_filename_rewrite(
+        keys.as_bytes(),
+        "possible-completions\nset mark-directories on",
+        hooks,
+    );
+    assert_eq!(listing, format!("{tail}\r\n"));
+    let (_, exported) = run_filename_rewrite(
+        keys.as_bytes(),
+        "export-completions\nset mark-directories on",
+        hooks,
+    );
+    assert_eq!(
+        exported,
+        format!("1\n{word}\n0:{}\n{parent}/{tail}\n", word.len())
+    );
+}
+
+#[test]
+fn filename_entry_rewrite_collision_keeps_the_first_regular_file() {
+    struct RewriteDot;
+    impl Hooks for RewriteDot {
+        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            (name == b".").then(|| b"alias".to_vec())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("alias"), b"").unwrap();
+    assert_filename_collision(&mut RewriteDot, root.path(), "alias");
+}
+
+#[test]
+fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
+    #[derive(Default)]
+    struct RewriteFile {
+        preserve_duplicates: bool,
+        remove_directory: bool,
+    }
+    impl Hooks for RewriteFile {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                options: CompletionOptions {
+                    default: true,
+                    preserve_duplicates: self.preserve_duplicates,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+
+        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            (name == b"raw-file").then(|| b"alias".to_vec())
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            // Put the unchanged directory first regardless of read_dir order.
+            candidates.sort_by_key(|row| row.display.as_deref() != Some("alias/"));
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].display.as_deref(), Some("alias/"));
+            if self.remove_directory {
+                candidates.remove(0);
+            }
+            // Markers must come from metadata, not the generated display text.
+            for row in candidates {
+                row.set_display(None);
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("alias")).unwrap();
+    std::fs::write(root.path().join("raw-file"), b"").unwrap();
+    let mut hooks = RewriteFile::default();
+    assert_filename_collision(&mut hooks, root.path(), "alias/");
+    hooks.remove_directory = true;
+    assert_filename_collision(&mut hooks, root.path(), "alias");
+
+    hooks.remove_directory = false;
+    hooks.preserve_duplicates = true;
+    let parent = root.path().to_str().unwrap().replace('\\', "/");
+    let word = format!("{parent}/ali");
+    let alias = format!("{parent}/alias");
+    let (_, exported) = run_filename_rewrite(
+        format!("{word}\x0f\r").as_bytes(),
+        "export-completions\nset mark-directories on",
+        &mut hooks,
+    );
+    assert_eq!(
+        exported,
+        format!("3\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}\n", word.len())
+    );
+    let (_, listing) = run_filename_rewrite(
+        format!("{word}\x0f\r").as_bytes(),
+        "possible-completions\nset mark-directories on",
+        &mut hooks,
+    );
+    assert_eq!(listing, "alias/  alias\r\n");
+    let accepted = completion_line(
+        format!("{word}\x0f").as_bytes(),
+        "menu-complete",
+        &mut hooks,
+    );
+    assert_eq!(
+        accepted,
+        ReadlineResult::Line(format!("{alias} ").into_bytes())
+    );
+}
+
+#[test]
+fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
+    struct Hook {
+        mode: u8,
+    }
+    impl Hooks for Hook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                options: CompletionOptions {
+                    default: true,
+                    preserve_duplicates: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+
+        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            (name == b"raw-file").then(|| b"alias".to_vec())
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            // Put the unchanged directory first regardless of read_dir order.
+            candidates.sort_by_key(|row| row.display.as_deref() != Some("alias/"));
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].display.as_deref(), Some("alias/"));
+            let alias_bytes = candidates[0].replacement.clone();
+            match self.mode {
+                // A fresh push with the same spelling must not inherit the
+                // rewritten file's metadata.
+                0 => candidates.push(CompletionCandidate::plain(alias_bytes)),
+                // Removing the rewritten row frees its buffer; a new row with
+                // the same bytes must still fall back even if the allocator
+                // reuses the address. The spare capacity distinguishes them.
+                1 => {
+                    candidates.remove(1);
+                    candidates.push(CompletionCandidate::plain(alias_bytes));
+                }
+                // Replacing the buffer with an identical spelling is a new
+                // row, not a move, so it falls back to spelling stats.
+                2 => candidates[1].set_replacement(alias_bytes),
+                _ => unreachable!(),
+            }
+            // Markers must come from metadata, not the generated display text.
+            for row in candidates {
+                row.set_display(None);
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("alias")).unwrap();
+    std::fs::write(root.path().join("raw-file"), b"").unwrap();
+    let parent = root.path().to_str().unwrap().replace('\\', "/");
+    let word = format!("{parent}/ali");
+    let alias = format!("{parent}/alias");
+    for (mode, expected) in [
+        (
+            0,
+            format!(
+                "4\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}\n{alias}/\n",
+                word.len()
+            ),
+        ),
+        (
+            1,
+            format!(
+                "3\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}/\n",
+                word.len()
+            ),
+        ),
+        (
+            2,
+            format!(
+                "3\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}/\n",
+                word.len()
+            ),
+        ),
+    ] {
+        let mut hooks = Hook { mode };
+        let (_, exported) = run_filename_rewrite(
+            format!("{word}\x0f\r").as_bytes(),
+            "export-completions\nset mark-directories on",
+            &mut hooks,
+        );
+        assert_eq!(exported, expected, "mode {mode}");
     }
 }
 
@@ -3402,8 +3413,8 @@ fn rewritten_directory_alias_keeps_metadata_for_insertion_listing_and_export() {
         ) {
             if let Some(replacement) = &self.replacement {
                 for candidate in candidates {
-                    candidate.replacement.clone_from(replacement);
-                    candidate.display = None;
+                    candidate.set_replacement(replacement.clone());
+                    candidate.set_display(None);
                 }
             }
         }
@@ -3482,10 +3493,7 @@ fn rewritten_directory_alias_keeps_metadata_for_insertion_listing_and_export() {
 
 #[test]
 fn filename_lookup_word_rewrite_runs_only_for_builtin_fallbacks() {
-    let app_candidate = CompletionCandidate {
-        replacement: b"from-app".to_vec(),
-        display: None,
-    };
+    let app_candidate = CompletionCandidate::plain(b"from-app".to_vec());
     for (complete_response, default_response) in [
         (
             Some(CompletionResponse {
@@ -3550,10 +3558,7 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
                 common_prefix: None,
                 candidates: [b"algae".as_slice(), b"alpha", b"alpine"]
                     .into_iter()
-                    .map(|replacement| CompletionCandidate {
-                        replacement: replacement.to_vec(),
-                        display: None,
-                    })
+                    .map(|replacement| CompletionCandidate::plain(replacement.to_vec()))
                     .collect(),
                 ..Default::default()
             })
@@ -3597,18 +3602,12 @@ fn export_completions_sorts_before_deduplicating_replacements() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
-                        display: Some("zulu display".to_string()),
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpine".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
-                        display: Some("aardvark duplicate display".to_string()),
-                    },
+                    CompletionCandidate::new(b"alpha".to_vec(), Some("zulu display".to_string())),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                    CompletionCandidate::new(
+                        b"alpha".to_vec(),
+                        Some("aardvark duplicate display".to_string()),
+                    ),
                 ],
                 ..Default::default()
             })
@@ -3642,10 +3641,7 @@ fn export_completions_reports_byte_offsets() {
             assert_eq!(request.context.word_end, "é a".len());
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"alpha".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
                 ..Default::default()
             })
         }
@@ -3786,10 +3782,7 @@ impl Hooks for ManyCompletion {
                 "juliet-09",
             ]
             .into_iter()
-            .map(|name| CompletionCandidate {
-                replacement: name.as_bytes().to_vec(),
-                display: None,
-            })
+            .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
             .collect(),
             options: CompletionOptions::default(),
         })
@@ -3845,14 +3838,8 @@ fn a_private_use_character_in_a_completion_display_is_written_as_itself() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"alpha".to_vec(),
-                        display: Some("\u{e0b0}alpha".to_string()),
-                    },
-                    CompletionCandidate {
-                        replacement: b"alpine".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::new(b"alpha".to_vec(), Some("\u{e0b0}alpha".to_string())),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
                 ],
                 ..Default::default()
             })

@@ -3,7 +3,6 @@ use crate::hooks::Hooks;
 use crate::locale::LocaleLowercase;
 use crate::variables::Variables;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,12 +11,32 @@ pub(super) struct DirectoryCompletion {
     pub(super) display_slash: bool,
 }
 
-pub(crate) type FilenameMatches = HashMap<Vec<u8>, FilenameMetadata>;
-
 #[derive(Clone, Debug)]
 pub(crate) struct FilenameMetadata {
     path: PathBuf,
     kind: FilenameKind,
+}
+
+impl CompletionCandidate {
+    pub(crate) fn filename_candidate(
+        replacement: Vec<u8>,
+        display: Option<String>,
+        original: Vec<u8>,
+        metadata: FilenameMetadata,
+    ) -> Self {
+        let mut candidate = Self::new(replacement, display);
+        candidate.filename = Some(super::CandidateFilename { original, metadata });
+        candidate
+    }
+
+    /// Filesystem metadata owned by this row, if the hook left the
+    /// replacement spelling untouched. Display-only edits retain it; any
+    /// replacement change (including in-place byte edits or whole-row
+    /// replacement) fails closed to spelling-based filesystem rules.
+    pub(crate) fn filename_metadata(&self) -> Option<&FilenameMetadata> {
+        let state = self.filename.as_ref()?;
+        (self.replacement == state.original).then_some(&state.metadata)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -109,7 +128,6 @@ pub(crate) fn complete_filenames_bytes(
     word: &[u8],
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
-    matches: &mut FilenameMatches,
 ) -> CompletionResponse {
     let rewritten = hooks.rewrite_filename_lookup_word(word, None);
     let lookup_word = rewritten.as_deref().unwrap_or(word);
@@ -119,7 +137,6 @@ pub(crate) fn complete_filenames_bytes(
         opts,
         LeadingTildeContext::Unquoted,
         hooks,
-        matches,
         false,
     )
 }
@@ -128,16 +145,14 @@ pub(crate) fn complete_filenames_in_context(
     context: &CompletionContext,
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
-    matches: &mut FilenameMatches,
 ) -> CompletionResponse {
-    complete_filenames_in_context_with_rewrite(context, opts, hooks, matches, true, false)
+    complete_filenames_in_context_with_rewrite(context, opts, hooks, true, false)
 }
 
 fn complete_filenames_in_context_with_rewrite(
     context: &CompletionContext,
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
-    matches: &mut FilenameMatches,
     allow_lookup_rewrite: bool,
     directories_only: bool,
 ) -> CompletionResponse {
@@ -155,7 +170,6 @@ fn complete_filenames_in_context_with_rewrite(
         opts,
         tilde_context,
         hooks,
-        matches,
         directories_only,
     )
 }
@@ -166,7 +180,6 @@ fn complete_filenames_with_tilde_context(
     opts: &FilenameOptions,
     tilde_context: LeadingTildeContext,
     hooks: &mut dyn Hooks,
-    matches: &mut FilenameMatches,
     directories_only: bool,
 ) -> CompletionResponse {
     // In the measured Bash 5.3 cases, an unquoted ~/ resolves against HOME
@@ -238,17 +251,20 @@ fn complete_filenames_with_tilde_context(
             } else {
                 (!display_dir.is_empty()).then(|| filename_display_name(name))
             };
-            // Keep the original path when the displayed spelling can't recover
-            // it. Otherwise keep normal spelling-based stat rules (including tilde).
+            // Each row owns its filesystem metadata and original spelling, so
+            // filtering, sorting, deduplication, listing, insertion, menu, and
+            // export move the association with the row. Display-only edits
+            // retain it; any replacement change fails closed to spelling stats.
             if rewritten_lookup || name != original {
-                matches
-                    .entry(replacement.clone())
-                    .or_insert(FilenameMetadata { path, kind });
+                candidates.push(CompletionCandidate::filename_candidate(
+                    replacement.clone(),
+                    display,
+                    replacement,
+                    FilenameMetadata { path, kind },
+                ));
+            } else {
+                candidates.push(CompletionCandidate::new(replacement, display));
             }
-            candidates.push(CompletionCandidate {
-                replacement,
-                display,
-            });
         }
     }
     filename_response(candidates, directory_candidate_count)
@@ -357,7 +373,6 @@ pub(crate) fn complete_directories_bytes(
         opts,
         LeadingTildeContext::Unquoted,
         &mut (),
-        &mut FilenameMatches::new(),
         true,
     )
 }
@@ -366,17 +381,9 @@ pub(crate) fn complete_directories_in_context(
     context: &CompletionContext,
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
-    matches: &mut FilenameMatches,
     allow_lookup_rewrite: bool,
 ) -> CompletionResponse {
-    complete_filenames_in_context_with_rewrite(
-        context,
-        opts,
-        hooks,
-        matches,
-        allow_lookup_rewrite,
-        true,
-    )
+    complete_filenames_in_context_with_rewrite(context, opts, hooks, allow_lookup_rewrite, true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1182,12 +1189,7 @@ mod tests {
             // Check both a partial basename and a trailing directory separator.
             for prefix in ["rep", ""] {
                 let word = format!("{parent}{separator}{prefix}").into_bytes();
-                let response = complete_filenames_bytes(
-                    &word,
-                    &test_options(),
-                    &mut (),
-                    &mut FilenameMatches::new(),
-                );
+                let response = complete_filenames_bytes(&word, &test_options(), &mut ());
                 assert_eq!(response.candidates.len(), 1);
                 let candidate = &response.candidates[0];
                 assert_eq!(candidate.replacement_bytes(), expected);
@@ -1255,8 +1257,7 @@ mod tests {
         let opts = test_options();
         for prefix in ["rep", ""] {
             let word = format!("{drive}{prefix}").into_bytes();
-            let response =
-                complete_filenames_bytes(&word, &opts, &mut (), &mut FilenameMatches::new());
+            let response = complete_filenames_bytes(&word, &opts, &mut ());
             assert_eq!(
                 response.candidates.len(),
                 if prefix.is_empty() { 2 } else { 1 }
@@ -1319,14 +1320,18 @@ mod tests {
         }
         let alias_word = format!("{parent}\\shown").into_bytes();
         let alias = format!("{parent}\\shown-dir").into_bytes();
-        let mut matches = FilenameMatches::new();
-        let response = complete_filenames_bytes(&alias_word, &opts, &mut Rewrite, &mut matches);
+        let response = complete_filenames_bytes(&alias_word, &opts, &mut Rewrite);
         assert_eq!(response.candidates.len(), 1);
         assert_eq!(response.candidates[0].replacement_bytes(), alias);
         assert!(
-            filename_directory_completion(&alias_word, &alias, &opts, matches.get(&alias))
-                .unwrap()
-                .append_slash
+            filename_directory_completion(
+                &alias_word,
+                &alias,
+                &opts,
+                response.candidates[0].filename_metadata()
+            )
+            .unwrap()
+            .append_slash
         );
 
         opts.mark_directories = false;
@@ -1349,8 +1354,7 @@ mod tests {
         let mut expected = os_str_to_completion_bytes(dir.path().as_os_str()).unwrap();
         expected.push(b'/');
         expected.extend_from_slice(name);
-        let response =
-            complete_filenames_bytes(&word, &test_options(), &mut (), &mut FilenameMatches::new());
+        let response = complete_filenames_bytes(&word, &test_options(), &mut ());
         assert_eq!(response.candidates.len(), 1);
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
         assert_eq!(filename_display_name(&expected), "part\\file");
@@ -1510,7 +1514,7 @@ mod tests {
         opts.utf8_locale = true;
         opts.lc_ctype = Some("C.UTF-8".to_string());
 
-        let response = complete_filenames_bytes(&word, &opts, &mut (), &mut FilenameMatches::new());
+        let response = complete_filenames_bytes(&word, &opts, &mut ());
         assert_eq!(response.candidates.len(), 1);
         assert!(
             response.candidates[0]
@@ -1598,8 +1602,7 @@ mod tests {
             .to_string_lossy()
             .into_owned()
             .into_bytes();
-        let response =
-            complete_filenames_bytes(&word, &test_options(), &mut (), &mut FilenameMatches::new());
+        let response = complete_filenames_bytes(&word, &test_options(), &mut ());
         assert_eq!(response.candidates.len(), 1);
         let candidate = &response.candidates[0];
         assert!(candidate.replacement_bytes().ends_with(&raw));

@@ -48,13 +48,7 @@ where
             return Ok(());
         }
         if response.options.action == Some(CompletionAction::DisplayOnly) {
-            self.display_completions_for_word(
-                state,
-                &response,
-                &edit.word_bytes,
-                &edit.filename_matches,
-                hooks,
-            )?;
+            self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?;
             state.completion.last_completion = Some(response);
             return Ok(());
         }
@@ -344,7 +338,6 @@ where
                 .unwrap_or_else(|| context.original.clone());
             return (replacement, false, 0, false, Vec::new());
         }
-        let candidate = &response.candidates[next_index - 1];
         let CompletionReplacement {
             bytes: replacement,
             is_directory,
@@ -354,7 +347,7 @@ where
         } = self.completion_replacement_with_directory(
             response,
             &context.edit,
-            candidate,
+            next_index - 1,
             completion_type,
             hooks,
             next_byte,
@@ -379,13 +372,7 @@ where
     ) -> Result<(), ReadlineError> {
         if previous_match_index.is_none() {
             if self.flag(BoolVariable::ShowAllIfAmbiguous) {
-                self.display_completions_for_word(
-                    state,
-                    response,
-                    &edit.word_bytes,
-                    &edit.filename_matches,
-                    hooks,
-                )?;
+                self.display_completions_for_word(state, response, &edit.word_bytes, hooks)?;
             }
             if self.flag(BoolVariable::MenuCompleteDisplayPrefix) && next_index == 0 {
                 self.ding()?;

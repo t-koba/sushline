@@ -134,19 +134,16 @@ pub(crate) fn merge_completion_options(
     target.action = target.action.or(source.action);
 }
 
-pub(super) fn apply_extended_completion_options(
-    response: &mut CompletionResponse,
-    matches: &mut FilenameMatches,
-) {
-    if let Some(prefix) = &response.options.filter_prefix {
-        response
-            .candidates
-            .retain(|candidate| candidate.replacement_bytes().starts_with(prefix));
-    }
-    if let Some(suffix) = &response.options.filter_suffix {
-        response
-            .candidates
-            .retain(|candidate| candidate.replacement_bytes().ends_with(suffix));
+pub(super) fn apply_extended_completion_options(response: &mut CompletionResponse) {
+    let prefix = response.options.filter_prefix.as_deref().unwrap_or(b"");
+    let suffix = response.options.filter_suffix.as_deref().unwrap_or(b"");
+    // Owned filesystem metadata moves with each retained row; dropped rows
+    // take their metadata with them.
+    if !prefix.is_empty() || !suffix.is_empty() {
+        response.candidates.retain(|candidate| {
+            let bytes = candidate.replacement_bytes();
+            bytes.starts_with(prefix) && bytes.ends_with(suffix)
+        });
     }
     if response.options.replacement_prefix.is_some()
         || response.options.replacement_suffix.is_some()
@@ -161,9 +158,12 @@ pub(super) fn apply_extended_completion_options(
             .replacement_suffix
             .as_deref()
             .unwrap_or(b"");
-        if !prefix_bytes.is_empty() || !suffix_bytes.is_empty() {
-            matches.clear();
+        if prefix_bytes.is_empty() && suffix_bytes.is_empty() {
+            return;
         }
+        // Changing the replacement spelling drops owned metadata through the
+        // byte comparison in `filename_metadata`, so later lookups fail closed
+        // to spelling-based stats without a side map.
         for candidate in &mut response.candidates {
             let mut replacement_bytes = Vec::with_capacity(
                 prefix_bytes.len() + candidate.replacement_bytes().len() + suffix_bytes.len(),
@@ -171,7 +171,7 @@ pub(super) fn apply_extended_completion_options(
             replacement_bytes.extend_from_slice(prefix_bytes);
             replacement_bytes.extend_from_slice(candidate.replacement_bytes());
             replacement_bytes.extend_from_slice(suffix_bytes);
-            candidate.replacement = replacement_bytes;
+            candidate.set_replacement(replacement_bytes);
         }
     }
 }
@@ -319,7 +319,7 @@ fn ls_color_named_code(name: &str) -> Option<String> {
 // Editor-backed completion display and paging.
 
 use crate::completion::filename::{
-    FilenameMatches, filename_directory_completion, filename_display_name, filename_ls_color_code,
+    filename_directory_completion, filename_display_name, filename_ls_color_code,
     filename_visible_stats_marker,
 };
 use crate::editor::{Editor, ReadlineError};
@@ -333,7 +333,6 @@ const MORE_PROMPT: &str = "--More--";
 pub(crate) struct PendingFilenameDisplay {
     response: CompletionResponse,
     word: Vec<u8>,
-    matches: FilenameMatches,
 }
 
 #[derive(Debug)]
@@ -354,10 +353,9 @@ where
         state: &mut EditorState,
         response: &CompletionResponse,
         word: &[u8],
-        matches: &FilenameMatches,
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        self.display_completions_for_word_impl(state, response, word, matches, hooks, true)
+        self.display_completions_for_word_impl(state, response, word, hooks, true)
     }
 
     /// Lists candidates without asking whether to display a large set.
@@ -369,24 +367,7 @@ where
         word: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        self.display_completions_for_word_without_query_with_matches(
-            state,
-            response,
-            word,
-            &FilenameMatches::new(),
-            hooks,
-        )
-    }
-
-    pub(crate) fn display_completions_for_word_without_query_with_matches(
-        &mut self,
-        state: &mut EditorState,
-        response: &CompletionResponse,
-        word: &[u8],
-        matches: &FilenameMatches,
-        hooks: &mut impl Hooks,
-    ) -> Result<(), ReadlineError> {
-        self.display_completions_for_word_impl(state, response, word, matches, hooks, false)
+        self.display_completions_for_word_impl(state, response, word, hooks, false)
     }
 
     fn display_completions_for_word_impl(
@@ -394,7 +375,6 @@ where
         state: &mut EditorState,
         response: &CompletionResponse,
         word: &[u8],
-        matches: &FilenameMatches,
         hooks: &mut impl Hooks,
         confirm_many: bool,
     ) -> Result<(), ReadlineError> {
@@ -403,7 +383,7 @@ where
             return Ok(());
         }
 
-        let items = self.completion_display_items(response, word, matches);
+        let items = self.completion_display_items(response, word);
         let display_items = CompletionDisplayItems::new(&items);
         let terminal_width = self.completion_display_width(state);
         if let Some(text) = hooks.display_completion_matches(CompletionDisplayContext {
@@ -431,7 +411,6 @@ where
                 Box::new(PendingFilenameDisplay {
                     response: response.clone(),
                     word: word.to_vec(),
-                    matches: matches.clone(),
                 })
             });
             state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
@@ -476,11 +455,7 @@ where
                 b'y' | b'Y' | b' ' => {
                     // Geometry and filename decorations can change while waiting.
                     if let Some(filenames) = filenames {
-                        items = self.completion_display_items(
-                            &filenames.response,
-                            &filenames.word,
-                            &filenames.matches,
-                        );
+                        items = self.completion_display_items(&filenames.response, &filenames.word);
                     }
                     self.write_tracked_newline(state)?;
                     self.show_completion_items(
@@ -591,12 +566,7 @@ where
         self.terminal.flush()
     }
 
-    fn completion_display_items(
-        &self,
-        response: &CompletionResponse,
-        word: &[u8],
-        matches: &FilenameMatches,
-    ) -> Vec<String> {
+    fn completion_display_items(&self, response: &CompletionResponse, word: &[u8]) -> Vec<String> {
         let filename_options = response.options.filenames.then(|| self.filename_options());
         let mut items = response
             .candidates
@@ -613,7 +583,7 @@ where
                             self.render_completion_bytes(candidate.replacement_bytes())
                         }
                     });
-                let metadata = matches.get(candidate.replacement_bytes());
+                let metadata = candidate.filename_metadata();
                 if let Some(options) = &filename_options
                     && !item.contains("\x1b[")
                     && let Some(directory) = filename_directory_completion(
@@ -738,14 +708,8 @@ mod tests {
     fn response(prefix: Option<&[u8]>) -> CompletionResponse {
         CompletionResponse {
             candidates: vec![
-                CompletionCandidate {
-                    replacement: b"alpha".to_vec(),
-                    display: None,
-                },
-                CompletionCandidate {
-                    replacement: b"alphabet".to_vec(),
-                    display: None,
-                },
+                CompletionCandidate::plain(b"alpha".to_vec()),
+                CompletionCandidate::plain(b"alphabet".to_vec()),
             ],
             common_prefix: prefix.map(<[u8]>::to_vec),
             ..CompletionResponse::default()
@@ -772,8 +736,8 @@ mod tests {
         );
 
         let mut raw = response(Some(b"a\xff"));
-        raw.candidates[0].replacement = b"a\xff-one".to_vec();
-        raw.candidates[1].replacement = b"a\xff-two".to_vec();
+        raw.candidates[0].set_replacement(b"a\xff-one".to_vec());
+        raw.candidates[1].set_replacement(b"a\xff-two".to_vec());
         assert_eq!(response_common_prefix_bytes(&raw), Some(b"a\xff".to_vec()));
     }
 

@@ -92,27 +92,102 @@ pub struct CompletionRequest {
     pub context: CompletionContext,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-/// CompletionCandidate.
+/// Completion candidate with replacement bytes and optional display text.
+///
+/// Build rows with [`CompletionCandidate::new`] or [`CompletionCandidate::plain`]
+/// and read them with [`CompletionCandidate::replacement_bytes`] and
+/// [`CompletionCandidate::display_text`]. Filename rows may own private
+/// filesystem state that travels with the row through filtering, sorting,
+/// deduplication, listing, insertion, menu cycling, and export.
+/// [`CompletionCandidate::set_display`] retains that state while
+/// [`CompletionCandidate::set_replacement`] drops it so later lookups fail
+/// closed to spelling rules. `Debug` and equality show only the visible
+/// replacement and display text.
 pub struct CompletionCandidate {
     /// Replacement.
     pub replacement: Vec<u8>,
     /// Display.
     pub display: Option<String>,
+    filename: Option<CandidateFilename>,
+}
+
+/// Private filesystem state owned by a filename candidate.
+///
+/// The original spelling travels with the row through filtering, sorting,
+/// deduplication, listing, insertion, menu cycling, and export. A hook that
+/// edits only display text keeps this association; a hook that changes
+/// replacement bytes fails closed to spelling-based filesystem rules because
+/// the stored original no longer matches.
+#[derive(Clone, Debug)]
+struct CandidateFilename {
+    original: Vec<u8>,
+    metadata: crate::completion::filename::FilenameMetadata,
+}
+
+impl Clone for CompletionCandidate {
+    fn clone(&self) -> Self {
+        Self {
+            replacement: self.replacement.clone(),
+            display: self.display.clone(),
+            filename: self.filename.clone(),
+        }
+    }
+}
+
+impl PartialEq for CompletionCandidate {
+    fn eq(&self, other: &Self) -> bool {
+        self.replacement == other.replacement && self.display == other.display
+    }
+}
+
+impl Eq for CompletionCandidate {}
+
+impl std::fmt::Debug for CompletionCandidate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompletionCandidate")
+            .field("replacement", &self.replacement)
+            .field("display", &self.display)
+            .finish()
+    }
 }
 
 impl CompletionCandidate {
-    /// Plain candidate without separate display text.
-    pub(crate) fn plain(replacement: Vec<u8>) -> Self {
+    /// Candidate with replacement and optional display text.
+    pub fn new(replacement: Vec<u8>, display: Option<String>) -> Self {
         Self {
             replacement,
-            display: None,
+            display,
+            filename: None,
         }
+    }
+
+    /// Plain candidate without separate display text.
+    pub fn plain(replacement: Vec<u8>) -> Self {
+        Self::new(replacement, None)
     }
 
     /// Replacement bytes.
     pub fn replacement_bytes(&self) -> &[u8] {
         &self.replacement
+    }
+
+    /// Display text, if any.
+    pub fn display_text(&self) -> Option<&str> {
+        self.display.as_deref()
+    }
+
+    /// Replace the display text. Filesystem metadata is retained because only
+    /// the display spelling changed.
+    pub fn set_display(&mut self, display: Option<String>) {
+        self.display = display;
+    }
+
+    /// Replace the replacement bytes. Owned filesystem metadata is dropped
+    /// because the stored original spelling no longer applies; later lookups
+    /// fail closed to spelling-based filesystem rules.
+    pub fn set_replacement(&mut self, replacement: Vec<u8>) {
+        self.replacement = replacement;
+        self.filename = None;
     }
 }
 

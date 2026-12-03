@@ -229,13 +229,7 @@ where
             return Ok(());
         }
         if response.options.action == Some(CompletionAction::DisplayOnly) {
-            self.display_completions_for_word(
-                state,
-                &response,
-                edit.matching_word(),
-                &edit.filename_matches,
-                hooks,
-            )?;
+            self.display_completions_for_word(state, &response, edit.matching_word(), hooks)?;
             return Ok(());
         }
         let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
@@ -307,7 +301,7 @@ where
             } = self.completion_replacement_with_directory(
                 &response,
                 edit,
-                candidate,
+                0,
                 completion_type,
                 hooks,
                 next_byte,
@@ -604,13 +598,7 @@ where
                 self.ding()?;
             }
             if should_display {
-                self.display_completions_for_word(
-                    state,
-                    &response,
-                    edit.matching_word(),
-                    &edit.filename_matches,
-                    hooks,
-                )?;
+                self.display_completions_for_word(state, &response, edit.matching_word(), hooks)?;
             }
             state.completion.last_attempt = Some(CompletionAttemptState {
                 completion_type,
@@ -942,17 +930,18 @@ where
         &self,
         response: &CompletionResponse,
         edit: &CompletionEdit,
-        candidate: &CompletionCandidate,
+        candidate_index: usize,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
         next_byte: Option<u8>,
     ) -> CompletionReplacement {
+        let candidate = &response.candidates[candidate_index];
         let filename_directory = if response.options.filenames {
             filename_directory_completion(
                 edit.matching_word(),
                 candidate.replacement_bytes(),
                 &self.filename_options(),
-                edit.filename_matches.get(candidate.replacement_bytes()),
+                candidate.filename_metadata(),
             )
         } else {
             None

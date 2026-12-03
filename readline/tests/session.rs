@@ -716,10 +716,7 @@ impl Hooks for Completions {
             common_prefix: None,
             candidates: ["first", "second"]
                 .into_iter()
-                .map(|text| CompletionCandidate {
-                    replacement: text.as_bytes().to_vec(),
-                    display: None,
-                })
+                .map(|text| CompletionCandidate::plain(text.as_bytes().to_vec()))
                 .collect(),
             options: Default::default(),
         })

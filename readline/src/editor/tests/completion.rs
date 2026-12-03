@@ -56,7 +56,6 @@ fn default_filename_completion_generates_candidates() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-file"));
@@ -157,10 +156,7 @@ fn export_completions_can_preserve_duplicate_replacements() {
             Some(CompletionResponse {
                 candidates: [b"./match-alpha".as_slice(), b"./match-alpha"]
                     .into_iter()
-                    .map(|bytes| CompletionCandidate {
-                        replacement: bytes.to_vec(),
-                        display: None,
-                    })
+                    .map(|bytes| CompletionCandidate::plain(bytes.to_vec()))
                     .collect(),
                 options: CompletionOptions {
                     preserve_duplicates: self.0,
@@ -203,7 +199,6 @@ fn filename_completion_preserves_non_utf8_names_as_raw_bytes() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(
@@ -227,7 +222,6 @@ fn filename_completion_honors_mark_directories_and_map_case() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-dir"));
@@ -250,7 +244,6 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -267,7 +260,6 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -279,7 +271,6 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
         word.as_bytes(),
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -309,7 +300,6 @@ fn raw_filename_completion_does_not_append_space_after_marked_directory() {
         &word,
         &FilenameOptions::from_variables(&line.variables),
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert_eq!(response.candidates.len(), 1);
     assert!(response.options.nospace);
@@ -364,11 +354,9 @@ fn default_completion_leaves_application_context_to_hook() {
         fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![crate::completion::CompletionCandidate {
-                    replacement: format!("app:{}", String::from_utf8_lossy(&request.context.word))
-                        .into_bytes(),
-                    display: None,
-                }],
+                candidates: vec![crate::completion::CompletionCandidate::plain(
+                    format!("app:{}", String::from_utf8_lossy(&request.context.word)).into_bytes(),
+                )],
                 options: Default::default(),
             })
         }
@@ -393,7 +381,6 @@ fn default_completion_leaves_application_context_to_hook() {
         &command.context.word,
         &command.context,
         &mut CompletionApplicationHook,
-        &mut FilenameMatches::new(),
     );
     assert_eq!(
         command_response.candidates[0].replacement.as_slice(),
@@ -406,7 +393,6 @@ fn default_completion_leaves_application_context_to_hook() {
         &filename.context.word,
         &filename.context,
         &mut (),
-        &mut FilenameMatches::new(),
     );
     assert!(
         filename_response
@@ -415,13 +401,8 @@ fn default_completion_leaves_application_context_to_hook() {
             .any(|candidate| candidate.replacement.ends_with(b"alpha-file"))
     );
     let bare = request(b"sudo sushline-c", 5);
-    let (bare_response, _) = line.default_completion(
-        &bare,
-        &bare.context.word,
-        &bare.context,
-        &mut (),
-        &mut FilenameMatches::new(),
-    );
+    let (bare_response, _) =
+        line.default_completion(&bare, &bare.context.word, &bare.context, &mut ());
     assert!(
         !bare_response
             .candidates
@@ -646,7 +627,6 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
         format!("{}/*", dir.path().display()).as_bytes(),
         &mut hooks,
         line.variables(),
-        &mut FilenameMatches::new(),
     );
     assert!(
         response
@@ -658,7 +638,6 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
         format!("{}/.*", dir.path().display()).as_bytes(),
         &mut hooks,
         line.variables(),
-        &mut FilenameMatches::new(),
     );
     assert!(
         response
@@ -717,10 +696,7 @@ fn colored_completion_prefix_marks_common_prefix() {
     let items = ["alpha".to_string(), "alpine".to_string()];
     let candidates = items
         .iter()
-        .map(|item| crate::completion::CompletionCandidate {
-            replacement: item.clone().into_bytes(),
-            display: None,
-        })
+        .map(|item| crate::completion::CompletionCandidate::plain(item.clone().into_bytes()))
         .collect::<Vec<_>>();
     let prefix_bytes = common_prefix_bytes(&candidates).unwrap();
     let prefix = std::str::from_utf8(&prefix_bytes).unwrap();
@@ -755,14 +731,8 @@ fn colored_completion_prefix_highlights_shared_non_utf8_prefix() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: vec![
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'a', 0xff, b'1'],
-                display: None,
-            },
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'a', 0xff, b'2'],
-                display: None,
-            },
+            crate::completion::CompletionCandidate::plain(vec![b'a', 0xff, b'1']),
+            crate::completion::CompletionCandidate::plain(vec![b'a', 0xff, b'2']),
         ],
         options: Default::default(),
     };
@@ -785,14 +755,8 @@ fn colored_completion_prefix_highlights_shared_non_utf8_filename_prefix() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: vec![
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'a', 0xff, b'1'],
-                display: None,
-            },
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'a', 0xff, b'2'],
-                display: None,
-            },
+            crate::completion::CompletionCandidate::plain(vec![b'a', 0xff, b'1']),
+            crate::completion::CompletionCandidate::plain(vec![b'a', 0xff, b'2']),
         ],
         options: crate::completion::CompletionOptions {
             filenames: true,
@@ -816,14 +780,8 @@ fn prefix_display_length_abbreviates_shared_non_utf8_filename_prefix() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: vec![
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'a', 0xff, b'X', b'1'],
-                display: None,
-            },
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'a', 0xff, b'X', b'2'],
-                display: None,
-            },
+            crate::completion::CompletionCandidate::plain(vec![b'a', 0xff, b'X', b'1']),
+            crate::completion::CompletionCandidate::plain(vec![b'a', 0xff, b'X', b'2']),
         ],
         options: crate::completion::CompletionOptions {
             filenames: true,
@@ -847,14 +805,12 @@ fn prefix_display_length_abbreviates_dir_prefixed_non_utf8_filename_prefix() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: vec![
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'd', b'i', b'r', b'/', b'a', 0xff, b'X', b'1'],
-                display: None,
-            },
-            crate::completion::CompletionCandidate {
-                replacement: vec![b'd', b'i', b'r', b'/', b'a', 0xff, b'X', b'2'],
-                display: None,
-            },
+            crate::completion::CompletionCandidate::plain(vec![
+                b'd', b'i', b'r', b'/', b'a', 0xff, b'X', b'1',
+            ]),
+            crate::completion::CompletionCandidate::plain(vec![
+                b'd', b'i', b'r', b'/', b'a', 0xff, b'X', b'2',
+            ]),
         ],
         options: crate::completion::CompletionOptions {
             filenames: true,
@@ -878,14 +834,8 @@ fn possible_completions_uses_query_and_visible_stats() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: vec![
-            crate::completion::CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
-            crate::completion::CompletionCandidate {
-                replacement: b"beta".to_vec(),
-                display: None,
-            },
+            crate::completion::CompletionCandidate::plain(b"alpha".to_vec()),
+            crate::completion::CompletionCandidate::plain(b"beta".to_vec()),
         ],
         options: Default::default(),
     };
@@ -907,10 +857,7 @@ fn completion_query_wakeup_rechecks_hooks_without_answering_prompt() {
         common_prefix: None,
         candidates: [b"alpha".as_slice(), b"beta".as_slice()]
             .into_iter()
-            .map(|replacement| crate::completion::CompletionCandidate {
-                replacement: replacement.to_vec(),
-                display: None,
-            })
+            .map(|replacement| crate::completion::CompletionCandidate::plain(replacement.to_vec()))
             .collect(),
         options: Default::default(),
     };
@@ -942,9 +889,10 @@ fn completion_pager_resize_does_not_advance_page_and_consumes_quit() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: (0..48)
-            .map(|index| crate::completion::CompletionCandidate {
-                replacement: format!("candidate-{index:02}-{}", "x".repeat(90)).into_bytes(),
-                display: None,
+            .map(|index| {
+                crate::completion::CompletionCandidate::plain(
+                    format!("candidate-{index:02}-{}", "x".repeat(90)).into_bytes(),
+                )
             })
             .collect(),
         options: Default::default(),
@@ -978,10 +926,7 @@ fn completion_query_resize_does_not_answer_prompt() {
         common_prefix: None,
         candidates: [b"alpha".as_slice(), b"beta".as_slice()]
             .into_iter()
-            .map(|replacement| crate::completion::CompletionCandidate {
-                replacement: replacement.to_vec(),
-                display: None,
-            })
+            .map(|replacement| crate::completion::CompletionCandidate::plain(replacement.to_vec()))
             .collect(),
         options: Default::default(),
     };
@@ -1004,10 +949,7 @@ fn completion_query_wakeup_delivers_hook_signal() {
         common_prefix: None,
         candidates: [b"alpha".as_slice(), b"beta".as_slice()]
             .into_iter()
-            .map(|replacement| crate::completion::CompletionCandidate {
-                replacement: replacement.to_vec(),
-                display: None,
-            })
+            .map(|replacement| crate::completion::CompletionCandidate::plain(replacement.to_vec()))
             .collect(),
         options: Default::default(),
     };
@@ -1027,9 +969,10 @@ fn completion_query_is_independent_of_page_completions() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: (0..24)
-            .map(|index| crate::completion::CompletionCandidate {
-                replacement: format!("candidate-{index:02}-{}", "x".repeat(90)).into_bytes(),
-                display: None,
+            .map(|index| {
+                crate::completion::CompletionCandidate::plain(
+                    format!("candidate-{index:02}-{}", "x".repeat(90)).into_bytes(),
+                )
             })
             .collect(),
         options: Default::default(),
@@ -1071,14 +1014,14 @@ fn visible_stats_marks_file_types_for_filename_completions() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: vec![
-            crate::completion::CompletionCandidate {
-                replacement: dir.path().join("dir").display().to_string().into_bytes(),
-                display: Some("dir".to_string()),
-            },
-            crate::completion::CompletionCandidate {
-                replacement: file.display().to_string().into_bytes(),
-                display: Some("run".to_string()),
-            },
+            crate::completion::CompletionCandidate::new(
+                dir.path().join("dir").display().to_string().into_bytes(),
+                Some("dir".to_string()),
+            ),
+            crate::completion::CompletionCandidate::new(
+                file.display().to_string().into_bytes(),
+                Some("run".to_string()),
+            ),
         ],
         options: crate::completion::CompletionOptions {
             filenames: true,
@@ -1100,14 +1043,8 @@ fn page_completions_negative_answer_suppresses_display() {
     let response = CompletionResponse {
         common_prefix: None,
         candidates: vec![
-            crate::completion::CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            },
-            crate::completion::CompletionCandidate {
-                replacement: b"beta".to_vec(),
-                display: None,
-            },
+            crate::completion::CompletionCandidate::plain(b"alpha".to_vec()),
+            crate::completion::CompletionCandidate::plain(b"beta".to_vec()),
         ],
         options: Default::default(),
     };

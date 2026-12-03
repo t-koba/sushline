@@ -19,10 +19,7 @@ impl Hooks for HarnessApplication {
             candidates: candidates
                 .as_encoded_bytes()
                 .split(|&byte| byte == b'\n')
-                .map(|replacement| CompletionCandidate {
-                    replacement: replacement.to_vec(),
-                    display: None,
-                })
+                .map(|replacement| CompletionCandidate::plain(replacement.to_vec()))
                 .collect(),
             options: CompletionOptions {
                 filenames: true,

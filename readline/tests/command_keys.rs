@@ -486,10 +486,7 @@ fn completion_response(names: &[&str]) -> CompletionResponse {
         common_prefix: None,
         candidates: names
             .iter()
-            .map(|name| CompletionCandidate {
-                replacement: name.as_bytes().to_vec(),
-                display: None,
-            })
+            .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
             .collect(),
         options: CompletionOptions::default(),
     }

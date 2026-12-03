@@ -268,10 +268,7 @@ fn quote_completion_controls_hook_quoting_and_builtin_fallback() {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"alpha file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"alpha file".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     ..Default::default()
@@ -397,10 +394,7 @@ fn complete_none_and_bashdefault_use_default_complete() {
             self.default_called.set(true);
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"defaulted".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"defaulted".to_vec())],
                 options: CompletionOptions::default(),
             })
         }
@@ -433,10 +427,7 @@ fn primary_and_default_completion_rewrite_candidates_before_filtering() {
     fn response() -> CompletionResponse {
         CompletionResponse {
             common_prefix: None,
-            candidates: vec![CompletionCandidate {
-                replacement: b"alpha".to_vec(),
-                display: None,
-            }],
+            candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
             options: CompletionOptions {
                 replacement_suffix: Some(b".rs".to_vec()),
                 nospace: true,
@@ -664,14 +655,8 @@ fn reopened_quote_does_not_rescope_application_completion_candidates() {
             CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"safe-one".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"safe-two".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"safe-one".to_vec()),
+                    CompletionCandidate::plain(b"safe-two".to_vec()),
                 ],
                 options: CompletionOptions {
                     filenames: true,
@@ -722,10 +707,7 @@ fn fullquote_ansi_c_completion_reuses_existing_closer() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf'file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf'file".to_vec())],
                 options: CompletionOptions {
                     filenames: self.filenames,
                     fullquote: true,
@@ -775,10 +757,7 @@ fn fullquote_ansi_c_completion_overrides_noquote() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf'file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf'file".to_vec())],
                 options: CompletionOptions {
                     fullquote: true,
                     noquote: self.noquote,
@@ -834,14 +813,8 @@ fn menu_nospace_ansi_c_completion_inserts_without_separator() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"saf file-one".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"saf file-two".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"saf file-one".to_vec()),
+                    CompletionCandidate::plain(b"saf file-two".to_vec()),
                 ],
                 options: CompletionOptions {
                     filenames: true,
@@ -897,14 +870,8 @@ fn ambiguous_nospace_ansi_c_completion_keeps_common_prefix_open() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"saf file-one".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"saf file-two".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"saf file-one".to_vec()),
+                    CompletionCandidate::plain(b"saf file-two".to_vec()),
                 ],
                 options: CompletionOptions {
                     filenames: true,
@@ -953,10 +920,7 @@ fn fullquote_ansi_c_completion_respects_skip_completed_text_suffix() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf file".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1012,10 +976,7 @@ fn fullquote_closed_ansi_c_safe_candidate_replaces_the_quoted_word() {
             assert_eq!(request.context.completion_type, self.expected_type);
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"a".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"a".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1067,10 +1028,7 @@ fn closed_ansi_c_safe_candidate_without_filename_option_is_unquoted() {
             assert_eq!(request.context.completion_type, self.expected_type);
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"a".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"a".to_vec())],
                 options: CompletionOptions {
                     preserve_duplicates: false,
                     fullquote: self.fullquote,
@@ -1127,10 +1085,7 @@ fn fullquote_escaped_ansi_c_suffix_preserves_raw_overlap_behavior() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf'file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf'file".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1189,10 +1144,7 @@ fn fullquote_ansi_c_completion_preserves_radix_escape_suffixes_at_cursor_splits(
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"safe space-tail".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"safe space-tail".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1332,10 +1284,7 @@ fn fullquote_ansi_c_completion_preserves_radix_suffix_before_closer() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"safe space-tail".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"safe space-tail".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1446,10 +1395,7 @@ fn fullquote_ansi_c_completion_replaces_radix_prefix_boundaries() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"safe space-tail".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"safe space-tail".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1519,10 +1465,7 @@ fn fullquote_ansi_c_directory_completion_marks_radix_split_suffixes() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1655,10 +1598,7 @@ fn fullquote_ansi_c_symlink_directory_avoids_duplicate_typed_slash_at_radix_spli
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1794,10 +1734,7 @@ fn fullquote_ansi_c_directory_marking_preserves_incomplete_radix_suffixes() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1926,10 +1863,7 @@ fn fullquote_ansi_c_menu_completion_replaces_radix_prefix_boundaries() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"safe space-tail".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"safe space-tail".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     fullquote: true,
@@ -1998,10 +1932,7 @@ fn nospace_ansi_c_completion_respects_skip_completed_text_suffix() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf file".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     noquote: self.noquote,
@@ -2073,10 +2004,7 @@ fn nospace_ansi_c_filename_completion_suppresses_trailing_space() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     nospace: true,
@@ -2140,10 +2068,7 @@ fn nospace_ansi_c_filename_completion_preserves_existing_closer() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     nospace: true,
@@ -2207,10 +2132,7 @@ fn noquote_nospace_ansi_c_directory_completion_preserves_closer() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     noquote: true,
@@ -2270,10 +2192,7 @@ fn noquote_ansi_c_directory_completion_stays_open() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     noquote: true,
@@ -2333,10 +2252,7 @@ fn unquoted_completion_preserves_existing_ansi_c_closer() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf file".to_vec())],
                 options: self.options.clone(),
             })
         }
@@ -2387,10 +2303,7 @@ fn noquote_ansi_c_completion_preserves_existing_closer_and_suffix() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf file".to_vec())],
                 options: CompletionOptions {
                     filenames: true,
                     noquote: true,
@@ -2467,10 +2380,7 @@ fn plain_application_completion_preserves_ansi_c_quote_context() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: b"saf file".to_vec(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(b"saf file".to_vec())],
                 options: CompletionOptions::default(),
             })
         }
@@ -2510,10 +2420,7 @@ fn noquote_filename_completion_preserves_ansi_c_quote_context() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     filenames: true,
                     noquote: true,
@@ -2581,10 +2488,7 @@ fn reopened_plusdirs_supplements_nonempty_full_word_candidates() {
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
-                candidates: vec![CompletionCandidate {
-                    replacement: self.candidate.clone(),
-                    display: None,
-                }],
+                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
                     plusdirs: true,
                     ..Default::default()
@@ -2768,14 +2672,8 @@ fn fullquote_only_changes_quoted_match_listing_for_ordinary_quotes() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"ab".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"ac".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"ab".to_vec()),
+                    CompletionCandidate::plain(b"ac".to_vec()),
                 ],
                 options: CompletionOptions {
                     preserve_duplicates: false,
@@ -2850,14 +2748,8 @@ fn show_all_if_unmodified_lists_candidates_without_common_prefix() {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
-                    CompletionCandidate {
-                        replacement: b"ab".to_vec(),
-                        display: None,
-                    },
-                    CompletionCandidate {
-                        replacement: b"cd".to_vec(),
-                        display: None,
-                    },
+                    CompletionCandidate::plain(b"ab".to_vec()),
+                    CompletionCandidate::plain(b"cd".to_vec()),
                 ],
                 ..CompletionResponse::default()
             })

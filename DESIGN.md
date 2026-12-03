@@ -438,10 +438,17 @@ or typed directory spelling. The `rewrite_filename_prefix` hook can then change
 only the basename prefix. The `rewrite_filename_entry` hook transforms each raw
 basename (including `.` and `..`) before hidden-file filtering and prefix
 comparison. The result supplies the candidate basename; an empty prefix still
-excludes the spellings `.` and `..`. When either the lookup path or basename was
-rewritten, the editor retains the original filesystem path and metadata for
-directory suffixes, visible stats, and stat coloring. All three hooks default
-to `None` and leave application-provided candidates alone.
+excludes the spellings `.` and `..`. Build candidates with
+`CompletionCandidate::new` or `CompletionCandidate::plain` and read them with
+`replacement_bytes` and `display_text`. When either the lookup word or an entry
+was rewritten, the editor keeps private filesystem state owned by that
+candidate row, not by replacement spelling. Moves in the candidate filter keep
+this association; `set_display` retains it while `set_replacement` drops it so
+later directory suffix, visible-stat, and coloring lookups fail closed to
+spelling rules. Sorting and deduplication move the state with the surviving
+row, or with each row when `preserve_duplicates` is set. Insertion, listing,
+and export use those finalized rows. All three hooks default to `None` and
+leave application-provided candidates alone.
 
 On insertion, `quote_completion` owns the spelling when it returns bytes.
 Only when it declines and filename quoting is enabled does

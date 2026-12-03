@@ -1,7 +1,6 @@
 use crate::completion::filename::{
-    FilenameMatches, FilenameOptions, complete_filenames_bytes, filename_matches_response,
-    filenames_response, is_executable_file, join_display_dir, os_str_to_completion_bytes,
-    split_word_path_bytes,
+    FilenameOptions, complete_filenames_bytes, filename_matches_response, filenames_response,
+    is_executable_file, join_display_dir, os_str_to_completion_bytes, split_word_path_bytes,
 };
 use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
 use crate::hooks::Hooks;
@@ -253,7 +252,6 @@ pub(crate) fn glob_complete_bytes(
     word: &[u8],
     hooks: &mut impl Hooks,
     variables: &Variables,
-    metadata: &mut FilenameMatches,
 ) -> CompletionResponse {
     use crate::completion::filename::{
         glob_match_filename_bytes, os_str_to_completion_bytes, path_from_bytes,
@@ -262,12 +260,7 @@ pub(crate) fn glob_complete_bytes(
         return filename_matches_response(matches);
     }
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
-        return complete_filenames_bytes(
-            word,
-            &FilenameOptions::from_variables(variables),
-            hooks,
-            metadata,
-        );
+        return complete_filenames_bytes(word, &FilenameOptions::from_variables(variables), hooks);
     }
     let (dir_bytes, pattern, display_dir) = split_word_path_bytes(word);
     let Some(dir) = path_from_bytes(&dir_bytes) else {

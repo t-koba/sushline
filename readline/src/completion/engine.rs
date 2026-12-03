@@ -2,8 +2,7 @@ use super::insert::RequoteOptions;
 use crate::completion::builtin::*;
 use crate::completion::display::*;
 use crate::completion::filename::{
-    FilenameMatches, FilenameOptions, complete_directories_in_context,
-    complete_filenames_in_context,
+    FilenameOptions, complete_directories_in_context, complete_filenames_in_context,
 };
 use crate::completion::quoting::*;
 use crate::completion::{CompletionContext, CompletionRequest, CompletionResponse, CompletionType};
@@ -65,13 +64,7 @@ where
             | CompletionType::PossibleUsernameCompletions
             | CompletionType::PossibleVariableCompletions
             | CompletionType::GlobListExpansions => {
-                self.display_completions_for_word(
-                    state,
-                    &response,
-                    &edit.word_bytes,
-                    &edit.filename_matches,
-                    hooks,
-                )?;
+                self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?;
                 state.completion.last_completion = Some(response);
             }
             CompletionType::MenuComplete | CompletionType::MenuCompleteBackward => {
@@ -156,13 +149,7 @@ where
             &mut edit,
             hooks,
         );
-        self.display_completions_for_word_without_query_with_matches(
-            state,
-            &response,
-            &edit.word_bytes,
-            &edit.filename_matches,
-            hooks,
-        )?;
+        self.display_completions_for_word_without_query(state, &response, &edit.word_bytes, hooks)?;
         state.completion.last_completion = Some(response);
         Ok(())
     }
@@ -175,6 +162,8 @@ where
         edit: &mut CompletionEdit,
         hooks: &mut impl Hooks,
     ) -> CompletionResponse {
+        // Owned filename metadata moves with each row through filtering,
+        // sorting, and deduplication, so no side map is finalized here.
         let mut response =
             self.generate_completion_response(state, key, completion_type, edit, hooks);
         sort_completion_response(&mut response);
@@ -211,17 +200,12 @@ where
         if let Some(word) = hooks.rewrite_completion_word(&request.context) {
             request.context.word = word;
         }
-        let (mut response, builtin_filenames) = self.resolve_completion_response(
-            &request,
-            &edit.word_bytes,
-            &filename_context,
-            hooks,
-            &mut edit.filename_matches,
-        );
+        let (mut response, builtin_filenames) =
+            self.resolve_completion_response(&request, &edit.word_bytes, &filename_context, hooks);
         if builtin_filenames {
             edit.select_builtin_filename(&filename_context, segment);
         }
-        apply_extended_completion_options(&mut response, &mut edit.filename_matches);
+        apply_extended_completion_options(&mut response);
         hooks.filter_completion_candidates(&request.context, &mut response.candidates);
         response
     }
@@ -232,16 +216,9 @@ where
         original_word: &[u8],
         filename_context: &CompletionContext,
         hooks: &mut impl Hooks,
-        matches: &mut FilenameMatches,
     ) -> (CompletionResponse, bool) {
         let Some(mut response) = hooks.complete(request.clone()) else {
-            return self.default_completion(
-                request,
-                original_word,
-                filename_context,
-                hooks,
-                matches,
-            );
+            return self.default_completion(request, original_word, filename_context, hooks);
         };
         let mut empty_application_response = false;
         let mut builtin_filename_fallback = false;
@@ -264,14 +241,12 @@ where
                         filename_context,
                         &self.filename_options(),
                         hooks,
-                        matches,
                     );
                 } else if options.dirnames {
                     response = complete_directories_in_context(
                         filename_context,
                         &self.filename_options(),
                         hooks,
-                        matches,
                         true,
                     );
                 }
@@ -289,7 +264,6 @@ where
                     filename_context,
                     &self.filename_options(),
                     hooks,
-                    matches,
                     empty_application_response,
                 )
                 .candidates,
@@ -344,7 +318,6 @@ where
         original_word: &[u8],
         filename_context: &CompletionContext,
         hooks: &mut impl Hooks,
-        matches: &mut FilenameMatches,
     ) -> (CompletionResponse, bool) {
         let kind = request.context.completion_type;
         let mut builtin_filenames = false;
@@ -360,12 +333,7 @@ where
             }
             CompletionType::Filename | CompletionType::PossibleFilenameCompletions => {
                 builtin_filenames = true;
-                complete_filenames_in_context(
-                    filename_context,
-                    &self.filename_options(),
-                    hooks,
-                    matches,
-                )
+                complete_filenames_in_context(filename_context, &self.filename_options(), hooks)
             }
             CompletionType::Complete
             | CompletionType::MenuComplete
@@ -374,18 +342,13 @@ where
             | CompletionType::PossibleCompletions => {
                 hooks.default_complete(request).unwrap_or_else(|| {
                     builtin_filenames = true;
-                    complete_filenames_in_context(
-                        filename_context,
-                        &self.filename_options(),
-                        hooks,
-                        matches,
-                    )
+                    complete_filenames_in_context(filename_context, &self.filename_options(), hooks)
                 })
             }
             CompletionType::GlobCompleteWord
             | CompletionType::GlobExpandWord
             | CompletionType::GlobListExpansions => {
-                glob_complete_bytes(original_word, hooks, &self.variables, matches)
+                glob_complete_bytes(original_word, hooks, &self.variables)
             }
             CompletionType::Hostname | CompletionType::PossibleHostnameCompletions => {
                 complete_hosts(original_word, hooks)

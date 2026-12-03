@@ -84,6 +84,8 @@ where
             self.write_tracked_bytes(state, &candidate)?;
             self.write_tracked_bytes(state, b"\n")?;
         }
+        // The final record already ends with a newline; redraw from there.
+        Self::reset_display_frame(state);
         state.completion.last_completion = Some(response);
         Ok(())
     }

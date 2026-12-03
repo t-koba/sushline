@@ -3725,6 +3725,33 @@ fn filename_lookup_word_rewrite_runs_only_for_builtin_fallbacks() {
 }
 
 #[test]
+fn export_completions_redraws_wrapped_prompt_without_erasing_records() {
+    let prompt = "wrapped> ";
+    let mut terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\x0f\r".to_vec())]);
+    terminal.columns = 8;
+    terminal.trace_cursor_ops = true;
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.load_inputrc_str(r#""\C-o": export-completions"#)
+        .unwrap();
+    let mut hooks = OptionCompletion {
+        options: CompletionOptions::default(),
+        candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
+    };
+    let result = line.read_line(Prompt::new(prompt), &mut hooks).unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(b"al".to_vec()));
+    let output = &line.terminal().out;
+    let (_, redraw) = output.split_once("\r\n1\nal\n0:2\nalpha\n").unwrap();
+    // Cursor tracing puts any clear-to-screen-end into the output before the prompt.
+    assert!(redraw.starts_with(prompt), "after export: {redraw:?}");
+}
+
+#[test]
 fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
     struct Hook;
     impl Hooks for Hook {

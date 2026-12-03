@@ -693,6 +693,78 @@ fn nested_read_preserves_the_outer_kill_ring_when_resumed() {
 }
 
 #[test]
+fn nested_read_preserves_outer_mark_and_undo_history() {
+    let mut editor = editor(24);
+    editor.load_inputrc_str("\"\\C-o\": set-mark").unwrap();
+    let mut hooks = ();
+    let mut outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"abc\x02\x0f\x01"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let expected = ReadLineSnapshot {
+        line: b"abc",
+        point: 0,
+        mark: Some(2),
+    };
+    assert_eq!(outer.snapshot(), Some(expected));
+
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        nested.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(outer.snapshot(), Some(expected));
+    assert_eq!(
+        outer.feed(bytes(b"\x1f\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+}
+
+#[test]
+fn nested_read_preserves_completion_confirmation_and_pager_state() {
+    for (show_matches, answer) in [(false, b"n\r".as_slice()), (true, b"q\r")] {
+        let mut editor = completion_editor();
+        let mut hooks = Completions;
+        let mut outer = editor
+            .start_read_line(Prompt::new("outer> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            outer.feed(bytes(b"\x1b?"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        if show_matches {
+            assert_eq!(outer.feed(bytes(b"y"), &mut hooks).unwrap(), Poll::Pending);
+        }
+
+        let mut suspended = outer.suspend().unwrap();
+        let mut nested = suspended
+            .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            nested.feed(bytes(b"\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(Vec::new()))
+        );
+        drop(nested);
+
+        let mut outer = suspended.resume().unwrap();
+        assert_eq!(
+            outer.feed(bytes(answer), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(Vec::new())),
+            "show_matches={show_matches}"
+        );
+    }
+}
+
+#[test]
 fn nested_read_preserves_queued_input_and_events_for_the_outer_session() {
     let mut editor = editor(24);
     editor.set_sigint_policy(SigintPolicy::Interrupted);

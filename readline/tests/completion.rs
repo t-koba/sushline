@@ -3590,12 +3590,10 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
             lookup_calls: 0,
             directory_calls: 0,
         };
-        let listing_inputrc = format!(
-            "set convert-meta off\nset input-meta on\nset mark-directories on\n\"\\C-o\": possible-completions\n\"\\C-i\": complete"
-        );
+        let listing_inputrc = "set convert-meta off\nset input-meta on\nset mark-directories on\n\"\\C-o\": possible-completions\n\"\\C-i\": complete";
         let (accepted, listing) = run_filename_rewrite_with_inputrc(
             &[input.as_slice(), b"\x0f\r"].concat(),
-            &listing_inputrc,
+            listing_inputrc,
             &mut hooks,
         );
         assert_eq!(accepted, ReadlineResult::Line(input.to_vec()));

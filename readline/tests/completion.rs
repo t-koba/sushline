@@ -3119,6 +3119,7 @@ struct FilenameLookupRewrite {
     complete_response: Option<CompletionResponse>,
     default_response: Option<CompletionResponse>,
     seen: Vec<Vec<u8>>,
+    seen_quote_characters: Vec<Option<char>>,
     context: Option<CompletionContext>,
 }
 
@@ -3136,14 +3137,19 @@ impl Hooks for FilenameLookupRewrite {
         self.default_response.clone()
     }
 
-    fn rewrite_filename_lookup_word(&mut self, word: &[u8]) -> Option<Vec<u8>> {
+    fn rewrite_filename_lookup_word(
+        &mut self,
+        word: &[u8],
+        quote_character: Option<char>,
+    ) -> Option<Vec<u8>> {
         self.seen.push(word.to_vec());
+        self.seen_quote_characters.push(quote_character);
         self.rewritten_word.clone()
     }
 }
 
 #[test]
-fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
+fn filename_lookup_word_rewrite_preserves_source_and_quote_context() {
     let directory = tempfile::tempdir().unwrap();
     for name in ["real-one", "real-two"] {
         std::fs::write(directory.path().join(name), "").unwrap();
@@ -3165,6 +3171,7 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
         run_filename_rewrite(b"'@/typed-name\x0f\r", "export-completions", &mut hooks);
     assert_eq!(accepted, ReadlineResult::Line(b"'@/typed-name".to_vec()));
     assert_eq!(hooks.seen, [b"@/typed-name".to_vec()]);
+    assert_eq!(hooks.seen_quote_characters, [Some('\'')]);
     let context = hooks.context.expect("programmable completion context");
     assert_eq!(context.line, b"'@/typed-name");
     assert_eq!(context.word, b"app:typed-name");
@@ -3176,6 +3183,22 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
         listing,
         "4\n@/typed-name\n0:13\n@/real-\n@/real-folder/\n@/real-one\n@/real-two\n"
     );
+
+    let mut hooks = FilenameLookupRewrite {
+        rewritten_word: Some(
+            directory
+                .path()
+                .join("real-")
+                .to_string_lossy()
+                .as_bytes()
+                .to_vec(),
+        ),
+        ..Default::default()
+    };
+    let (accepted, _) =
+        run_filename_rewrite(b"\"@/typed-name\x0f\r", "export-completions", &mut hooks);
+    assert_eq!(accepted, ReadlineResult::Line(b"\"@/typed-name".to_vec()));
+    assert_eq!(hooks.seen_quote_characters, [Some('\"')]);
 
     let mut hooks = FilenameLookupRewrite {
         rewritten_word: Some(
@@ -3199,6 +3222,7 @@ fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
         run_filename_rewrite(b"@/typed-name\x0f\r", "export-completions", &mut hooks);
     assert_eq!(accepted, ReadlineResult::Line(b"@/typed-name".to_vec()));
     assert_eq!(hooks.seen, [b"@/typed-name".to_vec()]);
+    assert_eq!(hooks.seen_quote_characters, [None]);
     assert!(listing.contains("@/real-folder/\n"));
     assert!(!listing.contains("@/real-one"));
 
@@ -3256,7 +3280,11 @@ fn rewritten_directory_alias_keeps_metadata_for_insertion_listing_and_export() {
     }
 
     impl Hooks for AliasLookup {
-        fn rewrite_filename_lookup_word(&mut self, word: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            word: &[u8],
+            _quote_character: Option<char>,
+        ) -> Option<Vec<u8>> {
             let suffix = word.strip_prefix(b"@/")?;
             let mut path = self.root.clone();
             path.push(b'/');

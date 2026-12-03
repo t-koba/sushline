@@ -299,15 +299,20 @@ pub trait Hooks {
     }
 
     /// Rewrites the shell-dequoted filename word used for built-in filesystem
-    /// lookup.
+    /// lookup, with the selected quote delimiter when there is one.
     ///
     /// Called only when built-in filename or directory lookup is selected
     /// after any applicable programmable or application-default provider
-    /// declines. The returned bytes affect path
-    /// and prefix matching only; the original line, completion context, source
-    /// range, quote metadata, and inserted directory spelling are unchanged.
-    /// Return `None` to use the original word (the default).
-    fn rewrite_filename_lookup_word(&mut self, _word: &[u8]) -> Option<Vec<u8>> {
+    /// declines. `quote_character` is `None` for an unquoted word or a lookup without
+    /// quote context; otherwise it is the delimiter selected by the parser. The returned bytes
+    /// affect path and prefix matching only; the original line, completion
+    /// context, source range, quote metadata, and inserted directory spelling
+    /// are unchanged. Return `None` to use the original word (the default).
+    fn rewrite_filename_lookup_word(
+        &mut self,
+        _word: &[u8],
+        _quote_character: Option<char>,
+    ) -> Option<Vec<u8>> {
         None
     }
 

@@ -41,9 +41,10 @@ as bytes; tested line-ending behavior does not imply general CRLF support.
 The editor handles candidate insertion, listing and pagination, menu cycling,
 filename completion, and built-in quoting. Rust hooks can supply programmable
 and application-default candidates, name sources, word boundaries, and quoting
-or glob policy. `Hooks::rewrite_filename_lookup_word` can transform the
-shell-dequoted word used only for built-in filesystem lookup; it does not change
-the source line, replacement range, or the directory spelling shown in results.
+or glob policy. `Hooks::rewrite_filename_lookup_word` receives the
+shell-dequoted filename word and selected quote delimiter, then can transform
+the word used only for built-in filesystem lookup; it does not change the source
+line, replacement range, or directory spelling shown in results.
 `Hooks::rewrite_filename_prefix` remains available for basename-prefix matching.
 `export-completions` reports candidates and a byte range; paired cases check its
 records and the accepted line.
@@ -415,13 +416,14 @@ with `Hooks::quote_completion`, expand globs with `Hooks::glob_expand`, and
 replace the match-list display with `Hooks::display_completion_matches`.
 
 The separate `Hooks::rewrite_filename_lookup_word` receives the whole
-shell-dequoted filename word only when built-in filesystem lookup is selected
-after any applicable programmable or application-default provider declines.
-Its returned bytes affect lookup paths and prefixes only; the request, byte
-range, quote metadata, and candidate spellings are not rewritten. Results
-retain filesystem basenames and the original typed directory spelling. Directory
-and visible-stat markers for unchanged matches use the filesystem entries found
-by lookup, not the typed alias. `None` preserves the default.
+shell-dequoted filename word and selected quote delimiter (or `None` when
+unquoted) only when built-in filesystem lookup is selected after any applicable
+programmable or application-default provider declines. Its returned bytes
+affect lookup paths and prefixes only; the request, byte range, quote metadata,
+and candidate spellings are not rewritten. Results retain filesystem basenames
+and the original typed directory spelling. Directory and visible-stat markers
+for unchanged matches use the filesystem entries found by lookup, not the typed
+alias. `None` preserves the default.
 `Hooks::rewrite_filename_prefix` then changes only the
 already-dequoted basename prefix, without changing the directory or match
 spellings; it is a narrow counterpart to `rl_completion_rewrite_hook`. Neither
@@ -429,10 +431,10 @@ hook rewrites application-provided candidates or arbitrary completion words.
 There is no directory/stat hook
 (`rl_directory_completion_hook`, `rl_directory_rewrite_hook`,
 `rl_filename_stat_hook`), no `rl_filename_rewrite_hook`-style pre-comparison
-filesystem-entry rewrite, no per-byte dequoting or quoted-position policy, and
-no per-response control of parser-selected quote metadata. Those controls
-remain medium-priority gaps for application-specific syntax or filesystem
-encodings.
+filesystem-entry rewrite, no general per-byte dequoting or quoted-position
+policy (the boundary callback covers only configured break bytes), and no
+per-response control of parser-selected quote metadata. Those controls remain
+medium-priority gaps for application-specific syntax or filesystem encodings.
 Directory/stat metadata is lower priority because custom providers can choose
 candidate sets, but cannot change the built-in path metadata pipeline.
 
@@ -454,13 +456,14 @@ Shell dequoting and metadata are separate from boundary selection.
 `CompletionContext::quote_character` is the shell parser's marker (including
 the apostrophe for ANSI-C `$'` completion); `found_quote` reports an unescaped
 opener in the selected word's prefix even if it later closed. Neither field
-reports application delimiters or exposes per-byte quoted positions. Input
-word dequoting uses fixed Bash rules: there is no application dequoting function
-or quoted-position predicate corresponding to
-`rl_filename_dequoting_function`/`rl_char_is_quoted_p`. The filename-prefix hook
-receives an already-dequoted component and changes only built-in filesystem
-lookup, so it is not an alternative to application-controlled dequoting.
-Selected GNU Bash 5.3 fixtures continue to validate only the existing rules.
+reports application delimiters or exposes per-byte quoted positions. The
+completion context uses fixed Bash dequoting. For built-in filename lookup,
+`Hooks::rewrite_filename_lookup_word` receives that dequoted word and the
+selected quote delimiter, allowing filename-specific lookup/dequoting without
+changing application-provider context or inserted spelling; it is not a
+replacement for a general dequoting policy. The quoted-break callback controls
+only configured word-boundary bytes and does not dequote the word. Selected GNU
+Bash 5.3 fixtures continue to validate only the existing shell rules.
 
 `Hooks::filename_quote_characters` adds raw bytes to the shell backslash escapes
 used by the unquoted filename fallback; `None` adds none. It applies only to

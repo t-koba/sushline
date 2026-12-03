@@ -427,11 +427,12 @@ bypass this hook.
 
 When built-in filesystem completion is selected after any applicable
 programmable or application-default provider declines,
-the separate `rewrite_filename_lookup_word` may transform the full
-shell-dequoted word used for path and prefix matching. The returned bytes do
-not change the request, source range, quote metadata, or candidate spellings;
-results retain filesystem basenames and the typed directory spelling. `None`
-preserves the default. The narrower
+the separate `rewrite_filename_lookup_word` receives the full shell-dequoted
+word and selected quote delimiter (`None` when unquoted), then may transform
+the word used for path and prefix matching. The returned bytes do not change the
+request, source range, quote metadata, or candidate spellings; results retain
+filesystem basenames and the typed directory spelling. `None` preserves the
+default. This is filename-lookup policy, not general shell dequoting. The narrower
 `rewrite_filename_prefix` hook still transforms only the basename prefix after
 the directory is selected. Neither hook rewrites application-provided
 candidates. On insertion, `quote_completion` owns the spelling when it returns

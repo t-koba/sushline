@@ -105,7 +105,7 @@ pub(crate) fn complete_filenames_bytes(
     hooks: &mut dyn Hooks,
     matches: &mut FilenameMatches,
 ) -> CompletionResponse {
-    let rewritten = hooks.rewrite_filename_lookup_word(word);
+    let rewritten = hooks.rewrite_filename_lookup_word(word, None);
     let lookup_word = rewritten.as_deref().unwrap_or(word);
     complete_filenames_with_tilde_context(
         lookup_word,
@@ -137,7 +137,7 @@ fn complete_filenames_in_context_with_rewrite(
 ) -> CompletionResponse {
     let tilde_context = leading_tilde_context(context);
     let rewritten = allow_lookup_rewrite
-        .then(|| hooks.rewrite_filename_lookup_word(&context.word))
+        .then(|| hooks.rewrite_filename_lookup_word(&context.word, context.quote_character))
         .flatten();
     let lookup_word = rewritten.as_deref().unwrap_or(&context.word);
     if lookup_word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {

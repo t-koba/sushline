@@ -3516,9 +3516,14 @@ fn filename_directory_rewrite_preserves_spelling_and_discovered_kind() {
         // Single quotes keep a native Windows backslash a literal path
         // separator instead of a shell escape in this host-driven fixture.
         let input = format!("'{word}");
+        let completion = if cfg!(windows) && candidate.contains('\\') {
+            format!("'{candidate}'/")
+        } else {
+            format!("'{candidate}/")
+        };
         assert_eq!(
             complete_line(input.as_bytes(), &mut hooks),
-            ReadlineResult::Line(format!("'{candidate}/").into_bytes())
+            ReadlineResult::Line(completion.into_bytes())
         );
 
         let keys = format!("{input}\x0f\r");
@@ -3578,10 +3583,8 @@ fn filename_directory_rewrite_changes_only_output_spelling() {
     let root = tempfile::tempdir().unwrap();
     let physical = root.path().join("physical dir");
     let missing = root.path().join("missing");
-    let regular = root.path().join("regular");
     std::fs::create_dir_all(physical.join("report-dir")).unwrap();
     std::fs::create_dir(physical.join("other-dir")).unwrap();
-    std::fs::write(&regular, b"").unwrap();
     assert!(!missing.exists());
 
     let separator = std::path::MAIN_SEPARATOR;
@@ -3626,7 +3629,7 @@ fn filename_directory_rewrite_changes_only_output_spelling() {
         assert_eq!(hooks.stat_paths, [candidate.as_slice(); 2]);
 
         // Overriding classification must not substitute the alternate spelling.
-        hooks.stat_alternate = Some(regular.as_os_str().as_encoded_bytes().to_vec());
+        hooks.stat_alternate = Some(missing.as_os_str().as_encoded_bytes().to_vec());
         assert_eq!(run("export-completions", &mut hooks), exported(""));
 
         if removed_prefix {

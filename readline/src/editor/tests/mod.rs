@@ -1,12 +1,13 @@
 use super::*;
-#[cfg(target_os = "linux")]
 use crate::completion::builtin::{complete_commands_with_hooks_bytes, glob_complete_bytes};
 use crate::completion::display::{
     CompletionDisplayItems, color_completion_prefix, common_prefix_bytes,
 };
+#[cfg(target_os = "linux")]
+use crate::completion::filename::filename_visible_stats_marker;
 use crate::completion::filename::{
     FilenameMatches, FilenameOptions, complete_directories_bytes, complete_filenames_bytes,
-    filename_visible_stats_marker, glob_match, glob_match_bytes, ls_color_code_from_spec,
+    glob_match, glob_match_bytes, ls_color_code_from_spec,
 };
 use crate::completion::{CompletionContext, CompletionRequest, CompletionResponse, CompletionType};
 use crate::terminal::{TerminalEvent, TerminalSize};

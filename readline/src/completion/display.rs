@@ -595,21 +595,35 @@ where
                     });
                 let label_end = item.len();
                 let metadata = candidate.filename_metadata();
-                if let Some(options) = &filename_options
-                    && options.mark_directories
-                    && !item.ends_with('/')
-                    && !item.contains("\x1b[")
-                    && filename_directory_completion(
-                        word,
-                        candidate.replacement_bytes(),
-                        options,
-                        metadata,
-                        hooks,
-                    )
-                    .is_some()
-                {
+                let directory_marked = filename_options.as_ref().is_some_and(|options| {
+                    options.mark_directories
+                        && !item.ends_with('/')
+                        && !item.contains("\x1b[")
+                        && filename_directory_completion(
+                            word,
+                            candidate.replacement_bytes(),
+                            options,
+                            metadata,
+                            hooks,
+                        )
+                        .is_some()
+                });
+                if directory_marked {
                     item.push('/');
                 }
+                let visible_marker = (self.variable_is_on("visible-stats")
+                    && response.options.filenames)
+                    .then(|| {
+                        filename_visible_stats_marker(
+                            word,
+                            candidate.replacement_bytes(),
+                            metadata,
+                            hooks,
+                        )
+                    })
+                    .flatten();
+                let visible_marker_present =
+                    visible_marker.is_some_and(|marker| item.ends_with(marker));
                 if let Some(colors) = &colors
                     && !item.contains("\x1b[")
                     && let Some(color) = filename_ls_color_code(
@@ -622,7 +636,14 @@ where
                     let color_end = if matches!(metadata, Some(FilenameMetadata::Annotated(_)))
                         && candidate.display.is_some()
                     {
-                        Some(label_end)
+                        let has_label_suffix = visible_marker.is_some_and(|marker| {
+                            item.get(..label_end)
+                                .is_some_and(|label| label.ends_with(marker))
+                        }) || (directory_marked
+                            && item
+                                .get(..label_end)
+                                .is_some_and(|label| label.ends_with('/')));
+                        Some(label_end - usize::from(has_label_suffix))
                     } else {
                         let name = filename_display_name(candidate.replacement_bytes());
                         item.starts_with(&name).then_some(name.len())
@@ -631,15 +652,8 @@ where
                         item = format!("\x1b[{color}m{}\x1b[0m{}", &item[..end], &item[end..]);
                     }
                 }
-                if self.variable_is_on("visible-stats")
-                    && response.options.filenames
-                    && let Some(marker) = filename_visible_stats_marker(
-                        word,
-                        candidate.replacement_bytes(),
-                        metadata,
-                        hooks,
-                    )
-                    && !item.ends_with(marker)
+                if let Some(marker) = visible_marker
+                    && !visible_marker_present
                 {
                     item.push(marker);
                 }

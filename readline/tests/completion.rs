@@ -2544,7 +2544,7 @@ fn colored_stats_styles_annotated_filename_labels_before_markers() {
                 "colored_stats_styles_annotated_filename_labels_before_markers",
             ])
             .env(CHILD, "1")
-            .env("LS_COLORS", "ex=97;46")
+            .env("LS_COLORS", "ex=97;46:ln=92:di=01;34")
             .output()
             .unwrap();
         assert!(
@@ -2582,6 +2582,23 @@ fn colored_stats_styles_annotated_filename_labels_before_markers() {
                 b"virtual/directory".to_vec(),
                 Some("remote directory".to_owned()),
             ),
+            CompletionCandidate::with_file_kind(
+                b"virtual/directory-label".to_vec(),
+                Some("remote labeled directory/".to_owned()),
+                CompletionFileKind::Directory,
+            ),
+            CompletionCandidate::with_file_kind(
+                b"virtual/runner-label".to_vec(),
+                Some("remote labeled runner*".to_owned()),
+                Executable,
+            ),
+            CompletionCandidate::with_file_kind(
+                b"virtual/link-label".to_vec(),
+                Some("remote link@".to_owned()),
+                CompletionFileKind::Symlink {
+                    to_directory: false,
+                },
+            ),
         ],
     };
     let (_, output) = run_application_filename_completion(
@@ -2594,6 +2611,9 @@ fn colored_stats_styles_annotated_filename_labels_before_markers() {
         "\x1b[97;46mremote runner\x1b[0m*",
         "\x1b[35mstyled runner\x1b[0m*",
         "\x1b[01;34mremote directory\x1b[0m/",
+        "\x1b[01;34mremote labeled directory\x1b[0m/",
+        "\x1b[97;46mremote labeled runner\x1b[0m*",
+        "\x1b[92mremote link\x1b[0m@",
     ] {
         assert!(
             output.contains(expected),

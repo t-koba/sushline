@@ -167,6 +167,10 @@ pub struct CompletionOptions {
     pub append_character: Option<char>,
     /// Suppress append.
     pub suppress_append: bool,
+    /// Suppress a generated closing shell quote for this response (false by
+    /// default). Independent of `suppress_append` and does not alter output
+    /// supplied by [`crate::Hooks::quote_completion`].
+    pub suppress_quote: bool,
     /// Replacement prefix.
     pub replacement_prefix: Option<Vec<u8>>,
     /// Replacement suffix.

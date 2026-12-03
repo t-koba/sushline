@@ -119,6 +119,7 @@ pub(crate) fn merge_completion_options(
     target.bashdefault |= source.bashdefault;
     target.dirnames |= source.dirnames;
     target.suppress_append |= source.suppress_append;
+    target.suppress_quote |= source.suppress_quote;
     target.append_character = target.append_character.or(source.append_character);
     target.replacement_prefix = target
         .replacement_prefix
@@ -709,16 +710,18 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_retention_option_survives_fallback_merge_and_dedup() {
+    fn fallback_merge_preserves_completion_flags_and_duplicate_retention() {
         let mut options = CompletionOptions::default();
         merge_completion_options(
             &mut options,
             CompletionOptions {
                 preserve_duplicates: true,
+                suppress_quote: true,
                 ..CompletionOptions::default()
             },
         );
         assert!(options.preserve_duplicates);
+        assert!(options.suppress_quote);
 
         let mut response = CompletionResponse {
             candidates: vec![

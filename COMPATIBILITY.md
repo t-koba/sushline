@@ -375,7 +375,8 @@ parity.
 `Hooks::complete` and `Hooks::default_complete` use `CompletionRequest`,
 `CompletionResponse`, and `CompletionOptions` for programmable and
 application-default candidates. Options cover filename quoting
-(`filenames`, `fullquote`, `noquote`), append and suppress policy,
+(`filenames`, `fullquote`, `noquote`), append and suppress policy, including
+per-response `suppress_quote` (false by default) for generated closing quotes,
 replacement/filter affixes, fallback controls, sorting (`nosort`), the `action`
 (`CompletionAction::Replace` or `CompletionAction::DisplayOnly`), and duplicate
 retention. `preserve_duplicates` defaults to false, so duplicate replacements
@@ -405,12 +406,11 @@ affect custom providers. There is no directory/stat hook
 (`rl_directory_completion_hook`, `rl_directory_rewrite_hook`,
 `rl_filename_stat_hook`), no `rl_filename_rewrite_hook`-style pre-comparison
 filesystem-entry rewrite, and no general pre-generation word rewrite. There is also
-no per-response control of parser-selected quote metadata or closing-quote
-suppression. Dequoting, quoted-position, pre-comparison rewriting, and
-per-response closing-quote controls are medium-priority gaps for application-
-specific syntax or filesystem encodings. Directory/stat metadata is lower
-priority because custom providers can choose candidate sets, but cannot change
-the built-in path metadata pipeline.
+no per-response control of parser-selected quote metadata. Dequoting, quoted-
+position, pre-comparison rewriting, and parser-metadata controls remain medium-
+priority gaps for application-specific syntax or filesystem encodings.
+Directory/stat metadata is lower priority because custom providers can choose
+candidate sets, but cannot change the built-in path metadata pipeline.
 
 Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
 defaults to space, tab, and newline. `Hooks::completion_quote_characters`

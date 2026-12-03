@@ -638,8 +638,8 @@ where
         let quote_options = RequoteOptions {
             quote_filename: response.options.quote_filename(),
             filename_candidates: response.options.filenames,
-            close_quote: true,
-            close_ansi_c_quote: true,
+            close_quote: !response.options.suppress_quote,
+            close_ansi_c_quote: !response.options.suppress_quote,
             slash_after_quote: false,
         };
         let mut joined = if edit.quote.is_some() {
@@ -848,7 +848,13 @@ where
                 }
                 quoted
             }
-            Some('"') => quote_double_quoted_bytes(value),
+            Some('"') => {
+                let mut quoted = quote_double_quoted_bytes(value);
+                if !options.close_quote {
+                    quoted.pop();
+                }
+                quoted
+            }
             _ if options.quote_filename => quote_filename_bytes_with_separators(
                 value,
                 escape_leading_tilde,
@@ -900,7 +906,8 @@ where
                 filename_candidates: response.options.filenames,
                 // Built-in completion leaves an initial open quote open after
                 // ambiguous common-prefix insertion; reopened segments remain open too.
-                close_quote: edit.filename_segment.is_none()
+                close_quote: !response.options.suppress_quote
+                    && edit.filename_segment.is_none()
                     && !(edit.builtin_filename_completion && edit.has_initial_open_quote()),
                 // Bash also leaves ANSI-C quotes open after ambiguous common-prefix insertion.
                 close_ansi_c_quote: false,
@@ -947,13 +954,15 @@ where
         let directory_needs_quote = (quoted_directory || ansi_c_directory)
             && quote_filename_bytes(candidate.replacement_bytes(), true, true, true).as_slice()
                 != candidate.replacement_bytes();
-        let close_quote = !quoted_directory || directory_needs_quote;
+        let close_quote =
+            !response.options.suppress_quote && (!quoted_directory || directory_needs_quote);
         // Unquoted insertion keeps any right-hand text inside the existing
         // ANSI-C quote rather than closing it before the cursor.
         let preserve_ansi_c_suffix =
             edit.ansi_c_quote && !response.options.quote_filename() && next_byte.is_some();
-        let close_ansi_c_quote =
-            (!ansi_c_directory_completion || directory_needs_quote) && !preserve_ansi_c_suffix;
+        let close_ansi_c_quote = !response.options.suppress_quote
+            && (!ansi_c_directory_completion || directory_needs_quote)
+            && !preserve_ansi_c_suffix;
         let mut raw = candidate.replacement_bytes().to_vec();
         if append_slash {
             raw.push(b'/');

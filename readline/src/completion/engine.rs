@@ -91,8 +91,8 @@ where
                         RequoteOptions {
                             quote_filename: response.options.quote_filename(),
                             filename_candidates: response.options.filenames,
-                            close_quote: true,
-                            close_ansi_c_quote: true,
+                            close_quote: !response.options.suppress_quote,
+                            close_ansi_c_quote: !response.options.suppress_quote,
                             slash_after_quote: false,
                         },
                         hooks,

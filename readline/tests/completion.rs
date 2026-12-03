@@ -7,7 +7,7 @@ use readline::{
     History, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent,
 };
 
-fn complete_line(input: &[u8], hooks: &mut impl Hooks) -> ReadlineResult {
+fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
     let terminal =
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
     let config = Config {
@@ -15,8 +15,14 @@ fn complete_line(input: &[u8], hooks: &mut impl Hooks) -> ReadlineResult {
         ..Config::default()
     };
     let mut editor = Editor::new(config, terminal, History::new());
-    editor.load_inputrc_str(r#""\C-o": complete"#).unwrap();
+    editor
+        .load_inputrc_str(&format!(r#""\C-o": {function}"#))
+        .unwrap();
     editor.read_line(Prompt::new(""), hooks).unwrap()
+}
+
+fn complete_line(input: &[u8], hooks: &mut impl Hooks) -> ReadlineResult {
+    completion_line(input, "complete", hooks)
 }
 
 #[test]
@@ -804,6 +810,106 @@ impl Hooks for OptionCompletion {
             options: self.options.clone(),
         })
     }
+}
+
+#[test]
+fn completion_responses_can_suppress_generated_closing_quotes() {
+    let options = |suppress_quote, suppress_append| CompletionOptions {
+        suppress_quote,
+        suppress_append,
+        ..CompletionOptions::default()
+    };
+    let candidates = |words: &[&[u8]]| {
+        words
+            .iter()
+            .map(|word| CompletionCandidate {
+                replacement: word.to_vec(),
+                display: None,
+            })
+            .collect()
+    };
+    let run = |input: &[u8], function: &str, options: CompletionOptions, words: &[&[u8]]| {
+        let mut hooks = OptionCompletion {
+            options,
+            candidates: candidates(words),
+        };
+        completion_line(input, function, &mut hooks)
+    };
+
+    assert_eq!(
+        run(b"echo 'a", "complete", options(false, true), &[b"alpha"],),
+        ReadlineResult::Line(b"echo 'alpha'".to_vec())
+    );
+    assert_eq!(
+        run(
+            b"echo 'a",
+            "complete",
+            options(true, false),
+            &[b"alpha\xff"],
+        ),
+        ReadlineResult::Line(b"echo 'alpha\xff ".to_vec())
+    );
+    assert_eq!(
+        run(
+            b"echo 'a",
+            "complete",
+            options(true, true),
+            &[b"alpha", b"alpine"],
+        ),
+        ReadlineResult::Line(b"echo 'alp".to_vec())
+    );
+    assert_eq!(
+        run(b"echo \"a", "complete", options(true, true), &[b"alpha"],),
+        ReadlineResult::Line(b"echo \"alpha".to_vec())
+    );
+    assert_eq!(
+        run(b"echo $'a", "complete", options(true, true), &[b"alpha"],),
+        ReadlineResult::Line(b"echo $'alpha".to_vec())
+    );
+    assert_eq!(
+        run(
+            b"echo 'a",
+            "complete-into-braces",
+            options(true, true),
+            &[b"alpha", b"alphabet"],
+        ),
+        ReadlineResult::Line(b"echo 'alpha{,bet}".to_vec())
+    );
+    assert_eq!(
+        run(
+            b"echo 'a",
+            "menu-complete",
+            options(true, true),
+            &[b"alpha", b"alpine"],
+        ),
+        ReadlineResult::Line(b"echo 'alpha".to_vec())
+    );
+    assert_eq!(
+        run(
+            b"echo 'a",
+            "insert-completions",
+            options(true, false),
+            &[b"alpha"],
+        ),
+        ReadlineResult::Line(b"echo 'alpha ".to_vec())
+    );
+
+    let directory = tempfile::tempdir().unwrap();
+    let subdirectory = directory.path().join("alpha dir");
+    std::fs::create_dir(&subdirectory).unwrap();
+    let candidate = subdirectory.display().to_string().into_bytes();
+    let input = format!("cd '{}/al", directory.path().display()).into_bytes();
+    let mut filename_options = options(true, true);
+    filename_options.filenames = true;
+    let ReadlineResult::Line(line) = run(
+        &input,
+        "complete",
+        filename_options,
+        &[candidate.as_slice()],
+    ) else {
+        panic!("expected completed line");
+    };
+    assert!(line.ends_with(b"alpha dir/"), "{line:?}");
 }
 
 fn listing_candidates() -> OptionCompletion {

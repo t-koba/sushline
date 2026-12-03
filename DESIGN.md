@@ -446,8 +446,11 @@ enabled, `CompletionCandidate::with_file_kind` supplies a portable
 shorthand for `Directory`. It feeds the same directory insertion and listing
 rules (including symlinks to directories) and visible-stats markers as filesystem
 candidates. Annotated directories, symlinks, executables, and regular files
-use the existing `LS_COLORS` classes; there are no new special-file colors or
-link-target lookups for annotated rows.
+use the existing `LS_COLORS` classes. For an annotated custom label, the color
+span is the label before adding any directory slash or visible-stats marker.
+Default labels and filesystem rows retain basename-prefix coloring, and labels
+with explicit SGR styling are not recolored. There are no new special-file
+colors or link-target lookups for annotated rows.
 
 Unannotated candidates still use spelling-based filesystem lookups. Built-in
 filename rows keep private filesystem metadata when the lookup word or entry

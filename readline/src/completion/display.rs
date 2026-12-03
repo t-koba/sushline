@@ -316,7 +316,7 @@ fn ls_color_named_code(name: &str) -> Option<String> {
 // Editor-backed completion display and paging.
 
 use crate::completion::filename::{
-    filename_directory_completion, filename_display_name, filename_ls_color_code,
+    FilenameMetadata, filename_directory_completion, filename_display_name, filename_ls_color_code,
     filename_visible_stats_marker,
 };
 use crate::editor::{Editor, ReadlineError};
@@ -583,6 +583,7 @@ where
                             self.render_completion_bytes(candidate.replacement_bytes())
                         }
                     });
+                let label_end = item.len();
                 let metadata = candidate.filename_metadata();
                 if let Some(options) = &filename_options
                     && !item.contains("\x1b[")
@@ -606,13 +607,16 @@ where
                         colors,
                     )
                 {
-                    let name = filename_display_name(candidate.replacement_bytes());
-                    if item.starts_with(&name) {
-                        item = format!(
-                            "\x1b[{color}m{}\x1b[0m{}",
-                            &item[..name.len()],
-                            &item[name.len()..]
-                        );
+                    let color_end = if matches!(metadata, Some(FilenameMetadata::Annotated(_)))
+                        && candidate.display.is_some()
+                    {
+                        Some(label_end)
+                    } else {
+                        let name = filename_display_name(candidate.replacement_bytes());
+                        item.starts_with(&name).then_some(name.len())
+                    };
+                    if let Some(end) = color_end {
+                        item = format!("\x1b[{color}m{}\x1b[0m{}", &item[..end], &item[end..]);
                     }
                 }
                 if self.variable_is_on("visible-stats")

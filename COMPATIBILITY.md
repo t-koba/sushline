@@ -66,8 +66,11 @@ for a socket. Regular files and `Other` have no type suffix. Without
 `visible-stats`, `mark-directories` adds `/` to directories and symlinks to
 directories. With `colored-stats`, the built-in list uses the existing
 `LS_COLORS` classes (`di`, `ln`, `ex`, `fi`) for annotated directories,
-symlinks, executables and regular files. It does not add FIFO or socket colors
-or resolve targets for `ln=target` on annotated links.
+symlinks, executables and regular files. It colors the custom label when
+provided, or the basename otherwise. Labels with explicit SGR styling are
+not recolored; appended directory slashes and `visible-stats` markers are
+outside the `colored-stats` span. It does not add FIFO or socket colors or
+resolve targets for `ln=target` on annotated links.
 
 Pinned Linux Readline 8.3 filename fixtures report `/` on ordinary directory
 records in both measured flag families: `visible-stats on` with

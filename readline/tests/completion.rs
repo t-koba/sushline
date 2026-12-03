@@ -2328,6 +2328,74 @@ fn application_file_kinds_apply_filename_policies_to_nonexistent_paths() {
 }
 
 #[test]
+fn colored_stats_styles_annotated_filename_labels_before_markers() {
+    const CHILD: &str = "SUSHLINE_COLORED_STATS_LABELS_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "colored_stats_styles_annotated_filename_labels_before_markers",
+            ])
+            .env(CHILD, "1")
+            .env("LS_COLORS", "ex=97;46")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    use CompletionFileKind::Executable;
+    let mut hooks = OptionCompletion {
+        options: CompletionOptions {
+            filenames: true,
+            ..Default::default()
+        },
+        candidates: vec![
+            CompletionCandidate::with_file_kind(
+                b"virtual/default-runner".to_vec(),
+                None,
+                Executable,
+            ),
+            CompletionCandidate::with_file_kind(
+                b"virtual/custom-runner".to_vec(),
+                Some("remote runner".to_owned()),
+                Executable,
+            ),
+            CompletionCandidate::with_file_kind(
+                b"virtual/styled-runner".to_vec(),
+                Some("\x1b[35mstyled runner\x1b[0m".to_owned()),
+                Executable,
+            ),
+            CompletionCandidate::directory(
+                b"virtual/directory".to_vec(),
+                Some("remote directory".to_owned()),
+            ),
+        ],
+    };
+    let (_, output) = run_application_filename_completion(
+        "possible-completions",
+        "set colored-stats on\nset visible-stats on\nset mark-directories on",
+        &mut hooks,
+    );
+    for expected in [
+        "\x1b[97;46mdefault-runner\x1b[0m*",
+        "\x1b[97;46mremote runner\x1b[0m*",
+        "\x1b[35mstyled runner\x1b[0m*",
+        "\x1b[01;34mremote directory\x1b[0m/",
+    ] {
+        assert!(
+            output.contains(expected),
+            "missing {expected:?}: {output:?}"
+        );
+    }
+}
+
+#[test]
 fn application_file_kinds_follow_surviving_rows_and_reject_replacement_edits() {
     use CompletionFileKind::*;
 

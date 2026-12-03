@@ -211,21 +211,22 @@ commands, custom `CommandOperation::AcceptLine`, or nonempty lines. Public tests
 
 `Config`, `Variables`, `Editor::variables`, `Editor::variables_mut`, and the
 inputrc and `BindApi` interfaces configure each editor. While a read is active,
-`ReadLineSession::snapshot` exposes raw line bytes, byte point, and mark;
-`ReadLineSession::apply_edit` applies an [`Edit`](readline/src/hooks.rs) to those
-fields. `CommandContext` gives application commands the same read-only line
-snapshot. Public tests: [variables](readline/tests/variables.rs),
+`ReadLineSession::snapshot` exposes raw line bytes, byte point, mark, and the
+currently active `KeyMapName`, including transitions between vi insert/command
+modes and a selected custom keymap. `ReadLineSession::apply_edit` applies an
+[`Edit`](readline/src/hooks.rs) to the line fields. `CommandContext` gives
+application commands the same read-only line snapshot. Public tests:
+[variables](readline/tests/variables.rs),
 [inputrc and binding](readline/tests/bind.rs), [session](readline/tests/session.rs),
 and [editing](readline/tests/editing.rs).
 
 The variable set is the set Sushline implements, not a complete mirror of
 GNU's variables. Unknown or unsupported inputrc variables are diagnosed rather
 than silently treated as implemented. `Editor::variables` exposes configured
-values, not a general `rl_readline_state` flag set or live editing-mode query;
-`ReadLineSession::snapshot` is limited to the line bytes, point, and mark. This
-is a low-priority introspection gap because configured variables and the current
-command's keymap cover common policy queries. There is no direct pending-input
-variable or `rl_num_chars_to_read` fixed-character read option. The host can
+values, not a general `rl_readline_state` flag set or a separate editing-mode
+query; the active keymap identifies the current binding map but does not expose
+other runtime flags. There is no direct pending-input variable or
+`rl_num_chars_to_read` fixed-character read option. The host can
 bound the bytes it feeds, but there is no automatic completion after a configured
 character count; that is a low-priority control gap for a line-oriented editor.
 

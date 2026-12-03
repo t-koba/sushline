@@ -1,5 +1,6 @@
 use super::{Editor, EditorOutcome, EditorState, Hooks, Prompt, ReadlineError, ReadlineResult};
 use crate::Edit;
+use crate::KeyMapName;
 use crate::completion::display::CompletionDisplay;
 use crate::terminal::{TerminalEvent, TerminalIo};
 use history::HistoryCursorState;
@@ -43,7 +44,8 @@ pub struct SuspendedReadLine<'a, T: TerminalIo> {
 /// Read-only view of an active line read.
 ///
 /// `line` contains the raw editing bytes, which need not be valid UTF-8.
-/// `point` and `mark` are byte indexes into that line.
+/// `point` and `mark` are byte indexes into that line. `keymap` names the
+/// editor's currently active keymap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadLineSnapshot<'a> {
     /// Current line contents as raw bytes.
@@ -52,6 +54,8 @@ pub struct ReadLineSnapshot<'a> {
     pub point: usize,
     /// Mark as a byte index, if set.
     pub mark: Option<usize>,
+    /// Currently active keymap, including a registered custom keymap.
+    pub keymap: &'a KeyMapName,
 }
 
 impl<T: TerminalIo> Editor<T> {
@@ -170,7 +174,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         })
     }
 
-    /// Return the current line, point, and mark without changing the read.
+    /// Return the current line, point, mark, and keymap without changing the read.
     ///
     /// The snapshot reflects the current state after startup, processed input,
     /// and successful [`Self::apply_edit`] calls. Taking a snapshot does not
@@ -181,6 +185,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             line: read.state.buffer.as_bytes(),
             point: read.state.buffer.byte_point(),
             mark: read.state.mark,
+            keymap: read.cleanup.editor.keymap.current(),
         })
     }
 

@@ -3,8 +3,8 @@ mod common;
 use common::MemoryTerminal;
 use readline::{
     CompletionCandidate, CompletionRequest, CompletionResponse, Config, Edit, EditingMode, Editor,
-    History, Hooks, InputrcPath, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult,
-    SigintPolicy, TerminalEvent,
+    History, Hooks, InputrcPath, KeyMapName, Prompt, ReadLineSnapshot, ReadlineError,
+    ReadlineResult, SigintPolicy, TerminalEvent,
 };
 use std::io;
 use std::task::Poll;
@@ -204,6 +204,38 @@ fn session_snapshot_tracks_raw_line_point_and_mark_until_read_finishes() {
 }
 
 #[test]
+fn session_snapshot_tracks_active_keymap() {
+    let mut emacs = editor(24);
+    let mut read = emacs.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::EmacsStandard);
+    assert_eq!(read.feed(bytes(b"a"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::EmacsStandard);
+    drop(read);
+
+    let mut vi = editor_with_mode(24, EditingMode::Vi);
+    let mut read = vi.start_read_line(Prompt::new("vi> "), &mut ()).unwrap();
+    assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::ViInsert);
+    assert_eq!(
+        read.feed(bytes(b"abc\x1b0"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::ViCommand);
+    assert_eq!(read.feed(bytes(b"i"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::ViInsert);
+    drop(read);
+
+    let mut custom = editor(24);
+    let map = custom.create_keymap("snapshot").unwrap();
+    custom.select_keymap(&map).unwrap();
+    let mut read = custom
+        .start_read_line(Prompt::new("custom> "), &mut ())
+        .unwrap();
+    assert_eq!(read.snapshot().unwrap().keymap, &map);
+    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().keymap, &map);
+}
+
+#[test]
 fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
     let mut editor = editor(24);
     editor.load_inputrc_str("\"\\C-o\": set-mark").unwrap();
@@ -222,6 +254,7 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
             line: b"\xffa",
             point: 1,
             mark: Some(1),
+            keymap: &KeyMapName::EmacsStandard,
         })
     );
 
@@ -232,6 +265,7 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
             line: b"\xffa",
             point: 1,
             mark: Some(1),
+            keymap: &KeyMapName::EmacsStandard,
         })
     );
     assert_eq!(
@@ -463,6 +497,7 @@ fn host_edit_sets_raw_line_point_and_mark_and_cancels_a_partial_key() {
             line: b"\xffab",
             point: 1,
             mark: Some(2),
+            keymap: &KeyMapName::EmacsStandard,
         })
     );
     assert_eq!(read.next_timeout(), None);
@@ -569,6 +604,7 @@ fn host_edit_rebases_an_in_progress_bracketed_paste() {
             line: b"aoneb",
             point: 4,
             mark: Some(1),
+            keymap: &KeyMapName::EmacsStandard,
         })
     );
 }
@@ -831,6 +867,7 @@ fn nested_read_restores_outer_raw_edit_and_shares_history() {
             line: b"\xffa",
             point: 2,
             mark: None,
+            keymap: &KeyMapName::EmacsStandard,
         })
     );
     assert_eq!(
@@ -934,6 +971,7 @@ fn nested_read_preserves_outer_mark_and_undo_history() {
         line: b"abc",
         point: 0,
         mark: Some(2),
+        keymap: &KeyMapName::EmacsStandard,
     };
     assert_eq!(outer.snapshot(), Some(expected));
 

@@ -3513,12 +3513,15 @@ fn filename_directory_rewrite_preserves_spelling_and_discovered_kind() {
         };
         let word = format!("{typed_dir}report-d");
         let candidate = format!("{typed_dir}report-dir");
+        // Single quotes keep a native Windows backslash a literal path
+        // separator instead of a shell escape in this host-driven fixture.
+        let input = format!("'{word}");
         assert_eq!(
-            complete_line(word.as_bytes(), &mut hooks),
-            ReadlineResult::Line(format!("{candidate}/").into_bytes())
+            complete_line(input.as_bytes(), &mut hooks),
+            ReadlineResult::Line(format!("'{candidate}/").into_bytes())
         );
 
-        let keys = format!("{word}\x0f\r");
+        let keys = format!("{input}\x0f\r");
         let stats = "\nset mark-directories off\nset visible-stats on";
         let (_, listing) = run_filename_rewrite(
             keys.as_bytes(),
@@ -3533,7 +3536,7 @@ fn filename_directory_rewrite_preserves_spelling_and_discovered_kind() {
         );
         assert_eq!(
             exported,
-            format!("1\n{word}\n0:{}\n{candidate}/\n", word.len())
+            format!("1\n{word}\n0:{}\n{candidate}/\n", input.len())
         );
         let lookup = if cfg!(windows) {
             typed_dir

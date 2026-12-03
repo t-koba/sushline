@@ -45,8 +45,10 @@ or glob policy. `Hooks::rewrite_filename_lookup_word` receives the
 shell-dequoted filename word and selected quote delimiter, then can transform
 the word used only for built-in filesystem lookup; it does not change the source
 line, replacement range, or directory spelling shown in results.
-`Hooks::rewrite_filename_directory` redirects directory enumeration while
-retaining the original directory spelling and the discovered file kinds.
+`Hooks::rewrite_filename_directory` redirects directory enumeration without
+changing candidate spelling. `Hooks::rewrite_filename_display_directory`
+changes the directory prefix of built-in candidates without changing lookup,
+basename matching, or the kinds discovered on disk.
 `Hooks::rewrite_filename_prefix` can rewrite the typed basename prefix, and
 `Hooks::rewrite_filename_entry` can rewrite the filesystem basenames used for
 matching and insertion while retaining their original filesystem metadata. With
@@ -479,9 +481,9 @@ returned candidates, not directory entries before matching. Other hooks quote
 with `Hooks::quote_completion`, expand globs with `Hooks::glob_expand`, and
 replace the match-list display with `Hooks::display_completion_matches`.
 
-Built-in filename completion has four independent, opt-in rewrites. Each
-returns `None` to keep its input unchanged and bypasses application-provided
-candidates:
+Built-in filename completion has independent, opt-in rewrites. Each returns
+`None` to keep its input unchanged. Application-provided candidates bypass
+these hooks; built-in filename fallback still uses them:
 
 - `Hooks::rewrite_filename_lookup_word` receives the shell-dequoted word and
   selected quote delimiter (`None` when unquoted) before directory selection.
@@ -490,8 +492,14 @@ candidates:
 - `Hooks::rewrite_filename_directory` receives the directory selected after
   lookup-word rewriting, tilde handling, and platform path splitting. It is the
   lookup-only counterpart to `rl_directory_rewrite_hook`: enumeration uses
-  the alternate directory, but candidate spellings and stat-hook inputs keep
-  the original directory spelling.
+  the alternate directory without changing the output prefix.
+- `Hooks::rewrite_filename_display_directory` receives the original dequoted,
+  display-side directory prefix after tilde handling and platform splitting.
+  Any returned prefix is used verbatim, including separators, for replacement
+  and export. Basename labels and discovered kinds are retained even if the
+  output path does not exist. The stat-path hook sees the resulting spelling
+  and can override classification only. This covers the output-spelling role
+  of GNU Readline's `rl_directory_completion_hook`, not its lookup behavior.
 - `Hooks::rewrite_filename_prefix` receives the resulting basename prefix.
   This is the narrow counterpart to `rl_completion_rewrite_hook`.
 - `Hooks::rewrite_filename_entry` receives raw filesystem basenames, including
@@ -505,11 +513,9 @@ candidates:
 
 Candidate kinds classify application-provided rows; they do not provide
 paths or stat metadata or change the built-in lookup or metadata pipeline.
-GNU Readline's `rl_directory_completion_hook`, which can also substitute
-the directory spelling returned in candidates, has no direct counterpart.
-There is also no general per-byte dequoting or
-quoted-position policy (the boundary callback covers only configured break
-bytes), or per-response control of parser-selected quote metadata.
+There is no general per-byte dequoting or quoted-position policy (the
+boundary callback covers only configured break bytes), or per-response control
+of parser-selected quote metadata.
 
 Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
 defaults to space, tab, and newline. `Hooks::completion_quote_characters`

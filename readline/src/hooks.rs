@@ -393,6 +393,22 @@ pub trait Hooks {
         None
     }
 
+    /// Rewrites the directory prefix of built-in filename candidates, not the
+    /// directory searched by the editor.
+    ///
+    /// Receives the directory prefix split from the original dequoted word
+    /// after display-side tilde handling, including any trailing separator
+    /// (empty for a bare basename). Return `None` to retain it (the default).
+    /// A returned prefix is used verbatim before the basename, so include any
+    /// desired separator. Paths are raw bytes on Unix and UTF-8 on Windows.
+    /// Lookup, matching, and discovered file kinds are unchanged. The
+    /// [stat-path hook](Self::rewrite_filename_stat_path) sees the resolved
+    /// candidate spelling, including the new prefix. Application-provided
+    /// candidates bypass this hook.
+    fn rewrite_filename_display_directory(&mut self, _directory: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Rewrites the dequoted filename component before built-in filesystem
     /// prefix matching, like GNU Readline's `rl_completion_rewrite_hook`.
     ///

@@ -3555,10 +3555,97 @@ fn filename_directory_rewrite_preserves_spelling_and_discovered_kind() {
 }
 
 #[test]
+fn filename_directory_rewrite_changes_only_output_spelling() {
+    struct DisplayDirectory {
+        original: Vec<u8>,
+        output: Vec<u8>,
+        stat_paths: Vec<Vec<u8>>,
+        stat_alternate: Option<Vec<u8>>,
+    }
+
+    impl Hooks for DisplayDirectory {
+        fn rewrite_filename_display_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+            assert_eq!(directory, self.original);
+            Some(self.output.clone())
+        }
+
+        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+            self.stat_paths.push(path.to_vec());
+            self.stat_alternate.clone()
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let physical = root.path().join("physical dir");
+    let missing = root.path().join("missing");
+    let regular = root.path().join("regular");
+    std::fs::create_dir_all(physical.join("report-dir")).unwrap();
+    std::fs::create_dir(physical.join("other-dir")).unwrap();
+    std::fs::write(&regular, b"").unwrap();
+    assert!(!missing.exists());
+
+    let separator = std::path::MAIN_SEPARATOR;
+    let original = format!("{}{separator}", physical.display());
+    let word = format!("{original}report-d");
+    let input = format!("'{word}");
+    let keys = format!("{input}\x0f\r");
+    for output in [
+        format!("{}{separator}", missing.display()).into_bytes(),
+        Vec::new(),
+        #[cfg(unix)]
+        [
+            root.path().as_os_str().as_encoded_bytes(),
+            b"/missing-\xff/",
+        ]
+        .concat(),
+    ] {
+        let candidate = [output.as_slice(), b"report-dir"].concat();
+        let removed_prefix = output.is_empty();
+        let mut hooks = DisplayDirectory {
+            original: original.as_bytes().to_vec(),
+            output,
+            stat_paths: Vec::new(),
+            stat_alternate: None,
+        };
+        let run = |command, hooks: &mut DisplayDirectory| {
+            let (accepted, text) = run_filename_rewrite(
+                keys.as_bytes(),
+                &format!("{command}\nset mark-directories off\nset visible-stats on"),
+                hooks,
+            );
+            assert_eq!(accepted, ReadlineResult::Line(input.as_bytes().to_vec()));
+            text
+        };
+        assert_eq!(run("possible-completions", &mut hooks), "report-dir/\r\n");
+        let exported = |suffix| {
+            // MemoryTerminal renders raw output bytes lossily; the hook sees them intact.
+            let spelling = String::from_utf8_lossy(&candidate);
+            format!("1\n{word}\n0:{}\n{spelling}{suffix}\n", input.len())
+        };
+        assert_eq!(run("export-completions", &mut hooks), exported("/"));
+        assert_eq!(hooks.stat_paths, [candidate.as_slice(); 2]);
+
+        // Overriding classification must not substitute the alternate spelling.
+        hooks.stat_alternate = Some(regular.as_os_str().as_encoded_bytes().to_vec());
+        assert_eq!(run("export-completions", &mut hooks), exported(""));
+
+        if removed_prefix {
+            hooks.stat_alternate = None;
+            assert_eq!(
+                completion_line(input.as_bytes(), "menu-complete", &mut hooks),
+                ReadlineResult::Line(b"'report-dir/".to_vec())
+            );
+        }
+    }
+}
+
+#[test]
 fn filename_directory_rewrite_respects_builtin_fallback() {
     #[derive(Default)]
     struct RewriteDirectory {
         alternate: Option<Vec<u8>>,
+        display: Option<Vec<u8>>,
+        displays: usize,
         response: Option<CompletionResponse>,
         lookups: usize,
         prefixes: usize,
@@ -3572,6 +3659,11 @@ fn filename_directory_rewrite_respects_builtin_fallback() {
         fn rewrite_filename_directory(&mut self, _: &[u8]) -> Option<Vec<u8>> {
             self.lookups += 1;
             self.alternate.clone()
+        }
+
+        fn rewrite_filename_display_directory(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+            self.displays += 1;
+            self.display.clone()
         }
 
         fn rewrite_filename_prefix(&mut self, _: &[u8]) -> Option<Vec<u8>> {
@@ -3605,6 +3697,7 @@ fn filename_directory_rewrite_respects_builtin_fallback() {
         ..Default::default()
     };
     assert_eq!(export(&mut hooks), default);
+    assert_eq!(hooks.displays, 1);
     assert_eq!((hooks.lookups, hooks.prefixes), (1, 1));
 
     hooks.alternate = Some(
@@ -3615,12 +3708,24 @@ fn filename_directory_rewrite_respects_builtin_fallback() {
             .to_vec(),
     );
     assert!(export(&mut hooks).starts_with("0\n"));
-    assert_eq!((hooks.lookups, hooks.prefixes), (2, 1));
+    assert_eq!((hooks.lookups, hooks.prefixes, hooks.displays), (2, 1, 2));
+
+    hooks.alternate = None;
+    let displayed = format!("{dir}/missing/");
+    hooks.display = Some(displayed.as_bytes().to_vec());
+    std::fs::write(root.path().join("report-data"), b"").unwrap();
+    let output = export(&mut hooks);
+    assert!(output.starts_with("1\n"), "{output:?}");
+    assert!(
+        output.ends_with(&format!("\n{displayed}report-dir/\n")),
+        "{output:?}"
+    );
+    assert_eq!((hooks.lookups, hooks.prefixes, hooks.displays), (3, 2, 3));
 
     hooks.response.as_mut().unwrap().candidates =
         vec![CompletionCandidate::plain(b"provided".to_vec())];
     assert!(export(&mut hooks).ends_with("\nprovided\n"));
-    assert_eq!((hooks.lookups, hooks.prefixes), (2, 1));
+    assert_eq!((hooks.lookups, hooks.prefixes, hooks.displays), (3, 2, 3));
 }
 
 #[cfg(unix)]

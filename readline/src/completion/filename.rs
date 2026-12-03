@@ -246,7 +246,11 @@ fn complete_filenames_with_tilde_context(
     let Some(dir) = path_from_bytes(lookup_directory) else {
         return filenames_response(Vec::new());
     };
-    let preserve_metadata = rewritten_lookup || lookup_directory != dir_bytes;
+    let rewritten_display = hooks.rewrite_filename_display_directory(&display_dir);
+    let output_dir = rewritten_display.as_deref().unwrap_or(&display_dir);
+    let has_display_dir = !display_dir.is_empty() || !output_dir.is_empty();
+    let preserve_metadata =
+        rewritten_lookup || lookup_directory != dir_bytes || output_dir != display_dir;
     let locale_lowercase = if opts.ignore_case && opts.utf8_locale {
         opts.lc_ctype.as_deref().and_then(LocaleLowercase::new)
     } else {
@@ -283,7 +287,7 @@ fn complete_filenames_with_tilde_context(
             if directories_only && !kind.is_directory() {
                 continue;
             }
-            let replacement = join_display_dir(&display_dir, name);
+            let replacement = join_display_dir(output_dir, name);
             let metadata = FilenameMetadata::Filesystem { path, kind };
             // The stat path override affects suffix classification, not matching.
             let classified_kind = if opts.mark_directories {
@@ -301,7 +305,7 @@ fn complete_filenames_with_tilde_context(
             };
             let is_directory = classified_kind.is_directory();
             directory_candidate_count += usize::from(is_directory);
-            let display = (is_directory || !display_dir.is_empty()).then(|| {
+            let display = (is_directory || has_display_dir).then(|| {
                 let mut label = filename_display_name(name);
                 if is_directory && opts.mark_directories {
                     label.push('/');
@@ -604,10 +608,12 @@ fn filename_stat_kind(
     default_path: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
     read_kind: impl FnOnce(&Path) -> CompletionFileKind,
 ) -> Option<CompletionFileKind> {
-    let cached_kind = match metadata {
+    let (cached_kind, word) = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => return Some(*kind),
-        Some(FilenameMetadata::Filesystem { kind, .. }) => Some(*kind),
-        None => None,
+        // Built-in rows already include the full output prefix, even if it
+        // was rewritten to be empty. Do not put the typed directory back.
+        Some(FilenameMetadata::Filesystem { kind, .. }) => (Some(*kind), &[][..]),
+        None => (None, word),
     };
     let path = completion_replacement_path(word, replacement);
     if let Some(bytes) = path

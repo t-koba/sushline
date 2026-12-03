@@ -1,6 +1,6 @@
 use crate::completion::{CompletionCandidate, CompletionDisplayContext, CompletionResponse};
 use crate::hooks::Hooks;
-use crate::width::{rendered_rows_for_output, visible_width};
+use crate::width::{measured_rows_for_output, visible_width};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -484,25 +484,26 @@ where
                         return Ok(());
                     }
                 };
-                let columns = self.tracked_terminal_columns(state);
-                let more_rows = rendered_rows_for_output(MORE_PROMPT, columns);
-                if more_rows > 0 {
-                    self.terminal.move_up(more_rows)?;
-                }
-                self.terminal.move_to_column(0)?;
-                self.terminal.clear_to_screen_end()?;
+                self.clear_more_prompt(state)?;
                 self.show_completion_page(state, lines, rows)
             }
         }
     }
 
-    fn dismiss_completion_prompt(&mut self, state: &mut EditorState) -> std::io::Result<()> {
-        let rows = rendered_rows_for_output(MORE_PROMPT, self.tracked_terminal_columns(state));
+    fn clear_more_prompt(&mut self, state: &EditorState) -> std::io::Result<()> {
+        let columns = self.tracked_terminal_columns(state);
+        let (rows, pending_wrap) = measured_rows_for_output(MORE_PROMPT, columns);
+        // At the right margin, the last wrap has not moved the cursor down yet.
+        let rows = rows.saturating_sub(u16::from(pending_wrap));
         if rows > 0 {
             self.terminal.move_up(rows)?;
         }
         self.terminal.move_to_column(0)?;
-        self.terminal.clear_to_screen_end()?;
+        self.terminal.clear_to_screen_end()
+    }
+
+    fn dismiss_completion_prompt(&mut self, state: &mut EditorState) -> std::io::Result<()> {
+        self.clear_more_prompt(state)?;
         self.end_display_output(state)
     }
 

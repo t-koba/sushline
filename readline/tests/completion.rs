@@ -3828,6 +3828,49 @@ fn completion_pager_quit_preserves_batched_suffix() {
 }
 
 #[test]
+fn completion_pager_erases_from_the_prompt_start() {
+    let mut hooks = OptionCompletion {
+        options: CompletionOptions::default(),
+        candidates: [b"one", b"two", b"yet"]
+            .into_iter()
+            .map(|name| CompletionCandidate::plain(name.to_vec()))
+            .collect(),
+    };
+    for (columns, cursor_up) in [(8, ""), (4, "\x1b[1A"), (9, "")] {
+        for (answer, next_candidate) in [(b'q', ""), (0x07, ""), (b' ', "yet")] {
+            let mut terminal = MemoryTerminal::with_events(vec![
+                TerminalEvent::Bytes(vec![0x1b, b'?', answer, b'\r']),
+                TerminalEvent::Eof,
+            ]);
+            terminal.columns = columns;
+            terminal.rows = 3;
+            terminal.trace_cursor_ops = true;
+            let config = Config {
+                inputrc_path: readline::InputrcPath::Disabled,
+                ..Config::default()
+            };
+            let mut line = Editor::new(config, terminal, History::new());
+            line.load_inputrc_str("set page-completions on\nset bell-style none")
+                .unwrap();
+            assert_eq!(
+                line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+                ReadlineResult::Line(Vec::new())
+            );
+            let out = &line.terminal().out;
+            // At width 8 the cursor is still on the prompt's first row. At
+            // width 4 it is on its second row. Moving up any farther before
+            // clearing would erase the candidate directly above the prompt.
+            assert!(
+                out.contains(&format!(
+                    "two\r\n--More--{cursor_up}\x1b[J{next_candidate}\r\n"
+                )),
+                "columns={columns}, answer={answer:?}, output={out:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_private_use_character_in_a_completion_display_is_written_as_itself() {
     // An application may use the private-use area for its own glyphs in the
     // display text of a candidate, so the character reaches the terminal as

@@ -3515,8 +3515,12 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
 
     impl Hooks for Dequote<'_> {
         fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
-            // The marker is application syntax, not part of the semantic word.
-            let suffix = context.word.strip_prefix(b"@/\xff").unwrap();
+            // Parse the raw one-word fixture: the marker is application syntax,
+            // not part of the semantic word. Use the line and byte point so the
+            // test does not assume platform-specific completion-word bounds.
+            assert_eq!(context.point, context.line.len());
+            let raw_word = context.line.strip_prefix(b"'")?;
+            let suffix = raw_word.strip_prefix(b"@/\xff")?;
             Some([b"@/".as_slice(), suffix].concat())
         }
 

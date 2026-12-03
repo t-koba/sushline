@@ -263,8 +263,9 @@ in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 
 `BindApi::bind_application_command` binds an application-owned command name;
 `Hooks::on_command` receives that name and a read-only `CommandContext`
-(including the invocation key and keymap), plus a `CommandEditor` to queue text
-edits, `message`, `accept_line`, `invoke_application_command`, or `request_key`.
+(including the invocation key and keymap), plus a `CommandEditor` to queue
+edits, `message`, `ring_bell`, `accept_line`, `invoke_application_command`, or
+`request_key`.
 Operations apply in order and stop at acceptance, including across nested
 commands. An invocation runs before later operations. A key request suspends
 later operations until `Hooks::on_command_key` receives one raw input byte or

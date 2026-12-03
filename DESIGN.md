@@ -441,16 +441,22 @@ comparison. The result supplies the candidate basename; an empty prefix still
 excludes the spellings `.` and `..`. Build candidates with
 `CompletionCandidate::new` or `CompletionCandidate::plain` and read them with
 `replacement_bytes` and `display_text`. With `CompletionOptions::filenames`
-enabled, application providers can use `CompletionCandidate::directory` to
-apply the editor's directory insertion, listing, coloring, and export rules
-without a host path. Unannotated candidates still use spelling-based filesystem
-lookups. Built-in filename rows keep private filesystem metadata when the lookup
-word or entry was rewritten. Both kinds of metadata belong to the row, not the
-spelling: cloning, filtering, and sorting preserve the association, and
-deduplication keeps the surviving row's metadata. `set_display` retains it;
-`set_replacement` drops it and direct edits to replacement bytes make it
-inapplicable. All three filename rewrite hooks default to `None` and leave
-application-provided candidates alone.
+enabled, `CompletionCandidate::with_file_kind` supplies a portable
+`CompletionFileKind` without a host path or stat lookup; `directory` is the
+shorthand for `Directory`. It feeds the same directory insertion and listing
+rules (including symlinks to directories) and visible-stats markers as filesystem
+candidates. Annotated directories, symlinks, executables, and regular files
+use the existing `LS_COLORS` classes; there are no new special-file colors or
+link-target lookups for annotated rows.
+
+Unannotated candidates still use spelling-based filesystem lookups. Built-in
+filename rows keep private filesystem metadata when the lookup word or entry
+was rewritten. Metadata belongs to the row: cloning, filtering, and sorting
+preserve it, and deduplication keeps the surviving row's metadata. `set_display`
+retains it; `set_replacement` drops it, and direct edits that change the original
+replacement bytes make it inapplicable. All three filename rewrite hooks default
+to `None` and leave application-provided candidates alone. The portable kind is
+not a general path-rewrite or stat hook for the built-in filesystem pipeline.
 
 On insertion, `quote_completion` owns the spelling when it returns bytes.
 Only when it declines and filename quoting is enabled does

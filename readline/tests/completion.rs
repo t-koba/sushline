@@ -3,8 +3,8 @@ mod common;
 use common::MemoryTerminal;
 use readline::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
-    CompletionOptions, CompletionRequest, CompletionResponse, CompletionType, Config, Editor,
-    History, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent,
+    CompletionFileKind, CompletionOptions, CompletionRequest, CompletionResponse, CompletionType,
+    Config, Editor, History, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent,
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
@@ -2231,81 +2231,180 @@ fn filename_hook_candidates_honor_directory_marking() {
     );
 }
 
+fn run_application_filename_completion(
+    command: &str,
+    variables: &str,
+    hooks: &mut impl Hooks,
+) -> (ReadlineResult, String) {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"vi\x0f\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .load_inputrc_str(&format!("\"\\C-o\": {command}\n{variables}"))
+        .unwrap();
+    let accepted = editor.read_line(Prompt::new("probe> "), hooks).unwrap();
+    (accepted, editor.terminal().out.clone())
+}
+
 #[test]
-fn application_directory_metadata_marks_nonexistent_filename_candidates() {
+fn application_file_kinds_apply_filename_policies_to_nonexistent_paths() {
+    use CompletionFileKind::*;
+
     let root = tempfile::tempdir().unwrap();
     let parent = root.path().to_str().unwrap().replace('\\', "/");
-    let replacement = format!("{parent}/virtual-folder");
+    let replacement = format!("{parent}/virtual-item");
     let bytes = replacement.as_bytes();
-    let display = Some("remote folder".to_owned());
-
-    let mut directory = CompletionCandidate::directory(bytes.to_vec(), None);
-    directory.set_display(display.clone());
+    let display = Some("remote item".to_owned());
+    let directory = CompletionCandidate::directory(bytes.to_vec(), display.clone());
     let plain = CompletionCandidate::new(bytes.to_vec(), display.clone());
     assert_eq!(directory, plain);
     assert_eq!(format!("{directory:?}"), format!("{plain:?}"));
 
-    let old_bytes = format!("{replacement}x").into_bytes();
-    let mut edited = CompletionCandidate::directory(old_bytes.clone(), display.clone());
-    edited.set_replacement(bytes.to_vec());
-    let mut edited_in_place = CompletionCandidate::directory(old_bytes, display);
-    edited_in_place.replacement.pop();
-
-    for (candidate, mark_directories, visible_stats, inserted_suffix, listed_suffix) in [
-        (&directory, "on", "off", "/", "/"),
-        (&directory, "off", "on", "", "/"),
-        (&directory, "off", "off", "", ""),
-        (&plain, "on", "on", " ", ""),
-        (&edited, "on", "on", " ", ""),
-        (&edited_in_place, "on", "on", " ", ""),
+    let link_dir = Symlink { to_directory: true };
+    let link_file = Symlink {
+        to_directory: false,
+    };
+    let (on, off) = ("on", "off");
+    // With both listing flags on, a symlink to a directory lists as `/@`,
+    // while export uses only `@`. mark-symlinked-directories governs insertion.
+    for (kind, filenames, (mark_dir, mark_link, stats), (insert, list, export)) in [
+        (None, true, (on, off, off), ("/", "/", "/")), // Directory shorthand
+        (Some(Directory), true, (on, off, off), ("/", "/", "/")),
+        (Some(Directory), true, (off, off, on), ("", "/", "/")),
+        (Some(Directory), true, (off, off, off), ("", "", "")),
+        (Some(link_dir), true, (on, on, off), ("/", "/", "/")),
+        (Some(link_dir), true, (on, off, off), ("", "/", "/")),
+        (Some(link_dir), true, (on, on, on), ("/", "/@", "@")),
+        (Some(link_dir), true, (on, off, on), ("", "/@", "@")),
+        (Some(link_dir), true, (off, on, on), ("", "@", "@")),
+        (Some(link_dir), true, (off, on, off), ("", "", "")),
+        (Some(link_file), true, (on, on, on), (" ", "@", "@")),
+        (Some(Executable), true, (on, off, on), (" ", "*", "*")),
+        (Some(Executable), true, (on, off, off), (" ", "", "")),
+        (Some(Fifo), true, (on, off, on), (" ", "|", "|")),
+        (Some(Socket), true, (on, off, on), (" ", "=", "=")),
+        (Some(RegularFile), true, (on, off, on), (" ", "", "")),
+        (Some(Other), true, (on, off, on), (" ", "", "")),
+        (Some(link_dir), false, (on, on, on), (" ", "", "")),
     ] {
-        let run = |command| {
-            let terminal =
-                MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"vi\x0f\r".to_vec())]);
-            let config = Config {
-                inputrc_path: readline::InputrcPath::Disabled,
-                ..Config::default()
-            };
-            let mut editor = Editor::new(config, terminal, History::new());
-            editor
-                .load_inputrc_str(&format!(
-                    "\"\\C-o\": {command}\nset mark-directories {mark_directories}\nset visible-stats {visible_stats}"
-                ))
-                .unwrap();
-            let mut hooks = OptionCompletion {
-                options: CompletionOptions {
-                    filenames: true,
-                    noquote: true,
-                    ..Default::default()
-                },
-                // The first row must retain its own metadata after deduplication.
-                candidates: vec![candidate.clone(), plain.clone()],
-            };
-            let accepted = editor
-                .read_line(Prompt::new("probe> "), &mut hooks)
-                .unwrap();
-            (accepted, editor.terminal().out.clone())
+        let candidate = kind.map_or_else(
+            || directory.clone(),
+            |kind| CompletionCandidate::with_file_kind(bytes.to_vec(), display.clone(), kind),
+        );
+        let variables = format!(
+            "set mark-directories {mark_dir}\nset mark-symlinked-directories {mark_link}\nset visible-stats {stats}"
+        );
+        let mut hooks = OptionCompletion {
+            options: CompletionOptions {
+                filenames,
+                noquote: true,
+                ..Default::default()
+            },
+            candidates: vec![candidate],
         };
-
+        let mut run =
+            |command| run_application_filename_completion(command, &variables, &mut hooks);
+        let case = format!("{kind:?}, filenames={filenames}, {mark_dir}/{mark_link}/{stats}");
         assert_eq!(
             run("complete").0,
-            ReadlineResult::Line(format!("{replacement}{inserted_suffix}").into_bytes())
+            ReadlineResult::Line(format!("{replacement}{insert}").into_bytes()),
+            "{case}"
         );
         for (command, expected) in [
-            (
-                "possible-completions",
-                format!("\r\nremote folder{listed_suffix}\r\n"),
-            ),
+            ("possible-completions", format!("\r\nremote item{list}\r\n")),
             (
                 "export-completions",
-                format!("\r\n1\nvi\n0:2\n{replacement}{listed_suffix}\n"),
+                format!("\r\n1\nvi\n0:2\n{replacement}{export}\n"),
             ),
         ] {
             let (accepted, output) = run(command);
             assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
-            assert!(output.contains(&expected), "{command}: {output:?}");
+            assert!(output.contains(&expected), "{case}, {command}: {output:?}");
         }
     }
+}
+
+#[test]
+fn application_file_kinds_follow_surviving_rows_and_reject_replacement_edits() {
+    use CompletionFileKind::*;
+
+    struct Transform(OptionCompletion);
+    impl Hooks for Transform {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.0.complete(request)
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+        ) {
+            candidates.retain(|candidate| candidate.display_text() != Some("drop"));
+            candidates.reverse(); // Put the executable ahead of the directory with the same bytes.
+            for candidate in candidates {
+                match candidate.display_text() {
+                    Some("update display") => candidate.set_display(Some("kept runner".to_owned())),
+                    Some("setter edit") => {
+                        let mut changed = candidate.replacement_bytes().to_vec();
+                        changed.pop();
+                        candidate.set_replacement(changed);
+                    }
+                    Some("in-place edit") => {
+                        candidate.replacement.pop();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().to_str().unwrap().replace('\\', "/");
+    let virtual_name = format!("{parent}/virtual");
+    let candidate = |suffix, display: &str, kind| {
+        CompletionCandidate::with_file_kind(
+            format!("{virtual_name}{suffix}").into_bytes(),
+            Some(display.to_owned()),
+            kind,
+        )
+    };
+    let mut hooks = Transform(OptionCompletion {
+        options: CompletionOptions {
+            filenames: true,
+            ..Default::default()
+        },
+        candidates: vec![
+            candidate("", "losing duplicate", Directory),
+            candidate("-c!", "in-place edit", Symlink { to_directory: true }),
+            candidate("", "update display", Executable),
+            candidate("-drop", "drop", Socket),
+            candidate("-b!", "setter edit", Fifo),
+            candidate("-a", "kept directory", Directory),
+        ],
+    });
+    let variables = "set mark-directories on\nset visible-stats on";
+    let (accepted, output) =
+        run_application_filename_completion("export-completions", variables, &mut hooks);
+    assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+    // The exact common-prefix record also uses the winning row's kind.
+    let expected = format!(
+        "\r\n5\nvi\n0:2\n{virtual_name}*\n{virtual_name}*\n{virtual_name}-a/\n{virtual_name}-b\n{virtual_name}-c\n"
+    );
+    assert!(output.contains(&expected), "{output:?}");
+
+    let (_, output) =
+        run_application_filename_completion("possible-completions", variables, &mut hooks);
+    assert!(
+        output.contains("kept runner*") && output.contains("kept directory/"),
+        "{output:?}"
+    );
+    assert!(
+        !output.contains("losing duplicate") && !output.contains("drop"),
+        "{output:?}"
+    );
 }
 
 #[test]

@@ -47,15 +47,27 @@ the word used only for built-in filesystem lookup; it does not change the source
 line, replacement range, or directory spelling shown in results.
 `Hooks::rewrite_filename_prefix` can rewrite the typed basename prefix, and
 `Hooks::rewrite_filename_entry` can rewrite the filesystem basenames used for
-matching and insertion without changing their metadata. Application providers
-can mark a candidate as a directory with `CompletionCandidate::directory`; with
-`CompletionOptions::filenames` enabled, the editor applies directory insertion,
-listing, coloring, and export policies without requiring a matching host path.
-Unannotated candidates keep the spelling-based filesystem fallback.
+matching and insertion without changing their metadata. With
+`CompletionOptions::filenames` enabled, application providers can supply a
+portable `CompletionFileKind` with `CompletionCandidate::with_file_kind`;
+`CompletionCandidate::directory` is shorthand for `Directory`. The editor
+applies the same insertion and display policies to directories and symlinks to
+directories, including `mark-symlinked-directories` for insertion. The
+annotation does not require a matching host path. Unannotated candidates keep
+the spelling-based filesystem fallback.
 `export-completions` reports candidates and a byte range; paired cases check its
 records and the accepted line.
 
 #### Exported filename suffixes
+
+Portable kinds use the same export rules: `visible-stats` uses `/` for a
+directory, `@` for a symlink, `*` for an executable, `|` for a FIFO, and `=`
+for a socket. Regular files and `Other` have no type suffix. Without
+`visible-stats`, `mark-directories` adds `/` to directories and symlinks to
+directories. With `colored-stats`, the built-in list uses the existing
+`LS_COLORS` classes (`di`, `ln`, `ex`, `fi`) for annotated directories,
+symlinks, executables and regular files. It does not add FIFO or socket colors
+or resolve targets for `ln=target` on annotated links.
 
 Pinned Linux Readline 8.3 filename fixtures report `/` on ordinary directory
 records in both measured flag families: `visible-stats on` with
@@ -464,15 +476,13 @@ candidates:
   Sushline uses the original path for directory and stat markers even when the
   displayed alias does not exist on disk.
 
-Application candidates can identify directories, but there is no general
-path-rewrite hook equivalent to `rl_directory_completion_hook`,
-`rl_directory_rewrite_hook`, or `rl_filename_stat_hook`, nor a way to supply
-other filesystem types or stat metadata. There is also no general per-byte
-dequoting or quoted-position policy (the boundary callback covers only
-configured break bytes), or per-response control of parser-selected quote
-metadata. Path/stat customization remains lower priority because custom
-providers can choose candidate sets and mark directories, but cannot change
-the built-in lookup or metadata pipeline.
+Candidate kinds classify application-provided rows; they do not provide
+paths or stat metadata or change the built-in lookup or metadata pipeline.
+There is no general path-rewrite or stat hook equivalent to
+`rl_directory_completion_hook`, `rl_directory_rewrite_hook`, or
+`rl_filename_stat_hook`. There is also no general per-byte dequoting or
+quoted-position policy (the boundary callback covers only configured break
+bytes), or per-response control of parser-selected quote metadata.
 
 Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
 defaults to space, tab, and newline. `Hooks::completion_quote_characters`

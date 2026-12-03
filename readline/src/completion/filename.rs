@@ -1,4 +1,6 @@
-use crate::completion::{CompletionCandidate, CompletionContext, CompletionResponse};
+use crate::completion::{
+    CompletionCandidate, CompletionContext, CompletionFileKind, CompletionResponse,
+};
 use crate::hooks::Hooks;
 use crate::locale::LocaleLowercase;
 use crate::variables::Variables;
@@ -12,25 +14,39 @@ pub(super) struct DirectoryCompletion {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct FilenameMetadata {
-    path: Option<PathBuf>,
-    kind: FilenameKind,
+pub(crate) enum FilenameMetadata {
+    Annotated(CompletionFileKind),
+    Filesystem {
+        path: PathBuf,
+        kind: CompletionFileKind,
+    },
+}
+
+impl FilenameMetadata {
+    fn kind(&self) -> CompletionFileKind {
+        match *self {
+            Self::Annotated(kind) | Self::Filesystem { kind, .. } => kind,
+        }
+    }
 }
 
 impl CompletionCandidate {
-    /// Candidate marked as a directory without consulting the host filesystem.
-    /// This annotation is used when [`super::CompletionOptions::filenames`] is
-    /// enabled. The editor applies its usual directory insertion and display
-    /// rules; the replacement need not include a trailing slash.
+    /// Candidate with an application-supplied file kind, independent of the
+    /// host filesystem. The kind applies when
+    /// [`super::CompletionOptions::filenames`] is enabled and the replacement
+    /// bytes match the annotated spelling.
+    pub fn with_file_kind(
+        replacement: Vec<u8>,
+        display: Option<String>,
+        kind: CompletionFileKind,
+    ) -> Self {
+        Self::filename_candidate(replacement, display, FilenameMetadata::Annotated(kind))
+    }
+
+    /// Shorthand for [`Self::with_file_kind`] with [`CompletionFileKind::Directory`].
+    /// The replacement need not include a trailing slash.
     pub fn directory(replacement: Vec<u8>, display: Option<String>) -> Self {
-        Self::filename_candidate(
-            replacement,
-            display,
-            FilenameMetadata {
-                path: None,
-                kind: FilenameKind::Directory,
-            },
-        )
+        Self::with_file_kind(replacement, display, CompletionFileKind::Directory)
     }
 
     fn filename_candidate(
@@ -58,26 +74,61 @@ impl CompletionCandidate {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum FilenameKind {
-    Directory,
-    Symlink { to_directory: bool },
-    Other(Option<char>),
-}
-
-impl FilenameKind {
+impl CompletionFileKind {
     fn read(path: &Path) -> Self {
-        let Ok(metadata) = path.symlink_metadata() else {
-            return Self::Other(None);
-        };
+        path.symlink_metadata().map_or(Self::Other, |metadata| {
+            Self::from_metadata(&metadata, || path.is_dir())
+        })
+    }
+
+    fn from_metadata(metadata: &fs::Metadata, to_directory: impl FnOnce() -> bool) -> Self {
         if metadata.is_dir() {
-            Self::Directory
-        } else if metadata.is_symlink() {
-            Self::Symlink {
-                to_directory: path.is_dir(),
+            return Self::Directory;
+        }
+        if metadata.is_symlink() {
+            return Self::Symlink {
+                to_directory: to_directory(),
+            };
+        }
+        if metadata.is_file() {
+            return if metadata_is_executable(metadata) {
+                Self::Executable
+            } else {
+                Self::RegularFile
+            };
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt;
+            let file_type = metadata.file_type();
+            if file_type.is_socket() {
+                return Self::Socket;
             }
-        } else {
-            Self::Other(visible_stats_marker(&metadata))
+            if file_type.is_fifo() {
+                return Self::Fifo;
+            }
+        }
+        Self::Other
+    }
+
+    fn visible_stats_marker(self) -> Option<char> {
+        match self {
+            Self::Directory => Some('/'),
+            Self::Symlink { .. } => Some('@'),
+            Self::Executable => Some('*'),
+            Self::Fifo => Some('|'),
+            Self::Socket => Some('='),
+            Self::RegularFile | Self::Other => None,
+        }
+    }
+
+    fn color_class(self) -> Option<&'static str> {
+        match self {
+            Self::Directory => Some("di"),
+            Self::Symlink { .. } => Some("ln"),
+            Self::Executable => Some("ex"),
+            Self::RegularFile => Some("fi"),
+            Self::Fifo | Self::Socket | Self::Other => None,
         }
     }
 
@@ -91,29 +142,6 @@ impl FilenameKind {
             append_slash: opts.mark_directories && (!symlink || opts.mark_symlinked_directories),
             display_slash: opts.mark_directories,
         })
-    }
-}
-
-fn visible_stats_marker(metadata: &fs::Metadata) -> Option<char> {
-    if metadata.is_dir() {
-        Some('/')
-    } else if metadata.is_symlink() {
-        Some('@')
-    } else if metadata_is_executable(metadata) {
-        Some('*')
-    } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileTypeExt;
-            let file_type = metadata.file_type();
-            if file_type.is_socket() {
-                return Some('=');
-            }
-            if file_type.is_fifo() {
-                return Some('|');
-            }
-        }
-        None
     }
 }
 
@@ -258,7 +286,7 @@ fn complete_filenames_with_tilde_context(
             }
 
             let path = dir.join(os_name);
-            let kind = FilenameKind::read(&path);
+            let kind = CompletionFileKind::read(&path);
             let directory = kind.directory(opts);
             if directories_only && directory.is_none() {
                 continue;
@@ -278,10 +306,7 @@ fn complete_filenames_with_tilde_context(
                 candidates.push(CompletionCandidate::filename_candidate(
                     replacement,
                     display,
-                    FilenameMetadata {
-                        path: Some(path),
-                        kind,
-                    },
+                    FilenameMetadata::Filesystem { path, kind },
                 ));
             } else {
                 candidates.push(CompletionCandidate::new(replacement, display));
@@ -467,52 +492,54 @@ pub(super) fn filename_ls_color_code(
     word: &[u8],
     replacement: &[u8],
     metadata: Option<&FilenameMetadata>,
+    colors: &str,
 ) -> Option<String> {
     let path = match metadata {
-        Some(metadata) => metadata.path.as_deref().map(Cow::Borrowed),
+        Some(FilenameMetadata::Annotated(_)) => None,
+        Some(FilenameMetadata::Filesystem { path, .. }) => Some(Cow::Borrowed(path.as_path())),
         None => Some(Cow::Owned(completion_replacement_path(word, replacement)?)),
     };
     let path = path.as_deref();
-    let kind = if let Some(path) = path {
-        let file_type = path.symlink_metadata().ok()?.file_type();
-        if file_type.is_dir() {
-            "di"
-        } else if file_type.is_symlink() {
-            "ln"
-        } else if file_type.is_file() && filename_is_executable(path) {
-            "ex"
-        } else if file_type.is_file() {
-            "fi"
-        } else {
-            return None;
+    let kind = match metadata {
+        Some(FilenameMetadata::Annotated(kind)) => kind.color_class()?,
+        _ => {
+            let path = path?;
+            let file_type = path.symlink_metadata().ok()?.file_type();
+            // Filesystem coloring keeps its own platform policy for executables.
+            if file_type.is_dir() {
+                "di"
+            } else if file_type.is_symlink() {
+                "ln"
+            } else if file_type.is_file() && filename_is_executable(path) {
+                "ex"
+            } else if file_type.is_file() {
+                "fi"
+            } else {
+                return None;
+            }
         }
-    } else {
-        // Only application-annotated directories have no filesystem path.
-        "di"
     };
-    let colors = std::env::var("LS_COLORS").unwrap_or_default();
     if kind == "di"
         && let Some(color) =
-            ls_color_code_from_spec(&filename_display_name(replacement), path, kind, &colors)
+            ls_color_code_from_spec(&filename_display_name(replacement), path, kind, colors)
     {
         // Preserve the existing directory-name pattern behavior. This is not
         // extended to other candidate kinds by the measured type-code change.
         return Some(color);
     }
-    if kind == "ln"
-        && let Some(path) = path
-        && ls_color_type_code(&colors, "ln").as_deref() == Some("target")
-    {
+    let color = ls_color_type_code(colors, kind);
+    if kind == "ln" && color.as_deref() == Some("target") {
         // The measured ln=target case follows a regular, non-executable file
-        // target and uses its fi style. Unknown target kinds fail closed rather
-        // than treating the token `target` as an SGR parameter.
+        // target and uses its fi style. Without a path or a supported target
+        // kind, do not use `target` as an SGR parameter.
+        let path = path?;
         let target = fs::metadata(path).ok()?;
         if target.is_file() && !filename_is_executable(path) {
-            return ls_color_type_code(&colors, "fi").filter(|color| color != "target");
+            return ls_color_type_code(colors, "fi").filter(|color| color != "target");
         }
         return None;
     }
-    ls_color_type_code(&colors, kind).or_else(|| match kind {
+    color.or_else(|| match kind {
         "di" => Some("01;34".to_string()),
         "ex" => Some("01;32".to_string()),
         "ln" => Some("01;36".to_string()),
@@ -577,10 +604,9 @@ pub(super) fn filename_directory_completion(
     metadata: Option<&FilenameMetadata>,
 ) -> Option<DirectoryCompletion> {
     match metadata {
-        Some(metadata) => metadata.kind.directory(opts),
-        None => {
-            FilenameKind::read(&completion_replacement_path(word, replacement)?).directory(opts)
-        }
+        Some(metadata) => metadata.kind().directory(opts),
+        None => CompletionFileKind::read(&completion_replacement_path(word, replacement)?)
+            .directory(opts),
     }
 }
 
@@ -588,17 +614,16 @@ pub(crate) fn filename_visible_stats_marker(
     replacement: &[u8],
     metadata: Option<&FilenameMetadata>,
 ) -> Option<char> {
-    match metadata.map(|metadata| metadata.kind) {
-        Some(FilenameKind::Directory) => Some('/'),
-        Some(FilenameKind::Symlink { .. }) => Some('@'),
-        Some(FilenameKind::Other(marker)) => marker,
+    match metadata {
+        Some(metadata) => metadata.kind().visible_stats_marker(),
         None => {
             let end = replacement
                 .iter()
                 .rposition(|byte| *byte != b'/')
                 .map_or(0, |pos| pos + 1);
             let path = path_from_bytes(&expand_tilde_bytes(&replacement[..end]))?;
-            visible_stats_marker(&path.symlink_metadata().ok()?)
+            CompletionFileKind::from_metadata(&path.symlink_metadata().ok()?, || false)
+                .visible_stats_marker()
         }
     }
 }
@@ -1143,6 +1168,40 @@ fn expand_tilde_word_bytes_with_home(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn annotated_filename_colors_use_portable_classes() {
+        use CompletionFileKind::*;
+
+        let color = |kind, spec| {
+            let name = b"virtual-item";
+            let candidate = CompletionCandidate::with_file_kind(name.to_vec(), None, kind);
+            filename_ls_color_code(b"vi", name, candidate.filename_metadata(), spec)
+        };
+        let spec = "di=31:ln=32:ex=33:fi=34:pi=35:so=36";
+        for (kind, expected) in [
+            (Directory, Some("31")),
+            (Symlink { to_directory: true }, Some("32")),
+            (
+                Symlink {
+                    to_directory: false,
+                },
+                Some("32"),
+            ),
+            (Executable, Some("33")),
+            (RegularFile, Some("34")),
+            (Fifo, None),
+            (Socket, None),
+            (Other, None),
+        ] {
+            assert_eq!(color(kind, spec).as_deref(), expected, "{kind:?}");
+        }
+        assert_eq!(color(Directory, "*item=37:di=31").as_deref(), Some("37"));
+        assert_eq!(
+            color(Symlink { to_directory: true }, "ln=target:di=31"),
+            None
+        );
+    }
 
     #[test]
     fn tilde_filename_uses_current_uid_when_home_is_unset() {

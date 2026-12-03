@@ -566,6 +566,8 @@ where
 
     fn completion_display_items(&self, response: &CompletionResponse, word: &[u8]) -> Vec<String> {
         let filename_options = response.options.filenames.then(|| self.filename_options());
+        let colors = (response.options.filenames && self.variable_is_on("colored-stats"))
+            .then(|| std::env::var("LS_COLORS").unwrap_or_default());
         let mut items = response
             .candidates
             .iter()
@@ -595,11 +597,14 @@ where
                 {
                     item.push('/');
                 }
-                if response.options.filenames
-                    && self.variable_is_on("colored-stats")
+                if let Some(colors) = &colors
                     && !item.contains("\x1b[")
-                    && let Some(color) =
-                        filename_ls_color_code(word, candidate.replacement_bytes(), metadata)
+                    && let Some(color) = filename_ls_color_code(
+                        word,
+                        candidate.replacement_bytes(),
+                        metadata,
+                        colors,
+                    )
                 {
                     let name = filename_display_name(candidate.replacement_bytes());
                     if item.starts_with(&name) {

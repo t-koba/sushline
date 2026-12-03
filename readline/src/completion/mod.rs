@@ -92,11 +92,36 @@ pub struct CompletionRequest {
     pub context: CompletionContext,
 }
 
+/// Portable classification for an application-provided filename candidate.
+///
+/// Use with [`CompletionCandidate::with_file_kind`] to supply a kind without
+/// supplying a host path or filesystem metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionFileKind {
+    /// Directory.
+    Directory,
+    /// Symbolic link.
+    Symlink {
+        /// Whether directory insertion and listing rules apply to this link.
+        to_directory: bool,
+    },
+    /// Non-executable regular file.
+    RegularFile,
+    /// Executable regular file.
+    Executable,
+    /// Named pipe.
+    Fifo,
+    /// Socket.
+    Socket,
+    /// Other kind without a type marker or color class.
+    Other,
+}
+
 /// Completion candidate with replacement bytes and optional display text.
 ///
-/// Use [`CompletionCandidate::directory`] to mark an application-provided
-/// filename as a directory without requiring a host path. [`CompletionCandidate::new`]
-/// and [`CompletionCandidate::plain`] leave filename classification to the editor.
+/// Use [`CompletionCandidate::with_file_kind`] to classify an application-provided
+/// filename without requiring a host path. [`CompletionCandidate::new`] and
+/// [`CompletionCandidate::plain`] leave filename classification to the editor.
 /// Filename metadata travels with the row through filtering, sorting,
 /// deduplication, listing, insertion, menu cycling, and export.
 /// [`CompletionCandidate::set_display`] retains metadata while

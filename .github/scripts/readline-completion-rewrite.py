@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure one filename rewrite against direct GNU Readline and Sushline."""
+"""Measure typed-prefix and entry rewrites against direct GNU Readline."""
 
 import os
 from pathlib import Path
@@ -65,14 +65,14 @@ def self_test_export_records():
             raise SystemExit(f"GNU export validator accepted an injected {label}")
 
 
-def measure(label, executable, cwd, env):
+def measure(label, argv, cwd, env):
     master, slave = os.openpty()
     try:
         # Preload raw input so neither editor depends on a prompt handshake.
         tty.setraw(slave)
         os.write(master, b"./typed-name\x0f\t\r")
         result = subprocess.run(
-            [executable], cwd=cwd, env=env, stdin=slave, capture_output=True, timeout=10,
+            argv, cwd=cwd, env=env, stdin=slave, capture_output=True, timeout=10,
         )
     except subprocess.TimeoutExpired as error:
         print(f"{label}: timeout\nstdout={error.stdout!r}\nstderr={error.stderr!r}")
@@ -116,30 +116,52 @@ def run(harness):
             (cwd / name).touch()
         inputrc = root / "inputrc"
         inputrc.write_text(
-            'set enable-bracketed-paste off\n"\\C-o": export-completions\n"\\C-i": complete\n',
+            'set enable-bracketed-paste off\nset match-hidden-files off\nset mark-directories on\n'
+            '"\\C-o": export-completions\n"\\C-i": complete\n',
             encoding="ascii",
         )
         env = {"LC_ALL": "C", "TERM": "dumb", "INPUTRC": str(inputrc), "SUSHLINE_PROMPT": "probe> "}
-        gnu = measure("GNU Readline", probe, cwd, env)
-        sushline = measure("Sushline", harness, cwd, env)
+        gnu = measure("GNU Readline prefix", [probe], cwd, env)
+        sushline = measure("Sushline default hooks", [harness], cwd, env)
+        entry_cwd = root / "entry-cwd"
+        entry_cwd.mkdir()
+        (entry_cwd / os.fsdecode(b".raw-\xff")).touch()
+        (entry_cwd / "other").touch()
+        gnu_entry = measure("GNU Readline prefix and entry", [probe, "--entry"], entry_cwd, env)
 
-    require(gnu.returncode == sushline.returncode == 0, "An editor failed")
-    lines = gnu.stdout.splitlines()
-    require(
-        len(lines) >= 2 and lines[0] == b"readline_release=8.3",
-        "Missing GNU Readline runtime identity or unexpected version",
-    )
-    key, _, loaded = lines[1].partition(b"=")
-    require(
-        key == b"readline_library" and Path(os.fsdecode(loaded)).resolve() == expected_library,
-        "The probe did not load the pinned GNU Readline library",
-    )
-    require(
-        gnu.stderr.splitlines() == [b"rewrite_word=typed-name length=10"] * 2,
-        "The hook did not receive the filename component for export and completion",
-    )
-    # Export counts the common prefix as one record before the two candidates.
-    assert_gnu_export(gnu.stdout)
+    prefix_call = b"rewrite_word=typed-name length=10"
+    entry_calls = [
+        b"rewrite_entry=. length=1",
+        b"rewrite_entry=.. length=2",
+        b"rewrite_entry=.raw-\xff length=6",
+        b"rewrite_entry=other length=5",
+    ]
+    require(sushline.returncode == 0, "Sushline failed")
+    for result, expected_entries in [(gnu, []), (gnu_entry, entry_calls)]:
+        require(result.returncode == 0, "GNU Readline probe failed")
+        lines = result.stdout.splitlines()
+        require(
+            len(lines) >= 2 and lines[0] == b"readline_release=8.3",
+            "Missing GNU Readline runtime identity or unexpected version",
+        )
+        key, _, loaded = lines[1].partition(b"=")
+        require(
+            key == b"readline_library" and Path(os.fsdecode(loaded)).resolve() == expected_library,
+            "The probe did not load the pinned GNU Readline library",
+        )
+        # Each scan receives the typed prefix first, then the basenames in filesystem order.
+        calls = result.stderr.splitlines()
+        scan_size = 1 + len(expected_entries)
+        require(len(calls) == scan_size * 2, "Unexpected number of rewrite callbacks")
+        for offset in (0, scan_size):
+            require(calls[offset] == prefix_call, "The prefix hook did not receive the basename")
+            require(
+                sorted(calls[offset + 1:offset + scan_size]) == sorted(expected_entries),
+                "The entry hook did not receive each raw basename",
+            )
+        # Both fixtures export the rewritten prefix and matches. GNU does not
+        # append a slash to the alias for . (the alias itself is not a directory).
+        assert_gnu_export(result.stdout)
     require(
         b"\n0\n./typed-name\n0:12\n" in sushline.stdout
         and sushline.stdout.endswith(b"SUSHLINE_ACCEPTED:./typed-name\n"),

@@ -45,7 +45,9 @@ or glob policy. `Hooks::rewrite_filename_lookup_word` receives the
 shell-dequoted filename word and selected quote delimiter, then can transform
 the word used only for built-in filesystem lookup; it does not change the source
 line, replacement range, or directory spelling shown in results.
-`Hooks::rewrite_filename_prefix` remains available for basename-prefix matching.
+`Hooks::rewrite_filename_prefix` can rewrite the typed basename prefix, and
+`Hooks::rewrite_filename_entry` can rewrite the filesystem basenames used for
+matching and insertion without changing their metadata.
 `export-completions` reports candidates and a byte range; paired cases check its
 records and the accepted line.
 
@@ -439,28 +441,32 @@ returned candidates, not directory entries before matching. Other hooks quote
 with `Hooks::quote_completion`, expand globs with `Hooks::glob_expand`, and
 replace the match-list display with `Hooks::display_completion_matches`.
 
-The separate `Hooks::rewrite_filename_lookup_word` receives the whole
-shell-dequoted filename word and selected quote delimiter (or `None` when
-unquoted) only when built-in filesystem lookup is selected after any applicable
-programmable or application-default provider declines. Its returned bytes
-affect lookup paths and prefixes only; the request, byte range, quote metadata,
-and candidate spellings are not rewritten. Results retain filesystem basenames
-and the original typed directory spelling. Directory and visible-stat markers
-for unchanged matches use the filesystem entries found by lookup, not the typed
-alias. `None` preserves the default.
-`Hooks::rewrite_filename_prefix` then changes only the
-already-dequoted basename prefix, without changing the directory or match
-spellings; it is a narrow counterpart to `rl_completion_rewrite_hook`. Neither
-hook rewrites application-provided candidates or arbitrary completion words.
-There is no directory/stat hook
-(`rl_directory_completion_hook`, `rl_directory_rewrite_hook`,
-`rl_filename_stat_hook`), no `rl_filename_rewrite_hook`-style pre-comparison
-filesystem-entry rewrite, no general per-byte dequoting or quoted-position
-policy (the boundary callback covers only configured break bytes), and no
-per-response control of parser-selected quote metadata. Those controls remain
-medium-priority gaps for application-specific syntax or filesystem encodings.
-Directory/stat metadata is lower priority because custom providers can choose
-candidate sets, but cannot change the built-in path metadata pipeline.
+Built-in filename completion has three independent, opt-in rewrites. Each
+returns `None` to keep its input unchanged and bypasses application-provided
+candidates:
+
+- `Hooks::rewrite_filename_lookup_word` receives the shell-dequoted word and
+  selected quote delimiter (`None` when unquoted) before directory selection.
+  It changes only lookup, not the request, source range, quote metadata, or
+  typed directory spelling in the results.
+- `Hooks::rewrite_filename_prefix` receives the resulting basename prefix.
+  This is the narrow counterpart to `rl_completion_rewrite_hook`.
+- `Hooks::rewrite_filename_entry` receives raw filesystem basenames, including
+  `.` and `..`, before hidden-file filtering and prefix matching. The returned
+  spelling is used for comparison, display, export, and insertion. The
+  [pinned Readline 8.3 fixture](.github/scripts/readline-completion-rewrite.py)
+  verifies this pre-comparison rewrite, including a non-UTF-8 basename and a
+  hidden entry rewritten to a visible one. Unlike GNU Readline in the fixture,
+  Sushline uses the original path for directory and stat markers even when the
+  displayed alias does not exist on disk.
+
+There is no directory/stat hook (`rl_directory_completion_hook`,
+`rl_directory_rewrite_hook`, `rl_filename_stat_hook`), general per-byte
+dequoting or quoted-position policy (the boundary callback covers only
+configured break bytes), or per-response control of parser-selected quote
+metadata. Directory/stat hooks are lower priority because custom providers can
+choose candidate sets, but they cannot change the built-in path metadata
+pipeline.
 
 Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
 defaults to space, tab, and newline. `Hooks::completion_quote_characters`

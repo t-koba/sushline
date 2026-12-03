@@ -383,11 +383,23 @@ pub trait Hooks {
     /// prefix matching, like GNU Readline's `rl_completion_rewrite_hook`.
     ///
     /// Return `None` to match the original component (the default). The
-    /// directory being searched is unchanged, matches retain their filesystem
-    /// spellings, and application-provided candidates are not rewritten. When
-    /// both rewrite hooks apply, this receives the basename after lookup-word
-    /// rewriting and path splitting.
+    /// directory being searched and candidate spellings are unchanged by this
+    /// hook. It receives the basename after lookup-word rewriting and path
+    /// splitting.
     fn rewrite_filename_prefix(&mut self, _filename: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Rewrites one raw basename during built-in filesystem completion, like
+    /// GNU Readline's `rl_filename_rewrite_hook`.
+    ///
+    /// The returned basename is used for hidden-file checks, comparison against
+    /// the (possibly rewritten) typed prefix, and the candidate spelling. File
+    /// type and directory markers still come from the original path. This also
+    /// sees `.` and `..`; entry order is unspecified. Application-provided
+    /// candidates bypass the hook. Return `None` to keep the original basename
+    /// (the default).
+    fn rewrite_filename_entry(&mut self, _name: &[u8]) -> Option<Vec<u8>> {
         None
     }
 

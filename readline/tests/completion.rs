@@ -2937,6 +2937,7 @@ fn possible_completions_after_point_moves_to_previous_visual_row_redraws_from_or
 struct FilenameRewrite {
     response: Option<CompletionResponse>,
     calls: usize,
+    entry_calls: usize,
 }
 
 impl Hooks for FilenameRewrite {
@@ -2948,6 +2949,11 @@ impl Hooks for FilenameRewrite {
         assert_eq!(filename, b"typed-name");
         self.calls += 1;
         Some(b"rea".to_vec())
+    }
+
+    fn rewrite_filename_entry(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+        self.entry_calls += 1;
+        None
     }
 }
 
@@ -3097,17 +3103,107 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
                     ..Default::default()
                 },
             }),
-            calls: 0,
+            ..Default::default()
         };
         let (accepted, output) =
             run_filename_rewrite(keys.as_bytes(), "export-completions", &mut hooks);
         assert_eq!(accepted, ReadlineResult::Line(input.as_bytes().to_vec()));
         assert_eq!(hooks.calls, calls);
+        assert_eq!(hooks.entry_calls, calls * 4); // two entries plus `.` and `..`
         let count = expected.lines().count();
         let word = format!("{directory}/typed-name");
         assert_eq!(
             output,
             format!("{count}\n{word}\n0:{}\n{expected}", input.len())
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Rewrite<'a>(&'a str);
+
+    impl Hooks for Rewrite<'_> {
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            word: &[u8],
+            _: Option<char>,
+        ) -> Option<Vec<u8>> {
+            let suffix = word.strip_prefix(b"@/")?;
+            Some([self.0.as_bytes(), suffix].concat())
+        }
+
+        fn rewrite_filename_prefix(&mut self, prefix: &[u8]) -> Option<Vec<u8>> {
+            (prefix == b"typed").then(|| b"alias-".to_vec())
+        }
+
+        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            let alias: &[u8] = match name {
+                b".raw-\xff" => b"alias-run-\xfe",
+                b"raw-dir" => b"alias-dir",
+                b"raw-file" => b".alias-hidden",
+                b"." => b"current",
+                _ => return None,
+            };
+            Some(alias.to_vec())
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let executable = directory.path().join(OsStr::from_bytes(b".raw-\xff"));
+    std::fs::write(&executable, "").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::create_dir(directory.path().join("raw-dir")).unwrap();
+    std::fs::write(directory.path().join("raw-file"), "").unwrap();
+    let parent = format!("{}/", directory.path().display());
+    let mut hooks = Rewrite(&parent);
+
+    // Both typed-side rewrites compose with entry rewriting. Export retains
+    // the typed directory spelling and the original file metadata.
+    let export = "export-completions\nset match-hidden-files off\nset visible-stats on";
+    let (_, listing) = run_filename_rewrite(b"@/typed\x0f\r", export, &mut hooks);
+    assert_eq!(
+        listing,
+        "3\n@/typed\n0:7\n@/alias-\n@/alias-dir/\n@/alias-run-�*\n"
+    );
+
+    // Hidden-file policy sees the rewritten names even with an empty prefix.
+    let keys = format!("{parent}\x0f\r");
+    let (_, listing) = run_filename_rewrite(keys.as_bytes(), export, &mut hooks);
+    assert_eq!(
+        listing,
+        format!(
+            "4\n{parent}\n0:{}\n{parent}\n{parent}alias-dir/\n{parent}alias-run-�*\n{parent}current/\n",
+            parent.len()
+        )
+    );
+    let keys = format!("{parent}.alias\x0f\r");
+    let (_, listing) = run_filename_rewrite(keys.as_bytes(), export, &mut hooks);
+    assert!(
+        listing.ends_with(&format!("{parent}.alias-hidden\n")),
+        "{listing:?}"
+    );
+
+    let keys = format!("{parent}alias-d\x0f\r");
+    let (_, listing) = run_filename_rewrite(
+        keys.as_bytes(),
+        "possible-filename-completions\nset colored-stats on\nset mark-directories on",
+        &mut hooks,
+    );
+    assert!(listing.contains("malias-dir\x1b[0m/"), "{listing:?}");
+
+    for (prefix, tail) in [
+        (b"alias-d", b"alias-dir/".as_slice()),
+        (b"alias-r", b"alias-run-\xfe "),
+    ] {
+        assert_eq!(
+            complete_line(&[parent.as_bytes(), prefix].concat(), &mut hooks),
+            ReadlineResult::Line([parent.as_bytes(), tail].concat())
         );
     }
 }

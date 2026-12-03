@@ -430,18 +430,21 @@ spellings, edit ranges, and the context passed to `quote_completion` are not
 rewritten. Cycling a saved menu and filtering raw dynamic-history prefixes
 bypass this hook.
 
-When built-in filesystem completion is selected after any applicable
-programmable or application-default provider declines,
-the separate `rewrite_filename_lookup_word` receives the full shell-dequoted
-word and selected quote delimiter (`None` when unquoted), then may transform
-the word used for path and prefix matching. The returned bytes do not change the
-request, source range, quote metadata, or candidate spellings; results retain
-filesystem basenames and the typed directory spelling. `None` preserves the
-default. This is filename-lookup policy, not general shell dequoting. The narrower
-`rewrite_filename_prefix` hook still transforms only the basename prefix after
-the directory is selected. Neither hook rewrites application-provided
-candidates. On insertion, `quote_completion` owns the spelling when it returns
-bytes. Only when it declines and filename quoting is enabled does
+Built-in filename lookup uses three independent byte-string rewrites. The
+`rewrite_filename_lookup_word` hook receives the shell-dequoted word and selected
+quote delimiter (`None` when unquoted); its result selects the lookup directory
+and basename prefix without changing the request, source range, quote metadata,
+or typed directory spelling. The `rewrite_filename_prefix` hook can then change
+only the basename prefix. The `rewrite_filename_entry` hook transforms each raw
+basename (including `.` and `..`) before hidden-file filtering and prefix
+comparison. The result supplies the candidate basename; an empty prefix still
+excludes the spellings `.` and `..`. When either the lookup path or basename was
+rewritten, the editor retains the original filesystem path and metadata for
+directory suffixes, visible stats, and stat coloring. All three hooks default
+to `None` and leave application-provided candidates alone.
+
+On insertion, `quote_completion` owns the spelling when it returns bytes.
+Only when it declines and filename quoting is enabled does
 `filename_quote_characters` add bytes to the backslash-escaping pass for
 unquoted filename candidates.
 Existing shell escapes and quoted spellings, including the single-quoted

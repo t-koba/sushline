@@ -611,7 +611,8 @@ where
                 if response.options.filenames
                     && self.variable_is_on("colored-stats")
                     && !item.contains("\x1b[")
-                    && let Some(color) = filename_ls_color_code(word, candidate.replacement_bytes())
+                    && let Some(color) =
+                        filename_ls_color_code(word, candidate.replacement_bytes(), metadata)
                 {
                     let name = filename_display_name(candidate.replacement_bytes());
                     if item.starts_with(&name) {

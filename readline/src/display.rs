@@ -409,13 +409,24 @@ where
         Ok(())
     }
 
-    /// Erase the rendered prompt and edit display, leaving the cursor at its first row.
+    /// Erase only the rows occupied by the prompt and edit display.
     pub(crate) fn erase_rendered_line(&mut self, state: &mut EditorState) -> io::Result<()> {
-        if state.display.rendered_cursor_row > 0 {
-            self.terminal.move_up(state.display.rendered_cursor_row)?;
+        let last_row = state.display.rendered_rows;
+        let cursor_row = state.display.rendered_cursor_row.min(last_row);
+        if cursor_row > 0 {
+            self.terminal.move_up(cursor_row)?;
         }
         self.terminal.move_to_column(0)?;
-        self.terminal.clear_to_screen_end()?;
+        for row in 0..=last_row {
+            self.terminal.clear_after_cursor()?;
+            if row < last_row {
+                self.terminal.write("\r\n")?;
+            }
+        }
+        if last_row > 0 {
+            self.terminal.move_up(last_row)?;
+        }
+        self.terminal.move_to_column(0)?;
         state.display.rendered_rows = 0;
         state.display.rendered_cursor_row = 0;
         Ok(())

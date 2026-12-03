@@ -23,6 +23,8 @@ pub struct MemoryTerminal {
     pub moved_columns: Vec<u16>,
     pub moved_up: Vec<u16>,
     pub cleared_screen: usize,
+    pub cleared_lines: usize,
+    pub below_content: bool,
 }
 
 impl MemoryTerminal {
@@ -59,6 +61,8 @@ impl MemoryTerminal {
             moved_columns: Vec::new(),
             moved_up: Vec::new(),
             cleared_screen: 0,
+            cleared_lines: 0,
+            below_content: false,
         }
     }
 }
@@ -111,16 +115,19 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn clear_after_cursor(&mut self) -> io::Result<()> {
+        self.cleared_lines += 1;
         Ok(())
     }
 
     fn clear_to_screen_end(&mut self) -> io::Result<()> {
         self.cleared_screen += 1;
+        self.below_content = false;
         Ok(())
     }
 
     fn clear_display(&mut self) -> io::Result<()> {
         self.cleared_screen += 1;
+        self.below_content = false;
         self.write_output("\r\x1b[J");
         Ok(())
     }

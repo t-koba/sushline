@@ -819,6 +819,11 @@ fn completion_responses_can_suppress_generated_closing_quotes() {
         suppress_append,
         ..CompletionOptions::default()
     };
+    let filename_options = |suppress_quote| {
+        let mut options = options(suppress_quote, true);
+        options.filenames = true;
+        options
+    };
     let candidates = |words: &[&[u8]]| {
         words
             .iter()
@@ -848,6 +853,19 @@ fn completion_responses_can_suppress_generated_closing_quotes() {
             &[b"alpha\xff"],
         ),
         ReadlineResult::Line(b"echo 'alpha\xff ".to_vec())
+    );
+    assert_eq!(
+        run(
+            b"al",
+            "complete",
+            filename_options(false),
+            &[b"alpha\nbeta"],
+        ),
+        ReadlineResult::Line(b"'alpha\nbeta'".to_vec())
+    );
+    assert_eq!(
+        run(b"al", "complete", filename_options(true), &[b"alpha\nbeta"],),
+        ReadlineResult::Line(b"'alpha\nbeta".to_vec())
     );
     assert_eq!(
         run(
@@ -899,12 +917,12 @@ fn completion_responses_can_suppress_generated_closing_quotes() {
     std::fs::create_dir(&subdirectory).unwrap();
     let candidate = subdirectory.display().to_string().into_bytes();
     let input = format!("cd '{}/al", directory.path().display()).into_bytes();
-    let mut filename_options = options(true, true);
-    filename_options.filenames = true;
+    let mut filename_response = filename_options(true);
+    filename_response.suppress_append = true;
     let ReadlineResult::Line(line) = run(
         &input,
         "complete",
-        filename_options,
+        filename_response,
         &[candidate.as_slice()],
     ) else {
         panic!("expected completed line");

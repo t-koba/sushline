@@ -855,14 +855,22 @@ where
                 }
                 quoted
             }
-            _ if options.quote_filename => quote_filename_bytes_with_separators(
-                value,
-                escape_leading_tilde,
-                escape_leading_hash,
-                single_quote_line_feeds,
-                cfg!(windows) && edit.builtin_filename_completion && options.filename_candidates,
-                &extra_escaped_bytes,
-            ),
+            _ if options.quote_filename => {
+                let mut quoted = quote_filename_bytes_with_separators(
+                    value,
+                    escape_leading_tilde,
+                    escape_leading_hash,
+                    single_quote_line_feeds,
+                    cfg!(windows)
+                        && edit.builtin_filename_completion
+                        && options.filename_candidates,
+                    &extra_escaped_bytes,
+                );
+                if !options.close_quote && single_quote_line_feeds && value.contains(&b'\n') {
+                    quoted.pop();
+                }
+                quoted
+            }
             _ => value.to_vec(),
         };
         let replacement = if edit.filename_segment.is_some() {

@@ -379,6 +379,20 @@ pub trait Hooks {
         None
     }
 
+    /// Rewrites the directory enumerated by built-in filename completion, like
+    /// GNU Readline's `rl_directory_rewrite_hook`.
+    ///
+    /// Receives the lookup directory after lookup-word rewriting, tilde
+    /// handling, and platform path splitting (`.` for a bare basename). Paths
+    /// are raw bytes on Unix and UTF-8 on Windows. Return `None` to enumerate
+    /// the original directory (the default). An alternate that cannot be opened
+    /// yields no matches. It does not change the basename prefix, the directory
+    /// spelling in candidates, or the spelling passed to the stat-path hook.
+    /// Application-provided candidates bypass this hook.
+    fn rewrite_filename_directory(&mut self, _directory: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Rewrites the dequoted filename component before built-in filesystem
     /// prefix matching, like GNU Readline's `rl_completion_rewrite_hook`.
     ///

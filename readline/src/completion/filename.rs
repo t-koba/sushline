@@ -241,9 +241,12 @@ fn complete_filenames_with_tilde_context(
     };
     let (dir_bytes, prefix, _) = split_word_path_bytes(&lookup_word);
     let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
-    let Some(dir) = path_from_bytes(&dir_bytes) else {
+    let rewritten_directory = hooks.rewrite_filename_directory(&dir_bytes);
+    let lookup_directory = rewritten_directory.as_deref().unwrap_or(&dir_bytes);
+    let Some(dir) = path_from_bytes(lookup_directory) else {
         return filenames_response(Vec::new());
     };
+    let preserve_metadata = rewritten_lookup || lookup_directory != dir_bytes;
     let locale_lowercase = if opts.ignore_case && opts.utf8_locale {
         opts.lc_ctype.as_deref().and_then(LocaleLowercase::new)
     } else {
@@ -305,7 +308,7 @@ fn complete_filenames_with_tilde_context(
                 }
                 label
             });
-            if rewritten_lookup || name != original {
+            if preserve_metadata || name != original {
                 candidates.push(CompletionCandidate::filename_candidate(
                     replacement,
                     display,

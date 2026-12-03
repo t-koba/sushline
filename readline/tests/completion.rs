@@ -3470,6 +3470,156 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
     }
 }
 
+#[test]
+fn filename_directory_rewrite_preserves_spelling_and_discovered_kind() {
+    struct RewriteDirectory {
+        physical: Vec<u8>,
+        lookups: Vec<Vec<u8>>,
+        stat_paths: Vec<Vec<u8>>,
+    }
+
+    impl Hooks for RewriteDirectory {
+        fn rewrite_filename_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+            self.lookups.push(directory.to_vec());
+            Some(self.physical.clone())
+        }
+
+        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+            self.stat_paths.push(path.to_vec());
+            None
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let physical = root.path().join({
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b"physical-\xff")
+    });
+    #[cfg(not(unix))]
+    let physical = root.path().join("physical");
+    std::fs::create_dir_all(physical.join("report-dir")).unwrap();
+
+    let spellings = if cfg!(windows) {
+        &["@virtual/", "@virtual\\"][..]
+    } else {
+        &["@virtual/"]
+    };
+    for typed_dir in spellings {
+        let mut hooks = RewriteDirectory {
+            physical: physical.as_os_str().as_encoded_bytes().to_vec(),
+            lookups: Vec::new(),
+            stat_paths: Vec::new(),
+        };
+        let word = format!("{typed_dir}report-d");
+        let candidate = format!("{typed_dir}report-dir");
+        assert_eq!(
+            complete_line(word.as_bytes(), &mut hooks),
+            ReadlineResult::Line(format!("{candidate}/").into_bytes())
+        );
+
+        let keys = format!("{word}\x0f\r");
+        let stats = "\nset mark-directories off\nset visible-stats on";
+        let (_, listing) = run_filename_rewrite(
+            keys.as_bytes(),
+            &format!("possible-completions{stats}"),
+            &mut hooks,
+        );
+        assert_eq!(listing, "report-dir/\r\n");
+        let (_, exported) = run_filename_rewrite(
+            keys.as_bytes(),
+            &format!("export-completions{stats}"),
+            &mut hooks,
+        );
+        assert_eq!(
+            exported,
+            format!("1\n{word}\n0:{}\n{candidate}/\n", word.len())
+        );
+        let lookup = if cfg!(windows) {
+            typed_dir
+        } else {
+            &typed_dir[..typed_dir.len() - 1]
+        };
+        assert_eq!(hooks.lookups, [lookup.as_bytes(); 3]);
+        assert!(!hooks.stat_paths.is_empty());
+        assert!(
+            hooks
+                .stat_paths
+                .iter()
+                .all(|path| path == candidate.as_bytes())
+        );
+    }
+}
+
+#[test]
+fn filename_directory_rewrite_respects_builtin_fallback() {
+    #[derive(Default)]
+    struct RewriteDirectory {
+        alternate: Option<Vec<u8>>,
+        response: Option<CompletionResponse>,
+        lookups: usize,
+        prefixes: usize,
+    }
+
+    impl Hooks for RewriteDirectory {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            self.response.clone()
+        }
+
+        fn rewrite_filename_directory(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+            self.lookups += 1;
+            self.alternate.clone()
+        }
+
+        fn rewrite_filename_prefix(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+            self.prefixes += 1;
+            None
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("report-dir")).unwrap();
+    let dir = root.path().to_str().unwrap().replace('\\', "/");
+    let word = format!("{dir}/report-d");
+    let keys = format!("'{word}\x0f\r");
+    let export = |hooks: &mut RewriteDirectory| {
+        run_filename_rewrite(keys.as_bytes(), "export-completions", hooks).1
+    };
+    let (_, default) = run_filename_rewrite(keys.as_bytes(), "export-completions", &mut ());
+    assert!(
+        default.ends_with(&format!("\n{dir}/report-dir/\n")),
+        "{default:?}"
+    );
+
+    let mut hooks = RewriteDirectory {
+        response: Some(CompletionResponse {
+            options: CompletionOptions {
+                dirnames: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(export(&mut hooks), default);
+    assert_eq!((hooks.lookups, hooks.prefixes), (1, 1));
+
+    hooks.alternate = Some(
+        root.path()
+            .join("missing")
+            .as_os_str()
+            .as_encoded_bytes()
+            .to_vec(),
+    );
+    assert!(export(&mut hooks).starts_with("0\n"));
+    assert_eq!((hooks.lookups, hooks.prefixes), (2, 1));
+
+    hooks.response.as_mut().unwrap().candidates =
+        vec![CompletionCandidate::plain(b"provided".to_vec())];
+    assert!(export(&mut hooks).ends_with("\nprovided\n"));
+    assert_eq!((hooks.lookups, hooks.prefixes), (2, 1));
+}
+
 #[cfg(unix)]
 #[test]
 fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {

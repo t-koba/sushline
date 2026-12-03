@@ -88,6 +88,8 @@ jobs:
         run: cargo check --workspace --all-targets --no-default-features --locked
       - name: Exercise filename stat-path completions on Windows
         run: cargo test -p sushline-readline --test completion filename_stat_path_rewrite --no-default-features --locked -- --test-threads=1
+      - name: Exercise filename directory rewrites on Windows
+        run: cargo test -p sushline-readline --test completion filename_directory_rewrite --no-default-features --locked -- --test-threads=1
       - name: Exercise host-driven session input on Windows
         run: cargo test -p sushline-readline --test session --no-default-features --locked -- --test-threads=1
       - name: Compile the default-feature Bash oracle tests on Windows

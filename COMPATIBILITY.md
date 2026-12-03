@@ -45,6 +45,8 @@ or glob policy. `Hooks::rewrite_filename_lookup_word` receives the
 shell-dequoted filename word and selected quote delimiter, then can transform
 the word used only for built-in filesystem lookup; it does not change the source
 line, replacement range, or directory spelling shown in results.
+`Hooks::rewrite_filename_directory` redirects directory enumeration while
+retaining the original directory spelling and the discovered file kinds.
 `Hooks::rewrite_filename_prefix` can rewrite the typed basename prefix, and
 `Hooks::rewrite_filename_entry` can rewrite the filesystem basenames used for
 matching and insertion while retaining their original filesystem metadata. With
@@ -477,7 +479,7 @@ returned candidates, not directory entries before matching. Other hooks quote
 with `Hooks::quote_completion`, expand globs with `Hooks::glob_expand`, and
 replace the match-list display with `Hooks::display_completion_matches`.
 
-Built-in filename completion has three independent, opt-in rewrites. Each
+Built-in filename completion has four independent, opt-in rewrites. Each
 returns `None` to keep its input unchanged and bypasses application-provided
 candidates:
 
@@ -485,6 +487,11 @@ candidates:
   selected quote delimiter (`None` when unquoted) before directory selection.
   It changes only lookup, not the request, source range, quote metadata, or
   typed directory spelling in the results.
+- `Hooks::rewrite_filename_directory` receives the directory selected after
+  lookup-word rewriting, tilde handling, and platform path splitting. It is the
+  lookup-only counterpart to `rl_directory_rewrite_hook`: enumeration uses
+  the alternate directory, but candidate spellings and stat-hook inputs keep
+  the original directory spelling.
 - `Hooks::rewrite_filename_prefix` receives the resulting basename prefix.
   This is the narrow counterpart to `rl_completion_rewrite_hook`.
 - `Hooks::rewrite_filename_entry` receives raw filesystem basenames, including
@@ -498,8 +505,8 @@ candidates:
 
 Candidate kinds classify application-provided rows; they do not provide
 paths or stat metadata or change the built-in lookup or metadata pipeline.
-There is no general path-rewrite hook equivalent to
-`rl_directory_completion_hook` or `rl_directory_rewrite_hook`.
+GNU Readline's `rl_directory_completion_hook`, which can also substitute
+the directory spelling returned in candidates, has no direct counterpart.
 There is also no general per-byte dequoting or
 quoted-position policy (the boundary callback covers only configured break
 bytes), or per-response control of parser-selected quote metadata.

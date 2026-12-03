@@ -2,7 +2,7 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CommandContext, CommandEditor, Config, Edit, Editor, History, Hooks, InputrcPath,
+    CommandContext, CommandEditor, Config, Edit, Editor, History, Hooks, InputrcPath, KeyMapName,
     LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext, TerminalEvent,
 };
 
@@ -695,6 +695,136 @@ fn bound_command_inserts_displays_and_accepts() {
         "{output:?}"
     );
     assert!(!output.contains("Ignored message"));
+}
+
+#[test]
+fn application_commands_can_invoke_named_commands_in_order_with_current_context() {
+    #[derive(Debug, PartialEq, Eq)]
+    struct SeenCommand {
+        command: String,
+        line: Vec<u8>,
+        point: usize,
+        mark: Option<usize>,
+        argument: Option<i32>,
+        key: Vec<u8>,
+        keymap: KeyMapName,
+    }
+
+    #[derive(Default)]
+    struct CommandChain {
+        seen: Vec<SeenCommand>,
+    }
+
+    impl Hooks for CommandChain {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            self.seen.push(SeenCommand {
+                command: context.command.to_owned(),
+                line: context.line.to_vec(),
+                point: context.point,
+                mark: context.mark,
+                argument: context.argument,
+                key: context.key.to_vec(),
+                keymap: context.keymap,
+            });
+            match context.command {
+                "outer" => {
+                    editor.apply_edit(Edit {
+                        line: None,
+                        point: Some(0),
+                        mark: Some(Some(0)),
+                    });
+                    editor.insert_text(b"A");
+                    editor.invoke_application_command("middle");
+                    editor.insert_text(b"D");
+                }
+                "middle" => {
+                    editor.insert_text(b"B");
+                    editor.invoke_application_command("inner");
+                }
+                "inner" => editor.insert_text(b"C"),
+                _ => unreachable!("unexpected application command"),
+            }
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x1b2\x0f\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "outer")
+        .unwrap();
+    let mut hooks = CommandChain::default();
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"ABCD".to_vec())
+    );
+    assert_eq!(
+        hooks.seen,
+        vec![
+            SeenCommand {
+                command: "outer".to_owned(),
+                line: Vec::new(),
+                point: 0,
+                mark: None,
+                argument: Some(2),
+                key: vec![0x0f],
+                keymap: KeyMapName::EmacsStandard,
+            },
+            SeenCommand {
+                command: "middle".to_owned(),
+                line: b"A".to_vec(),
+                point: 1,
+                mark: Some(0),
+                argument: None,
+                key: Vec::new(),
+                keymap: KeyMapName::EmacsStandard,
+            },
+            SeenCommand {
+                command: "inner".to_owned(),
+                line: b"AB".to_vec(),
+                point: 2,
+                mark: Some(0),
+                argument: None,
+                key: Vec::new(),
+                keymap: KeyMapName::EmacsStandard,
+            },
+        ]
+    );
+}
+
+#[test]
+fn nested_application_command_acceptance_stops_the_whole_operation_chain() {
+    struct CommandChain;
+
+    impl Hooks for CommandChain {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            match context.command {
+                "outer" => {
+                    editor.insert_text(b"A");
+                    editor.invoke_application_command("inner");
+                    editor.insert_text(b"ignored outer text");
+                }
+                "inner" => {
+                    editor.insert_text(b"B");
+                    editor.accept_line();
+                    editor.insert_text(b"ignored inner text");
+                }
+                _ => unreachable!("unexpected application command"),
+            }
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "outer")
+        .unwrap();
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut CommandChain)
+            .unwrap(),
+        ReadlineResult::Line(b"AB".to_vec())
+    );
 }
 
 #[test]

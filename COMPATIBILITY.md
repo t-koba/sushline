@@ -262,21 +262,23 @@ in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 `BindApi::bind_application_command` binds an application-owned command name;
 `Hooks::on_command` receives that name and a read-only `CommandContext`
 (including the invocation key and keymap), plus a `CommandEditor` to queue text
-edits, `message`, or `accept_line`. Operations apply in order after the hook
-returns and stop at acceptance. Text edits cover insertion, deletion, and
-replacement in editor-owned undo groups; they are not kill commands. Deleting
-bytes through `CommandEditor` does not populate the editor kill ring for a later
-built-in yank. Application commands are Rust hook names, not C function
-pointers; the hook receives no mutable editor or terminal
-handle. A host can send key bytes through `ReadLineSession::feed`, but an
-application command cannot invoke another named command, synchronously read a
-further key (`rl_read_key`), ring the bell (`rl_ring_bell`), or directly request
-a completion list (`rl_list_matches`). Completion listing and custom display
-are available through the ordinary completion pipeline. Messages can be shown,
-but there is no general `rl_clear_message` or saved-prompt stack corresponding
-to `rl_save_prompt`/`rl_restore_prompt`. Named-command reentry and extra-key
-reads are medium-priority composition gaps; direct echo/prompt-stack, bell, and
-list controls are lower priority because message/prompt methods, normal bindings,
+edits, `message`, `accept_line`, or `invoke_application_command`. Operations
+apply in order after the hook returns and stop at acceptance; invoked hooks run
+at their operation position before later operations, with the current line and
+keymap, no numeric argument, and an empty invocation key. Hooks own termination
+of invocation chains. Text edits cover insertion, deletion, and replacement in
+editor-owned undo groups; they are not kill commands. Deleting bytes through
+`CommandEditor` does not populate the editor kill ring for a later built-in
+yank. Application commands are Rust hook names, not C function pointers; the
+hook receives no mutable editor or terminal handle. A host can send key bytes
+through `ReadLineSession::feed`, but an application command cannot synchronously
+read a further key (`rl_read_key`), ring the bell (`rl_ring_bell`), or directly
+request a completion list (`rl_list_matches`). Completion listing and custom
+display are available through the ordinary completion pipeline. Messages can be
+shown, but there is no general `rl_clear_message` or saved-prompt stack
+corresponding to `rl_save_prompt`/`rl_restore_prompt`. Extra-key reads remain a
+medium-priority composition gap; direct echo/prompt-stack, bell, and list
+controls are lower priority because message/prompt methods, normal bindings,
 and the completion pipeline cover their common use.
 
 `Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps

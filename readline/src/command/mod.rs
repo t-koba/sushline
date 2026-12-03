@@ -5,6 +5,7 @@ use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::state::*;
 use crate::terminal::TerminalIo;
 use history::HistoryDirection;
+use std::collections::VecDeque;
 
 mod completion_cmd;
 mod editing;
@@ -194,7 +195,8 @@ where
 
         let mut posted_message = false;
         let mut accept = false;
-        for operation in editor.operations {
+        let mut operations = VecDeque::from(editor.operations);
+        while let Some(operation) = operations.pop_front() {
             match operation {
                 CommandOperation::InsertText(text) => {
                     state.record_undo();
@@ -214,6 +216,24 @@ where
                     break;
                 }
                 CommandOperation::ApplyEdit(edit) => apply_edit(state, edit),
+                CommandOperation::InvokeApplicationCommand(command) => {
+                    let context = CommandContext {
+                        command: &command,
+                        line: state.buffer.as_bytes(),
+                        point: state.buffer.point(),
+                        mark: state.mark,
+                        argument: None,
+                        key: &[],
+                        keymap: self.keymap.current().clone(),
+                    };
+                    let mut nested = CommandEditor {
+                        operations: Vec::new(),
+                    };
+                    hooks.on_command(context, &mut nested);
+                    for operation in nested.operations.into_iter().rev() {
+                        operations.push_front(operation);
+                    }
+                }
             }
         }
         if posted_message {

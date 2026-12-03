@@ -31,9 +31,11 @@ pub struct CommandContext<'a> {
     pub point: usize,
     /// Mark.
     pub mark: Option<usize>,
-    /// Argument.
+    /// Numeric argument from the invoking key sequence, if any. Name-invoked
+    /// commands receive `None`.
     pub argument: Option<i32>,
-    /// Key.
+    /// Key sequence that invoked this command. Name-invoked commands receive an
+    /// empty slice.
     pub key: &'a [u8],
     /// Keymap.
     pub keymap: KeyMapName,
@@ -42,8 +44,10 @@ pub struct CommandContext<'a> {
 /// Queues editor operations for one [`Hooks::on_command`] call.
 ///
 /// The editor applies operations in order after the hook returns, up to and
-/// including the first acceptance. The hook has no direct terminal or editor
-/// state access; its [`CommandContext`] describes the line before any operations.
+/// including the first acceptance. An invoked application command runs at its
+/// position in that order, and its operations finish before the caller's next
+/// operation. The hook has no direct terminal or editor state access; its
+/// [`CommandContext`] describes the line before that hook's operations.
 pub struct CommandEditor {
     pub(crate) operations: Vec<CommandOperation>,
 }
@@ -53,6 +57,7 @@ pub(crate) enum CommandOperation {
     Message(String),
     AcceptLine,
     ApplyEdit(Edit),
+    InvokeApplicationCommand(String),
 }
 
 impl CommandEditor {
@@ -81,6 +86,18 @@ impl CommandEditor {
     /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
     pub fn apply_edit(&mut self, edit: Edit) {
         self.operations.push(CommandOperation::ApplyEdit(edit));
+    }
+
+    /// Invoke another application command by name at this point in the operation
+    /// sequence. Its hook sees the then-current line, point, mark, and keymap; its
+    /// context has no numeric argument and an empty invocation key. The invoked
+    /// hook's operations run before later operations queued by this hook.
+    ///
+    /// Hooks are responsible for terminating chains of invocations, just as they
+    /// are responsible for terminating their own callbacks.
+    pub fn invoke_application_command(&mut self, name: &str) {
+        self.operations
+            .push(CommandOperation::InvokeApplicationCommand(name.to_owned()));
     }
 }
 

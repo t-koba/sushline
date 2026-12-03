@@ -597,18 +597,18 @@ where
                 let metadata = candidate.filename_metadata();
                 let directory_marked = filename_options.as_ref().is_some_and(|options| {
                     options.mark_directories
-                        && !item.ends_with('/')
                         && !item.contains("\x1b[")
-                        && filename_directory_completion(
-                            word,
-                            candidate.replacement_bytes(),
-                            options,
-                            metadata,
-                            hooks,
-                        )
-                        .is_some()
+                        && (item.ends_with('/')
+                            || filename_directory_completion(
+                                word,
+                                candidate.replacement_bytes(),
+                                options,
+                                metadata,
+                                hooks,
+                            )
+                            .is_some())
                 });
-                if directory_marked {
+                if directory_marked && !item.ends_with('/') {
                     item.push('/');
                 }
                 let visible_marker = (self.variable_is_on("visible-stats")

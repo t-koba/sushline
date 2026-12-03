@@ -2606,6 +2606,16 @@ fn colored_stats_styles_annotated_filename_labels_before_markers() {
         "set colored-stats on\nset visible-stats on\nset mark-directories on",
         &mut hooks,
     );
+    let (_, without_visible_stats) = run_application_filename_completion(
+        "possible-completions",
+        "set colored-stats on\nset visible-stats off\nset mark-directories on",
+        &mut hooks,
+    );
+    assert!(
+        without_visible_stats.contains("\x1b[01;34mremote labeled directory\x1b[0m/"),
+        "pre-suffixed directory slash must remain outside SGR without visible-stats: {without_visible_stats:?}"
+    );
+
     for expected in [
         "\x1b[97;46mdefault-runner\x1b[0m*",
         "\x1b[97;46mremote runner\x1b[0m*",

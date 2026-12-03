@@ -8,6 +8,14 @@ use readline::{
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
+    completion_line_with_inputrc(input, &format!(r#""\C-o": {function}"#), hooks)
+}
+
+fn completion_line_with_inputrc(
+    input: &[u8],
+    inputrc: &str,
+    hooks: &mut impl Hooks,
+) -> ReadlineResult {
     let terminal =
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
     let config = Config {
@@ -15,9 +23,7 @@ fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> Read
         ..Config::default()
     };
     let mut editor = Editor::new(config, terminal, History::new());
-    editor
-        .load_inputrc_str(&format!(r#""\C-o": {function}"#))
-        .unwrap();
+    editor.load_inputrc_str(inputrc).unwrap();
     editor.read_line(Prompt::new(""), hooks).unwrap()
 }
 
@@ -3352,6 +3358,18 @@ fn run_filename_rewrite(
     command: &str,
     hooks: &mut impl Hooks,
 ) -> (ReadlineResult, String) {
+    run_filename_rewrite_with_inputrc(
+        input,
+        &format!("\"\\C-o\": {command}\n\"\\C-i\": complete"),
+        hooks,
+    )
+}
+
+fn run_filename_rewrite_with_inputrc(
+    input: &[u8],
+    inputrc: &str,
+    hooks: &mut impl Hooks,
+) -> (ReadlineResult, String) {
     let mut terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
     terminal.columns = 512;
     let mut editor = Editor::new(
@@ -3362,9 +3380,7 @@ fn run_filename_rewrite(
         terminal,
         History::new(),
     );
-    editor
-        .load_inputrc_str(&format!("\"\\C-o\": {command}\n\"\\C-i\": complete"))
-        .unwrap();
+    editor.load_inputrc_str(inputrc).unwrap();
     let accepted = editor.read_line(Prompt::new("probe> "), hooks).unwrap();
     let out = &editor.terminal().out;
     let (_, below_input) = out.split_once("\r\n").unwrap_or_else(|| panic!("{out:?}"));
@@ -3515,12 +3531,9 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
 
     impl Hooks for Dequote<'_> {
         fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
-            // Parse the raw one-word fixture: the marker is application syntax,
-            // not part of the semantic word. Use the line and byte point so the
-            // test does not assume platform-specific completion-word bounds.
-            assert_eq!(context.point, context.line.len());
-            let raw_word = context.line.strip_prefix(b"'")?;
-            let suffix = raw_word.strip_prefix(b"@/\xff")?;
+            // The fixture pins Meta input policy so its raw 0xff marker reaches
+            // the hook unchanged on every host.
+            let suffix = context.word.strip_prefix(b"@/\xff").unwrap();
             Some([b"@/".as_slice(), suffix].concat())
         }
 
@@ -3577,15 +3590,20 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
             lookup_calls: 0,
             directory_calls: 0,
         };
-        let (accepted, listing) = run_filename_rewrite(
+        let listing_inputrc = format!(
+            "set convert-meta off\nset input-meta on\nset mark-directories on\n\"\\C-o\": possible-completions\n\"\\C-i\": complete"
+        );
+        let (accepted, listing) = run_filename_rewrite_with_inputrc(
             &[input.as_slice(), b"\x0f\r"].concat(),
-            "possible-completions\nset mark-directories on",
+            &listing_inputrc,
             &mut hooks,
         );
         assert_eq!(accepted, ReadlineResult::Line(input.to_vec()));
         assert_eq!(listing, display);
+        let insertion_inputrc =
+            "set convert-meta off\nset input-meta on\nset mark-directories on\n\"\\C-o\": complete";
         assert_eq!(
-            complete_line(input, &mut hooks),
+            completion_line_with_inputrc(input, insertion_inputrc, &mut hooks),
             ReadlineResult::Line(inserted.to_vec())
         );
         assert_eq!(hooks.lookup_calls, 2);

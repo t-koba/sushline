@@ -21,7 +21,7 @@ pub struct Edit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// Read-only snapshot of the editing state when an application command starts.
+/// Read-only snapshot of the editing state at an application command callback.
 pub struct CommandContext<'a> {
     /// Command.
     pub command: &'a str,
@@ -32,16 +32,17 @@ pub struct CommandContext<'a> {
     /// Mark.
     pub mark: Option<usize>,
     /// Numeric argument from the invoking key sequence, if any. Name-invoked
-    /// commands receive `None`.
+    /// commands and extra-key callbacks receive `None`.
     pub argument: Option<i32>,
     /// Key sequence that invoked this command. Name-invoked commands receive an
-    /// empty slice.
+    /// empty slice, as do extra-key callbacks.
     pub key: &'a [u8],
     /// Keymap.
     pub keymap: KeyMapName,
 }
 
-/// Queues editor operations for one [`Hooks::on_command`] call.
+/// Queues editor operations for one [`Hooks::on_command`] or
+/// [`Hooks::on_command_key`] call.
 ///
 /// The editor applies operations in order after the hook returns, up to and
 /// including the first acceptance. An invoked application command runs at its
@@ -52,10 +53,12 @@ pub struct CommandEditor {
     pub(crate) operations: Vec<CommandOperation>,
 }
 
+#[derive(Debug)]
 pub(crate) enum CommandOperation {
     InsertText(Vec<u8>),
     Message(String),
     AcceptLine,
+    RequestKey,
     ApplyEdit(Edit),
     InvokeApplicationCommand(String),
 }
@@ -81,6 +84,14 @@ impl CommandEditor {
     /// Accept the current line as with Enter, ignoring any later operations.
     pub fn accept_line(&mut self) {
         self.operations.push(CommandOperation::AcceptLine);
+    }
+
+    /// Request one raw input byte (or EOF) at this point in the operation sequence.
+    /// The editor suspends later operations until [`Hooks::on_command_key`]
+    /// runs and its operations finish. The hook does not read the terminal.
+    /// Hooks are responsible for terminating chains of requests.
+    pub fn request_key(&mut self) {
+        self.operations.push(CommandOperation::RequestKey);
     }
 
     /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
@@ -199,6 +210,19 @@ pub trait Hooks {
     /// Runs a bound application command or an application command invoked by name.
     /// The default queues no operations.
     fn on_command(&mut self, _context: CommandContext<'_>, _editor: &mut CommandEditor) {}
+
+    /// Resumes the command that requested input with [`CommandEditor::request_key`].
+    /// `key` is one raw byte before keymap dispatch, or `None` for EOF. That EOF
+    /// answers only the request, not the line read. The context uses the
+    /// requesting command's name, the current editing state, no numeric
+    /// argument, and an empty invocation key. The default queues no operations.
+    fn on_command_key(
+        &mut self,
+        _context: CommandContext<'_>,
+        _key: Option<u8>,
+        _editor: &mut CommandEditor,
+    ) {
+    }
 
     /// Initializes the line after its prompt is shown and before input is read.
     ///

@@ -262,24 +262,26 @@ in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 `BindApi::bind_application_command` binds an application-owned command name;
 `Hooks::on_command` receives that name and a read-only `CommandContext`
 (including the invocation key and keymap), plus a `CommandEditor` to queue text
-edits, `message`, `accept_line`, or `invoke_application_command`. Operations
-apply in order after the hook returns and stop at acceptance; invoked hooks run
-at their operation position before later operations, with the current line and
-keymap, no numeric argument, and an empty invocation key. Hooks own termination
-of invocation chains. Text edits cover insertion, deletion, and replacement in
-editor-owned undo groups; they are not kill commands. Deleting bytes through
-`CommandEditor` does not populate the editor kill ring for a later built-in
-yank. Application commands are Rust hook names, not C function pointers; the
-hook receives no mutable editor or terminal handle. A host can send key bytes
-through `ReadLineSession::feed`, but an application command cannot synchronously
-read a further key (`rl_read_key`), ring the bell (`rl_ring_bell`), or directly
-request a completion list (`rl_list_matches`). Completion listing and custom
-display are available through the ordinary completion pipeline. Messages can be
-shown, but there is no general `rl_clear_message` or saved-prompt stack
-corresponding to `rl_save_prompt`/`rl_restore_prompt`. Extra-key reads remain a
-medium-priority composition gap; direct echo/prompt-stack, bell, and list
-controls are lower priority because message/prompt methods, normal bindings,
-and the completion pipeline cover their common use.
+edits, `message`, `accept_line`, `invoke_application_command`, or `request_key`.
+Operations apply in order and stop at acceptance, including across nested
+commands. An invocation runs before later operations. A key request suspends
+later operations until `Hooks::on_command_key` receives one raw input byte or
+EOF and its operations run. Name-invoked commands and key callbacks see the
+current editing state with no numeric argument and an empty invocation key. EOF answers only the request; it is not line EOF.
+`Editor::read_line` uses its normal terminal driver, and `ReadLineSession`
+reports the requesting name through `pending_command_key_request` and takes
+input through `feed`. Subsequent bytes remain available for normal dispatch,
+including bytes from macro replay. See the
+[application-key tests](readline/tests/command_keys.rs).
+
+Text edits are undoable but do not populate the kill ring. Application commands
+are Rust hooks, not C function pointers, and do not access the terminal or
+editor directly. `request_key` provides a continuation, not a synchronous
+`rl_read_key` call. There is no direct bell or completion-list operation
+(`rl_ring_bell`, `rl_list_matches`); listing and custom display are available
+through the completion pipeline. Messages can be shown, but there is no
+general `rl_clear_message` or saved-prompt stack (`rl_save_prompt` /
+`rl_restore_prompt`).
 
 `Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps
 identified by `KeyMapName::Custom`. Use `Editor::bind_api_for_keymap` to

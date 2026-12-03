@@ -230,11 +230,7 @@ where
                 if let Some(macro_bytes) = previous_macro {
                     // The replayed bytes belong to the new definition, so
                     // this dispatch keeps recording them like GNU Readline.
-                    let (outcome, remainder) =
-                        self.dispatch_macro_bytes(state, &macro_bytes, hooks)?;
-                    if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
-                        self.pending_macro_replay = remainder;
-                    }
+                    let outcome = self.dispatch_macro_bytes(state, &macro_bytes, hooks)?;
                     state.macro_state.last_recorded_self_insert = false;
                     Ok(outcome)
                 } else {

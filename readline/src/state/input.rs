@@ -1,4 +1,5 @@
 use super::EditorState;
+use std::borrow::Cow;
 
 #[derive(Debug, Default)]
 pub(crate) struct InputState {
@@ -10,7 +11,10 @@ pub(crate) struct InputState {
     /// The current literal insertion is the lead byte of a quoted key.
     pub(crate) quoted_single_byte: bool,
     pub(crate) interrupted: bool,
-    pub(crate) pending_key: Vec<u8>,
+    pub(crate) pending_key: PendingKey,
+    pub(crate) command_key: Option<crate::command::CommandKeyRequest>,
+    /// Bytes already buffered for key lookup but left over when a line ends.
+    pub(crate) key_dispatch_remainder: Vec<u8>,
     /// The bytes of a character a pending command has not taken yet.
     ///
     /// A command that takes a character waits for the whole character, so
@@ -45,6 +49,69 @@ pub(crate) struct InputState {
     pub(crate) changed_display: bool,
     // Byte length of the synthetic Meta sequence retained in the pending key.
     pub(crate) prefix_meta_command_len: usize,
+}
+
+/// A key sequence under lookup. Keep track of synthetic Meta pairs so a
+/// fallback binding's key request can consume the original input instead.
+#[derive(Debug, Default)]
+pub(crate) struct PendingKey {
+    bytes: Vec<u8>,
+    meta_offsets: Vec<usize>,
+}
+
+impl PendingKey {
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.bytes.clear();
+        self.meta_offsets.clear();
+    }
+
+    pub(crate) fn push(&mut self, byte: u8) {
+        self.bytes.push(byte);
+    }
+
+    pub(crate) fn extend(&mut self, bytes: &[u8], before_meta: Option<&[u8]>) {
+        if let Some(original) = before_meta {
+            let mut offset = self.bytes.len();
+            for byte in original {
+                if byte & 0x80 != 0 {
+                    self.meta_offsets.push(offset);
+                    offset += 1;
+                }
+                offset += 1;
+            }
+        }
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    pub(crate) fn raw_suffix(&self, used: usize) -> Cow<'_, [u8]> {
+        let mut pairs = self
+            .meta_offsets
+            .iter()
+            .copied()
+            .filter(|offset| offset + 2 > used);
+        let Some(first) = pairs.next() else {
+            return Cow::Borrowed(&self.bytes[used..]);
+        };
+        let mut raw = Vec::new();
+        let mut start = used;
+        for offset in std::iter::once(first).chain(pairs) {
+            if offset >= start {
+                raw.extend_from_slice(&self.bytes[start..offset]);
+                raw.push(self.bytes[offset + 1] | 0x80);
+            }
+            start = offset + 2;
+        }
+        raw.extend_from_slice(&self.bytes[start..]);
+        Cow::Owned(raw)
+    }
 }
 
 #[derive(Debug, Default)]

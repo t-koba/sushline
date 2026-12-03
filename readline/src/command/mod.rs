@@ -5,7 +5,7 @@ use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::state::*;
 use crate::terminal::TerminalIo;
 use history::HistoryDirection;
-use std::collections::VecDeque;
+use std::vec;
 
 mod completion_cmd;
 mod editing;
@@ -25,6 +25,18 @@ pub(crate) struct CharSearchBehavior {
 }
 
 use completion_cmd::named_completion_command;
+
+#[derive(Debug)]
+struct CommandFrame {
+    command: String,
+    operations: vec::IntoIter<CommandOperation>,
+}
+
+#[derive(Debug)]
+pub(crate) struct CommandKeyRequest {
+    pub(crate) command: String,
+    frames: Vec<CommandFrame>,
+}
 
 pub(crate) fn apply_edit(state: &mut EditorState, edit: Edit) {
     state.record_undo();
@@ -118,7 +130,7 @@ where
                 // expansion). Only keyboard-macro replay suppresses
                 // recording; inputrc depth only bypasses that coalescing.
                 state.macro_state.inputrc_macro_depth += 1;
-                let result = self.handle_bytes(state, &text, hooks);
+                let result = self.dispatch_macro_bytes(state, &text, hooks);
                 state.macro_state.inputrc_macro_depth -= 1;
                 if !state.macro_state.replaying_macro {
                     state.macro_state.last_recorded_self_insert = false;
@@ -179,7 +191,46 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         state.completion.menu_completion = None;
         let argument = state.take_numeric_arg();
-        let context = CommandContext {
+        let mut editor = CommandEditor {
+            operations: Vec::new(),
+        };
+        hooks.on_command(
+            self.command_context(state, command, argument, key),
+            &mut editor,
+        );
+        self.run_command_operations(state, Vec::new(), command.to_owned(), editor, hooks)
+    }
+
+    pub(crate) fn resume_application_command(
+        &mut self,
+        state: &mut EditorState,
+        byte: Option<u8>,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        if let Some(byte) = byte {
+            state.record_macro_raw_key(byte);
+        }
+        let CommandKeyRequest { command, frames } =
+            state.input.command_key.take().expect("pending key request");
+        let mut editor = CommandEditor {
+            operations: Vec::new(),
+        };
+        hooks.on_command_key(
+            self.command_context(state, &command, None, &[]),
+            byte,
+            &mut editor,
+        );
+        self.run_command_operations(state, frames, command, editor, hooks)
+    }
+
+    fn command_context<'a>(
+        &self,
+        state: &'a EditorState,
+        command: &'a str,
+        argument: Option<i32>,
+        key: &'a [u8],
+    ) -> CommandContext<'a> {
+        CommandContext {
             command,
             line: state.buffer.as_bytes(),
             point: state.buffer.point(),
@@ -187,16 +238,28 @@ where
             argument,
             key,
             keymap: self.keymap.current().clone(),
-        };
-        let mut editor = CommandEditor {
-            operations: Vec::new(),
-        };
-        hooks.on_command(context, &mut editor);
+        }
+    }
 
+    fn run_command_operations(
+        &mut self,
+        state: &mut EditorState,
+        mut frames: Vec<CommandFrame>,
+        command: String,
+        editor: CommandEditor,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        frames.push(CommandFrame {
+            command,
+            operations: editor.operations.into_iter(),
+        });
         let mut posted_message = false;
         let mut accept = false;
-        let mut operations = VecDeque::from(editor.operations);
-        while let Some(operation) = operations.pop_front() {
+        while let Some(frame) = frames.last_mut() {
+            let Some(operation) = frame.operations.next() else {
+                frames.pop();
+                continue;
+            };
             match operation {
                 CommandOperation::InsertText(text) => {
                     state.record_undo();
@@ -216,23 +279,29 @@ where
                     break;
                 }
                 CommandOperation::ApplyEdit(edit) => apply_edit(state, edit),
+                CommandOperation::RequestKey => {
+                    let command = frame.command.clone();
+                    if frame.operations.len() == 0 {
+                        frames.pop();
+                    }
+                    state.input.command_key = Some(CommandKeyRequest { command, frames });
+                    break;
+                }
                 CommandOperation::InvokeApplicationCommand(command) => {
-                    let context = CommandContext {
-                        command: &command,
-                        line: state.buffer.as_bytes(),
-                        point: state.buffer.point(),
-                        mark: state.mark,
-                        argument: None,
-                        key: &[],
-                        keymap: self.keymap.current().clone(),
-                    };
                     let mut nested = CommandEditor {
                         operations: Vec::new(),
                     };
-                    hooks.on_command(context, &mut nested);
-                    for operation in nested.operations.into_iter().rev() {
-                        operations.push_front(operation);
+                    hooks.on_command(
+                        self.command_context(state, &command, None, &[]),
+                        &mut nested,
+                    );
+                    if frame.operations.len() == 0 {
+                        frames.pop();
                     }
+                    frames.push(CommandFrame {
+                        command,
+                        operations: nested.operations.into_iter(),
+                    });
                 }
             }
         }

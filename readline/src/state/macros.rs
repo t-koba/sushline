@@ -104,6 +104,15 @@ impl EditorState {
         self.macro_state.last_recorded_self_insert = is_self_insert;
     }
 
+    pub(crate) fn record_macro_raw_key(&mut self, byte: u8) {
+        if !self.macro_state.replaying_macro
+            && let Some(macro_bytes) = self.macro_state.keyboard_macro.as_mut()
+        {
+            macro_bytes.push(byte);
+            self.macro_state.last_recorded_self_insert = false;
+        }
+    }
+
     pub(crate) fn record_macro_insert_bytes(&mut self, bytes: &[u8]) {
         if self.macro_state.keyboard_macro.is_none() || self.macro_state.replaying_macro {
             return;

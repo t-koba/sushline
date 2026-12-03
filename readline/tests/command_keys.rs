@@ -1,0 +1,409 @@
+//! Public contracts for application-command input continuations.
+
+mod common;
+
+use common::MemoryTerminal;
+use readline::{
+    CommandContext, CommandEditor, Config, Edit, Editor, History, Hooks, InputrcPath, KeyMapName,
+    Prompt, ReadlineResult, SigintPolicy, TerminalEvent, TerminalSize,
+};
+use std::task::Poll;
+use std::time::Instant;
+
+fn bytes(bytes: &[u8]) -> TerminalEvent {
+    TerminalEvent::Bytes(bytes.to_vec())
+}
+
+fn editor(terminal: MemoryTerminal) -> Editor<MemoryTerminal> {
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "ask")
+        .unwrap();
+    editor
+}
+
+fn host_editor() -> Editor<MemoryTerminal> {
+    let mut terminal = MemoryTerminal::with_events(vec![]);
+    terminal.reject_reads = true;
+    editor(terminal)
+}
+
+#[test]
+fn blocking_request_observes_current_context_and_keeps_the_batch_tail() {
+    struct Ask;
+    impl Hooks for Ask {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.argument, Some(2));
+            assert_eq!(ctx.key, b"\x0f");
+            editor.apply_edit(Edit {
+                line: Some(b"ab".to_vec()),
+                point: Some(1),
+                mark: Some(Some(0)),
+            });
+            editor.request_key();
+            editor.insert_text(b"!");
+        }
+
+        fn on_command_key(
+            &mut self,
+            ctx: CommandContext<'_>,
+            key: Option<u8>,
+            editor: &mut CommandEditor,
+        ) {
+            assert_eq!(ctx.command, "ask");
+            assert_eq!(ctx.line, b"ab");
+            assert_eq!(ctx.point, 1);
+            assert_eq!(ctx.mark, Some(0));
+            assert_eq!(ctx.keymap, KeyMapName::EmacsStandard);
+            assert_eq!(ctx.argument, None);
+            assert!(ctx.key.is_empty());
+            assert_eq!(key, Some(0xe1));
+            editor.insert_text(b"K");
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![
+        bytes(b"\x1b2\x0f"),
+        bytes(b"\xe1tail\rnext\r"),
+        TerminalEvent::Eof,
+    ]));
+    editor.load_inputrc_str("set convert-meta on").unwrap();
+    let mut hooks = Ask;
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"aK!tailb".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"next".to_vec())
+    );
+}
+
+#[test]
+fn session_exposes_nested_requests_and_acceptance_discards_all_suspended_operations() {
+    struct Chain;
+    impl Hooks for Chain {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            match ctx.command {
+                "ask" => editor.insert_text(b"A"),
+                "inner" => {
+                    assert_eq!(ctx.line, b"AB");
+                    editor.insert_text(b"C");
+                }
+                _ => unreachable!(),
+            }
+            editor.request_key();
+            editor.insert_text(b"discard");
+        }
+
+        fn on_command_key(
+            &mut self,
+            ctx: CommandContext<'_>,
+            key: Option<u8>,
+            editor: &mut CommandEditor,
+        ) {
+            match ctx.command {
+                "ask" => {
+                    assert_eq!(key, Some(0x03)); // Raw C-c is not an interrupt.
+                    editor.insert_text(b"B");
+                    editor.invoke_application_command("inner");
+                }
+                "inner" if key == Some(b'\r') => {
+                    assert_eq!(ctx.line, b"ABC"); // Raw CR is not accept-line.
+                    editor.insert_text(b"D");
+                    editor.request_key();
+                }
+                "inner" => {
+                    assert_eq!(key, Some(0));
+                    assert_eq!(ctx.line, b"ABCD");
+                    editor.accept_line();
+                }
+                _ => unreachable!(),
+            }
+            editor.insert_text(b"discard");
+        }
+    }
+
+    let mut editor = host_editor();
+    editor.set_sigint_policy(SigintPolicy::Continue);
+    let mut hooks = Chain;
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(read.pending_command_key_request(), None);
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"A");
+    assert_eq!(read.next_timeout(), None);
+    for event in [
+        TerminalEvent::Resize(TerminalSize {
+            columns: 40,
+            rows: 12,
+        }),
+        TerminalEvent::Timeout,
+        TerminalEvent::Wakeup,
+        bytes(b""),
+    ] {
+        assert_eq!(read.feed(event, &mut hooks).unwrap(), Poll::Pending);
+        assert_eq!(read.pending_command_key_request(), Some("ask"));
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            read.feed(TerminalEvent::Signal(libc::SIGINT), &mut hooks)
+                .unwrap(),
+            Poll::Pending
+        );
+        assert_eq!(read.pending_command_key_request(), Some("ask"));
+    }
+    assert_eq!(
+        read.feed(bytes(b"\x03"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.pending_command_key_request(), Some("inner"));
+    assert_eq!(read.snapshot().unwrap().line, b"ABC");
+    assert_eq!(
+        read.feed(bytes(b"\r\0later\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ABCD".to_vec()))
+    );
+    assert_eq!(read.pending_command_key_request(), None);
+    drop(read);
+    let mut next = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"later".to_vec()))
+    );
+}
+
+struct AskOnce;
+impl Hooks for AskOnce {
+    fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+        editor.request_key();
+        editor.insert_text(b"end");
+    }
+
+    fn on_command_key(
+        &mut self,
+        _: CommandContext<'_>,
+        key: Option<u8>,
+        editor: &mut CommandEditor,
+    ) {
+        assert_eq!(key, None);
+        editor.insert_text(b"EOF-");
+    }
+}
+
+#[test]
+fn eof_answers_only_the_pending_request_in_both_drivers() {
+    let mut blocking = editor(MemoryTerminal::with_events(vec![
+        bytes(b"\x0f"),
+        TerminalEvent::Eof,
+        bytes(b"!\r"),
+        TerminalEvent::Eof,
+    ]));
+    assert_eq!(
+        blocking.read_line(Prompt::new(""), &mut AskOnce).unwrap(),
+        ReadlineResult::Line(b"EOF-end!".to_vec())
+    );
+
+    let mut editor = host_editor();
+    let mut read = editor
+        .start_read_line(Prompt::new(""), &mut AskOnce)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut AskOnce).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.feed(TerminalEvent::Eof, &mut AskOnce).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.pending_command_key_request(), None);
+    assert_eq!(read.snapshot().unwrap().line, b"EOF-end");
+    assert_eq!(
+        read.feed(TerminalEvent::Eof, &mut AskOnce).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"EOF-end".to_vec()))
+    );
+}
+
+#[test]
+fn session_deadline_ends_the_request_without_consuming_the_supplied_event() {
+    let mut editor = host_editor();
+    let mut read = editor
+        .start_read_line(Prompt::new(""), &mut AskOnce)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut AskOnce).unwrap(),
+        Poll::Pending
+    );
+    read.set_deadline(Some(Instant::now())).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"next\r"), &mut AskOnce).unwrap(),
+        Poll::Ready(ReadlineResult::TimedOut)
+    );
+    assert_eq!(read.pending_command_key_request(), None);
+    drop(read);
+    let mut next = editor
+        .start_read_line(Prompt::new(""), &mut AskOnce)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut AskOnce).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"next".to_vec()))
+    );
+}
+
+#[test]
+fn deep_command_and_key_chain_is_iterative() {
+    const COUNT: usize = 20_000;
+    #[derive(Default)]
+    struct Chain {
+        keys: usize,
+        unwound: usize,
+    }
+    impl Hooks for Chain {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            if ctx.command == "unwind" {
+                assert_eq!(self.keys, COUNT);
+                self.unwound += 1;
+                return;
+            }
+            editor.request_key();
+            editor.invoke_application_command("unwind");
+        }
+
+        fn on_command_key(
+            &mut self,
+            _: CommandContext<'_>,
+            key: Option<u8>,
+            editor: &mut CommandEditor,
+        ) {
+            assert_eq!(key, Some(b'x'));
+            self.keys += 1;
+            if self.keys < COUNT {
+                editor.invoke_application_command("ask");
+            } else {
+                editor.insert_text(b"done");
+            }
+        }
+    }
+
+    let mut editor = host_editor();
+    let mut hooks = Chain::default();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    let mut batch = vec![0x0f];
+    batch.extend(std::iter::repeat_n(b'x', COUNT));
+    batch.push(b'\r');
+    assert_eq!(
+        read.feed(TerminalEvent::Bytes(batch), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"done".to_vec()))
+    );
+    assert_eq!(hooks.unwound, COUNT);
+}
+
+#[derive(Default)]
+struct MacroAsk(usize);
+impl Hooks for MacroAsk {
+    fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+        editor.request_key();
+    }
+
+    fn on_command_key(
+        &mut self,
+        _: CommandContext<'_>,
+        key: Option<u8>,
+        editor: &mut CommandEditor,
+    ) {
+        assert_eq!(key, Some(0xe1));
+        self.0 += 1;
+        if self.0 == 2 {
+            editor.insert_text(b"accepted");
+            editor.accept_line();
+        }
+    }
+}
+
+#[test]
+fn keyboard_macro_records_the_raw_byte_and_replays_its_tail_before_physical_input() {
+    let mut editor = host_editor();
+    let mut hooks = MacroAsk::default();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x18(\x0f\xe1z\x18)\r"), &mut hooks)
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
+    );
+    drop(read);
+
+    let mut replay = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        replay.feed(bytes(b"\x18e!\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"accepted".to_vec()))
+    );
+    drop(replay);
+    let mut next = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"z!".to_vec()))
+    );
+}
+
+#[test]
+fn nested_inputrc_macros_leave_both_suffixes_when_a_requested_key_accepts() {
+    let mut editor = host_editor();
+    editor
+        .load_inputrc_str(
+            r#"
+set convert-meta on
+"\C-p": "\C-]outer"
+"\C-]": "\C-o\341inner"
+"#,
+        )
+        .unwrap();
+    let mut hooks = MacroAsk(1);
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x10physical\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"accepted".to_vec()))
+    );
+    drop(read);
+    let mut next = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"innerouterphysical".to_vec()))
+    );
+}
+
+#[test]
+fn a_fallback_binding_can_request_the_raw_byte_buffered_during_key_lookup() {
+    let mut editor = host_editor();
+    editor
+        .load_inputrc_str(
+            r#"
+set convert-meta on
+"\C-o\eaB": end-of-line
+"#,
+        )
+        .unwrap();
+    let mut hooks = MacroAsk(1);
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f\xe1"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.pending_command_key_request(), None); // Still a keymap prefix.
+    assert_eq!(
+        read.feed(bytes(b"x!\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"accepted".to_vec()))
+    );
+    drop(read);
+    let mut next = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"x!".to_vec()))
+    );
+}

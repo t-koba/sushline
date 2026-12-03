@@ -212,10 +212,11 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// A change to the line is a separate undo group. This does not consume
     /// host input or run hooks. It dismisses completion confirmation as `n`
     /// or a pager as `q`, discards saved completion state, and cancels partial
-    /// commands (including searches and key deadlines) and clears vi replace
-    /// backspace history tied to the previous buffer, while preserving replace
-    /// mode. An in-progress bracketed paste keeps its buffered bytes and finishes
-    /// at the edited point.
+    /// key sequences and searches and clears vi replace backspace history tied
+    /// to the previous buffer, while preserving replace mode. An application
+    /// command waiting for a key sees the edited state when it resumes. An
+    /// in-progress bracketed paste keeps its buffered bytes and finishes at
+    /// the edited point.
     ///
     /// Success leaves the session active. An I/O error ends the session and
     /// triggers terminal cleanup. Calls after the read ends fail without output.
@@ -294,6 +295,13 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// and cleanup semantics.
     pub fn poll(&mut self, hooks: &mut impl Hooks) -> Result<Poll<ReadlineResult>, ReadlineError> {
         self.advance(None, hooks)
+    }
+
+    /// Name of the application command waiting for one raw byte or EOF, if any.
+    /// Feed the usual input events; no separate terminal read is needed.
+    pub fn pending_command_key_request(&self) -> Option<&str> {
+        let request = self.active.as_ref()?.state.input.command_key.as_ref()?;
+        Some(&request.command)
     }
 
     /// Time until the next key-sequence or line deadline, if either is set.
@@ -521,7 +529,10 @@ struct ActiveRead<'a, T: TerminalIo> {
 
 impl<T: TerminalIo> ActiveRead<'_, T> {
     fn remaining_key_timeout(&self, now: Instant) -> Option<Duration> {
-        if self.state.completion.display.is_some() || self.state.input.pending_key.is_empty() {
+        if self.state.completion.display.is_some()
+            || self.state.input.command_key.is_some()
+            || self.state.input.pending_key.is_empty()
+        {
             return None;
         }
         self.pending_key_timeout.map(|(started, timeout)| {
@@ -530,14 +541,15 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
     }
 
     fn reset_key_timeout(&mut self, now: &mut impl FnMut() -> Instant) {
-        self.pending_key_timeout = if self.state.input.pending_key.is_empty() {
-            None
-        } else {
-            self.cleanup
-                .editor
-                .keyseq_timeout()
-                .map(|timeout| (now(), timeout))
-        };
+        self.pending_key_timeout =
+            if self.state.input.pending_key.is_empty() || self.state.input.command_key.is_some() {
+                None
+            } else {
+                self.cleanup
+                    .editor
+                    .keyseq_timeout()
+                    .map(|timeout| (now(), timeout))
+            };
     }
 
     // Advance work that does not require new terminal input. The blocking
@@ -576,7 +588,9 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
 
             let timeout = if self.state.completion.display.is_some() {
                 None
-            } else if self.state.input.pending_key.is_empty() {
+            } else if self.state.input.pending_key.is_empty()
+                || self.state.input.command_key.is_some()
+            {
                 self.pending_key_timeout = None;
                 editor.keyseq_timeout()
             } else {
@@ -665,6 +679,9 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
             TerminalEvent::Bytes(bytes) => {
                 let (outcome, remainder, drawn) =
                     editor.dispatch_input_bytes(state, &bytes, hooks)?;
+                editor
+                    .pending_input
+                    .append(&mut state.input.key_dispatch_remainder);
                 editor.pending_input.extend(remainder);
                 if let Poll::Ready(result) = self.finish_if_done(outcome)? {
                     return Ok(Poll::Ready(result));
@@ -674,6 +691,15 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
                 if !drawn || self.state.display.pending_text {
                     self.cleanup.editor.render(&mut self.state)?;
                 }
+            }
+            TerminalEvent::Eof if state.input.command_key.is_some() => {
+                let outcome = editor.resume_application_command(state, None, hooks)?;
+                let result = self.finish_if_done(outcome)?;
+                if result.is_pending() {
+                    self.cleanup.editor.render(&mut self.state)?;
+                    self.reset_key_timeout(now);
+                }
+                return Ok(result);
             }
             TerminalEvent::Eof => {
                 if state.completion.display.is_some() {
@@ -705,10 +731,11 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
         if pending.is_empty() {
             return Ok(Poll::Pending);
         }
-        let outcome = self
-            .cleanup
-            .editor
-            .handle_unbound(&mut self.state, &pending, hooks)?;
+        let editor = &mut *self.cleanup.editor;
+        let outcome = editor.handle_unbound(&mut self.state, pending.as_slice(), hooks)?;
+        editor
+            .pending_input
+            .append(&mut self.state.input.key_dispatch_remainder);
         let result = self.finish_if_done(outcome)?;
         if result.is_pending() {
             self.cleanup.editor.render(&mut self.state)?;

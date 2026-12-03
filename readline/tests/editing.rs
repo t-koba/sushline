@@ -793,6 +793,38 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
 }
 
 #[test]
+fn application_command_reentry_handles_deep_terminating_self_chain() {
+    const COMMAND_COUNT: usize = 20_000;
+
+    struct Chain {
+        calls: usize,
+    }
+
+    impl Hooks for Chain {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(context.command, "chain");
+            self.calls += 1;
+            if self.calls < COMMAND_COUNT {
+                editor.invoke_application_command("chain");
+            }
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "chain")
+        .unwrap();
+    let mut hooks = Chain { calls: 0 };
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(Vec::new())
+    );
+    assert_eq!(hooks.calls, COMMAND_COUNT);
+}
+
+#[test]
 fn nested_application_command_acceptance_stops_the_whole_operation_chain() {
     struct CommandChain;
 

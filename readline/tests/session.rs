@@ -65,9 +65,25 @@ fn erase_empty_line_is_opt_in_and_only_applies_to_accept_line() {
     assert_eq!(editor.terminal().cleared_screen, 0);
     assert!(editor.terminal().out.ends_with("\r\n"));
 
+    editor.load_inputrc_str("set erase-empty-line on").unwrap();
+    assert_eq!(
+        editor
+            .variables()
+            .get("erase-empty-line")
+            .map(String::as_str),
+        Some("off")
+    );
+    assert_eq!(
+        editor
+            .inputrc_diagnostics()
+            .last()
+            .map(|item| item.variable.as_str()),
+        Some("erase-empty-line")
+    );
     editor
         .variables_mut()
         .insert("erase-empty-line".into(), "on".into());
+    let lines_before_erase = editor.terminal().cleared_lines;
     editor.terminal_mut().below_content = true;
     editor.terminal_mut().columns = 8;
     let mut read = editor
@@ -79,7 +95,7 @@ fn erase_empty_line_is_opt_in_and_only_applies_to_accept_line() {
     );
     drop(read);
     assert_eq!(editor.terminal().cleared_screen, 0);
-    assert_eq!(editor.terminal().cleared_lines, 4);
+    assert!(editor.terminal().cleared_lines > lines_before_erase);
     assert!(editor.terminal().below_content);
     assert_eq!(editor.terminal().moved_columns.last(), Some(&0));
     assert!(

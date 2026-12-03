@@ -727,7 +727,7 @@ fn format_variable_value(name: &str, value: &str) -> String {
     }
 }
 
-const HIDDEN_READLINE_VARIABLE_NAMES: &[&str] = &["isearch-terminators"];
+const HIDDEN_READLINE_VARIABLE_NAMES: &[&str] = &["isearch-terminators", "erase-empty-line"];
 
 #[cfg(test)]
 mod tests;

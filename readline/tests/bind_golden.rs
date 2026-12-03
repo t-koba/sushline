@@ -116,6 +116,17 @@ fn bind_variable_output_matches_gnu_readline_oracle() {
     let reusable = String::from_utf8_lossy(&reusable.stdout).into_owned();
     let descriptive = String::from_utf8_lossy(&descriptive.stdout).into_owned();
 
+    // `erase-empty-line` is a C-level policy, not a GNU inputrc variable.
+    assert!(
+        !bind
+            .print(BindQuery::PrintVariablesReusable)
+            .contains("erase-empty-line")
+    );
+    assert!(
+        !bind
+            .print(BindQuery::PrintVariables)
+            .contains("erase-empty-line")
+    );
     assert_eq!(
         comparable_variable_output_without_colors(&bind.print(BindQuery::PrintVariablesReusable)),
         comparable_variable_output_without_colors(&reusable)

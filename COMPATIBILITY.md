@@ -197,14 +197,17 @@ consuming input or changing the editing state. Transient editor prompts remain
 visible until dismissed, then redisplay uses the replacement prompt. Public
 tests: [session](readline/tests/session.rs).
 
-The `erase-empty-line` boolean variable corresponds to GNU Readline's
-`rl_erase_empty_line` and defaults to `off`. When enabled, accepting an empty
-line through the normal `accept-line` command erases the visible rendered prompt
-and display, leaving the cursor at the first visible row instead of advancing
-below it. If the display is taller than the terminal, offscreen scrollback rows
-remain and the erase does not scroll further; returned bytes and empty-line
-history policy are unchanged. It does not apply to EOF, other acceptance
-commands, custom `CommandOperation::AcceptLine`, or nonempty lines. Public tests:
+The `erase-empty-line` boolean variable corresponds to GNU Readline 8.3's
+C-level `rl_erase_empty_line` policy and defaults to `off`. Set it for an editor
+through `Editor::variables_mut`; it is not an inputrc variable, so inputrc
+diagnoses attempts to set it, and `bind -v`/`bind -V` omit it like GNU Readline.
+When enabled, accepting an empty line through normal `accept-line` erases the
+visible rendered prompt and display, leaving the cursor at the first visible row
+rather than advancing below it. If the display is taller than the terminal,
+offscreen scrollback rows remain and the erase does not scroll further; returned
+bytes and empty-line history policy are unchanged. It does not apply to EOF,
+other acceptance commands, custom `CommandOperation::AcceptLine`, or nonempty
+lines. Public tests:
 [session](readline/tests/session.rs).
 
 ### Variables and active-read state (§2.3)

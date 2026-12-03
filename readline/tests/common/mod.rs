@@ -10,6 +10,7 @@ pub struct MemoryTerminal {
     events: VecDeque<TerminalEvent>,
     pub reject_reads: bool,
     pub fail_on_write: Option<&'static str>,
+    pub fail_on_write_bytes: Option<&'static [u8]>,
     pub restores: usize,
     pub out: String,
     shared_out: Option<Arc<Mutex<String>>>,
@@ -45,6 +46,7 @@ impl MemoryTerminal {
             events: events.into(),
             reject_reads: false,
             fail_on_write: None,
+            fail_on_write_bytes: None,
             restores: 0,
             out: String::new(),
             shared_out: None,
@@ -85,6 +87,9 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.fail_on_write_bytes == Some(bytes) {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         self.write_output(&String::from_utf8_lossy(bytes));
         Ok(())
     }

@@ -236,9 +236,12 @@ result is observable without a callback.
 `ReadLineSession::suspend` consumes an active session and returns a
 `SuspendedReadLine` token. The host can start a second `ReadLineSession` on the
 same editor, complete or drop it, then call `resume` to redraw and continue the
-outer raw-byte line, point, mark, keymap/mode, and history cursor. Pending input,
-macro replay, and events are isolated during the nested read and restored ahead of
-its leftovers; history uses the same editor and auto-add policy. Deadlines remain
+outer raw-byte line, point, mark, keymap/mode, and history cursor. Suspension
+finalizes the current display before the nested prompt; a pending completion
+confirmation or pager prompt remains unadvanced and is redrawn on resume.
+Pending input, macro replay, and events are isolated during the nested read
+and restored ahead of its leftovers; history uses the same editor and auto-add
+policy. Deadlines remain
 absolute while suspended. Dropping the token cancels the outer read and restores
 its queued input. This Rust-owned token covers nested event-loop reads; it is not a
 general `rl_save_state`/`rl_restore_state` equivalent. Public regression tests are

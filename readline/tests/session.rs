@@ -765,6 +765,44 @@ fn nested_read_restores_outer_raw_edit_and_shares_history() {
 }
 
 #[test]
+fn nested_read_starts_below_the_suspended_outer_edit() {
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = ();
+    let mut outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"draft\x01"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let mut suspended = outer.suspend().unwrap();
+
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    let transcript = output.lock().unwrap().clone();
+    assert_clean_row_before_prompt(&transcript, "outer> draft", "nested> ");
+    assert_eq!(
+        nested.feed(bytes(b"inner\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"inner".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer
+            .snapshot()
+            .map(|snapshot| (snapshot.line.to_vec(), snapshot.point)),
+        Some((b"draft".to_vec(), 0))
+    );
+    assert_eq!(
+        outer.feed(bytes(b"\x05!\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"draft!".to_vec()))
+    );
+}
+
+#[test]
 fn nested_read_preserves_the_outer_kill_ring_when_resumed() {
     let mut editor = editor(24);
     editor
@@ -855,6 +893,13 @@ fn nested_read_preserves_completion_confirmation_and_pager_state() {
         let mut nested = suspended
             .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
             .unwrap();
+        let nested_transcript = output.lock().unwrap().clone();
+        let transient_prompt = if show_matches {
+            "--More--"
+        } else {
+            "Display all 2 possibilities? (y or n)"
+        };
+        assert_clean_row_before_prompt(&nested_transcript, transient_prompt, "nested> ");
         assert_eq!(
             nested.feed(bytes(b"\r"), &mut hooks).unwrap(),
             Poll::Ready(ReadlineResult::Line(Vec::new()))
@@ -948,7 +993,7 @@ fn nested_read_preserves_queued_input_and_events_for_the_outer_session() {
 fn nested_start_error_cleans_up_without_losing_the_suspended_outer_read() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 7;
-    editor.terminal_mut().fail_on_write = Some("\r\n");
+    editor.terminal_mut().fail_on_write_bytes = Some(b"nested!");
     let mut hooks = ();
     let mut outer = editor
         .start_read_line(Prompt::new(">"), &mut hooks)

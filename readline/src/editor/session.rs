@@ -144,6 +144,11 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T>, ReadlineError> {
         let mut active = self.take_active()?;
         active.cleanup.suspend()?;
+        active
+            .cleanup
+            .editor
+            .move_below_rendered_line(&mut active.state)?;
+        active.cleanup.editor.terminal.flush()?;
         active.cleanup.editor.save_persistent_state(&active.state);
         let editor = &mut *active.cleanup.editor;
         let current_keymap = editor.keymap.current().clone();

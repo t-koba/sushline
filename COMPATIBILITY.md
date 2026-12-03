@@ -223,7 +223,8 @@ character count; that is a low-priority control gap for a line-oriented editor.
 
 A host-driven session can set an absolute line deadline with
 `ReadLineSession::set_deadline`; `next_timeout` reports the earlier key or line
-deadline, and expiry returns `ReadlineResult::TimedOut` while preserving a later
+deadline. Expiry returns `ReadlineResult::TimedOut`, moves below the rendered
+display without accepting or adding the line to history, and preserves a later
 supplied input event for the next read. This is a session-only alternative to
 `rl_set_timeout`: there is no `rl_timeout_event_hook`; the host handles timeout
 through the session result instead, and blocking `Editor::read_line` has no line

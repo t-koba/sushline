@@ -30,6 +30,18 @@ fn bytes(input: &[u8]) -> TerminalEvent {
     TerminalEvent::Bytes(input.to_vec())
 }
 
+fn assert_clean_row_before_prompt(output: &str, rendered: &str, next_prompt: &str) {
+    let rendered_end = output.find(rendered).expect("rendered display") + rendered.len();
+    let next_prompt = rendered_end
+        + output[rendered_end..]
+            .find(next_prompt)
+            .expect("next prompt");
+    assert!(
+        output[rendered_end..next_prompt].contains("\r\n"),
+        "rendered display was not finalized before the next prompt: {output:?}"
+    );
+}
+
 #[test]
 fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
     let mut editor = editor(24);
@@ -169,7 +181,13 @@ fn session_deadline_is_reported_and_can_be_cleared() {
 #[test]
 fn session_deadline_preempts_late_input_and_preserves_it_for_the_next_read() {
     let mut editor = editor(24);
-    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    let mut read = editor
+        .start_read_line(Prompt::new("old> "), &mut ())
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"abandoned"), &mut ()).unwrap(),
+        Poll::Pending
+    );
     read.set_deadline(Some(Instant::now() - Duration::from_secs(1)))
         .unwrap();
     assert_eq!(read.next_timeout(), Some(Duration::ZERO));
@@ -180,14 +198,101 @@ fn session_deadline_preempts_late_input_and_preserves_it_for_the_next_read() {
     assert!(read.snapshot().is_none());
     assert!(read.poll(&mut ()).is_err());
     drop(read);
+    assert!(editor.history().entries().is_empty());
 
-    let mut next = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    let mut next = editor
+        .start_read_line(Prompt::new("fresh> "), &mut ())
+        .unwrap();
     assert_eq!(next.poll(&mut ()).unwrap(), Poll::Pending);
     assert_eq!(next.snapshot().unwrap().line, b"later");
     assert_eq!(
         next.feed(bytes(b"\r"), &mut ()).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"later".to_vec()))
     );
+    drop(next);
+
+    let output = &editor.terminal().out;
+    let abandoned = output.find("old> abandoned").unwrap();
+    let fresh = abandoned + output[abandoned..].find("fresh> ").unwrap();
+    assert!(
+        output[abandoned..fresh].contains("\r\n"),
+        "timed-out display was not finalized before the next prompt: {output:?}"
+    );
+    assert!(
+        editor
+            .history()
+            .entries()
+            .iter()
+            .all(|entry| entry.line() != "abandoned")
+    );
+}
+
+#[test]
+fn session_deadline_finalizes_wrapped_display_before_the_next_prompt() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 8;
+    let abandoned = "x".repeat(20);
+    let mut read = editor
+        .start_read_line(Prompt::new("old> "), &mut ())
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(abandoned.as_bytes()), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    read.set_deadline(Some(Instant::now() - Duration::from_secs(1)))
+        .unwrap();
+    assert_eq!(
+        read.poll(&mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::TimedOut)
+    );
+    drop(read);
+
+    let next = editor
+        .start_read_line(Prompt::new("fresh> "), &mut ())
+        .unwrap();
+    drop(next);
+    assert_clean_row_before_prompt(
+        &editor.terminal().out,
+        &format!("old> {abandoned}"),
+        "fresh> ",
+    );
+}
+
+#[test]
+fn session_deadline_finalizes_completion_prompts_before_the_next_prompt() {
+    for pager in [false, true] {
+        let mut editor = completion_editor();
+        let mut hooks = Completions;
+        let mut read = editor
+            .start_read_line(Prompt::new("old> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            read.feed(bytes(b"\x1b?"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        if pager {
+            assert_eq!(read.feed(bytes(b"y"), &mut hooks).unwrap(), Poll::Pending);
+        }
+        let rendered = if pager {
+            "--More--"
+        } else {
+            "Display all 2 possibilities? (y or n)"
+        };
+        read.set_deadline(Some(Instant::now() - Duration::from_secs(1)))
+            .unwrap();
+        assert_eq!(
+            read.poll(&mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::TimedOut)
+        );
+        drop(read);
+        assert!(editor.terminal().out.contains(rendered));
+
+        let next = editor
+            .start_read_line(Prompt::new("fresh> "), &mut hooks)
+            .unwrap();
+        drop(next);
+        assert_clean_row_before_prompt(&editor.terminal().out, rendered, "fresh> ");
+    }
 }
 
 #[test]

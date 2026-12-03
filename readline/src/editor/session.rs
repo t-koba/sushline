@@ -311,8 +311,10 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     ///
     /// The deadline does not move as input arrives. When it is due, the next
     /// call to [`Self::poll`] or [`Self::feed`] returns
-    /// [`ReadlineResult::TimedOut`] before processing a supplied input event;
-    /// non-advisory events supplied with that call are kept for the next read.
+    /// [`ReadlineResult::TimedOut`] before processing a supplied input event.
+    /// The session ends on a clean row below the rendered display without
+    /// accepting the line or adding it to history; non-advisory events supplied
+    /// with that call are kept for the next read.
     /// Use [`Self::next_timeout`] to schedule the poll. This is separate from
     /// the partial-key timeout and applies only to host-driven sessions, not
     /// the blocking [`Editor::read_line`] API. Passing `None` clears it.
@@ -356,6 +358,12 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
                 Some(event) => read.process(Ok(event), hooks, &mut Instant::now)?,
             },
         };
+        if matches!(&result, Poll::Ready(ReadlineResult::TimedOut)) {
+            read.cleanup
+                .editor
+                .move_below_rendered_line(&mut read.state)?;
+            read.cleanup.editor.terminal.flush()?;
+        }
         if result.is_pending() {
             self.active = Some(read);
         } else {

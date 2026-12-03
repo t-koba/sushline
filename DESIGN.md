@@ -123,6 +123,13 @@ preserves editing and pending-input state; a transient editor prompt, such as a
 completion question, remains visible until dismissed, after which redisplay
 uses the replacement prompt.
 
+`ReadLineSession::set_deadline` sets or clears an absolute deadline without
+resetting it on input. `next_timeout` reports the nearer of this deadline and a
+partial-key deadline; when the line deadline is due, `poll` or `feed` returns
+`ReadlineResult::TimedOut` before processing a later supplied event, which is
+kept for the next read. `TerminalEvent::Timeout` remains the key-sequence timer
+signal, and the blocking `Editor::read_line` has no line-deadline option.
+
 These operations redraw synchronously, without consuming host input or exposing
 the terminal backend. Success leaves the read active; an I/O failure ends it and
 runs terminal-mode cleanup, as with `feed` and `poll`. Calls after the session

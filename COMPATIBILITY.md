@@ -205,8 +205,11 @@ than silently treated as implemented. Active state is per-read and Rust-owned:
 there is no mutable global line pointer or general `rl_readline_state`-style
 flag API. The host can provide events through a session and an application
 command can accept through `CommandEditor::accept_line`; there is no direct
-pending-input variable, fixed-character read option, or whole-line timeout
-option.
+pending-input variable or fixed-character read option. A host-driven session
+can set an absolute line deadline with `ReadLineSession::set_deadline`;
+`next_timeout` reports the earlier key or line deadline, and expiry returns
+`ReadlineResult::TimedOut` while preserving a later supplied input event for
+the next read. This does not add a deadline to blocking `Editor::read_line`.
 
 ### Application commands, bindings, and keymaps (§2.2; §2.4.1–2.4.4)
 

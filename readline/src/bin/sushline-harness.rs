@@ -568,6 +568,10 @@ fn main() -> ExitCode {
                     return ExitCode::from(130);
                 }
             }
+            Ok(ReadlineResult::TimedOut) => {
+                eprintln!("SUSHLINE_ERROR: blocking read returned a session timeout");
+                return ExitCode::from(1);
+            }
             Ok(ReadlineResult::Eof) => {
                 println!("SUSHLINE_EOF");
                 return ExitCode::SUCCESS;

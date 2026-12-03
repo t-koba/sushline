@@ -8,7 +8,7 @@ use readline::{
 };
 use std::io;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn editor(rows: u16) -> Editor<MemoryTerminal> {
     editor_with_mode(rows, EditingMode::Emacs)
@@ -148,6 +148,69 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
 
     assert!(editor.terminal().out.contains("async> "));
     assert!(!editor.terminal().out.contains("not shown> "));
+}
+
+#[test]
+fn session_deadline_is_reported_and_can_be_cleared() {
+    let mut editor = editor(24);
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert_eq!(read.next_timeout(), None);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    read.set_deadline(Some(deadline)).unwrap();
+    let timeout = read.next_timeout().unwrap();
+    assert!(timeout <= Duration::from_secs(120));
+
+    read.set_deadline(None).unwrap();
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(read.poll(&mut ()).unwrap(), Poll::Pending);
+}
+
+#[test]
+fn session_deadline_preempts_late_input_and_preserves_it_for_the_next_read() {
+    let mut editor = editor(24);
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    read.set_deadline(Some(Instant::now() - Duration::from_secs(1)))
+        .unwrap();
+    assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+    assert_eq!(
+        read.feed(bytes(b"later"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::TimedOut)
+    );
+    assert!(read.snapshot().is_none());
+    assert!(read.poll(&mut ()).is_err());
+    drop(read);
+
+    let mut next = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(next.poll(&mut ()).unwrap(), Poll::Pending);
+    assert_eq!(next.snapshot().unwrap().line, b"later");
+    assert_eq!(
+        next.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"later".to_vec()))
+    );
+}
+
+#[test]
+fn session_deadline_and_partial_key_timeout_report_the_nearest_wait() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set keyseq-timeout 3600000\n\"\\eX\": accept-line")
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"\x1b"), &mut ()).unwrap(), Poll::Pending);
+    let key_timeout = read.next_timeout().unwrap();
+    assert!(key_timeout <= Duration::from_secs(3600));
+
+    read.set_deadline(Some(Instant::now() + Duration::from_secs(600)))
+        .unwrap();
+    assert!(read.next_timeout().unwrap() < Duration::from_secs(3600));
+    read.set_deadline(Some(Instant::now() + Duration::from_secs(7200)))
+        .unwrap();
+    assert!(read.next_timeout().unwrap() <= key_timeout);
+    assert_eq!(
+        read.feed(bytes(b"X"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
 }
 
 #[test]

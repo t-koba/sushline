@@ -105,6 +105,7 @@ impl<T: TerminalIo> Editor<T> {
             cleanup,
             state,
             pending_key_timeout: None,
+            read_deadline: None,
         })
     }
 }
@@ -231,13 +232,41 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         self.advance(None, hooks)
     }
 
-    /// Time remaining for the current partial key sequence, if it has a deadline.
+    /// Time until the next key-sequence or line deadline, if either is set.
     ///
     /// Schedule a call to [`Self::poll`] when this expires (`Duration::ZERO`
-    /// means it is already due). Recompute the wait after advancing the read.
-    /// This is not a line deadline or a timer for checking application signals.
+    /// means it is already due), then recompute the wait. A line deadline
+    /// returns [`ReadlineResult::TimedOut`]; a key-sequence wait can also be
+    /// expired by feeding [`TerminalEvent::Timeout`]. This is not a timer for
+    /// checking application signals.
     pub fn next_timeout(&self) -> Option<Duration> {
-        self.active.as_ref()?.remaining_key_timeout(Instant::now())
+        let read = self.active.as_ref()?;
+        let now = Instant::now();
+        let key_timeout = read.remaining_key_timeout(now);
+        let line_timeout = read
+            .read_deadline
+            .map(|deadline| deadline.saturating_duration_since(now));
+        match (key_timeout, line_timeout) {
+            (Some(key), Some(line)) => Some(key.min(line)),
+            (Some(timeout), None) | (None, Some(timeout)) => Some(timeout),
+            (None, None) => None,
+        }
+    }
+
+    /// Set or clear this active read's absolute deadline.
+    ///
+    /// The deadline does not move as input arrives. When it is due, the next
+    /// call to [`Self::poll`] or [`Self::feed`] returns
+    /// [`ReadlineResult::TimedOut`] before processing a supplied input event;
+    /// non-advisory events supplied with that call are kept for the next read.
+    /// Use [`Self::next_timeout`] to schedule the poll. This is separate from
+    /// the partial-key timeout and applies only to host-driven sessions, not
+    /// the blocking [`Editor::read_line`] API. Passing `None` clears it.
+    pub fn set_deadline(&mut self, deadline: Option<Instant>) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.read_deadline = deadline;
+        self.active = Some(read);
+        Ok(())
     }
 
     fn take_active(&mut self) -> Result<ActiveRead<'a, T>, ReadlineError> {
@@ -306,6 +335,7 @@ struct ActiveRead<'a, T: TerminalIo> {
     cleanup: ReadCleanup<'a, T>,
     state: EditorState,
     pending_key_timeout: Option<(Instant, Duration)>,
+    read_deadline: Option<Instant>,
 }
 
 impl<T: TerminalIo> ActiveRead<'_, T> {
@@ -336,6 +366,9 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
         hooks: &mut impl Hooks,
         now: &mut impl FnMut() -> Instant,
     ) -> Result<ControlFlow<ReadlineResult, Option<Duration>>, ReadlineError> {
+        if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
+            return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
+        }
         let editor = &mut *self.cleanup.editor;
         if !editor.pending_macro_replay.is_empty() {
             let remaining = std::mem::take(&mut editor.pending_macro_replay);
@@ -347,6 +380,9 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
             self.reset_key_timeout(now);
         }
         loop {
+            if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
+                return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
+            }
             let editor = &mut *self.cleanup.editor;
             if let Some(signal) = hooks.check_signals() {
                 if let Poll::Ready(result) =

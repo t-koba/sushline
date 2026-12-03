@@ -164,29 +164,40 @@ Chapter 2, “Programming with GNU Readline.” This map groups its functions,
 variables, callbacks, and terminal services by application task; it is not a
 symbol-for-symbol C interface. “Supported” means the Rust surface exists and is
 exercised by public Rust tests. Differences in ownership, callback timing, and
-terminal policy are boundaries, not hidden claims of parity. Public exports are
-listed in [`readline/src/lib.rs`](readline/src/lib.rs).
+terminal policy are boundaries, not hidden claims of parity. Gap priorities are
+relative to everyday embedding: high blocks a common interactive workflow,
+medium limits advanced customization, and low is a narrow control or has a
+bounded alternative. Public exports are listed in
+[`readline/src/lib.rs`](readline/src/lib.rs).
 
 ### Read a line and identify the application (§2.1, §2.3)
 
 `Config.application_name` selects the inputrc application identity. `Prompt` and
 `Editor::read_line` provide the prompt and blocking read; `Editor::start_read_line`
 starts the same editor-owned read for a host event loop. `ReadlineResult::Line`
-returns the accepted raw bytes. `Hooks::pre_input` can initialize line bytes,
-point, and mark after the prompt is drawn. Public tests: [session](readline/tests/session.rs),
+returns the accepted raw bytes. Public tests: [session](readline/tests/session.rs),
 [stream EOF](readline/tests/stream_eof.rs), and [hooks](readline/tests/hooks.rs).
 
 The caller constructs an `Editor` with a `TerminalIo` backend and a
 [`History`](history/src/lib.rs) instance for history storage, navigation,
 persistence, and expansion. There are no process-global streams or editor state;
-this is the Rust-owned alternative to a C `readline()` call and its `FILE *` streams. `TerminalIo`
-abstracts terminal input and output. The pre-input hook
-runs after the prompt, not before editor startup; there is no separate
-pre-prompt hook or already-printed-prompt mode. `ReadLineSession::set_prompt`
+this is the Rust-owned alternative to a C `readline()` call and its `FILE *`
+streams. `TerminalIo` abstracts terminal input and output. `Hooks::pre_input`
+provides `rl_pre_input_hook`-style initialization of line bytes, point, and mark
+after the prompt is drawn;
+there is no `rl_startup_hook` or separate before-prompt hook, and no
+`rl_already_prompted` mode. This is a low-priority lifecycle gap: applications
+can prepare state before starting a read or use `pre_input` to prefill it, but
+cannot customize editor work before the initial prompt. `ReadLineSession::set_prompt`
 replaces and redraws the prompt during an active event-loop read without
 consuming input or changing the editing state. Transient editor prompts remain
 visible until dismissed, then redisplay uses the replacement prompt. Public
 tests: [session](readline/tests/session.rs).
+
+There is no `rl_erase_empty_line` equivalent or separate policy for erasing the
+display when an empty line is accepted. This is a low-priority presentation
+gap: it does not change the accepted bytes, and prompt lifecycle remains owned
+by the caller.
 
 ### Variables and active-read state (§2.3)
 
@@ -201,26 +212,49 @@ and [editing](readline/tests/editing.rs).
 
 The variable set is the set Sushline implements, not a complete mirror of
 GNU's variables. Unknown or unsupported inputrc variables are diagnosed rather
-than silently treated as implemented. Active state is per-read and Rust-owned:
-there is no mutable global line pointer or general `rl_readline_state`-style
-flag API. The host can provide events through a session and an application
-command can accept through `CommandEditor::accept_line`; there is no direct
-pending-input variable or fixed-character read option. A host-driven session
-can set an absolute line deadline with `ReadLineSession::set_deadline`;
-`next_timeout` reports the earlier key or line deadline, and expiry returns
-`ReadlineResult::TimedOut` while preserving a later supplied input event for
-the next read. This does not add a deadline to blocking `Editor::read_line`.
+than silently treated as implemented. `Editor::variables` exposes configured
+values, not a general `rl_readline_state` flag set or live editing-mode query;
+`ReadLineSession::snapshot` is limited to the line bytes, point, and mark. This
+is a low-priority introspection gap because configured variables and the current
+command's keymap cover common policy queries. There is no direct pending-input
+variable or `rl_num_chars_to_read` fixed-character read option. The host can
+bound the bytes it feeds, but there is no automatic completion after a configured
+character count; that is a low-priority control gap for a line-oriented editor.
+
+A host-driven session can set an absolute line deadline with
+`ReadLineSession::set_deadline`; `next_timeout` reports the earlier key or line
+deadline, and expiry returns `ReadlineResult::TimedOut` while preserving a later
+supplied input event for the next read. This is a session-only alternative to
+`rl_set_timeout`: there is no `rl_timeout_event_hook`; the host handles timeout
+through the session result instead, and blocking `Editor::read_line` has no line
+deadline. The callback gap is low priority for event-loop users because the
+result is observable without a callback.
+
+There is no save/restore token corresponding to `rl_save_state`/`rl_restore_state`
+for active editor state around nested reads. An active session's mutable borrow
+keeps its editor unavailable for a second read.
+This is a high-priority gap because applications cannot compose nested prompts
+on one editor while preserving the outer line and pending input.
 
 ### Application commands, bindings, and keymaps (§2.2; §2.4.1–2.4.4)
 
 `BindApi::bind_application_command` binds an application-owned command name;
 `Hooks::on_command` receives that name and a read-only `CommandContext`
-(including key and keymap), plus a `CommandEditor` to queue `insert_text`,
-`apply_edit`, `message`, or `accept_line`. Operations apply in order after the
-hook returns and stop at acceptance. Application commands are Rust hook names,
-not C function pointers. The hook receives no mutable editor or terminal handle.
-A host can send key bytes through `ReadLineSession::feed`, but there is no
-public direct command-invocation method.
+(including the invocation key and keymap), plus a `CommandEditor` to queue text
+edits, `message`, or `accept_line`. Operations apply in order after the hook
+returns and stop at acceptance. Text edits cover insertion, deletion, and
+replacement in editor-owned undo groups. Application commands are Rust hook
+names, not C function pointers; the hook receives no mutable editor or terminal
+handle. A host can send key bytes through `ReadLineSession::feed`, but an
+application command cannot invoke another named command, synchronously read a
+further key (`rl_read_key`), ring the bell (`rl_ring_bell`), or directly request
+a completion list (`rl_list_matches`). Completion listing and custom display
+are available through the ordinary completion pipeline. Messages can be shown,
+but there is no general `rl_clear_message` or saved-prompt stack corresponding
+to `rl_save_prompt`/`rl_restore_prompt`. Named-command reentry and extra-key
+reads are medium-priority composition gaps; direct echo/prompt-stack, bell, and
+list controls are lower priority because message/prompt methods, normal bindings,
+and the completion pipeline cover their common use.
 
 `Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps
 identified by `KeyMapName::Custom`. Use `Editor::bind_api_for_keymap` to
@@ -233,7 +267,13 @@ owning editor; they are not serialized.
 
 `KeyMapName::parse`, inputrc, and `bind -m` still select built-in maps only.
 Custom registration and default selection are Rust APIs, not inputrc syntax.
-Public tests: [binding](readline/tests/bind.rs),
+`CommandContext` exposes the current command's invocation key and keymap, but
+there is no general live editing-mode or executing-key-sequence query.
+`BindApi::print` and `apply_builtin_args` return formatted text; there are no
+typed `rl_function_of_keyseq` or `rl_invoking_keyseqs` queries. This is a
+low-priority introspection gap because applications can inspect and configure
+bindings through the existing per-map API, but must parse its text for those
+queries. Public tests: [binding](readline/tests/bind.rs),
 [custom keymaps](readline/tests/custom_keymaps.rs),
 [application commands](readline/tests/editing.rs), and [hooks](readline/tests/hooks.rs).
 
@@ -258,7 +298,11 @@ runtime; the embedder supplies shell behavior and application status policy.
 ### Editing, undo, redisplay, and output (§2.4.5–2.4.7)
 
 The editor owns the active line buffer, undo stack, and redisplay, including its
-built-in undo command. A custom command queues `CommandEditor::insert_text` or
+built-in undo command. Applications can bind that command but have no direct
+undo-stack API or way to invoke it from another application command. This is a
+low-priority extension gap: application edits already join editor-owned undo
+groups and the user-facing undo binding remains available. A custom
+command queues `CommandEditor::insert_text` or
 `CommandEditor::apply_edit`; a host can use `ReadLineSession::apply_edit` between
 input events. Edits use raw bytes and byte indexes. A line change forms one
 separate undo group and redraws synchronously without reading host input or
@@ -276,7 +320,13 @@ appends CRLF). Public tests:
 Applications cannot mutate the active buffer through a borrowed pointer, add
 arbitrary undo records, or call a standalone redisplay function. Changes go
 through editor-owned operations so history, cursor state, undo, and terminal
-output remain coherent.
+output remain coherent. `CommandEditor::message` and
+`ReadLineSession::write_message` cover common output-while-editing by writing a
+message below the line and redrawing it; there are no separate low-level
+`rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, or
+`rl_crlf` controls, nor raw terminal writes from command hooks. This is a
+low-priority control gap because the common message-and-redraw operation is
+provided while editor ownership stays intact.
 
 ### Input events, terminal management, and signals (§2.4.8–2.4.12; §2.5)
 
@@ -289,18 +339,27 @@ Public tests: [session](readline/tests/session.rs) and
 [signals](readline/tests/signals.rs); [`TerminalIo`](readline/src/terminal.rs)
 defines the backend contract.
 
-There is no `rl_event_hook`-, input-availability-hook, or signal-event callback
-inside the blocking loop: a host needing event control uses the event-loop
-session, and `Hooks::check_signals` polls for application signals.
-`TerminalIo::size` reports geometry; `TerminalEvent::Resize` and
-`TerminalEvent::Signal` carry backend events. The editor owns redisplay; each
-backend owns raw-mode setup and cleanup; there are no public
-`prep_terminal`/`deprep_terminal` calls. A custom `TerminalIo` can supply
-application-specific terminal behavior without exposing terminal writes to
-editing hooks. A session is not a `Future`: the host schedules polling and
-input, there is no GNU callback-timing guarantee, and an I/O error ends the
-read with terminal cleanup. Windows behavior is covered by the selected native
-terminal checks, not by a claim of GNU terminal parity.
+There is no `rl_event_hook` or input-availability callback inside the blocking
+loop. The `rl_callback_handler_install`/`rl_callback_read_char`/
+`rl_callback_handler_remove` interface is instead covered by
+`ReadLineSession::feed` and `poll`, with session cleanup owned by the editor;
+there is no separate `rl_callback_sigcleanup` API. There is no
+separate `rl_signal_event_hook`: `Hooks::check_signals` polls application signal
+state, while `TerminalEvent::Signal` arrives through the terminal backend.
+`next_timeout` reports key-sequence and session line deadlines, but expiration
+returns a `TimedOut` result rather than invoking an `rl_timeout_event_hook`.
+`TerminalIo::size` reports geometry and `TerminalEvent::Resize` carries backend
+sizes; a custom backend can supply its own reported dimensions, but there is no
+editor-level `rl_set_screen_size`/`rl_resize_terminal` control. This is a
+low-priority gap with a backend-owned alternative. The editor owns redisplay;
+each backend owns raw-mode setup and cleanup; there are no public
+`prep_terminal`/`deprep_terminal`
+calls. A custom `TerminalIo` can supply application-specific terminal behavior
+without exposing terminal writes to editing hooks. A session is not a `Future`:
+the host schedules polling and input, there is no GNU callback-timing guarantee,
+and an I/O error ends the read with terminal cleanup. Windows behavior is
+covered by the selected native terminal checks, not by a claim of GNU terminal
+parity.
 
 ### Completion customization (§2.6)
 
@@ -327,10 +386,22 @@ rewrite the built-in filename lookup prefix with `Hooks::rewrite_filename_prefix
 the match-list display with `Hooks::display_completion_matches`. Candidate
 filtering runs after fallback and completion-option rewriting but before
 sorting, deduplication, display, or insertion; it also filters built-in filename,
-dynamic-history, and `dabbrev-expand` matches. Filename-prefix rewriting
-affects only built-in filesystem lookup. There is no directory or stat hook,
-general completion-word rewrite hook, or per-response control of parser-selected
-quote metadata or closing-quote suppression.
+dynamic-history, and `dabbrev-expand` matches. It can mutate returned candidates
+at that stage, but only after providers or filesystem matching have produced
+them, so it is not a pre-comparison rewrite of directory entries.
+`rewrite_filename_prefix` changes the already-dequoted filename component only
+for built-in filesystem lookup, a narrow counterpart to
+`rl_completion_rewrite_hook`; it does not rewrite arbitrary completion words or
+affect custom providers. There is no directory/stat hook
+(`rl_directory_completion_hook`, `rl_directory_rewrite_hook`,
+`rl_filename_stat_hook`), no `rl_filename_rewrite_hook`-style pre-comparison
+filesystem-entry rewrite, and no general pre-generation word rewrite. There is also
+no per-response control of parser-selected quote metadata or closing-quote
+suppression. Dequoting, quoted-position, pre-comparison rewriting, and
+per-response closing-quote controls are medium-priority gaps for application-
+specific syntax or filesystem encodings. Directory/stat metadata is lower
+priority because custom providers can choose candidate sets, but cannot change
+the built-in path metadata pipeline.
 
 Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
 defaults to space, tab, and newline. `Hooks::completion_quote_characters`
@@ -350,7 +421,13 @@ Shell dequoting and metadata are separate from boundary selection.
 `CompletionContext::quote_character` is the shell parser's marker (including
 the apostrophe for ANSI-C `$'` completion); `found_quote` reports an unescaped
 opener in the selected word's prefix even if it later closed. Neither field
-reports application delimiters or exposes per-byte quoted positions.
+reports application delimiters or exposes per-byte quoted positions. Input
+word dequoting uses fixed Bash rules: there is no application dequoting function
+or quoted-position predicate corresponding to
+`rl_filename_dequoting_function`/`rl_char_is_quoted_p`. The filename-prefix hook
+receives an already-dequoted component and changes only built-in filesystem
+lookup, so it is not an alternative to application-controlled dequoting.
+Selected GNU Bash 5.3 fixtures continue to validate only the existing rules.
 
 `Hooks::filename_quote_characters` adds raw bytes to the shell backslash escapes
 used by the unquoted filename fallback; `None` adds none. It applies only to

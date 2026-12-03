@@ -27,6 +27,7 @@ pub struct MemoryTerminal {
     pub below_content: bool,
     pub trace_cursor_ops: bool,
     pub track_screen_rows: bool,
+    utf8_byte_io: bool,
     pub screen_row: u16,
     pub scrolls: usize,
 }
@@ -79,13 +80,24 @@ impl MemoryTerminal {
             below_content: false,
             trace_cursor_ops: false,
             track_screen_rows: false,
+            utf8_byte_io: false,
             screen_row: 0,
             scrolls: 0,
         }
     }
+
+    #[allow(dead_code)]
+    pub fn with_utf8_byte_io(mut self) -> Self {
+        self.utf8_byte_io = true;
+        self
+    }
 }
 
 impl TerminalIo for MemoryTerminal {
+    fn uses_utf8_io(&self) -> bool {
+        self.utf8_byte_io
+    }
+
     fn enter_raw_mode(&mut self) -> io::Result<()> {
         Ok(())
     }

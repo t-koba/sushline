@@ -847,7 +847,9 @@ fn host_timeout_resolves_a_partial_key_sequence() {
 
 #[test]
 fn nested_read_restores_outer_raw_edit_and_shares_history() {
-    let terminal = MemoryTerminal::with_events(Vec::new());
+    // Keep the invalid high byte a raw edit byte instead of a locale-dependent
+    // Meta key so this snapshot exercises byte preservation on every host.
+    let terminal = MemoryTerminal::with_events(Vec::new()).with_utf8_byte_io();
     let config = Config {
         auto_add_history: true,
         inputrc_path: InputrcPath::Disabled,

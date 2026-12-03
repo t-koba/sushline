@@ -37,9 +37,9 @@ where
         state: &mut EditorState,
         signal: i32,
     ) -> Result<Option<ReadlineResult>, ReadlineError> {
-        #[cfg(unix)]
         if signal == libc::SIGINT {
             self.terminal.restore_mode()?;
+            #[cfg(unix)]
             self.terminal.reraise_caught_sigint()?;
             self.handle_input_interrupt(state)?;
             if state.input.interrupted {

@@ -61,6 +61,7 @@ where
                 &filename_options,
                 visible_stats,
                 prefix_metadata,
+                hooks,
             ));
         }
         matches.extend(response.candidates.iter().map(|candidate| {
@@ -71,6 +72,7 @@ where
                 &filename_options,
                 visible_stats,
                 candidate.filename_metadata(),
+                hooks,
             )
         }));
         self.move_below_rendered_line(state)?;
@@ -136,19 +138,21 @@ fn exported_candidate_bytes(
     options: &FilenameOptions,
     visible_stats: bool,
     metadata: Option<&FilenameMetadata>,
+    hooks: &mut impl Hooks,
 ) -> Vec<u8> {
     let mut exported = candidate.to_vec();
     if !filenames {
         return exported;
     }
     let marker = visible_stats
-        .then(|| filename_visible_stats_marker(candidate, metadata))
+        .then(|| filename_visible_stats_marker(word, candidate, metadata, hooks))
         .flatten();
     match marker {
         Some('/') => append_exported_slash(&mut exported),
         Some(marker) => exported.push(marker as u8),
         None if options.mark_directories
-            && filename_directory_completion(word, candidate, options, metadata).is_some() =>
+            && filename_directory_completion(word, candidate, options, metadata, hooks)
+                .is_some() =>
         {
             append_exported_slash(&mut exported);
         }
@@ -200,7 +204,7 @@ mod tests {
         let word = format!("{}/match-", root.path().display()).into_bytes();
         let record = |path: &std::path::Path, options: &FilenameOptions, visible_stats| {
             let path = path.as_os_str().as_bytes();
-            exported_candidate_bytes(&word, path, true, options, visible_stats, None)
+            exported_candidate_bytes(&word, path, true, options, visible_stats, None, &mut ())
         };
 
         for mark_symlinked_directories in ["off", "on"] {
@@ -263,6 +267,7 @@ mod tests {
                 options,
                 visible_stats,
                 None,
+                &mut (),
             )
         };
 
@@ -297,6 +302,7 @@ mod tests {
                 &options,
                 true,
                 None,
+                &mut (),
             ),
             executable_record.as_bytes()
         );
@@ -322,16 +328,40 @@ mod tests {
             expected.extend_from_slice(escaped);
             expected.push(b'a');
             assert_eq!(
-                exported_candidate_bytes(b"./mat", &candidate, true, &options, false, None),
+                exported_candidate_bytes(
+                    b"./mat",
+                    &candidate,
+                    true,
+                    &options,
+                    false,
+                    None,
+                    &mut ()
+                ),
                 expected,
             );
         }
         assert_eq!(
-            exported_candidate_bytes(b"./mat", b"./match-\xff", true, &options, false, None),
+            exported_candidate_bytes(
+                b"./mat",
+                b"./match-\xff",
+                true,
+                &options,
+                false,
+                None,
+                &mut ()
+            ),
             b"./match-\xff",
         );
         assert_eq!(
-            exported_candidate_bytes(b"./mat", b"./match-\n", false, &options, false, None),
+            exported_candidate_bytes(
+                b"./mat",
+                b"./match-\n",
+                false,
+                &options,
+                false,
+                None,
+                &mut ()
+            ),
             b"./match-\n",
         );
     }

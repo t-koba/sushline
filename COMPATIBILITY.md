@@ -47,14 +47,26 @@ the word used only for built-in filesystem lookup; it does not change the source
 line, replacement range, or directory spelling shown in results.
 `Hooks::rewrite_filename_prefix` can rewrite the typed basename prefix, and
 `Hooks::rewrite_filename_entry` can rewrite the filesystem basenames used for
-matching and insertion without changing their metadata. With
+matching and insertion while retaining their original filesystem metadata. With
 `CompletionOptions::filenames` enabled, application providers can supply a
 portable `CompletionFileKind` with `CompletionCandidate::with_file_kind`;
 `CompletionCandidate::directory` is shorthand for `Directory`. The editor
 applies the same insertion and display policies to directories and symlinks to
 directories, including `mark-symlinked-directories` for insertion. The
 annotation does not require a matching host path. Unannotated candidates keep
-the spelling-based filesystem fallback.
+the spelling-based filesystem fallback. `Hooks::rewrite_filename_stat_path`
+receives the resolved candidate spelling (including aliases) and can redirect
+filesystem classification for directory insertion, listing slashes, and
+`visible-stats` without changing candidate spellings or labels. A slash already
+in the label remains. A `None` result keeps the default classification; explicit
+file kinds bypass the hook. Rust API fixtures exercise a nonexistent spelling
+redirected to a temporary directory and a Unix alias whose visible and alternate
+paths contain non-UTF-8 bytes. These are Sushline fixtures, not a paired GNU
+hook test. In pinned GNU Readline 8.3 `complete.c` (commit
+`8408f8668578da438709149515ea0f16127aae22`),
+`append_to_match` and `stat_char` call the stat-path hook before `stat`/`lstat`;
+`colored_stat_start` does not. Sushline also leaves `LS_COLORS` independent.
+
 `export-completions` reports candidates and a byte range; paired cases check its
 records and the accepted line.
 
@@ -476,14 +488,14 @@ candidates:
   [pinned Readline 8.3 fixture](.github/scripts/readline-completion-rewrite.py)
   verifies this pre-comparison rewrite, including a non-UTF-8 basename and a
   hidden entry rewritten to a visible one. Unlike GNU Readline in the fixture,
-  Sushline uses the original path for directory and stat markers even when the
-  displayed alias does not exist on disk.
+  Sushline defaults to the original file kind for directory and stat markers
+  even when the displayed alias does not exist on disk.
 
 Candidate kinds classify application-provided rows; they do not provide
 paths or stat metadata or change the built-in lookup or metadata pipeline.
-There is no general path-rewrite or stat hook equivalent to
-`rl_directory_completion_hook`, `rl_directory_rewrite_hook`, or
-`rl_filename_stat_hook`. There is also no general per-byte dequoting or
+There is no general path-rewrite hook equivalent to
+`rl_directory_completion_hook` or `rl_directory_rewrite_hook`.
+There is also no general per-byte dequoting or
 quoted-position policy (the boundary callback covers only configured break
 bytes), or per-response control of parser-selected quote metadata.
 

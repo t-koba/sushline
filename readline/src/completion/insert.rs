@@ -942,6 +942,7 @@ where
                 candidate.replacement_bytes(),
                 &self.filename_options(),
                 candidate.filename_metadata(),
+                hooks,
             )
         } else {
             None

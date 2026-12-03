@@ -236,7 +236,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             None => None,
         };
         if let Some(byte) = dismiss {
-            editor.handle_completion_byte(state, byte)?;
+            editor.handle_completion_byte(state, byte, &mut ())?;
         }
         state.completion = Default::default();
         state.cancel_pending_command();

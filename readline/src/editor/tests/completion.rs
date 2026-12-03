@@ -265,6 +265,10 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
     assert!(response.options.nospace);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-link"));
     assert!(!response.candidates[0].replacement.ends_with(b"/"));
+    assert_eq!(
+        response.candidates[0].display.as_deref(),
+        Some("alpha-link/")
+    );
 
     line.load_inputrc_str("set mark-directories off").unwrap();
     let response = complete_filenames_bytes(
@@ -1066,12 +1070,21 @@ fn visible_stats_marker_uses_raw_bytes_for_non_utf8_paths() {
     let mut replacement = dir.path().as_os_str().as_bytes().to_vec();
     replacement.push(b'/');
     replacement.extend_from_slice(&[b'v', 0xff]);
-    assert_eq!(filename_visible_stats_marker(&replacement, None), Some('*'));
+    assert_eq!(
+        filename_visible_stats_marker(&replacement, &replacement, None, &mut ()),
+        Some('*')
+    );
     let mut with_slash = replacement.clone();
     with_slash.push(b'/');
-    assert_eq!(filename_visible_stats_marker(&with_slash, None), Some('*'));
+    assert_eq!(
+        filename_visible_stats_marker(&replacement, &with_slash, None, &mut ()),
+        Some('*')
+    );
     let dir_name = dir.path().as_os_str().as_bytes().to_vec();
-    assert_eq!(filename_visible_stats_marker(&dir_name, None), Some('/'));
+    assert_eq!(
+        filename_visible_stats_marker(&dir_name, &dir_name, None, &mut ()),
+        Some('/')
+    );
 }
 
 #[cfg(windows)]

@@ -395,11 +395,28 @@ pub trait Hooks {
     ///
     /// The returned basename is used for hidden-file checks, comparison against
     /// the (possibly rewritten) typed prefix, and the candidate spelling. File
-    /// type and directory markers still come from the original path. This also
+    /// kind still comes from the original path unless
+    /// [`Self::rewrite_filename_stat_path`] supplies an alternate. This also
     /// sees `.` and `..`; entry order is unspecified. Application-provided
     /// candidates bypass the hook. Return `None` to keep the original basename
     /// (the default).
     fn rewrite_filename_entry(&mut self, _name: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Rewrites the resolved pathname bytes used to classify a filename
+    /// candidate for directory insertion, listing slashes, and `visible-stats`
+    /// (including exported suffixes).
+    ///
+    /// The path is resolved from the current candidate spelling, including any
+    /// alias, using the usual tilde and directory resolution. Paths use raw
+    /// bytes on Unix and UTF-8 on Windows; an unrepresentable path skips the
+    /// hook. Return `None` (the default) to keep the normal classification,
+    /// including any cached filesystem kind. The alternate path is not used
+    /// for matching, candidate spelling, labels, or quoting. A slash already
+    /// in a display label is not removed. Explicit file kinds, filename
+    /// discovery, and `LS_COLORS` coloring bypass this hook.
+    fn rewrite_filename_stat_path(&mut self, _path: &[u8]) -> Option<Vec<u8>> {
         None
     }
 

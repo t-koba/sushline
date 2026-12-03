@@ -2328,6 +2328,213 @@ fn application_file_kinds_apply_filename_policies_to_nonexistent_paths() {
 }
 
 #[test]
+fn filename_stat_path_rewrite_changes_classification_not_the_candidate() {
+    struct StatPath {
+        candidate: CompletionCandidate,
+        alternate: Option<Vec<u8>>,
+        seen: Vec<Vec<u8>>,
+    }
+
+    impl Hooks for StatPath {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![self.candidate.clone()],
+                options: CompletionOptions {
+                    filenames: true,
+                    noquote: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+
+        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+            self.seen.push(path.to_vec());
+            self.alternate.clone()
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name| {
+        let path = dir.path().join(name);
+        if cfg!(windows) {
+            path.to_str().unwrap().replace('\\', "/").into_bytes()
+        } else {
+            path.as_os_str().as_encoded_bytes().to_vec()
+        }
+    };
+    let missing = path("unmapped");
+    let existing = path("target");
+    std::fs::create_dir(dir.path().join("target")).unwrap();
+    for (spelling, kind, alternate, marked) in [
+        (&missing, None, Some(existing.clone()), true),
+        (&missing, None, None, false),
+        (&existing, None, None, true),
+        (
+            &missing,
+            Some(CompletionFileKind::RegularFile),
+            Some(existing.clone()),
+            false,
+        ),
+    ] {
+        let label = Some("candidate label".to_owned());
+        let mut hooks = StatPath {
+            candidate: match kind {
+                Some(kind) => CompletionCandidate::with_file_kind(spelling.clone(), label, kind),
+                None => CompletionCandidate::new(spelling.clone(), label),
+            },
+            alternate,
+            seen: Vec::new(),
+        };
+        let (accepted, _) =
+            run_application_filename_completion("complete", "set mark-directories on", &mut hooks);
+        let suffix = if marked { b"/" } else { b" " };
+        assert_eq!(
+            accepted,
+            ReadlineResult::Line([spelling.as_slice(), suffix].concat())
+        );
+        for variables in [
+            "set mark-directories on\nset visible-stats off",
+            "set mark-directories off\nset visible-stats on",
+        ] {
+            let (accepted, output) =
+                run_application_filename_completion("possible-completions", variables, &mut hooks);
+            assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+            let label = if marked {
+                "candidate label/"
+            } else {
+                "candidate label"
+            };
+            assert!(output.contains(&format!("\r\n{label}\r\n")), "{output:?}");
+        }
+        let (_, output) = run_application_filename_completion(
+            "export-completions",
+            "set mark-directories off\nset visible-stats on",
+            &mut hooks,
+        );
+        let exported = [spelling.as_slice(), if marked { b"/\n" } else { b"\n" }].concat();
+        assert!(
+            output
+                .as_bytes()
+                .windows(exported.len())
+                .any(|bytes| bytes == exported)
+        );
+        if kind.is_some() {
+            assert!(hooks.seen.is_empty());
+        } else {
+            assert_eq!(hooks.seen, [spelling.as_slice(); 4]);
+        }
+
+        hooks.seen.clear();
+        run_application_filename_completion(
+            "possible-completions",
+            "set mark-directories off\nset visible-stats off\nset colored-stats on",
+            &mut hooks,
+        );
+        assert!(
+            hooks.seen.is_empty(),
+            "coloring must not rewrite the stat path"
+        );
+    }
+
+    // Both insertion and visible stats pass a basename relative to the typed directory.
+    let mut hooks = StatPath {
+        candidate: CompletionCandidate::plain(b"unmapped".to_vec()),
+        alternate: Some(existing),
+        seen: Vec::new(),
+    };
+    let input = path("unmap");
+    assert_eq!(
+        complete_line(&input, &mut hooks),
+        ReadlineResult::Line(b"unmapped/".to_vec())
+    );
+    let (_, listing) = run_filename_rewrite(
+        &[input.as_slice(), b"\x0f\r"].concat(),
+        "possible-completions\nset mark-directories off\nset visible-stats on",
+        &mut hooks,
+    );
+    assert_eq!(listing, "unmapped/\r\n");
+    assert_eq!(hooks.seen, [missing.as_slice(); 2]);
+}
+
+#[cfg(unix)]
+#[test]
+fn filename_stat_path_rewrite_uses_visible_raw_path_for_a_filesystem_alias() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct StatPath {
+        visible: Vec<u8>,
+        alternate: Option<Vec<u8>>,
+        calls: usize,
+    }
+
+    impl Hooks for StatPath {
+        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            (name == b"original-\xff").then(|| b"alias".to_vec())
+        }
+
+        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+            assert_eq!(path, self.visible);
+            self.calls += 1;
+            self.alternate.clone()
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(OsStr::from_bytes(b"parent-\xfe"));
+    std::fs::create_dir(&dir).unwrap();
+    let original = dir.join(OsStr::from_bytes(b"original-\xff"));
+    let alternate = dir.join(OsStr::from_bytes(b"runner-\xfd"));
+    std::fs::create_dir(&original).unwrap();
+    std::fs::write(&alternate, b"").unwrap();
+    std::fs::set_permissions(&alternate, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let parent = dir.as_os_str().as_bytes();
+    let input = [parent, b"/al"].concat();
+    let listing_input = [input.as_slice(), b"\x0f\r"].concat();
+    let mut hooks = StatPath {
+        visible: [parent, b"/alias"].concat(),
+        alternate: None,
+        calls: 0,
+    };
+    for (alternate, tail, listed) in [
+        (None, b"/alias/".as_slice(), "alias/\r\n"),
+        (
+            Some(alternate.as_os_str().as_bytes().to_vec()),
+            b"/alias ",
+            "alias*\r\n",
+        ),
+    ] {
+        hooks.alternate = alternate;
+        assert_eq!(
+            complete_line(&input, &mut hooks),
+            ReadlineResult::Line([parent, tail].concat())
+        );
+        let (accepted, listing) = run_filename_rewrite(
+            &listing_input,
+            "possible-completions\nset mark-directories off\nset visible-stats on",
+            &mut hooks,
+        );
+        assert_eq!(accepted, ReadlineResult::Line(input.clone()));
+        assert_eq!(listing, listed);
+
+        let expected_directory_label = if hooks.alternate.is_some() {
+            "alias\r\n"
+        } else {
+            "alias/\r\n"
+        };
+        let (_, directory_listing) = run_filename_rewrite(
+            &listing_input,
+            "possible-completions\nset mark-directories on\nset visible-stats off",
+            &mut hooks,
+        );
+        assert_eq!(directory_listing, expected_directory_label);
+    }
+    assert!(hooks.calls > 0);
+}
+
+#[test]
 fn colored_stats_styles_annotated_filename_labels_before_markers() {
     const CHILD: &str = "SUSHLINE_COLORED_STATS_LABELS_TEST";
     if std::env::var_os(CHILD).is_none() {
@@ -3302,6 +3509,7 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
     struct RewriteFile {
         preserve_duplicates: bool,
         remove_directory: bool,
+        file_first: Option<bool>,
     }
     impl Hooks for RewriteFile {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
@@ -3316,6 +3524,9 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
         }
 
         fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            if matches!(name, b"alias" | b"raw-file") {
+                self.file_first.get_or_insert(name == b"raw-file");
+            }
             (name == b"raw-file").then(|| b"alias".to_vec())
         }
 
@@ -3325,9 +3536,10 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
             candidates: &mut Vec<CompletionCandidate>,
         ) {
             // Put the unchanged directory first regardless of read_dir order.
-            candidates.sort_by_key(|row| row.display.as_deref() != Some("alias/"));
             assert_eq!(candidates.len(), 2);
-            assert_eq!(candidates[0].display.as_deref(), Some("alias/"));
+            if self.file_first.take().unwrap() {
+                candidates.swap(0, 1);
+            }
             if self.remove_directory {
                 candidates.remove(0);
             }
@@ -3381,6 +3593,7 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
 fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
     struct Hook {
         mode: u8,
+        file_first: Option<bool>,
     }
     impl Hooks for Hook {
         fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
@@ -3395,6 +3608,9 @@ fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
         }
 
         fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            if matches!(name, b"alias" | b"raw-file") {
+                self.file_first.get_or_insert(name == b"raw-file");
+            }
             (name == b"raw-file").then(|| b"alias".to_vec())
         }
 
@@ -3404,9 +3620,10 @@ fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
             candidates: &mut Vec<CompletionCandidate>,
         ) {
             // Put the unchanged directory first regardless of read_dir order.
-            candidates.sort_by_key(|row| row.display.as_deref() != Some("alias/"));
             assert_eq!(candidates.len(), 2);
-            assert_eq!(candidates[0].display.as_deref(), Some("alias/"));
+            if self.file_first.take().unwrap() {
+                candidates.swap(0, 1);
+            }
             let alias_bytes = candidates[0].replacement.clone();
             match self.mode {
                 // A fresh push with the same spelling must not inherit the
@@ -3460,7 +3677,10 @@ fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
             ),
         ),
     ] {
-        let mut hooks = Hook { mode };
+        let mut hooks = Hook {
+            mode,
+            file_first: None,
+        };
         let (_, exported) = run_filename_rewrite(
             format!("{word}\x0f\r").as_bytes(),
             "export-completions\nset mark-directories on",

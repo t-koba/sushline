@@ -380,7 +380,7 @@ where
             return Ok(());
         }
 
-        let items = self.completion_display_items(response, word);
+        let items = self.completion_display_items(response, word, hooks);
         let display_items = CompletionDisplayItems::new(&items);
         let terminal_width = self.completion_display_width(state);
         if let Some(text) = hooks.display_completion_matches(CompletionDisplayContext {
@@ -422,6 +422,7 @@ where
         &mut self,
         state: &mut EditorState,
         byte: u8,
+        hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         let display = state
             .completion
@@ -452,7 +453,11 @@ where
                 b'y' | b'Y' | b' ' => {
                     // Geometry and filename decorations can change while waiting.
                     if let Some(filenames) = filenames {
-                        items = self.completion_display_items(&filenames.response, &filenames.word);
+                        items = self.completion_display_items(
+                            &filenames.response,
+                            &filenames.word,
+                            hooks,
+                        );
                     }
                     self.write_tracked_newline(state)?;
                     self.show_completion_items(
@@ -564,7 +569,12 @@ where
         self.terminal.flush()
     }
 
-    fn completion_display_items(&self, response: &CompletionResponse, word: &[u8]) -> Vec<String> {
+    fn completion_display_items(
+        &self,
+        response: &CompletionResponse,
+        word: &[u8],
+        hooks: &mut impl Hooks,
+    ) -> Vec<String> {
         let filename_options = response.options.filenames.then(|| self.filename_options());
         let colors = (response.options.filenames && self.variable_is_on("colored-stats"))
             .then(|| std::env::var("LS_COLORS").unwrap_or_default());
@@ -586,15 +596,17 @@ where
                 let label_end = item.len();
                 let metadata = candidate.filename_metadata();
                 if let Some(options) = &filename_options
+                    && options.mark_directories
+                    && !item.ends_with('/')
                     && !item.contains("\x1b[")
-                    && let Some(directory) = filename_directory_completion(
+                    && filename_directory_completion(
                         word,
                         candidate.replacement_bytes(),
                         options,
                         metadata,
+                        hooks,
                     )
-                    && directory.display_slash
-                    && !item.ends_with('/')
+                    .is_some()
                 {
                     item.push('/');
                 }
@@ -621,8 +633,12 @@ where
                 }
                 if self.variable_is_on("visible-stats")
                     && response.options.filenames
-                    && let Some(marker) =
-                        filename_visible_stats_marker(candidate.replacement_bytes(), metadata)
+                    && let Some(marker) = filename_visible_stats_marker(
+                        word,
+                        candidate.replacement_bytes(),
+                        metadata,
+                        hooks,
+                    )
                     && !item.ends_with(marker)
                 {
                     item.push(marker);

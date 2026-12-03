@@ -457,9 +457,19 @@ filename rows keep private filesystem metadata when the lookup word or entry
 was rewritten. Metadata belongs to the row: cloning, filtering, and sorting
 preserve it, and deduplication keeps the surviving row's metadata. `set_display`
 retains it; `set_replacement` drops it, and direct edits that change the original
-replacement bytes make it inapplicable. All three filename rewrite hooks default
-to `None` and leave application-provided candidates alone. The portable kind is
-not a general path-rewrite or stat hook for the built-in filesystem pipeline.
+replacement bytes make it inapplicable. The three discovery hooks default to
+`None` and leave application-provided candidates alone.
+
+Directory insertion and listing, `visible-stats`, and export classify filesystem
+candidates. `rewrite_filename_stat_path` receives the resolved candidate
+spelling, not the private lookup path. `None` preserves the cached filesystem
+kind or the default spelling-based classification; without cached metadata,
+visible stats continue to stat the replacement with trailing slashes removed.
+An explicit file kind bypasses the hook. Built-in directory labels retain their
+slash when `mark-directories` is on, regardless of `mark-symlinked-directories`.
+Listing decoration can add suffixes but does not rewrite labels, so alternate
+classification cannot remove an existing slash. `LS_COLORS` continues to use the
+original filename information, separate from these suffix checks.
 
 On insertion, `quote_completion` owns the spelling when it returns bytes.
 Only when it declines and filename quoting is enabled does

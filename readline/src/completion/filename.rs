@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 pub(super) struct DirectoryCompletion {
     pub(super) append_slash: bool,
-    pub(super) display_slash: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -20,14 +19,6 @@ pub(crate) enum FilenameMetadata {
         path: PathBuf,
         kind: CompletionFileKind,
     },
-}
-
-impl FilenameMetadata {
-    fn kind(&self) -> CompletionFileKind {
-        match *self {
-            Self::Annotated(kind) | Self::Filesystem { kind, .. } => kind,
-        }
-    }
 }
 
 impl CompletionCandidate {
@@ -140,7 +131,6 @@ impl CompletionFileKind {
         };
         Some(DirectoryCompletion {
             append_slash: opts.mark_directories && (!symlink || opts.mark_symlinked_directories),
-            display_slash: opts.mark_directories,
         })
     }
 }
@@ -209,7 +199,7 @@ fn complete_filenames_in_context_with_rewrite(
         .flatten();
     let lookup_word = rewritten.as_deref().unwrap_or(&context.word);
     if lookup_word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
-        return filename_response(Vec::new(), 0);
+        return filenames_response(Vec::new());
     }
     complete_filenames_with_tilde_context(
         lookup_word,
@@ -252,7 +242,7 @@ fn complete_filenames_with_tilde_context(
     let (dir_bytes, prefix, _) = split_word_path_bytes(&lookup_word);
     let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
     let Some(dir) = path_from_bytes(&dir_bytes) else {
-        return filename_response(Vec::new(), 0);
+        return filenames_response(Vec::new());
     };
     let locale_lowercase = if opts.ignore_case && opts.utf8_locale {
         opts.lc_ctype.as_deref().and_then(LocaleLowercase::new)
@@ -287,33 +277,54 @@ fn complete_filenames_with_tilde_context(
 
             let path = dir.join(os_name);
             let kind = CompletionFileKind::read(&path);
-            let directory = kind.directory(opts);
-            if directories_only && directory.is_none() {
+            let replacement = join_display_dir(&display_dir, name);
+            let metadata = FilenameMetadata::Filesystem {
+                path: path.clone(),
+                kind,
+            };
+            // Preserve directory suffixes in built-in candidate labels while
+            // applying the same path override used later for insertion and
+            // display. The cached kind remains the fallback when the hook
+            // declines or the platform path cannot be represented as bytes.
+            let classified_kind = if directories_only || opts.mark_directories {
+                filename_stat_kind(
+                    &display_word,
+                    &replacement,
+                    Some(&metadata),
+                    hooks,
+                    std::convert::identity,
+                    CompletionFileKind::read,
+                )
+                .unwrap_or(kind)
+            } else {
+                kind
+            };
+            let is_directory = classified_kind.directory(opts).is_some();
+            if directories_only && !is_directory {
                 continue;
             }
-            let replacement = join_display_dir(&display_dir, name);
-            let display = if let Some(directory) = directory {
-                directory_candidate_count += 1;
-                Some(directory_display(&filename_display_name(name), &directory))
-            } else {
-                (!display_dir.is_empty()).then(|| filename_display_name(name))
-            };
-            // Each row owns its filesystem metadata and original spelling, so
-            // filtering, sorting, deduplication, listing, insertion, menu, and
-            // export move the association with the row. Display-only edits
-            // retain it; any replacement change fails closed to spelling stats.
+            directory_candidate_count += usize::from(is_directory);
+            let display = (is_directory || !display_dir.is_empty()).then(|| {
+                let mut label = filename_display_name(name);
+                if is_directory && opts.mark_directories {
+                    label.push('/');
+                }
+                label
+            });
             if rewritten_lookup || name != original {
                 candidates.push(CompletionCandidate::filename_candidate(
                     replacement,
                     display,
-                    FilenameMetadata::Filesystem { path, kind },
+                    metadata,
                 ));
             } else {
                 candidates.push(CompletionCandidate::new(replacement, display));
             }
         }
     }
-    filename_response(candidates, directory_candidate_count)
+    let mut response = filenames_response(candidates);
+    response.options.nospace = directory_candidate_count == 1 && response.candidates.len() == 1;
+    response
 }
 
 fn expand_filename_lookup_word(
@@ -344,7 +355,14 @@ fn expand_filename_lookup_word(
 }
 
 pub(crate) fn filenames_response(candidates: Vec<CompletionCandidate>) -> CompletionResponse {
-    filename_response(candidates, 0)
+    CompletionResponse {
+        candidates,
+        options: crate::completion::CompletionOptions {
+            filenames: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 pub(crate) fn filename_matches_response(matches: Vec<Vec<u8>>) -> CompletionResponse {
@@ -354,22 +372,6 @@ pub(crate) fn filename_matches_response(matches: Vec<Vec<u8>>) -> CompletionResp
             .map(CompletionCandidate::plain)
             .collect(),
     )
-}
-
-fn filename_response(
-    candidates: Vec<CompletionCandidate>,
-    directory_candidate_count: usize,
-) -> CompletionResponse {
-    let single_directory = candidates.len() == 1 && directory_candidate_count == 1;
-    CompletionResponse {
-        common_prefix: None,
-        candidates,
-        options: crate::completion::CompletionOptions {
-            filenames: true,
-            nospace: single_directory,
-            ..Default::default()
-        },
-    }
 }
 
 fn is_path_separator(byte: u8) -> bool {
@@ -597,35 +599,76 @@ pub(crate) fn ls_color_code_from_spec(
     fallback
 }
 
+fn filename_stat_kind(
+    word: &[u8],
+    replacement: &[u8],
+    metadata: Option<&FilenameMetadata>,
+    hooks: &mut dyn Hooks,
+    default_path: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
+    read_kind: impl FnOnce(&Path) -> CompletionFileKind,
+) -> Option<CompletionFileKind> {
+    let cached_kind = match metadata {
+        Some(FilenameMetadata::Annotated(kind)) => return Some(*kind),
+        Some(FilenameMetadata::Filesystem { kind, .. }) => Some(*kind),
+        None => None,
+    };
+    let path = completion_replacement_path(word, replacement);
+    if let Some(bytes) = path
+        .as_deref()
+        .and_then(|path| os_str_to_completion_bytes(path.as_os_str()))
+        && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes)
+    {
+        return Some(read_kind(&path_from_bytes(&alternate)?));
+    }
+    cached_kind.or_else(|| Some(read_kind(&default_path(path)?)))
+}
+
 pub(super) fn filename_directory_completion(
     word: &[u8],
     replacement: &[u8],
     opts: &FilenameOptions,
     metadata: Option<&FilenameMetadata>,
+    hooks: &mut impl Hooks,
 ) -> Option<DirectoryCompletion> {
-    match metadata {
-        Some(metadata) => metadata.kind().directory(opts),
-        None => CompletionFileKind::read(&completion_replacement_path(word, replacement)?)
-            .directory(opts),
-    }
+    filename_stat_kind(
+        word,
+        replacement,
+        metadata,
+        hooks,
+        std::convert::identity,
+        CompletionFileKind::read,
+    )?
+    .directory(opts)
 }
 
 pub(crate) fn filename_visible_stats_marker(
+    word: &[u8],
     replacement: &[u8],
     metadata: Option<&FilenameMetadata>,
+    hooks: &mut impl Hooks,
 ) -> Option<char> {
-    match metadata {
-        Some(metadata) => metadata.kind().visible_stats_marker(),
-        None => {
+    filename_stat_kind(
+        word,
+        replacement,
+        metadata,
+        hooks,
+        |_| {
+            // Only the hook uses the typed directory. By default visible stats
+            // stat the replacement itself, ignoring any trailing slashes.
             let end = replacement
                 .iter()
                 .rposition(|byte| *byte != b'/')
                 .map_or(0, |pos| pos + 1);
-            let path = path_from_bytes(&expand_tilde_bytes(&replacement[..end]))?;
-            CompletionFileKind::from_metadata(&path.symlink_metadata().ok()?, || false)
-                .visible_stats_marker()
-        }
-    }
+            path_from_bytes(&expand_tilde_bytes(&replacement[..end]))
+        },
+        |path| {
+            path.symlink_metadata()
+                .map_or(CompletionFileKind::Other, |metadata| {
+                    CompletionFileKind::from_metadata(&metadata, || false)
+                })
+        },
+    )?
+    .visible_stats_marker()
 }
 
 pub(super) fn escape_filename_control_bytes(bytes: &[u8]) -> Vec<u8> {
@@ -685,11 +728,6 @@ pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
 #[cfg(not(unix))]
 pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(bytes).ok().map(PathBuf::from)
-}
-
-fn directory_display(name: &str, directory: &DirectoryCompletion) -> String {
-    let suffix = if directory.display_slash { "/" } else { "" };
-    format!("{name}{suffix}")
 }
 
 fn ls_colors_glob_match(pattern: &str, value: &str) -> bool {
@@ -1366,7 +1404,7 @@ mod tests {
         assert!(response.candidates[0].replacement_bytes() == expected);
         assert_eq!(response.candidates[0].display.as_deref(), Some("folder/"));
         assert!(response.options.nospace);
-        assert!(filename_directory_completion(&word, &expected, &opts, None).is_some());
+        assert!(filename_directory_completion(&word, &expected, &opts, None, &mut ()).is_some());
     }
 
     #[cfg(windows)]
@@ -1391,11 +1429,11 @@ mod tests {
                 completion_replacement_path(&word, replacement).unwrap(),
                 dir.path().join("folder")
             );
-            let marking = filename_directory_completion(&word, replacement, &opts, None).unwrap();
+            let marking =
+                filename_directory_completion(&word, replacement, &opts, None, &mut ()).unwrap();
             assert!(marking.append_slash);
-            assert!(marking.display_slash);
         }
-        assert!(filename_directory_completion(&word, b"file.txt", &opts, None).is_none());
+        assert!(filename_directory_completion(&word, b"file.txt", &opts, None, &mut ()).is_none());
         assert_eq!(
             filename_display_name(&format!("{parent}\\folder\\").into_bytes()),
             "folder"
@@ -1416,7 +1454,8 @@ mod tests {
                 &alias_word,
                 &alias,
                 &opts,
-                response.candidates[0].filename_metadata()
+                response.candidates[0].filename_metadata(),
+                &mut (),
             )
             .unwrap()
             .append_slash
@@ -1426,9 +1465,9 @@ mod tests {
         let response = complete_directories_bytes(&word, &opts);
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
         assert_eq!(response.candidates[0].display.as_deref(), Some("folder"));
-        let marking = filename_directory_completion(&word, b"folder", &opts, None).unwrap();
+        let marking =
+            filename_directory_completion(&word, b"folder", &opts, None, &mut ()).unwrap();
         assert!(!marking.append_slash);
-        assert!(!marking.display_slash);
     }
 
     #[cfg(unix)]

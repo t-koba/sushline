@@ -104,7 +104,7 @@ where
                 let Some((&byte, rest)) = bytes.split_first() else {
                     return Ok(EditorOutcome::Continue);
                 };
-                self.handle_completion_byte(state, byte)?;
+                self.handle_completion_byte(state, byte, hooks)?;
                 if state.completion.display.is_none()
                     && !state.input.interrupted
                     && let Some(outcome) = self.resume_command_after_completion(state, hooks)?

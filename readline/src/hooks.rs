@@ -282,12 +282,27 @@ pub trait Hooks {
         None
     }
 
+    /// Rewrites the shell-dequoted filename word used for built-in filesystem
+    /// lookup.
+    ///
+    /// Called only when built-in filename or directory lookup is selected
+    /// after any applicable programmable or application-default provider
+    /// declines. The returned bytes affect path
+    /// and prefix matching only; the original line, completion context, source
+    /// range, quote metadata, and inserted directory spelling are unchanged.
+    /// Return `None` to use the original word (the default).
+    fn rewrite_filename_lookup_word(&mut self, _word: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Rewrites the dequoted filename component before built-in filesystem
     /// prefix matching, like GNU Readline's `rl_completion_rewrite_hook`.
     ///
     /// Return `None` to match the original component (the default). The
     /// directory being searched is unchanged, matches retain their filesystem
-    /// spellings, and application-provided candidates are not rewritten.
+    /// spellings, and application-provided candidates are not rewritten. When
+    /// both rewrite hooks apply, this receives the basename after lookup-word
+    /// rewriting and path splitting.
     fn rewrite_filename_prefix(&mut self, _filename: &[u8]) -> Option<Vec<u8>> {
         None
     }

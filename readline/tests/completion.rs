@@ -3038,6 +3038,192 @@ fn filename_rewrite_only_matches_builtin_fallback_candidates() {
     }
 }
 
+#[derive(Default)]
+struct FilenameLookupRewrite {
+    rewritten_word: Option<Vec<u8>>,
+    complete_response: Option<CompletionResponse>,
+    default_response: Option<CompletionResponse>,
+    seen: Vec<Vec<u8>>,
+    context: Option<CompletionContext>,
+}
+
+impl Hooks for FilenameLookupRewrite {
+    fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        self.context = Some(request.context);
+        self.complete_response.clone()
+    }
+
+    fn default_complete(&mut self, _: &CompletionRequest) -> Option<CompletionResponse> {
+        self.default_response.clone()
+    }
+
+    fn rewrite_filename_lookup_word(&mut self, word: &[u8]) -> Option<Vec<u8>> {
+        self.seen.push(word.to_vec());
+        self.rewritten_word.clone()
+    }
+}
+
+#[test]
+fn filename_lookup_word_rewrite_preserves_source_and_candidate_spelling() {
+    let directory = tempfile::tempdir().unwrap();
+    for name in ["real-one", "real-two"] {
+        std::fs::write(directory.path().join(name), "").unwrap();
+    }
+    std::fs::create_dir(directory.path().join("real-folder")).unwrap();
+    let lookup = directory
+        .path()
+        .join("real-")
+        .to_string_lossy()
+        .as_bytes()
+        .to_vec();
+
+    let mut hooks = FilenameLookupRewrite {
+        rewritten_word: Some(lookup),
+        ..Default::default()
+    };
+    let (accepted, listing) =
+        run_filename_rewrite(b"'@/typed-name\x0f\r", "export-completions", &mut hooks);
+    assert_eq!(accepted, ReadlineResult::Line(b"'@/typed-name".to_vec()));
+    assert_eq!(hooks.seen, [b"@/typed-name".to_vec()]);
+    let context = hooks.context.expect("programmable completion context");
+    assert_eq!(context.line, b"'@/typed-name");
+    assert_eq!(context.word, b"@/typed-name");
+    assert_eq!(context.word_start, 0);
+    assert_eq!(context.word_end, 13);
+    assert_eq!(context.quote_character, Some('\''));
+    assert!(context.found_quote);
+    assert_eq!(
+        listing,
+        "4\n@/typed-name\n0:13\n@/real-\n@/real-folder\n@/real-one\n@/real-two\n"
+    );
+
+    let mut hooks = FilenameLookupRewrite {
+        rewritten_word: Some(
+            directory
+                .path()
+                .join("real-")
+                .to_string_lossy()
+                .as_bytes()
+                .to_vec(),
+        ),
+        complete_response: Some(CompletionResponse {
+            options: CompletionOptions {
+                dirnames: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let (accepted, listing) =
+        run_filename_rewrite(b"@/typed-name\x0f\r", "export-completions", &mut hooks);
+    assert_eq!(accepted, ReadlineResult::Line(b"@/typed-name".to_vec()));
+    assert_eq!(hooks.seen, [b"@/typed-name".to_vec()]);
+    assert!(listing.contains("@/real-folder"));
+    assert!(!listing.contains("@/real-one"));
+
+    let default_directory = tempfile::tempdir().unwrap();
+    for name in ["plain-one", "plain-two"] {
+        std::fs::write(default_directory.path().join(name), "").unwrap();
+    }
+    let default_word = default_directory
+        .path()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let default_word = format!("{default_word}/plain");
+    let input = format!("'{default_word}\x0f\r");
+    let mut hooks = FilenameLookupRewrite::default();
+    let (accepted, listing) =
+        run_filename_rewrite(input.as_bytes(), "export-completions", &mut hooks);
+    assert_eq!(
+        accepted,
+        ReadlineResult::Line(input.as_bytes()[..input.len() - 2].to_vec())
+    );
+    assert_eq!(hooks.seen, [default_word.as_bytes().to_vec()]);
+    assert!(listing.contains(&format!(
+        "{default_word}-\n{default_word}-one\n{default_word}-two\n"
+    )));
+
+    let mut hooks = FilenameLookupRewrite {
+        rewritten_word: Some(
+            directory
+                .path()
+                .join("real-")
+                .to_string_lossy()
+                .as_bytes()
+                .to_vec(),
+        ),
+        ..Default::default()
+    };
+    let (accepted, _) =
+        run_filename_rewrite(b"@/typed-name\x0f\t\r", "export-completions", &mut hooks);
+    assert_eq!(accepted, ReadlineResult::Line(b"@/real-".to_vec()));
+    assert_eq!(
+        hooks.seen,
+        [b"@/typed-name".to_vec(), b"@/typed-name".to_vec()]
+    );
+}
+
+#[test]
+fn filename_lookup_word_rewrite_runs_only_for_builtin_fallbacks() {
+    let app_candidate = CompletionCandidate {
+        replacement: b"from-app".to_vec(),
+        display: None,
+    };
+    for (complete_response, default_response) in [
+        (
+            Some(CompletionResponse {
+                candidates: vec![app_candidate.clone()],
+                ..Default::default()
+            }),
+            None,
+        ),
+        (
+            Some(CompletionResponse {
+                options: CompletionOptions {
+                    bashdefault: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            Some(CompletionResponse {
+                candidates: vec![app_candidate.clone()],
+                ..Default::default()
+            }),
+        ),
+        (
+            Some(CompletionResponse {
+                candidates: vec![app_candidate],
+                options: CompletionOptions {
+                    plusdirs: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            None,
+        ),
+    ] {
+        let mut hooks = FilenameLookupRewrite {
+            rewritten_word: Some(b"rewritten".to_vec()),
+            complete_response,
+            default_response,
+            ..Default::default()
+        };
+        run_filename_rewrite(b"typed-name\x0f\r", "export-completions", &mut hooks);
+        assert!(
+            hooks.seen.is_empty(),
+            "application candidates must not be rewritten"
+        );
+    }
+
+    let mut hooks = FilenameLookupRewrite {
+        rewritten_word: Some(b"rewritten".to_vec()),
+        ..Default::default()
+    };
+    run_filename_rewrite(b"typed-name\x0f\r", "export-completions", &mut hooks);
+    assert_eq!(hooks.seen, [b"typed-name".to_vec()]);
+}
+
 #[test]
 fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
     struct Hook;

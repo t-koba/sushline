@@ -2,6 +2,7 @@ use crate::completion::{CompletionCandidate, CompletionContext, CompletionRespon
 use crate::hooks::Hooks;
 use crate::locale::LocaleLowercase;
 use crate::variables::Variables;
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,16 @@ pub(crate) fn complete_filenames_bytes(
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
-    complete_filenames_with_tilde_context(word, opts, LeadingTildeContext::Unquoted, hooks)
+    let rewritten = hooks.rewrite_filename_lookup_word(word);
+    let lookup_word = rewritten.as_deref().unwrap_or(word);
+    complete_filenames_with_tilde_context(
+        lookup_word,
+        word,
+        opts,
+        LeadingTildeContext::Unquoted,
+        hooks,
+        false,
+    )
 }
 
 pub(crate) fn complete_filenames_in_context(
@@ -49,52 +59,63 @@ pub(crate) fn complete_filenames_in_context(
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
+    complete_filenames_in_context_with_rewrite(context, opts, hooks, true, false)
+}
+
+fn complete_filenames_in_context_with_rewrite(
+    context: &CompletionContext,
+    opts: &FilenameOptions,
+    hooks: &mut dyn Hooks,
+    allow_lookup_rewrite: bool,
+    directories_only: bool,
+) -> CompletionResponse {
     let tilde_context = leading_tilde_context(context);
-    if context.word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
+    let rewritten = allow_lookup_rewrite
+        .then(|| hooks.rewrite_filename_lookup_word(&context.word))
+        .flatten();
+    let lookup_word = rewritten.as_deref().unwrap_or(&context.word);
+    if lookup_word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
         return filename_response(Vec::new(), 0);
     }
-    complete_filenames_with_tilde_context(&context.word, opts, tilde_context, hooks)
+    complete_filenames_with_tilde_context(
+        lookup_word,
+        &context.word,
+        opts,
+        tilde_context,
+        hooks,
+        directories_only,
+    )
 }
 
 fn complete_filenames_with_tilde_context(
     word: &[u8],
+    display_word_source: &[u8],
     opts: &FilenameOptions,
     tilde_context: LeadingTildeContext,
     hooks: &mut dyn Hooks,
+    directories_only: bool,
 ) -> CompletionResponse {
     // In the measured Bash 5.3 cases, an unquoted ~/ resolves against HOME
     // for lookup regardless of expand-tilde, while the option controls whether
     // that expanded path is inserted. A quoted ~/ also resolves and inserts
     // the HOME path with the option off. Escaped leading tilde paths are not
     // expanded by the context-aware entry point.
-    let expands_leading_tilde =
-        word.starts_with(b"~/") && !matches!(tilde_context, LeadingTildeContext::Escaped);
-    // Bash leaves slashless tilde words (bare `~` and the measured named-user
-    // form) alone during filename completion, regardless of expand-tilde. The
-    // measured named-user slash-path lookup resolves `~user/...`; generic
-    // expansion omits an empty suffix, so preserve the final slash for the
-    // filename lookup of `~user/` without changing generic expansion.
-    let is_slashless_tilde = word.starts_with(b"~") && !word.contains(&b'/');
-    let is_named_user_path = is_named_user_tilde_path(word);
-    let mut lookup_word = if tilde_context != LeadingTildeContext::Escaped
-        && ((opts.expand_tilde && !is_slashless_tilde)
-            || expands_leading_tilde
-            || is_named_user_path)
-    {
-        expand_tilde_bytes(word)
-    } else {
-        word.to_vec()
-    };
-    if is_named_user_path && word.ends_with(b"/") && !lookup_word.ends_with(b"/") {
-        lookup_word.push(b'/');
-    }
+    let lookup_word = expand_filename_lookup_word(word, opts, tilde_context);
     let display_word = if opts.expand_tilde || tilde_context == LeadingTildeContext::Quoted {
-        lookup_word.as_slice()
+        if word == display_word_source {
+            Cow::Borrowed(lookup_word.as_slice())
+        } else {
+            Cow::Owned(expand_filename_lookup_word(
+                display_word_source,
+                opts,
+                tilde_context,
+            ))
+        }
     } else {
-        word
+        Cow::Borrowed(display_word_source)
     };
     let (dir_bytes, prefix, _) = split_word_path_bytes(&lookup_word);
-    let (_, _, display_dir) = split_word_path_bytes(display_word);
+    let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
     let Some(dir) = path_from_bytes(&dir_bytes) else {
         return filename_response(Vec::new(), 0);
     };
@@ -134,6 +155,7 @@ fn complete_filenames_with_tilde_context(
                 &name_bytes,
                 &entry.path(),
                 opts,
+                directories_only,
             );
         }
 
@@ -157,11 +179,39 @@ fn complete_filenames_with_tilde_context(
                     name_bytes,
                     &dir.join(name),
                     opts,
+                    directories_only,
                 );
             }
         }
     }
     filename_response(candidates, directory_candidate_count)
+}
+
+fn expand_filename_lookup_word(
+    word: &[u8],
+    opts: &FilenameOptions,
+    tilde_context: LeadingTildeContext,
+) -> Vec<u8> {
+    let expands_leading_tilde =
+        word.starts_with(b"~/") && !matches!(tilde_context, LeadingTildeContext::Escaped);
+    // Bash leaves slashless tilde words alone during filename completion.
+    // Named-user slash paths are the measured exception; preserve their final
+    // slash for `~user/` without changing generic tilde expansion.
+    let is_slashless_tilde = word.starts_with(b"~") && !word.contains(&b'/');
+    let is_named_user_path = is_named_user_tilde_path(word);
+    let mut expanded = if tilde_context != LeadingTildeContext::Escaped
+        && ((opts.expand_tilde && !is_slashless_tilde)
+            || expands_leading_tilde
+            || is_named_user_path)
+    {
+        expand_tilde_bytes(word)
+    } else {
+        word.to_vec()
+    };
+    if is_named_user_path && word.ends_with(b"/") && !expanded.ends_with(b"/") {
+        expanded.push(b'/');
+    }
+    expanded
 }
 
 fn push_filename_candidate(
@@ -171,10 +221,14 @@ fn push_filename_candidate(
     name_bytes: &[u8],
     path: &Path,
     opts: &FilenameOptions,
+    directories_only: bool,
 ) {
+    let directory = directory_completion(path, opts);
+    if directories_only && directory.is_none() {
+        return;
+    }
     let name = filename_display_name(name_bytes);
     let replacement_bytes = join_display_dir(display_dir, name_bytes);
-    let directory = directory_completion(path, opts);
     if directory.is_some() {
         *directory_candidate_count += 1;
     }
@@ -258,35 +312,23 @@ pub(crate) fn complete_directories_bytes(
     word: &[u8],
     opts: &FilenameOptions,
 ) -> CompletionResponse {
-    filter_directory_candidates(complete_filenames_bytes(word, opts, &mut ()), word, opts)
+    complete_filenames_with_tilde_context(
+        word,
+        word,
+        opts,
+        LeadingTildeContext::Unquoted,
+        &mut (),
+        true,
+    )
 }
 
 pub(crate) fn complete_directories_in_context(
     context: &CompletionContext,
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
+    allow_lookup_rewrite: bool,
 ) -> CompletionResponse {
-    filter_directory_candidates(
-        complete_filenames_in_context(context, opts, hooks),
-        &context.word,
-        opts,
-    )
-}
-
-fn filter_directory_candidates(
-    mut response: CompletionResponse,
-    word: &[u8],
-    opts: &FilenameOptions,
-) -> CompletionResponse {
-    response.candidates.retain(|candidate| {
-        candidate
-            .replacement_bytes()
-            .last()
-            .is_some_and(|byte| is_path_separator(*byte))
-            || filename_directory_completion(word, candidate.replacement_bytes(), opts).is_some()
-    });
-    response.options.nospace = response.candidates.len() == 1;
-    response
+    complete_filenames_in_context_with_rewrite(context, opts, hooks, allow_lookup_rewrite, true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

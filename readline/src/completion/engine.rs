@@ -215,6 +215,7 @@ where
                         &filename_context,
                         &self.filename_options(),
                         hooks,
+                        true,
                     );
                 }
                 builtin_filename_fallback |=
@@ -227,8 +228,13 @@ where
             // callback replacements full-word, while matching these built-in
             // directory candidates against the active filename segment.
             response.candidates.extend(
-                complete_directories_in_context(&filename_context, &self.filename_options(), hooks)
-                    .candidates,
+                complete_directories_in_context(
+                    &filename_context,
+                    &self.filename_options(),
+                    hooks,
+                    empty_application_response,
+                )
+                .candidates,
             );
             builtin_filename_fallback |= empty_application_response;
         }

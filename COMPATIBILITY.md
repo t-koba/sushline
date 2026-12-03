@@ -41,10 +41,12 @@ as bytes; tested line-ending behavior does not imply general CRLF support.
 The editor handles candidate insertion, listing and pagination, menu cycling,
 filename completion, and built-in quoting. Rust hooks can supply programmable
 and application-default candidates, name sources, word boundaries, and quoting
-or glob policy. `Hooks::rewrite_filename_prefix` can change the prefix used by
-built-in filesystem completion without changing the directory or match
-spellings. `export-completions` reports candidates and a byte range; paired cases check
-its records and the accepted line.
+or glob policy. `Hooks::rewrite_filename_lookup_word` can transform the
+shell-dequoted word used only for built-in filesystem lookup; it does not change
+the source line, replacement range, or the directory spelling shown in results.
+`Hooks::rewrite_filename_prefix` remains available for basename-prefix matching.
+`export-completions` reports candidates and a byte range; paired cases check its
+records and the accepted line.
 
 #### Exported filename suffixes
 
@@ -393,25 +395,33 @@ prefix, while `Some(empty)` suppresses common-prefix insertion. Public tests:
 `Hooks::command_names`, `Hooks::user_names`, `Hooks::host_names`, and
 `Hooks::variable_names` supply their completion sources;
 `Hooks::named_command_names` supplies names to the `execute-named-command`
-prompt. Other hooks filter candidates through `Hooks::filter_completion_candidates` and
-rewrite the built-in filename lookup prefix with `Hooks::rewrite_filename_prefix`, quote with
-`Hooks::quote_completion`, expand globs with `Hooks::glob_expand`, and replace
-the match-list display with `Hooks::display_completion_matches`. Candidate
-filtering runs after fallback and completion-option rewriting but before
-sorting, deduplication, display, or insertion; it also filters built-in filename,
-dynamic-history, and `dabbrev-expand` matches. It can mutate returned candidates
-at that stage, but only after providers or filesystem matching have produced
-them, so it is not a pre-comparison rewrite of directory entries.
-`rewrite_filename_prefix` changes the already-dequoted filename component only
-for built-in filesystem lookup, a narrow counterpart to
-`rl_completion_rewrite_hook`; it does not rewrite arbitrary completion words or
-affect custom providers. There is no directory/stat hook
+prompt. Other hooks filter candidates through `Hooks::filter_completion_candidates`,
+rewrite built-in filename lookup with `Hooks::rewrite_filename_lookup_word` or
+`Hooks::rewrite_filename_prefix`, quote with `Hooks::quote_completion`, expand
+globs with `Hooks::glob_expand`, and replace the match-list display with
+`Hooks::display_completion_matches`. Candidate filtering runs after fallback and
+completion-option rewriting but before sorting, deduplication, display, or
+insertion; it also filters built-in filename, dynamic-history, and
+`dabbrev-expand` matches. It can mutate returned candidates at that stage, but
+only after providers or filesystem matching have produced them, so it is not a
+pre-comparison rewrite of directory entries.
+`rewrite_filename_lookup_word` receives the whole shell-dequoted filename word
+only when built-in filesystem lookup is selected after any applicable
+programmable or application-default provider declines. Its returned bytes affect
+lookup paths and prefixes only; the request, byte range, quote metadata, and
+candidate spellings are not rewritten. Results retain filesystem basenames and
+the original typed directory spelling; `None` preserves the default.
+`rewrite_filename_prefix` then changes
+only the already-dequoted basename prefix, without changing the directory or
+match spellings; it is a narrow counterpart to
+`rl_completion_rewrite_hook`. Neither hook rewrites application-provided
+candidates or arbitrary completion words. There is no directory/stat hook
 (`rl_directory_completion_hook`, `rl_directory_rewrite_hook`,
 `rl_filename_stat_hook`), no `rl_filename_rewrite_hook`-style pre-comparison
 filesystem-entry rewrite, and no general pre-generation word rewrite. There is also
-no per-response control of parser-selected quote metadata. Dequoting, quoted-
-position, pre-comparison rewriting, and parser-metadata controls remain medium-
-priority gaps for application-specific syntax or filesystem encodings.
+no per-byte dequoting or quoted-position policy and no per-response control of
+parser-selected quote metadata. Those controls remain medium-priority gaps for
+application-specific syntax or filesystem encodings.
 Directory/stat metadata is lower priority because custom providers can choose
 candidate sets, but cannot change the built-in path metadata pipeline.
 

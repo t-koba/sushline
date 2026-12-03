@@ -415,10 +415,19 @@ metadata rules as additional quote syntax. Editing and shell-word commands do
 not use these new policies; raw dynamic-history and spell-correction prefixes
 still use the break set and quoted-break predicate only.
 
-Filename lookup may rewrite its dequoted component before matching. On
-insertion, `quote_completion` owns the spelling when it returns bytes. Only
-when it declines and filename quoting is enabled does `filename_quote_characters`
-add bytes to the backslash-escaping pass for unquoted filename candidates.
+When built-in filesystem completion is selected after any applicable
+programmable or application-default provider declines,
+`rewrite_filename_lookup_word` may transform the full
+shell-dequoted word used for path and prefix matching. The returned bytes do
+not change the request, source range, quote metadata, or candidate spellings;
+results retain filesystem basenames and the typed directory spelling. `None`
+preserves the default. The narrower
+`rewrite_filename_prefix` hook still transforms only the basename prefix after
+the directory is selected. Neither hook rewrites application-provided
+candidates. On insertion, `quote_completion` owns the spelling when it returns
+bytes. Only when it declines and filename quoting is enabled does
+`filename_quote_characters` add bytes to the backslash-escaping pass for
+unquoted filename candidates.
 Existing shell escapes and quoted spellings, including the single-quoted
 line-feed fallback, are unchanged. The default adds no escapes.
 

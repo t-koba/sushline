@@ -248,8 +248,10 @@ in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 (including the invocation key and keymap), plus a `CommandEditor` to queue text
 edits, `message`, or `accept_line`. Operations apply in order after the hook
 returns and stop at acceptance. Text edits cover insertion, deletion, and
-replacement in editor-owned undo groups. Application commands are Rust hook
-names, not C function pointers; the hook receives no mutable editor or terminal
+replacement in editor-owned undo groups; they are not kill commands. Deleting
+bytes through `CommandEditor` does not populate the editor kill ring for a later
+built-in yank. Application commands are Rust hook names, not C function
+pointers; the hook receives no mutable editor or terminal
 handle. A host can send key bytes through `ReadLineSession::feed`, but an
 application command cannot invoke another named command, synchronously read a
 further key (`rl_read_key`), ring the bell (`rl_ring_bell`), or directly request

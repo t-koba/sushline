@@ -926,6 +926,14 @@ fn nested_read_starts_below_the_suspended_outer_edit() {
     drop(nested);
 
     let mut outer = suspended.resume().unwrap();
+    let transcript = output.lock().unwrap().clone();
+    assert_clean_row_before_prompt(&transcript, "nested> inner", "outer> draft");
+    let nested_end = transcript.find("nested> inner").unwrap() + "nested> inner".len();
+    let outer_prompt = nested_end + transcript[nested_end..].find("outer> draft").unwrap();
+    assert_eq!(
+        transcript[nested_end..outer_prompt].matches("\r\n").count(),
+        1
+    );
     assert_eq!(
         outer
             .snapshot()
@@ -936,6 +944,38 @@ fn nested_read_starts_below_the_suspended_outer_edit() {
         outer.feed(bytes(b"\x05!\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"draft!".to_vec()))
     );
+}
+
+#[test]
+fn dropping_a_pending_nested_read_leaves_a_clean_row_before_the_outer_prompt() {
+    for columns in [80, 10] {
+        let mut editor = editor(24);
+        editor.terminal_mut().columns = columns;
+        let output = editor.terminal_mut().capture_output();
+        let mut hooks = ();
+        let mut outer = editor
+            .start_read_line(Prompt::new("outer> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            outer.feed(bytes(b"draft"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        let mut suspended = outer.suspend().unwrap();
+
+        let mut nested = suspended
+            .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            nested.feed(bytes(b"cancelled"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        drop(nested);
+
+        let outer = suspended.resume().unwrap();
+        let transcript = output.lock().unwrap().clone();
+        assert_clean_row_before_prompt(&transcript, "nested> cancelled", "outer> draft");
+        assert_eq!(outer.snapshot().unwrap().line, b"draft");
+    }
 }
 
 #[test]

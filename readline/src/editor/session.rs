@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 /// Create it with [`Editor::start_read_line`]. It borrows the editor and owns
 /// prompt rendering and terminal modes until it completes, fails, or is dropped.
 /// It never calls [`TerminalIo::read_event`]; the host produces the events.
-/// Terminal output and hooks still run synchronously. This is not a `Future` and
-/// does not register a waker.
+/// Terminal output and hooks still run synchronously. Dropping a pending session
+/// leaves the cursor below its rendered display before restoring the terminal.
+/// This is not a `Future` and does not register a waker.
 #[must_use = "dropping an active session cancels the read"]
 pub struct ReadLineSession<'a, T: TerminalIo> {
     active: Option<ActiveRead<'a, T>>,
@@ -388,6 +389,21 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             read.cleanup.finish()?;
         }
         Ok(result)
+    }
+}
+
+impl<T: TerminalIo> Drop for ReadLineSession<'_, T> {
+    fn drop(&mut self) {
+        let Some(active) = self.active.as_mut() else {
+            return;
+        };
+        if active.cleanup.armed {
+            let _ = active
+                .cleanup
+                .editor
+                .move_below_rendered_line(&mut active.state);
+            let _ = active.cleanup.editor.terminal.flush();
+        }
     }
 }
 

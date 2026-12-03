@@ -247,7 +247,9 @@ result is observable without a callback.
 `SuspendedReadLine` token. The host can start a second `ReadLineSession` on the
 same editor, complete or drop it, then call `resume` to redraw and continue the
 outer raw-byte line, point, mark, keymap/mode, and history cursor. Suspension
-finalizes the current display before the nested prompt; a pending completion
+finalizes the current display before the nested prompt; dropping a pending
+nested session also finalizes its display before the outer prompt is redrawn, while
+a completed nested read does not add an extra row. A pending completion
 confirmation or pager prompt remains unadvanced and is redrawn on resume.
 Pending input, macro replay, and events are isolated during the nested read
 and restored ahead of its leftovers; history uses the same editor and auto-add

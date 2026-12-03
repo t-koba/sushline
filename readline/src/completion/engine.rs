@@ -134,6 +134,39 @@ where
         Ok(())
     }
 
+    /// Generate and display possible completions without confirmation, as an
+    /// application-command list operation. Configured paging remains active.
+    pub(crate) fn list_completions(
+        &mut self,
+        state: &mut EditorState,
+        key: &[u8],
+        hooks: &mut impl Hooks,
+    ) -> Result<(), ReadlineError> {
+        state.completion.menu_completion = None;
+        if self.variable_is_on("disable-completion") {
+            self.ding()?;
+            return Ok(());
+        }
+
+        let mut edit = self.completion_edit(state, hooks);
+        let response = self.completion_response(
+            state,
+            key,
+            CompletionType::PossibleCompletions,
+            &mut edit,
+            hooks,
+        );
+        self.display_completions_for_word_without_query_with_matches(
+            state,
+            &response,
+            &edit.word_bytes,
+            &edit.filename_matches,
+            hooks,
+        )?;
+        state.completion.last_completion = Some(response);
+        Ok(())
+    }
+
     pub(super) fn completion_response(
         &mut self,
         state: &EditorState,

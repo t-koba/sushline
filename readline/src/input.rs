@@ -83,34 +83,54 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let mut bytes = bytes;
-        // A request takes one byte before any keymap or Meta interpretation.
-        // Iterate here too: a buffered key mismatch can have several bytes
-        // left and each callback can request the next one.
-        while state.input.command_key.is_some() {
-            let Some((&byte, rest)) = bytes.split_first() else {
-                return Ok(EditorOutcome::Continue);
-            };
-            let outcome = self.resume_application_command(state, Some(byte), hooks)?;
-            if !matches!(outcome, EditorOutcome::Continue) {
-                state.input.key_dispatch_remainder.extend_from_slice(rest);
+        // Command-key requests and completion displays consume input before
+        // keymap dispatch. Listing can suspend the remaining command frames
+        // behind a configured pager, so resume them in this same iterative
+        // loop when that display ends.
+        loop {
+            if state.input.command_key.is_some() {
+                let Some((&byte, rest)) = bytes.split_first() else {
+                    return Ok(EditorOutcome::Continue);
+                };
+                let outcome = self.resume_application_command(state, Some(byte), hooks)?;
+                if !matches!(outcome, EditorOutcome::Continue) {
+                    state.input.key_dispatch_remainder.extend_from_slice(rest);
+                    return Ok(outcome);
+                }
+                bytes = rest;
+                continue;
+            }
+            if state.completion.display.is_some() {
+                let Some((&byte, rest)) = bytes.split_first() else {
+                    return Ok(EditorOutcome::Continue);
+                };
+                self.handle_completion_byte(state, byte)?;
+                if state.completion.display.is_none() && !state.input.interrupted {
+                    if let Some(outcome) = self.resume_command_after_completion(state, hooks)?
+                        && !matches!(outcome, EditorOutcome::Continue)
+                    {
+                        state.input.key_dispatch_remainder.extend_from_slice(rest);
+                        return Ok(outcome);
+                    }
+                }
+                if state.input.interrupted {
+                    return Ok(EditorOutcome::Continue);
+                }
+                bytes = rest;
+                continue;
+            }
+            if let Some(outcome) = self.resume_command_after_completion(state, hooks)?
+                && !matches!(outcome, EditorOutcome::Continue)
+            {
+                state.input.key_dispatch_remainder.extend_from_slice(bytes);
                 return Ok(outcome);
             }
-            bytes = rest;
-            if bytes.is_empty() {
-                return Ok(EditorOutcome::Continue);
+            if state.input.command_key.is_none()
+                && state.completion.display.is_none()
+                && state.input.command_completion.is_none()
+            {
+                break;
             }
-        }
-        // Macro expansions can deliver multiple bytes through this path.
-        // Completion answers are input, not keys in the active keymap.
-        while state.completion.display.is_some() {
-            let Some((&byte, rest)) = bytes.split_first() else {
-                return Ok(EditorOutcome::Continue);
-            };
-            self.handle_completion_byte(state, byte)?;
-            if state.input.interrupted || rest.is_empty() {
-                return Ok(EditorOutcome::Continue);
-            }
-            bytes = rest;
         }
         if !self.variables.is_on("sushline-vi-registers") {
             state.vi.pending_vi_register = false;
@@ -230,7 +250,10 @@ where
                 continue;
             }
             if state.completion.display.is_some() {
-                self.handle_completion_byte(state, byte[0])?;
+                let outcome = self.handle_bytes(state, byte, hooks)?;
+                if !matches!(outcome, EditorOutcome::Continue) {
+                    return Ok((outcome, rest.to_vec(), drawn));
+                }
                 if state.input.interrupted {
                     return Ok((EditorOutcome::Continue, rest.to_vec(), drawn));
                 }

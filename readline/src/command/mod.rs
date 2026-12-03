@@ -27,7 +27,7 @@ pub(crate) struct CharSearchBehavior {
 use completion_cmd::named_completion_command;
 
 #[derive(Debug)]
-struct CommandFrame {
+pub(crate) struct CommandFrame {
     command: String,
     operations: vec::IntoIter<CommandOperation>,
 }
@@ -193,6 +193,7 @@ where
         let argument = state.take_numeric_arg();
         let mut editor = CommandEditor {
             operations: Vec::new(),
+            invocation_key: key.to_vec(),
         };
         hooks.on_command(
             self.command_context(state, command, argument, key),
@@ -214,6 +215,7 @@ where
             state.input.command_key.take().expect("pending key request");
         let mut editor = CommandEditor {
             operations: Vec::new(),
+            invocation_key: Vec::new(),
         };
         hooks.on_command_key(
             self.command_context(state, &command, None, &[]),
@@ -253,6 +255,26 @@ where
             command,
             operations: editor.operations.into_iter(),
         });
+        self.run_command_frames(state, frames, hooks)
+    }
+
+    pub(crate) fn resume_command_after_completion(
+        &mut self,
+        state: &mut EditorState,
+        hooks: &mut impl Hooks,
+    ) -> Result<Option<EditorOutcome>, ReadlineError> {
+        let Some(frames) = state.input.command_completion.take() else {
+            return Ok(None);
+        };
+        Ok(Some(self.run_command_frames(state, frames, hooks)?))
+    }
+
+    fn run_command_frames(
+        &mut self,
+        state: &mut EditorState,
+        mut frames: Vec<CommandFrame>,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
         let mut posted_message = false;
         let mut accept = false;
         while let Some(frame) = frames.last_mut() {
@@ -275,6 +297,14 @@ where
                     self.write_tracked_newline(state)?;
                 }
                 CommandOperation::RingBell => self.ding()?,
+                CommandOperation::ListCompletions(key) => {
+                    self.list_completions(state, &key, hooks)?;
+                    if state.completion.display.is_some() {
+                        debug_assert!(state.input.command_completion.is_none());
+                        state.input.command_completion = Some(frames);
+                        break;
+                    }
+                }
                 CommandOperation::AcceptLine => {
                     accept = true;
                     break;
@@ -291,6 +321,7 @@ where
                 CommandOperation::InvokeApplicationCommand(command) => {
                     let mut nested = CommandEditor {
                         operations: Vec::new(),
+                        invocation_key: Vec::new(),
                     };
                     hooks.on_command(
                         self.command_context(state, &command, None, &[]),

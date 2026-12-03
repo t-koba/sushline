@@ -51,6 +51,7 @@ pub struct CommandContext<'a> {
 /// [`CommandContext`] describes the line before that hook's operations.
 pub struct CommandEditor {
     pub(crate) operations: Vec<CommandOperation>,
+    pub(crate) invocation_key: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -58,6 +59,7 @@ pub(crate) enum CommandOperation {
     InsertText(Vec<u8>),
     Message(String),
     RingBell,
+    ListCompletions(Vec<u8>),
     AcceptLine,
     RequestKey,
     ApplyEdit(Edit),
@@ -80,6 +82,17 @@ impl CommandEditor {
     pub fn message(&mut self, text: &str) {
         self.operations
             .push(CommandOperation::Message(text.to_owned()));
+    }
+
+    /// Queue possible completions for the line at this point in the operation sequence.
+    ///
+    /// The editor runs the normal completion hooks and formats candidates through its
+    /// configured display path. A configured pager suspends later operations until dismissed.
+    /// Listing does not ask for confirmation before displaying a large candidate set.
+    pub fn list_completions(&mut self) {
+        self.operations.push(CommandOperation::ListCompletions(
+            self.invocation_key.clone(),
+        ));
     }
 
     /// Queue a bell using the editor's configured bell policy.

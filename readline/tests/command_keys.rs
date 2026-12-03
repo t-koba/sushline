@@ -4,8 +4,10 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CommandContext, CommandEditor, Config, Edit, Editor, History, Hooks, InputrcPath, KeyMapName,
-    Prompt, ReadlineResult, SigintPolicy, TerminalEvent, TerminalSize,
+    CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
+    CompletionOptions, CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor,
+    History, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult, SigintPolicy, TerminalEvent,
+    TerminalSize,
 };
 use std::task::Poll;
 use std::time::Instant;
@@ -477,4 +479,196 @@ fn application_command_bell_propagates_terminal_write_errors() {
     let mut editor = editor(terminal);
     editor.load_inputrc_str("set bell-style audible").unwrap();
     assert!(editor.read_line(Prompt::new(""), &mut Bell).is_err());
+}
+
+fn completion_response(names: &[&str]) -> CompletionResponse {
+    CompletionResponse {
+        common_prefix: None,
+        candidates: names
+            .iter()
+            .map(|name| CompletionCandidate {
+                replacement: name.as_bytes().to_vec(),
+                display: None,
+            })
+            .collect(),
+        options: CompletionOptions::default(),
+    }
+}
+
+struct ListCompletions {
+    names: &'static [&'static str],
+    custom_display: bool,
+    types: Vec<CompletionType>,
+    display_calls: usize,
+}
+
+impl Hooks for ListCompletions {
+    fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+        assert_eq!(context.command, "ask");
+        assert_eq!(context.line, b"a");
+        assert_eq!(context.point, 1);
+        assert_eq!(context.key, b"\x0f");
+        editor.list_completions();
+        editor.insert_text(b"!");
+    }
+
+    fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        assert_eq!(request.context.line, b"a");
+        assert_eq!(request.context.point, 1);
+        assert_eq!(request.context.key, b"\x0f");
+        self.types.push(request.context.completion_type);
+        Some(completion_response(self.names))
+    }
+
+    fn display_completion_matches(
+        &mut self,
+        _context: CompletionDisplayContext<'_>,
+    ) -> Option<String> {
+        self.display_calls += 1;
+        self.custom_display
+            .then(|| "custom completion list".to_owned())
+    }
+}
+
+#[test]
+fn application_command_lists_default_candidates_before_later_operations() {
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"a\x0f\r")]));
+    editor
+        .load_inputrc_str("set completion-query-items 1")
+        .unwrap();
+    let mut hooks = ListCompletions {
+        names: &["alpha", "apricot"],
+        custom_display: false,
+        types: Vec::new(),
+        display_calls: 0,
+    };
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"a!".to_vec())
+    );
+    assert_eq!(hooks.types, [CompletionType::PossibleCompletions]);
+    assert_eq!(hooks.display_calls, 1);
+    let output = &editor.terminal().out;
+    assert!(output.contains("alpha"), "{output:?}");
+    assert!(output.contains("apricot"), "{output:?}");
+    assert!(!output.contains("Display all"), "{output:?}");
+}
+
+#[test]
+fn application_command_uses_custom_completion_display_in_a_session() {
+    let mut terminal = MemoryTerminal::with_events(vec![]);
+    terminal.reject_reads = true;
+    let mut editor = editor(terminal);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = ListCompletions {
+        names: &["alpha", "apricot"],
+        custom_display: true,
+        types: Vec::new(),
+        display_calls: 0,
+    };
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"a!");
+    assert_eq!(hooks.types, [CompletionType::PossibleCompletions]);
+    assert_eq!(hooks.display_calls, 1);
+    let output = output.lock().unwrap();
+    assert!(output.contains("custom completion list"), "{output:?}");
+    assert!(!output.contains("alpha"), "{output:?}");
+    drop(output);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
+    );
+}
+
+#[test]
+fn paged_application_completion_list_resumes_remaining_operations_afterward() {
+    let mut terminal = MemoryTerminal::with_events(vec![]);
+    terminal.reject_reads = true;
+    terminal.columns = 8;
+    terminal.rows = 2;
+    let mut editor = editor(terminal);
+    editor.load_inputrc_str("set page-completions on").unwrap();
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = ListCompletions {
+        names: &["alpha", "bravo", "charlie"],
+        custom_display: false,
+        types: Vec::new(),
+        display_calls: 0,
+    };
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    assert!(output.lock().unwrap().contains("--More--"));
+    assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"a!");
+    let output = output.lock().unwrap();
+    for name in ["alpha", "bravo", "charlie"] {
+        assert!(output.contains(name), "missing {name:?} in {output:?}");
+    }
+    drop(output);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
+    );
+}
+
+#[test]
+fn application_completion_listing_propagates_terminal_write_errors() {
+    let mut terminal = MemoryTerminal::with_events(vec![bytes(b"a\x0f")]);
+    terminal.fail_on_write_bytes = Some(b"alpha");
+    let mut editor = editor(terminal);
+    let mut hooks = ListCompletions {
+        names: &["alpha"],
+        custom_display: false,
+        types: Vec::new(),
+        display_calls: 0,
+    };
+
+    assert!(editor.read_line(Prompt::new(""), &mut hooks).is_err());
+}
+
+#[test]
+fn host_edit_cancels_a_command_chain_paused_by_completion_paging() {
+    let mut terminal = MemoryTerminal::with_events(vec![]);
+    terminal.reject_reads = true;
+    terminal.columns = 8;
+    terminal.rows = 2;
+    let mut editor = editor(terminal);
+    editor.load_inputrc_str("set page-completions on").unwrap();
+    let mut hooks = ListCompletions {
+        names: &["alpha", "bravo", "charlie"],
+        custom_display: false,
+        types: Vec::new(),
+        display_calls: 0,
+    };
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    read.apply_edit(Edit {
+        line: Some(b"z".to_vec()),
+        point: Some(1),
+        mark: None,
+    })
+    .unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"z");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
+    );
 }

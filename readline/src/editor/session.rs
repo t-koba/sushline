@@ -215,7 +215,8 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// or a pager as `q`, discards saved completion state, and cancels partial
     /// key sequences and searches and clears vi replace backspace history tied
     /// to the previous buffer, while preserving replace mode. An application
-    /// command waiting for a key sees the edited state when it resumes. An
+    /// command waiting for a key sees the edited state when it resumes; an
+    /// operation chain suspended by completion paging is canceled. An
     /// in-progress bracketed paste keeps its buffered bytes and finishes at
     /// the edited point.
     ///
@@ -688,6 +689,15 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
                 if let Some(result) = editor.handle_terminal_signal(state, signal)? {
                     editor.save_persistent_state(state);
                     return Ok(Poll::Ready(result));
+                }
+                if let Some(outcome) = editor.resume_command_after_completion(state, hooks)? {
+                    if state.input.interrupted {
+                        editor.save_persistent_state(state);
+                        return Ok(Poll::Ready(ReadlineResult::Interrupted));
+                    }
+                    if !matches!(outcome, EditorOutcome::Continue) {
+                        return Ok(Poll::Ready(editor.finish_outcome(state, outcome)?));
+                    }
                 }
                 editor.render(state)?;
             }

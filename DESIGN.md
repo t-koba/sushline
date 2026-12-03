@@ -98,12 +98,14 @@ embedder borrow application state for exactly one read. Hook methods use
 completion caches, or signal flags while answering a request.
 
 `on_command` receives a read-only snapshot in `CommandContext`. Its
-`CommandEditor` queues edits, display messages, bell requests, nested command
-invocations, raw-key continuations, and line acceptance. The editor applies
-operations in order after the hook returns; nested invocations run at their
-position and key requests suspend the remaining chain until input arrives.
-Acceptance stops the chain, while terminal output and redisplay remain
-editor-owned.
+`CommandEditor` queues edits, display messages, bell requests, completion
+listings, nested command invocations, raw-key continuations, and line acceptance.
+The editor applies operations in order after the hook returns; nested invocations
+run at their position, while key requests and configured completion paging
+suspend the remaining chain until input arrives. A completion listing uses the
+normal completion hooks and display path without a large-set confirmation or
+line edit. Acceptance stops the chain, while terminal output and redisplay
+remain editor-owned.
 
 During an active read, `ReadLineSession::snapshot` returns a read-only view
 of the raw line bytes, byte point, and mark without advancing input. It

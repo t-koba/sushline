@@ -13,6 +13,8 @@ pub(crate) struct InputState {
     pub(crate) interrupted: bool,
     pub(crate) pending_key: PendingKey,
     pub(crate) command_key: Option<crate::command::CommandKeyRequest>,
+    /// Application-command operations suspended while a completion list is paged.
+    pub(crate) command_completion: Option<Vec<crate::command::CommandFrame>>,
     /// Bytes already buffered for key lookup but left over when a line ends.
     pub(crate) key_dispatch_remainder: Vec<u8>,
     /// The bytes of a character a pending command has not taken yet.

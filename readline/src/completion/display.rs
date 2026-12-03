@@ -369,14 +369,24 @@ where
         word: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        self.display_completions_for_word_impl(
+        self.display_completions_for_word_without_query_with_matches(
             state,
             response,
             word,
             &FilenameMatches::new(),
             hooks,
-            false,
         )
+    }
+
+    pub(crate) fn display_completions_for_word_without_query_with_matches(
+        &mut self,
+        state: &mut EditorState,
+        response: &CompletionResponse,
+        word: &[u8],
+        matches: &FilenameMatches,
+        hooks: &mut impl Hooks,
+    ) -> Result<(), ReadlineError> {
+        self.display_completions_for_word_impl(state, response, word, matches, hooks, false)
     }
 
     fn display_completions_for_word_impl(

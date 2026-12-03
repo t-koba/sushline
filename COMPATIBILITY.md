@@ -264,13 +264,17 @@ in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 `BindApi::bind_application_command` binds an application-owned command name;
 `Hooks::on_command` receives that name and a read-only `CommandContext`
 (including the invocation key and keymap), plus a `CommandEditor` to queue
-edits, `message`, `ring_bell`, `accept_line`, `invoke_application_command`, or
-`request_key`.
+edits, `message`, `ring_bell`, `list_completions`, `accept_line`,
+`invoke_application_command`, or `request_key`.
 Operations apply in order and stop at acceptance, including across nested
 commands. An invocation runs before later operations. A key request suspends
 later operations until `Hooks::on_command_key` receives one raw input byte or
-EOF and its operations run. Name-invoked commands and key callbacks see the
-current editing state with no numeric argument and an empty invocation key. EOF answers only the request; it is not line EOF.
+EOF and its operations run. A completion listing uses the current completion
+hooks and the editor's default or custom display; a configured pager suspends
+later operations until dismissed, but listing does not ask for confirmation.
+Name-invoked commands and key callbacks see the current editing state with no
+numeric argument and an empty invocation key. EOF answers only the request; it
+is not line EOF.
 `Editor::read_line` uses its normal terminal driver, and `ReadLineSession`
 reports the requesting name through `pending_command_key_request` and takes
 input through `feed`. Subsequent bytes remain available for normal dispatch,
@@ -282,9 +286,11 @@ are Rust hooks, not C function pointers, and do not access the terminal or
 editor directly. `request_key` provides a continuation, not a synchronous
 `rl_read_key` call. `CommandEditor::ring_bell` queues a bell through the
 editor-owned output path and follows the effective `bell-style` and
-`prefer-visible-bell` policy. There is no direct completion-list operation
-(`rl_list_matches`); listing and custom display are available through the
-completion pipeline. Messages can be shown, but there is no general
+`prefer-visible-bell` policy. `CommandEditor::list_completions` runs the existing
+completion pipeline at its position in the operation chain without editing the
+line or point; completion hooks receive the originating invocation key. Listing
+uses the configured pager but skips the large-set confirmation. Messages can
+be shown, but there is no general
 `rl_clear_message` or saved-prompt stack (`rl_save_prompt` /
 `rl_restore_prompt`).
 

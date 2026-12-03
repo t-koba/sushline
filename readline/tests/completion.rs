@@ -2232,6 +2232,83 @@ fn filename_hook_candidates_honor_directory_marking() {
 }
 
 #[test]
+fn application_directory_metadata_marks_nonexistent_filename_candidates() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().to_str().unwrap().replace('\\', "/");
+    let replacement = format!("{parent}/virtual-folder");
+    let bytes = replacement.as_bytes();
+    let display = Some("remote folder".to_owned());
+
+    let mut directory = CompletionCandidate::directory(bytes.to_vec(), None);
+    directory.set_display(display.clone());
+    let plain = CompletionCandidate::new(bytes.to_vec(), display.clone());
+    assert_eq!(directory, plain);
+    assert_eq!(format!("{directory:?}"), format!("{plain:?}"));
+
+    let old_bytes = format!("{replacement}x").into_bytes();
+    let mut edited = CompletionCandidate::directory(old_bytes.clone(), display.clone());
+    edited.set_replacement(bytes.to_vec());
+    let mut edited_in_place = CompletionCandidate::directory(old_bytes, display);
+    edited_in_place.replacement.pop();
+
+    for (candidate, mark_directories, visible_stats, inserted_suffix, listed_suffix) in [
+        (&directory, "on", "off", "/", "/"),
+        (&directory, "off", "on", "", "/"),
+        (&directory, "off", "off", "", ""),
+        (&plain, "on", "on", " ", ""),
+        (&edited, "on", "on", " ", ""),
+        (&edited_in_place, "on", "on", " ", ""),
+    ] {
+        let run = |command| {
+            let terminal =
+                MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"vi\x0f\r".to_vec())]);
+            let config = Config {
+                inputrc_path: readline::InputrcPath::Disabled,
+                ..Config::default()
+            };
+            let mut editor = Editor::new(config, terminal, History::new());
+            editor
+                .load_inputrc_str(&format!(
+                    "\"\\C-o\": {command}\nset mark-directories {mark_directories}\nset visible-stats {visible_stats}"
+                ))
+                .unwrap();
+            let mut hooks = OptionCompletion {
+                options: CompletionOptions {
+                    filenames: true,
+                    noquote: true,
+                    ..Default::default()
+                },
+                // The first row must retain its own metadata after deduplication.
+                candidates: vec![candidate.clone(), plain.clone()],
+            };
+            let accepted = editor
+                .read_line(Prompt::new("probe> "), &mut hooks)
+                .unwrap();
+            (accepted, editor.terminal().out.clone())
+        };
+
+        assert_eq!(
+            run("complete").0,
+            ReadlineResult::Line(format!("{replacement}{inserted_suffix}").into_bytes())
+        );
+        for (command, expected) in [
+            (
+                "possible-completions",
+                format!("\r\nremote folder{listed_suffix}\r\n"),
+            ),
+            (
+                "export-completions",
+                format!("\r\n1\nvi\n0:2\n{replacement}{listed_suffix}\n"),
+            ),
+        ] {
+            let (accepted, output) = run(command);
+            assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+            assert!(output.contains(&expected), "{command}: {output:?}");
+        }
+    }
+}
+
+#[test]
 fn glob_complete_marks_directories_but_glob_expand_does_not() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("alpha-dir")).unwrap();

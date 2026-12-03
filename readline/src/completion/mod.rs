@@ -94,14 +94,14 @@ pub struct CompletionRequest {
 
 /// Completion candidate with replacement bytes and optional display text.
 ///
-/// Build rows with [`CompletionCandidate::new`] or [`CompletionCandidate::plain`]
-/// and read them with [`CompletionCandidate::replacement_bytes`] and
-/// [`CompletionCandidate::display_text`]. Filename rows may own private
-/// filesystem state that travels with the row through filtering, sorting,
+/// Use [`CompletionCandidate::directory`] to mark an application-provided
+/// filename as a directory without requiring a host path. [`CompletionCandidate::new`]
+/// and [`CompletionCandidate::plain`] leave filename classification to the editor.
+/// Filename metadata travels with the row through filtering, sorting,
 /// deduplication, listing, insertion, menu cycling, and export.
-/// [`CompletionCandidate::set_display`] retains that state while
-/// [`CompletionCandidate::set_replacement`] drops it so later lookups fail
-/// closed to spelling rules. `Debug` and equality show only the visible
+/// [`CompletionCandidate::set_display`] retains metadata while
+/// [`CompletionCandidate::set_replacement`] drops it so later lookups fall
+/// back to spelling-based lookup. `Debug` and equality use only the visible
 /// replacement and display text.
 pub struct CompletionCandidate {
     /// Replacement.
@@ -111,7 +111,7 @@ pub struct CompletionCandidate {
     filename: Option<CandidateFilename>,
 }
 
-/// Private filesystem state owned by a filename candidate.
+/// Private metadata owned by a filename candidate.
 ///
 /// The original spelling travels with the row through filtering, sorting,
 /// deduplication, listing, insertion, menu cycling, and export. A hook that
@@ -176,13 +176,13 @@ impl CompletionCandidate {
         self.display.as_deref()
     }
 
-    /// Replace the display text. Filesystem metadata is retained because only
+    /// Replace the display text. Filename metadata is retained because only
     /// the display spelling changed.
     pub fn set_display(&mut self, display: Option<String>) {
         self.display = display;
     }
 
-    /// Replace the replacement bytes. Owned filesystem metadata is dropped
+    /// Replace the replacement bytes. Owned filename metadata is dropped
     /// because the stored original spelling no longer applies; later lookups
     /// fail closed to spelling-based filesystem rules.
     pub fn set_replacement(&mut self, replacement: Vec<u8>) {

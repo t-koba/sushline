@@ -137,7 +137,7 @@ pub(crate) fn merge_completion_options(
 pub(super) fn apply_extended_completion_options(response: &mut CompletionResponse) {
     let prefix = response.options.filter_prefix.as_deref().unwrap_or(b"");
     let suffix = response.options.filter_suffix.as_deref().unwrap_or(b"");
-    // Owned filesystem metadata moves with each retained row; dropped rows
+    // Owned filename metadata moves with each retained row; dropped rows
     // take their metadata with them.
     if !prefix.is_empty() || !suffix.is_empty() {
         response.candidates.retain(|candidate| {
@@ -161,9 +161,6 @@ pub(super) fn apply_extended_completion_options(response: &mut CompletionRespons
         if prefix_bytes.is_empty() && suffix_bytes.is_empty() {
             return;
         }
-        // Changing the replacement spelling drops owned metadata through the
-        // byte comparison in `filename_metadata`, so later lookups fail closed
-        // to spelling-based stats without a side map.
         for candidate in &mut response.candidates {
             let mut replacement_bytes = Vec::with_capacity(
                 prefix_bytes.len() + candidate.replacement_bytes().len() + suffix_bytes.len(),

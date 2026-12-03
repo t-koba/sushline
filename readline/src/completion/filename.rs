@@ -13,23 +13,42 @@ pub(super) struct DirectoryCompletion {
 
 #[derive(Clone, Debug)]
 pub(crate) struct FilenameMetadata {
-    path: PathBuf,
+    path: Option<PathBuf>,
     kind: FilenameKind,
 }
 
 impl CompletionCandidate {
-    pub(crate) fn filename_candidate(
-        replacement: Vec<u8>,
-        display: Option<String>,
-        original: Vec<u8>,
-        metadata: FilenameMetadata,
-    ) -> Self {
-        let mut candidate = Self::new(replacement, display);
-        candidate.filename = Some(super::CandidateFilename { original, metadata });
-        candidate
+    /// Candidate marked as a directory without consulting the host filesystem.
+    /// This annotation is used when [`super::CompletionOptions::filenames`] is
+    /// enabled. The editor applies its usual directory insertion and display
+    /// rules; the replacement need not include a trailing slash.
+    pub fn directory(replacement: Vec<u8>, display: Option<String>) -> Self {
+        Self::filename_candidate(
+            replacement,
+            display,
+            FilenameMetadata {
+                path: None,
+                kind: FilenameKind::Directory,
+            },
+        )
     }
 
-    /// Filesystem metadata owned by this row, if the hook left the
+    fn filename_candidate(
+        replacement: Vec<u8>,
+        display: Option<String>,
+        metadata: FilenameMetadata,
+    ) -> Self {
+        Self {
+            filename: Some(super::CandidateFilename {
+                original: replacement.clone(),
+                metadata,
+            }),
+            replacement,
+            display,
+        }
+    }
+
+    /// Filename metadata owned by this row, if the hook left the
     /// replacement spelling untouched. Display-only edits retain it; any
     /// replacement change (including in-place byte edits or whole-row
     /// replacement) fails closed to spelling-based filesystem rules.
@@ -257,10 +276,12 @@ fn complete_filenames_with_tilde_context(
             // retain it; any replacement change fails closed to spelling stats.
             if rewritten_lookup || name != original {
                 candidates.push(CompletionCandidate::filename_candidate(
-                    replacement.clone(),
-                    display,
                     replacement,
-                    FilenameMetadata { path, kind },
+                    display,
+                    FilenameMetadata {
+                        path: Some(path),
+                        kind,
+                    },
                 ));
             } else {
                 candidates.push(CompletionCandidate::new(replacement, display));
@@ -448,22 +469,26 @@ pub(super) fn filename_ls_color_code(
     metadata: Option<&FilenameMetadata>,
 ) -> Option<String> {
     let path = match metadata {
-        Some(metadata) => Cow::Borrowed(metadata.path.as_path()),
-        None => Cow::Owned(completion_replacement_path(word, replacement)?),
+        Some(metadata) => metadata.path.as_deref().map(Cow::Borrowed),
+        None => Some(Cow::Owned(completion_replacement_path(word, replacement)?)),
     };
-    let path = path.as_ref();
-    let metadata = path.symlink_metadata().ok()?;
-    let file_type = metadata.file_type();
-    let kind = if file_type.is_dir() {
-        "di"
-    } else if file_type.is_symlink() {
-        "ln"
-    } else if file_type.is_file() && filename_is_executable(path) {
-        "ex"
-    } else if file_type.is_file() {
-        "fi"
+    let path = path.as_deref();
+    let kind = if let Some(path) = path {
+        let file_type = path.symlink_metadata().ok()?.file_type();
+        if file_type.is_dir() {
+            "di"
+        } else if file_type.is_symlink() {
+            "ln"
+        } else if file_type.is_file() && filename_is_executable(path) {
+            "ex"
+        } else if file_type.is_file() {
+            "fi"
+        } else {
+            return None;
+        }
     } else {
-        return None;
+        // Only application-annotated directories have no filesystem path.
+        "di"
     };
     let colors = std::env::var("LS_COLORS").unwrap_or_default();
     if kind == "di"
@@ -474,7 +499,10 @@ pub(super) fn filename_ls_color_code(
         // extended to other candidate kinds by the measured type-code change.
         return Some(color);
     }
-    if kind == "ln" && ls_color_type_code(&colors, "ln").as_deref() == Some("target") {
+    if kind == "ln"
+        && let Some(path) = path
+        && ls_color_type_code(&colors, "ln").as_deref() == Some("target")
+    {
         // The measured ln=target case follows a regular, non-executable file
         // target and uses its fi style. Unknown target kinds fail closed rather
         // than treating the token `target` as an SGR parameter.
@@ -513,7 +541,7 @@ fn ls_color_type_code(colors: &str, kind: &str) -> Option<String> {
 
 pub(crate) fn ls_color_code_from_spec(
     name: &str,
-    path: &Path,
+    path: Option<&Path>,
     fallback_kind: &str,
     colors: &str,
 ) -> Option<String> {
@@ -528,6 +556,7 @@ pub(crate) fn ls_color_code_from_spec(
             return Some(value.to_string());
         }
         if key == "or"
+            && let Some(path) = path
             && path.symlink_metadata().is_ok_and(|metadata| {
                 metadata.file_type().is_symlink() && fs::metadata(path).is_err()
             })

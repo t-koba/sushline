@@ -47,7 +47,11 @@ the word used only for built-in filesystem lookup; it does not change the source
 line, replacement range, or directory spelling shown in results.
 `Hooks::rewrite_filename_prefix` can rewrite the typed basename prefix, and
 `Hooks::rewrite_filename_entry` can rewrite the filesystem basenames used for
-matching and insertion without changing their metadata.
+matching and insertion without changing their metadata. Application providers
+can mark a candidate as a directory with `CompletionCandidate::directory`; with
+`CompletionOptions::filenames` enabled, the editor applies directory insertion,
+listing, coloring, and export policies without requiring a matching host path.
+Unannotated candidates keep the spelling-based filesystem fallback.
 `export-completions` reports candidates and a byte range; paired cases check its
 records and the accepted line.
 
@@ -460,13 +464,15 @@ candidates:
   Sushline uses the original path for directory and stat markers even when the
   displayed alias does not exist on disk.
 
-There is no directory/stat hook (`rl_directory_completion_hook`,
-`rl_directory_rewrite_hook`, `rl_filename_stat_hook`), general per-byte
+Application candidates can identify directories, but there is no general
+path-rewrite hook equivalent to `rl_directory_completion_hook`,
+`rl_directory_rewrite_hook`, or `rl_filename_stat_hook`, nor a way to supply
+other filesystem types or stat metadata. There is also no general per-byte
 dequoting or quoted-position policy (the boundary callback covers only
 configured break bytes), or per-response control of parser-selected quote
-metadata. Directory/stat hooks are lower priority because custom providers can
-choose candidate sets, but they cannot change the built-in path metadata
-pipeline.
+metadata. Path/stat customization remains lower priority because custom
+providers can choose candidate sets and mark directories, but cannot change
+the built-in lookup or metadata pipeline.
 
 Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
 defaults to space, tab, and newline. `Hooks::completion_quote_characters`

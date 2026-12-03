@@ -440,15 +440,17 @@ basename (including `.` and `..`) before hidden-file filtering and prefix
 comparison. The result supplies the candidate basename; an empty prefix still
 excludes the spellings `.` and `..`. Build candidates with
 `CompletionCandidate::new` or `CompletionCandidate::plain` and read them with
-`replacement_bytes` and `display_text`. When either the lookup word or an entry
-was rewritten, the editor keeps private filesystem state owned by that
-candidate row, not by replacement spelling. Moves in the candidate filter keep
-this association; `set_display` retains it while `set_replacement` drops it so
-later directory suffix, visible-stat, and coloring lookups fail closed to
-spelling rules. Sorting and deduplication move the state with the surviving
-row, or with each row when `preserve_duplicates` is set. Insertion, listing,
-and export use those finalized rows. All three hooks default to `None` and
-leave application-provided candidates alone.
+`replacement_bytes` and `display_text`. With `CompletionOptions::filenames`
+enabled, application providers can use `CompletionCandidate::directory` to
+apply the editor's directory insertion, listing, coloring, and export rules
+without a host path. Unannotated candidates still use spelling-based filesystem
+lookups. Built-in filename rows keep private filesystem metadata when the lookup
+word or entry was rewritten. Both kinds of metadata belong to the row, not the
+spelling: cloning, filtering, and sorting preserve the association, and
+deduplication keeps the surviving row's metadata. `set_display` retains it;
+`set_replacement` drops it and direct edits to replacement bytes make it
+inapplicable. All three filename rewrite hooks default to `None` and leave
+application-provided candidates alone.
 
 On insertion, `quote_completion` owns the spelling when it returns bytes.
 Only when it declines and filename quoting is enabled does

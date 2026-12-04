@@ -197,6 +197,13 @@ paste. Terminal capabilities affect the display, and exact cursor or wrap
 bytes are not promised across backends. The built-in terminal sends diagnostics
 to stderr.
 
+Bracketed paste is a byte-stream convention, not an authenticated clipboard
+boundary. If a terminal or backend forwards an `ESC[201~` sequence from
+clipboard data, Sushline cannot distinguish it from the real terminator: the
+first matching sequence ends the paste, and following bytes are handled as
+ordinary input. Applications handling untrusted clipboard data must therefore
+rely on terminal/backend filtering or confirmation, not bracketed paste alone.
+
 `Prompt::new` recognizes Readline's invisible markers, not shell prompt escapes;
 `PromptEscapes::Shell` opts into escape decoding, not shell expansion. The
 native Windows backend requires a console with VT output support. Windows

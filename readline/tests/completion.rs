@@ -4,7 +4,8 @@ use common::MemoryTerminal;
 use readline::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
     CompletionFileKind, CompletionOptions, CompletionRequest, CompletionResponse, CompletionType,
-    Config, Editor, History, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent,
+    CompletionWordScope, Config, Editor, History, Hooks, Prompt, QuoteContext, ReadlineResult,
+    TerminalEvent,
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
@@ -705,7 +706,11 @@ fn completion_word_rewrite_only_changes_application_context_word() {
     }
 
     impl Hooks for Capture {
-        fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _scope: CompletionWordScope,
+        ) -> Option<Vec<u8>> {
             self.calls.push(("dequote", context.clone()));
             self.custom_dequoting.then(|| {
                 context
@@ -778,7 +783,10 @@ fn completion_word_rewrite_only_changes_application_context_word() {
         key: vec![0x0f],
         completion_type: CompletionType::Complete,
     };
-    assert_eq!(().dequote_completion_word(&original), None);
+    assert_eq!(
+        ().dequote_completion_word(&original, CompletionWordScope::Application),
+        None
+    );
     for provider in [
         Provider::Programmable,
         Provider::BashDefault,
@@ -1263,7 +1271,11 @@ fn menu_complete_reuses_initial_completion_response() {
         dequote_calls: usize,
     }
     impl Hooks for WordDependentCompletion {
-        fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _scope: CompletionWordScope,
+        ) -> Option<Vec<u8>> {
             self.dequote_calls += 1;
             assert_eq!(context.word, b"\xffa");
             context.word.strip_prefix(b"\xff").map(<[u8]>::to_vec)
@@ -3530,7 +3542,11 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
     }
 
     impl Hooks for Dequote<'_> {
-        fn dequote_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _scope: CompletionWordScope,
+        ) -> Option<Vec<u8>> {
             // The fixture pins Meta input policy so its raw 0xff marker reaches
             // the hook unchanged on every host.
             let suffix = context.word.strip_prefix(b"@/\xff").unwrap();
@@ -3606,6 +3622,103 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
         );
         assert_eq!(hooks.lookup_calls, 2);
         assert_eq!(hooks.directory_calls, 2);
+    }
+}
+
+#[test]
+fn filename_directory_rewrite_dequotes_reopened_filename_scope() {
+    struct Dequote {
+        replace_percent: bool,
+        dequote_contexts: Vec<(CompletionWordScope, CompletionContext)>,
+        application_contexts: Vec<CompletionContext>,
+        lookup_words: Vec<Vec<u8>>,
+    }
+
+    impl Hooks for Dequote {
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+        ) -> Option<Vec<u8>> {
+            self.dequote_contexts.push((scope, context.clone()));
+            Some(
+                context
+                    .word
+                    .iter()
+                    .map(|byte| {
+                        if self.replace_percent && *byte == b'%' {
+                            b't'
+                        } else {
+                            *byte
+                        }
+                    })
+                    .collect(),
+            )
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.application_contexts.push(request.context);
+            Some(CompletionResponse {
+                options: CompletionOptions {
+                    default: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            word: &[u8],
+            quote: Option<char>,
+        ) -> Option<Vec<u8>> {
+            self.lookup_words.push(word.to_vec());
+            assert_eq!(quote, Some('\''));
+            None
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("match file"), b"").unwrap();
+    let directory = directory.path().to_str().unwrap().replace('\\', "/");
+
+    for (typed_suffix, replace_percent) in [("mat", false), ("ma%", true)] {
+        let input = format!("echo 'prefix'x'{directory}/{typed_suffix}");
+        let expected_path = format!("{directory}/mat");
+        let expected_application_word = format!("prefixx{expected_path}");
+        let expected = format!("echo 'prefix'x'{directory}/match file' ");
+        let mut hooks = Dequote {
+            replace_percent,
+            dequote_contexts: Vec::new(),
+            application_contexts: Vec::new(),
+            lookup_words: Vec::new(),
+        };
+
+        assert_eq!(
+            complete_line(input.as_bytes(), &mut hooks),
+            ReadlineResult::Line(expected.into_bytes())
+        );
+        assert_eq!(hooks.dequote_contexts.len(), 2);
+        let (application_scope, application_context) = &hooks.dequote_contexts[0];
+        let (filename_scope, filename_context) = &hooks.dequote_contexts[1];
+        assert_eq!(*application_scope, CompletionWordScope::Application);
+        assert_eq!(*filename_scope, CompletionWordScope::Filename);
+        assert_eq!(
+            application_context.word,
+            format!("prefixx{directory}/{typed_suffix}").into_bytes()
+        );
+        assert_eq!(
+            filename_context.word,
+            format!("{directory}/{typed_suffix}").into_bytes()
+        );
+        assert!(filename_context.word_start > application_context.word_start);
+        assert_eq!(application_context.line, input.as_bytes());
+        assert_eq!(filename_context.line, input.as_bytes());
+        assert_eq!(
+            hooks.application_contexts[0].word,
+            expected_application_word.into_bytes()
+        );
+        assert_eq!(hooks.lookup_words, vec![expected_path.into_bytes()]);
     }
 }
 

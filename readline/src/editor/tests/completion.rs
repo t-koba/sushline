@@ -379,13 +379,13 @@ fn default_completion_leaves_application_context_to_hook() {
         },
     };
     let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    use crate::completion::filename::FilenameLookup;
-
     let command = request(b"sushline-c", 0);
+    let mut command_scope =
+        crate::completion::engine::FilenameLookupScope::new(&command.context, true, None);
     let (command_response, _) = line.default_completion(
         &command,
         &command.context.word,
-        FilenameLookup::new(&command.context, None),
+        &mut command_scope,
         &mut CompletionApplicationHook,
     );
     assert_eq!(
@@ -394,10 +394,12 @@ fn default_completion_leaves_application_context_to_hook() {
     );
 
     let filename = request(format!("{}/alp", dir.path().display()).as_bytes(), 0);
+    let mut filename_scope =
+        crate::completion::engine::FilenameLookupScope::new(&filename.context, true, None);
     let (filename_response, _) = line.default_completion(
         &filename,
         &filename.context.word,
-        FilenameLookup::new(&filename.context, None),
+        &mut filename_scope,
         &mut (),
     );
     assert!(
@@ -407,12 +409,10 @@ fn default_completion_leaves_application_context_to_hook() {
             .any(|candidate| candidate.replacement.ends_with(b"alpha-file"))
     );
     let bare = request(b"sudo sushline-c", 5);
-    let (bare_response, _) = line.default_completion(
-        &bare,
-        &bare.context.word,
-        FilenameLookup::new(&bare.context, None),
-        &mut (),
-    );
+    let mut bare_scope =
+        crate::completion::engine::FilenameLookupScope::new(&bare.context, true, None);
+    let (bare_response, _) =
+        line.default_completion(&bare, &bare.context.word, &mut bare_scope, &mut ());
     assert!(
         !bare_response
             .candidates

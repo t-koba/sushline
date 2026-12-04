@@ -421,14 +421,17 @@ not use these new policies; raw dynamic-history and spell-correction prefixes
 still use the break set and quoted-break predicate only.
 
 After boundary selection and Bash-style dequoting, `Hooks::dequote_completion_word`
-runs once on the original context for each newly generated regular request.
-`None` keeps existing behavior, including native Windows filename lookup. A
-returned word is shared by application completion and filesystem lookup; then
-`Hooks::rewrite_completion_word` can further change the word for application
-providers and the candidate filter only. The editor retains the original raw
-line, point, byte range, quote metadata, key, and completion type for those
-hooks. Neither word substitution changes the context passed to `quote_completion`.
-Cycling a saved menu and filtering raw dynamic-history prefixes bypass both hooks.
+runs with `CompletionWordScope::Application` on the original full context for
+each newly generated regular request. If built-in filename fallback selects a
+different raw range, it runs again with `CompletionWordScope::Filename` and that
+selected range, only when filesystem lookup is used. Each result belongs to its
+own scope; matching scopes reuse the application result. `None` keeps existing
+behavior, including native Windows filename lookup. `Hooks::rewrite_completion_word`
+can then change the full word for application providers and candidate filtering
+only. The editor retains the original raw line, point, byte range, quote
+metadata, key, and completion type. Neither substitution changes the context
+passed to `quote_completion`. Cycling a saved menu and filtering raw
+dynamic-history prefixes bypass both hooks.
 
 Built-in filename lookup keeps the editor's filename context separate from the
 lookup bytes. `rewrite_filename_lookup_word` can rewrite the semantic word (or

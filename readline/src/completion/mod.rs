@@ -52,6 +52,15 @@ pub enum CompletionType {
     ViComplete,
 }
 
+/// Identifies which completion word a dequoting callback is asked to decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionWordScope {
+    /// The complete shell word passed to application completion providers.
+    Application,
+    /// The selected filename range used by built-in filesystem lookup.
+    Filename,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// CompletionContext.
 pub struct CompletionContext {

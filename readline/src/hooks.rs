@@ -1,6 +1,6 @@
 use crate::completion::{
     CompletionCandidate, CompletionContext, CompletionDisplayContext, CompletionRequest,
-    CompletionResponse, CompletionType,
+    CompletionResponse, CompletionType, CompletionWordScope,
 };
 use crate::keymap::KeyMapName;
 use history::History;
@@ -295,21 +295,32 @@ pub trait Hooks {
         .map_err(|err| err.message())
     }
 
-    /// Supplies the semantic bytes of a completion word for application-defined syntax.
+    /// Supplies semantic completion bytes for application syntax.
     ///
-    /// Called once per newly generated regular completion, with the original
-    /// Bash-dequoted context, before [`Self::rewrite_completion_word`]. The
-    /// default (`None`) keeps the existing word and native filename behavior.
-    /// Returned bytes replace only `word` for application providers and the
-    /// candidate filter, subject to the later application-only rewrite. They
-    /// also feed built-in filename and directory lookup, before any
-    /// [`Self::rewrite_filename_lookup_word`] result.
+    /// Called for the complete application word with
+    /// [`CompletionWordScope::Application`] on each newly generated regular
+    /// completion, before [`Self::rewrite_completion_word`]. If built-in
+    /// filename lookup selects a different raw range (for example, after a
+    /// reopened quote), this hook is called for that context with
+    /// [`CompletionWordScope::Filename`] only when filesystem fallback is used.
+    /// Each context's `word_start`, `word_end`, and `word` describe that scope;
+    /// the filename result never replaces the full application word. When the
+    /// scopes are identical, the application result is reused without a second
+    /// call. The filename call happens only after built-in fallback is selected
+    /// and is independent of [`Self::rewrite_completion_word`]. `None` keeps
+    /// the corresponding Bash/native word unchanged.
     ///
-    /// This does not change word boundaries, raw input, byte offsets, quote
-    /// metadata, the directory spelling in filename candidates, or how the
-    /// editor quotes and inserts replacements. Saved menu cycles and
-    /// dynamic-history completion do not call this hook.
-    fn dequote_completion_word(&mut self, _context: &CompletionContext) -> Option<Vec<u8>> {
+    /// The application result feeds providers and candidate filtering, subject
+    /// to the later application-only rewrite. The filename result feeds
+    /// built-in file and directory lookup before any
+    /// [`Self::rewrite_filename_lookup_word`] result. Neither changes the raw
+    /// line, offsets, quote metadata, candidate spelling, or insertion policy.
+    /// Saved menu cycles and dynamic-history completion do not call this hook.
+    fn dequote_completion_word(
+        &mut self,
+        _context: &CompletionContext,
+        _scope: CompletionWordScope,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -385,7 +396,8 @@ pub trait Hooks {
     /// Rewrites the filename word used for built-in filesystem lookup, with
     /// the selected quote delimiter when there is one. The input is the
     /// platform's dequoted filename word unless [`Self::dequote_completion_word`]
-    /// supplied semantic bytes.
+    /// supplied bytes for [`CompletionWordScope::Filename`]. When the filename
+    /// and application ranges match, the application result is reused.
     ///
     /// Called only when built-in filename or directory lookup is selected
     /// after any applicable programmable or application-default provider

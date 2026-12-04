@@ -201,6 +201,7 @@ struct MemoryTerminal {
     /// reach the screen the display model tracks.
     diagnostics_on_screen: bool,
     columns: u16,
+    read_timeouts: Vec<Option<Duration>>,
     size_error: bool,
     tty_special: Vec<(u8, &'static str)>,
     meta_enabled: Vec<bool>,
@@ -222,6 +223,7 @@ impl MemoryTerminal {
             diagnostics: String::new(),
             diagnostics_on_screen: false,
             columns: 80,
+            read_timeouts: Vec::new(),
             size_error: false,
             tty_special: Vec::new(),
             meta_enabled: Vec::new(),
@@ -261,7 +263,8 @@ impl TerminalIo for MemoryTerminal {
         Ok(())
     }
 
-    fn read_event(&mut self, _: Option<Duration>) -> io::Result<TerminalEvent> {
+    fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent> {
+        self.read_timeouts.push(timeout);
         if let Some(event) = self.events.pop_front() {
             return Ok(event);
         }

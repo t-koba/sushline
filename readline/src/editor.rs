@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 mod session;
@@ -94,7 +95,7 @@ fn format_inputrc_diagnostic(diagnostic: &InputrcDiagnostic) -> String {
     text
 }
 
-pub(crate) type LineHighlighter = dyn FnMut(&[u8]) -> Vec<HighlightSpan>;
+pub(crate) type LineHighlighter = dyn FnMut(&[u8]) -> Vec<HighlightSpan> + Send;
 
 /// Editor.
 pub struct Editor<T>
@@ -110,7 +111,8 @@ where
     pub(crate) keymap: KeyMap,
     default_keymap: Option<KeyMapName>,
     pub(crate) variables: Variables,
-    pub(crate) line_highlighter: Option<Box<LineHighlighter>>,
+    // Accessed only through `get_mut`; the mutex keeps this field `Sync` for `Send` callbacks.
+    pub(crate) line_highlighter: Option<Mutex<Box<LineHighlighter>>>,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
@@ -209,12 +211,14 @@ where
     /// It supplies only SGR style sequences; Sushline writes all terminal output
     /// and keeps highlighting out of cursor and mark calculations. The callback
     /// is owned by this editor, may run repeatedly during redraw, and must not
-    /// write to the terminal. Clear it with [`Self::clear_line_highlighter`].
+    /// write to the terminal. It is `Send`, preserving `Editor`'s `Send` and
+    /// `Sync` auto-traits when its terminal backend supports them. Clear it
+    /// with [`Self::clear_line_highlighter`].
     pub fn set_line_highlighter(
         &mut self,
-        highlighter: impl FnMut(&[u8]) -> Vec<HighlightSpan> + 'static,
+        highlighter: impl FnMut(&[u8]) -> Vec<HighlightSpan> + Send + 'static,
     ) {
-        self.line_highlighter = Some(Box::new(highlighter));
+        self.line_highlighter = Some(Mutex::new(Box::new(highlighter)));
     }
 
     /// Clear the optional edit-line highlighter.

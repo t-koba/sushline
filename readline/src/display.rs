@@ -221,6 +221,9 @@ where
         let Some(highlighter) = self.line_highlighter.as_mut() else {
             return Vec::new();
         };
+        let highlighter = highlighter
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let spans = highlighter(state.buffer.as_bytes());
         state.buffer.normalize_highlight_spans(spans)
     }

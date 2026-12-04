@@ -122,6 +122,39 @@ fn already_prompted_exact_width_prompt_does_not_assume_wrap() {
 }
 
 #[test]
+fn editor_with_builtin_terminal_remains_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<Editor<crate::Terminal>>();
+}
+
+#[cfg(unix)]
+#[test]
+fn editor_with_builtin_terminal_remains_sync_on_unix() {
+    fn assert_sync<T: Sync>() {}
+    assert_sync::<Editor<crate::Terminal>>();
+}
+
+#[test]
+fn send_only_line_highlighter_preserves_editor_sync() {
+    fn assert_sync<T: Sync>() {}
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(
+        config,
+        MemoryTerminal::with_events(Vec::new()),
+        History::new(),
+    );
+    let calls = std::cell::Cell::new(0);
+    line.set_line_highlighter(move |_| {
+        calls.set(calls.get() + 1);
+        Vec::new()
+    });
+    assert_sync::<Editor<MemoryTerminal>>();
+}
+
+#[test]
 fn every_readline_command_is_in_typed_or_named_dispatch_table() {
     assert!(
         NAMED_READLINE_COMMAND_DISPATCH

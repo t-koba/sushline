@@ -256,14 +256,15 @@ event-loop read without consuming input or changing the editing state. Transient
 editor prompts remain visible until dismissed, then redisplay uses the
 replacement prompt.
 
-`Editor::set_line_highlighter` is a separate opt-in embedding API. Its callback
-receives raw line bytes and returns sorted, non-overlapping `HighlightSpan`
-ranges with ANSI SGR styles; valid UTF-8 scalar boundaries are kept whole, while
-invalid bytes remain individually addressable. Invalid span sets are ignored,
-and no callback or spans leave default output unchanged. Sushline emits the
-styles itself, preserving its ownership of terminal writes and cursor geometry;
-applications provide syntax policy without a shell parser. Public tests: [hooks](readline/tests/hooks.rs)
-and [session](readline/tests/session.rs).
+`Editor::set_line_highlighter` is a separate opt-in embedding API. Its `Send`
+callback receives raw line bytes and returns sorted, non-overlapping
+`HighlightSpan` ranges with ANSI SGR styles; valid UTF-8 scalar boundaries are
+kept whole, while invalid bytes remain individually addressable. It may run
+repeatedly during redraw and must not write to the terminal. Invalid span sets
+are ignored, and no callback or spans leave default output unchanged. Sushline
+emits the styles itself, preserving its ownership of terminal writes and cursor
+geometry; applications provide syntax policy without a shell parser. Public
+tests: [hooks](readline/tests/hooks.rs) and [session](readline/tests/session.rs).
 
 The `erase-empty-line` boolean variable corresponds to GNU Readline 8.3's
 C-level `rl_erase_empty_line` policy and defaults to `off`. Set it for an editor

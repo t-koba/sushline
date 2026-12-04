@@ -28,6 +28,17 @@ fn editor_with_mode(rows: u16, editing_mode: EditingMode) -> Editor<MemoryTermin
     Editor::new(config, terminal, History::new())
 }
 
+fn editor_with_utf8_byte_io(rows: u16) -> Editor<MemoryTerminal> {
+    let mut terminal = MemoryTerminal::with_events(Vec::new()).with_utf8_byte_io();
+    terminal.reject_reads = true;
+    terminal.rows = rows;
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    Editor::new(config, terminal, History::new())
+}
+
 fn bytes(input: &[u8]) -> TerminalEvent {
     TerminalEvent::Bytes(input.to_vec())
 }
@@ -590,7 +601,7 @@ fn already_prompted_read_preserves_the_blocking_read_path() {
 
 #[test]
 fn line_highlighter_styles_raw_byte_ranges_without_changing_input() {
-    let mut editor = editor(24);
+    let mut editor = editor_with_utf8_byte_io(24);
     let observed = Arc::new(Mutex::new(Vec::new()));
     let callback_observed = Arc::clone(&observed);
     editor.set_line_highlighter(move |line| {
@@ -756,7 +767,7 @@ impl Hooks for AcceptLineHint {
 
 #[test]
 fn line_hint_renders_raw_suffix_and_accepts_as_one_undoable_append() {
-    let mut editor = editor(24);
+    let mut editor = editor_with_utf8_byte_io(24);
     editor
         .bind_api()
         .bind_application_command(r#""\C-o""#, "take-hint")

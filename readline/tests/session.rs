@@ -467,6 +467,69 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
 }
 
 #[test]
+fn blocking_timeout_returns_without_accepting_or_adding_history() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::from_millis(5), &mut ())
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert!(editor.history().entries().is_empty());
+    assert_eq!(editor.terminal().restores, 1);
+    assert!(editor.terminal().out.contains("timed> "));
+    assert!(matches!(
+        editor.terminal().first_read_timeout,
+        Some(Some(timeout)) if timeout <= Duration::from_millis(5)
+    ));
+}
+
+#[test]
+fn unrepresentable_blocking_timeout_reports_invalid_input_and_cleans_up() {
+    if Instant::now().checked_add(Duration::MAX).is_some() {
+        return;
+    }
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    let error = editor
+        .read_line_with_timeout(Prompt::new("timed> "), Duration::MAX, &mut ())
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ReadlineError::Io(ref error) if error.kind() == io::ErrorKind::InvalidInput
+    ));
+    assert_eq!(editor.terminal().restores, 1);
+}
+
+#[test]
+fn blocking_timeout_accepts_input_before_expiration() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"ready\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::from_secs(1), &mut ())
+            .unwrap(),
+        ReadlineResult::Line(b"ready".to_vec())
+    );
+}
+
+#[test]
 fn session_deadline_is_reported_and_can_be_cleared() {
     let mut editor = editor(24);
     let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();

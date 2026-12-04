@@ -296,13 +296,15 @@ not a symbol-for-symbol C compatibility claim. Public tests:
 
 A host-driven session can set an absolute line deadline with
 `ReadLineSession::set_deadline`; `next_timeout` reports the earlier key or line
-deadline. Expiry returns `ReadlineResult::TimedOut`, moves below the rendered
-display without accepting or adding the line to history, and preserves a later
-supplied input event for the next read. This is a session-only alternative to
-`rl_set_timeout`: there is no `rl_timeout_event_hook`; the host handles timeout
-through the session result instead, and blocking `Editor::read_line` has no line
-deadline. The callback gap is low priority for event-loop users because the
-result is observable without a callback.
+deadline. Blocking reads can use `Editor::read_line_with_timeout` with a
+per-read relative duration that starts after startup hooks and prompt rendering.
+Both return `ReadlineResult::TimedOut` without accepting the line or adding it
+to history, and editor-owned cleanup still runs. A host-driven session preserves
+a non-advisory event supplied on the call that observes expiration; the blocking
+API similarly queues a non-advisory event returned after its deadline for the
+next read. These per-read Rust APIs are not a process-global `rl_set_timeout`
+variable. There is no
+`rl_timeout_event_hook`; callers observe the timeout through the result.
 
 `ReadLineSession::suspend` consumes an active session and returns a
 `SuspendedReadLine` token. The host can start a second `ReadLineSession` on the

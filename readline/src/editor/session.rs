@@ -84,7 +84,35 @@ impl<T: TerminalIo> Editor<T> {
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_byte_count(prompt, hooks, Some(byte_count), Instant::now)
+        self.read_line_with_clock_and_options(prompt, hooks, Some(byte_count), None, Instant::now)
+    }
+
+    /// Read a line until it is accepted or `timeout` expires.
+    ///
+    /// The relative timeout starts after startup hooks and initial prompt
+    /// rendering. Expiration returns [`ReadlineResult::TimedOut`] without
+    /// accepting the line or adding it to history. Terminal cleanup still
+    /// runs, and the default [`Editor::read_line`] remains unlimited. An
+    /// event returned by the backend after expiration is preserved for the next
+    /// read. Returns an `InvalidInput` I/O error if the platform clock cannot
+    /// represent the requested deadline.
+    pub fn read_line_with_timeout(
+        &mut self,
+        prompt: Prompt,
+        timeout: Duration,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        self.read_line_with_timeout_and_clock(prompt, timeout, hooks, Instant::now)
+    }
+
+    pub(super) fn read_line_with_timeout_and_clock(
+        &mut self,
+        prompt: Prompt,
+        timeout: Duration,
+        hooks: &mut impl Hooks,
+        now: impl FnMut() -> Instant,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        self.read_line_with_clock_and_options(prompt, hooks, None, Some(timeout), now)
     }
 
     pub(super) fn read_line_with_clock(
@@ -93,25 +121,51 @@ impl<T: TerminalIo> Editor<T> {
         hooks: &mut impl Hooks,
         now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_byte_count(prompt, hooks, None, now)
+        self.read_line_with_clock_and_options(prompt, hooks, None, None, now)
     }
 
-    fn read_line_with_clock_and_byte_count(
+    fn read_line_with_clock_and_options(
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
         byte_count: Option<NonZeroUsize>,
+        timeout: Option<Duration>,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
         let mut read = self.begin_read(prompt, hooks, byte_count)?;
+        if let Some(timeout) = timeout {
+            let Some(deadline) = now().checked_add(timeout) else {
+                read.cleanup
+                    .editor
+                    .move_below_rendered_line(&mut read.state)?;
+                read.cleanup.editor.terminal.flush()?;
+                read.cleanup.finish()?;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "read timeout exceeds the platform clock range",
+                )
+                .into());
+            };
+            read.read_deadline = Some(deadline);
+        }
         let result = loop {
             let timeout = match read.prepare(hooks, &mut now)? {
                 ControlFlow::Break(result) => break result,
                 ControlFlow::Continue(timeout) => timeout,
             };
             let event = read.cleanup.editor.terminal.read_event(timeout);
-            if let Poll::Ready(result) = read.process(event, hooks, &mut now)? {
-                break result;
+            match event {
+                Ok(event) if read.read_deadline.is_some_and(|deadline| now() >= deadline) => {
+                    if !matches!(event, TerminalEvent::Timeout | TerminalEvent::Wakeup) {
+                        read.cleanup.editor.pending_events.push_back(event);
+                    }
+                    break ReadlineResult::TimedOut;
+                }
+                event => {
+                    if let Poll::Ready(result) = read.process(event, hooks, &mut now)? {
+                        break result;
+                    }
+                }
             }
         };
         read.cleanup.finish()?;
@@ -378,11 +432,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         let line_timeout = read
             .read_deadline
             .map(|deadline| deadline.saturating_duration_since(now));
-        match (key_timeout, line_timeout) {
-            (Some(key), Some(line)) => Some(key.min(line)),
-            (Some(timeout), None) | (None, Some(timeout)) => Some(timeout),
-            (None, None) => None,
-        }
+        earlier_timeout(key_timeout, line_timeout)
     }
 
     /// Set or clear this active read's absolute deadline.
@@ -394,8 +444,9 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// accepting the line or adding it to history; non-advisory events supplied
     /// with that call are kept for the next read.
     /// Use [`Self::next_timeout`] to schedule the poll. This is separate from
-    /// the partial-key timeout and applies only to host-driven sessions, not
-    /// the blocking [`Editor::read_line`] API. Passing `None` clears it.
+    /// the partial-key timeout and applies to host-driven sessions. For a
+    /// blocking read, use [`Editor::read_line_with_timeout`] with a relative
+    /// timeout. Passing `None` clears this session's deadline.
     pub fn set_deadline(&mut self, deadline: Option<Instant>) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
         read.read_deadline = deadline;
@@ -624,6 +675,14 @@ impl<T: TerminalIo> Drop for ReadCleanup<'_, T> {
     }
 }
 
+fn earlier_timeout(first: Option<Duration>, second: Option<Duration>) -> Option<Duration> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(first.min(second)),
+        (Some(timeout), None) | (None, Some(timeout)) => Some(timeout),
+        (None, None) => None,
+    }
+}
+
 struct ActiveRead<'a, T: TerminalIo> {
     cleanup: ReadCleanup<'a, T>,
     state: EditorState,
@@ -696,7 +755,7 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
                 continue;
             }
 
-            let timeout = if self.state.completion.display.is_some() {
+            let key_timeout = if self.state.completion.display.is_some() {
                 None
             } else if self.state.input.pending_key.is_empty()
                 || self.state.input.command_key.is_some()
@@ -712,7 +771,14 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
                 }
                 self.remaining_key_timeout(read_started)
             };
-            if timeout == Some(Duration::ZERO) {
+            let line_timeout = self
+                .read_deadline
+                .map(|deadline| deadline.saturating_duration_since(now()));
+            if line_timeout == Some(Duration::ZERO) {
+                return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
+            }
+            let timeout = earlier_timeout(key_timeout, line_timeout);
+            if key_timeout == Some(Duration::ZERO) {
                 if let Poll::Ready(result) = self.expire_key(hooks, now)? {
                     return Ok(ControlFlow::Break(result));
                 }

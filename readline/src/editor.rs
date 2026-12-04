@@ -41,11 +41,12 @@ pub enum ReadlineResult {
     /// hook-only reports and literal Ctrl-C bytes never trigger redelivery.
     /// The embedder decides whether to retry an interrupted result.
     Interrupted,
-    /// The active session's absolute line deadline expired before acceptance.
+    /// The active read's line deadline expired before acceptance.
     ///
-    /// Returned by [`ReadLineSession::poll`] or [`ReadLineSession::feed`] only
-    /// when the host sets a deadline with [`ReadLineSession::set_deadline`].
-    /// The blocking [`Editor::read_line`] API does not set a line deadline.
+    /// Returned by [`ReadLineSession::poll`] or [`ReadLineSession::feed`] when
+    /// the host sets a deadline with [`ReadLineSession::set_deadline`], or by
+    /// [`Editor::read_line_with_timeout`] when its relative timeout expires.
+    /// The line is not accepted or added to history.
     TimedOut,
     /// End-of-file was reached before a line was accepted.
     Eof,

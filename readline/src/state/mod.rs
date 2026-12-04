@@ -1,6 +1,7 @@
 use crate::buffer::LineBuffer;
 use crate::prompt::Prompt;
 use history::HistoryUndoEntry;
+use std::num::NonZeroUsize;
 
 mod completion;
 mod display;
@@ -80,6 +81,8 @@ pub(crate) struct EditorState {
     pub(crate) numeric_arg_universal: bool,
     pub(crate) numeric_arg_composition: NumericArgComposition,
     pub(crate) numeric_arg_tail: NumericArgLiteralTail,
+    /// Automatically accept once the raw line buffer reaches this byte count.
+    pub(crate) byte_count_limit: Option<NonZeroUsize>,
     /// The current line was accepted through the normal `accept-line` command.
     pub(crate) accepted_by_newline: bool,
     pub(crate) mark: Option<usize>,
@@ -128,6 +131,7 @@ impl EditorState {
             numeric_arg_universal: false,
             numeric_arg_composition: NumericArgComposition::None,
             numeric_arg_tail: NumericArgLiteralTail::None,
+            byte_count_limit: None,
             accepted_by_newline: false,
             mark: None,
             overwrite_mode: false,
@@ -138,6 +142,11 @@ impl EditorState {
             history_modified: false,
             committed_history_edits: Vec::new(),
         }
+    }
+
+    pub(crate) fn byte_count_reached(&self) -> bool {
+        self.byte_count_limit
+            .is_some_and(|limit| self.buffer.as_bytes().len() >= limit.get())
     }
 
     /// Translate every entry index held by an active read after a front trim.

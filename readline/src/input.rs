@@ -235,6 +235,13 @@ where
         let mut rest = bytes;
         let mut drawn = false;
         while !rest.is_empty() {
+            if state.byte_count_reached() {
+                return Ok((
+                    EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()),
+                    rest.to_vec(),
+                    drawn,
+                ));
+            }
             // The current byte together with everything still queued, for
             // key sequences that must be dispatched as one binding.
             let remaining = &bytes[bytes.len() - rest.len()..];
@@ -382,7 +389,12 @@ where
                 return Ok((outcome, rest.to_vec(), drawn));
             }
         }
-        Ok((EditorOutcome::Continue, Vec::new(), drawn))
+        let outcome = if state.byte_count_reached() {
+            EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+        } else {
+            EditorOutcome::Continue
+        };
+        Ok((outcome, Vec::new(), drawn))
     }
 
     /// Longest complete control-prefixed binding in `bytes` while an
@@ -425,9 +437,21 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         let mut rest = bytes;
         while !rest.is_empty() {
+            if state.byte_count_reached() {
+                self.pending_macro_replay
+                    .append(&mut state.input.key_dispatch_remainder);
+                self.pending_macro_replay.extend_from_slice(rest);
+                return Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()));
+            }
             let (byte, tail) = rest.split_at(1);
             rest = tail;
             let outcome = self.handle_bytes(state, byte, hooks)?;
+            let outcome =
+                if matches!(outcome, EditorOutcome::Continue) && state.byte_count_reached() {
+                    EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+                } else {
+                    outcome
+                };
             if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
                 // An aborted/overflowed expansion discards its active suffix.
                 if !matches!(
@@ -441,7 +465,11 @@ where
                 return Ok(outcome);
             }
         }
-        Ok(EditorOutcome::Continue)
+        if state.byte_count_reached() {
+            Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
+        } else {
+            Ok(EditorOutcome::Continue)
+        }
     }
 
     /// Replay keyboard-macro bytes without recording them again.

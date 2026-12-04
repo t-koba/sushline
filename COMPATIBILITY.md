@@ -273,10 +273,16 @@ GNU's variables. Unknown or unsupported inputrc variables are diagnosed rather
 than silently treated as implemented. `Editor::variables` exposes configured
 values, not a general `rl_readline_state` flag set or a separate editing-mode
 query; the active keymap identifies the current binding map but does not expose
-other runtime flags. There is no direct pending-input variable or
-`rl_num_chars_to_read` fixed-character read option. The host can
-bound the bytes it feeds, but there is no automatic completion after a configured
-character count; that is a low-priority control gap for a line-oriented editor.
+other runtime flags. There is no direct pending-input variable or process-global
+`rl_num_chars_to_read`. `Editor::read_line_with_byte_count`,
+`Editor::start_read_line_with_byte_count`, and
+`SuspendedReadLine::start_nested_read_line_with_byte_count` provide a one-shot
+automatic accept when the raw line buffer reaches a positive
+byte count; the default read still waits for `accept-line`. The count is raw
+bytes rather than GNU Readline's locale-aware multibyte character count, and a
+command that inserts multiple bytes can exceed it. This is a per-read Rust API,
+not a symbol-for-symbol C compatibility claim. Public tests:
+[session](readline/tests/session.rs).
 
 A host-driven session can set an absolute line deadline with
 `ReadLineSession::set_deadline`; `next_timeout` reports the earlier key or line

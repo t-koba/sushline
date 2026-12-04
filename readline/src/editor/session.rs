@@ -6,6 +6,7 @@ use crate::terminal::{TerminalEvent, TerminalIo};
 use history::HistoryCursorState;
 use std::collections::VecDeque;
 use std::io;
+use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -69,13 +70,36 @@ impl<T: TerminalIo> Editor<T> {
         self.read_line_with_clock(prompt, hooks, Instant::now)
     }
 
+    /// Read a line and automatically accept it when its raw buffer reaches
+    /// `byte_count` bytes. The limit is per read and counts raw bytes, not
+    /// Unicode characters; a command that inserts multiple bytes may exceed it.
+    /// A prefilled line already at the threshold is accepted before input is read.
+    pub fn read_line_with_byte_count(
+        &mut self,
+        prompt: Prompt,
+        byte_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        self.read_line_with_clock_and_byte_count(prompt, hooks, Some(byte_count), Instant::now)
+    }
+
     pub(super) fn read_line_with_clock(
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
+        now: impl FnMut() -> Instant,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        self.read_line_with_clock_and_byte_count(prompt, hooks, None, now)
+    }
+
+    fn read_line_with_clock_and_byte_count(
+        &mut self,
+        prompt: Prompt,
+        hooks: &mut impl Hooks,
+        byte_count: Option<NonZeroUsize>,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        let mut read = self.begin_read(prompt, hooks)?;
+        let mut read = self.begin_read(prompt, hooks, byte_count)?;
         let result = loop {
             let timeout = match read.prepare(hooks, &mut now)? {
                 ControlFlow::Break(result) => break result,
@@ -102,8 +126,30 @@ impl<T: TerminalIo> Editor<T> {
         prompt: Prompt,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+        self.start_read_line_with_byte_count_option(prompt, hooks, None)
+    }
+
+    /// Start an event-loop read that automatically accepts when the raw line
+    /// buffer reaches `byte_count` bytes. The count is per read and measured in
+    /// raw bytes, not Unicode characters; a command may insert more than the
+    /// count. A prefilled line already at the threshold is accepted before input.
+    pub fn start_read_line_with_byte_count(
+        &mut self,
+        prompt: Prompt,
+        byte_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+        self.start_read_line_with_byte_count_option(prompt, hooks, Some(byte_count))
+    }
+
+    fn start_read_line_with_byte_count_option(
+        &mut self,
+        prompt: Prompt,
+        hooks: &mut impl Hooks,
+        byte_count: Option<NonZeroUsize>,
+    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
         Ok(ReadLineSession {
-            active: Some(self.begin_read(prompt, hooks)?),
+            active: Some(self.begin_read(prompt, hooks, byte_count)?),
         })
     }
 
@@ -111,6 +157,7 @@ impl<T: TerminalIo> Editor<T> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
+        byte_count: Option<NonZeroUsize>,
     ) -> Result<ActiveRead<'_, T>, ReadlineError> {
         self.bind_tty_special_chars();
         let cleanup = ReadCleanup {
@@ -121,6 +168,7 @@ impl<T: TerminalIo> Editor<T> {
         editor.reset_after_signal()?;
         editor.reset_runtime_keymap_for_new_line();
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
+        state.byte_count_limit = byte_count;
         editor.restore_persistent_state(&mut state);
         editor.report_inputrc_diagnostics()?;
         if let Some(edit) = hooks.pre_prompt() {
@@ -379,7 +427,18 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
                 // If prepare already resolved this wait, a timeout for the
                 // old sequence must not expire a new one in the same call.
                 Some(TerminalEvent::Timeout) if timer != read.pending_key_timeout => Poll::Pending,
-                Some(event) => read.process(Ok(event), hooks, &mut Instant::now)?,
+                Some(event) => {
+                    let result = read.process(Ok(event), hooks, &mut Instant::now)?;
+                    if result.is_pending() {
+                        if let Some(result) = read.finish_if_byte_count_reached()? {
+                            Poll::Ready(result)
+                        } else {
+                            Poll::Pending
+                        }
+                    } else {
+                        result
+                    }
+                }
             },
         };
         if matches!(&result, Poll::Ready(ReadlineResult::TimedOut)) {
@@ -426,6 +485,24 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
             .as_mut()
             .ok_or_else(|| io::Error::other("suspended read has ended"))?;
         active.cleanup.editor.start_read_line(prompt, hooks)
+    }
+
+    /// Start a nested event-loop read with the same per-read raw-byte count
+    /// accepted by [`Editor::start_read_line_with_byte_count`].
+    pub fn start_nested_read_line_with_byte_count(
+        &mut self,
+        prompt: Prompt,
+        byte_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
+        active
+            .cleanup
+            .editor
+            .start_read_line_with_byte_count(prompt, byte_count, hooks)
     }
 
     /// Resume and redraw the outer read after the nested session ends, including
@@ -583,6 +660,9 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
         if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
             return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
         }
+        if let Some(result) = self.finish_if_byte_count_reached()? {
+            return Ok(ControlFlow::Break(result));
+        }
         let editor = &mut *self.cleanup.editor;
         if !editor.pending_macro_replay.is_empty() {
             let remaining = std::mem::take(&mut editor.pending_macro_replay);
@@ -596,6 +676,9 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
         loop {
             if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
                 return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
+            }
+            if let Some(result) = self.finish_if_byte_count_reached()? {
+                return Ok(ControlFlow::Break(result));
             }
             let editor = &mut *self.cleanup.editor;
             if let Some(signal) = hooks.check_signals() {
@@ -789,5 +872,16 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
                 .finish_outcome(&mut self.state, outcome)
                 .map(Poll::Ready),
         }
+    }
+
+    fn finish_if_byte_count_reached(&mut self) -> Result<Option<ReadlineResult>, ReadlineError> {
+        if !self.state.byte_count_reached() {
+            return Ok(None);
+        }
+        let outcome = EditorOutcome::Accepted(self.state.buffer.as_bytes().to_vec());
+        Ok(match self.finish_if_done(outcome)? {
+            Poll::Ready(result) => Some(result),
+            Poll::Pending => None,
+        })
     }
 }

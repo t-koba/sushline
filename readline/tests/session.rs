@@ -7,6 +7,7 @@ use readline::{
     ReadlineResult, SigintPolicy, TerminalEvent,
 };
 use std::io;
+use std::num::NonZeroUsize;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -167,6 +168,110 @@ fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
     assert_eq!(
         read.poll(&mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"next".to_vec()))
+    );
+}
+
+#[test]
+fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line_with_byte_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(3).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"ab\x7fcde"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"acd".to_vec()))
+    );
+    drop(read);
+
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"e".to_vec()))
+    );
+}
+
+#[test]
+fn nested_byte_count_read_keeps_tail_for_the_outer_session() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line_with_byte_count(
+            Prompt::new("nested> "),
+            NonZeroUsize::new(2).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        nested.feed(bytes(b"abc"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"c".to_vec()))
+    );
+}
+
+#[test]
+fn byte_count_session_accepts_prefilled_line_before_supplied_input() {
+    let mut editor = editor(24);
+    let mut hooks = RawPrefill;
+    let mut read = editor
+        .start_read_line_with_byte_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(1).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"z"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(vec![0xff, b'a']))
+    );
+    drop(read);
+
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.poll(&mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
+    );
+}
+
+#[test]
+fn blocking_byte_count_read_accepts_raw_bytes_and_keeps_batch_tail() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(&[0xff, b'x', b'\r'])]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_byte_count(Prompt::new("> "), NonZeroUsize::new(1).unwrap(), &mut (),)
+            .unwrap(),
+        ReadlineResult::Line(vec![0xff])
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"x".to_vec())
     );
 }
 

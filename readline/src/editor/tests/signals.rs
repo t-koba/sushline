@@ -86,6 +86,7 @@ fn blocking_timeout_preserves_an_event_returned_after_expiration() {
         .unwrap(),
         ReadlineResult::TimedOut
     );
+    assert!(line.terminal.out.ends_with("\r\n"));
     assert_eq!(
         line.read_line(Prompt::new("next> "), &mut ()).unwrap(),
         ReadlineResult::Line(b"late".to_vec())

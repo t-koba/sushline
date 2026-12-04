@@ -299,7 +299,8 @@ A host-driven session can set an absolute line deadline with
 deadline. Blocking reads can use `Editor::read_line_with_timeout` with a
 per-read relative duration that starts after startup hooks and prompt rendering.
 Both return `ReadlineResult::TimedOut` without accepting the line or adding it
-to history, and editor-owned cleanup still runs. A host-driven session preserves
+to history, finalize the display below the prompt, and restore editor-owned
+terminal state. A host-driven session preserves
 a non-advisory event supplied on the call that observes expiration; the blocking
 API similarly queues a non-advisory event returned after its deadline for the
 next read. These per-read Rust APIs are not a process-global `rl_set_timeout`

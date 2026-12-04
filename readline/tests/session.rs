@@ -484,10 +484,31 @@ fn blocking_timeout_returns_without_accepting_or_adding_history() {
     assert!(editor.history().entries().is_empty());
     assert_eq!(editor.terminal().restores, 1);
     assert!(editor.terminal().out.contains("timed> "));
+    assert!(editor.terminal().out.ends_with("\r\n"));
     assert!(matches!(
         editor.terminal().first_read_timeout,
         Some(Some(timeout)) if timeout <= Duration::from_millis(5)
     ));
+}
+
+#[test]
+fn zero_duration_blocking_timeout_finalizes_the_prompt() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut ())
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert!(editor.terminal().out.ends_with("\r\n"));
+    assert!(editor.history().entries().is_empty());
+    assert_eq!(editor.terminal().restores, 1);
 }
 
 #[test]

@@ -91,8 +91,9 @@ impl<T: TerminalIo> Editor<T> {
     ///
     /// The relative timeout starts after startup hooks and initial prompt
     /// rendering. Expiration returns [`ReadlineResult::TimedOut`] without
-    /// accepting the line or adding it to history. Terminal cleanup still
-    /// runs, and the default [`Editor::read_line`] remains unlimited. An
+    /// accepting the line or adding it to history. The display is finalized
+    /// on a clean row before terminal modes are restored. The default
+    /// [`Editor::read_line`] remains unlimited. An
     /// event returned by the backend after expiration is preserved for the next
     /// read. Returns an `InvalidInput` I/O error if the platform clock cannot
     /// represent the requested deadline.
@@ -135,10 +136,7 @@ impl<T: TerminalIo> Editor<T> {
         let mut read = self.begin_read(prompt, hooks, byte_count)?;
         if let Some(timeout) = timeout {
             let Some(deadline) = now().checked_add(timeout) else {
-                read.cleanup
-                    .editor
-                    .move_below_rendered_line(&mut read.state)?;
-                read.cleanup.editor.terminal.flush()?;
+                read.finalize_timeout_display()?;
                 read.cleanup.finish()?;
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -168,6 +166,9 @@ impl<T: TerminalIo> Editor<T> {
                 }
             }
         };
+        if result == ReadlineResult::TimedOut {
+            read.finalize_timeout_display()?;
+        }
         read.cleanup.finish()?;
         Ok(result)
     }
@@ -499,10 +500,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             },
         };
         if matches!(&result, Poll::Ready(ReadlineResult::TimedOut)) {
-            read.cleanup
-                .editor
-                .move_below_rendered_line(&mut read.state)?;
-            read.cleanup.editor.terminal.flush()?;
+            read.finalize_timeout_display()?;
         }
         if result.is_pending() {
             self.active = Some(read);
@@ -691,6 +689,14 @@ struct ActiveRead<'a, T: TerminalIo> {
 }
 
 impl<T: TerminalIo> ActiveRead<'_, T> {
+    fn finalize_timeout_display(&mut self) -> Result<(), ReadlineError> {
+        self.cleanup
+            .editor
+            .move_below_rendered_line(&mut self.state)?;
+        self.cleanup.editor.terminal.flush()?;
+        Ok(())
+    }
+
     fn remaining_key_timeout(&self, now: Instant) -> Option<Duration> {
         if self.state.completion.display.is_some()
             || self.state.input.command_key.is_some()

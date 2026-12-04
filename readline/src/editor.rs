@@ -380,10 +380,11 @@ where
     fn report_inputrc_diagnostics(
         &mut self,
         mut state: Option<&mut EditorState>,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         if !self.inputrc_report_pending {
-            return Ok(());
+            return Ok(false);
         }
+        let diagnostics_on_terminal = state.is_some() && self.terminal.diagnostics_use_terminal();
         self.inputrc_report_pending = false;
         let diagnostics = self
             .inputrc_diagnostics
@@ -399,7 +400,7 @@ where
             }
         }
         self.terminal.flush()?;
-        Ok(())
+        Ok(diagnostics_on_terminal)
     }
 
     /// Reload inputrc.

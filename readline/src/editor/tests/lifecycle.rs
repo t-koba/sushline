@@ -63,6 +63,32 @@ fn inputrc_diagnostics_go_to_the_terminal_diagnostic_sink() {
 }
 
 #[test]
+fn already_prompted_read_renders_prompt_after_screen_diagnostics() {
+    let mut terminal = MemoryTerminal::with_events(Vec::new());
+    terminal.diagnostics_on_screen = true;
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.load_inputrc_str("set bell-style no-such-style")
+        .unwrap();
+    let prompt = Prompt::new("host> ");
+    line.terminal.out.push_str(prompt.visible());
+
+    let read = line
+        .start_read_line_already_prompted(prompt, &mut ())
+        .unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"");
+    drop(read);
+
+    let diagnostic = line.terminal.out.find("readline:").unwrap();
+    let prompt = line.terminal.out.rfind("host> ").unwrap();
+    assert!(prompt > diagnostic, "{}", line.terminal.out);
+    assert_eq!(line.terminal.moved_columns.last(), Some(&6));
+}
+
+#[test]
 fn every_readline_command_is_in_typed_or_named_dispatch_table() {
     assert!(
         NAMED_READLINE_COMMAND_DISPATCH

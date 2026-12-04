@@ -271,18 +271,27 @@ impl<T: TerminalIo> Editor<T> {
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
         state.byte_count_limit = byte_count;
         editor.restore_persistent_state(&mut state);
-        if already_prompted {
+        let diagnostics_on_terminal = if already_prompted {
             editor.note_prompt_already_displayed(&mut state);
-            editor.report_inputrc_diagnostics(Some(&mut state))?;
+            let diagnostics_on_terminal = editor.report_inputrc_diagnostics(Some(&mut state))?;
+            if diagnostics_on_terminal {
+                Self::reset_display_frame(&mut state);
+            }
+            diagnostics_on_terminal
         } else {
             editor.report_inputrc_diagnostics(None)?;
-        }
+            false
+        };
         let pre_prompt_edit = hooks.pre_prompt();
         let has_pre_prompt_edit = pre_prompt_edit.is_some();
         if let Some(edit) = pre_prompt_edit {
             crate::command::apply_edit(&mut state, edit);
         }
-        if !already_prompted || has_pre_prompt_edit || !state.buffer.as_bytes().is_empty() {
+        if !already_prompted
+            || has_pre_prompt_edit
+            || !state.buffer.as_bytes().is_empty()
+            || diagnostics_on_terminal
+        {
             editor.render(&mut state)?;
         }
         if let Some(edit) = hooks.pre_input() {

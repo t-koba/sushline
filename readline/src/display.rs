@@ -94,8 +94,11 @@ where
     /// Seed display geometry for a prompt the host has already written.
     pub(crate) fn note_prompt_already_displayed(&self, state: &mut EditorState) {
         state.display.last_terminal_size = self.terminal.size().ok();
-        let rows =
-            rendered_rows_for_output(state.prompt.visible(), self.tracked_terminal_columns(state));
+        let (mut rows, pending_wrap) =
+            measured_rows_for_output(state.prompt.visible(), self.tracked_terminal_columns(state));
+        if pending_wrap {
+            rows = rows.saturating_sub(1);
+        }
         state.display.rendered_rows = rows;
         state.display.rendered_cursor_row = rows;
     }

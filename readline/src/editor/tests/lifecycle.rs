@@ -89,6 +89,39 @@ fn already_prompted_read_renders_prompt_after_screen_diagnostics() {
 }
 
 #[test]
+fn already_prompted_exact_width_prompt_does_not_assume_wrap() {
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(
+        config,
+        MemoryTerminal::with_events(Vec::new()),
+        History::new(),
+    );
+    line.terminal.columns = 8;
+    let prompt = Prompt::new("12345678");
+    line.terminal.out.push_str(prompt.visible());
+
+    let mut read = line
+        .start_read_line_already_prompted(prompt, &mut ())
+        .unwrap();
+    assert_eq!(
+        read.feed(TerminalEvent::Bytes(b"x".to_vec()), &mut ())
+            .unwrap(),
+        std::task::Poll::Pending
+    );
+    drop(read);
+
+    assert!(
+        line.terminal.moved_up.is_empty(),
+        "{:?}",
+        line.terminal.moved_up
+    );
+    assert_eq!(line.terminal.cleared_screen, 0);
+}
+
+#[test]
 fn every_readline_command_is_in_typed_or_named_dispatch_table() {
     assert!(
         NAMED_READLINE_COMMAND_DISPATCH

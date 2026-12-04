@@ -422,10 +422,14 @@ still use the break set and quoted-break predicate only.
 
 After boundary selection and Bash-style dequoting, `Hooks::dequote_completion_word`
 runs with `CompletionWordScope::Application` on the original full context for
-each newly generated regular request. If built-in filename fallback selects a
-different raw range, it runs again with `CompletionWordScope::Filename` and that
-selected range, only when filesystem lookup is used. Each result belongs to its
-own scope; matching scopes reuse the application result. `None` keeps existing
+each newly generated regular request. Built-in filename fallback reuses that
+result only when the full pre-hook filename and application `CompletionContext`s
+compare equal, including their word bytes; equal byte ranges alone are not
+enough. Otherwise, the hook receives the selected filename context with
+`CompletionWordScope::Filename` only when filesystem lookup is used. On Windows,
+native filename dequoting can preserve a backslash that Bash dequoting removes
+(for example, `dir\mat` versus `dirmat`), so equal offsets can still require a
+second call. Each result belongs to its own context. `None` keeps existing
 behavior, including native Windows filename lookup. `Hooks::rewrite_completion_word`
 can then change the full word for application providers and candidate filtering
 only. The editor retains the original raw line, point, byte range, quote

@@ -5,7 +5,9 @@
 //! CI job that does not build the pinned Bash and Readline host builds and
 //! runs them.
 
-use readline::{BindQuery, Config, Editor, History, Terminal};
+use readline::{
+    BindQuery, Config, EditCommand, Editor, History, KeyBinding, KeySequence, Terminal,
+};
 
 fn editor() -> Editor<Terminal> {
     Editor::new(Config::default(), Terminal::default(), History::new())
@@ -61,6 +63,56 @@ fn default_variables_are_visible_to_bind_api() {
     assert!(output.contains("set keyseq-timeout 500"));
     assert!(output.contains("set completion-query-items 100"));
     assert!(output.contains("set show-all-if-ambiguous off"));
+}
+
+#[test]
+fn typed_bind_queries_return_raw_bindings_and_function_sequences() {
+    let mut line = editor();
+    let mut bind = line.bind_api();
+
+    let yank = KeySequence::parse(r#""\C-y""#).unwrap();
+    assert_eq!(
+        bind.binding_for_key_sequence(&yank),
+        Some(&KeyBinding::Command(EditCommand::Yank))
+    );
+    let yank_prefix = KeySequence::parse(r#""\C-x\C-y""#).unwrap();
+    bind.apply_line(r#""\C-x\C-y": yank"#).unwrap();
+    assert_eq!(
+        bind.key_sequences_for_function("yank").unwrap(),
+        vec![yank_prefix, yank]
+    );
+    assert!(
+        bind.key_sequences_for_function("vi-append-eol")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        bind.binding_for_key_sequence(&KeySequence::new(vec![0xff, 0xff])),
+        None
+    );
+
+    bind.apply_line(r#""\C-o": "echo hi""#).unwrap();
+    let macro_key = KeySequence::parse(r#""\C-o""#).unwrap();
+    assert_eq!(
+        bind.binding_for_key_sequence(&macro_key),
+        Some(&KeyBinding::Macro(b"echo hi".to_vec()))
+    );
+
+    bind.apply_line(r#""\C-x\C-e": edit-and-execute-command"#)
+        .unwrap();
+    let named_key = KeySequence::parse(r#""\C-x\C-e""#).unwrap();
+    assert_eq!(
+        bind.binding_for_key_sequence(&named_key),
+        Some(&KeyBinding::NamedCommand(
+            "edit-and-execute-command".to_string()
+        ))
+    );
+    assert_eq!(
+        bind.key_sequences_for_function("edit-and-execute-command")
+            .unwrap(),
+        vec![named_key]
+    );
+    assert!(bind.key_sequences_for_function("not-a-command").is_err());
 }
 
 #[test]

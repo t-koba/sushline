@@ -295,6 +295,36 @@ impl<'a> BindApi<'a> {
         Ok(output)
     }
 
+    /// Return the binding assigned to a raw key sequence in this map.
+    ///
+    /// `None` means the sequence is unbound. Key sequences remain byte-oriented;
+    /// no text decoding or inputrc parsing is performed.
+    pub fn binding_for_key_sequence(&self, sequence: &KeySequence) -> Option<&KeyBinding> {
+        self.keymap.lookup(&self.target_map, sequence.bytes())
+    }
+
+    /// Return the key sequences that invoke a named editor function in this map.
+    ///
+    /// The result is sorted by raw sequence bytes. An unknown or unavailable
+    /// function name is an error; a known but unbound function returns an empty
+    /// vector.
+    pub fn key_sequences_for_function(
+        &self,
+        function: &str,
+    ) -> Result<Vec<KeySequence>, BindError> {
+        if !is_bindable_function_name_with_registers(function, self.vi_registers_enabled()) {
+            return Err(BindError {
+                message: format!("`{function}': unknown function name"),
+            });
+        }
+        let mut sequences = self
+            .keymap
+            .bindings_for_command_name_in_map(&self.target_map, function);
+        sequences.sort();
+        sequences.dedup();
+        Ok(sequences)
+    }
+
     /// Print.
     pub fn print(&self, query: BindQuery) -> String {
         match query {

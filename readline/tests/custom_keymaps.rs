@@ -2,8 +2,9 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    BindQuery, CommandContext, CommandEditor, Config, Editor, History, Hooks, InputrcPath,
-    KeyMapError, KeyMapName, Prompt, ReadlineResult, TerminalEvent,
+    BindQuery, CommandContext, CommandEditor, Config, EditCommand, Editor, History, Hooks,
+    InputrcPath, KeyBinding, KeyMapError, KeyMapName, KeySequence, Prompt, ReadlineResult,
+    TerminalEvent,
 };
 use std::task::Poll;
 
@@ -262,5 +263,33 @@ fn removing_builtin_unknown_or_invalid_maps_reports_errors() {
     assert_eq!(
         editor.remove_keymap(&KeyMapName::Custom("bad name".into())),
         Err(KeyMapError::InvalidName("bad name".into()))
+    );
+}
+
+#[test]
+fn typed_bind_queries_respect_emacs_views_and_custom_maps() {
+    let mut editor = editor();
+    let control_u = KeySequence::parse(r#""\C-u""#).unwrap();
+    let bind = editor.bind_api_for_keymap(&KeyMapName::EmacsCtlx).unwrap();
+    assert_eq!(
+        bind.binding_for_key_sequence(&control_u),
+        Some(&KeyBinding::Command(EditCommand::Undo))
+    );
+    assert_eq!(
+        bind.key_sequences_for_function("undo").unwrap(),
+        vec![control_u]
+    );
+    drop(bind);
+
+    let map = editor.create_keymap("typed").unwrap();
+    let custom_key = KeySequence::new(vec![0xff]);
+    let mut bind = editor.bind_api_for_keymap(&map).unwrap();
+    bind.bind_application_command(r#""\377""#, "custom-command")
+        .unwrap();
+    assert_eq!(
+        bind.binding_for_key_sequence(&custom_key),
+        Some(&KeyBinding::ApplicationCommand(
+            "custom-command".to_string()
+        ))
     );
 }

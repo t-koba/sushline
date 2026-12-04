@@ -115,21 +115,21 @@ impl fmt::Display for KeyMapError {
 impl std::error::Error for KeyMapError {}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-/// KeySequence.
+/// A raw-byte key sequence used as a key-binding identity.
 pub struct KeySequence(Vec<u8>);
 
 impl KeySequence {
-    /// New.
+    /// Construct a sequence from its raw input bytes.
     pub fn new(bytes: Vec<u8>) -> Self {
         Self(bytes)
     }
 
-    /// Bytes.
+    /// Return the raw input bytes.
     pub fn bytes(&self) -> &[u8] {
         &self.0
     }
 
-    /// Parse.
+    /// Parse an inputrc-style quoted or named key sequence.
     pub fn parse(value: &str) -> Result<Self, String> {
         Self::parse_with_meta(value, true)
     }
@@ -183,7 +183,9 @@ impl Borrow<[u8]> for KeySequence {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-/// EditCommand.
+/// A built-in editor command that can be bound directly to a key sequence.
+///
+/// [`Self::as_str`] returns its Readline-style function name.
 pub enum EditCommand {
     /// Abort.
     Abort,
@@ -300,6 +302,7 @@ pub enum EditCommand {
 }
 
 impl EditCommand {
+    /// All built-in editor commands represented by this enum.
     pub const ALL: &'static [Self] = &[
         Self::Abort,
         Self::AcceptLine,
@@ -484,15 +487,18 @@ impl EditCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// KeyBinding.
+/// The target of a key binding.
+///
+/// `BindApi` returns this value for typed binding inspection. An unbound key
+/// has no `KeyBinding` and is represented by `None`.
 pub enum KeyBinding {
-    /// Command.
+    /// Invoke a built-in editor command.
     Command(EditCommand),
-    /// NamedCommand.
+    /// Invoke a named Readline-style command.
     NamedCommand(String),
-    /// Macro.
+    /// Insert the macro's raw bytes as input.
     Macro(Vec<u8>),
-    /// ApplicationCommand.
+    /// Invoke an application command registered by the embedder.
     ApplicationCommand(String),
 }
 

@@ -355,13 +355,14 @@ capability, not a claim of GNU Readline behavioral parity.
 Custom-map registration, selection, and removal are Rust APIs, not inputrc syntax.
 `CommandContext` exposes the current command's invocation key and keymap, but
 there is no general live editing-mode or executing-key-sequence query.
-`BindApi::print` and `apply_builtin_args` return formatted text; there are no
-typed `rl_function_of_keyseq` or `rl_invoking_keyseqs` queries. This is a
-low-priority introspection gap because applications can inspect and configure
-bindings through the existing per-map API, but must parse its text for those
-queries. Public tests: [binding](readline/tests/bind.rs),
-[custom keymaps](readline/tests/custom_keymaps.rs),
-[application commands](readline/tests/editing.rs), and [hooks](readline/tests/hooks.rs).
+`BindApi::binding_for_key_sequence` returns the typed target for a raw-byte key
+sequence, and `key_sequences_for_function` returns the sorted raw sequences for
+a named function in the selected map. Both work with built-in views and
+editor-local custom maps; formatted `print` output remains available for
+Readline-style diagnostics and inputrc text. Public tests: [binding]
+(readline/tests/bind.rs), [custom keymaps](readline/tests/custom_keymaps.rs),
+[application commands](readline/tests/editing.rs), and [hooks]
+(readline/tests/hooks.rs).
 
 ### Application behavior and status output (§2.2; §2.4.10–2.4.11)
 

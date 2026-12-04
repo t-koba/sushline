@@ -45,7 +45,7 @@ pub use hooks::{
     QuoteContext, SpellCorrectionContext,
 };
 pub use inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
-pub use keymap::{KeyMapError, KeyMapName};
+pub use keymap::{EditCommand, KeyBinding, KeyMapError, KeyMapName, KeySequence};
 pub use prompt::{Prompt, PromptEscapes};
 pub use terminal::{SigintPolicy, Terminal, TerminalEvent, TerminalIo, TerminalSize};
 pub use variables::Variables;

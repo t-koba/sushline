@@ -237,16 +237,24 @@ The caller constructs an `Editor` with a `TerminalIo` backend and a
 persistence, and expansion. There are no process-global streams or editor state;
 this is the Rust-owned alternative to a C `readline()` call and its `FILE *`
 streams. `TerminalIo` abstracts terminal input and output. `Hooks::pre_prompt`
-returns an editor-owned `Edit` before the initial prompt is rendered, so the
-first display can contain a prepared line without exposing terminal access.
-`Hooks::pre_input` remains the `rl_pre_input_hook`-style initialization point
-after the prompt is drawn and before macro replay or input; the hooks have
-distinct timing. There is no `rl_already_prompted` mode: the caller supplies a
-[`Prompt`](readline/src/prompt.rs) and the editor retains terminal-output
-ownership. `ReadLineSession::set_prompt` replaces and redraws the prompt during
-an active event-loop read without consuming input or changing the editing
-state. Transient editor prompts remain visible until dismissed, then redisplay
-uses the replacement prompt. Public tests: [hooks](readline/tests/hooks.rs) and
+returns an editor-owned `Edit` before Sushline's initial render, so that display
+can contain a prepared line without exposing terminal access. In the
+already-displayed-prompt mode, the caller has displayed the prompt before this
+hook runs. `Hooks::pre_input` remains the `rl_pre_input_hook`-style
+initialization point after the prompt is visible and before macro replay or
+input; the hooks have distinct timing. `Editor::read_line_already_prompted`,
+`Editor::start_read_line_already_prompted`, and
+`SuspendedReadLine::start_nested_read_line_already_prompted` provide a Rust-only
+already-displayed-prompt mode. The caller prints the nonempty prompt's visible
+form (for example, `prompt.visible()`) before starting the read and supplies the
+same [`Prompt`](readline/src/prompt.rs); Sushline skips the initial prompt-only
+render and retains it for editor-owned redisplay and geometry. Default read
+methods still print the prompt, hooks never
+write to the terminal, and `pre_prompt` remains distinct from `pre_input`.
+`ReadLineSession::set_prompt` replaces and redraws the prompt during an active
+event-loop read without consuming input or changing the editing state. Transient
+editor prompts remain visible until dismissed, then redisplay uses the
+replacement prompt. Public tests: [hooks](readline/tests/hooks.rs) and
 [session](readline/tests/session.rs).
 
 The `erase-empty-line` boolean variable corresponds to GNU Readline 8.3's

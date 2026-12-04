@@ -484,6 +484,95 @@ fn host_prompt_update_redraws_a_complete_replacement_ansi_sequence() {
 }
 
 #[test]
+fn already_prompted_session_skips_initial_write_and_redraws_prompt() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 8;
+    let prompt = Prompt::new("host> prompt");
+    editor.terminal_mut().out.push_str(prompt.visible());
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line_already_prompted(prompt.clone(), &mut ())
+        .unwrap();
+
+    assert_eq!(output.lock().unwrap().as_str(), "host> prompt");
+    assert_eq!(read.snapshot().unwrap().line, b"");
+
+    read.set_prompt(prompt).unwrap();
+    assert_eq!(output.lock().unwrap().matches("host> prompt").count(), 2);
+    assert_eq!(
+        read.feed(
+            TerminalEvent::Resize(readline::TerminalSize {
+                columns: 32,
+                rows: 24,
+            }),
+            &mut (),
+        )
+        .unwrap(),
+        Poll::Pending
+    );
+    let output = output.lock().unwrap();
+    assert_eq!(output.matches("host> prompt").count(), 3);
+    assert!(output.ends_with("host> prompt"));
+    drop(output);
+    drop(read);
+    assert!(editor.terminal().moved_up.iter().any(|rows| *rows > 0));
+}
+
+#[test]
+fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
+    struct StartupHooks(Vec<&'static str>);
+
+    impl Hooks for StartupHooks {
+        fn pre_prompt(&mut self) -> Option<Edit> {
+            self.0.push("pre_prompt");
+            Some(Edit {
+                line: Some(b"ready".to_vec()),
+                point: Some(5),
+                mark: None,
+            })
+        }
+
+        fn pre_input(&mut self) -> Option<Edit> {
+            self.0.push("pre_input");
+            None
+        }
+    }
+
+    let mut editor = editor(24);
+    let prompt = Prompt::new("host> ");
+    editor.terminal_mut().out.push_str(prompt.visible());
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = StartupHooks(Vec::new());
+    let read = editor
+        .start_read_line_already_prompted(prompt, &mut hooks)
+        .unwrap();
+
+    assert_eq!(hooks.0, ["pre_prompt", "pre_input"]);
+    assert_eq!(read.snapshot().unwrap().line, b"ready");
+    assert_eq!(read.snapshot().unwrap().point, 5);
+    assert!(output.lock().unwrap().contains("host> ready"));
+}
+
+#[test]
+fn already_prompted_read_preserves_the_blocking_read_path() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"x"), bytes(b"\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor.terminal_mut().out.push_str("host> ");
+
+    assert_eq!(
+        editor
+            .read_line_already_prompted(Prompt::new("host> "), &mut ())
+            .unwrap(),
+        ReadlineResult::Line(b"x".to_vec())
+    );
+    assert_eq!(editor.terminal().out.matches("host> ").count(), 2);
+}
+
+#[test]
 fn zero_duration_blocking_timeout_finalizes_the_prompt() {
     let terminal = MemoryTerminal::with_events(Vec::new());
     let config = Config {

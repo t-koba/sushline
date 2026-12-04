@@ -90,6 +90,15 @@ where
         self.effective_prompt(state).1
     }
 
+    /// Seed display geometry for a prompt the host has already written.
+    pub(crate) fn note_prompt_already_displayed(&self, state: &mut EditorState) {
+        state.display.last_terminal_size = self.terminal.size().ok();
+        let rows =
+            rendered_rows_for_output(state.prompt.visible(), self.tracked_terminal_columns(state));
+        state.display.rendered_rows = rows;
+        state.display.rendered_cursor_row = rows;
+    }
+
     pub(crate) fn effective_prompt(&self, state: &EditorState) -> (String, usize) {
         if let Some((prompt, extra)) = active_search_prompt(state) {
             let width = last_line_width(&prompt) + extra;

@@ -353,15 +353,26 @@ where
     /// Print the pending inputrc diagnostics, like GNU Readline's startup
     /// messages, and keep them available through
     /// [`Self::inputrc_diagnostics`].
-    fn report_inputrc_diagnostics(&mut self) -> Result<(), ReadlineError> {
+    fn report_inputrc_diagnostics(
+        &mut self,
+        mut state: Option<&mut EditorState>,
+    ) -> Result<(), ReadlineError> {
         if !self.inputrc_report_pending {
             return Ok(());
         }
         self.inputrc_report_pending = false;
-        for diagnostic in &self.inputrc_diagnostics {
-            self.terminal
-                .write_diagnostic(&format_inputrc_diagnostic(diagnostic))?;
-            self.terminal.write_diagnostic("\n")?;
+        let diagnostics = self
+            .inputrc_diagnostics
+            .iter()
+            .map(format_inputrc_diagnostic)
+            .collect::<Vec<_>>();
+        for diagnostic in diagnostics {
+            if let Some(state) = state.as_deref_mut() {
+                self.write_diagnostic_below_rendered_line(state, &diagnostic)?;
+            } else {
+                self.terminal.write_diagnostic(&diagnostic)?;
+                self.terminal.write_diagnostic("\n")?;
+            }
         }
         self.terminal.flush()?;
         Ok(())

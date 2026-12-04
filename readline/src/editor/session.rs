@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 
 /// An active line read driven by a host event loop.
 ///
-/// Create it with [`Editor::start_read_line`]. It borrows the editor and owns
-/// prompt rendering and terminal modes until it completes, fails, or is dropped.
+/// Create it with [`Editor::start_read_line`] or
+/// [`Editor::start_read_line_already_prompted`]. It borrows the editor and owns
+/// redisplay and terminal modes until it completes, fails, or is dropped.
 /// It never calls [`TerminalIo::read_event`]; the host produces the events.
 /// Terminal output and hooks still run synchronously. Dropping a pending session
 /// leaves the cursor below its rendered display before restoring the terminal.
@@ -27,7 +28,8 @@ pub struct ReadLineSession<'a, T: TerminalIo> {
 
 /// An outer event-loop read temporarily suspended for a nested prompt.
 ///
-/// Start a nested session with [`Self::start_nested_read_line`], drive it to
+/// Start a nested session with [`Self::start_nested_read_line`] or
+/// [`Self::start_nested_read_line_already_prompted`], drive it to
 /// completion (or drop it to cancel), then call [`Self::resume`] to redraw and
 /// continue the outer read with its keymap and editing-mode setting restored.
 /// Dropping this value cancels the outer read and
@@ -74,6 +76,20 @@ impl<T: TerminalIo> Editor<T> {
         self.read_line_with_clock(prompt, hooks, Instant::now)
     }
 
+    /// Read a line when the caller has already displayed the nonempty prompt.
+    ///
+    /// Display `prompt.visible()` before the call and pass that same prompt.
+    /// The editor skips its initial prompt-only render and retains the prompt
+    /// and its geometry for later redisplay; all subsequent terminal output
+    /// remains editor-owned.
+    pub fn read_line_already_prompted(
+        &mut self,
+        prompt: Prompt,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        self.read_line_with_clock_and_options(prompt, hooks, None, None, true, Instant::now)
+    }
+
     /// Read a line and automatically accept it when its raw buffer reaches
     /// `byte_count` bytes. The limit is per read and counts raw bytes, not
     /// Unicode characters; a command that inserts multiple bytes may exceed it.
@@ -84,7 +100,14 @@ impl<T: TerminalIo> Editor<T> {
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(prompt, hooks, Some(byte_count), None, Instant::now)
+        self.read_line_with_clock_and_options(
+            prompt,
+            hooks,
+            Some(byte_count),
+            None,
+            false,
+            Instant::now,
+        )
     }
 
     /// Read a line until it is accepted or `timeout` expires.
@@ -113,7 +136,7 @@ impl<T: TerminalIo> Editor<T> {
         hooks: &mut impl Hooks,
         now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(prompt, hooks, None, Some(timeout), now)
+        self.read_line_with_clock_and_options(prompt, hooks, None, Some(timeout), false, now)
     }
 
     pub(super) fn read_line_with_clock(
@@ -122,7 +145,7 @@ impl<T: TerminalIo> Editor<T> {
         hooks: &mut impl Hooks,
         now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(prompt, hooks, None, None, now)
+        self.read_line_with_clock_and_options(prompt, hooks, None, None, false, now)
     }
 
     fn read_line_with_clock_and_options(
@@ -131,9 +154,10 @@ impl<T: TerminalIo> Editor<T> {
         hooks: &mut impl Hooks,
         byte_count: Option<NonZeroUsize>,
         timeout: Option<Duration>,
+        already_prompted: bool,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        let mut read = self.begin_read(prompt, hooks, byte_count)?;
+        let mut read = self.begin_read(prompt, hooks, byte_count, already_prompted)?;
         if let Some(timeout) = timeout {
             let Some(deadline) = now().checked_add(timeout) else {
                 read.finalize_timeout_display()?;
@@ -174,7 +198,9 @@ impl<T: TerminalIo> Editor<T> {
     }
 
     /// Enter raw mode, run [`Hooks::pre_prompt`], draw the prompt, then run
-    /// [`Hooks::pre_input`] once.
+    /// [`Hooks::pre_input`] once. Use
+    /// [`Editor::start_read_line_already_prompted`] when the caller has already
+    /// displayed the prompt.
     ///
     /// Call [`ReadLineSession::poll`] before waiting for external input: a
     /// previous read may have left queued bytes or a macro that can finish
@@ -185,7 +211,21 @@ impl<T: TerminalIo> Editor<T> {
         prompt: Prompt,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(prompt, hooks, None)
+        self.start_read_line_with_byte_count_option(prompt, hooks, None, false)
+    }
+
+    /// Start a host-driven read when the caller has already displayed the prompt.
+    ///
+    /// Display `prompt.visible()` before the call and pass that same prompt.
+    /// The editor skips its initial prompt-only render and retains the prompt
+    /// for geometry and later redisplay. Subsequent terminal output remains
+    /// editor-owned, and startup hooks run in their usual order.
+    pub fn start_read_line_already_prompted(
+        &mut self,
+        prompt: Prompt,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+        self.start_read_line_with_byte_count_option(prompt, hooks, None, true)
     }
 
     /// Start an event-loop read that automatically accepts when the raw line
@@ -198,7 +238,7 @@ impl<T: TerminalIo> Editor<T> {
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(prompt, hooks, Some(byte_count))
+        self.start_read_line_with_byte_count_option(prompt, hooks, Some(byte_count), false)
     }
 
     fn start_read_line_with_byte_count_option(
@@ -206,9 +246,10 @@ impl<T: TerminalIo> Editor<T> {
         prompt: Prompt,
         hooks: &mut impl Hooks,
         byte_count: Option<NonZeroUsize>,
+        already_prompted: bool,
     ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
         Ok(ReadLineSession {
-            active: Some(self.begin_read(prompt, hooks, byte_count)?),
+            active: Some(self.begin_read(prompt, hooks, byte_count, already_prompted)?),
         })
     }
 
@@ -217,6 +258,7 @@ impl<T: TerminalIo> Editor<T> {
         prompt: Prompt,
         hooks: &mut impl Hooks,
         byte_count: Option<NonZeroUsize>,
+        already_prompted: bool,
     ) -> Result<ActiveRead<'_, T>, ReadlineError> {
         self.bind_tty_special_chars();
         let cleanup = ReadCleanup {
@@ -229,11 +271,20 @@ impl<T: TerminalIo> Editor<T> {
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
         state.byte_count_limit = byte_count;
         editor.restore_persistent_state(&mut state);
-        editor.report_inputrc_diagnostics()?;
-        if let Some(edit) = hooks.pre_prompt() {
+        if already_prompted {
+            editor.note_prompt_already_displayed(&mut state);
+            editor.report_inputrc_diagnostics(Some(&mut state))?;
+        } else {
+            editor.report_inputrc_diagnostics(None)?;
+        }
+        let pre_prompt_edit = hooks.pre_prompt();
+        let has_pre_prompt_edit = pre_prompt_edit.is_some();
+        if let Some(edit) = pre_prompt_edit {
             crate::command::apply_edit(&mut state, edit);
         }
-        editor.render(&mut state)?;
+        if !already_prompted || has_pre_prompt_edit || !state.buffer.as_bytes().is_empty() {
+            editor.render(&mut state)?;
+        }
         if let Some(edit) = hooks.pre_input() {
             crate::command::apply_edit(&mut state, edit);
             editor.render(&mut state)?;
@@ -540,6 +591,24 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
             .as_mut()
             .ok_or_else(|| io::Error::other("suspended read has ended"))?;
         active.cleanup.editor.start_read_line(prompt, hooks)
+    }
+
+    /// Start a nested read when the caller has already displayed the prompt.
+    /// Display `prompt.visible()` before the call and pass that same prompt.
+    /// The nested editor retains it for later redraw and owns subsequent output.
+    pub fn start_nested_read_line_already_prompted(
+        &mut self,
+        prompt: Prompt,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
+        active
+            .cleanup
+            .editor
+            .start_read_line_already_prompted(prompt, hooks)
     }
 
     /// Start a nested event-loop read with the same per-read raw-byte count

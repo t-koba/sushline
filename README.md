@@ -87,12 +87,15 @@ CI runs the following checks by event:
 | Manual dispatch with `refresh_upstream_measurements: true` | `ci / check`, `ci / oracle` (including upstream primary measurements), `ci / windows-terminal`, and `ci / oracle-measurements-replica`; required comparison, primary measurement, and replica report artifacts, plus primary/replica agreement checks. |
 
 For every workflow event, `ci / check` runs formatting, Clippy, and the
-non-oracle workspace tests. `ci / windows-terminal` compiles the readline
-library on Windows and runs targeted native-console, filename, quoting,
-editor-completion, home-resolution, locale-default, and C-locale history tests.
-These Windows
-tests cover those named fixtures only; they are not a full workspace run or a
-GNU compatibility claim. `ci / oracle` builds or restores and validates the
+non-oracle workspace tests. `ci / windows-terminal` runs Clippy on the readline
+library and compiles all workspace targets without default features, then
+exercises focused filename stat-path and directory rewrites, host-driven
+session input, home and tilde-path resolution, native console behavior,
+Windows filename and UNC paths, editor completion, locale defaults, and
+C-locale history search. It also type-checks the default-feature oracle target
+without running GNU fixtures. These are targeted Windows checks, not a full
+workspace test run or a broad GNU compatibility claim. `ci / oracle` builds or
+restores and validates the
 same digest-pinned Readline 8.3 and Bash 5.3, runs `Run the oracle suite`, and
 runs the mixed full-file late-timestamp Rust/GNU comparison. Its required
 `pinned-readline-8.3-full-file-comparison` artifact contains

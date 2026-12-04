@@ -1,7 +1,7 @@
 use crate::bind::BindApi;
 use crate::buffer::LineBuffer;
 use crate::config::{Config, InputrcPath};
-use crate::hooks::{HistoryExpansionContext, Hooks};
+use crate::hooks::{HighlightSpan, HistoryExpansionContext, Hooks};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser, discover_inputrc_path};
 use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapError, KeyMapName, KeySequence};
 use crate::prompt::Prompt;
@@ -94,6 +94,8 @@ fn format_inputrc_diagnostic(diagnostic: &InputrcDiagnostic) -> String {
     text
 }
 
+pub(crate) type LineHighlighter = dyn FnMut(&[u8]) -> Vec<HighlightSpan>;
+
 /// Editor.
 pub struct Editor<T>
 where
@@ -108,6 +110,7 @@ where
     pub(crate) keymap: KeyMap,
     default_keymap: Option<KeyMapName>,
     pub(crate) variables: Variables,
+    pub(crate) line_highlighter: Option<Box<LineHighlighter>>,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
@@ -175,6 +178,7 @@ where
             keymap,
             default_keymap: None,
             variables,
+            line_highlighter: None,
             pending_initial_line: None,
             history_expansion_state: HistoryExpansionState::new(),
             kill_ring: Vec::new(),
@@ -196,6 +200,26 @@ where
             pending_input: Vec::new(),
             pending_events: VecDeque::new(),
         }
+    }
+
+    /// Set an opt-in byte-oriented line highlighter.
+    ///
+    /// The callback receives the unchanged raw edit-line bytes whenever the
+    /// editor redraws them and returns sorted, non-overlapping [`HighlightSpan`]s.
+    /// It supplies only SGR style sequences; Sushline writes all terminal output
+    /// and keeps highlighting out of cursor and mark calculations. The callback
+    /// is owned by this editor, may run repeatedly during redraw, and must not
+    /// write to the terminal. Clear it with [`Self::clear_line_highlighter`].
+    pub fn set_line_highlighter(
+        &mut self,
+        highlighter: impl FnMut(&[u8]) -> Vec<HighlightSpan> + 'static,
+    ) {
+        self.line_highlighter = Some(Box::new(highlighter));
+    }
+
+    /// Clear the optional edit-line highlighter.
+    pub fn clear_line_highlighter(&mut self) {
+        self.line_highlighter = None;
     }
 
     /// Returns the current SIGINT and unquoted Ctrl-C policy.

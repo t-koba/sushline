@@ -11,6 +11,7 @@ use crate::buffer::{
     rendered_string_to_bytes, tab_expansion,
 };
 use crate::editor::{Editor, ReadlineError};
+use crate::hooks::HighlightSpan;
 use crate::keymap::KeyMapName;
 use crate::prompt::Prompt;
 use crate::state::{EditorState, SearchDirection};
@@ -213,7 +214,22 @@ where
         self.render_session_frame(state)
     }
 
+    fn line_highlights(&mut self, state: &EditorState) -> Vec<HighlightSpan> {
+        let Some(highlighter) = self.line_highlighter.as_mut() else {
+            return Vec::new();
+        };
+        let spans = highlighter(state.buffer.as_bytes());
+        state.buffer.normalize_highlight_spans(spans)
+    }
+
     fn render_line(&mut self, state: &mut EditorState) -> io::Result<()> {
+        let line_is_hidden =
+            state.search.non_incremental_search.is_some() || state.input.named_command.is_some();
+        let highlights = if line_is_hidden {
+            Vec::new()
+        } else {
+            self.line_highlights(state)
+        };
         state.display.pending_text = false;
         if state.display.rendered_rows > 0 {
             if state.display.rendered_cursor_row > 0 {
@@ -274,10 +290,18 @@ where
         }
         if self.flag(BoolVariable::HorizontalScrollMode) {
             let mut line = self.horizontal_prompt(state);
-            let buffer =
+            let buffer = if highlights.is_empty() {
                 state
                     .buffer
-                    .horizontal_line(state.mark, self.render_options(), prompt_width);
+                    .horizontal_line(state.mark, self.render_options(), prompt_width)
+            } else {
+                state.buffer.horizontal_line_with_highlights(
+                    state.mark,
+                    self.render_options(),
+                    prompt_width,
+                    &highlights,
+                )
+            };
             line.append(buffer);
             let (output, column) = state.display.horizontal.layout(&line, columns);
             self.terminal
@@ -291,9 +315,12 @@ where
         state.display.horizontal = horizontal::HorizontalViewport::default();
         self.terminal
             .write_bytes(&rendered_string_to_bytes(&prompt))?;
-        let (buffer, _) = state
-            .buffer
-            .render_text(state.mark, self.render_options(), prompt_width);
+        let (buffer, _) = state.buffer.render_text_with_highlights(
+            state.mark,
+            self.render_options(),
+            prompt_width,
+            &highlights,
+        );
         self.terminal
             .write_bytes(&rendered_string_to_bytes(&buffer))?;
         let rendered_output = format!("{prompt}{buffer}");
@@ -629,12 +656,20 @@ where
             // update the horizontal viewport so the mapping and the screen
             // describe the same prompt, buffer, and scroll margin.
             self.render(state)?;
+            let highlights = self.line_highlights(state);
             let mut buffer = state.buffer.clone();
             buffer.set_point(match_pos);
-            let position = prompt_width
-                + buffer
-                    .horizontal_line(None, self.render_options(), prompt_width)
-                    .point;
+            let line = if highlights.is_empty() {
+                buffer.horizontal_line(None, self.render_options(), prompt_width)
+            } else {
+                buffer.horizontal_line_with_highlights(
+                    None,
+                    self.render_options(),
+                    prompt_width,
+                    &highlights,
+                )
+            };
+            let position = prompt_width + line.point;
             let Some(column) = state.display.horizontal.visible_column(position) else {
                 // GNU temporarily scrolls an offscreen opener into view to
                 // blink it, then restores the cursor's original viewport.
@@ -666,6 +701,7 @@ where
         if offscreen {
             // The full redraw scrolls the opener offscreen. Draw only the
             // visible prefix, move to the opener, then restore the real line.
+            let highlights = self.line_highlights(state);
             let (mut preview, end_row) = state.buffer.wrapped_prefix(
                 prompt_width,
                 columns,
@@ -673,7 +709,12 @@ where
                 self.render_options(),
             );
             preview.set_point(match_pos);
-            let (buffer, _) = preview.render_text(state.mark, self.render_options(), prompt_width);
+            let (buffer, _) = preview.render_text_with_highlights(
+                state.mark,
+                self.render_options(),
+                prompt_width,
+                &highlights,
+            );
             let frame = format!("{prompt}{buffer}");
             let (_, pending_wrap) = measured_rows_for_output(&frame, columns);
             let preview_result = (|| {

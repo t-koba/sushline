@@ -4,6 +4,7 @@
 //! widths, including control-character and meta-byte display semantics.
 
 use super::{DecodedUnit, LineBuffer, private_byte_char, private_byte_value};
+use crate::hooks::HighlightSpan;
 use crate::width::{advance_cell, char_width, visible_width};
 use std::borrow::Cow;
 
@@ -330,6 +331,62 @@ fn push_char_bytes(out: &mut Vec<u8>, ch: char) {
 }
 
 impl LineBuffer {
+    pub(crate) fn normalize_highlight_spans(
+        &self,
+        mut spans: Vec<HighlightSpan>,
+    ) -> Vec<HighlightSpan> {
+        if spans.is_empty() {
+            return spans;
+        }
+        let units = self.decoded_units();
+        let mut unit_index = 0;
+        let mut previous_end = 0;
+        let mut normalized_end = 0;
+        for span in &mut spans {
+            let (raw_start, raw_end) = (span.start, span.end);
+            if raw_start >= raw_end
+                || raw_end > self.bytes.len()
+                || raw_start < previous_end
+                || !span.has_valid_sgr()
+            {
+                return Vec::new();
+            }
+            previous_end = raw_end;
+            while unit_index < units.len()
+                && self.next_char_boundary(units[unit_index].0) <= raw_start
+            {
+                unit_index += 1;
+            }
+            let start = units
+                .get(unit_index)
+                .filter(|(idx, _)| *idx < raw_start)
+                .map_or(raw_start, |(idx, _)| *idx);
+            let mut end = raw_end;
+            let mut next_unit = unit_index;
+            while let Some((idx, _)) = units.get(next_unit) {
+                let unit_end = self.next_char_boundary(*idx);
+                if raw_end < unit_end {
+                    end = unit_end;
+                    next_unit += 1;
+                    break;
+                }
+                if raw_end == unit_end {
+                    next_unit += 1;
+                    break;
+                }
+                next_unit += 1;
+            }
+            if start >= end || normalized_end > start {
+                return Vec::new();
+            }
+            span.start = start;
+            span.end = end;
+            normalized_end = end;
+            unit_index = next_unit;
+        }
+        spans
+    }
+
     /// Move screen line.
     pub(crate) fn move_screen_line(
         &mut self,
@@ -456,14 +513,55 @@ impl LineBuffer {
         options: RenderOptions<'_>,
         base_col: usize,
     ) -> crate::display::horizontal::DisplayLine {
+        self.horizontal_line_with_highlights(mark, options, base_col, &[])
+    }
+
+    pub(crate) fn horizontal_line_with_highlights(
+        &self,
+        mark: Option<usize>,
+        options: RenderOptions<'_>,
+        base_col: usize,
+        highlights: &[HighlightSpan],
+    ) -> crate::display::horizontal::DisplayLine {
         let mut line = crate::display::horizontal::DisplayLine::default();
         let region = self.region(mark, options.active_region);
+        let mut highlight_index = 0;
+        let mut current_highlight = None;
+        let mut region_active = false;
         for (idx, unit) in self.decoded_units() {
-            if Some(idx) == region.map(|(start, _)| start) {
-                line.push_hidden(bytes_lossless(options.active_region_start.as_ref()));
+            let next = self.next_char_boundary(idx);
+            while highlights
+                .get(highlight_index)
+                .is_some_and(|span| span.end <= idx)
+            {
+                highlight_index += 1;
             }
-            if Some(idx) == region.map(|(_, end)| end) {
+            let highlight = highlights
+                .get(highlight_index)
+                .filter(|span| span.start < next && span.end > idx)
+                .map(|_| highlight_index);
+            if Some(idx) == region.map(|(start, _)| start) {
+                if current_highlight.take().is_some() {
+                    line.push_hidden("\x1b[0m".to_string());
+                }
+                line.push_hidden(bytes_lossless(options.active_region_start.as_ref()));
+                region_active = true;
+            } else if Some(idx) == region.map(|(_, end)| end) {
                 line.push_hidden(bytes_lossless(options.active_region_end.as_ref()));
+                region_active = false;
+                if let Some(index) = highlight {
+                    line.push_hidden(highlights[index].sgr.clone());
+                    current_highlight = Some(index);
+                }
+            }
+            if !region_active && current_highlight != highlight {
+                if current_highlight.take().is_some() {
+                    line.push_hidden("\x1b[0m".to_string());
+                }
+                if let Some(index) = highlight {
+                    line.push_hidden(highlights[index].sgr.clone());
+                    current_highlight = Some(index);
+                }
             }
             if idx == self.point {
                 line.point = line.width;
@@ -511,6 +609,9 @@ impl LineBuffer {
         if region.is_some_and(|(_, end)| end == self.bytes.len()) {
             line.push_hidden(bytes_lossless(options.active_region_end.as_ref()));
         }
+        if current_highlight.is_some() {
+            line.push_hidden("\x1b[0m".to_string());
+        }
         line
     }
 
@@ -525,6 +626,16 @@ impl LineBuffer {
         options: RenderOptions<'_>,
         base_col: usize,
     ) -> (String, usize) {
+        self.render_text_with_highlights(mark, options, base_col, &[])
+    }
+
+    pub(crate) fn render_text_with_highlights(
+        &self,
+        mark: Option<usize>,
+        options: RenderOptions<'_>,
+        base_col: usize,
+        highlights: &[HighlightSpan],
+    ) -> (String, usize) {
         let region = self.region(mark, options.active_region);
         let mut out = String::new();
         let mut width = 0;
@@ -532,12 +643,43 @@ impl LineBuffer {
         // TAB stops share the `screen_positions` basis: the unwrapped
         // absolute column from line start, restarted after each newline.
         let mut tab_col = base_col;
+        let mut highlight_index = 0;
+        let mut current_highlight = None;
+        let mut region_active = false;
         for (idx, unit) in self.decoded_units() {
-            if Some(idx) == region.map(|(start, _)| start) {
-                append_bytes_lossless(&mut out, options.active_region_start.as_ref());
+            let next = self.next_char_boundary(idx);
+            while highlights
+                .get(highlight_index)
+                .is_some_and(|span| span.end <= idx)
+            {
+                highlight_index += 1;
             }
-            if Some(idx) == region.map(|(_, end)| end) {
+            let highlight = highlights
+                .get(highlight_index)
+                .filter(|span| span.start < next && span.end > idx)
+                .map(|_| highlight_index);
+            if Some(idx) == region.map(|(start, _)| start) {
+                if current_highlight.take().is_some() {
+                    out.push_str("\x1b[0m");
+                }
+                append_bytes_lossless(&mut out, options.active_region_start.as_ref());
+                region_active = true;
+            } else if Some(idx) == region.map(|(_, end)| end) {
                 append_bytes_lossless(&mut out, options.active_region_end.as_ref());
+                region_active = false;
+                if let Some(index) = highlight {
+                    out.push_str(&highlights[index].sgr);
+                    current_highlight = Some(index);
+                }
+            }
+            if !region_active && current_highlight != highlight {
+                if current_highlight.take().is_some() {
+                    out.push_str("\x1b[0m");
+                }
+                if let Some(index) = highlight {
+                    out.push_str(&highlights[index].sgr);
+                    current_highlight = Some(index);
+                }
             }
             if idx == self.point {
                 point_width = width;
@@ -588,6 +730,9 @@ impl LineBuffer {
         }
         if region.is_some_and(|(_, end)| end == self.bytes.len()) {
             append_bytes_lossless(&mut out, options.active_region_end.as_ref());
+        }
+        if current_highlight.is_some() {
+            out.push_str("\x1b[0m");
         }
         (out, point_width)
     }

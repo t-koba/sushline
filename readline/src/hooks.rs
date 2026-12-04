@@ -10,6 +10,45 @@ use history::expansion::{
     expand_history_with_status_with_state,
 };
 
+/// One application-selected SGR style applied to a raw byte range in the edit line.
+///
+/// Ranges are half-open byte offsets. The renderer expands an endpoint that
+/// falls inside a valid UTF-8 scalar to the scalar's boundary, so it never
+/// splits encoded text. Raw invalid bytes remain individually addressable.
+/// `sgr` must be a single ANSI SGR sequence such as `"\x1b[31m"`; the editor
+/// emits `"\x1b[0m"` at the end of the span. Spans must be sorted and
+/// non-overlapping. An invalid span set is ignored for that redraw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HighlightSpan {
+    /// Inclusive start byte offset.
+    pub start: usize,
+    /// Exclusive end byte offset.
+    pub end: usize,
+    /// ANSI SGR sequence used to style the span.
+    pub sgr: String,
+}
+
+impl HighlightSpan {
+    /// Create one half-open byte range with an ANSI SGR style sequence.
+    pub fn new(start: usize, end: usize, sgr: impl Into<String>) -> Self {
+        Self {
+            start,
+            end,
+            sgr: sgr.into(),
+        }
+    }
+
+    pub(crate) fn has_valid_sgr(&self) -> bool {
+        let bytes = self.sgr.as_bytes();
+        bytes.len() >= 3
+            && bytes.starts_with(b"\x1b[")
+            && bytes.last() == Some(&b'm')
+            && bytes[2..bytes.len() - 1]
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b';' | b':'))
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 /// Edit.
 pub struct Edit {

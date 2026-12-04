@@ -1,4 +1,26 @@
 use super::*;
+use crate::hooks::HighlightSpan;
+
+#[test]
+fn highlight_ranges_expand_to_rendered_utf8_units_and_reject_invalid_sets() {
+    let buffer = LineBuffer::from("éx");
+    let spans = buffer.normalize_highlight_spans(vec![HighlightSpan::new(1, 2, "\x1b[31m")]);
+    assert_eq!(spans, [HighlightSpan::new(0, 2, "\x1b[31m")]);
+
+    assert!(
+        buffer
+            .normalize_highlight_spans(vec![
+                HighlightSpan::new(0, 2, "\x1b[31m"),
+                HighlightSpan::new(1, 3, "\x1b[32m"),
+            ])
+            .is_empty()
+    );
+    assert!(
+        buffer
+            .normalize_highlight_spans(vec![HighlightSpan::new(0, 1, "\x1b[2J")])
+            .is_empty()
+    );
+}
 
 #[test]
 fn edits_unicode_buffer_by_graphemes() {

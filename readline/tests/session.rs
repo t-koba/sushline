@@ -467,6 +467,23 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
 }
 
 #[test]
+fn host_prompt_update_redraws_a_complete_replacement_ansi_sequence() {
+    let mut editor = editor(24);
+    let red = Prompt::new("\x01\x1b[31m\x02> \x01\x1b[0m\x02");
+    let green = Prompt::new("\x01\x1b[32m\x02> \x01\x1b[0m\x02");
+    let mut read = editor.start_read_line(red, &mut ()).unwrap();
+
+    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+    read.set_prompt(green).unwrap();
+
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(snapshot.line, b"x");
+    assert_eq!(snapshot.point, 1);
+    drop(read);
+    assert!(editor.terminal().out.contains("\x1b[32m> \x1b[0m"));
+}
+
+#[test]
 fn blocking_timeout_returns_without_accepting_or_adding_history() {
     let terminal = MemoryTerminal::with_events(Vec::new());
     let config = Config {

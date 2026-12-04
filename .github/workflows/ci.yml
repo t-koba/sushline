@@ -96,6 +96,8 @@ jobs:
         run: cargo check -p sushline-readline --test oracle --locked
       - name: Resolve home directories from environment fallbacks
         run: cargo test -p sushline-readline --lib --no-default-features --locked home::tests -- --test-threads=1
+      - name: Resolve default history file paths from Windows profile fallbacks
+        run: cargo test -p sushline-history --lib --no-default-features --locked default_file_path -- --test-threads=1
       - name: Preserve Unicode and reject unrepresentable tilde paths
         run: cargo test -p sushline-readline --lib --no-default-features --locked command::editing::tests -- --test-threads=1
       - name: Exercise native console modes, events, Unicode, cleanup and wrap redisplay

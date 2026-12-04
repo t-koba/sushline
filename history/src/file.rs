@@ -3,6 +3,7 @@ use super::{
     HistoryRangePolicy, HistoryReadOptions, HistoryWriteOptions,
 };
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -17,18 +18,33 @@ fn default_file_path_from_home(home: Option<&std::ffi::OsStr>) -> PathBuf {
         .join(".history")
 }
 
+fn default_file_path_from_environment(
+    get: impl Fn(&str) -> Option<OsString>,
+    windows: bool,
+) -> PathBuf {
+    let home = get("HOME").or_else(|| {
+        if !windows {
+            return None;
+        }
+        get("USERPROFILE").or_else(|| {
+            let drive = get("HOMEDRIVE")?;
+            let path = get("HOMEPATH")?;
+            Some(Path::new(&drive).join(path).into_os_string())
+        })
+    });
+    default_file_path_from_home(home.as_deref())
+}
+
 impl History {
     /// Return the default history file path.
     ///
-    /// A nonempty `HOME` yields `$HOME/.history`. A present but empty `HOME`
-    /// yields the relative `.history` path, while an unset `HOME` yields
-    /// relative `./.history`; both relative paths target the current directory.
-    /// On Unix, non-UTF-8 bytes in `HOME` are preserved in the returned path.
-    /// This is Sushline's Rust-helper behavior; no GNU path-equivalence claim
-    /// is made for empty or unset `HOME`.
+    /// A present `HOME` yields `$HOME/.history`, including the relative
+    /// `.history` path when `HOME` is empty. If `HOME` is unset on Windows,
+    /// `USERPROFILE` is used, then the `HOMEDRIVE`/`HOMEPATH` pair; otherwise
+    /// the path is relative `./.history`. On Unix, non-UTF-8 `HOME` bytes are
+    /// preserved. No GNU path-equivalence claim is made for missing `HOME`.
     pub fn default_file_path() -> PathBuf {
-        let home = std::env::var_os("HOME");
-        default_file_path_from_home(home.as_deref())
+        default_file_path_from_environment(|name| std::env::var_os(name), cfg!(windows))
     }
 
     /// Read default file.
@@ -1276,6 +1292,75 @@ mod tests {
             default_file_path_from_home(None),
             PathBuf::from("./.history")
         );
+    }
+
+    #[test]
+    fn default_file_path_uses_userprofile_when_windows_home_is_unset() {
+        let path = default_file_path_from_environment(
+            |name| match name {
+                "HOME" => None,
+                "USERPROFILE" => Some(OsString::from(r"C:\Users\test")),
+                other => panic!("unexpected environment lookup: {other}"),
+            },
+            true,
+        );
+        assert_eq!(path, PathBuf::from(r"C:\Users\test").join(".history"));
+    }
+
+    #[test]
+    fn default_file_path_uses_home_drive_pair_as_windows_fallback() {
+        let home_path = PathBuf::from(std::path::MAIN_SEPARATOR.to_string())
+            .join("Users")
+            .join("test");
+        let path = default_file_path_from_environment(
+            |name| match name {
+                "HOME" | "USERPROFILE" => None,
+                "HOMEDRIVE" => Some(OsString::from("C:")),
+                "HOMEPATH" => Some(home_path.as_os_str().to_os_string()),
+                other => panic!("unexpected environment lookup: {other}"),
+            },
+            true,
+        );
+        assert_eq!(path, PathBuf::from("C:").join(home_path).join(".history"));
+    }
+
+    #[test]
+    fn default_file_path_prefers_present_home_and_uses_only_it_on_unix() {
+        let path = default_file_path_from_environment(
+            |name| match name {
+                "HOME" => Some(OsString::from("")),
+                other => panic!("fallback must not be queried: {other}"),
+            },
+            true,
+        );
+        assert_eq!(path, PathBuf::from(".history"));
+
+        let path = default_file_path_from_environment(
+            |name| match name {
+                "HOME" => None,
+                other => panic!("no Unix fallback is queried: {other}"),
+            },
+            false,
+        );
+        assert_eq!(path, PathBuf::from("./.history"));
+    }
+
+    #[test]
+    fn default_file_path_uses_the_current_platform_home_sources() {
+        let path = default_file_path_from_environment(
+            |name| match name {
+                "HOME" => None,
+                "USERPROFILE" => Some(OsString::from(r"C:\Users\test")),
+                other => panic!("unexpected environment lookup: {other}"),
+            },
+            cfg!(windows),
+        );
+        let expected = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\test").join(".history")
+        } else {
+            PathBuf::from("./.history")
+        };
+        assert_eq!(path, expected);
     }
 
     #[cfg(unix)]

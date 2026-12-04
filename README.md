@@ -90,7 +90,8 @@ For every workflow event, `ci / check` runs formatting, Clippy, and the
 non-oracle workspace tests. `ci / windows-terminal` runs Clippy on the readline
 library and compiles all workspace targets without default features, then
 exercises focused filename stat-path and directory rewrites, host-driven
-session input, home and tilde-path resolution, native console behavior,
+session input, home and tilde-path resolution, default history paths from
+Windows profiles, native console behavior,
 Windows filename and UNC paths, editor completion, locale defaults, and
 C-locale history search. It also type-checks the default-feature oracle target
 without running GNU fixtures. These are targeted Windows checks, not a full

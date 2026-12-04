@@ -606,8 +606,10 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
   with Unix mode `0600` by default; appends remain non-atomic. This prioritizes
   safe replacement rather than reproducing GNU's update mechanism. Multiline,
   range, and NUL-handling policies are configurable, and exact details belong
-  to the History API and tests. With `HOME` missing, the default history path
-  can be relative; GNU equivalence is not claimed for that case.
+  to the History API and tests. A present `HOME` takes precedence; when it is
+  missing on Windows, default history paths use `USERPROFILE`, then
+  `HOMEDRIVE`/`HOMEPATH`. If no source is available, the path can be relative;
+  GNU equivalence is not claimed for that case.
 
 ## Non-goals and evidence
 

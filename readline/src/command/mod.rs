@@ -51,6 +51,21 @@ pub(crate) fn apply_edit(state: &mut EditorState, edit: Edit) {
     }
 }
 
+fn undo_edits<T: TerminalIo>(
+    editor: &mut Editor<T>,
+    state: &mut EditorState,
+    count: i32,
+) -> Result<(), ReadlineError> {
+    let vi_active = editor.effective_editing_mode_is_vi();
+    for _ in 0..count {
+        if !state.undo(vi_active) {
+            editor.ding()?;
+            break;
+        }
+    }
+    Ok(())
+}
+
 impl<T> Editor<T>
 where
     T: TerminalIo,
@@ -311,6 +326,7 @@ where
                     break;
                 }
                 CommandOperation::ApplyEdit(edit) => apply_edit(state, edit),
+                CommandOperation::Undo => undo_edits(self, state, 1)?,
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();
                     if frame.operations.len() == 0 {

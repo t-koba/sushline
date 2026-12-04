@@ -408,17 +408,17 @@ runtime; the embedder supplies shell behavior and application status policy.
 ### Editing, undo, redisplay, and output (§2.4.5–2.4.7)
 
 The editor owns the active line buffer, undo stack, and redisplay, including its
-built-in undo command. Applications can bind that command but have no direct
-undo-stack API or way to invoke it from another application command. This is a
-low-priority extension gap: application edits already join editor-owned undo
-groups and the user-facing undo binding remains available. A custom
-command queues `CommandEditor::insert_text` or
-`CommandEditor::apply_edit`; a host can use `ReadLineSession::apply_edit` between
-input events. Edits use raw bytes and byte indexes. A line change forms one
-separate undo group and redraws synchronously without reading host input or
-running hooks. It cancels stale partial commands, searches, completion state,
-and key deadlines; clears old vi replace-backspace history without leaving
-replace mode; and rebases buffered bracketed paste at the edited point.
+built-in undo command. A custom command queues `CommandEditor::insert_text`,
+`CommandEditor::apply_edit`, or `CommandEditor::undo`; undo runs in operation
+order through the editor-owned stack using the effective editing mode and
+configured bell policy. Applications still cannot inspect or mutate the undo
+stack directly or add arbitrary undo records. A host can use
+`ReadLineSession::apply_edit` between input events. Edits use raw bytes and byte
+indexes. A line change forms one separate undo group and redraws synchronously
+without reading host input or running hooks. It cancels stale partial commands,
+searches, completion state, and key deadlines; clears old vi
+replace-backspace history without leaving replace mode; and rebases buffered
+bracketed paste at the edited point.
 `Hooks::display_completion_matches` can replace the built-in match-list
 confirmation, layout, and pagination (`None` keeps those defaults).
 `CommandEditor::message` and `ReadLineSession::write_message` post UTF-8 text

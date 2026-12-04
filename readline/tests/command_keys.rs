@@ -36,6 +36,43 @@ fn host_editor() -> Editor<MemoryTerminal> {
 }
 
 #[test]
+fn application_command_can_undo_queued_edits_in_order() {
+    struct Undo;
+    impl Hooks for Undo {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "ask");
+            editor.insert_text(b"temporary");
+            editor.undo();
+            editor.insert_text(b"kept");
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"\x0f\r")]));
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Undo).unwrap(),
+        ReadlineResult::Line(b"kept".to_vec())
+    );
+}
+
+#[test]
+fn application_command_undo_without_history_uses_the_configured_bell() {
+    struct Undo;
+    impl Hooks for Undo {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.undo();
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"\x0f\r")]));
+    editor.load_inputrc_str("set bell-style audible").unwrap();
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Undo).unwrap(),
+        ReadlineResult::Line(Vec::new())
+    );
+    assert!(editor.terminal().out.contains('\x07'));
+}
+
+#[test]
 fn blocking_request_observes_current_context_and_keeps_the_batch_tail() {
     struct Ask;
     impl Hooks for Ask {

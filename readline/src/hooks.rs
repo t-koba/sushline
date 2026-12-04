@@ -67,6 +67,7 @@ pub(crate) enum CommandOperation {
     AcceptLine,
     RequestKey,
     ApplyEdit(Edit),
+    Undo,
     InvokeApplicationCommand(String),
 }
 
@@ -123,6 +124,15 @@ impl CommandEditor {
     /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
     pub fn apply_edit(&mut self, edit: Edit) {
         self.operations.push(CommandOperation::ApplyEdit(edit));
+    }
+
+    /// Queue one editor-owned undo at this point in the operation sequence.
+    ///
+    /// The editor applies the undo using its current editing mode and rings
+    /// the configured bell if no undo action is available. This does not
+    /// expose or mutate the undo stack directly.
+    pub fn undo(&mut self) {
+        self.operations.push(CommandOperation::Undo);
     }
 
     /// Invoke another application command by name at this point in the operation

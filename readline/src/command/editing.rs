@@ -360,13 +360,7 @@ where
             }
             EditCommand::Undo => {
                 let count = state.take_numeric_arg().unwrap_or(1);
-                let vi_active = self.effective_editing_mode_is_vi();
-                for _ in 0..count {
-                    if !state.undo(vi_active) {
-                        self.ding()?;
-                        break;
-                    }
-                }
+                super::undo_edits(self, state, count)?;
                 Ok(EditorOutcome::Continue)
             }
             _ => unreachable!("command group mismatch"),

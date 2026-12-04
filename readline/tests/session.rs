@@ -499,14 +499,17 @@ fn host_prompt_update_redraws_a_complete_replacement_ansi_sequence() {
 fn already_prompted_session_skips_initial_write_and_redraws_prompt() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 8;
-    let prompt = Prompt::new("host> prompt");
-    editor.terminal_mut().out.push_str(prompt.visible());
+    // The trailing reset is invisible and lands on the old last row. Widening
+    // must still place the cursor after the visible prompt, not those bytes.
+    let prompt = Prompt::new("\x01\x1b[31m\x02host> prompt\x01\x1b[00m\x02");
+    let prompt_visible = prompt.visible().to_owned();
+    editor.terminal_mut().out.push_str(&prompt_visible);
     let output = editor.terminal_mut().capture_output();
     let mut read = editor
         .start_read_line_already_prompted(prompt.clone(), &mut ())
         .unwrap();
 
-    assert_eq!(output.lock().unwrap().as_str(), "host> prompt");
+    assert_eq!(output.lock().unwrap().as_str(), prompt_visible.as_str());
     assert_eq!(read.snapshot().unwrap().line, b"");
 
     read.set_prompt(prompt).unwrap();
@@ -524,10 +527,11 @@ fn already_prompted_session_skips_initial_write_and_redraws_prompt() {
     );
     let output = output.lock().unwrap();
     assert_eq!(output.matches("host> prompt").count(), 3);
-    assert!(output.ends_with("host> prompt"));
+    assert!(output.ends_with(&prompt_visible));
     drop(output);
     drop(read);
     assert!(editor.terminal().moved_up.iter().any(|rows| *rows > 0));
+    assert_eq!(editor.terminal().moved_columns.last().copied(), Some(12));
 }
 
 #[test]

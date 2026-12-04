@@ -2,6 +2,8 @@ use std::fs;
 #[cfg(unix)]
 use std::num::NonZeroUsize;
 
+#[cfg(unix)]
+use history::HistoryWriteOptions;
 use history::expansion::{
     HistoryChars, HistoryExpansionError, HistoryExpansionPolicy, HistoryExpansionState,
     HistoryExpansionStatus, expand_history, expand_history_with_state, expand_history_with_status,
@@ -11,7 +13,6 @@ use history::expansion::{
 use history::{
     History, HistoryAppendOptions, HistoryDirection, HistoryEntry, HistoryMultiline,
     HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryUndoEntry,
-    HistoryWriteOptions,
 };
 
 #[cfg(unix)]

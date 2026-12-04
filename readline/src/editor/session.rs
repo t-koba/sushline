@@ -866,6 +866,12 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
             editor.save_persistent_state(&self.state);
             return Ok(Poll::Ready(ReadlineResult::Interrupted));
         }
+        if self.state.byte_count_reached()
+            && matches!(&outcome, EditorOutcome::Accepted(_))
+            && (self.state.display.pending_text || self.state.input.changed_display)
+        {
+            editor.render(&mut self.state)?;
+        }
         match outcome {
             EditorOutcome::Continue => Ok(Poll::Pending),
             outcome => editor

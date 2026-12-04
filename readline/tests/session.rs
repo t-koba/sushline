@@ -188,6 +188,13 @@ fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
         Poll::Ready(ReadlineResult::Line(b"acd".to_vec()))
     );
     drop(read);
+    {
+        let output = &editor.terminal().out;
+        assert!(
+            output.contains("acd"),
+            "accepted line was not rendered: {output:?}"
+        );
+    }
 
     let mut read = editor
         .start_read_line(Prompt::new("> "), &mut hooks)
@@ -225,6 +232,12 @@ fn nested_byte_count_read_keeps_tail_for_the_outer_session() {
     assert_eq!(
         outer.feed(bytes(b"\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"c".to_vec()))
+    );
+    drop(outer);
+    assert!(
+        editor.terminal().out.contains("ab"),
+        "nested accepted line was not rendered: {:?}",
+        editor.terminal().out
     );
 }
 
@@ -272,6 +285,28 @@ fn blocking_byte_count_read_accepts_raw_bytes_and_keeps_batch_tail() {
     assert_eq!(
         editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
         ReadlineResult::Line(b"x".to_vec())
+    );
+}
+
+#[test]
+fn blocking_byte_count_read_renders_the_accepted_line() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"ab")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_byte_count(Prompt::new("> "), NonZeroUsize::new(2).unwrap(), &mut ())
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+    assert!(
+        editor.terminal().out.contains("ab"),
+        "accepted line was not rendered: {:?}",
+        editor.terminal().out
     );
 }
 

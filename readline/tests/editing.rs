@@ -2,8 +2,9 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CommandContext, CommandEditor, Config, Edit, Editor, History, Hooks, InputrcPath, KeyMapName,
-    LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext, TerminalEvent,
+    CommandContext, CommandEditor, Config, Edit, EditingMode, Editor, History, Hooks, InputrcPath,
+    KeyMapName, LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext,
+    TerminalEvent,
 };
 
 fn isolated_config() -> Config {
@@ -714,6 +715,7 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
         mark: Option<usize>,
         argument: Option<i32>,
         key: Vec<u8>,
+        editing_mode: EditingMode,
         keymap: KeyMapName,
     }
 
@@ -731,6 +733,7 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
                 mark: context.mark,
                 argument: context.argument,
                 key: context.key.to_vec(),
+                editing_mode: context.editing_mode,
                 keymap: context.keymap,
             });
             match context.command {
@@ -775,6 +778,7 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
                 mark: None,
                 argument: Some(2),
                 key: vec![0x0f],
+                editing_mode: EditingMode::Emacs,
                 keymap: KeyMapName::EmacsStandard,
             },
             SeenCommand {
@@ -784,6 +788,7 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
                 mark: Some(0),
                 argument: None,
                 key: Vec::new(),
+                editing_mode: EditingMode::Emacs,
                 keymap: KeyMapName::EmacsStandard,
             },
             SeenCommand {
@@ -793,10 +798,38 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
                 mark: Some(0),
                 argument: None,
                 key: Vec::new(),
+                editing_mode: EditingMode::Emacs,
                 keymap: KeyMapName::EmacsStandard,
             },
         ]
     );
+}
+
+#[test]
+fn application_command_context_reports_vi_editing_mode() {
+    struct ModeCapture(Option<EditingMode>);
+
+    impl Hooks for ModeCapture {
+        fn on_command(&mut self, context: CommandContext<'_>, _editor: &mut CommandEditor) {
+            self.0 = Some(context.editing_mode);
+        }
+    }
+
+    let config = isolated_config();
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let mut line = Editor::new(config, terminal, History::new());
+    line.load_inputrc_str("set editing-mode vi").unwrap();
+    line.bind_api_for_keymap(&KeyMapName::ViInsert)
+        .unwrap()
+        .bind_application_command(r#""\C-o""#, "observe-mode")
+        .unwrap();
+    let mut hooks = ModeCapture(None);
+
+    assert_eq!(
+        line.read_line(Prompt::new("vi> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(Vec::new())
+    );
+    assert_eq!(hooks.0, Some(EditingMode::Vi));
 }
 
 #[test]

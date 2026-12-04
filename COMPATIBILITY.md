@@ -266,11 +266,13 @@ lines. Public tests:
 
 `Config`, `Variables`, `Editor::variables`, `Editor::variables_mut`, and the
 inputrc and `BindApi` interfaces configure each editor. While a read is active,
-`ReadLineSession::snapshot` exposes raw line bytes, byte point, mark, and the
-currently active `KeyMapName`, including transitions between vi insert/command
-modes and a selected custom keymap. `ReadLineSession::apply_edit` applies an
-[`Edit`](readline/src/hooks.rs) to the line fields. `CommandContext` gives
-application commands the same read-only line snapshot. Public tests:
+`ReadLineSession::snapshot` exposes raw line bytes, byte point, mark, effective
+Emacs-or-vi editing mode, and the currently active `KeyMapName`, including
+transitions between vi insert/command modes and a selected custom keymap.
+`ReadLineSession::apply_edit` applies an [`Edit`](readline/src/hooks.rs) to the
+line fields. `CommandContext` gives application commands the same read-only line
+state. The mode is separate from the active keymap; the keymap still identifies
+vi insert versus command state. Public tests:
 [variables](readline/tests/variables.rs),
 [inputrc and binding](readline/tests/bind.rs), [session](readline/tests/session.rs),
 and [editing](readline/tests/editing.rs).
@@ -278,9 +280,10 @@ and [editing](readline/tests/editing.rs).
 The variable set is the set Sushline implements, not a complete mirror of
 GNU's variables. Unknown or unsupported inputrc variables are diagnosed rather
 than silently treated as implemented. `Editor::variables` exposes configured
-values, not a general `rl_readline_state` flag set or a separate editing-mode
-query; the active keymap identifies the current binding map but does not expose
-other runtime flags. There is no direct pending-input variable or process-global
+values, not a general `rl_readline_state` flag set. The active-read snapshot and
+application-command context expose the effective Emacs-or-vi mode separately
+from the active binding map; this does not expose other runtime flags. There is
+no direct pending-input variable or process-global
 `rl_num_chars_to_read`. `Editor::read_line_with_byte_count`,
 `Editor::start_read_line_with_byte_count`, and
 `SuspendedReadLine::start_nested_read_line_with_byte_count` provide a one-shot
@@ -367,11 +370,14 @@ capability, not a claim of GNU Readline behavioral parity.
 
 `KeyMapName::parse`, inputrc, and `bind -m` still select built-in maps only.
 Custom-map registration, selection, and removal are Rust APIs, not inputrc syntax.
-`CommandContext` exposes the current command's invocation key and keymap, but
-there is no general live editing-mode or executing-key-sequence query.
-`BindApi::binding_for_key_sequence` returns the typed target for a raw-byte key
-sequence, and `key_sequences_for_function` returns the sorted raw sequences for
-a named function in the selected map. Both work with built-in views and
+`CommandContext` exposes the current command's invocation key, effective
+Emacs-or-vi mode, and active keymap. `ReadLineSnapshot` exposes the mode to
+host-driven reads; the keymap separately distinguishes vi insert and command
+state. There is no general executing-key-sequence query outside the current
+command callback. `BindApi::binding_for_key_sequence` returns the typed target
+for a raw-byte key sequence, and `key_sequences_for_function` returns the sorted
+raw sequences for a named function in the selected map. Both work with built-in
+views and
 editor-local custom maps; formatted `print` output remains available for
 Readline-style diagnostics and inputrc text. Public tests: [binding]
 (readline/tests/bind.rs), [custom keymaps](readline/tests/custom_keymaps.rs),

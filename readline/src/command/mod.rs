@@ -239,6 +239,7 @@ where
             mark: state.mark,
             argument,
             key,
+            editing_mode: self.effective_editing_mode(),
             keymap: self.keymap.current().clone(),
         }
     }

@@ -2,6 +2,7 @@ use crate::completion::{
     CompletionCandidate, CompletionContext, CompletionDisplayContext, CompletionRequest,
     CompletionResponse, CompletionType, CompletionWordScope,
 };
+use crate::config::EditingMode;
 use crate::keymap::KeyMapName;
 use history::History;
 use history::expansion::{
@@ -37,7 +38,10 @@ pub struct CommandContext<'a> {
     /// Key sequence that invoked this command. Name-invoked commands receive an
     /// empty slice, as do extra-key callbacks.
     pub key: &'a [u8],
-    /// Keymap.
+    /// Effective Emacs or vi editing mode. The keymap separately identifies
+    /// the active binding map, including vi insert or command mode.
+    pub editing_mode: EditingMode,
+    /// Active keymap, including a registered custom keymap.
     pub keymap: KeyMapName,
 }
 

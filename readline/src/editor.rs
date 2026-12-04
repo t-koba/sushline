@@ -609,6 +609,14 @@ where
         }
     }
 
+    pub(crate) fn effective_editing_mode(&self) -> crate::EditingMode {
+        if self.effective_editing_mode_is_vi() {
+            crate::EditingMode::Vi
+        } else {
+            crate::EditingMode::Emacs
+        }
+    }
+
     /// Whether consecutive kills may coalesce; GNU appends only outside vi mode.
     pub(crate) fn kill_append_allowed(&self) -> bool {
         !self.effective_editing_mode_is_vi()

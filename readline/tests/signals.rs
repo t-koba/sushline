@@ -1,7 +1,10 @@
 mod common;
 
 use common::MemoryTerminal;
-use readline::{Config, Editor, History, Hooks, Prompt, ReadlineResult};
+#[cfg(unix)]
+use readline::ReadlineResult;
+use readline::{Config, Editor, History, Hooks, Prompt};
+#[cfg(unix)]
 use std::cell::Cell;
 
 #[cfg(unix)]

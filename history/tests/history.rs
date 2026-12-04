@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::num::NonZeroUsize;
 
 use history::expansion::{
@@ -13,12 +14,14 @@ use history::{
     HistoryWriteOptions,
 };
 
+#[cfg(unix)]
 fn write_options_with_hops(hops: usize) -> HistoryWriteOptions {
     let mut options = HistoryWriteOptions::default();
     options.maximum_symlink_hops = NonZeroUsize::new(hops).unwrap();
     options
 }
 
+#[cfg(unix)]
 fn write_options_preserving_mode(preserve: bool) -> HistoryWriteOptions {
     let mut options = HistoryWriteOptions::default();
     options.preserve_symlink_target_mode = preserve;

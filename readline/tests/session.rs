@@ -269,7 +269,8 @@ fn byte_count_session_accepts_prefilled_line_before_supplied_input() {
 
 #[test]
 fn blocking_byte_count_read_accepts_raw_bytes_and_keeps_batch_tail() {
-    let terminal = MemoryTerminal::with_events(vec![bytes(&[0xff, b'x', b'\r'])]);
+    let terminal =
+        MemoryTerminal::with_events(vec![bytes(&[0xff, b'x', b'\r'])]).with_utf8_byte_io();
     let config = Config {
         inputrc_path: InputrcPath::Disabled,
         ..Config::default()

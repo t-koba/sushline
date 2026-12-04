@@ -94,6 +94,34 @@ fn blocking_timeout_preserves_an_event_returned_after_expiration() {
 }
 
 #[test]
+fn blocking_timeout_before_first_wait_cleans_display_without_consuming_input() {
+    let start = Instant::now();
+    let mut times = [start, start + Duration::from_millis(6)].into_iter();
+    let clock = move || times.next().unwrap_or(start + Duration::from_millis(6));
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"late\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+
+    assert_eq!(
+        line.read_line_with_timeout_and_clock(
+            Prompt::new("timed> "),
+            Duration::from_millis(5),
+            &mut (),
+            clock,
+        )
+        .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert!(line.terminal.out.contains("timed> "));
+    assert!(line.terminal.out.ends_with("\r\n"));
+    assert!(line.history().entries().is_empty());
+    assert_eq!(line.terminal.events.len(), 1);
+    assert_eq!(
+        line.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"late".to_vec())
+    );
+}
+
+#[test]
 fn timeout_rechecks_embedder_signal_hook() {
     struct AfterTimeoutHook {
         checks: usize,

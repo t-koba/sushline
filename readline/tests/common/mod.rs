@@ -12,8 +12,6 @@ pub struct MemoryTerminal {
     pub fail_on_write: Option<&'static str>,
     pub fail_on_write_bytes: Option<&'static [u8]>,
     pub restores: usize,
-    /// Timeout from the first backend read; outer `None` means no read occurred.
-    pub first_read_timeout: Option<Option<Duration>>,
     pub out: String,
     shared_out: Option<Arc<Mutex<String>>>,
     pub diagnostic_bytes: Vec<u8>,
@@ -67,7 +65,6 @@ impl MemoryTerminal {
             fail_on_write: None,
             fail_on_write_bytes: None,
             restores: 0,
-            first_read_timeout: None,
             out: String::new(),
             shared_out: None,
             diagnostic_bytes: Vec::new(),
@@ -110,11 +107,8 @@ impl TerminalIo for MemoryTerminal {
         Ok(())
     }
 
-    fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent> {
+    fn read_event(&mut self, _timeout: Option<Duration>) -> io::Result<TerminalEvent> {
         assert!(!self.reject_reads, "the host supplies input events");
-        if self.first_read_timeout.is_none() {
-            self.first_read_timeout = Some(timeout);
-        }
         Ok(self.events.pop_front().unwrap_or(TerminalEvent::Timeout))
     }
 

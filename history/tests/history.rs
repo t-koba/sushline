@@ -6946,9 +6946,10 @@ fn history_expansion_scans_event_prefixes_by_delimiters() {
 
 #[test]
 fn history_expansion_consults_search_delimiters_for_string_prefixes() {
-    // Paired with history_expand_probe's four search_delimiters_* rows.
-    // An empty/default set mirrors GNU's NULL; dot terminates only `!string`
-    // prefixes, not `!?` needles. Pinned GNU 8.3 confirmation is pending.
+    // Pinned GNU History 8.3 `history_expand_probe` asserts the four
+    // `search_delimiters_*` rows in `.github/workflows/ci.yml`. An
+    // empty/default set mirrors GNU's NULL; dot terminates only `!string`
+    // prefixes, not `!?` needles.
     let mut history = History::new();
     history.push("foo wrong");
     history.push("foo.bar correct");

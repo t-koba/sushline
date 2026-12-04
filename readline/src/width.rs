@@ -115,6 +115,7 @@ pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bo
         if ch == '\n' {
             row += 1;
             col = 0;
+            saw_visible_cell = false; // A line feed clears the pending-wrap state.
             ended_with_newline = true;
             continue;
         }

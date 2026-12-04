@@ -520,6 +520,21 @@ fn already_prompted_session_skips_initial_write_and_redraws_prompt() {
 }
 
 #[test]
+fn already_prompted_multiline_prompt_keeps_row_after_zero_width_text() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 8;
+    let prompt = Prompt::new("abc\n\u{0301}");
+    editor.terminal_mut().out.push_str(prompt.visible());
+    let mut read = editor
+        .start_read_line_already_prompted(prompt, &mut ())
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+    drop(read);
+    assert_eq!(editor.terminal().moved_up, [1]);
+}
+
+#[test]
 fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
     struct StartupHooks(Vec<&'static str>);
 

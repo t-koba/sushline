@@ -297,18 +297,20 @@ pub trait Hooks {
 
     /// Supplies semantic completion bytes for application syntax.
     ///
-    /// Called for the complete application word with
+    /// Called for the complete Bash-dequoted application word with
     /// [`CompletionWordScope::Application`] on each newly generated regular
-    /// completion, before [`Self::rewrite_completion_word`]. If built-in
-    /// filename lookup selects a different raw range (for example, after a
-    /// reopened quote), this hook is called for that context with
-    /// [`CompletionWordScope::Filename`] only when filesystem fallback is used.
-    /// Each context's `word_start`, `word_end`, and `word` describe that scope;
-    /// the filename result never replaces the full application word. When the
-    /// scopes are identical, the application result is reused without a second
-    /// call. The filename call happens only after built-in fallback is selected
-    /// and is independent of [`Self::rewrite_completion_word`]. `None` keeps
-    /// the corresponding Bash/native word unchanged.
+    /// completion, before [`Self::rewrite_completion_word`]. Built-in filename
+    /// fallback reuses the application result only when the full pre-hook
+    /// filename and application [`CompletionContext`]s compare equal, including
+    /// their `word` bytes. Equal byte offsets (`word_start` and `word_end`)
+    /// alone are insufficient. Otherwise, this hook is called with
+    /// [`CompletionWordScope::Filename`] when built-in filesystem lookup is
+    /// selected, independently of [`Self::rewrite_completion_word`]. For
+    /// example, Windows-native filename dequoting can preserve the backslash
+    /// in `dir\mat` that Bash dequoting removes from the application word
+    /// (`dirmat`), so equal-offset contexts can receive `Application` then
+    /// `Filename` calls. `None` keeps the corresponding Bash-dequoted or
+    /// platform-native word unchanged.
     ///
     /// The application result feeds providers and candidate filtering, subject
     /// to the later application-only rewrite. The filename result feeds
@@ -396,8 +398,7 @@ pub trait Hooks {
     /// Rewrites the filename word used for built-in filesystem lookup, with
     /// the selected quote delimiter when there is one. The input is the
     /// platform's dequoted filename word unless [`Self::dequote_completion_word`]
-    /// supplied bytes for [`CompletionWordScope::Filename`]. When the filename
-    /// and application ranges match, the application result is reused.
+    /// supplied bytes for the filename context.
     ///
     /// Called only when built-in filename or directory lookup is selected
     /// after any applicable programmable or application-default provider

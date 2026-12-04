@@ -42,9 +42,9 @@ The editor handles candidate insertion, listing and pagination, menu cycling,
 filename completion, and built-in quoting. Rust hooks can supply programmable
 and application-default candidates, name sources, word boundaries, and quoting
 or glob policy. `Hooks::dequote_completion_word` can supply semantic bytes for
-the full application word and, when built-in filename lookup selects a distinct
-range, that filename word. These substitutions do not change how the editor
-selects or replaces text. `Hooks::rewrite_filename_lookup_word` can further
+the full application word and, when built-in filename lookup uses a different
+pre-hook context, the filename word. These substitutions do not change how the
+editor selects or replaces text. `Hooks::rewrite_filename_lookup_word` can further
 transform only built-in filesystem lookup, without changing directory spelling
 shown in results.
 `Hooks::rewrite_filename_directory` redirects directory enumeration without
@@ -469,13 +469,16 @@ prefix, while `Some(empty)` suppresses common-prefix insertion. Public tests:
 `Hooks::named_command_names` supplies names to the `execute-named-command`
 prompt. `Hooks::dequote_completion_word` receives the original Bash-dequoted
 `CompletionContext` with `CompletionWordScope::Application` once per newly
-generated regular completion. If built-in filename fallback selects a different
-range, it receives that selected context with `CompletionWordScope::Filename`
-only when filesystem lookup is used. The range's `word_start`, `word_end`, and
-`word` describe the selected segment; its result is independent of the full
-application word. When the scopes match, the application result is reused.
-`None` preserves the existing Bash-dequoted and platform-native behavior,
-including Windows paths. `Hooks::rewrite_completion_word` then changes only the
+generated regular completion. Built-in filename fallback reuses the
+`Application` result only when the full pre-hook filename and application
+`CompletionContext`s compare equal, including the `word` bytes. Equal byte
+offsets (`word_start` and `word_end`) alone are insufficient. Otherwise, when
+filesystem lookup is used, the hook receives the filename context with
+`CompletionWordScope::Filename`. Windows-native filename dequoting can preserve
+a backslash that Bash dequoting removes from the application word (for example,
+`dir\mat` versus `dirmat`), so equal-offset contexts can receive `Application`
+then `Filename` calls. `None` keeps the corresponding Bash-dequoted or
+platform-native word. `Hooks::rewrite_completion_word` then changes only the
 word used by `Hooks::complete`, `Hooks::default_complete`, and
 `Hooks::filter_completion_candidates`; it does not affect filename lookup.
 Neither hook changes the raw line, byte offsets, key, completion type, quote
@@ -495,11 +498,11 @@ Built-in filename completion has independent, opt-in rewrites. Each returns
 these hooks; built-in filename fallback still uses them:
 
 - `Hooks::rewrite_filename_lookup_word` receives the platform's dequoted
-  filename word or the bytes supplied for `CompletionWordScope::Filename`.
-  When the application and filename ranges match, the application result is
-  reused. The selected quote delimiter (`None` when unquoted) is also supplied
-  before directory selection. This hook changes only lookup, not the request,
-  source range, quote metadata, or typed directory spelling in results.
+  filename word or the bytes supplied by `Hooks::dequote_completion_word` for
+  the filename context. The selected quote delimiter (`None` when unquoted)
+  is also supplied before directory selection. This hook changes only lookup,
+  not the request, source range, quote metadata, or typed directory spelling in
+  results.
 - `Hooks::rewrite_filename_directory` receives the directory selected after
   lookup-word rewriting, tilde handling, and platform path splitting. It is the
   lookup-only counterpart to `rl_directory_rewrite_hook`: enumeration uses

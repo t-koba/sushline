@@ -3722,6 +3722,66 @@ fn filename_directory_rewrite_dequotes_reopened_filename_scope() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn filename_directory_rewrite_dequotes_same_range_windows_filename_context() {
+    struct Dequote<'a> {
+        root: &'a str,
+        calls: Vec<(CompletionWordScope, CompletionContext)>,
+    }
+
+    impl Hooks for Dequote<'_> {
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+        ) -> Option<Vec<u8>> {
+            self.calls.push((scope, context.clone()));
+            (scope == CompletionWordScope::Application).then(|| b"application-only".to_vec())
+        }
+
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            word: &[u8],
+            _quote_character: Option<char>,
+        ) -> Option<Vec<u8>> {
+            assert_eq!(word, br"dir\mat");
+            None
+        }
+
+        fn rewrite_filename_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+            assert_eq!(directory, b"dir\\");
+            Some(self.root.as_bytes().to_vec())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("match-file"), b"").unwrap();
+    let mut hooks = Dequote {
+        root: root.path().to_str().unwrap(),
+        calls: Vec::new(),
+    };
+    let input = br"dir\mat";
+    assert_eq!(
+        complete_line(input, &mut hooks),
+        ReadlineResult::Line(br"dir\match-file ".to_vec())
+    );
+
+    assert_eq!(hooks.calls.len(), 2);
+    let (application_scope, application) = &hooks.calls[0];
+    let (filename_scope, filename) = &hooks.calls[1];
+    assert_eq!(*application_scope, CompletionWordScope::Application);
+    assert_eq!(*filename_scope, CompletionWordScope::Filename);
+    assert_eq!(
+        (application.word_start, application.word_end),
+        (0, input.len())
+    );
+    assert_eq!(application.word_start, filename.word_start);
+    assert_eq!(application.word_end, filename.word_end);
+    assert_eq!(application.word, b"dirmat");
+    assert_eq!(filename.word, input);
+}
+
 #[test]
 fn filename_directory_rewrite_preserves_spelling_and_discovered_kind() {
     struct RewriteDirectory {

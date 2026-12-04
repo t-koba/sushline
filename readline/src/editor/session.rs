@@ -90,7 +90,8 @@ impl<T: TerminalIo> Editor<T> {
         Ok(result)
     }
 
-    /// Enter raw mode, draw the prompt, and run [`Hooks::pre_input`] once.
+    /// Enter raw mode, run [`Hooks::pre_prompt`], draw the prompt, then run
+    /// [`Hooks::pre_input`] once.
     ///
     /// Call [`ReadLineSession::poll`] before waiting for external input: a
     /// previous read may have left queued bytes or a macro that can finish
@@ -122,6 +123,9 @@ impl<T: TerminalIo> Editor<T> {
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
         editor.restore_persistent_state(&mut state);
         editor.report_inputrc_diagnostics()?;
+        if let Some(edit) = hooks.pre_prompt() {
+            crate::command::apply_edit(&mut state, edit);
+        }
         editor.render(&mut state)?;
         if let Some(edit) = hooks.pre_input() {
             crate::command::apply_edit(&mut state, edit);

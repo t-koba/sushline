@@ -63,6 +63,85 @@ fn print_last_keyboard_macro_uses_application_display_hook() {
 }
 
 #[test]
+fn pre_prompt_hook_initializes_line_before_the_first_render() {
+    struct PrefillHook {
+        before_prompt_calls: usize,
+        pre_input_calls: usize,
+    }
+
+    impl Hooks for PrefillHook {
+        fn pre_prompt(&mut self) -> Option<Edit> {
+            self.before_prompt_calls += 1;
+            Some(Edit {
+                line: Some(b"base".to_vec()),
+                point: Some(2),
+                mark: Some(Some(4)),
+            })
+        }
+
+        fn pre_input(&mut self) -> Option<Edit> {
+            self.pre_input_calls += 1;
+            None
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = PrefillHook {
+        before_prompt_calls: 0,
+        pre_input_calls: 0,
+    };
+
+    let read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(snapshot.line, b"base");
+    assert_eq!(snapshot.point, 2);
+    assert_eq!(snapshot.mark, Some(4));
+    assert_eq!(hooks.before_prompt_calls, 1);
+    assert_eq!(hooks.pre_input_calls, 1);
+    drop(read);
+    assert!(
+        editor.terminal().out.starts_with("> base"),
+        "the initial render did not include the pre-prompt edit: {:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn pre_prompt_edit_is_undoable() {
+    struct PrefillHook;
+    impl Hooks for PrefillHook {
+        fn pre_prompt(&mut self) -> Option<Edit> {
+            Some(Edit {
+                line: Some(b"base".to_vec()),
+                point: Some(4),
+                mark: None,
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x1f\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut PrefillHook)
+            .unwrap(),
+        ReadlineResult::Line(Vec::new())
+    );
+}
+
+#[test]
 fn pre_input_hook_initializes_line_before_first_key() {
     struct PrefillHook {
         calls: usize,
@@ -92,7 +171,11 @@ fn pre_input_hook_initializes_line_before_first_key() {
         ReadlineResult::Line(b"baXse".to_vec())
     );
     assert_eq!(hooks.calls, 1);
-    assert!(editor.terminal().out.contains("base"));
+    assert!(
+        editor.terminal().out.starts_with("> > base"),
+        "pre_input no longer runs after the initial prompt: {:?}",
+        editor.terminal().out
+    );
 }
 
 #[test]

@@ -246,11 +246,21 @@ pub trait Hooks {
     ) {
     }
 
+    /// Initializes the line before the editor renders its initial prompt.
+    ///
+    /// Called once for each new read after editor state is initialized and
+    /// before the first prompt render. Returning an [`Edit`] applies it through
+    /// the editor-owned undo and mark path; the initial render shows that state.
+    /// This does not grant terminal access. `None` preserves the initial line.
+    fn pre_prompt(&mut self) -> Option<Edit> {
+        None
+    }
+
     /// Initializes the line after its prompt is shown and before input is read.
     ///
-    /// Called once for each `Editor::read_line`, before pending keyboard-macro
-    /// replay or terminal input. Returning an [`Edit`] applies one editor-owned
-    /// undo group and redisplays the line. `None` preserves the initial line.
+    /// Called once for each new read, before pending keyboard-macro replay or
+    /// terminal input. Returning an [`Edit`] applies one editor-owned undo
+    /// group and redisplays the line. `None` preserves the initial line.
     fn pre_input(&mut self) -> Option<Edit> {
         None
     }

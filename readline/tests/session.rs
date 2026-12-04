@@ -2,9 +2,9 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CompletionCandidate, CompletionRequest, CompletionResponse, Config, Edit, EditingMode, Editor,
-    HighlightSpan, History, Hooks, InputrcPath, KeyMapName, Prompt, ReadLineSnapshot,
-    ReadlineError, ReadlineResult, SigintPolicy, TerminalEvent,
+    CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
+    Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
+    LineHint, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, SigintPolicy, TerminalEvent,
 };
 use std::io;
 use std::num::NonZeroUsize;
@@ -682,6 +682,381 @@ fn no_line_highlighter_keeps_empty_callback_output_identical() {
     }
 
     assert_eq!(output(false), output(true));
+}
+
+#[test]
+fn disabled_or_ignored_line_hint_keeps_default_output() {
+    fn output(setup: impl FnOnce(&mut Editor<MemoryTerminal>)) -> String {
+        let mut editor = editor(24);
+        editor.terminal_mut().trace_cursor_ops = true;
+        setup(&mut editor);
+        let mut read = editor
+            .start_read_line(Prompt::new("plain> "), &mut ())
+            .unwrap();
+        assert_eq!(
+            read.feed(bytes(b"abc\r"), &mut ()).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"abc".to_vec()))
+        );
+        drop(read);
+        editor.terminal().out.clone()
+    }
+
+    let plain = output(|_| {});
+    assert_eq!(
+        plain,
+        output(|editor| editor.set_line_hinter(|_, _, _| None))
+    );
+    assert_eq!(
+        plain,
+        output(|editor| editor.set_line_hinter(|_, _, _| Some(LineHint::new([], "\x1b[2m"))))
+    );
+    assert_eq!(
+        plain,
+        output(|editor| editor.set_line_hinter(|_, _, _| Some(LineHint::new(b"hint", "\x1b[2J"))))
+    );
+    assert_eq!(
+        plain,
+        output(|editor| {
+            editor.set_line_hinter(|_, _, _| panic!("cleared hinter must not run"));
+            editor.clear_line_hinter();
+        })
+    );
+}
+
+#[derive(Default)]
+struct AcceptLineHint(Option<Edit>);
+
+impl Hooks for AcceptLineHint {
+    fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+        vec![b"take-hint".to_vec()]
+    }
+
+    fn on_command(&mut self, _: CommandContext<'_>, command: &mut CommandEditor) {
+        if let Some(edit) = self.0.take() {
+            command.apply_edit(edit);
+        }
+        command.accept_line_hint();
+    }
+}
+
+#[test]
+fn line_hint_renders_raw_suffix_and_accepts_as_one_undoable_append() {
+    let mut editor = editor(24);
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "take-hint")
+        .unwrap();
+    // The first hint would complete a UTF-8 scalar if it were joined to the
+    // actual buffer before decoding. The two byte sequences render separately.
+    let calls = std::cell::Cell::new(0);
+    editor.set_line_hinter(move |line, point, _history| {
+        if line != b"a\xc3" || point != 1 {
+            return None;
+        }
+        calls.set(calls.get() + 1);
+        let suffix = if calls.get() == 1 {
+            b"\xa9\xff!"
+        } else {
+            b"new"
+        };
+        Some(LineHint::new(suffix, "\x1b[2m"))
+    });
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Editor<MemoryTerminal>>();
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = AcceptLineHint::default();
+    let mut read = editor
+        .start_read_line(Prompt::new("P> "), &mut hooks)
+        .unwrap();
+    read.apply_edit(Edit {
+        line: Some(b"a\xc3".to_vec()),
+        point: Some(1),
+        mark: Some(Some(0)),
+    })
+    .unwrap();
+
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(
+        (snapshot.line, snapshot.point, snapshot.mark),
+        (b"a\xc3".as_slice(), 1, Some(0))
+    );
+    assert!(output.lock().unwrap().contains("a�\x1b[2m��!\x1b[0m"));
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(
+        (snapshot.line, snapshot.point, snapshot.mark),
+        (b"a\xc3\xa9\xff!".as_slice(), 5, Some(0))
+    );
+
+    assert_eq!(
+        read.feed(bytes(b"\x1f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(
+        (snapshot.line, snapshot.point, snapshot.mark),
+        (b"a\xc3".as_slice(), 1, Some(0))
+    );
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"a\xc3".to_vec()))
+    );
+    drop(read);
+    assert!(editor.history().entries().is_empty());
+}
+
+#[test]
+fn accepted_line_does_not_leave_a_display_only_hint_on_screen() {
+    let mut editor = editor(24);
+    editor.set_line_hinter(|line, point, _history| {
+        (line == b"run" && point == line.len()).then(|| LineHint::new(b" suggestion", "\x1b[2m"))
+    });
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("P> "), &mut ()).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"run\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"run".to_vec()))
+    );
+    drop(read);
+    let output = output.lock().unwrap();
+    let last_render = output.rfind("P> run").unwrap();
+    assert!(
+        !output[last_render..].contains("\x1b[2m suggestion"),
+        "{}",
+        output[last_render..].escape_debug()
+    );
+}
+
+#[test]
+fn eof_does_not_leave_a_display_only_line_hint_on_screen() {
+    let mut editor = editor(24);
+    editor.set_line_hinter(|line, point, _history| {
+        (line.is_empty() && point == 0).then(|| LineHint::new(b" suggestion", "\x1b[2m"))
+    });
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("P> "), &mut ()).unwrap();
+    assert_eq!(
+        read.feed(TerminalEvent::Eof, &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Eof)
+    );
+    drop(read);
+    let output = output.lock().unwrap();
+    let last_render = output.rfind("P> ").unwrap();
+    assert!(output[..last_render].contains("\x1b[2m suggestion"));
+    assert!(
+        !output[last_render..].contains("\x1b[2m suggestion"),
+        "{}",
+        output[last_render..].escape_debug()
+    );
+}
+
+#[test]
+fn line_hint_callback_can_read_the_editor_owned_history() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut history = History::new();
+    history.push("echo historical suggestion");
+    let mut editor = Editor::new(config, terminal, history);
+    editor.set_line_hinter(|line, point, history| {
+        if line.is_empty() || point != line.len() {
+            return None;
+        }
+        history.entries().iter().rev().find_map(|entry| {
+            entry
+                .line_bytes
+                .strip_prefix(line)
+                .filter(|suffix| !suffix.is_empty())
+                .map(|suffix| LineHint::new(suffix.to_vec(), "\x1b[2m"))
+        })
+    });
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("P> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"echo"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"echo");
+    assert!(
+        output
+            .lock()
+            .unwrap()
+            .contains("echo\x1b[2m historical suggestion\x1b[0m")
+    );
+}
+
+#[test]
+fn line_hint_rejects_source_changes_from_earlier_queued_operations() {
+    let mut editor = editor(24);
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "take-hint")
+        .unwrap();
+    editor.set_line_hinter(|_, _, _| Some(LineHint::new(b"!", "\x1b[2m")));
+    for (edit, line, point) in [
+        (
+            Edit {
+                line: Some(b"xyz".to_vec()),
+                point: Some(3),
+                ..Edit::default()
+            },
+            b"xyz",
+            3,
+        ),
+        (
+            Edit {
+                point: Some(1),
+                ..Edit::default()
+            },
+            b"abc",
+            1,
+        ),
+    ] {
+        let mut hooks = AcceptLineHint(Some(edit));
+        let mut read = editor
+            .start_read_line(Prompt::new("P> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            read.feed(bytes(b"abc\x0f"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        let snapshot = read.snapshot().unwrap();
+        assert_eq!((snapshot.line, snapshot.point), (line.as_slice(), point));
+    }
+}
+
+#[test]
+fn line_hint_is_discarded_after_source_changes_even_if_the_line_is_restored() {
+    struct RestoreSource;
+
+    impl Hooks for RestoreSource {
+        fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+            vec![b"restore-source".to_vec()]
+        }
+
+        fn on_command(&mut self, _: CommandContext<'_>, command: &mut CommandEditor) {
+            command.apply_edit(Edit {
+                line: Some(b"xyz".to_vec()),
+                point: Some(3),
+                ..Edit::default()
+            });
+            command.accept_line_hint();
+            command.apply_edit(Edit {
+                line: Some(b"abc".to_vec()),
+                point: Some(3),
+                ..Edit::default()
+            });
+            command.accept_line_hint();
+        }
+    }
+
+    let mut editor = editor(24);
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "restore-source")
+        .unwrap();
+    editor.set_line_hinter(|_, _, _| Some(LineHint::new(b"!", "\x1b[2m")));
+    let mut read = editor
+        .start_read_line(Prompt::new("P> "), &mut RestoreSource)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"abc\x0f"), &mut RestoreSource).unwrap(),
+        Poll::Pending
+    );
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (b"abc".as_slice(), 3));
+}
+
+#[test]
+fn line_hint_uses_horizontal_viewport_and_wrapped_cursor_geometry() {
+    for horizontal in [false, true] {
+        let mut editor = editor(24);
+        editor.terminal_mut().columns = 12;
+        if horizontal {
+            editor
+                .load_inputrc_str("set horizontal-scroll-mode on")
+                .unwrap();
+        }
+        editor.set_line_hinter(|line, _, _history| {
+            (line == b"0123456789AB").then(|| LineHint::new(b"hint that wraps", "\x1b[2m"))
+        });
+        let mut read = editor.start_read_line(Prompt::new("P>"), &mut ()).unwrap();
+        assert_eq!(
+            read.feed(bytes(b"0123456789AB"), &mut ()).unwrap(),
+            Poll::Pending
+        );
+        let snapshot = read.snapshot().unwrap();
+        assert_eq!(
+            (snapshot.line, snapshot.point),
+            (b"0123456789AB".as_slice(), 12)
+        );
+        drop(read);
+        let terminal = editor.terminal();
+        if horizontal {
+            assert!(
+                terminal.out.contains("<789AB\x1b[2mhint\x1b[0m>"),
+                "{}",
+                terminal.out.escape_debug()
+            );
+            assert_eq!(terminal.moved_columns.last(), Some(&6));
+        } else {
+            assert!(
+                terminal
+                    .out
+                    .contains("P>0123456789AB\x1b[2mhint that wraps\x1b[0m")
+            );
+            assert_eq!(terminal.moved_up, [1]);
+            assert_eq!(terminal.moved_columns.last(), Some(&2));
+        }
+    }
+}
+
+#[test]
+fn hidden_line_does_not_render_or_offer_its_previous_line_hint() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str(
+            r#""\C-o": execute-named-command
+"\C-]": non-incremental-reverse-search-history"#,
+        )
+        .unwrap();
+    let calls = Arc::new(Mutex::new(0));
+    let observed = Arc::clone(&calls);
+    editor.set_line_hinter(move |line, _, _history| {
+        *observed.lock().unwrap() += 1;
+        (line == b"abc").then(|| LineHint::new(b"hint!", "\x1b[2m"))
+    });
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = AcceptLineHint(Some(Edit {
+        mark: Some(Some(1)),
+        ..Edit::default()
+    }));
+    let mut read = editor
+        .start_read_line(Prompt::new("P> "), &mut hooks)
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"abc"), &mut hooks).unwrap(), Poll::Pending);
+    assert!(output.lock().unwrap().contains("abc\x1b[2mhint!\x1b[0m"));
+    for open in [b"\x1dsearch".as_slice(), b"\x0ftake-hint".as_slice()] {
+        let before = *calls.lock().unwrap();
+        let output_start = output.lock().unwrap().len();
+        assert_eq!(read.feed(bytes(open), &mut hooks).unwrap(), Poll::Pending);
+        assert_eq!(*calls.lock().unwrap(), before);
+        let frame = output.lock().unwrap();
+        assert!(!frame[output_start..].contains("\x1b[2mhint!"));
+        drop(frame);
+        // Abort the search; submit the named command before the edit line
+        // has been made visible and offered a fresh hint.
+        let close = if open.starts_with(b"\x1d") {
+            b"\x07"
+        } else {
+            b"\r"
+        };
+        assert_eq!(read.feed(bytes(close), &mut hooks).unwrap(), Poll::Pending);
+        assert_eq!(read.snapshot().unwrap().line, b"abc");
+    }
+    assert_eq!(read.snapshot().unwrap().mark, Some(1));
 }
 
 #[test]

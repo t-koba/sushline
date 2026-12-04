@@ -42,7 +42,7 @@ pub use history::{
 };
 pub use hooks::{
     CommandContext, CommandEditor, Edit, HighlightSpan, HistoryExpansionContext, Hooks,
-    LineExpansionContext, QuoteContext, SpellCorrectionContext,
+    LineExpansionContext, LineHint, QuoteContext, SpellCorrectionContext,
 };
 pub use inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
 pub use keymap::{EditCommand, KeyBinding, KeyMapError, KeyMapName, KeySequence};

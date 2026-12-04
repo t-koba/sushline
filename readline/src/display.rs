@@ -11,10 +11,10 @@ use crate::buffer::{
     rendered_string_to_bytes, tab_expansion,
 };
 use crate::editor::{Editor, ReadlineError};
-use crate::hooks::HighlightSpan;
+use crate::hooks::{HighlightSpan, LineHint, is_valid_sgr};
 use crate::keymap::KeyMapName;
 use crate::prompt::Prompt;
-use crate::state::{EditorState, SearchDirection};
+use crate::state::{EditorState, RenderedLineHint, SearchDirection};
 use crate::terminal::{TerminalIo, TerminalSize, escape};
 use crate::variables::BoolVariable;
 use crate::width::{
@@ -192,6 +192,7 @@ where
 
     pub(super) fn render(&mut self, state: &mut EditorState) -> io::Result<()> {
         if state.completion.display.is_some() {
+            state.display.line_hint = None;
             return Ok(());
         }
         self.render_line(state)
@@ -228,14 +229,31 @@ where
         state.buffer.normalize_highlight_spans(spans)
     }
 
+    fn line_hint(&mut self, state: &EditorState) -> Option<LineHint> {
+        let history = &self.history;
+        let hinter = self
+            .line_hinter
+            .as_mut()?
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        hinter(state.buffer.as_bytes(), state.buffer.point(), history)
+            .filter(|hint| !hint.suffix.is_empty() && is_valid_sgr(&hint.sgr))
+    }
+
     fn render_line(&mut self, state: &mut EditorState) -> io::Result<()> {
-        let line_is_hidden =
-            state.search.non_incremental_search.is_some() || state.input.named_command.is_some();
-        let highlights = if line_is_hidden {
-            Vec::new()
-        } else {
-            self.line_highlights(state)
-        };
+        self.render_line_with_hint(state, true)
+    }
+
+    pub(crate) fn render_line_without_hint(&mut self, state: &mut EditorState) -> io::Result<()> {
+        self.render_line_with_hint(state, false)
+    }
+
+    fn render_line_with_hint(
+        &mut self,
+        state: &mut EditorState,
+        show_hint: bool,
+    ) -> io::Result<()> {
+        state.display.line_hint = None;
         state.display.pending_text = false;
         if state.display.rendered_rows > 0 {
             if state.display.rendered_cursor_row > 0 {
@@ -253,7 +271,7 @@ where
         // executes. GNU's named-command query likewise hides the line.
         // Render prompt-only here so the original line stays hidden until
         // execute/abort.
-        if state.search.non_incremental_search.is_some() || state.input.named_command.is_some() {
+        if state.line_is_hidden() {
             if self.flag(BoolVariable::HorizontalScrollMode) {
                 // GNU scrolls the whole prompt-only line, including the
                 // named-command prefix, instead of wrapping it: the original
@@ -294,20 +312,52 @@ where
                 .move_to_column((prompt_width % columns.max(1)) as u16)?;
             return self.terminal.flush();
         }
+        let mut highlights = self.line_highlights(state);
+        let hint_suffix = (if show_hint {
+            self.line_hint(state)
+        } else {
+            None
+        })
+        .map(|hint| {
+            let start = state.buffer.as_bytes().len();
+            highlights.push(HighlightSpan::new(
+                start,
+                start + hint.suffix.len(),
+                hint.sgr,
+            ));
+            hint.suffix
+        });
+        self.draw_visible_line(
+            state,
+            &prompt,
+            prompt_width,
+            columns,
+            &highlights,
+            hint_suffix.as_deref().unwrap_or_default(),
+        )?;
+        state.display.line_hint = hint_suffix.map(|suffix| RenderedLineHint {
+            source_line: state.buffer.as_bytes().to_vec(),
+            source_point: state.buffer.point(),
+            suffix,
+        });
+        Ok(())
+    }
+
+    fn draw_visible_line(
+        &mut self,
+        state: &mut EditorState,
+        prompt: &str,
+        prompt_width: usize,
+        columns: usize,
+        highlights: &[HighlightSpan],
+        suffix: &[u8],
+    ) -> io::Result<()> {
+        let display_buffer = state.buffer.display_buffer(suffix);
+        let options = self.render_options();
         if self.flag(BoolVariable::HorizontalScrollMode) {
             let mut line = self.horizontal_prompt(state);
-            let buffer = if highlights.is_empty() {
-                state
-                    .buffer
-                    .horizontal_line(state.mark, self.render_options(), prompt_width)
-            } else {
-                state.buffer.horizontal_line_with_highlights(
-                    state.mark,
-                    self.render_options(),
-                    prompt_width,
-                    &highlights,
-                )
-            };
+            let buffer =
+                display_buffer.horizontal_line(state.mark, options, prompt_width, highlights);
             line.append(buffer);
             let (output, column) = state.display.horizontal.layout(&line, columns);
             self.terminal
@@ -319,14 +369,12 @@ where
             return self.terminal.flush();
         }
         state.display.horizontal = horizontal::HorizontalViewport::default();
+        let (buffer, _) =
+            display_buffer.render_text(state.mark, options.clone(), prompt_width, highlights);
+        let (last_row, point_row, point_col) =
+            display_buffer.rendered_rows_and_point(prompt_width, columns, options);
         self.terminal
-            .write_bytes(&rendered_string_to_bytes(&prompt))?;
-        let (buffer, _) = state.buffer.render_text_with_highlights(
-            state.mark,
-            self.render_options(),
-            prompt_width,
-            &highlights,
-        );
+            .write_bytes(&rendered_string_to_bytes(prompt))?;
         self.terminal
             .write_bytes(&rendered_string_to_bytes(&buffer))?;
         let rendered_output = format!("{prompt}{buffer}");
@@ -341,10 +389,6 @@ where
             self.terminal.write(self.wrap_sequence())?;
         }
         self.terminal.clear_after_cursor()?;
-        let (last_row, point_row, point_col) =
-            state
-                .buffer
-                .rendered_rows_and_point(prompt_width, columns, self.render_options());
         state.display.rendered_rows = rendered_rows;
         let rows_back = last_row.saturating_sub(point_row) as u16;
         if rows_back > 0 {
@@ -665,16 +709,12 @@ where
             let highlights = self.line_highlights(state);
             let mut buffer = state.buffer.clone();
             buffer.set_point(match_pos);
-            let line = if highlights.is_empty() {
-                buffer.horizontal_line(None, self.render_options(), prompt_width)
-            } else {
-                buffer.horizontal_line_with_highlights(
-                    None,
-                    self.render_options(),
-                    prompt_width,
-                    &highlights,
-                )
-            };
+            let line = buffer.display_buffer(&[]).horizontal_line(
+                None,
+                self.render_options(),
+                prompt_width,
+                &highlights,
+            );
             let position = prompt_width + line.point;
             let Some(column) = state.display.horizontal.visible_column(position) else {
                 // GNU temporarily scrolls an offscreen opener into view to
@@ -715,7 +755,7 @@ where
                 self.render_options(),
             );
             preview.set_point(match_pos);
-            let (buffer, _) = preview.render_text_with_highlights(
+            let (buffer, _) = preview.display_buffer(&[]).render_text(
                 state.mark,
                 self.render_options(),
                 prompt_width,

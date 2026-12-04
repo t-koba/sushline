@@ -304,6 +304,17 @@ where
                     state.undo.pending_insert_undo_point = Some(state.buffer.point());
                     state.buffer.insert_bytes(&text);
                 }
+                CommandOperation::AcceptLineHint => {
+                    let suffix = state.display.take_matching_line_hint(&state.buffer);
+                    if !state.line_is_hidden()
+                        && let Some(suffix) = suffix
+                    {
+                        state.record_undo();
+                        state.undo.pending_insert_undo_point = Some(state.buffer.point());
+                        let end = state.buffer.as_bytes().len();
+                        state.buffer.replace_range_bytes(end, end, &suffix);
+                    }
+                }
                 CommandOperation::Message(text) => {
                     if !posted_message {
                         self.move_below_rendered_line(state)?;

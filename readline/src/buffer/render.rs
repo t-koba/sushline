@@ -3,8 +3,8 @@
 //! This module owns conversion from buffer bytes to display strings and point
 //! widths, including control-character and meta-byte display semantics.
 
-use super::{DecodedUnit, LineBuffer, private_byte_char, private_byte_value};
-use crate::hooks::HighlightSpan;
+use super::{DecodedUnit, LineBuffer, decoded_units, private_byte_char, private_byte_value};
+use crate::hooks::{HighlightSpan, is_valid_sgr};
 use crate::width::{advance_cell, char_width, visible_width};
 use std::borrow::Cow;
 
@@ -331,6 +331,10 @@ fn push_char_bytes(out: &mut Vec<u8>, ch: char) {
 }
 
 impl LineBuffer {
+    pub(crate) fn display_buffer<'a>(&'a self, suffix: &'a [u8]) -> DisplayBuffer<'a> {
+        DisplayBuffer { line: self, suffix }
+    }
+
     pub(crate) fn normalize_highlight_spans(
         &self,
         mut spans: Vec<HighlightSpan>,
@@ -338,7 +342,7 @@ impl LineBuffer {
         if spans.is_empty() {
             return spans;
         }
-        let units = self.decoded_units();
+        let units: Vec<_> = decoded_units(&self.bytes).collect();
         let mut unit_index = 0;
         let mut previous_end = 0;
         let mut normalized_end = 0;
@@ -347,24 +351,21 @@ impl LineBuffer {
             if raw_start >= raw_end
                 || raw_end > self.bytes.len()
                 || raw_start < previous_end
-                || !span.has_valid_sgr()
+                || !is_valid_sgr(&span.sgr)
             {
                 return Vec::new();
             }
             previous_end = raw_end;
-            while unit_index < units.len()
-                && self.next_char_boundary(units[unit_index].0) <= raw_start
-            {
+            while unit_index < units.len() && units[unit_index].1 <= raw_start {
                 unit_index += 1;
             }
             let start = units
                 .get(unit_index)
-                .filter(|(idx, _)| *idx < raw_start)
-                .map_or(raw_start, |(idx, _)| *idx);
+                .filter(|(idx, _, _)| *idx < raw_start)
+                .map_or(raw_start, |(idx, _, _)| *idx);
             let mut end = raw_end;
             let mut next_unit = unit_index;
-            while let Some((idx, _)) = units.get(next_unit) {
-                let unit_end = self.next_char_boundary(*idx);
+            while let Some(&(_, unit_end, _)) = units.get(next_unit) {
                 if raw_end < unit_end {
                     end = unit_end;
                     next_unit += 1;
@@ -396,7 +397,9 @@ impl LineBuffer {
         options: RenderOptions<'_>,
     ) {
         let columns = columns.max(1);
-        let positions = self.screen_positions(prompt_width, columns, options);
+        let positions = self
+            .display_buffer(&[])
+            .screen_positions(prompt_width, columns, options);
         let Some(&(current_row, current_col)) = positions
             .iter()
             .find_map(|(idx, pos)| (*idx == self.point).then_some(pos))
@@ -432,6 +435,123 @@ impl LineBuffer {
         }
     }
 
+    /// Indivisible display units on the prompt's absolute tab-stop basis.
+    #[cfg(test)]
+    pub(crate) fn horizontal_line(
+        &self,
+        mark: Option<usize>,
+        options: RenderOptions<'_>,
+        base_col: usize,
+    ) -> crate::display::horizontal::DisplayLine {
+        self.display_buffer(&[])
+            .horizontal_line(mark, options, base_col, &[])
+    }
+
+    /// Render text.
+    ///
+    /// `base_col` is the unwrapped absolute column where buffer display
+    /// starts (the prompt last-line width); TAB stops count from it, sharing
+    /// the basis with `screen_positions`.
+    pub(crate) fn render_text(
+        &self,
+        mark: Option<usize>,
+        options: RenderOptions<'_>,
+        base_col: usize,
+    ) -> (String, usize) {
+        self.display_buffer(&[])
+            .render_text(mark, options, base_col, &[])
+    }
+
+    /// Display-only prefix ending before output would advance past `rows`.
+    pub(crate) fn wrapped_prefix(
+        &self,
+        prompt_width: usize,
+        columns: usize,
+        rows: usize,
+        options: RenderOptions<'_>,
+    ) -> (Self, usize) {
+        let positions = self
+            .display_buffer(&[])
+            .screen_positions(prompt_width, columns, options);
+        let mut end = 0;
+        let mut end_row = prompt_width / columns;
+        for (_, next, unit) in decoded_units(&self.bytes) {
+            // The table has one entry per byte index, including interiors.
+            let (_, (row, col)) = positions[next];
+            // A full last row leaves a pending wrap; a literal newline
+            // would actually move the cursor off that row.
+            if row >= rows && (row != rows || col != 0 || matches!(unit, DecodedUnit::Char('\n'))) {
+                break;
+            }
+            end = next;
+            end_row = row;
+        }
+        let mut prefix = Self::from_bytes(self.bytes[..end].to_vec());
+        prefix.set_point(self.point);
+        (prefix, end_row)
+    }
+
+    pub(crate) fn rendered_rows_and_point(
+        &self,
+        prompt_width: usize,
+        columns: usize,
+        options: RenderOptions<'_>,
+    ) -> (usize, usize, usize) {
+        self.display_buffer(&[])
+            .rendered_rows_and_point(prompt_width, columns, options)
+    }
+
+    /// Screen (row, column) for a buffer byte index, wrapping at `columns`.
+    pub(crate) fn rendered_position(
+        &self,
+        target: usize,
+        prompt_width: usize,
+        columns: usize,
+        options: RenderOptions<'_>,
+    ) -> (usize, usize) {
+        let positions =
+            self.display_buffer(&[])
+                .screen_positions(prompt_width, columns.max(1), options);
+        positions
+            .iter()
+            .find_map(|(idx, pos)| (*idx == target.min(self.bytes.len())).then_some(*pos))
+            .unwrap_or((0, prompt_width % columns.max(1)))
+    }
+
+    fn region(&self, mark: Option<usize>, active: bool) -> Option<(usize, usize)> {
+        if !active {
+            return None;
+        }
+        let mark = self.clamp_boundary(mark?);
+        let start = mark.min(self.point);
+        let end = mark.max(self.point);
+        (start != end).then_some((start, end))
+    }
+}
+
+/// Temporary display buffer, with the suffix logically appended after the edit line.
+/// Decode the two segments separately so a hint cannot change the last input
+/// glyph or the cursor geometry by completing a partial UTF-8 sequence.
+/// The active region belongs only to the first segment, even if it ends
+/// inside a decoded scalar.
+pub(crate) struct DisplayBuffer<'a> {
+    line: &'a LineBuffer,
+    suffix: &'a [u8],
+}
+
+impl DisplayBuffer<'_> {
+    fn len(&self) -> usize {
+        self.line.bytes.len() + self.suffix.len()
+    }
+
+    fn units(&self) -> impl Iterator<Item = (usize, usize, DecodedUnit)> + '_ {
+        let end = self.line.bytes.len();
+        decoded_units(&self.line.bytes).chain(
+            decoded_units(self.suffix)
+                .map(move |(start, next, unit)| (end + start, end + next, unit)),
+        )
+    }
+
     fn screen_positions(
         &self,
         prompt_width: usize,
@@ -445,7 +565,7 @@ impl LineBuffer {
         // this basis with `render_text` so cursor math and output agree.
         let mut abs_col = prompt_width;
         positions.push((0, (row, col)));
-        for (idx, unit) in self.decoded_units() {
+        for (idx, next, unit) in self.units() {
             let start_row = row;
             let start_col = col;
             let display = match unit {
@@ -471,7 +591,6 @@ impl LineBuffer {
                 col = next;
                 abs_col += char_width(rendered);
             }
-            let next = self.next_char_boundary(idx);
             // Byte-wise motion can rest inside a valid UTF-8 sequence. Record
             // each interior byte so point lookups stay exact; the rendered
             // bytes are unchanged, only the position table gains entries.
@@ -506,17 +625,7 @@ impl LineBuffer {
         positions
     }
 
-    /// Indivisible display units on the prompt's absolute tab-stop basis.
     pub(crate) fn horizontal_line(
-        &self,
-        mark: Option<usize>,
-        options: RenderOptions<'_>,
-        base_col: usize,
-    ) -> crate::display::horizontal::DisplayLine {
-        self.horizontal_line_with_highlights(mark, options, base_col, &[])
-    }
-
-    pub(crate) fn horizontal_line_with_highlights(
         &self,
         mark: Option<usize>,
         options: RenderOptions<'_>,
@@ -524,12 +633,11 @@ impl LineBuffer {
         highlights: &[HighlightSpan],
     ) -> crate::display::horizontal::DisplayLine {
         let mut line = crate::display::horizontal::DisplayLine::default();
-        let region = self.region(mark, options.active_region);
+        let region = self.line.region(mark, options.active_region);
         let mut highlight_index = 0;
         let mut current_highlight = None;
         let mut region_active = false;
-        for (idx, unit) in self.decoded_units() {
-            let next = self.next_char_boundary(idx);
+        for (idx, next, unit) in self.units() {
             while highlights
                 .get(highlight_index)
                 .is_some_and(|span| span.end <= idx)
@@ -546,7 +654,9 @@ impl LineBuffer {
                 }
                 line.push_hidden(bytes_lossless(options.active_region_start.as_ref()));
                 region_active = true;
-            } else if Some(idx) == region.map(|(_, end)| end) {
+            } else if region.is_some_and(|(_, end)| end == idx)
+                || (region_active && idx == self.line.bytes.len())
+            {
                 line.push_hidden(bytes_lossless(options.active_region_end.as_ref()));
                 region_active = false;
                 if let Some(index) = highlight {
@@ -563,11 +673,10 @@ impl LineBuffer {
                     current_highlight = Some(index);
                 }
             }
-            if idx == self.point {
+            if idx == self.line.point {
                 line.point = line.width;
             } else {
-                let next = self.next_char_boundary(idx);
-                if self.point > idx && self.point < next {
+                if self.line.point > idx && self.line.point < next {
                     // Interior of a valid sequence: UTF-8 scalar mode keeps
                     // the cell start; byte-split mode advances by the rendered
                     // prefix so the cursor sits between the constituent bytes.
@@ -580,7 +689,11 @@ impl LineBuffer {
                                     options.utf8_locale,
                                 ) =>
                             {
-                                byte_split_prefix_width(ch, self.point - idx, options.output_meta)
+                                byte_split_prefix_width(
+                                    ch,
+                                    self.line.point - idx,
+                                    options.output_meta,
+                                )
                             }
                             _ => 0,
                         };
@@ -599,14 +712,14 @@ impl LineBuffer {
                 DecodedUnit::Raw(byte) => display_raw_byte(byte, options.output_meta),
             };
             let width = display.chars().map(char_width).sum();
-            let bytes = self.next_char_boundary(idx) - idx;
+            let bytes = next - idx;
             line.push_buffer_cell(display, width, bytes);
         }
-        if self.point == self.bytes.len() {
+        if self.line.point == self.len() {
             line.point = line.width;
         }
-        line.point_bytes = self.point;
-        if region.is_some_and(|(_, end)| end == self.bytes.len()) {
+        line.point_bytes = self.line.point;
+        if region.is_some_and(|(_, end)| end == self.len()) {
             line.push_hidden(bytes_lossless(options.active_region_end.as_ref()));
         }
         if current_highlight.is_some() {
@@ -615,28 +728,14 @@ impl LineBuffer {
         line
     }
 
-    /// Render text.
-    ///
-    /// `base_col` is the unwrapped absolute column where buffer display
-    /// starts (the prompt last-line width); TAB stops count from it, sharing
-    /// the basis with `screen_positions`.
     pub(crate) fn render_text(
-        &self,
-        mark: Option<usize>,
-        options: RenderOptions<'_>,
-        base_col: usize,
-    ) -> (String, usize) {
-        self.render_text_with_highlights(mark, options, base_col, &[])
-    }
-
-    pub(crate) fn render_text_with_highlights(
         &self,
         mark: Option<usize>,
         options: RenderOptions<'_>,
         base_col: usize,
         highlights: &[HighlightSpan],
     ) -> (String, usize) {
-        let region = self.region(mark, options.active_region);
+        let region = self.line.region(mark, options.active_region);
         let mut out = String::new();
         let mut width = 0;
         let mut point_width = 0;
@@ -646,8 +745,7 @@ impl LineBuffer {
         let mut highlight_index = 0;
         let mut current_highlight = None;
         let mut region_active = false;
-        for (idx, unit) in self.decoded_units() {
-            let next = self.next_char_boundary(idx);
+        for (idx, next, unit) in self.units() {
             while highlights
                 .get(highlight_index)
                 .is_some_and(|span| span.end <= idx)
@@ -664,7 +762,9 @@ impl LineBuffer {
                 }
                 append_bytes_lossless(&mut out, options.active_region_start.as_ref());
                 region_active = true;
-            } else if Some(idx) == region.map(|(_, end)| end) {
+            } else if region.is_some_and(|(_, end)| end == idx)
+                || (region_active && idx == self.line.bytes.len())
+            {
                 append_bytes_lossless(&mut out, options.active_region_end.as_ref());
                 region_active = false;
                 if let Some(index) = highlight {
@@ -681,11 +781,10 @@ impl LineBuffer {
                     current_highlight = Some(index);
                 }
             }
-            if idx == self.point {
+            if idx == self.line.point {
                 point_width = width;
             } else {
-                let next = self.next_char_boundary(idx);
-                if self.point > idx && self.point < next {
+                if self.line.point > idx && self.line.point < next {
                     // Interior of a valid sequence without changing rendered
                     // bytes: UTF-8 scalar mode keeps the unit start (only
                     // reachable via byte commands); byte-split mode advances
@@ -699,7 +798,11 @@ impl LineBuffer {
                                     options.utf8_locale,
                                 ) =>
                             {
-                                byte_split_prefix_width(ch, self.point - idx, options.output_meta)
+                                byte_split_prefix_width(
+                                    ch,
+                                    self.line.point - idx,
+                                    options.output_meta,
+                                )
                             }
                             _ => 0,
                         };
@@ -725,44 +828,16 @@ impl LineBuffer {
             tab_col += w;
             out.push_str(&display);
         }
-        if self.point == self.bytes.len() {
+        if self.line.point == self.len() {
             point_width = width;
         }
-        if region.is_some_and(|(_, end)| end == self.bytes.len()) {
+        if region.is_some_and(|(_, end)| end == self.len()) {
             append_bytes_lossless(&mut out, options.active_region_end.as_ref());
         }
         if current_highlight.is_some() {
             out.push_str("\x1b[0m");
         }
         (out, point_width)
-    }
-
-    /// Display-only prefix ending before output would advance past `rows`.
-    pub(crate) fn wrapped_prefix(
-        &self,
-        prompt_width: usize,
-        columns: usize,
-        rows: usize,
-        options: RenderOptions<'_>,
-    ) -> (Self, usize) {
-        let positions = self.screen_positions(prompt_width, columns, options);
-        let mut end = 0;
-        let mut end_row = prompt_width / columns;
-        for (idx, unit) in self.decoded_units() {
-            let next = self.next_char_boundary(idx);
-            // The table has one entry per byte index, including interiors.
-            let (_, (row, col)) = positions[next];
-            // A full last row leaves a pending wrap; a literal newline
-            // would actually move the cursor off that row.
-            if row >= rows && (row != rows || col != 0 || matches!(unit, DecodedUnit::Char('\n'))) {
-                break;
-            }
-            end = next;
-            end_row = row;
-        }
-        let mut prefix = Self::from_bytes(self.bytes[..end].to_vec());
-        prefix.set_point(self.point);
-        (prefix, end_row)
     }
 
     /// Rendered rows and point.
@@ -775,35 +850,10 @@ impl LineBuffer {
         let positions = self.screen_positions(prompt_width, columns.max(1), options);
         let (point_row, point_col) = positions
             .iter()
-            .find_map(|(idx, pos)| (*idx == self.point).then_some(*pos))
+            .find_map(|(idx, pos)| (*idx == self.line.point).then_some(*pos))
             .unwrap_or((0, 0));
         let total_row = positions.last().map(|(_, (row, _))| *row).unwrap_or(0);
         (total_row, point_row, point_col)
-    }
-
-    /// Screen (row, column) for a buffer byte index, wrapping at `columns`.
-    pub(crate) fn rendered_position(
-        &self,
-        target: usize,
-        prompt_width: usize,
-        columns: usize,
-        options: RenderOptions<'_>,
-    ) -> (usize, usize) {
-        let positions = self.screen_positions(prompt_width, columns.max(1), options);
-        positions
-            .iter()
-            .find_map(|(idx, pos)| (*idx == target.min(self.bytes.len())).then_some(*pos))
-            .unwrap_or((0, prompt_width % columns.max(1)))
-    }
-
-    fn region(&self, mark: Option<usize>, active: bool) -> Option<(usize, usize)> {
-        if !active {
-            return None;
-        }
-        let mark = self.clamp_boundary(mark?);
-        let start = mark.min(self.point);
-        let end = mark.max(self.point);
-        (start != end).then_some((start, end))
     }
 }
 

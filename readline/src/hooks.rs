@@ -37,16 +37,40 @@ impl HighlightSpan {
             sgr: sgr.into(),
         }
     }
+}
 
-    pub(crate) fn has_valid_sgr(&self) -> bool {
-        let bytes = self.sgr.as_bytes();
-        bytes.len() >= 3
-            && bytes.starts_with(b"\x1b[")
-            && bytes.last() == Some(&b'm')
-            && bytes[2..bytes.len() - 1]
-                .iter()
-                .all(|byte| byte.is_ascii_digit() || matches!(byte, b';' | b':'))
+/// A display-only suffix for a line, styled with a single ANSI SGR sequence.
+///
+/// The suffix uses the usual edit-line rendering rules, including for invalid
+/// UTF-8. It is not part of the input unless an application command calls
+/// [`crate::CommandEditor::accept_line_hint`]. An empty suffix or invalid SGR
+/// style is ignored. Sushline emits the style and resets it after the suffix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineHint {
+    /// Raw bytes to display after the edit line.
+    pub suffix: Vec<u8>,
+    /// A single ANSI SGR sequence, such as `"\x1b[2m"`.
+    pub sgr: String,
+}
+
+impl LineHint {
+    /// Create a hint from raw suffix bytes and an ANSI SGR style.
+    pub fn new(suffix: impl Into<Vec<u8>>, sgr: impl Into<String>) -> Self {
+        Self {
+            suffix: suffix.into(),
+            sgr: sgr.into(),
+        }
     }
+}
+
+pub(crate) fn is_valid_sgr(sgr: &str) -> bool {
+    let bytes = sgr.as_bytes();
+    bytes.len() >= 3
+        && bytes.starts_with(b"\x1b[")
+        && bytes.last() == Some(&b'm')
+        && bytes[2..bytes.len() - 1]
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b';' | b':'))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,6 +128,7 @@ pub(crate) enum CommandOperation {
     RingBell,
     ListCompletions(Vec<u8>),
     AcceptLine,
+    AcceptLineHint,
     RequestKey,
     ApplyEdit(Edit),
     Undo,
@@ -150,6 +175,16 @@ impl CommandEditor {
     /// Accept the current line as with Enter, ignoring any later operations.
     pub fn accept_line(&mut self) {
         self.operations.push(CommandOperation::AcceptLine);
+    }
+
+    /// Append the last rendered [`LineHint`] as one undoable edit and move
+    /// point to its end, without accepting the line itself.
+    ///
+    /// This operation does nothing unless the current line bytes and byte
+    /// point still match the hint's source when the operation runs. It does
+    /// not call the hinter. No key invokes this operation by default.
+    pub fn accept_line_hint(&mut self) {
+        self.operations.push(CommandOperation::AcceptLineHint);
     }
 
     /// Request one raw input byte (or EOF) at this point in the operation sequence.

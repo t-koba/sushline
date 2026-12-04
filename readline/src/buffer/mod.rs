@@ -54,6 +54,34 @@ pub(crate) enum DecodedUnit {
     Raw(u8),
 }
 
+fn decode_unit_at(bytes: &[u8], idx: usize) -> Option<(usize, DecodedUnit)> {
+    let first = *bytes.get(idx)?;
+    let needed = utf8_sequence_len(first);
+    if needed > 1
+        && idx + needed <= bytes.len()
+        && let Ok(text) = std::str::from_utf8(&bytes[idx..idx + needed])
+        && let Some(ch) = text.chars().next()
+    {
+        return Some((idx + needed, DecodedUnit::Char(ch)));
+    }
+    let unit = if first.is_ascii() {
+        DecodedUnit::Char(first as char)
+    } else {
+        DecodedUnit::Raw(first)
+    };
+    Some((idx + 1, unit))
+}
+
+fn decoded_units(bytes: &[u8]) -> impl Iterator<Item = (usize, usize, DecodedUnit)> + '_ {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let (end, unit) = decode_unit_at(bytes, start)?;
+        let range = (start, end, unit);
+        start = end;
+        Some(range)
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 /// LineBuffer.
 pub struct LineBuffer {
@@ -273,21 +301,13 @@ impl LineBuffer {
     }
 
     fn decoded_char_at(&self, idx: usize) -> Option<(usize, char)> {
-        let idx = idx.min(self.bytes.len());
-        let first = *self.bytes.get(idx)?;
-        let needed = utf8_sequence_len(first);
-        if needed > 1
-            && idx + needed <= self.bytes.len()
-            && let Ok(text) = std::str::from_utf8(&self.bytes[idx..idx + needed])
-            && let Some(ch) = text.chars().next()
-        {
-            return Some((idx + needed, ch));
-        }
-        if first < 0x80 {
-            Some((idx + 1, first as char))
-        } else {
-            Some((idx + 1, private_byte_char(first)))
-        }
+        decode_unit_at(&self.bytes, idx).map(|(end, unit)| {
+            let ch = match unit {
+                DecodedUnit::Char(ch) => ch,
+                DecodedUnit::Raw(byte) => private_byte_char(byte),
+            };
+            (end, ch)
+        })
     }
 
     /// Previous decoded scalar, stepping backward over its UTF-8 bytes.
@@ -340,32 +360,6 @@ impl LineBuffer {
             current = next;
         }
         previous
-    }
-
-    /// The decoded units of the buffer, with the byte index each starts at.
-    fn decoded_units(&self) -> Vec<(usize, DecodedUnit)> {
-        let mut out = Vec::new();
-        let mut idx = 0;
-        while idx < self.bytes.len() {
-            let first = self.bytes[idx];
-            let needed = utf8_sequence_len(first);
-            if needed > 1
-                && idx + needed <= self.bytes.len()
-                && let Ok(text) = std::str::from_utf8(&self.bytes[idx..idx + needed])
-                && let Some(ch) = text.chars().next()
-            {
-                out.push((idx, DecodedUnit::Char(ch)));
-                idx += needed;
-                continue;
-            }
-            if first < 0x80 {
-                out.push((idx, DecodedUnit::Char(first as char)));
-            } else {
-                out.push((idx, DecodedUnit::Raw(first)));
-            }
-            idx += 1;
-        }
-        out
     }
 
     fn decoded_char_indices(&self) -> Vec<(usize, char)> {

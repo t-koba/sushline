@@ -110,6 +110,10 @@ pub(crate) fn shifted_history_index(index: Option<usize>, removed: usize) -> Opt
 }
 
 impl EditorState {
+    pub(crate) fn line_is_hidden(&self) -> bool {
+        self.search.non_incremental_search.is_some() || self.input.named_command.is_some()
+    }
+
     pub(crate) fn new(prompt: Prompt, initial_line: Option<Vec<u8>>) -> Self {
         let original_line = initial_line.unwrap_or_default();
         Self {

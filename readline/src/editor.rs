@@ -1,7 +1,7 @@
 use crate::bind::BindApi;
 use crate::buffer::LineBuffer;
 use crate::config::{Config, InputrcPath};
-use crate::hooks::{HighlightSpan, HistoryExpansionContext, Hooks};
+use crate::hooks::{HighlightSpan, HistoryExpansionContext, Hooks, LineHint};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser, discover_inputrc_path};
 use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapError, KeyMapName, KeySequence};
 use crate::prompt::Prompt;
@@ -97,6 +97,8 @@ fn format_inputrc_diagnostic(diagnostic: &InputrcDiagnostic) -> String {
 
 pub(crate) type LineHighlighter = dyn FnMut(&[u8]) -> Vec<HighlightSpan> + Send;
 
+pub(crate) type LineHinter = dyn FnMut(&[u8], usize, &History) -> Option<LineHint> + Send;
+
 /// Editor.
 pub struct Editor<T>
 where
@@ -111,8 +113,9 @@ where
     pub(crate) keymap: KeyMap,
     default_keymap: Option<KeyMapName>,
     pub(crate) variables: Variables,
-    // Accessed only through `get_mut`; the mutex keeps this field `Sync` for `Send` callbacks.
+    // Accessed only through `get_mut`; these mutexes keep Send-only callbacks Sync.
     pub(crate) line_highlighter: Option<Mutex<Box<LineHighlighter>>>,
+    pub(crate) line_hinter: Option<Mutex<Box<LineHinter>>>,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
@@ -181,6 +184,7 @@ where
             default_keymap: None,
             variables,
             line_highlighter: None,
+            line_hinter: None,
             pending_initial_line: None,
             history_expansion_state: HistoryExpansionState::new(),
             kill_ring: Vec::new(),
@@ -224,6 +228,31 @@ where
     /// Clear the optional edit-line highlighter.
     pub fn clear_line_highlighter(&mut self) {
         self.line_highlighter = None;
+    }
+
+    /// Set an opt-in callback that supplies a display-only suffix for the edit line.
+    ///
+    /// The callback receives the raw line bytes, byte point, and read-only
+    /// editor-owned history. It may run repeatedly during redraw and must not
+    /// write to the terminal. It is not called while a non-incremental search
+    /// or named-command prompt hides the edit line. Return `None` to display no
+    /// hint. Sushline renders and styles the suffix without changing the edit
+    /// line, selection, undo, or history.
+    /// Applications can explicitly append it with
+    /// [`CommandEditor::accept_line_hint`](crate::CommandEditor::accept_line_hint).
+    ///
+    /// The callback is owned by the editor and must be `Send + 'static`.
+    /// `Editor` remains `Send` and `Sync` when its backend supports those traits.
+    pub fn set_line_hinter(
+        &mut self,
+        hinter: impl FnMut(&[u8], usize, &History) -> Option<LineHint> + Send + 'static,
+    ) {
+        self.line_hinter = Some(Mutex::new(Box::new(hinter)));
+    }
+
+    /// Clear the optional edit-line hinter.
+    pub fn clear_line_hinter(&mut self) {
+        self.line_hinter = None;
     }
 
     /// Returns the current SIGINT and unquoted Ctrl-C policy.
@@ -541,6 +570,9 @@ where
                 {
                     self.erase_rendered_line(state)?;
                 } else {
+                    if state.display.line_hint.is_some() {
+                        self.render_line_without_hint(state)?;
+                    }
                     self.move_below_rendered_line(state)?;
                 }
                 self.terminal.flush()?;
@@ -569,6 +601,9 @@ where
                 Ok(ReadlineResult::Line(bytes))
             }
             EditorOutcome::Eof => {
+                if state.display.line_hint.is_some() {
+                    self.render_line_without_hint(state)?;
+                }
                 self.move_below_rendered_line(state)?;
                 self.terminal.flush()?;
                 Ok(ReadlineResult::Eof)

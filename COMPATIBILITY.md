@@ -266,6 +266,20 @@ emits the styles itself, preserving its ownership of terminal writes and cursor
 geometry; applications provide syntax policy without a shell parser. Public
 tests: [hooks](readline/tests/hooks.rs) and [session](readline/tests/session.rs).
 
+`Editor::set_line_hinter` optionally supplies a `LineHint`: raw suffix bytes
+and one ANSI SGR style. The `Send + 'static` callback receives the raw edit
+line, byte point, and a read-only view of the editor-owned history. It may run
+repeatedly during redraw and must not write to the terminal. In wrapped and
+horizontal display, Sushline draws the suffix after the line without changing
+the buffer, point, mark, undo, or history. On submission, it removes the
+preview from the final displayed line.
+Hidden search and named-command lines do not show or offer a hint. Returning
+`None`, an empty suffix, or an invalid SGR style leaves the line unadorned;
+`Editor::clear_line_hinter` disables the callback. An application command can
+queue `CommandEditor::accept_line_hint` to append the last drawn suffix as one
+undoable edit, but only if the line bytes and point still match at execution.
+This does not submit the line, and has no default binding.
+
 The `erase-empty-line` boolean variable corresponds to GNU Readline 8.3's
 C-level `rl_erase_empty_line` policy and defaults to `off`. Set it for an editor
 through `Editor::variables_mut`; it is not an inputrc variable, so inputrc

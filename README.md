@@ -43,6 +43,39 @@ This example uses the facade crate. When depending on the individual crates,
 use `readline::` for `sushline-readline` and `history::` for
 `sushline-history`.
 
+### Inline line hints
+
+An embedder can opt in to a display-only suffix, for example the remainder of
+an earlier command when the cursor is at the end of the current line. The
+callback receives raw bytes, a byte offset, and read-only editor history; it
+may run repeatedly during redraw and must not write to the terminal. Return a
+`LineHint` to let Sushline render the suffix with one ANSI SGR style, or
+`None` for no hint. Showing a hint does not edit the line; acceptance requires
+an application command to call `CommandEditor::accept_line_hint`, which has no
+default key binding.
+
+```rust,no_run
+use sushline::readline::{Config, Editor, History, LineHint, Prompt, Terminal};
+
+let mut history = History::new();
+history.push_bytes(b"cargo test --workspace".to_vec());
+let mut editor = Editor::new(Config::default(), Terminal::new(), history);
+editor.set_line_hinter(|line, point, history| {
+    if point != line.len() {
+        return None;
+    }
+
+    let suffix = history.entries().iter().rev().find_map(|entry| {
+        entry
+            .line_bytes
+            .strip_prefix(line)
+            .filter(|suffix| !suffix.is_empty())
+    })?;
+    Some(LineHint::new(suffix.to_vec(), "\x1b[2m"))
+});
+let _ = editor.read_line(Prompt::new("> "), &mut ());
+```
+
 On Unix, the built-in terminal restores terminal/signal state and, by default,
 re-delivers an actually caught SIGINT to the saved disposition, including fatal
 `SIG_DFL`.

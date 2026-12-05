@@ -95,7 +95,10 @@ dependency. The example uses one synthetic input event; replace it with events
 from your host's input source.
 
 ```rust,no_run
-use std::task::Poll;
+use std::{
+    task::Poll,
+    time::{Duration, Instant},
+};
 use sushline::readline::{
     Config, Editor, History, Prompt, ReadlineResult, Terminal, TerminalEvent,
 };
@@ -104,20 +107,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
     let mut hooks = ();
     let mut read = editor.start_read_line(Prompt::new("> "), &mut hooks)?;
+    read.set_deadline(Some(Instant::now() + Duration::from_secs(30)))?;
 
     assert!(matches!(read.poll(&mut hooks)?, Poll::Pending));
     let _next_timeout = read.next_timeout();
     let result = read.feed(TerminalEvent::Bytes(b"hello\r".to_vec()), &mut hooks)?;
     match result {
         Poll::Ready(ReadlineResult::Line(line)) => assert_eq!(line, b"hello"),
-        other => panic!("expected an accepted line, got {other:?}"),
+        Poll::Ready(ReadlineResult::TimedOut) => {}
+        other => panic!("expected a line or timeout, got {other:?}"),
     }
     Ok(())
 }
 ```
 
-When a host timer expires, call `poll` and recompute `next_timeout`; feed
-`TerminalEvent::Timeout` only for an expired finite key-sequence wait.
+For a blocking read, use `Editor::read_line_with_timeout`; `set_deadline` is
+for host-driven sessions. When a session deadline expires, call `poll` to get
+`ReadlineResult::TimedOut`; after a pending result, call `next_timeout` to
+schedule the next wait. Feed `TerminalEvent::Timeout` only to expire a finite
+key-sequence wait, not a line deadline.
 
 ### Host-owned actions from key bindings
 

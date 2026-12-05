@@ -197,13 +197,13 @@ history cursor, tied to the originating editor and active read generation
 after the read ended, fails before mutating state. A successful restore replaces
 the saved state, keymap/mode, and history cursor, adjusting saved indexes if
 older history entries were removed. It syncs persistent kill, macro, and search
-memories from the restored state, invalidates stale rendered rows, and redraws
-editor-owned output; a redraw failure ends the session with terminal cleanup.
-The checkpoint
-leaves host input/event queues, macro replay, deadlines, terminal modes, and
-screen geometry untouched: `SuspendedReadLine` remains the sole owner of those,
-so `save` → `suspend` → nested read → `resume` → `restore` keeps suspension's
-queued order while the token restores the outer line.
+memories from the restored state, clears the current display frame using its
+rendered geometry, and redraws editor-owned output; a terminal I/O failure
+while clearing or redrawing ends the session with cleanup.
+The checkpoint leaves host input/event queues, macro replay, deadlines,
+terminal modes, and screen geometry untouched: `SuspendedReadLine` remains the
+sole owner of those, so `save` → `suspend` → nested read → `resume` → `restore`
+preserves queued order while the token restores the outer line.
 
 ### Input, idle, timeout, and signal hooks
 

@@ -347,9 +347,10 @@ where
     ) -> io::Result<()> {
         state.display.line_hint = None;
         state.display.pending_text = false;
-        if state.display.rendered_rows > 0 {
-            if state.display.rendered_cursor_row > 0 {
-                self.terminal.move_up(state.display.rendered_cursor_row)?;
+        let cursor_row = self.current_frame_cursor_row(state);
+        if state.display.rendered_rows > 0 || cursor_row > 0 {
+            if cursor_row > 0 {
+                self.terminal.move_up(cursor_row)?;
             }
             self.terminal.move_to_column(0)?;
             self.terminal.clear_to_screen_end()?;
@@ -494,6 +495,24 @@ where
 
     fn wrap_sequence(&self) -> &'static str {
         if self.auto_wrap { "\r\n" } else { "\r\n\r" }
+    }
+
+    /// Erase the currently rendered session frame before replacing its state.
+    pub(crate) fn clear_current_display_frame(
+        &mut self,
+        state: &mut EditorState,
+    ) -> io::Result<()> {
+        let cursor_row = self.current_frame_cursor_row(state);
+        if state.display.rendered_rows > 0 || cursor_row > 0 {
+            if cursor_row > 0 {
+                self.terminal.move_up(cursor_row)?;
+            }
+            self.terminal.move_to_column(0)?;
+            self.terminal.clear_to_screen_end()?;
+            self.terminal.flush()?;
+        }
+        Self::reset_display_frame(state);
+        Ok(())
     }
 
     /// End output below the edit line and start a new redisplay frame.

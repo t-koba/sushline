@@ -326,6 +326,10 @@ use crate::variables::BoolVariable;
 
 const MORE_PROMPT: &str = "--More--";
 
+fn confirmation_prompt(item_count: usize) -> String {
+    format!("Display all {item_count} possibilities? (y or n)")
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PendingFilenameDisplay {
     response: CompletionResponse,
@@ -345,6 +349,26 @@ impl<T> Editor<T>
 where
     T: TerminalIo,
 {
+    pub(crate) fn current_frame_cursor_row(&self, state: &EditorState) -> u16 {
+        let cursor_row = state.display.rendered_cursor_row;
+        if cursor_row == 0 {
+            return 0;
+        }
+        let columns = self.tracked_terminal_columns(state);
+        match &state.completion.display {
+            Some(CompletionDisplay::Confirm { items, .. }) => {
+                let prompt = confirmation_prompt(items.len());
+                let (_, pending_wrap) = measured_rows_for_output(&prompt, columns);
+                cursor_row.saturating_sub(u16::from(pending_wrap))
+            }
+            Some(CompletionDisplay::More(_)) => {
+                let (rows, pending_wrap) = measured_rows_for_output(MORE_PROMPT, columns);
+                cursor_row.saturating_add(rows.saturating_sub(u16::from(pending_wrap)))
+            }
+            None => cursor_row,
+        }
+    }
+
     pub(super) fn display_completions_for_word(
         &mut self,
         state: &mut EditorState,
@@ -558,10 +582,9 @@ where
         state: &mut EditorState,
     ) -> std::io::Result<()> {
         match &state.completion.display {
-            Some(CompletionDisplay::Confirm { items, .. }) => self.write_tracked(
-                state,
-                &format!("Display all {} possibilities? (y or n)", items.len()),
-            )?,
+            Some(CompletionDisplay::Confirm { items, .. }) => {
+                self.write_tracked(state, &confirmation_prompt(items.len()))?
+            }
             // The pager replaces this prompt in place, so track its origin.
             Some(CompletionDisplay::More(_)) => self.terminal.write(MORE_PROMPT)?,
             None => return Ok(()),

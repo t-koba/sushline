@@ -177,17 +177,16 @@ editor.
 `ReadLineSession::save_state`/`restore_state` provide the separate in-read
 checkpoint. `SavedReadLineState` is opaque, single-use, and non-`Clone`, tied by
 low-overhead editor and read-generation identities that travel with a suspended
-read. `save_state` clones the full semantic `EditorState` plus keymap,
-`editing-mode` value, and history cursor without consuming input or changing the
-display. `restore_state` validates the token before mutation, then replaces the
-saved state, keymap/mode, and history cursor (calling `shift_history_indices`
-after `restore_cursor_state`), copies persistent memories from the restored
-state into the editor, invalidates `rendered_rows`/`rendered_cursor_row` while
-preserving the cached terminal size and `screen_size_override`, and redraws with
-`render_session_frame`. It never touches `pending_input`, `pending_events`,
-macro replay, the initial line, deadlines, terminal modes, or screen geometry,
-so it composes with `suspend`/`resume` without replaying or dropping nested
-input.
+read. `save_state` clones the semantic editor state plus keymap, `editing-mode`
+value, and history cursor without consuming input or changing the display.
+`restore_state` validates the token before mutation, replaces that saved state,
+keymap/mode, and history cursor, adjusting saved entry indexes if older history
+entries were removed, and copies persistent memories from the restored state
+into the editor. Before redrawing, it clears the current display frame using its
+rendered geometry while preserving the cached terminal size and
+`screen_size_override`. It never touches `pending_input`, `pending_events`, macro
+replay, the initial line, deadlines, terminal modes, or screen geometry, so it
+composes with `suspend`/`resume` without replaying or dropping nested input.
 
 These operations redraw synchronously, without consuming host input or exposing
 the terminal backend. Success leaves the read active; an I/O failure ends it and

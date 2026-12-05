@@ -57,6 +57,20 @@ fn assert_clean_row_before_prompt(output: &str, rendered: &str, next_prompt: &st
     );
 }
 
+fn assert_restore_cleared_current_frame(output: &str) {
+    let clear = output
+        .find("\x1b[J")
+        .unwrap_or_else(|| panic!("clear current display frame: {output:?}"));
+    assert!(
+        output[..clear].ends_with('A'),
+        "restore did not move up to the current frame before clearing: {output:?}"
+    );
+    assert!(
+        output[clear + "\x1b[J".len()..].contains("> "),
+        "restore did not redraw the saved prompt after clearing: {output:?}"
+    );
+}
+
 #[test]
 fn screen_size_override_and_terminal_resize_update_active_read_geometry() {
     let mut editor = editor(24);
@@ -3357,6 +3371,74 @@ fn saved_state_composes_with_suspend_and_nested_read_queues() {
             .iter()
             .any(|entry| entry.line_bytes == b"nested")
     );
+}
+
+#[test]
+fn saved_state_restore_erases_wrapped_and_completion_frames() {
+    let mut wrapped_editor = editor(24);
+    wrapped_editor.terminal_mut().columns = 4;
+    wrapped_editor.terminal_mut().trace_cursor_ops = true;
+    let output = wrapped_editor.terminal_mut().capture_output();
+    let mut hooks = ();
+    let mut read = wrapped_editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    let token = read.save_state().unwrap();
+    assert_eq!(
+        read.feed(bytes(b"abcdefghij"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let before_restore = output.lock().unwrap().len();
+    read.restore_state(token).unwrap();
+    let after_restore = output.lock().unwrap().clone();
+    assert_restore_cleared_current_frame(&after_restore[before_restore..]);
+    assert!(after_restore[before_restore..].contains("\x1b[3A"));
+    assert_eq!(read.snapshot().unwrap().line, b"");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+
+    for pager in [false, true] {
+        let mut editor = editor(24);
+        editor.terminal_mut().columns = if pager { 20 } else { 80 };
+        editor.terminal_mut().rows = if pager { 3 } else { 24 };
+        editor.terminal_mut().trace_cursor_ops = true;
+        editor
+            .load_inputrc_str(if pager {
+                "\"\\C-o\": possible-completions\nset completion-query-items 0\nset page-completions on"
+            } else {
+                "\"\\C-o\": possible-completions\nset completion-query-items 2"
+            })
+            .unwrap();
+        let output = editor.terminal_mut().capture_output();
+        let mut hooks = TenCompletion;
+        let mut read = editor
+            .start_read_line(Prompt::new("> "), &mut hooks)
+            .unwrap();
+        let token = read.save_state().unwrap();
+        assert_eq!(
+            read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        let completion_prompt = if pager {
+            "--More--"
+        } else {
+            "Display all 10 possibilities?"
+        };
+        assert!(output.lock().unwrap().contains(completion_prompt));
+
+        let before_restore = output.lock().unwrap().len();
+        read.restore_state(token).unwrap();
+        let after_restore = output.lock().unwrap().clone();
+        assert_restore_cleared_current_frame(&after_restore[before_restore..]);
+        assert_eq!(read.snapshot().unwrap().line, b"");
+        assert!(!after_restore[before_restore..].contains(completion_prompt));
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(Vec::new()))
+        );
+    }
 }
 
 #[test]

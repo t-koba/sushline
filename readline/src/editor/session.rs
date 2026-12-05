@@ -98,8 +98,8 @@ pub struct ReadLineSnapshot<'a> {
 /// Restoring replaces the saved editor state, keymap/mode, and history cursor,
 /// adjusting saved indexes if older entries were removed. It syncs the
 /// editor's persistent kill, macro, and search memories from the restored
-/// state, invalidates stale geometry, and redraws editor-owned output. It leaves
-/// host input and event
+/// state, erases the currently rendered frame using its current geometry,
+/// and redraws editor-owned output. It leaves host input and event
 /// queues, macro replay, deadlines, terminal modes, and screen geometry to
 /// their owners: [`SuspendedReadLine`] remains the sole owner of pending
 /// input, pending events, macro replay, the initial line, deadlines, terminal
@@ -491,16 +491,16 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// saved editor state, keymap and `editing-mode` setting, and history
     /// cursor (adjusting saved indexes if older history entries were removed),
     /// syncs the editor's persistent kill, macro, and search memories from the
-    /// restored state,
-    /// invalidates stale rendered rows, and redraws editor-owned output. It
-    /// preserves the current host queues, deadlines, terminal modes, and
-    /// screen-size state: pending input and events, macro replay, the initial
-    /// line, key and line deadlines, raw-mode ownership, `screen_size_override`,
-    /// and the cached terminal size all stay with the active read, so a
+    /// restored state, erases the current display frame using its rendered
+    /// geometry, and redraws editor-owned output. It preserves the current host
+    /// queues, deadlines, terminal modes, and screen-size state: pending
+    /// input/events, macro replay, the initial line, key/line deadlines,
+    /// raw-mode ownership, `screen_size_override`, and the cached terminal
+    /// size stay with the active read, so a
     /// `save` → `suspend` → nested read → `resume` → `restore` sequence keeps
     /// suspension's queued order while the token restores the outer line.
-    /// A redraw failure ends the session and existing cleanup restores
-    /// terminal state, as with other redrawing session methods.
+    /// A terminal I/O failure while clearing or redrawing ends the session and
+    /// existing cleanup restores terminal state, as with other display methods.
     pub fn restore_state(&mut self, token: SavedReadLineState) -> Result<(), ReadlineError> {
         let (editor_id, read_id) = match self.active.as_ref() {
             Some(read) => (read.cleanup.editor.editor_id, read.read_id),
@@ -515,7 +515,12 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         }
         let mut read = self.take_active()?;
         let preserved_terminal_size = read.state.display.last_terminal_size;
+        read.cleanup
+            .editor
+            .clear_current_display_frame(&mut read.state)?;
         read.state = token.state;
+        read.state.display.rendered_rows = 0;
+        read.state.display.rendered_cursor_row = 0;
         read.state.display.last_terminal_size = preserved_terminal_size;
         read.cleanup.editor.keymap.set_current(token.keymap);
         if let Some(editing_mode) = token.editing_mode {
@@ -533,8 +538,6 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             .restore_cursor_state(token.history_cursor);
         read.state.shift_history_indices(removed);
         read.cleanup.editor.save_persistent_state(&read.state);
-        read.state.display.rendered_rows = 0;
-        read.state.display.rendered_cursor_row = 0;
         read.cleanup.editor.render_session_frame(&mut read.state)?;
         self.active = Some(read);
         Ok(())

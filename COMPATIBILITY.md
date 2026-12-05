@@ -377,10 +377,10 @@ one editor and read generation (including across suspension); a mismatch or an
 ended session fails before mutation. Restore replaces the saved editor state,
 keymap/mode, and history cursor, adjusting saved indexes if older history
 entries were removed. It syncs persistent memories from the restored state,
-invalidate stale rendered geometry, and redraws editor-owned output with
-existing terminal cleanup on failure. It does not snapshot or rewrite
-input/event/macro queues, active deadlines,
-terminal modes, or screen geometry, which stay owned by `SuspendedReadLine`, so
+clears the old frame using its rendered geometry, and redraws editor-owned
+output with existing terminal cleanup on I/O failure. It does not snapshot or
+rewrite input/event/macro queues, active deadlines, terminal modes, or screen
+geometry, which remain owned by `SuspendedReadLine`, so
 `save` → `suspend` → nested read → `resume` → `restore` preserves suspension's
 input/event order while the token restores the outer line.
 

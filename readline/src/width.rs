@@ -104,32 +104,36 @@ pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bo
     let columns = columns.max(1);
     let mut row = 0usize;
     let mut col = 0usize;
-    let mut saw_visible_cell = false;
-    let mut ended_with_newline = false;
+    let mut pending_wrap = false;
     let mut chars = output.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\x1b' {
             consume_escape_tail(&mut chars);
             continue;
         }
-        if ch == '\n' {
-            row += 1;
+        if ch == '\r' || ch == '\n' {
+            // Exact-width output eagerly counts the deferred wrap so callers
+            // can size a rendered frame. CR cancels it; LF realizes one row,
+            // not both the wrap and the line feed.
+            if pending_wrap {
+                row -= 1;
+                pending_wrap = false;
+            }
+            if ch == '\n' {
+                row += 1;
+            }
             col = 0;
-            saw_visible_cell = false; // A line feed clears the pending-wrap state.
-            ended_with_newline = true;
             continue;
         }
-        ended_with_newline = false;
         let width = char_width(ch);
         let (added, next) = advance_cell(col, width, columns);
         row += added;
         col = next;
-        saw_visible_cell |= width > 0;
+        if width > 0 {
+            pending_wrap = col == 0;
+        }
     }
-    (
-        row as u16,
-        saw_visible_cell && !ended_with_newline && col == 0,
-    )
+    (row as u16, pending_wrap)
 }
 
 /// Returns how many terminal rows a rendered output string occupies.

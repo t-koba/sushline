@@ -188,6 +188,13 @@ impl Hooks for TenCompletion {
     }
 }
 
+fn assert_pager_rows(output: &str, expected: &[&str]) {
+    assert!(
+        output.ends_with(&format!("{}\r\n--More--", expected.join("\r\n"))),
+        "expected pager rows {expected:?} before the prompt: {output:?}"
+    );
+}
+
 #[test]
 fn pending_pager_resize_clears_using_rendered_width() {
     let mut editor = editor(3);
@@ -232,7 +239,26 @@ fn pending_pager_resize_clears_using_rendered_width() {
         resized.contains("--More--"),
         "pager was not redrawn: {resized:?}"
     );
+    assert_pager_rows(resized, &TEN_COMPLETION_NAMES[..2]);
+    read.force_display_update().unwrap();
+    let after_redraw = output.lock().unwrap().clone();
+    let redrawn = &after_redraw[after_resize.len()..];
+    assert!(
+        redrawn.starts_with("\x1b[6A\x1b[J"),
+        "redraw did not clear the wrapped pager frame: {redrawn:?}"
+    );
+    assert_pager_rows(redrawn, &TEN_COMPLETION_NAMES[..2]);
     assert_eq!(read.snapshot().unwrap().line, b"");
+    assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
+    let after_next_page = output.lock().unwrap().clone();
+    let next_page = &after_next_page[after_redraw.len()..];
+    assert_pager_rows(next_page, &TEN_COMPLETION_NAMES[2..4]);
+    for name in &TEN_COMPLETION_NAMES[..2] {
+        assert!(
+            !next_page.contains(name),
+            "pager repeated {name}: {next_page:?}"
+        );
+    }
     assert_eq!(read.feed(bytes(b"q"), &mut hooks).unwrap(), Poll::Pending);
     assert_eq!(
         read.feed(bytes(b"\r"), &mut hooks).unwrap(),
@@ -304,6 +330,12 @@ fn session_resize_redraws_pending_completion_prompts_without_losing_pager_positi
             after_set_size[before_set_size..].contains(prompt),
             "set-screen-size pager={pager}, output={after_set_size:?}"
         );
+        if pager {
+            assert_pager_rows(
+                &after_set_size[before_set_size..],
+                &TEN_COMPLETION_NAMES[2..3],
+            );
+        }
 
         let before_resize_terminal = after_set_size.len();
         read.resize_terminal().unwrap();
@@ -312,6 +344,12 @@ fn session_resize_redraws_pending_completion_prompts_without_losing_pager_positi
             after_resize[before_resize_terminal..].contains(prompt),
             "resize-terminal pager={pager}, output={after_resize:?}"
         );
+        if pager {
+            assert_pager_rows(
+                &after_resize[before_resize_terminal..],
+                &TEN_COMPLETION_NAMES[2..3],
+            );
+        }
 
         let before_redraw = after_resize.len();
         read.force_display_update().unwrap();
@@ -320,19 +358,31 @@ fn session_resize_redraws_pending_completion_prompts_without_losing_pager_positi
             after_redraw[before_redraw..].contains(prompt),
             "force-display-update pager={pager}, output={after_redraw:?}"
         );
+        if pager {
+            assert_pager_rows(&after_redraw[before_redraw..], &TEN_COMPLETION_NAMES[2..3]);
+        }
         assert_eq!(read.snapshot().unwrap().line, b"");
 
         if pager {
+            let saved = read.save_state().unwrap();
+            read.restore_state(saved).unwrap();
+            let after_restore = output.lock().unwrap().clone();
+            assert_pager_rows(
+                &after_restore[after_redraw.len()..],
+                &TEN_COMPLETION_NAMES[2..3],
+            );
             assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
             let after_next_page = output.lock().unwrap().clone();
+            let next_page = &after_next_page[after_restore.len()..];
+            assert_pager_rows(next_page, &TEN_COMPLETION_NAMES[3..5]);
             for name in &displayed_before_resize {
                 assert_eq!(
                     after_next_page.matches(name).count(),
-                    before_resize.matches(name).count(),
+                    after_restore.matches(name).count(),
                     "pager repeated {name} after resize: {after_next_page:?}"
                 );
             }
-            if after_next_page[after_redraw.len()..].contains("--More--") {
+            if next_page.contains("--More--") {
                 assert_eq!(read.feed(bytes(b"q"), &mut hooks).unwrap(), Poll::Pending);
             }
         } else {
@@ -2979,7 +3029,7 @@ fn completion_confirmation_and_pager_wait_for_host_events() {
     assert!(output.contains(
         "\r\nwaiting for confirmation\r\nconfirm> \r\nDisplay all 2 possibilities? (y or n)"
     ));
-    assert!(output.contains("\r\nwaiting for pager\r\npager> \r\n--More--"));
+    assert!(output.contains("\r\nwaiting for pager\r\npager> \r\nfirst\r\n--More--"));
     assert!(output.contains("pager> hello"));
     assert!(!output.contains("second"));
 }
@@ -3353,7 +3403,7 @@ fn nested_read_preserves_completion_confirmation_and_pager_state() {
             "outer prompt was not redrawn after resume (show_matches={show_matches}): {restored:?}"
         );
         if show_matches {
-            assert!(!resumed_frame.contains("first"));
+            assert_pager_rows(resumed_frame, &["first"]);
             assert!(!resumed_frame.contains("second"));
         }
         assert_eq!(

@@ -343,7 +343,10 @@ pub(crate) enum CompletionDisplay {
         filenames: Option<Box<PendingFilenameDisplay>>,
         items: Vec<String>,
     },
-    More(std::vec::IntoIter<String>),
+    More {
+        page: Vec<String>,
+        remaining: std::vec::IntoIter<String>,
+    },
 }
 
 impl<T, H: HistoryBackend> Editor<T, H>
@@ -362,7 +365,7 @@ where
                 let (_, pending_wrap) = measured_rows_for_output(&prompt, columns);
                 cursor_row.saturating_sub(u16::from(pending_wrap))
             }
-            Some(CompletionDisplay::More(_)) => {
+            Some(CompletionDisplay::More { .. }) => {
                 let (rows, pending_wrap) = measured_rows_for_output(MORE_PROMPT, columns);
                 cursor_row.saturating_add(rows.saturating_sub(u16::from(pending_wrap)))
             }
@@ -436,7 +439,7 @@ where
                 })
             });
             state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
-            self.show_completion_prompt(state)?;
+            self.show_completion_display(state)?;
             return Ok(());
         }
         self.show_completion_items(state, display_items, terminal_width)
@@ -462,7 +465,7 @@ where
                     CompletionDisplay::Confirm { .. } => {
                         self.write_tracked_newline(state).map_err(Into::into)
                     }
-                    CompletionDisplay::More(_) => {
+                    CompletionDisplay::More { .. } => {
                         self.dismiss_completion_prompt(state).map_err(Into::into)
                     }
                 };
@@ -498,7 +501,7 @@ where
                     Ok(())
                 }
             },
-            CompletionDisplay::More(lines) => {
+            CompletionDisplay::More { page, remaining } => {
                 let rows = match byte {
                     b'q' | b'Q' | b'n' | b'N' => {
                         return self.dismiss_completion_prompt(state).map_err(Into::into);
@@ -507,12 +510,13 @@ where
                     b' ' | b'y' | b'Y' => self.completion_page_rows(state),
                     _ => {
                         self.ding()?;
-                        state.completion.display = Some(CompletionDisplay::More(lines));
+                        state.completion.display =
+                            Some(CompletionDisplay::More { page, remaining });
                         return Ok(());
                     }
                 };
                 self.clear_more_prompt(state)?;
-                self.show_completion_page(state, lines, rows)
+                self.show_completion_page(state, remaining, rows)
             }
         }
     }
@@ -563,33 +567,53 @@ where
         mut lines: std::vec::IntoIter<String>,
         rows: usize,
     ) -> Result<(), ReadlineError> {
-        for line in lines.by_ref().take(rows) {
-            let bytes = crate::buffer::rendered_string_to_bytes(&line);
-            self.write_tracked_bytes(state, &bytes)?;
-            self.write_tracked_newline(state)?;
-        }
-        if lines.len() != 0 {
-            state.completion.display = Some(CompletionDisplay::More(lines));
-            self.show_completion_prompt(state)?;
+        if lines.len() > rows {
+            let page = lines.by_ref().take(rows).collect();
+            state.completion.display = Some(CompletionDisplay::More {
+                page,
+                remaining: lines,
+            });
+            self.show_completion_display(state)?;
         } else {
+            self.write_completion_rows(state, lines.as_slice())?;
             // The final candidate ended with a newline; redraw from there.
             Self::reset_display_frame(state);
         }
         Ok(())
     }
 
-    pub(crate) fn show_completion_prompt(
+    fn write_completion_rows(
+        &mut self,
+        state: &mut EditorState,
+        rows: &[String],
+    ) -> std::io::Result<()> {
+        for row in rows {
+            let mut bytes = crate::buffer::rendered_string_to_bytes(row);
+            // Measure the newline with its row: CR cancels any deferred wrap.
+            bytes.extend_from_slice(b"\r\n");
+            self.write_tracked_bytes(state, &bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn show_completion_display(
         &mut self,
         state: &mut EditorState,
     ) -> std::io::Result<()> {
-        match &state.completion.display {
-            Some(CompletionDisplay::Confirm { items, .. }) => {
-                self.write_tracked(state, &confirmation_prompt(items.len()))?
+        let Some(display) = state.completion.display.take() else {
+            return Ok(());
+        };
+        let result = match &display {
+            CompletionDisplay::Confirm { items, .. } => {
+                self.write_tracked(state, &confirmation_prompt(items.len()))
             }
-            // The pager replaces this prompt in place, so track its origin.
-            Some(CompletionDisplay::More(_)) => self.terminal.write(MORE_PROMPT)?,
-            None => return Ok(()),
-        }
+            // Track the prompt's origin so the pager can replace it in place.
+            CompletionDisplay::More { page, .. } => self
+                .write_completion_rows(state, page)
+                .and_then(|()| self.terminal.write(MORE_PROMPT)),
+        };
+        state.completion.display = Some(display);
+        result?;
         self.terminal.flush()
     }
 

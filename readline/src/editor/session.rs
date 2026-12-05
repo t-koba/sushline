@@ -513,7 +513,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
                     Some(CompletionDisplay::Confirm { .. }) => {
                         ReadLineCompletionPrompt::Confirmation
                     }
-                    Some(CompletionDisplay::More(_)) => ReadLineCompletionPrompt::Pager,
+                    Some(CompletionDisplay::More { .. }) => ReadLineCompletionPrompt::Pager,
                     None => ReadLineCompletionPrompt::None,
                 },
             },
@@ -711,7 +711,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         let state = &mut read.state;
         let dismiss = match state.completion.display {
             Some(CompletionDisplay::Confirm { .. }) => Some(b'n'),
-            Some(CompletionDisplay::More(_)) => Some(b'q'),
+            Some(CompletionDisplay::More { .. }) => Some(b'q'),
             None => None,
         };
         if let Some(byte) = dismiss {
@@ -784,8 +784,8 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     }
 
     /// Redraw the current prompt and edit line through the configured backend.
-    /// An active completion confirmation or pager prompt is restored as well;
-    /// the line buffer and input state are unchanged.
+    /// This also restores any completion confirmation or the current page and
+    /// pager prompt, without changing the line buffer or input state.
     ///
     /// An I/O error ends the session and triggers terminal cleanup. Calls
     /// after the read ends fail without output.

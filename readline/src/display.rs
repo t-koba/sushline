@@ -291,7 +291,7 @@ where
         self.render_line(state)?;
         if state.completion.display.is_some() {
             self.move_below_rendered_line(state)?;
-            self.show_completion_prompt(state)?;
+            self.show_completion_display(state)?;
         }
         Ok(())
     }

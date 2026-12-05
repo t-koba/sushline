@@ -80,6 +80,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 For a longer-running application, call `append_new_to_file` after each
 accepted line or at shutdown according to the application's persistence policy.
 
+### Key bindings and inputrc
+
+`Config::default()` selects inputrc discovery, which `Editor::new` attempts to
+load. Set `inputrc_path` to
+`InputrcPath::Disabled` to ignore ambient inputrc files, or to
+`InputrcPath::Path(path)` to select one explicitly. An application can instead
+load its own inputrc string after creating the editor:
+
+```rust,no_run
+use sushline::readline::{Config, Editor, History, InputrcPath, Terminal};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = Config::default();
+    config.inputrc_path = InputrcPath::Disabled;
+    let mut editor = Editor::new(config, Terminal::new(), History::new());
+    editor.load_inputrc_str(
+        r#"set editing-mode vi
+"\C-f": backward-char"#,
+    )?;
+    Ok(())
+}
+```
+
+This avoids dependence on the user's inputrc while retaining Readline-style
+editing-mode and key-binding configuration.
+
 ### Host-driven line sessions
 
 Use `ReadLineSession` when your application already owns an event loop. A

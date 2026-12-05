@@ -12,6 +12,8 @@ pub(crate) struct CompletionEdit {
     pub(crate) word_bytes: Vec<u8>,
     pub(crate) quote: Option<char>,
     pub(crate) found_quote: bool,
+    pub(crate) quoted_ranges: Vec<Range<usize>>,
+    pub(crate) quote_override: Option<(Option<char>, bool)>,
     pub(crate) ansi_c_quote: bool,
     pub(crate) line: Vec<u8>,
     pub(crate) point: usize,
@@ -51,6 +53,10 @@ impl CompletionEdit {
             self.quote = quote;
             self.found_quote = found_quote;
             self.ansi_c_quote = self.line[self.body_start..self.end].starts_with(b"$'");
+        }
+        if let Some((quote, found_quote)) = self.quote_override {
+            self.quote = quote;
+            self.found_quote = found_quote;
         }
         self.filename_segment = segment;
         self.builtin_filename_completion = true;
@@ -154,6 +160,8 @@ pub(super) fn completion_edit(
         word_bytes,
         quote,
         found_quote,
+        quoted_ranges: Vec::new(),
+        quote_override: None,
         ansi_c_quote,
         line: bytes.to_vec(),
         point: state.buffer.byte_point(),
@@ -583,6 +591,7 @@ mod tests {
             word: edit.word_bytes.clone(),
             quote_character: edit.quote,
             found_quote: edit.found_quote,
+            quoted_ranges: edit.quoted_ranges.clone(),
             key: b"\t".to_vec(),
             completion_type: CompletionType::Complete,
         };
@@ -620,6 +629,7 @@ mod tests {
                 word: edit.word_bytes.clone(),
                 quote_character: edit.quote,
                 found_quote: edit.found_quote,
+                quoted_ranges: edit.quoted_ranges.clone(),
                 key: b"\t".to_vec(),
                 completion_type: CompletionType::Complete,
             };

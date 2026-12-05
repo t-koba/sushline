@@ -1,6 +1,6 @@
 use crate::completion::{
-    CompletionCandidate, CompletionContext, CompletionDisplayContext, CompletionRequest,
-    CompletionResponse, CompletionType, CompletionWordScope,
+    CompletionCandidate, CompletionContext, CompletionDisplayContext, CompletionQuoteState,
+    CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope,
 };
 use crate::config::EditingMode;
 use crate::keymap::KeyMapName;
@@ -631,12 +631,41 @@ pub trait Hooks {
         None
     }
 
+    /// Supplies application-owned quote positions and metadata for completion.
+    ///
+    /// Called before selecting the completion word for generated completion
+    /// operations (not saved-menu cycling). `line` is the raw editor line and
+    /// `point` is its byte offset. Ranges use absolute byte offsets into `line`
+    /// and must be sorted, nonempty, non-overlapping, and within the line; an
+    /// invalid state is ignored in full. An empty range list is valid and
+    /// treats every position as unquoted by this state. When valid, its ranges
+    /// determine whether configured word-break bytes are quoted, taking
+    /// precedence over [`Self::completion_word_break_is_quoted`] when the
+    /// scanner consults that predicate. The existing quote-delimiter scan and
+    /// backslash rules remain active; [`Self::completion_quote_characters`]
+    /// configures its delimiters. The `quote_character` and `found_quote` fields
+    /// are copied into the resulting
+    /// [`CompletionContext`]. `None` keeps the built-in parser and the existing
+    /// quoted-break callback. The state does not dequote bytes:
+    /// [`Self::dequote_completion_word`] remains the opt-in way to supply decoded
+    /// words. This hook is not used by dynamic-history completion,
+    /// spell-correction prefixes, or editing word commands. Hooks must not write
+    /// to the terminal.
+    fn completion_quote_state(
+        &mut self,
+        _line: &[u8],
+        _point: usize,
+    ) -> Option<CompletionQuoteState> {
+        None
+    }
+
     /// Returns raw quote delimiter bytes for completion word-boundary selection.
     /// `None` uses the built-in apostrophe and double quote; `Some` replaces
     /// that set, and an empty set disables boundary quote delimiters. A delimiter
     /// protects breaks until it closes. This does not change shell dequoting or
     /// the rules for [`CompletionContext::quote_character`] and
-    /// [`CompletionContext::found_quote`].
+    /// [`CompletionContext::found_quote`]; use [`Self::completion_quote_state`]
+    /// to supply application-owned byte positions or metadata.
     fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
         None
     }
@@ -668,7 +697,9 @@ pub trait Hooks {
     /// may be queried more than once for one position; return a stable
     /// answer for the same line and index. This changes boundaries only and
     /// does not dequote the word. The default `false` preserves ordinary break
-    /// behavior.
+    /// behavior. A valid [`Self::completion_quote_state`] replaces these
+    /// answers for ordinary completion word selection; this callback remains
+    /// active for dynamic-history and other paths that do not request that state.
     fn completion_word_break_is_quoted(&mut self, _line: &[u8], _byte_index: usize) -> bool {
         false
     }

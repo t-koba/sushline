@@ -582,6 +582,7 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
                     word: b"al".to_vec(),
                     quote_character: None,
                     found_quote: false,
+                    quoted_ranges: Vec::new(),
                     key: b"\x0f".to_vec(),
                     completion_type: CompletionType::DynamicHistory,
                 }

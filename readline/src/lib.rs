@@ -24,8 +24,8 @@ pub use bind::{BindApi, BindError, BindQuery};
 pub use buffer::{LineBuffer, WordStyle};
 pub use completion::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
-    CompletionFileKind, CompletionOptions, CompletionRequest, CompletionResponse, CompletionType,
-    CompletionWordScope,
+    CompletionFileKind, CompletionOptions, CompletionQuoteState, CompletionRequest,
+    CompletionResponse, CompletionType, CompletionWordScope,
 };
 pub use config::{Config, EditingMode, InputrcPath};
 pub use editor::{

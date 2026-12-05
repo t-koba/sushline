@@ -3,9 +3,9 @@ mod common;
 use common::MemoryTerminal;
 use readline::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
-    CompletionFileKind, CompletionOptions, CompletionRequest, CompletionResponse, CompletionType,
-    CompletionWordScope, Config, Editor, History, Hooks, Prompt, QuoteContext, ReadlineResult,
-    TerminalEvent,
+    CompletionFileKind, CompletionOptions, CompletionQuoteState, CompletionRequest,
+    CompletionResponse, CompletionType, CompletionWordScope, Config, Editor, History, Hooks,
+    Prompt, QuoteContext, ReadlineResult, TerminalEvent,
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
@@ -441,6 +441,205 @@ fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
 }
 
 #[test]
+fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
+    struct Capture {
+        context: Option<CompletionContext>,
+        legacy_break_queries: usize,
+        quote_calls: usize,
+    }
+
+    impl Hooks for Capture {
+        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+            Some(b" ".to_vec())
+        }
+
+        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+            Some(Vec::new())
+        }
+
+        fn completion_quote_state(
+            &mut self,
+            line: &[u8],
+            point: usize,
+        ) -> Option<CompletionQuoteState> {
+            assert_eq!(line, b"run pre\xff fix");
+            assert_eq!(point, line.len());
+            Some(CompletionQuoteState::new(
+                std::iter::once(8..9).collect(),
+                Some('^'),
+                true,
+            ))
+        }
+
+        fn completion_word_break_is_quoted(&mut self, _line: &[u8], _byte_index: usize) -> bool {
+            self.legacy_break_queries += 1;
+            false
+        }
+
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+        ) -> Option<Vec<u8>> {
+            assert_eq!(scope, CompletionWordScope::Application);
+            assert_eq!(
+                context.quoted_ranges,
+                std::iter::once(8..9).collect::<Vec<_>>()
+            );
+            assert_eq!(context.quote_character, Some('^'));
+            assert!(context.found_quote);
+            None
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.context = Some(request.context);
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"pre\xff fix-X".to_vec())],
+                options: CompletionOptions {
+                    suppress_append: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+            self.quote_calls += 1;
+            assert_eq!(context.quote, Some('^'));
+            assert_eq!(context.word, b"pre\xff fix");
+            Some(context.value.to_vec())
+        }
+    }
+
+    let input = b"run pre\xff fix";
+    let mut hooks = Capture {
+        context: None,
+        legacy_break_queries: 0,
+        quote_calls: 0,
+    };
+    assert_eq!(
+        complete_line(input, &mut hooks),
+        ReadlineResult::Line(b"run pre\xff fix-X".to_vec())
+    );
+    let context = hooks.context.expect("completion request");
+    assert_eq!((context.word_start, context.word_end), (4, input.len()));
+    assert_eq!(context.word, b"pre\xff fix");
+    assert_eq!(context.quote_character, Some('^'));
+    assert!(context.found_quote);
+    assert_eq!(
+        context.quoted_ranges,
+        std::iter::once(8..9).collect::<Vec<_>>()
+    );
+    assert_eq!(hooks.legacy_break_queries, 0);
+    assert_eq!(hooks.quote_calls, 1);
+}
+
+#[test]
+fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook() {
+    struct Capture {
+        context: Option<CompletionContext>,
+        legacy_break_queries: usize,
+    }
+
+    impl Hooks for Capture {
+        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+            Some(b" ".to_vec())
+        }
+
+        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+            Some(Vec::new())
+        }
+
+        fn completion_quote_state(
+            &mut self,
+            line: &[u8],
+            _point: usize,
+        ) -> Option<CompletionQuoteState> {
+            Some(CompletionQuoteState::new(
+                std::iter::once(line.len()..line.len() + 1).collect(),
+                Some('^'),
+                true,
+            ))
+        }
+
+        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+            self.legacy_break_queries += 1;
+            byte_index == 13 && line.get(byte_index) == Some(&b' ')
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.context = Some(request.context);
+            Some(CompletionResponse::default())
+        }
+    }
+
+    let input = b"run pre\xff 'fix more";
+    let mut hooks = Capture {
+        context: None,
+        legacy_break_queries: 0,
+    };
+    assert_eq!(
+        complete_line(input, &mut hooks),
+        ReadlineResult::Line(input.to_vec())
+    );
+    let context = hooks.context.expect("completion request");
+    assert_eq!((context.word_start, context.word_end), (9, input.len()));
+    assert_eq!(context.word, b"fix more");
+    assert_eq!(context.quote_character, Some('\''));
+    assert!(context.found_quote);
+    assert!(context.quoted_ranges.is_empty());
+    assert!(hooks.legacy_break_queries > 0);
+}
+
+#[test]
+fn application_quote_state_does_not_change_dynamic_history_completion() {
+    struct Capture {
+        quote_state_calls: usize,
+        break_queries: usize,
+    }
+
+    impl Hooks for Capture {
+        fn completion_quote_state(
+            &mut self,
+            _line: &[u8],
+            _point: usize,
+        ) -> Option<CompletionQuoteState> {
+            self.quote_state_calls += 1;
+            Some(CompletionQuoteState::new(Vec::new(), Some('^'), true))
+        }
+
+        fn completion_word_break_is_quoted(&mut self, _line: &[u8], _byte_index: usize) -> bool {
+            self.break_queries += 1;
+            false
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"pre fixture".to_vec());
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"pre fix\x0f\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, history);
+    editor
+        .load_inputrc_str(r#""\C-o": dynamic-complete-history"#)
+        .unwrap();
+    let mut hooks = Capture {
+        quote_state_calls: 0,
+        break_queries: 0,
+    };
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"pre fixture".to_vec())
+    );
+    assert_eq!(hooks.quote_state_calls, 0);
+    assert!(hooks.break_queries > 0);
+}
+
+#[test]
 fn bare_tilde_filename_directory_escaping_respects_home_state() {
     const CHILD: &str = "SUSHLINE_BARE_TILDE_COMPLETION_TEST";
     if std::env::var_os(CHILD).is_some() {
@@ -640,6 +839,7 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
                 word: expected_word,
                 quote_character: Some('\''),
                 found_quote: true,
+                quoted_ranges: Vec::new(),
                 key: vec![0x0f],
                 completion_type: if command == "complete" {
                     CompletionType::Complete
@@ -780,6 +980,7 @@ fn completion_word_rewrite_only_changes_application_context_word() {
         word: b"saf\xffe".to_vec(),
         quote_character: Some('\''),
         found_quote: true,
+        quoted_ranges: Vec::new(),
         key: vec![0x0f],
         completion_type: CompletionType::Complete,
     };

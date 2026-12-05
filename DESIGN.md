@@ -84,9 +84,10 @@ Sushline accesses embedding-program behavior through
 
 Main hook types are `CommandContext`, `CommandEditor`, `HistoryExpansionContext`,
 `LineExpansionContext`, `SpellCorrectionContext`, `QuoteContext`,
-`CompletionRequest`, `CompletionContext`, `CompletionResponse`,
-`CompletionCandidate`, `CompletionDisplayContext`, and `Edit`. Hook methods
-cover line and history expansion, completion sources and filtering, match-list
+`CompletionRequest`, `CompletionContext`, `CompletionQuoteState`,
+`CompletionResponse`, `CompletionCandidate`, `CompletionDisplayContext`, and
+`Edit`. Hook methods cover line and history expansion, completion sources and
+filtering, match-list
 display, quoting, glob expansion, command/user/host/variable name sources,
 shell word policy, application commands, status text, spelling correction,
 signals, and version text.
@@ -396,11 +397,14 @@ prints them while it starts up, and keeps them available through
 
 Completion uses structured request and response values. `CompletionRequest`
 carries a `CompletionContext` describing the current line, point, word range,
-triggering key, completion type, and the editor parser's `quote_character` and
-`found_quote` metadata. The quote marker reflects Sushline's completion parser,
-including its apostrophe marker for ANSI-C `$'` completion; `found_quote` reports
-an unescaped opener in the completion-word prefix even when later closed. These
-fields are not a per-byte shell quoted-position query. `CompletionResponse`
+triggering key, completion type, quote metadata, and any application-supplied
+quoted byte ranges. By default `quote_character` and `found_quote` reflect
+Sushline's completion parser, including its apostrophe marker for ANSI-C `$'`
+completion. The opt-in `Hooks::completion_quote_state` can instead supply
+absolute raw-line byte ranges and those two metadata fields for an application
+parser; Sushline does not parse that syntax. Invalid ranges discard the entire
+override. `Hooks::dequote_completion_word` remains responsible for any
+application-specific decoded word bytes. `CompletionResponse`
 returns byte replacements, optional display text, and completion options such as
 filename quoting, suffix/prefix insertion, sorting, and append behavior. Its
 optional `common_prefix` is an application-supplied raw-byte prefix used for
@@ -411,21 +415,29 @@ byte-prefix, and `Some(empty)` suppresses common-prefix insertion.
 `CompletionOptions::preserve_duplicates` opts out of replacement-byte
 deduplication; false keeps the existing first-occurrence behavior after sorting.
 Boundary selection comes first. In the shared raw-byte completion scanner,
-`Hooks::completion_word_breaks` selects break bytes,
+`Hooks::completion_word_breaks` selects break bytes and
 `completion_quote_characters` selects delimiters (default apostrophe and
-double quote; `Some` replaces the set), and `completion_word_break_is_quoted`
-can suppress a break at a specific raw-line position. Windows native filename
-lookup uses the same policies with its native separator handling. Only an
-actual immediately preceding break in `completion_special_prefixes` is added
-to the replacement range and prepended raw to the shell-dequoted word. Custom
-boundary delimiters and retained prefixes are not fed into the shell quote
-metadata rules as additional quote syntax. Editing and shell-word commands do
-not use these new policies; raw dynamic-history and spell-correction prefixes
-still use the break set and quoted-break predicate only.
+double quote; `Some` replaces the set). Without an application quote state,
+`completion_word_break_is_quoted` can suppress a break at a specific raw-line
+position. A valid `completion_quote_state` instead supplies quoted byte ranges
+that take precedence when the scanner checks that callback for the current
+completion operation. The scanner's configured delimiter and backslash rules
+remain active; the ranges and metadata are copied into `CompletionContext`.
+Windows native
+filename lookup uses the same policies with its native separator handling.
+Only an actual immediately preceding break in `completion_special_prefixes` is
+added to the replacement range and prepended raw to the shell-dequoted word.
+Custom boundary delimiters and retained prefixes are not fed into shell quote
+metadata unless the embedder supplies that metadata. Editing and shell-word
+commands do not use the new quote state; raw dynamic-history and
+spell-correction prefixes continue to use the break set and quoted-break
+predicate only.
 
 After boundary selection and Bash-style dequoting, `Hooks::dequote_completion_word`
 runs with `CompletionWordScope::Application` on the original full context for
-each newly generated regular request. Built-in filename fallback reuses that
+each newly generated regular request. When supplied, `CompletionContext::quoted_ranges`
+lets this hook interpret byte-level quoting without adding an editor-owned
+shell parser. Built-in filename fallback reuses that
 result only when the full pre-hook filename and application `CompletionContext`s
 compare equal, including their word bytes; equal byte ranges alone are not
 enough. Otherwise, the hook receives the selected filename context with

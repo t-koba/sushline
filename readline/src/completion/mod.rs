@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 pub(crate) mod builtin;
 pub(crate) mod display;
 pub(crate) mod engine;
@@ -61,6 +63,61 @@ pub enum CompletionWordScope {
     Filename,
 }
 
+/// Application-supplied quote information for one raw completion line.
+///
+/// Ranges are sorted, nonempty, non-overlapping half-open byte offsets into
+/// the raw line. An empty list is valid and marks no positions quoted by this
+/// state. Invalid ranges make the entire state fall back to Sushline's built-in
+/// quote parser. The quote metadata describes the application's
+/// completion word at the supplied point; Sushline does not parse that syntax.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionQuoteState {
+    /// Raw line byte ranges whose bytes are quoted by application syntax.
+    pub quoted_ranges: Vec<Range<usize>>,
+    /// Application-selected quote character for the completion word, if any.
+    pub quote_character: Option<char>,
+    /// Whether application syntax found a quote opener in the completion word.
+    pub found_quote: bool,
+}
+
+impl CompletionQuoteState {
+    /// Create application-supplied quote ranges and metadata.
+    pub fn new(
+        quoted_ranges: Vec<Range<usize>>,
+        quote_character: Option<char>,
+        found_quote: bool,
+    ) -> Self {
+        Self {
+            quoted_ranges,
+            quote_character,
+            found_quote,
+        }
+    }
+
+    pub(crate) fn is_valid_for_line(&self, line_len: usize) -> bool {
+        let mut previous_end = 0;
+        for (index, range) in self.quoted_ranges.iter().enumerate() {
+            if range.start >= range.end
+                || range.end > line_len
+                || (index > 0 && range.start < previous_end)
+            {
+                return false;
+            }
+            previous_end = range.end;
+        }
+        true
+    }
+
+    pub(crate) fn is_quoted_at(&self, byte_index: usize) -> bool {
+        let index = self
+            .quoted_ranges
+            .partition_point(|range| range.end <= byte_index);
+        self.quoted_ranges
+            .get(index)
+            .is_some_and(|range| range.contains(&byte_index))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// CompletionContext.
 pub struct CompletionContext {
@@ -79,16 +136,17 @@ pub struct CompletionContext {
     /// [`crate::Hooks::dequote_completion_word`] or the subsequent
     /// [`crate::Hooks::rewrite_completion_word`] instead.
     pub word: Vec<u8>,
-    /// Completion quote character selected by the editor's parser at this point,
-    /// if any. This is completion metadata, not a per-byte shell quote query;
-    /// ANSI-C `$'` words retain the apostrophe marker used by that completion
-    /// mode. [`crate::Hooks::completion_quote_characters`] selects boundaries,
-    /// not the shell parser's quote markers.
+    /// Completion quote character from the editor parser, or from a valid
+    /// [`crate::CompletionQuoteState`] supplied by the embedder. The built-in
+    /// parser uses an apostrophe marker for ANSI-C `$'` completion.
     pub quote_character: Option<char>,
-    /// Whether the parser found an unescaped quote opener in the completion word
-    /// prefix, even if that quote was later closed. This does not by itself mean
-    /// the point is currently inside a quoted region.
+    /// Whether the editor parser or a valid [`crate::CompletionQuoteState`]
+    /// found a quote opener in the completion word, even if later closed. This
+    /// does not by itself mean the point is currently inside a quoted region.
     pub found_quote: bool,
+    /// Application-supplied quoted byte ranges in the raw line. Empty when no
+    /// valid [`CompletionQuoteState`] was supplied for this completion path.
+    pub quoted_ranges: Vec<Range<usize>>,
     /// Key.
     pub key: Vec<u8>,
     /// Completion type.
@@ -315,5 +373,26 @@ impl CompletionOptions {
     pub(crate) fn quote_filename(&self) -> bool {
         // Bash's `fullquote` completion option overrides `noquote`.
         self.fullquote || (self.filenames && !self.noquote)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CompletionQuoteState;
+
+    #[test]
+    fn completion_quote_state_validates_sorted_disjoint_byte_ranges() {
+        assert!(CompletionQuoteState::new(vec![1..3, 4..6], None, false).is_valid_for_line(6));
+        assert!(CompletionQuoteState::new(Vec::new(), None, false).is_valid_for_line(0));
+        assert!(
+            !CompletionQuoteState::new(std::iter::once(2..2).collect(), None, false)
+                .is_valid_for_line(4)
+        );
+        assert!(!CompletionQuoteState::new(vec![1..4, 3..5], None, false).is_valid_for_line(5));
+        assert!(!CompletionQuoteState::new(vec![3..4, 1..2], None, false).is_valid_for_line(5));
+        assert!(
+            !CompletionQuoteState::new(std::iter::once(4..6).collect(), None, false)
+                .is_valid_for_line(5)
+        );
     }
 }

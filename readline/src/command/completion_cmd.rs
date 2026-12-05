@@ -261,6 +261,7 @@ where
             word: prefix,
             quote_character,
             found_quote,
+            quoted_ranges: Vec::new(),
             key: key.to_vec(),
             completion_type: CompletionType::DynamicHistory,
         };

@@ -582,35 +582,40 @@ these hooks; built-in filename fallback still uses them:
 
 Candidate kinds classify application-provided rows; they do not provide
 paths or stat metadata or change the built-in lookup or metadata pipeline.
-There is no general per-byte dequoting or quoted-position policy (the
-boundary callback covers only configured break bytes), or per-response control
-of parser-selected quote metadata.
+`Hooks::completion_quote_state` can supply raw-byte quoted ranges and the
+application parser's `quote_character`/`found_quote` metadata for a completion
+line and point. Valid ranges are sorted, nonempty, non-overlapping half-open
+byte offsets into the raw line; an empty list marks no positions quoted by
+that state, and an invalid state is ignored in full. The state is exposed in
+`CompletionContext::quoted_ranges`; its metadata is in that
+context, and `quote_character` also reaches `Hooks::quote_completion`. It
+supplies state, not a parser: the embedder remains responsible for understanding
+its shell syntax.
 
 Completion word selection uses raw bytes. `Hooks::completion_word_breaks`
 defaults to space, tab, and newline. `Hooks::completion_quote_characters`
 replaces the default apostrophe and double-quote delimiters for boundary
-selection only; an empty set disables them. A configured break can also be
-suppressed at a raw-line position by `Hooks::completion_word_break_is_quoted`.
-`Hooks::completion_special_prefixes` defaults to no retention. It includes
-only the immediately preceding byte that actually split the word, if that
-byte is in both the word-break and special-prefix sets. The replacement range
-then includes that byte and the callback word retains it as-is. These policies
-also apply to Windows native filename bounds, without changing their native
-separator rules. Editing and shell-word boundaries are independent, and
-raw dynamic-history and spell-correction prefixes continue to use only the
-break set and quoted-break predicate.
+selection only; an empty set disables them. With no valid quote state, a
+configured break can be suppressed at a raw-line position by
+`Hooks::completion_word_break_is_quoted`. A valid `completion_quote_state`
+replaces that callback's answers when the scanner checks ordinary completion
+breaks; the existing quote-delimiter scan and backslash rules remain active.
+`completion_quote_characters` configures delimiters, and the callback remains
+active for dynamic-history, spell-correction, and editing paths.
+`Hooks::completion_special_prefixes` defaults to no retention. It
+includes only the immediately preceding byte that actually split the word, if
+that byte is in both the word-break and special-prefix sets. The replacement
+range then includes that byte and the callback word retains it as-is. These
+policies also apply to Windows native filename bounds, without changing their
+native separator rules. Editing and shell-word boundaries are independent.
 
-Shell dequoting and metadata are separate from boundary selection.
-`CompletionContext::quote_character` is the shell parser's marker (including
-the apostrophe for ANSI-C `$'` completion); `found_quote` reports an unescaped
-opener in the selected word's prefix even if it later closed. Neither field
-reports application delimiters or exposes per-byte quoted positions. The
-editor uses Bash dequoting before the opt-in word-level hook. The hook can
-supply separate whole-application and selected-filename words, but does not add
-shell syntax, per-byte quote queries, or parser overrides. The quoted-break
-callback controls only configured word-boundary bytes and does not dequote the
-word. Selected GNU Bash 5.3 fixtures validate the existing shell rules, not
-parity for application-defined dequoting.
+`CompletionContext::quote_character` and `found_quote` come from the built-in
+parser unless a valid application quote state supplies them. The state does
+not dequote bytes; `Hooks::dequote_completion_word` remains the whole-word
+mechanism for supplying decoded bytes and can use the raw quoted ranges and
+metadata in its context. No shell parser is included, and no general per-byte
+dequoting transform is applied by Sushline. Selected GNU Bash 5.3 fixtures
+validate the built-in shell rules, not parity for application-defined syntax.
 
 `Hooks::filename_quote_characters` adds raw bytes to the shell backslash escapes
 used by the unquoted filename fallback; `None` adds none. It applies only to

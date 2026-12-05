@@ -229,6 +229,7 @@ where
                 word: edit.word_bytes.clone(),
                 quote_character: edit.quote,
                 found_quote: edit.found_quote,
+                quoted_ranges: edit.quoted_ranges.clone(),
                 key: key.to_vec(),
                 completion_type,
             },
@@ -334,20 +335,35 @@ where
         state: &EditorState,
         hooks: &mut impl Hooks,
     ) -> CompletionEdit {
+        let line = state.buffer.as_bytes();
+        let point = state.buffer.byte_point();
+        let quote_state = hooks
+            .completion_quote_state(line, point)
+            .filter(|quote_state| quote_state.is_valid_for_line(line.len()));
         let word_breaks = self.completion_word_breaks(hooks);
         let quote_chars = hooks.completion_quote_characters();
         let special_prefixes = hooks.completion_special_prefixes();
         let mut is_quoted = |line: &[u8], byte_index: usize| {
-            hooks.completion_word_break_is_quoted(line, byte_index)
+            quote_state.as_ref().map_or_else(
+                || hooks.completion_word_break_is_quoted(line, byte_index),
+                |quote_state| quote_state.is_quoted_at(byte_index),
+            )
         };
-        completion_edit(
+        let mut edit = completion_edit(
             state,
             &word_breaks,
             quote_chars.as_deref(),
             special_prefixes.as_deref().unwrap_or_default(),
             matches!(self.keymap.current_builtin(), KeyMapName::ViCommand),
             &mut is_quoted,
-        )
+        );
+        if let Some(quote_state) = quote_state {
+            edit.quote = quote_state.quote_character;
+            edit.found_quote = quote_state.found_quote;
+            edit.quoted_ranges = quote_state.quoted_ranges;
+            edit.quote_override = Some((edit.quote, edit.found_quote));
+        }
+        edit
     }
 
     pub(super) fn filename_options(&self) -> FilenameOptions {

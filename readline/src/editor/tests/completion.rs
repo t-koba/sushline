@@ -374,6 +374,7 @@ fn default_completion_leaves_application_context_to_hook() {
             word: line[word_start..].to_vec(),
             quote_character: None,
             found_quote: false,
+            quoted_ranges: Vec::new(),
             key: b"\t".to_vec(),
             completion_type: CompletionType::Complete,
         },

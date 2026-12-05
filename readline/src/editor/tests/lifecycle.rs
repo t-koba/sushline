@@ -431,7 +431,8 @@ fn batched_invalid_multibyte_chunk_preserves_both_bytes() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(vec![0xFF, 0x41]),
         TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
+    ])
+    .with_utf8_byte_io();
     let mut line = Editor::new(Config::default(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(
@@ -454,11 +455,13 @@ fn batched_mixed_control_and_multibyte_matches_fragmented_reads() {
             TerminalEvent::Bytes(vec![0x01]),
             TerminalEvent::Bytes("é".as_bytes().to_vec()),
             TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
+        ])
+        .with_utf8_byte_io(),
         super::MemoryTerminal::with_events(vec![
             TerminalEvent::Bytes(mixed),
             TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
+        ])
+        .with_utf8_byte_io(),
     ] {
         let mut line = Editor::new(Config::default(), terminal, History::new());
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -487,13 +490,15 @@ fn batched_invalid_search_chunk_preserves_ascii_like_fragmented_reads() {
             TerminalEvent::Bytes(vec![0x12]),
             TerminalEvent::Bytes(vec![0xFF, b'A']),
             TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
+        ])
+        .with_utf8_byte_io(),
         super::MemoryTerminal::with_events(vec![
             TerminalEvent::Bytes(vec![0x12]),
             TerminalEvent::Bytes(vec![0xFF]),
             TerminalEvent::Bytes(vec![b'A']),
             TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
+        ])
+        .with_utf8_byte_io(),
     ] {
         let mut line = Editor::new(Config::default(), terminal, history_with_invalid_entry());
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -1888,8 +1893,13 @@ fn bracketed_paste_normalizes_cr_while_preserving_truncated_end_prefix() {
     assert_eq!(state.buffer.as_bytes(), b"abc\x1b[201\n~");
 }
 
-fn read_line_bytes_with_inputrc(input: &[u8], inputrc: &str) -> Vec<u8> {
+fn read_line_bytes_with_inputrc(input: &[u8], inputrc: &str, utf8_byte_io: bool) -> Vec<u8> {
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+    let terminal = if utf8_byte_io {
+        terminal.with_utf8_byte_io()
+    } else {
+        terminal
+    };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     if !inputrc.is_empty() {
         line.load_inputrc_str(inputrc).unwrap();
@@ -1908,12 +1918,12 @@ fn character_motion_with_byte_oriented_on_steps_single_bytes() {
     // the same offset. Both directions yield e4 b8 59 ad 78.
     let backward = "中x\x02\x02Y\r".as_bytes();
     assert_eq!(
-        read_line_bytes_with_inputrc(backward, "set byte-oriented on"),
+        read_line_bytes_with_inputrc(backward, "set byte-oriented on", true),
         vec![0xe4, 0xb8, 0x59, 0xad, 0x78]
     );
     let forward = "中x\x01\x06\x06Y\r".as_bytes();
     assert_eq!(
-        read_line_bytes_with_inputrc(forward, "set byte-oriented on"),
+        read_line_bytes_with_inputrc(forward, "set byte-oriented on", true),
         vec![0xe4, 0xb8, 0x59, 0xad, 0x78]
     );
 }
@@ -1931,12 +1941,12 @@ fn character_motion_in_utf8_without_byte_oriented_preserves_current_motion() {
     }
     let backward = "中x\x02\x02Y\r".as_bytes();
     assert_eq!(
-        read_line_bytes_with_inputrc(backward, "set byte-oriented off"),
+        read_line_bytes_with_inputrc(backward, "set byte-oriented off", false),
         vec![0x59, 0xe4, 0xb8, 0xad, 0x78]
     );
     let forward = "中x\x01\x06\x06Y\r".as_bytes();
     assert_eq!(
-        read_line_bytes_with_inputrc(forward, "set byte-oriented off"),
+        read_line_bytes_with_inputrc(forward, "set byte-oriented off", false),
         vec![0xe4, 0xb8, 0xad, 0x78, 0x59]
     );
 }
@@ -2670,8 +2680,11 @@ fn isearch_termination_after_an_appended_query_copy() {
 fn isearch_termination_after_a_multibyte_appended_suffix() {
     let mut history = History::new();
     history.push("äxäxäx");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
+    let mut line = Editor::new_without_inputrc(
+        Config::default(),
+        MemoryTerminal::default().with_utf8_byte_io(),
+        history,
+    );
     let mut state = EditorState::new(Prompt::new("> "), None);
     let keys = b"\x10\x1b[FZ\x12\xc3\xa4\x12\n";
     let (outcome, remainder, _) = line

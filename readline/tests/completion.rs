@@ -19,6 +19,14 @@ fn completion_line_with_inputrc(
 ) -> ReadlineResult {
     let terminal =
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes([input, b"\x0f\r"].concat())]);
+    completion_line_with_inputrc_and_terminal(inputrc, terminal, hooks)
+}
+
+fn completion_line_with_inputrc_and_terminal(
+    inputrc: &str,
+    terminal: MemoryTerminal,
+    hooks: &mut impl Hooks,
+) -> ReadlineResult {
     let config = Config {
         inputrc_path: readline::InputrcPath::Disabled,
         ..Config::default()
@@ -632,8 +640,12 @@ fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook(
         context: None,
         legacy_break_queries: 0,
     };
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        [input.as_slice(), b"\x0f\r"].concat(),
+    )])
+    .with_utf8_byte_io();
     assert_eq!(
-        complete_line(input, &mut hooks),
+        completion_line_with_inputrc_and_terminal(r#""\C-o": complete"#, terminal, &mut hooks),
         ReadlineResult::Line(input.to_vec())
     );
     let context = hooks.context.expect("completion request");

@@ -86,9 +86,13 @@ Use `ReadLineSession` when your application already owns an event loop. A
 session never calls `TerminalIo::read_event`: the host supplies raw
 `TerminalEvent`s, calls `poll` when work or a deadline is due, and uses
 `next_timeout` to schedule the next timer. The session keeps terminal modes and
-redisplay editor-owned while active; hooks and output run synchronously. It is
-not a `Future`, so this path adds no async-runtime dependency. The example uses
-one synthetic input event; replace it with events from your host's input source.
+redisplay editor-owned while active; hooks and output run synchronously. Route
+background text through the host event loop and call `read.write_message(&text)`
+there; it writes below the active line and redraws without changing input. Worker
+threads should not write directly to the terminal while the session owns the
+display. This is not a `Future`, so the event-loop path adds no async-runtime
+dependency. The example uses one synthetic input event; replace it with events
+from your host's input source.
 
 ```rust,no_run
 use std::task::Poll;

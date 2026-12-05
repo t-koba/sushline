@@ -160,6 +160,8 @@ already-displayed-prompt handoffs.
 
 For temporary application feedback, `ReadLineSession::set_message` displays
 text in place of the prompt and `clear_message` redraws the current prompt.
+While history-search feedback is active, Sushline shows its search prompt first;
+the application message remains stored and reappears when the search ends.
 `save_prompt` returns an owned `SavedPrompt` value; after changing the prompt,
 `restore_prompt` restores that value before clearing the message. The token does
 not borrow the session, so it can be kept while suspending a read or running a

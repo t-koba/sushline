@@ -186,11 +186,6 @@ where
     }
 
     pub(crate) fn effective_prompt(&self, state: &EditorState) -> (String, usize) {
-        if let Some(message) = state.display.message.as_ref() {
-            let prompt = crate::buffer::escape_raw_marker(message.visible());
-            let width = self.prompt_geometry_width(state, &prompt, message.width());
-            return (prompt, width);
-        }
         if let Some((prompt, extra)) = active_search_prompt(state) {
             let width = last_line_width(&prompt) + extra;
             return (prompt, width);
@@ -211,6 +206,11 @@ where
             // prompt, so the mode indicator and the decorations go with it.
             let width = visible_width(&indicator);
             return (indicator, width);
+        }
+        if let Some(message) = state.display.message.as_ref() {
+            let prompt = crate::buffer::escape_raw_marker(message.visible());
+            let width = self.prompt_geometry_width(state, &prompt, message.width());
+            return (prompt, width);
         }
         let mode = self.mode_prompt();
         let decorations = self.prompt_decorations(state);
@@ -243,9 +243,6 @@ where
     }
 
     fn horizontal_prompt(&self, state: &EditorState) -> horizontal::DisplayLine {
-        if let Some(message) = state.display.message.as_ref() {
-            return message.horizontal_line();
-        }
         if let Some((prompt, _)) = active_search_prompt(state) {
             return horizontal_search_prompt_line(&prompt);
         }
@@ -254,6 +251,9 @@ where
             let mut line = horizontal::DisplayLine::default();
             line.push_prompt_text(&indicator);
             return line;
+        }
+        if let Some(message) = state.display.message.as_ref() {
+            return message.horizontal_line();
         }
         // Parse the raw mode Prompt separately, just like the normal Prompt:
         // marker-stripped output loses the hidden spans' cell annotations.

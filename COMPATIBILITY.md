@@ -399,8 +399,10 @@ prompt-display message and its removal. Host-driven sessions expose the same
 operations immediately, plus `save_prompt` and `restore_prompt` using an owned
 `SavedPrompt` value rather than a process-global prompt stack. The transient
 message occupies Sushline's prompt display area and preserves the edit buffer;
-this does not claim GNU's terminal echo-area layout. Restoring the prompt leaves
-the message visible until it is cleared; `CommandEditor::message` and
+this does not claim GNU's terminal echo-area layout. Active history-search
+feedback takes display precedence while the message remains stored and reappears
+when search ends. Restoring the prompt leaves the message visible until it is
+cleared; `CommandEditor::message` and
 `ReadLineSession::write_message` remain permanent text posts below the line.
 
 `Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps

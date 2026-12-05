@@ -1737,6 +1737,47 @@ fn host_edit_rebases_an_in_progress_bracketed_paste() {
 }
 
 #[test]
+fn application_message_does_not_hide_search_feedback() {
+    for horizontal in [false, true] {
+        let config = Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut terminal = MemoryTerminal::with_events(Vec::new());
+        terminal.reject_reads = true;
+        let mut history = History::new();
+        history.push("previous");
+        let mut editor = Editor::new(config, terminal, history);
+        if horizontal {
+            editor
+                .load_inputrc_str("set horizontal-scroll-mode on")
+                .unwrap();
+        }
+        let output = editor.terminal_mut().capture_output();
+        let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+        read.set_message("working").unwrap();
+        assert_eq!(read.feed(bytes(b"\x12"), &mut ()).unwrap(), Poll::Pending);
+        assert_eq!(read.feed(bytes(b"prev"), &mut ()).unwrap(), Poll::Pending);
+        let visible = output.lock().unwrap().clone();
+        assert!(
+            visible.contains("(reverse-i-search)`prev': previous"),
+            "horizontal={horizontal}, output={visible:?}"
+        );
+        assert_eq!(read.feed(bytes(b"z"), &mut ()).unwrap(), Poll::Pending);
+        let visible = output.lock().unwrap().clone();
+        assert!(
+            visible.contains("failed reverse-i-search"),
+            "horizontal={horizontal}, output={visible:?}"
+        );
+        assert_eq!(read.feed(bytes(b"\x07"), &mut ()).unwrap(), Poll::Pending);
+        assert_eq!(read.snapshot().unwrap().line, b"");
+        assert!(output.lock().unwrap().ends_with("working"));
+        read.clear_message().unwrap();
+        assert!(output.lock().unwrap().ends_with("> "));
+    }
+}
+
+#[test]
 fn saved_prompt_and_temporary_message_restore_without_changing_the_line() {
     for horizontal in [false, true] {
         let mut editor = editor(24);

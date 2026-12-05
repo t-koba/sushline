@@ -661,13 +661,17 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
   depth 32) with a diagnostic. Home and tilde lookup use platform-specific
   sources; named vi registers and `prefix-meta` are opt-in extensions.
 - **History persistence.** Full writes and truncation use atomic replacement,
-  with Unix mode `0600` by default; appends remain non-atomic. This prioritizes
-  safe replacement rather than reproducing GNU's update mechanism. Multiline,
-  range, and NUL-handling policies are configurable, and exact details belong
-  to the History API and tests. A present `HOME` takes precedence; when it is
-  missing on Windows, default history paths use `USERPROFILE`, then
-  `HOMEDRIVE`/`HOMEPATH`. If no source is available, the path can be relative;
-  GNU equivalence is not claimed for that case.
+  with Unix mode `0600` by default; this prioritizes safe replacement rather
+  than reproducing GNU's update mechanism. On Unix and Windows, concurrent
+  Sushline appends to the same opened file are serialized across threads and
+  processes. This coordinates Sushline append calls, not unrelated writers.
+  Appends are not crash-atomic or durable and do not call fsync. Multiline,
+  range, and NUL-handling policies are configurable; see the History API and
+  tests for details. A present
+  `HOME` takes precedence; when it is missing on Windows, default history
+  paths use `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH`. If no source is
+  available, the path can be relative; GNU equivalence is not claimed for
+  that case.
 
 ## Non-goals and evidence
 

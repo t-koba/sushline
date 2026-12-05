@@ -372,8 +372,7 @@ impl History {
 
     /// Append file, creating a missing destination even if no entries are selected.
     ///
-    /// Appends are non-atomic and do not provide fsync or crash-durability
-    /// guarantees. Use [`Self::append_file_with_options`] to disable creation.
+    /// See [`Self::append_file_with_options`] for locking and creation policy.
     pub fn append_file(&self, path: impl AsRef<Path>, from: usize) -> io::Result<()> {
         self.append_file_with_options(path, from, HistoryAppendOptions::default())
     }
@@ -382,9 +381,14 @@ impl History {
     ///
     /// Selection starts at the zero-based `from` entry. Existing files retain
     /// their mode; symlinks are followed. New files use mode `0o600` on Unix.
-    /// Appends are non-atomic; write and close errors propagate without fsync
-    /// or crash-durability guarantees. See [`HistoryAppendOptions`] for the
-    /// fixture-scoped GNU missing-path compatibility opt-out.
+    /// On Unix and Windows, concurrent Sushline appends to the same opened
+    /// file are serialized across threads and processes. This coordinates
+    /// Sushline append calls, not unrelated writers. On Windows, locking
+    /// requires write access in addition to append access. Appends are not
+    /// crash-atomic or durable and do not call fsync. Write and close errors
+    /// propagate.
+    /// See [`HistoryAppendOptions`] for the fixture-scoped GNU missing-path
+    /// compatibility opt-out.
     pub fn append_file_with_options(
         &self,
         path: impl AsRef<Path>,
@@ -414,7 +418,7 @@ impl History {
     /// entries are selected.
     ///
     /// When enabled, writes stored timestamp text including any NUL suffix.
-    /// Appends are non-atomic with no fsync or crash-durability guarantee.
+    /// File semantics follow [`Self::append_file_with_options`].
     pub fn append_file_with_timestamps(
         &self,
         path: impl AsRef<Path>,
@@ -445,6 +449,9 @@ impl History {
         let existed = fs::metadata(path).is_ok();
         let mut append_opts = OpenOptions::new();
         append_opts.create(options.create_missing).append(true);
+        // Windows file locking requires data access in addition to append access.
+        #[cfg(windows)]
+        append_opts.write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -456,6 +463,8 @@ impl History {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         }
+        #[cfg(any(unix, windows))]
+        file.lock()?; // Closing the file releases the OS lock on success and error.
         for entry in self.entries.iter().skip(from) {
             write_entry(&mut file, entry, write_timestamps)?;
         }

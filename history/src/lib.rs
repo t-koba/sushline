@@ -226,8 +226,9 @@ pub struct HistoryReadOptions {
     pub range_policy: HistoryRangePolicy,
 }
 
-/// Policy for non-atomic history-file appends, with no fsync or crash-durability
-/// guarantee. Defaults to creating missing destinations.
+/// Missing-destination policy for history-file appends. Defaults to creating
+/// missing destinations. See [`History::append_file_with_options`] for locking
+/// and durability semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryAppendOptions {
     /// Create a missing destination, even when no entries are selected (default:

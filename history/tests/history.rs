@@ -1285,6 +1285,69 @@ fn reads_writes_appends_and_truncates_history_files() {
     assert_eq!(fs::read_to_string(appended_last).unwrap(), "two\nthree\n");
 }
 
+#[cfg(any(unix, windows))]
+#[test]
+fn concurrent_history_appends_keep_whole_batches_intact() {
+    use std::sync::Barrier;
+    use std::thread;
+
+    const WRITERS: usize = 4;
+    const RECORDS: usize = 256;
+    let dir = tempfile::tempdir().unwrap();
+    for timestamps in [false, true] {
+        let path = dir
+            .path()
+            .join(if timestamps { "timestamped" } else { "plain" });
+        let start = Barrier::new(WRITERS);
+        let mut expected = thread::scope(|scope| {
+            let mut expected = Vec::new();
+            for writer in 0..WRITERS {
+                let mut history = History::new();
+                let mut batch = Vec::new();
+                for record in 0..RECORDS {
+                    let mut line = format!("writer {writer} record {record} ").into_bytes();
+                    line.push(0xff);
+                    let timestamp = format!("#{}", 1700000000 + writer * RECORDS + record);
+                    history.push_bytes(line.clone());
+                    history.add_time(&timestamp);
+                    if timestamps {
+                        batch.extend_from_slice(timestamp.as_bytes());
+                        batch.push(b'\n');
+                    }
+                    batch.extend_from_slice(&line);
+                    batch.push(b'\n');
+                }
+                expected.push(batch);
+                let (start, path) = (&start, &path);
+                scope.spawn(move || {
+                    start.wait();
+                    history
+                        .append_file_with_timestamps(path, 0, timestamps)
+                        .unwrap();
+                });
+            }
+            expected
+        });
+
+        let bytes = fs::read(&path).unwrap();
+        let mut remaining = bytes.as_slice();
+        // Batch order is unspecified, but each batch must appear exactly once.
+        for batch in 0..WRITERS {
+            let index = expected
+                .iter()
+                .position(|expected| remaining.starts_with(expected))
+                .unwrap_or_else(|| {
+                    panic!("missing or interleaved batch {batch} (timestamps={timestamps})")
+                });
+            remaining = &remaining[expected.swap_remove(index).len()..];
+        }
+        assert!(
+            remaining.is_empty(),
+            "trailing bytes (timestamps={timestamps})"
+        );
+    }
+}
+
 #[test]
 fn truncate_file_preserves_noop_bytes_and_truncates_when_needed() {
     let dir = tempfile::tempdir().unwrap();

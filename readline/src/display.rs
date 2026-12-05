@@ -82,9 +82,9 @@ where
         output: &str,
         logical_width: usize,
     ) -> usize {
-        // Prompt::width is logical; cursor geometry follows terminal HT stops
-        // whenever the rendered prompt contains a literal tab.
-        if output.contains('\t') {
+        // Prompt::width is logical; cursor geometry follows terminal HT
+        // stops and CR resets whenever they appear in the rendered prompt.
+        if output.contains('\t') || output.contains('\r') {
             self.terminal_output_last_line_width(output, self.tracked_terminal_columns(state))
         } else {
             logical_width

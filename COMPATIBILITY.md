@@ -488,7 +488,9 @@ and `Hooks::check_signals` represent terminal events and host signal policy.
 For literal TABs in ordinary or host-supplied prompts, redisplay uses
 `TerminalIo::tab_stop_interval` for row and cursor geometry, defaulting to
 8-column stops and clamping an out-of-range stop to the right margin; custom
-backends can override the interval. `Prompt::width()` remains a logical count,
+backends can override the interval. Literal carriage returns reset the
+redisplay cursor column according to terminal output, without changing the
+logical `Prompt::width()` contract. `Prompt::width()` remains a logical count,
 so prompts using irregular tab stops should expand those tabs to spaces. Search
 prompts retain their separate rendering rules.
 Public tests:

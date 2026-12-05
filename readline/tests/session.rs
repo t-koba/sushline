@@ -720,7 +720,7 @@ fn line_highlighter_styles_raw_byte_ranges_without_changing_input() {
     let mut editor = editor_with_utf8_byte_io(24);
     let observed = Arc::new(Mutex::new(Vec::new()));
     let callback_observed = Arc::clone(&observed);
-    editor.set_line_highlighter(move |line| {
+    editor.set_line_highlighter(move |line, _point| {
         callback_observed.lock().unwrap().push(line.to_vec());
         if line == b"a\xffb" {
             vec![HighlightSpan::new(1, 2, "\x1b[31m")]
@@ -748,12 +748,35 @@ fn line_highlighter_styles_raw_byte_ranges_without_changing_input() {
 }
 
 #[test]
+fn line_highlighter_receives_the_current_raw_byte_point() {
+    let mut editor = editor(24);
+    editor.set_line_highlighter(|line, point| {
+        if line.get(point) == Some(&b'&') {
+            vec![HighlightSpan::new(point, point + 1, "\x1b[36m")]
+        } else {
+            Vec::new()
+        }
+    });
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert_eq!(read.feed(bytes(b"a&b"), &mut ()).unwrap(), Poll::Pending);
+    read.apply_edit(Edit {
+        point: Some(1),
+        ..Edit::default()
+    })
+    .unwrap();
+    assert_eq!(read.snapshot().unwrap().point, 1);
+    assert!(output.lock().unwrap().contains("\x1b[36m&\x1b[0m"));
+}
+
+#[test]
 fn line_highlighter_keeps_cursor_and_mark_geometry_through_prompt_redraw() {
     let mut editor = editor(24);
     editor
         .load_inputrc_str("set enable-active-region on")
         .unwrap();
-    editor.set_line_highlighter(|line| {
+    editor.set_line_highlighter(|line, _point| {
         if line == b"abc" {
             vec![HighlightSpan::new(0, 3, "\x1b[32m")]
         } else {
@@ -787,7 +810,7 @@ fn line_highlighter_styles_visible_bytes_after_horizontal_scroll() {
     editor
         .load_inputrc_str("set horizontal-scroll-mode on")
         .unwrap();
-    editor.set_line_highlighter(|line| {
+    editor.set_line_highlighter(|line, _point| {
         if line.len() >= 2 {
             vec![HighlightSpan::new(line.len() - 2, line.len(), "\x1b[36m")]
         } else {
@@ -812,7 +835,7 @@ fn no_line_highlighter_keeps_empty_callback_output_identical() {
     fn output(with_empty_callback: bool) -> String {
         let mut editor = editor(24);
         if with_empty_callback {
-            editor.set_line_highlighter(|_| Vec::new());
+            editor.set_line_highlighter(|_, _| Vec::new());
         }
         let output = editor.terminal_mut().capture_output();
         let mut read = editor

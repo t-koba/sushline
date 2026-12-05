@@ -95,7 +95,7 @@ fn format_inputrc_diagnostic(diagnostic: &InputrcDiagnostic) -> String {
     text
 }
 
-pub(crate) type LineHighlighter = dyn FnMut(&[u8]) -> Vec<HighlightSpan> + Send;
+pub(crate) type LineHighlighter = dyn FnMut(&[u8], usize) -> Vec<HighlightSpan> + Send;
 
 pub(crate) type LineHinter = dyn FnMut(&[u8], usize, &History) -> Option<LineHint> + Send;
 
@@ -210,8 +210,9 @@ where
 
     /// Set an opt-in byte-oriented line highlighter.
     ///
-    /// The callback receives the unchanged raw edit-line bytes whenever the
-    /// editor redraws them and returns sorted, non-overlapping [`HighlightSpan`]s.
+    /// The callback receives the unchanged raw edit-line bytes and the current
+    /// byte point whenever the editor redraws them. It returns sorted,
+    /// non-overlapping [`HighlightSpan`]s.
     /// It supplies only SGR style sequences; Sushline writes all terminal output
     /// and keeps highlighting out of cursor and mark calculations. The callback
     /// is owned by this editor, may run repeatedly during redraw, and must not
@@ -220,7 +221,7 @@ where
     /// with [`Self::clear_line_highlighter`].
     pub fn set_line_highlighter(
         &mut self,
-        highlighter: impl FnMut(&[u8]) -> Vec<HighlightSpan> + Send + 'static,
+        highlighter: impl FnMut(&[u8], usize) -> Vec<HighlightSpan> + Send + 'static,
     ) {
         self.line_highlighter = Some(Mutex::new(Box::new(highlighter)));
     }

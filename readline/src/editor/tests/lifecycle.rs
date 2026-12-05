@@ -147,7 +147,7 @@ fn send_only_line_highlighter_preserves_editor_sync() {
         History::new(),
     );
     let calls = std::cell::Cell::new(0);
-    line.set_line_highlighter(move |_| {
+    line.set_line_highlighter(move |_, _| {
         calls.set(calls.get() + 1);
         Vec::new()
     });

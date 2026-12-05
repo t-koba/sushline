@@ -188,10 +188,11 @@ let _ = editor.read_line(Prompt::new("command> "), &mut hooks);
 
 ### Line highlighting
 
-`Editor::set_line_highlighter` styles raw edit-line byte ranges. Its callback
-may run repeatedly during redraw and must not write to the terminal; Sushline
-applies valid SGR spans without changing input bytes or cursor geometry. This
-small example colors the literal bytes `&&` without parsing shell syntax:
+`Editor::set_line_highlighter` styles raw edit-line byte ranges from the
+current bytes and byte point. Its callback may run repeatedly during redraw and
+must not write to the terminal; Sushline applies valid SGR spans without
+changing input bytes or cursor geometry. This example colors a literal `&` at
+the cursor without parsing shell syntax:
 
 ```rust,no_run
 use sushline::readline::{
@@ -199,11 +200,12 @@ use sushline::readline::{
 };
 
 let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
-editor.set_line_highlighter(|line| {
-    line.windows(2)
-        .position(|pair| pair == b"&&")
-        .map(|start| vec![HighlightSpan::new(start, start + 2, "\x1b[36m")])
-        .unwrap_or_default()
+editor.set_line_highlighter(|line, point| {
+    if line.get(point) == Some(&b'&') {
+        vec![HighlightSpan::new(point, point + 1, "\x1b[36m")]
+    } else {
+        Vec::new()
+    }
 });
 let _ = editor.read_line(Prompt::new("> "), &mut ());
 ```

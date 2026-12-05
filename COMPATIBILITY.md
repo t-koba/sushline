@@ -266,9 +266,10 @@ editor prompts remain visible until dismissed, then redisplay uses the
 replacement prompt.
 
 `Editor::set_line_highlighter` is a separate opt-in embedding API. Its `Send`
-callback receives raw line bytes and returns sorted, non-overlapping
-`HighlightSpan` ranges with ANSI SGR styles; valid UTF-8 scalar boundaries are
-kept whole, while invalid bytes remain individually addressable. It may run
+callback receives raw line bytes and the current point as a byte offset, then
+returns sorted, non-overlapping `HighlightSpan` ranges with ANSI SGR styles.
+Valid UTF-8 scalar boundaries are kept whole, while invalid bytes remain
+individually addressable. It may run
 repeatedly during redraw and must not write to the terminal. Invalid span sets
 are ignored, and no callback or spans leave default output unchanged. Sushline
 emits the styles itself, preserving its ownership of terminal writes and cursor

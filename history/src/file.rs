@@ -12,6 +12,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const HISTORY_TRUNCATE_BUFFER_SIZE: usize = 64 * 1024;
 
+#[cfg(any(unix, windows))]
+struct AppendGuard {
+    file: Option<fs::File>,
+}
+
+#[cfg(any(unix, windows))]
+impl AppendGuard {
+    fn acquire(file: fs::File) -> io::Result<Self> {
+        file.lock()?;
+        Ok(Self { file: Some(file) })
+    }
+
+    fn file_mut(&mut self) -> &mut fs::File {
+        self.file.as_mut().expect("append guard holds a file")
+    }
+
+    fn close(mut self) -> io::Result<()> {
+        let file = self.file.take().expect("append guard holds a file");
+        let _ = file.unlock();
+        close_file(file)
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl Drop for AppendGuard {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.as_ref() {
+            let _ = file.unlock();
+        }
+    }
+}
+
 fn default_file_path_from_home(home: Option<&std::ffi::OsStr>) -> PathBuf {
     home.map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
@@ -383,8 +415,9 @@ impl History {
     /// their mode; symlinks are followed. New files use mode `0o600` on Unix.
     /// On Unix and Windows, concurrent Sushline appends to the same opened
     /// file are serialized across threads and processes. This coordinates
-    /// Sushline append calls, not unrelated writers. On Windows, locking
-    /// requires write access in addition to append access. Appends are not
+    /// Sushline append calls, not unrelated writers. On Windows the file is
+    /// opened for write (not append) so the lock handle carries data access,
+    /// then positioned at the end under the held lock. Appends are not
     /// crash-atomic or durable and do not call fsync. Write and close errors
     /// propagate.
     /// See [`HistoryAppendOptions`] for the fixture-scoped GNU missing-path
@@ -448,28 +481,49 @@ impl History {
         #[cfg(unix)]
         let existed = fs::metadata(path).is_ok();
         let mut append_opts = OpenOptions::new();
-        append_opts.create(options.create_missing).append(true);
-        // Windows file locking requires data access in addition to append access.
+        append_opts.create(options.create_missing);
+        #[cfg(unix)]
+        append_opts.append(true);
         #[cfg(windows)]
-        append_opts.write(true);
+        {
+            // LockFileEx requires GENERIC_READ or GENERIC_WRITE; an
+            // append-only handle (FILE_APPEND_DATA) fails with
+            // ERROR_ACCESS_DENIED, and `write(true)` is a no-op when
+            // `append(true)` is set. Open for write and seek under the lock.
+            append_opts.write(true);
+        }
+        #[cfg(not(any(unix, windows)))]
+        append_opts.append(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             append_opts.mode(0o600);
         }
-        let mut file = append_opts.open(path)?;
+        let file = append_opts.open(path)?;
         #[cfg(unix)]
         if options.create_missing && !existed {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         }
-        #[cfg(any(unix, windows))]
-        file.lock()?; // Closing the file releases the OS lock on success and error.
-        for entry in self.entries.iter().skip(from) {
-            write_entry(&mut file, entry, write_timestamps)?;
-        }
         // Report close errors without requesting fsync or crash durability.
-        close_file(file)
+        #[cfg(any(unix, windows))]
+        {
+            let mut guard = AppendGuard::acquire(file)?;
+            #[cfg(windows)]
+            guard.file_mut().seek(io::SeekFrom::End(0))?;
+            for entry in self.entries.iter().skip(from) {
+                write_entry(guard.file_mut(), entry, write_timestamps)?;
+            }
+            guard.close()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let mut file = file;
+            for entry in self.entries.iter().skip(from) {
+                write_entry(&mut file, entry, write_timestamps)?;
+            }
+            close_file(file)
+        }
     }
 
     /// Append new entries to the default file, creating it if missing.

@@ -57,7 +57,12 @@ impl Screen {
                 '\r' => self.column = 0,
                 '\n' => self.advance_row(),
                 '\x08' => self.column = self.column.saturating_sub(1),
-                '\t' => self.column = ((self.column / 8) + 1) * 8,
+                '\t' => {
+                    let next_stop = ((self.column / 8) + 1) * 8;
+                    // xterm-style HT stops at the right margin if no tab stop
+                    // remains on the visible row.
+                    self.column = next_stop.min(self.columns.saturating_sub(1));
+                }
                 '\x07' => {}
                 _ => self.put(character),
             }

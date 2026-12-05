@@ -1335,6 +1335,19 @@ fn bash_and_sushline_automatic_widening_redisplay_differs() {
     }
 }
 
+#[test]
+fn screen_tab_clamps_to_the_right_margin_without_an_in_range_stop() {
+    use super::screen::Screen;
+
+    let mut screen = Screen::new(2, 16);
+    screen.feed(b"123456789012345\t> x");
+
+    let rows = screen.rows_text();
+    assert_eq!(rows[0], "123456789012345>");
+    assert_eq!(rows[1], " x");
+    assert_eq!(screen.cursor(), (1, 2));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
@@ -1351,11 +1364,11 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
     std::fs::write(&inputrc, inputrc_text).expect("write TAB prompt inputrc");
     let size = PtySize {
         rows: 8,
-        cols: 16,
+        cols: 24,
         pixel_width: 0,
         pixel_height: 0,
     };
-    let prompt = "123456789012345\t> ";
+    let prompt = "123456789012345\t1234567> ";
     let mut reference = None;
 
     for bash in [true, false] {
@@ -1400,23 +1413,23 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
             .find("SUSHLINE_ACCEPTED:")
             .expect("accepted-line marker");
         let frame_end = output[..marker].rfind("\r\n").expect("acceptance newline");
-        let mut screen = Screen::new(8, 16);
+        let mut screen = Screen::new(8, 24);
         screen.feed(&output.as_bytes()[..frame_end]);
         let rows = screen.rows_text();
-        let prompt_row = rows
+        let input_row = rows
             .iter()
-            .rposition(|row| row.starts_with("> x"))
-            .expect("rendered TAB prompt row");
-        assert!(prompt_row > 0, "Bash={bash}: {rows:?}");
+            .rposition(|row| row.starts_with(" x"))
+            .expect("rendered TAB prompt's wrapped input row");
+        assert!(input_row > 0, "Bash={bash}: {rows:?}");
         assert_eq!(
-            rows[prompt_row - 1],
-            "123456789012345",
+            rows[input_row - 1],
+            "123456789012345 1234567>",
             "Bash={bash}: {rows:?}"
         );
-        assert_eq!(screen.cursor(), (prompt_row, 2), "Bash={bash}: {rows:?}");
+        assert_eq!(screen.cursor(), (input_row, 1), "Bash={bash}: {rows:?}");
         let observation = (
-            rows[prompt_row - 1].clone(),
-            rows[prompt_row].clone(),
+            rows[input_row - 1].clone(),
+            rows[input_row].clone(),
             screen.cursor(),
         );
         if let Some(expected) = reference.as_ref() {

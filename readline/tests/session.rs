@@ -567,9 +567,9 @@ fn already_prompted_exact_width_crlf_cancels_deferred_wrap() {
 #[test]
 fn prompt_tab_counts_as_a_visible_column_when_positioning_the_line() {
     let mut editor = editor(24);
-    editor.terminal_mut().columns = 16;
-    let prompt = Prompt::new("123456789012345\t> ");
-    assert_eq!(prompt.width(), 18);
+    editor.terminal_mut().columns = 24;
+    let prompt = Prompt::new("123456789012345\t1234567> ");
+    assert_eq!(prompt.width(), 25);
 
     let mut read = editor.start_read_line(prompt, &mut ()).unwrap();
     assert_eq!(
@@ -578,9 +578,9 @@ fn prompt_tab_counts_as_a_visible_column_when_positioning_the_line() {
     );
     drop(read);
 
-    // The prompt's TAB advances one cell to the next eight-column stop at
-    // column 16; Ctrl-A returns to the start of the input, after `> `.
-    assert_eq!(editor.terminal().moved_columns.last().copied(), Some(2));
+    // The prompt's TAB advances one cell to the in-range stop at column 16;
+    // the following text fills the row and its trailing space wraps.
+    assert_eq!(editor.terminal().moved_columns.last().copied(), Some(1));
 }
 
 #[test]

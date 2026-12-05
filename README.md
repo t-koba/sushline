@@ -239,9 +239,10 @@ preserves queued order while the token restores the outer line.
 
 `Hooks::input_available_hook` reports input already delivered to the editor.
 It runs once before dispatching each nonempty `TerminalEvent::Bytes` batch,
-including host-fed bytes and bytes queued from a previous read. Empty batches,
-timeouts, wakeups, and macro or replay bytes do not trigger it. It cannot
-consume or replace input and must not perform direct terminal I/O.
+including host-fed bytes and bytes queued with `Editor::queue_input` or
+`CommandEditor::queue_input`. Empty batches, timeouts, wakeups, and macro or
+replay bytes do not trigger it. It cannot consume or replace input and must not
+perform direct terminal I/O.
 
 For periodic application work while waiting for input, implement
 `Hooks::event_hook` and return a positive `Duration` from

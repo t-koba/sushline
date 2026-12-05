@@ -76,6 +76,21 @@ where
         )
     }
 
+    fn prompt_geometry_width(
+        &self,
+        state: &EditorState,
+        output: &str,
+        logical_width: usize,
+    ) -> usize {
+        // Prompt::width is logical; cursor geometry follows terminal HT stops
+        // whenever the rendered prompt contains a literal tab.
+        if output.contains('\t') {
+            self.terminal_output_last_line_width(output, self.tracked_terminal_columns(state))
+        } else {
+            logical_width
+        }
+    }
+
     pub(crate) fn completion_display_width(&self, state: &EditorState) -> usize {
         let size = state
             .display
@@ -112,7 +127,6 @@ where
     pub(crate) fn note_prompt_already_displayed(&self, state: &mut EditorState) {
         state.display.last_terminal_size = self.terminal.size().ok();
         let columns = self.tracked_terminal_columns(state);
-        state.display.host_prompt_has_tabs = state.prompt.visible().contains('\t');
         let (mut rows, pending_wrap) =
             self.measure_terminal_output(state.prompt.visible(), columns);
         if pending_wrap {
@@ -135,11 +149,7 @@ where
         if let Some(prompt) =
             named_command_prompt(state, self.flag(BoolVariable::MarkModifiedLines))
         {
-            let width = if state.display.host_prompt_has_tabs {
-                self.terminal_output_last_line_width(&prompt, self.tracked_terminal_columns(state))
-            } else {
-                last_line_width(&prompt)
-            };
+            let width = self.prompt_geometry_width(state, &prompt, last_line_width(&prompt));
             return (prompt, width);
         }
         if let Some(indicator) = numeric_arg_indicator(state) {
@@ -156,11 +166,11 @@ where
             mode.visible(),
             crate::buffer::escape_raw_marker(state.prompt.visible())
         );
-        let prompt_width = if state.display.host_prompt_has_tabs {
-            self.terminal_output_last_line_width(&prompt, self.tracked_terminal_columns(state))
-        } else {
-            state.prompt.width_after_prefix(prefix_width)
-        };
+        let prompt_width = self.prompt_geometry_width(
+            state,
+            &prompt,
+            state.prompt.width_after_prefix(prefix_width),
+        );
         (prompt, prompt_width)
     }
 

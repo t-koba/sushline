@@ -485,10 +485,13 @@ accepts host-supplied `TerminalEvent`s through `feed` and can be advanced with
 `poll`. The host owns wakeups and scheduling for session timers. `TerminalIo`
 provides a replaceable terminal backend, while `TerminalEvent`, `SigintPolicy`,
 and `Hooks::check_signals` represent terminal events and host signal policy.
-Terminal-output geometry uses `TerminalIo::tab_stop_interval`, defaulting to
+For literal TABs in ordinary or host-supplied prompts, redisplay uses
+`TerminalIo::tab_stop_interval` for row and cursor geometry, defaulting to
 8-column stops and clamping an out-of-range stop to the right margin; custom
-backends can override the interval. A prompt using irregular tab stops should
-be passed with those tabs expanded to spaces. Public tests:
+backends can override the interval. `Prompt::width()` remains a logical count,
+so prompts using irregular tab stops should expand those tabs to spaces. Search
+prompts retain their separate rendering rules.
+Public tests:
 [session](readline/tests/session.rs) and
 [signals](readline/tests/signals.rs); [`TerminalIo`](readline/src/terminal.rs)
 defines the backend contract.

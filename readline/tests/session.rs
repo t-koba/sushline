@@ -566,6 +566,30 @@ fn already_prompted_tab_prompt_tracks_host_tab_geometry() {
 }
 
 #[test]
+fn ordinary_tab_prompt_positions_wrapped_input_with_terminal_geometry() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 8;
+    let prompt = Prompt::new("\t");
+    assert_eq!(prompt.width(), 1);
+    let mut read = editor.start_read_line(prompt, &mut ()).unwrap();
+
+    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+    drop(read);
+    assert_eq!(editor.terminal().moved_columns.last(), Some(&0));
+}
+
+#[test]
+fn set_prompt_tab_uses_terminal_geometry_for_cursor_position() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 8;
+    let mut read = editor.start_read_line(Prompt::new(">"), &mut ()).unwrap();
+
+    read.set_prompt(Prompt::new("\t")).unwrap();
+    drop(read);
+    assert_eq!(editor.terminal().moved_columns.last(), Some(&7));
+}
+
+#[test]
 fn already_prompted_exact_width_crlf_cancels_deferred_wrap() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 8;

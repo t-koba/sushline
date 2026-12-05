@@ -378,7 +378,6 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     pub fn set_prompt(&mut self, prompt: Prompt) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
         read.state.prompt = prompt;
-        read.state.display.host_prompt_has_tabs = false;
         read.cleanup.editor.render(&mut read.state)?;
         self.active = Some(read);
         Ok(())

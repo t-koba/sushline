@@ -104,10 +104,10 @@ impl Prompt {
         &self.visible
     }
 
-    /// The logical visible width of the prompt's last line for editor geometry.
+    /// The logical visible width of the prompt's last line.
     ///
-    /// An unmarked tab counts as one prompt column; the terminal may expand it
-    /// to its next tab stop when the prompt is written.
+    /// An unmarked tab counts as one logical prompt column. Redisplay measures
+    /// the terminal's tab expansion separately when positioning the cursor.
     pub fn width(&self) -> usize {
         self.width
     }

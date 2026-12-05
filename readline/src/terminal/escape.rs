@@ -16,6 +16,14 @@ pub(crate) fn move_up(rows: u16) -> String {
     }
 }
 
+pub(crate) fn move_down(rows: u16) -> String {
+    if rows == 0 {
+        String::new()
+    } else {
+        format!("\x1b[{rows}B")
+    }
+}
+
 pub(crate) fn move_to_column(column: u16) -> String {
     format!("\x1b[{}G", column.saturating_add(1))
 }

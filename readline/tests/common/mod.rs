@@ -22,6 +22,7 @@ pub struct MemoryTerminal {
     pub keypad_enabled: Vec<bool>,
     pub moved_columns: Vec<u16>,
     pub moved_up: Vec<u16>,
+    pub moved_down: Vec<u16>,
     pub cleared_screen: usize,
     pub cleared_lines: usize,
     pub below_content: bool,
@@ -75,6 +76,7 @@ impl MemoryTerminal {
             keypad_enabled: Vec::new(),
             moved_columns: Vec::new(),
             moved_up: Vec::new(),
+            moved_down: Vec::new(),
             cleared_screen: 0,
             cleared_lines: 0,
             below_content: false,
@@ -187,6 +189,20 @@ impl TerminalIo for MemoryTerminal {
         self.moved_up.push(rows);
         if self.track_screen_rows {
             self.screen_row = self.screen_row.saturating_sub(rows);
+        }
+        Ok(())
+    }
+
+    fn move_down(&mut self, rows: u16) -> io::Result<()> {
+        if self.trace_cursor_ops {
+            self.write_output(&format!("\x1b[{rows}B"));
+        }
+        self.moved_down.push(rows);
+        if self.track_screen_rows {
+            self.screen_row = self
+                .screen_row
+                .saturating_add(rows)
+                .min(self.rows.saturating_sub(1));
         }
         Ok(())
     }

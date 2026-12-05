@@ -442,6 +442,7 @@ where
     /// End output below the edit line and start a new redisplay frame.
     pub(crate) fn end_display_output(&mut self, state: &mut EditorState) -> io::Result<()> {
         self.terminal.write("\r\n")?;
+        self.terminal.flush()?;
         Self::reset_display_frame(state);
         Ok(())
     }
@@ -543,22 +544,37 @@ where
 
     /// Erase the visible rows occupied by the prompt and edit display without scrolling.
     pub(crate) fn erase_rendered_line(&mut self, state: &mut EditorState) -> io::Result<()> {
-        let cursor_row = state
+        let screen_rows = self.terminal_screen_rows(state).max(1);
+        let rendered_rows = state.display.rendered_rows as usize + 1;
+        let visible_rows = rendered_rows.min(screen_rows);
+        let first_visible_row = rendered_rows.saturating_sub(visible_rows);
+        let cursor_row = (state
             .display
             .rendered_cursor_row
-            .min(state.display.rendered_rows);
-        // Empty-line acceptance leaves the cursor at the display's final row.
-        // Walk upward from there: CRLF would scroll when a prompt is taller
-        // than the screen, while cursor-up clamps at the first visible row.
-        let rows_to_clear = (cursor_row as usize + 1).min(self.terminal_screen_rows(state));
-        for row in 0..rows_to_clear {
+            .min(state.display.rendered_rows) as usize)
+            .saturating_sub(first_visible_row)
+            .min(visible_rows - 1);
+        let rows_below = visible_rows - cursor_row - 1;
+
+        // Clear downward from the editing point, then upward through the
+        // remaining rendered rows. Cursor-down does not scroll at the screen
+        // edge, unlike CRLF, which would displace the display.
+        self.terminal.move_to_column(0)?;
+        self.terminal.clear_after_cursor()?;
+        for _ in 0..rows_below {
+            self.terminal.move_down(1)?;
             self.terminal.move_to_column(0)?;
             self.terminal.clear_after_cursor()?;
-            if row + 1 < rows_to_clear {
-                self.terminal.move_up(1)?;
-            }
         }
-        self.terminal.move_to_column(0)?;
+        if rows_below > 0 {
+            self.terminal.move_up(rows_below as u16)?;
+        }
+        for _ in 0..cursor_row {
+            self.terminal.move_up(1)?;
+            self.terminal.move_to_column(0)?;
+            self.terminal.clear_after_cursor()?;
+        }
+        self.terminal.flush()?;
         state.display.rendered_rows = 0;
         state.display.rendered_cursor_row = 0;
         Ok(())

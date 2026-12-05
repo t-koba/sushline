@@ -56,6 +56,43 @@ fn assert_clean_row_before_prompt(output: &str, rendered: &str, next_prompt: &st
 }
 
 #[test]
+fn session_redisplay_controls_surround_host_output() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 4;
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"abcdef\x01"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().point, 0);
+
+    let before_clear = output.lock().unwrap().clone();
+    read.clear_visible_line().unwrap();
+    let after_clear = output.lock().unwrap().clone();
+    assert_eq!(
+        after_clear.matches("> abcdef").count(),
+        before_clear.matches("> abcdef").count()
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"abcdef");
+
+    read.crlf().unwrap();
+    assert!(output.lock().unwrap().ends_with("\r\n"));
+    output.lock().unwrap().push_str("host output\r\n");
+    read.on_new_line().unwrap();
+    let before_redraw = output.lock().unwrap().clone();
+    assert_eq!(
+        before_redraw.matches("> abcdef").count(),
+        before_clear.matches("> abcdef").count()
+    );
+
+    read.force_display_update().unwrap();
+    let final_output = output.lock().unwrap().clone();
+    assert!(final_output.find("host output").unwrap() < final_output.rfind("> abcdef").unwrap());
+    assert_eq!(read.snapshot().unwrap().line, b"abcdef");
+}
+
+#[test]
 fn erase_empty_line_is_opt_in_and_only_applies_to_accept_line() {
     let mut editor = editor(24);
     assert_eq!(

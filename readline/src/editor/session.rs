@@ -432,6 +432,53 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         Ok(())
     }
 
+    /// Clear every visible row occupied by the prompt and edit line without
+    /// changing the buffer. The active read remains pending, so the host can
+    /// write its own terminal output before requesting a redraw.
+    ///
+    /// An I/O error ends the session and triggers terminal cleanup. Calls
+    /// after the read ends fail without output.
+    pub fn clear_visible_line(&mut self) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.cleanup.editor.erase_rendered_line(&mut read.state)?;
+        self.active = Some(read);
+        Ok(())
+    }
+
+    /// Reset display geometry after host output has advanced the terminal to
+    /// a new empty line. This emits no output; use it after writing outside the
+    /// editor and before a subsequent redraw.
+    pub fn on_new_line(&mut self) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        Editor::<T>::reset_display_frame(&mut read.state);
+        self.active = Some(read);
+        Ok(())
+    }
+
+    /// Redraw the current prompt and edit line through the configured backend.
+    /// The line buffer and input state are unchanged.
+    ///
+    /// An I/O error ends the session and triggers terminal cleanup. Calls
+    /// after the read ends fail without output.
+    pub fn force_display_update(&mut self) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.cleanup.editor.render(&mut read.state)?;
+        self.active = Some(read);
+        Ok(())
+    }
+
+    /// Emit CRLF and start a fresh display frame without changing the edit
+    /// buffer. This is useful before host output that should begin on a new row.
+    ///
+    /// An I/O error ends the session and triggers terminal cleanup. Calls
+    /// after the read ends fail without output.
+    pub fn crlf(&mut self) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.cleanup.editor.end_display_output(&mut read.state)?;
+        self.active = Some(read);
+        Ok(())
+    }
+
     /// Synchronously post UTF-8 text below the rendered line, append `\r\n`,
     /// and redraw the prompt and buffer at the same editing position.
     /// Use `\r\n` for internal line breaks and omit cursor-moving controls

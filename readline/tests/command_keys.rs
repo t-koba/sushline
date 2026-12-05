@@ -115,6 +115,39 @@ fn application_command_owns_redisplay_controls() {
 }
 
 #[test]
+fn application_command_clears_wrapped_rows_below_cursor() {
+    fn cleared_rows(clear: bool) -> (usize, Vec<u16>) {
+        struct Clear(bool);
+        impl Hooks for Clear {
+            fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+                if self.0 {
+                    editor.clear_visible_line();
+                }
+            }
+        }
+
+        let mut terminal = MemoryTerminal::with_events(vec![bytes(b"abcdef\x01\x0f\r")]);
+        terminal.columns = 4;
+        let mut editor = editor(terminal);
+        assert_eq!(
+            editor
+                .read_line(Prompt::new(""), &mut Clear(clear))
+                .unwrap(),
+            ReadlineResult::Line(b"abcdef".to_vec())
+        );
+        (
+            editor.terminal().cleared_lines,
+            editor.terminal().moved_down.clone(),
+        )
+    }
+
+    let (baseline_clears, _) = cleared_rows(false);
+    let (clear_calls, moved_down) = cleared_rows(true);
+    assert_eq!(clear_calls, baseline_clears + 2);
+    assert!(moved_down.contains(&1));
+}
+
+#[test]
 fn application_command_on_new_line_resets_wrapped_display_geometry() {
     fn message_rows(after_new_line: bool) -> usize {
         struct NewLineMessage(bool);

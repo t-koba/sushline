@@ -251,8 +251,30 @@ impl Hooks for StatusCommand {
 ```
 
 The editor keeps the edit buffer intact when clearing visible rows and owns
-subsequent redisplay. Hooks stay terminal-silent; the host may emit its own
-output between session events before a later command calls `on_new_line`.
+subsequent redisplay. Hooks stay terminal-silent. For host output between
+session events, use the immediate session operations so no automatic redraw
+intervenes:
+
+```rust,no_run
+use std::io::{self, Write};
+use sushline::readline::{ReadLineSession, TerminalIo};
+
+fn print_status<T: TerminalIo>(
+    read: &mut ReadLineSession<'_, T>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    read.clear_visible_line()?;
+    read.crlf()?;
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(b"status updated\r\n")?;
+    stdout.flush()?;
+    read.on_new_line()?;
+    read.force_display_update()?;
+    Ok(())
+}
+```
+
+Call this only when the application's writer targets the same physical
+terminal as the editor; otherwise use `ReadLineSession::write_message`.
 
 ### Programmable completion
 

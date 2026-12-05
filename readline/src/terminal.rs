@@ -209,6 +209,13 @@ pub trait TerminalIo {
     fn move_up(&mut self, _rows: u16) -> io::Result<()> {
         Ok(())
     }
+    /// Moves the cursor down by `rows` terminal rows without scrolling.
+    ///
+    /// The default emits ANSI CSI cursor-down; backends with a different
+    /// terminal protocol can override it.
+    fn move_down(&mut self, rows: u16) -> io::Result<()> {
+        self.write_bytes(escape::move_down(rows).as_bytes())
+    }
     /// Emits a visible bell.
     fn visible_bell(&mut self) -> io::Result<()> {
         self.write(escape::VISIBLE_BELL)
@@ -651,6 +658,10 @@ impl TerminalIo for Terminal {
 
     fn move_up(&mut self, rows: u16) -> io::Result<()> {
         self.write_bytes(escape::move_up(rows).as_bytes())
+    }
+
+    fn move_down(&mut self, rows: u16) -> io::Result<()> {
+        self.write_bytes(escape::move_down(rows).as_bytes())
     }
 
     fn visible_bell(&mut self) -> io::Result<()> {

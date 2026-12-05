@@ -18,6 +18,9 @@ use super::host_readline;
 /// The documented oracle host version.
 const REQUIRED_BASH_VERSION: (u32, u32) = (5, 3);
 
+/// The Readline patch level configured for the oracle; CI verifies its source pin.
+const REQUIRED_READLINE_PATCHLEVEL: &str = "6";
+
 /// The host probe, computed once per test binary.
 static BASELINE: OnceLock<()> = OnceLock::new();
 
@@ -53,21 +56,41 @@ fn probe() -> Result<String, String> {
         }
     }
     match host_readline::host_readline_identity() {
-        Some(identity) if host_readline::is_documented(identity.release) => Ok(format!(
-            "the oracle host is GNU Bash {}.{} carrying Readline {}{}{}",
-            REQUIRED_BASH_VERSION.0,
-            REQUIRED_BASH_VERSION.1,
-            identity.release,
-            identity.note(),
-            if host_readline::host_carries(host_readline::MEASURED_RELEASE) {
-                String::new()
+        Some(identity) if host_readline::is_documented(identity.release) => {
+            let patchlevel = if host_readline::host_carries(host_readline::MEASURED_RELEASE) {
+                let patchlevel = std::env::var("READLINE_ORACLE_PATCHLEVEL").map_err(|_| {
+                    format!(
+                        "the Readline 8.3 oracle host must declare patch level {}; CI verifies it from the source pins",
+                        REQUIRED_READLINE_PATCHLEVEL
+                    )
+                })?;
+                if patchlevel != REQUIRED_READLINE_PATCHLEVEL {
+                    return Err(format!(
+                        "the Readline 8.3 oracle host must declare patch level {}, found READLINE_ORACLE_PATCHLEVEL={patchlevel}",
+                        REQUIRED_READLINE_PATCHLEVEL
+                    ));
+                }
+                format!(" patch level {patchlevel}")
             } else {
-                format!(
-                    "; the cases measured on Readline {} report nothing",
-                    host_readline::MEASURED_RELEASE
-                )
-            }
-        )),
+                String::new()
+            };
+            Ok(format!(
+                "the oracle host is GNU Bash {}.{} carrying Readline {}{}{}{}",
+                REQUIRED_BASH_VERSION.0,
+                REQUIRED_BASH_VERSION.1,
+                identity.release,
+                patchlevel,
+                identity.note(),
+                if host_readline::host_carries(host_readline::MEASURED_RELEASE) {
+                    String::new()
+                } else {
+                    format!(
+                        "; the cases measured on Readline {} report nothing",
+                        host_readline::MEASURED_RELEASE
+                    )
+                }
+            ))
+        }
         Some(identity) => Err(format!(
             "the oracle host must carry a Readline the compatibility document covers, found Readline {}",
             identity.release
@@ -81,8 +104,10 @@ fn probe() -> Result<String, String> {
 
 /// Stop the oracle suite unless the host is the documented GNU Bash 5.3.
 ///
-/// The mismatch is reported once, on standard error, and the whole suite
-/// stops, so no oracle case reports success against another host.
+/// Readline 8.3 hosts must also declare the configured patch level; CI
+/// verifies that declaration from the pinned source patches. The mismatch is
+/// reported once, on standard error, and the suite stops rather than reporting
+/// evidence against another host.
 pub(super) fn require_oracle_host() {
     BASELINE.get_or_init(|| {
         let mut stderr = std::io::stderr();

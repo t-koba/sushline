@@ -6,12 +6,13 @@ It started as the line editor for
 [Sushi shell, a.k.a. Sush](https://github.com/shellgei/rusty_bash), and its
 public API is designed for Rust embedders.
 
-The compatibility target is GNU Readline 8.3 patch level 0 and the GNU
+The compatibility target is GNU Readline 8.3 patch level 6 and the GNU
 History Library behavior in that baseline. PTY oracle probes use GNU Bash 5.3
-as a runtime host for Readline/History behavior, and the oracle harness checks
-that host version and the Readline release the host carries; these are Bash
-runtime observations, not proof of the Readline version reported by other host
-tooling.
+as a runtime host for Readline/History behavior. The harness checks the host
+version, Readline release, and configured patch level. CI establishes patch
+level 6 from verified sources, since the runtime release number does not
+identify a patch level; the oracle suite requires the patch-level declaration
+for 8.3, and the CI installer verifies the source pins before tests run.
 Bash language, shell runtime, and builtin compatibility are not Sushline goals.
 Sushline is an independent Rust implementation and does not include Readline
 source code.
@@ -164,8 +165,8 @@ Windows filename and UNC paths, editor completion, locale defaults, and
 C-locale history search. It also type-checks the default-feature oracle target
 without running GNU fixtures. These are targeted Windows checks, not a full
 workspace test run or a broad GNU compatibility claim. `ci / oracle` builds or
-restores and validates the
-same digest-pinned Readline 8.3 and Bash 5.3, runs `Run the oracle suite`, and
+restores and validates digest-pinned Readline 8.3 patch level 6 and Bash 5.3
+patch level 0, runs `Run the oracle suite`, and
 runs the mixed full-file late-timestamp Rust/GNU comparison. Its required
 `pinned-readline-8.3-full-file-comparison` artifact contains
 `history_full_late_record.out`, `history_rust_full_late_record.out`, and

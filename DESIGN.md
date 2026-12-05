@@ -607,12 +607,14 @@ The embedder supplies:
 ## Test Structure
 
 Unit tests cover internal behavior. PTY oracle tests compare observable
-Readline and History behavior against a GNU Bash 5.3 host; the Readline the
-host carries is read from the release number its image holds, so the oracle
-evidence names the Readline release it was measured on and stops on a release
-the compatibility document does not cover. The oracle suite requires that host
-on `PATH` and stops without evidence on any other host. Its test
-targets are behind the `oracle` feature of the `readline` crate, so a host
+Readline and History behavior against GNU Bash 5.3 on `PATH`. CI uses Bash 5.3
+patch level 0 linked to Readline 8.3 patch level 6. The installer verifies the
+base tarball, ordered patch series, and final source patch level; the runtime
+probe checks the host version, the Readline release number where readable, and
+the configured patch level. The runtime release number does not identify a patch
+level; CI verifies the patch sources and the oracle gate refuses another
+configured level. The test targets are behind the `oracle` feature of the
+`readline` crate, so a host
 without that Bash can run the rest of the suite with
 `cargo test --workspace --no-default-features`. Embedding-program tests should
 focus on application state, completion builtins, prompt expansion, and history

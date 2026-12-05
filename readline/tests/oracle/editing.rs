@@ -1272,7 +1272,7 @@ fn bash_readline_and_sushline_accept_same_transpose_words_edit() {
 
 #[test]
 fn bash_readline_and_sushline_transpose_words_from_inside_word() {
-    // GNU 8.3-p0 paired PTY on `alpha three`: offset 1 keeps the line and
+    // GNU Readline 8.3 patch level 6 paired PTY on `alpha three`: offset 1 keeps the line and
     // rings, offset 7 swaps whole words without a bell.
     for (name, forward, expected, bells) in [
         ("inside_first", 1, "alpha three", 1),
@@ -20322,60 +20322,60 @@ fn bash_readline_and_sushline_multibyte_char_search_hit_after_search_nul_freeze(
     }
 }
 
-/// GNU 8.3-p0 reprints a multibyte prompt from column 0 after unterminated
-/// output leaves the cursor off that column, but does not clear the first
-/// copy's tail; a stray multibyte glyph remains. Sushline clears the tail.
-/// The fixture pins accepted-line parity and Sushline's clean screen.
+/// Readline 8.3 patch 004 fixes the p0 reprint decision for a multibyte
+/// prompt after unterminated output. GNU retains the preceding text; Sushline
+/// redraws from column zero. Both leave a clean prompt row and accept the line.
 #[test]
 fn bash_and_sushline_reprint_prompt_after_unterminated_output() {
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+
     require_oracle_host();
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the prompt-reprint fixture requires Readline 8.3 patch level 6");
+        return;
+    }
     let env = [("LC_ALL", "C.UTF-8")];
-    // A multibyte glyph immediately before the invisible run is the shape
-    // GNU's p0 reprint decision mishandles.
+    // A multibyte glyph immediately before the invisible run exercises the
+    // prompt shape that left a stray glyph on Readline 8.3 patch level 0.
     let prompt = "SUSHLINE_READY>\u{20ac}\u{1}\u{1b}[0m\u{2} ";
     let keys = b"X\r\r";
-    let bash = run_bash_readline_with_prompt(
-        keys,
-        prompt,
-        "abc",
-        &env,
-        portable_pty::PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    );
-    let sushline = run_sushline_harness_with_prompt(
-        keys,
-        prompt,
-        "abc",
-        &env,
-        portable_pty::PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    );
-    assert_eq!(
-        bash.matches("SUSHLINE_READY>").count(),
-        2,
-        "the p0 prompt-reprint path must be exercised: {bash:?}"
-    );
-    assert!(
-        bash.contains("\rSUSHLINE_READY>"),
-        "GNU must reprint from column 0: {bash:?}"
-    );
-    assert_eq!(accepted_line(&bash).as_deref(), Some("X"));
-    assert_eq!(accepted_line(&sushline).as_deref(), Some("X"));
-    let mut screen = Screen::new(24, 80);
-    screen.feed(sushline.as_bytes());
-    assert_eq!(
-        screen.rows_text()[0].trim_end(),
-        "SUSHLINE_READY>\u{20ac} X",
-        "Sushline must leave no stale prompt tail: {sushline:?}"
-    );
+    let prelude = "abc";
+    let size = portable_pty::PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    for (editor, output) in [
+        (
+            "Bash",
+            run_bash_readline_with_prompt(keys, prompt, prelude, &env, size),
+        ),
+        (
+            "Sushline",
+            run_sushline_harness_with_prompt(keys, prompt, prelude, &env, size),
+        ),
+    ] {
+        assert!(output.contains(READY_PROMPT), "{editor}: {output:?}");
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some("X"),
+            "{editor}: {output:?}"
+        );
+        let mut screen = Screen::new(24, 80);
+        screen.feed(output.as_bytes());
+        let rows = screen.rows_text();
+        let row = rows[0].trim_end();
+        let expected_row = if editor == "Bash" {
+            format!("{prelude}SUSHLINE_READY>\u{20ac} X")
+        } else {
+            "SUSHLINE_READY>\u{20ac} X".to_string()
+        };
+        assert_eq!(
+            row, expected_row,
+            "{editor} must preserve the fixture's prompt placement without a stale tail: {output:?}"
+        );
+    }
 }
 
 #[test]
@@ -20389,8 +20389,7 @@ fn bash_and_sushline_long_wrapped_prompt_with_invisible_prefix_accepts_line() {
         pixel_height: 0,
     };
     // About 240 wrapped rows at this width, with a leading invisible escape
-    // run. Both p0 editors complete an edit at this length; the separate
-    // abort-threshold fixture pins the shape that GNU alone cannot handle.
+    // run. Compare the visible tail as well as the accepted edit at this size.
     let prompt = format!(
         "SUSHLINE_READY>\u{1}\u{1b}[31m\u{2}{}",
         "P".repeat(260 * 11)
@@ -20418,29 +20417,42 @@ fn bash_and_sushline_long_wrapped_prompt_with_invisible_prefix_accepts_line() {
 }
 
 #[test]
-fn gnu_prompt_above_wrap_limit_aborts_while_sushline_accepts() {
+fn bash_and_sushline_accept_prompt_above_former_wrap_limit() {
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+
     require_oracle_host();
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the long-prompt fixture requires Readline 8.3 patch level 6");
+        return;
+    }
+    let env = [("LC_ALL", "C.UTF-8")];
     let size = portable_pty::PtySize {
         rows: 24,
         cols: 12,
         pixel_width: 0,
         pixel_height: 0,
     };
-    // 268 wrapped rows at 12 columns. The pinned p0 oracle aborts while
-    // rendering this prompt; Sushline completes the same edit.
+    // 268 wrapped rows at 12 columns. Readline 8.3 patch 005 fixes the
+    // abort this prompt triggered at patch level 0.
     let prompt = format!("SUSHLINE_READY>\u{1}\u{1b}[31m\u{2}{}", "P".repeat(3200));
-    let (status, bash) = run_bash_prompt_length_probe(&prompt, size);
-    assert_eq!(
-        status.as_ref().map(ToString::to_string).as_deref(),
-        Some("Terminated by Aborted"),
-        "GNU must abort on this prompt, not wait for input or exit otherwise: status={status:?} output={bash:?}"
-    );
-    let sushline =
-        run_sushline_harness_with_prompt(b"X\r\r", &prompt, "", &[("LC_ALL", "C.UTF-8")], size);
-    assert!(
-        sushline.contains("SUSHLINE_ACCEPTED:X"),
-        "Sushline must complete the long-prompt edit: {sushline:?}"
-    );
+    let keys = b"X\r\r";
+    for (editor, output) in [
+        (
+            "Bash",
+            run_bash_readline_with_prompt(keys, &prompt, "", &env, size),
+        ),
+        (
+            "Sushline",
+            run_sushline_harness_with_prompt(keys, &prompt, "", &env, size),
+        ),
+    ] {
+        assert!(output.contains(READY_PROMPT), "{editor}: {output:?}");
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some("X"),
+            "{editor} must complete the long-prompt edit: {output:?}"
+        );
+    }
 }
 
 /// GNU's isearch search loop fails as soon as the query is empty

@@ -6,7 +6,9 @@
 //! which case the release number is part of the host's own image, or
 //! dynamically, in which case it is part of the shared library the host
 //! loads. This module reads the release number out of whichever ELF image
-//! carries it, so the version travels with the evidence.
+//! carries it, so the release travels with the evidence. These signals do
+//! not distinguish patch levels: CI establishes its exact Readline 8.3
+//! patch level 6 baseline from the verified tarball and official patch series.
 //!
 //! A program that links Readline statically keeps the release number in its
 //! own symbol table, and it holds the number in the dynamic symbol table
@@ -61,8 +63,8 @@ impl ReadlineVersion {
 
 /// The Readline releases the compatibility document's evidence covers.
 ///
-/// The reference host carries Readline 8.3, the release the document
-/// targets, and the CI-built host is built against that release as well.
+/// The CI reference host links Readline 8.3 patch level 6. This probe only
+/// checks `major.minor`; it does not certify that a local host has those patches.
 /// The 8.2 release is covered too, because the claim about the library's
 /// output stream was measured on it. A host that carries another release is
 /// not a host the document describes, so the oracle suite stops on it
@@ -79,8 +81,7 @@ pub(super) fn is_documented(version: ReadlineVersion) -> bool {
 
 /// The Readline release the host's rendering evidence was measured on.
 ///
-/// The reference host carries Readline 8.3, the release the document
-/// targets, and the pending argument indicator it draws takes the place of
+/// On the Readline 8.3 reference host the pending argument indicator replaces
 /// the prompt, while the 8.2 release leaves the prompt on the screen, so a
 /// case that compares that rendering states the release it needs.
 pub(super) const MEASURED_RELEASE: ReadlineVersion = ReadlineVersion { major: 8, minor: 3 };

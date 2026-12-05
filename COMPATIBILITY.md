@@ -7,15 +7,19 @@
 
 ## Target and API
 
-Sushline targets the observable behavior of GNU Readline **8.3 patch level 0**
+Sushline targets the observable behavior of GNU Readline **8.3 patch level 6**
 and the GNU History Library in that release. It is an independent, pure Rust
 implementation. `sushline::readline` provides the editor and application hooks;
 `sushline::history` provides Rust-owned history state, file I/O, and expansion.
 Compatibility is about behavior through these APIs, not source or binary
 compatibility with the C libraries.
 
-GNU Bash **5.3** is the runtime host for the pseudo-terminal (PTY) comparisons.
-Those comparisons observe the tested host and the Readline release it carries.
+CI runs the pseudo-terminal (PTY) comparisons on GNU Bash **5.3 patch level 0**
+linked to the installed Readline 8.3 patch level 6 library, not Bash's bundled
+copy. The [oracle installer](.github/scripts/install-readline-oracle.sh) applies
+GNU patches 001–006 in order, verifies each source digest, and checks the final
+source patch level. The runtime Readline version signals identify the release
+(8.3), not the patch level; for CI, the source pins establish the patch level.
 For commands that Bash registers itself, such as `magic-space` and
 `history-expand-line`, the reference is Bash's editor command, not a standalone
 GNU Readline command. Sushline is not a Bash implementation.
@@ -630,8 +634,12 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
 - **Input and display.** Lines remain byte-oriented, including invalid UTF-8
   and byte edits inside a character. Sushline's redraw strategy can differ in
   cursor placement, emitted bytes, and timing; exact redisplay parity is not
-  promised. It avoids some observed GNU 8.3-p0 failure modes, including stale
-  prompt tails and a very long wrapped prompt abort.
+  promised. The PTY fixtures check a clean prompt tail and accepted input after
+  a specific unterminated-output prelude (GNU patch 004), and accepted input
+  for a specific long wrapped prompt that previously aborted GNU (patch 005).
+  A separate fixture checks one wrapped prompt with invisible runs after PTY
+  growth; this is not general resize or redisplay-byte parity. Readline 8.3
+  patch 006 also recomputes wrapped-prompt metadata on every handled `SIGWINCH`.
 - **Embedding and terminal policy.** Rust embedding paths and remaining gaps
   are mapped in [Embedding API map](#embedding-api-map). On Unix, a caught
   SIGINT is redelivered to the saved disposition by default; the application can

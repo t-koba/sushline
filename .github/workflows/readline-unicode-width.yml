@@ -8,6 +8,7 @@ permissions:
 
 env:
   READLINE_ORACLE_VERSION: "8.3"
+  READLINE_ORACLE_PATCHLEVEL: "6"
   READLINE_ORACLE_SHA256: fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc
   READLINE_ORACLE_CONFIGURE_FLAGS: "--with-shared-termcap-library"
 
@@ -23,7 +24,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sushline/readline-oracle
-          key: readline-${{ runner.os }}-${{ env.READLINE_ORACLE_VERSION }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-configure-accepted-v1
+          key: readline-${{ runner.os }}-${{ env.READLINE_ORACLE_VERSION }}-p${{ env.READLINE_ORACLE_PATCHLEVEL }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-configure-accepted-v1-${{ hashFiles('.github/scripts/install-readline-oracle.sh') }}
       - name: Install the pinned Readline release
         run: bash .github/scripts/install-readline-oracle.sh
       - name: Measure Unicode cell widths against the pinned release
@@ -50,7 +51,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sushline/readline-oracle
-          key: readline-${{ runner.os }}-${{ env.READLINE_ORACLE_VERSION }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-configure-accepted-v1
+          key: readline-${{ runner.os }}-${{ env.READLINE_ORACLE_VERSION }}-p${{ env.READLINE_ORACLE_PATCHLEVEL }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-configure-accepted-v1-${{ hashFiles('.github/scripts/install-readline-oracle.sh') }}
           fail-on-cache-miss: true
       - name: Require an exact cache hit
         env:

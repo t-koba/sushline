@@ -1,66 +1,79 @@
 #!/usr/bin/env bash
 set -euo pipefail
 prefix="$HOME/.cache/sushline/readline-oracle"
-# The configuration the build is configured with is part of the
-# identity of the evidence, so it is recorded next to the library
-# it built. A cached library that was built with another
-# configuration is rebuilt, so the job never measures a build it
-# did not configure.
-marker="$prefix/build-configuration"
-configure_flags=(--prefix="$prefix" "$READLINE_ORACLE_CONFIGURE_FLAGS")
-# This identity prevents a cached build from before the configure
-# acceptance check from being reused as if it had passed the check.
-configure_identity="configure-accepted-v1 ${configure_flags[*]}"
-recorded=""
-if [ -f "$marker" ]; then
-  recorded=$(cat "$marker")
+# GNU's Readline 8.3 patch series, in order from readline83-001 to -006.
+patch_sha256=(
+  21f0a03106dbe697337cd25c70eb0edbaa2bdb6d595b45f83285cdd35bac84de
+  e27364396ba9f6debf7cbaaf1a669e2b2854241ae07f7eca74ca8a8ba0c97472
+  72dee13601ce38f6746eb15239999a7c56f8e1ff5eb1ec8153a1f213e4acdb29
+  1f189c4566aa35950964647b9ec3be1a821e42b86048129c63eb7f9d4d2f5a74
+  5481adbe161c9f6ba972c74db9e18c7aa351d3df3035cc4a673a1aa06247d1c6
+  4ebd261a608287796e171af0ea9af5a1e3122e46672accda2484b6698c47c1a4
+)
+if [[ "$READLINE_ORACLE_VERSION" != 8.3 || "$READLINE_ORACLE_PATCHLEVEL" != "${#patch_sha256[@]}" ]]; then
+  echo "no pinned patch series for Readline $READLINE_ORACLE_VERSION patch level $READLINE_ORACLE_PATCHLEVEL" >&2
+  exit 1
 fi
-if [ ! -f "$prefix/lib/libreadline.so" ] || [ "$recorded" != "$configure_identity" ]; then
-  # This build needs the terminal-capability headers and library. The
-  # runner image ships without package lists, so the index is
-  # refreshed before the install.
-  sudo apt-get update
-  sudo apt-get install -y libncurses-dev
-  curl -fsSL \
+
+configure_flags=(--prefix="$prefix" "$READLINE_ORACLE_CONFIGURE_FLAGS")
+configure_identity="configure-accepted-v1 ${configure_flags[*]}"
+source_identity="$READLINE_ORACLE_VERSION-p$READLINE_ORACLE_PATCHLEVEL $READLINE_ORACLE_SHA256 ${patch_sha256[*]}"
+configuration_marker="$prefix/build-configuration"
+source_marker="$prefix/build-source"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+fetch_pinned() {
+  local url=$1 digest=$2 file="$work/${1##*/}"
+  curl -fsSL --proto '=https' --proto-redir '=https' \
     --connect-timeout 20 \
     --max-time 300 \
     --retry 5 \
     --retry-connrefused \
     --retry-delay 2 \
     --retry-max-time 240 \
-    -o /tmp/readline-$READLINE_ORACLE_VERSION.tar.gz \
-    https://ftp.gnu.org/gnu/readline/readline-$READLINE_ORACLE_VERSION.tar.gz
-  echo "$READLINE_ORACLE_SHA256  /tmp/readline-$READLINE_ORACLE_VERSION.tar.gz" | sha256sum --check --strict
-  tar -xzf /tmp/readline-$READLINE_ORACLE_VERSION.tar.gz -C /tmp
-  cd /tmp/readline-$READLINE_ORACLE_VERSION
-  # The prefix the job installs into, and the options the
-  # configuration names. The configuration is part of the
-  # evidence's identity, because the oracle compares redisplay
-  # bytes, so the build is configured with the named options
-  # instead of the release's defaults, and the library it comes
-  # out with is checked after the build.
-  # The configuration the job names is the configuration the
-  # build is given, and a configure that does not recognize an
-  # option reports it and carries on, so the configure's own
-  # report is checked and a build that ignored an option stops
-  # the job.
-  ./configure "${configure_flags[@]}" 2>&1 | tee /tmp/readline_configure.log
-  if grep -q 'unrecognized options' /tmp/readline_configure.log; then
+    -o "$file" "$url"
+  printf '%s  %s\n' "$digest" "$file" | sha256sum --check --strict
+}
+
+# The ABI release number cannot distinguish patch levels. A cache hit must
+# carry the source and configuration identities recorded by a checked build.
+if [ ! -f "$prefix/lib/libreadline.so" ] ||
+   [ "$(cat "$configuration_marker" 2>/dev/null)" != "$configure_identity" ] ||
+   [ "$(cat "$source_marker" 2>/dev/null)" != "$source_identity" ]; then
+  rm -f "$source_marker"
+  # The runner ships without package lists; refresh them before installing
+  # the terminal-capability headers needed by the build.
+  sudo apt-get update
+  sudo apt-get install -y libncurses-dev
+  gnu=https://ftp.gnu.org/gnu/readline
+  tarball="readline-$READLINE_ORACLE_VERSION.tar.gz"
+  fetch_pinned "$gnu/$tarball" "$READLINE_ORACLE_SHA256"
+  tar -xzf "$work/$tarball" -C "$work"
+  cd "$work/readline-$READLINE_ORACLE_VERSION"
+  for i in "${!patch_sha256[@]}"; do
+    printf -v patch_name 'readline83-%03d' "$((i + 1))"
+    fetch_pinned "$gnu/readline-$READLINE_ORACLE_VERSION-patches/$patch_name" "${patch_sha256[i]}"
+    patch --batch --forward --fuzz=0 -p0 < "$work/$patch_name"
+  done
+  if [ "$(grep -Ev '^[[:space:]]*(#.*)?$' patchlevel)" != "$READLINE_ORACLE_PATCHLEVEL" ]; then
+    echo "the patched Readline source must have patch level $READLINE_ORACLE_PATCHLEVEL" >&2
+    exit 1
+  fi
+  # Configure can warn and continue after ignoring an option. Do not cache
+  # such a build as the requested terminal configuration.
+  ./configure "${configure_flags[@]}" 2>&1 | tee "$work/configure.log"
+  if grep -q 'unrecognized options' "$work/configure.log"; then
     echo "the pinned Readline configure did not accept: ${configure_flags[*]}" >&2
     exit 1
   fi
   make -j"$(nproc)"
   make install
-  # The configuration the library was built with is recorded, so
-  # the next run knows which build it is looking at.
-  printf '%s\n' "$configure_identity" > "$marker"
 fi
 echo "readline_configuration=${configure_flags[*]}"
 echo "readline_configure_check=configure-accepted-v1"
-# The release the compatibility document names is the release the
-# library carries, so a build of another release cannot pass as
-# the pinned one.
-cat > /tmp/readline_release.c <<'PROBE'
+# Check the release of the library the probe actually loads.
+cat > "$work/release.c" <<'PROBE'
 #include <stdio.h>
 
 extern int rl_readline_version;
@@ -70,25 +83,24 @@ int main(void) {
     return 0;
 }
 PROBE
-cc -o /tmp/readline_release /tmp/readline_release.c \
+cc -o "$work/release" "$work/release.c" \
   -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lreadline
-release=$(/tmp/readline_release)
+# The CI shell can export shell options that the ldd script does not support.
+loader_report=$(env -u SHELLOPTS ldd "$work/release")
+if ! grep -Fq "=> $prefix/lib/libreadline.so." <<< "$loader_report"; then
+  echo "the release probe did not load the pinned Readline library" >&2
+  exit 1
+fi
+release=$("$work/release")
 echo "readline_release=$release"
 test "$release" = "$READLINE_ORACLE_VERSION"
-# The terminal library the built library was linked against is
-# part of the evidence's identity, so the build is checked to
-# link a terminal-capability library. A build that came out
-# without one is named and stops the job. The release links
-# whichever of them its own detection found, so the check accepts
-# the family and the job log names the one that was linked.
-#
-# The loader is a shell script of its own, and the shell that runs
-# this step exports the options it runs with, which makes that
-# script fail on a variable it leaves unset, so the loader is
-# asked without them.
-loader_report=$(env -u SHELLOPTS ldd "$prefix/lib/libreadline.so")
 echo "$loader_report"
 if ! printf '%s\n' "$loader_report" | grep -E 'libtinfo|libncurses|libtermcap'; then
   echo "the pinned Readline build did not link a terminal-capability library" >&2
   exit 1
 fi
+
+# Record the identities only after the install and its checks succeed.
+printf '%s\n' "$configure_identity" > "$configuration_marker"
+printf '%s\n' "$source_identity" > "$source_marker"
+echo "readline_patchlevel=$READLINE_ORACLE_PATCHLEVEL"

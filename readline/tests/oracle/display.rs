@@ -1348,6 +1348,32 @@ fn screen_tab_clamps_to_the_right_margin_without_an_in_range_stop() {
     assert_eq!(screen.cursor(), (1, 2));
 }
 
+fn prefix_through_unique_byte(bytes: &[u8], marker: u8) -> Option<&[u8]> {
+    let mut positions = bytes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, byte)| (*byte == marker).then_some(index));
+    let marker = positions.next()?;
+    if positions.next().is_some() {
+        return None;
+    }
+    Some(&bytes[..=marker])
+}
+
+#[test]
+fn pre_enter_checkpoint_keeps_carriage_return_before_marker() {
+    use super::screen::Screen;
+
+    // The CR may arrive in a different PTY read from the cursor move.
+    let mut output = b"\x1b[2G".to_vec();
+    output.extend_from_slice(b"\r\x07\r\n");
+    let frame = prefix_through_unique_byte(&output, b'\x07').expect("unique bell checkpoint");
+
+    let mut screen = Screen::new(2, 24);
+    screen.feed(frame);
+    assert_eq!(screen.cursor(), (0, 0));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
@@ -1398,11 +1424,11 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
         command.env_remove("COLUMNS");
         command.env_remove("LINES");
 
-        // Capture the settled editing frame before Enter adds its own CRLF.
-        let cursor_marker = if bash { "\x08" } else { "\x1b[2G" };
+        // Ctrl-H at point zero rings without changing the line. Its BEL
+        // acknowledges Ctrl-A's edit frame before Enter adds its own CRLF.
         let (output, before_enter) = run_pty_steps_with_final_checkpoint(
             command,
-            &[("> ", b"x"), ("x", b"\x01"), (cursor_marker, b"\r")],
+            &[("> ", b"x"), ("x", b"\x01\x08"), ("\x07", b"\r")],
             root.path(),
             size,
         );
@@ -1412,8 +1438,10 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
             Some("x".to_string()),
             "Bash={bash}: {output_text:?}"
         );
+        let pre_enter = prefix_through_unique_byte(&output[..before_enter], b'\x07')
+            .expect("unique bell checkpoint");
         let mut screen = Screen::new(8, 24);
-        screen.feed(&output[..before_enter]);
+        screen.feed(pre_enter);
         let rows = screen.rows_text();
         let input_row = rows
             .iter()

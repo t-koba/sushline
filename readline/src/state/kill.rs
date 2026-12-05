@@ -1,6 +1,6 @@
 use super::{EditorState, repeat};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct KillRingState {
     pub(crate) kill_ring: Vec<Vec<u8>>,
     pub(crate) last_was_kill: bool,

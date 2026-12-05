@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ pub struct MemoryTerminal {
     pub read_from: Option<Mutex<Box<EventReader>>>,
     pub fail_on_write: Option<&'static str>,
     pub fail_on_write_bytes: Option<&'static [u8]>,
+    pub shared_fail: Option<Arc<AtomicBool>>,
     pub restores: usize,
     pub out: String,
     shared_out: Option<Arc<Mutex<String>>>,
@@ -69,6 +71,7 @@ impl MemoryTerminal {
             read_from: None,
             fail_on_write: None,
             fail_on_write_bytes: None,
+            shared_fail: None,
             restores: 0,
             out: String::new(),
             shared_out: None,
@@ -122,6 +125,13 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn write(&mut self, text: &str) -> io::Result<()> {
+        if self
+            .shared_fail
+            .as_ref()
+            .is_some_and(|failed| failed.load(Ordering::Relaxed))
+        {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         if self.fail_on_write == Some(text) {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
@@ -130,6 +140,13 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self
+            .shared_fail
+            .as_ref()
+            .is_some_and(|failed| failed.load(Ordering::Relaxed))
+        {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         if self.fail_on_write_bytes == Some(bytes) {
             return Err(io::ErrorKind::BrokenPipe.into());
         }

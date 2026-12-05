@@ -4,7 +4,7 @@ use crate::completion::{CompletionResponse, CompletionType};
 
 use super::LastYankArgState;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct CompletionState {
     pub(crate) display: Option<CompletionDisplay>,
     pub(crate) last_completion: Option<CompletionResponse>,
@@ -13,7 +13,7 @@ pub(crate) struct CompletionState {
     pub(crate) last_yank_arg: Option<LastYankArgState>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CompletionAttemptState {
     pub(crate) completion_type: CompletionType,
     pub(crate) line: Vec<u8>,

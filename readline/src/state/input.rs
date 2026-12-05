@@ -1,7 +1,7 @@
 use super::EditorState;
 use std::ops::Range;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct InputState {
     pub(crate) quoted_insert: bool,
     /// Remaining raw bytes for a negative-count quoted insert.
@@ -63,7 +63,7 @@ impl InputState {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum ReplaceEscape {
     /// An ignored replacement ESC is waiting for the next event or timeout.
     Prefix(Option<u8>),
@@ -113,7 +113,7 @@ impl<'a> KeyBytes<'a> {
 }
 
 /// A key sequence under lookup. Only translated input needs extra storage.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct PendingKey {
     bytes: Vec<u8>,
     raw: Vec<u8>,
@@ -168,7 +168,7 @@ impl PendingKey {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct PendingNamedCommand {
     pub(crate) query: String,
     pub(crate) invoking_key: Option<u8>,

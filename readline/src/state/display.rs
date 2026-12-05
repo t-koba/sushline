@@ -2,7 +2,7 @@ use crate::buffer::LineBuffer;
 use crate::prompt::Prompt;
 use crate::terminal::TerminalSize;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct DisplayState {
     pub(crate) horizontal: crate::display::horizontal::HorizontalViewport,
     pub(crate) line_hint: Option<RenderedLineHint>,
@@ -20,7 +20,7 @@ pub(crate) struct DisplayState {
 }
 
 /// A suffix from the most recent successful redraw and the exact input it describes.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct RenderedLineHint {
     pub(crate) source_line: Vec<u8>,
     pub(crate) source_point: usize,

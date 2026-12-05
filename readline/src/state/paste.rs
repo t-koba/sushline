@@ -1,4 +1,4 @@
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct BracketedPasteState {
     pub(crate) bracketed_paste: bool,
     pub(crate) bracketed_paste_start: Option<usize>,

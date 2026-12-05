@@ -27,7 +27,7 @@ use undo::UndoState;
 pub(crate) use vi::*;
 
 /// Composition inherited from a universal-argument no-op on an explicit count.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumericArgComposition {
     None,
     /// The no-op was seen, but no multiplier has followed it.
@@ -36,7 +36,7 @@ pub(crate) enum NumericArgComposition {
     Chained,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumericArgLiteralTail {
     None,
     /// Subsequent bare argument keys insert as text.
@@ -60,6 +60,7 @@ pub(crate) struct CommittedHistoryEdit {
     pub(crate) modified: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct EditorState {
     pub(crate) prompt: Prompt,
     pub(crate) buffer: LineBuffer,

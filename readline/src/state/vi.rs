@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::EditorState;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ViModeState {
     pub(crate) pending_char_search: Option<CharSearchMode>,
     /// Numeric count for both named character-search commands and vi

@@ -126,7 +126,7 @@ pub struct CommandEditor {
     pub(crate) invocation_key: Vec<u8>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum CommandOperation {
     InsertText(Vec<u8>),
     Message(String),

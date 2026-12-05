@@ -188,6 +188,23 @@ not borrow the session, so it can be kept while suspending a read or running a
 nested interaction. `write_message` remains the separate path for persistent
 host output below the line.
 
+`ReadLineSession::save_state` checkpoints the active read without consuming it,
+and `restore_state` restores that checkpoint. The `SavedReadLineState` token is
+opaque, single-use, and not `Clone`: it owns the read's full semantic editor
+state plus the active keymap, the effective `editing-mode` setting, and the
+history cursor, tied to the originating editor and active read generation
+(including across `suspend`/`resume`). Restoring on another editor or read, or
+after the read ended, fails before mutating state. A successful restore replaces
+the saved state, keymap/mode, and history cursor, adjusting saved indexes if
+older history entries were removed. It syncs persistent kill, macro, and search
+memories from the restored state, invalidates stale rendered rows, and redraws
+editor-owned output; a redraw failure ends the session with terminal cleanup.
+The checkpoint
+leaves host input/event queues, macro replay, deadlines, terminal modes, and
+screen geometry untouched: `SuspendedReadLine` remains the sole owner of those,
+so `save` → `suspend` → nested read → `resume` → `restore` keeps suspension's
+queued order while the token restores the outer line.
+
 ### Input, idle, timeout, and signal hooks
 
 `Hooks::input_available_hook` reports input already delivered to the editor.

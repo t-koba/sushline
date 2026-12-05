@@ -83,6 +83,37 @@ pub struct ReadLineSnapshot<'a> {
     pub pending_key_sequence: &'a [u8],
 }
 
+/// Opaque, single-use checkpoint of an active host-driven read.
+///
+/// Capture it with [`ReadLineSession::save_state`] and restore it with
+/// [`ReadLineSession::restore_state`]. The token owns a clone of the read's
+/// full semantic editor state plus the active keymap, the effective
+/// `editing-mode` setting, and the history cursor. It is tied to the
+/// originating [`Editor`] and active read generation, including across
+/// [`ReadLineSession::suspend`] and [`SuspendedReadLine::resume`]: restoring
+/// on another editor, another read, or after the read ended fails before
+/// mutating any editor state. The token is single-use and cannot be cloned;
+/// restoring consumes it.
+///
+/// Restoring replaces the saved editor state, keymap/mode, and history cursor,
+/// adjusting saved indexes if older entries were removed. It syncs the
+/// editor's persistent kill, macro, and search memories from the restored
+/// state, invalidates stale geometry, and redraws editor-owned output. It leaves
+/// host input and event
+/// queues, macro replay, deadlines, terminal modes, and screen geometry to
+/// their owners: [`SuspendedReadLine`] remains the sole owner of pending
+/// input, pending events, macro replay, the initial line, deadlines, terminal
+/// modes, and screen-size state, so a checkpoint composes with suspend/resume
+/// without replaying or dropping nested input.
+pub struct SavedReadLineState {
+    state: super::EditorState,
+    keymap: crate::keymap::KeyMapName,
+    editing_mode: Option<String>,
+    history_cursor: HistoryCursorState,
+    editor_id: u64,
+    read_id: u64,
+}
+
 impl<T: TerminalIo> Editor<T> {
     /// Read a line, waiting for events from the terminal backend.
     pub fn read_line(
@@ -297,6 +328,8 @@ impl<T: TerminalIo> Editor<T> {
             armed: true,
         };
         let editor = &mut *cleanup.editor;
+        editor.read_seq = editor.read_seq.wrapping_add(1);
+        let read_id = editor.read_seq;
         editor.reset_after_signal()?;
         editor.reset_runtime_keymap_for_new_line();
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
@@ -335,6 +368,7 @@ impl<T: TerminalIo> Editor<T> {
             pending_key_timeout: None,
             read_deadline: None,
             event_tick: None,
+            read_id,
         };
         if let Some(interval) = hooks.event_hook_interval() {
             if interval.is_zero() {
@@ -413,6 +447,97 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             executing_key_sequence: &read.state.input.executing_key_sequence,
             pending_key_sequence: read.state.input.pending_key_sequence(),
         })
+    }
+
+    /// Checkpoint the active read without consuming it.
+    ///
+    /// The returned token owns a clone of the read's full semantic editor
+    /// state plus the active keymap, the effective `editing-mode` setting, and
+    /// the history cursor. It is tied to this editor and this active read
+    /// generation, including across [`Self::suspend`] and
+    /// [`SuspendedReadLine::resume`]: the generation travels with the
+    /// suspended read, so a token saved before suspension still matches after
+    /// resuming. Saving does not consume input, run hooks, or change the
+    /// display; it fails only if the read has already ended.
+    ///
+    /// The checkpoint deliberately excludes host input and event queues,
+    /// macro replay, the pending initial line, active deadlines, terminal
+    /// modes, and screen geometry. [`SuspendedReadLine`] remains the sole
+    /// owner of those: suspend saves and resume restores the queued bytes,
+    /// events, replay, and initial line while deadlines keep elapsing and
+    /// terminal and screen state stay with the suspended read.
+    pub fn save_state(&self) -> Result<SavedReadLineState, ReadlineError> {
+        let read = self
+            .active
+            .as_ref()
+            .ok_or_else(|| io::Error::other("line read session has ended"))?;
+        let editor = &read.cleanup.editor;
+        Ok(SavedReadLineState {
+            state: read.state.clone(),
+            keymap: editor.keymap.current().clone(),
+            editing_mode: editor.variables.get("editing-mode").cloned(),
+            history_cursor: editor.history.cursor_state(),
+            editor_id: editor.editor_id,
+            read_id: read.read_id,
+        })
+    }
+
+    /// Restore a checkpoint saved from this editor and active read.
+    ///
+    /// The token is single-use and is consumed whether restoration succeeds or
+    /// fails. A token from another editor or read, or any call after this read
+    /// ended, fails before mutating editor state and leaves the session
+    /// active (or ended, if it already was). On success this replaces the
+    /// saved editor state, keymap and `editing-mode` setting, and history
+    /// cursor (adjusting saved indexes if older history entries were removed),
+    /// syncs the editor's persistent kill, macro, and search memories from the
+    /// restored state,
+    /// invalidates stale rendered rows, and redraws editor-owned output. It
+    /// preserves the current host queues, deadlines, terminal modes, and
+    /// screen-size state: pending input and events, macro replay, the initial
+    /// line, key and line deadlines, raw-mode ownership, `screen_size_override`,
+    /// and the cached terminal size all stay with the active read, so a
+    /// `save` → `suspend` → nested read → `resume` → `restore` sequence keeps
+    /// suspension's queued order while the token restores the outer line.
+    /// A redraw failure ends the session and existing cleanup restores
+    /// terminal state, as with other redrawing session methods.
+    pub fn restore_state(&mut self, token: SavedReadLineState) -> Result<(), ReadlineError> {
+        let (editor_id, read_id) = match self.active.as_ref() {
+            Some(read) => (read.cleanup.editor.editor_id, read.read_id),
+            None => return Err(io::Error::other("line read session has ended").into()),
+        };
+        if token.editor_id != editor_id || token.read_id != read_id {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "saved readline state does not match this read",
+            )
+            .into());
+        }
+        let mut read = self.take_active()?;
+        let preserved_terminal_size = read.state.display.last_terminal_size;
+        read.state = token.state;
+        read.state.display.last_terminal_size = preserved_terminal_size;
+        read.cleanup.editor.keymap.set_current(token.keymap);
+        if let Some(editing_mode) = token.editing_mode {
+            read.cleanup
+                .editor
+                .variables
+                .insert("editing-mode".to_owned(), editing_mode);
+        } else {
+            read.cleanup.editor.variables.remove("editing-mode");
+        }
+        let removed = read
+            .cleanup
+            .editor
+            .history
+            .restore_cursor_state(token.history_cursor);
+        read.state.shift_history_indices(removed);
+        read.cleanup.editor.save_persistent_state(&read.state);
+        read.state.display.rendered_rows = 0;
+        read.state.display.rendered_cursor_row = 0;
+        read.cleanup.editor.render_session_frame(&mut read.state)?;
+        self.active = Some(read);
+        Ok(())
     }
 
     /// Replace the prompt for this active read and redraw it through the editor.
@@ -937,6 +1062,7 @@ struct ActiveRead<'a, T: TerminalIo> {
     pending_key_timeout: Option<(Instant, Duration)>,
     read_deadline: Option<Instant>,
     event_tick: Option<(Instant, Duration)>,
+    read_id: u64,
 }
 
 impl<T: TerminalIo> ActiveRead<'_, T> {

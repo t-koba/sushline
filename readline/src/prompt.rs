@@ -38,7 +38,7 @@ pub enum PromptEscapes {
     Shell,
 }
 
-/// An owned prompt snapshot returned by [`ReadLineSession::save_prompt`].
+/// An owned prompt snapshot returned by [`crate::ReadLineSession::save_prompt`].
 ///
 /// The token does not borrow or lock a session and can be stored while the
 /// host suspends a read or starts a nested read. Restoring it consumes the

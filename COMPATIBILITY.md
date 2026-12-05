@@ -365,9 +365,24 @@ confirmation or pager prompt remains unadvanced and is redrawn on resume.
 Pending input, macro replay, and events are isolated during the nested read
 and restored ahead of its leftovers; history uses the same editor and auto-add
 policy. Deadlines remain absolute while suspended. Dropping the token cancels
-the outer read and restores its queued input. This Rust-owned token is not a
-general `rl_save_state`/`rl_restore_state` equivalent. Public regression tests
-are in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
+the outer read and restores its queued input. `SavedReadLineState` below is the
+separate active-read checkpoint; this suspension token owns nested-read queues,
+deadlines, terminal cleanup, and display geometry. Public regression tests are
+in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
+
+`ReadLineSession::save_state`/`restore_state` with `SavedReadLineState` are the
+separate checkpoint for the active host-driven read, not a C ABI or symbol-level
+Readline equivalent. The token is opaque, single-use, and non-`Clone`, bound to
+one editor and read generation (including across suspension); a mismatch or an
+ended session fails before mutation. Restore replaces the saved editor state,
+keymap/mode, and history cursor, adjusting saved indexes if older history
+entries were removed. It syncs persistent memories from the restored state,
+invalidate stale rendered geometry, and redraws editor-owned output with
+existing terminal cleanup on failure. It does not snapshot or rewrite
+input/event/macro queues, active deadlines,
+terminal modes, or screen geometry, which stay owned by `SuspendedReadLine`, so
+`save` → `suspend` → nested read → `resume` → `restore` preserves suspension's
+input/event order while the token restores the outer line.
 
 ### Application commands, bindings, and keymaps (§2.2; §2.4.1–2.4.4)
 

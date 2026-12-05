@@ -26,13 +26,13 @@ pub(crate) struct CharSearchBehavior {
 
 use completion_cmd::named_completion_command;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CommandFrame {
     command: String,
     operations: vec::IntoIter<CommandOperation>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CommandKeyRequest {
     pub(crate) command: String,
     frames: Vec<CommandFrame>,

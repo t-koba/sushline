@@ -18,10 +18,11 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 mod session;
-pub use session::{ReadLineSession, ReadLineSnapshot, SuspendedReadLine};
+pub use session::{ReadLineSession, ReadLineSnapshot, SavedReadLineState, SuspendedReadLine};
 
 /// Outcome of one blocking read or [`ReadLineSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +96,12 @@ fn format_inputrc_diagnostic(diagnostic: &InputrcDiagnostic) -> String {
     text
 }
 
+fn next_editor_id() -> u64 {
+    static NEXT_EDITOR_ID: AtomicU64 = AtomicU64::new(1);
+    // Wrapping is harmless: ids only need to differ for live editors.
+    NEXT_EDITOR_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) type LineHighlighter = dyn FnMut(&[u8], usize) -> Vec<HighlightSpan> + Send;
 
 pub(crate) type LineHinter = dyn FnMut(&[u8], usize, &History) -> Option<LineHint> + Send;
@@ -143,6 +150,10 @@ where
     /// Host events received after queued input had already completed a read.
     /// Advisory wakeups and expired timers are session-local and are not kept.
     pending_events: VecDeque<TerminalEvent>,
+    /// Unique identity for checkpoint tokens; assigned once per editor.
+    editor_id: u64,
+    /// Monotonic per-read generation; each `begin_read` increments it.
+    read_seq: u64,
 }
 
 impl<T> Editor<T>
@@ -207,6 +218,8 @@ where
             inputrc_report_pending: false,
             pending_input: Vec::new(),
             pending_events: VecDeque::new(),
+            editor_id: next_editor_id(),
+            read_seq: 0,
         }
     }
 

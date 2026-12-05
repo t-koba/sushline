@@ -4,8 +4,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
     Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
-    LineHint, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, SigintPolicy, TerminalEvent,
-    TimeoutEvent, UndoRecord,
+    LineHint, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState,
+    SigintPolicy, TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -3122,4 +3122,284 @@ fn nested_read_mode_switch_does_not_change_the_suspended_editor_mode() {
         editor.variables().get("editing-mode").map(String::as_str),
         Some("emacs")
     );
+}
+
+#[test]
+fn saved_state_restores_line_point_mark_keymap_mode_and_history_cursor() {
+    let mut editor = editor(24);
+    editor.history_mut().push("hist-one");
+    editor.history_mut().push("hist-two");
+    editor.history_mut().reset_cursor();
+    editor
+        .load_inputrc_str("\"\\C-o\": set-mark\n\"\\C-t\": vi-editing-mode")
+        .unwrap();
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    // Build a known edit: line `abc`, point 0, mark 2.
+    assert_eq!(
+        read.feed(bytes(b"abc\x02\x0f\x01"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    // Recall the newest history entry; the stored line stays stashed for next-history.
+    assert_eq!(
+        read.feed(bytes(b"\x10"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let saved_snapshot = read.snapshot().unwrap();
+    assert_eq!(saved_snapshot.line, b"hist-two");
+    assert_eq!(saved_snapshot.keymap, &KeyMapName::EmacsStandard);
+    assert_eq!(saved_snapshot.editing_mode, EditingMode::Emacs);
+    let saved_mark = saved_snapshot.mark;
+    let saved_point = saved_snapshot.point;
+    let saved_undo_len = saved_snapshot.undo_list.len();
+
+    let token: SavedReadLineState = read.save_state().unwrap();
+
+    // Mutate everything the checkpoint owns: raw line/point/mark via a host
+    // edit, history position via navigation, and keymap/mode via a command.
+    read.apply_edit(Edit {
+        line: Some(b"mutated".to_vec()),
+        point: Some(1),
+        mark: Some(None),
+    })
+    .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x10"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.feed(bytes(b"\x14"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let mutated = read.snapshot().unwrap();
+    assert_eq!(mutated.line, b"hist-one");
+    assert_eq!(mutated.keymap, &KeyMapName::ViInsert);
+    assert_eq!(mutated.editing_mode, EditingMode::Vi);
+
+    read.restore_state(token).unwrap();
+    let restored = read.snapshot().unwrap();
+    assert_eq!(restored.line, b"hist-two");
+    assert_eq!(restored.point, saved_point);
+    assert_eq!(restored.mark, saved_mark);
+    assert_eq!(restored.keymap, &KeyMapName::EmacsStandard);
+    assert_eq!(restored.editing_mode, EditingMode::Emacs);
+    assert_eq!(restored.undo_list.len(), saved_undo_len);
+
+    // The restored history cursor still stashes the pre-recall line, so
+    // next-history returns to it instead of staying inside history.
+    assert_eq!(
+        read.feed(bytes(b"\x0e"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"abc");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abc".to_vec()))
+    );
+}
+
+#[test]
+fn saved_state_composes_with_suspend_and_nested_read_queues() {
+    // Use auto-add history for the nested append check.
+    let mut terminal = MemoryTerminal::with_events(Vec::new());
+    terminal.reject_reads = true;
+    terminal.rows = 24;
+    let config = Config {
+        auto_add_history: true,
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor.set_sigint_policy(SigintPolicy::Interrupted);
+    editor.history_mut().push("h1");
+    editor.history_mut().reset_cursor();
+    let mut hooks = ();
+    // Seed editor queues: `seed` leaves `outer-queued` plus a signal for later reads.
+    let mut seed = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        seed.feed(bytes(b"seed\rqueued\router-queued\r"), &mut hooks)
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"seed".to_vec()))
+    );
+    drop(seed);
+    let mut consume = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        consume.feed(TerminalEvent::Signal(2), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"queued".to_vec()))
+    );
+    drop(consume);
+    // Outer read starts with `outer-queued` and the signal still queued behind it.
+    let mut outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    // Set the outer line without consuming the queued input/events.
+    outer
+        .apply_edit(Edit {
+            line: Some(b"draft".to_vec()),
+            point: Some(5),
+            mark: None,
+        })
+        .unwrap();
+    assert_eq!(outer.snapshot().unwrap().line, b"draft");
+    let token = outer.save_state().unwrap();
+    let mut suspended = outer.suspend().unwrap();
+
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    // The nested line leaves `c` plus its newline for the outer read.
+    assert_eq!(
+        nested.feed(bytes(b"nested\rc\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"nested".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    // Diverge the outer line after resuming; the checkpoint must revert it
+    // while keeping the suspension-merged queues.
+    outer
+        .apply_edit(Edit {
+            line: Some(b"mutated".to_vec()),
+            point: Some(7),
+            mark: None,
+        })
+        .unwrap();
+    assert_eq!(outer.snapshot().unwrap().line, b"mutated");
+    outer.restore_state(token).unwrap();
+    assert_eq!(outer.snapshot().unwrap().line, b"draft");
+    assert_eq!(outer.snapshot().unwrap().point, 5);
+    // Suspension order is outer-saved input before nested leftovers: the
+    // first poll accepts the stashed `outer-queued` line with the restored
+    // draft as its prefix, leaving the nested `c` line queued.
+    assert_eq!(
+        outer.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"draftouter-queued".to_vec()))
+    );
+    drop(outer);
+    // The nested leftover follows the outer-saved input.
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"c".to_vec()))
+    );
+    drop(next);
+    // The signal queued before suspension is still last.
+    let mut last = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        last.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Interrupted)
+    );
+    drop(last);
+    // The nested line was shared through history.
+    assert!(
+        editor
+            .history()
+            .entries()
+            .iter()
+            .any(|entry| entry.line_bytes == b"nested")
+    );
+}
+
+#[test]
+fn saved_state_rejects_mismatched_and_ended_reads_before_mutation() {
+    let mut hooks = ();
+    // A token from one editor cannot restore on another editor.
+    let mut editor = editor(24);
+    let mut other = editor_with_mode(24, EditingMode::Emacs);
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"outer"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let token = read.save_state().unwrap();
+    let mut other_read = other
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    let other_before = other_read.snapshot().unwrap().line.to_vec();
+    assert!(matches!(
+        other_read.restore_state(token),
+        Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
+    ));
+    // The failed restore leaves the other session active and unchanged.
+    assert_eq!(other_read.snapshot().unwrap().line, other_before);
+    drop(other_read);
+    drop(read);
+
+    // A token from a completed read cannot restore on the next generation
+    // of the same editor, and the rejected restore leaves that session intact.
+    let mut editor = editor_with_mode(24, EditingMode::Emacs);
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"one"), &mut hooks).unwrap(), Poll::Pending);
+    let stale_for_next_read = read.save_state().unwrap();
+    let token_for_ended_read = read.save_state().unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"one".to_vec()))
+    );
+    // Saving or restoring after the read ended fails.
+    assert!(read.save_state().is_err());
+    assert!(matches!(
+        read.restore_state(token_for_ended_read),
+        Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::Other
+    ));
+    drop(read);
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(next.feed(bytes(b"two"), &mut hooks).unwrap(), Poll::Pending);
+    let before = next.snapshot().unwrap().line.to_vec();
+    assert!(matches!(
+        next.restore_state(stale_for_next_read),
+        Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
+    ));
+    assert_eq!(next.snapshot().unwrap().line, before);
+    assert_eq!(
+        next.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"two".to_vec()))
+    );
+}
+
+#[test]
+fn restore_state_render_failure_ends_session_and_restores_terminal() {
+    let mut editor = editor(24);
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    editor.terminal_mut().shared_fail = Some(Arc::clone(&fail));
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"draft"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let token = read.save_state().unwrap();
+    read.apply_edit(Edit {
+        line: Some(b"mutated".to_vec()),
+        point: Some(7),
+        mark: None,
+    })
+    .unwrap();
+    fail.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(matches!(
+        read.restore_state(token),
+        Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe
+    ));
+    assert!(read.snapshot().is_none());
+    assert!(read.poll(&mut hooks).is_err());
+    drop(read);
+    assert_eq!(editor.terminal().restores, 1);
 }

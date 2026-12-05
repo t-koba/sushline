@@ -5,7 +5,7 @@ use crate::buffer::bytes_lossless;
 use crate::width::char_width;
 use std::ops::Range;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct HorizontalViewport {
     /// The scrolled-off buffer bytes: the visible text starts here.
     offset: usize,
@@ -18,7 +18,7 @@ pub(crate) struct HorizontalViewport {
     last_point_bytes: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct DisplayLine {
     units: Vec<Unit>,
     prefix: String,
@@ -32,7 +32,7 @@ pub(crate) struct DisplayLine {
     pub(crate) prompt_bytes: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Unit {
     text: String,
     width: usize,

@@ -246,6 +246,30 @@ impl Variables {
         }
     }
 
+    /// Remove a variable and its raw-byte view, if present.
+    ///
+    /// Flags derived from boolean variables are rebuilt so a removed value
+    /// stops affecting behavior; other editor state is unchanged.
+    pub(crate) fn remove(&mut self, name: &str) {
+        let name = storage_name(name).to_owned();
+        self.strings.remove(&name);
+        self.bytes.remove(&name);
+        if BoolVariable::from_name(&name).is_some() {
+            self.rebuild_flags();
+        }
+        if name == "bell-style" || name == "prefer-visible-bell" {
+            // Removing an explicit bell choice reverts to the remaining
+            // writer, if any; with neither, the default audible applies.
+            if self.bell_preference_writer.is_some_and(|writer| {
+                matches!(writer, BellPreferenceWriter::BellStyle) && name == "bell-style"
+                    || matches!(writer, BellPreferenceWriter::PreferVisibleBell)
+                        && name == "prefer-visible-bell"
+            }) {
+                self.bell_preference_writer = None;
+            }
+        }
+    }
+
     /// The effective bell behavior after all `set` directives seen so far.
     pub(crate) fn effective_bell(&self) -> BellKind {
         match self.bell_preference_writer {

@@ -9,7 +9,7 @@ use super::EditorState;
 /// while the 18th entry fails.
 pub(crate) const MAX_INPUTRC_MACRO_DEPTH: usize = 17;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct MacroState {
     pub(crate) keyboard_macro: Option<Vec<u8>>,
     pub(crate) last_keyboard_macro: Option<Vec<u8>>,

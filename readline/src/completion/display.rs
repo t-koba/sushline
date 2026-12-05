@@ -326,13 +326,13 @@ use crate::variables::BoolVariable;
 
 const MORE_PROMPT: &str = "--More--";
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct PendingFilenameDisplay {
     response: CompletionResponse,
     word: Vec<u8>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum CompletionDisplay {
     Confirm {
         filenames: Option<Box<PendingFilenameDisplay>>,

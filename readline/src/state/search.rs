@@ -4,7 +4,7 @@ use history::{History, HistoryDirection, HistorySearchMatch};
 
 use super::{EditorState, UndoState};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct SearchState {
     /// Original prefix for a consecutive run of history navigation searches.
     pub(crate) history_navigation_needle: Option<Vec<u8>>,

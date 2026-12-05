@@ -117,27 +117,73 @@ When a host timer expires, call `poll` and recompute `next_timeout`; feed
 
 ### Host-owned actions from key bindings
 
-For a host-driven read, bind an application command with
-`editor.bind_api().bind_application_command(...)`. Let `Hooks::on_command`
-record the requested action without doing terminal I/O; after the event's
-`feed` returns, the host can suspend the session, run its own process, and
-resume the line. Suspension restores the terminal, while process selection,
-stdio, and errors remain the host's responsibility. This direct
-`std::process::Command` example does not invoke a shell; replace `fzf` with the
-program your application chooses:
+Bind an application command to a key and let `Hooks::on_command` record the
+request without terminal I/O. After `feed` returns, the host suspends the read,
+runs its chosen process, and resumes the same line. Sushline does not select or
+launch programs; process selection, stdio, and exit-status handling remain the
+host's responsibility. This example uses `std::process::Command` directly, not
+a shell, and ignores the child's exit status:
 
 ```rust,no_run
-use std::process::Command;
-use sushline::readline::{ReadLineSession, TerminalIo};
+use std::{error::Error, process::Command, task::Poll};
+use sushline::readline::{
+    CommandContext, CommandEditor, Config, Editor, History, Hooks, Prompt,
+    ReadLineSession, ReadlineResult, Terminal, TerminalEvent, TerminalIo,
+};
+
+#[derive(Default)]
+struct AppHooks {
+    run_fzf: bool,
+}
+
+impl Hooks for AppHooks {
+    fn on_command(
+        &mut self,
+        context: CommandContext<'_>,
+        _editor: &mut CommandEditor,
+    ) {
+        if context.command == "run-fzf" {
+            self.run_fzf = true;
+        }
+    }
+}
 
 fn run_fzf<'a, T: TerminalIo>(
     read: ReadLineSession<'a, T>,
-) -> Result<ReadLineSession<'a, T>, Box<dyn std::error::Error>> {
+) -> Result<ReadLineSession<'a, T>, Box<dyn Error>> {
     let suspended = read.suspend()?;
     let status = Command::new("fzf").status();
     let read = suspended.resume()?;
     let _status = status?;
     Ok(read)
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
+    editor
+        .bind_api()
+        .bind_application_command(r"\C-f", "run-fzf")
+        .expect("valid command binding");
+
+    let mut hooks = AppHooks::default();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut hooks)?;
+    assert!(matches!(read.poll(&mut hooks)?, Poll::Pending));
+
+    // In a real host loop, feed events from your terminal backend.
+    // Ctrl-F invokes the command; execute it only after feed returns.
+    assert!(matches!(
+        read.feed(TerminalEvent::Bytes(vec![0x06]), &mut hooks)?,
+        Poll::Pending
+    ));
+    if std::mem::take(&mut hooks.run_fzf) {
+        read = run_fzf(read)?;
+    }
+
+    assert!(matches!(
+        read.feed(TerminalEvent::Bytes(b"hello\r".to_vec()), &mut hooks)?,
+        Poll::Ready(ReadlineResult::Line(line)) if line.as_slice() == b"hello"
+    ));
+    Ok(())
 }
 ```
 

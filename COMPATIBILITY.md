@@ -486,10 +486,11 @@ terminal output remain coherent. `CommandEditor::clear_visible_line`,
 `CommandEditor::crlf` queue those operations during a command callback. The
 equivalent `ReadLineSession` methods apply immediately between host events, so the host can
 clear the edit display, write to the same terminal, reset geometry, and redraw
-without an intervening editor render. Both paths clear visible rows without
-changing the buffer, redraw through the configured backend, or emit CRLF and
-start a new display frame; normal post-command redisplay may follow a queued
-update. `CommandEditor::message` and `ReadLineSession::write_message` remain the
+without an intervening editor render. `ReadLineSession::force_display_update`
+also restores an active completion confirmation or pager prompt. Both paths
+clear visible rows without changing the buffer, redraw through the configured
+backend, or emit CRLF and start a new display frame; normal post-command
+redisplay may follow a queued update. `CommandEditor::message` and `ReadLineSession::write_message` remain the
 editor-owned path for posting text below the line; command hooks receive no raw
 terminal writer. Public tests: [command keys](readline/tests/command_keys.rs)
 and [session](readline/tests/session.rs).

@@ -146,6 +146,88 @@ fn session_redisplay_controls_surround_host_output() {
 }
 
 #[test]
+fn forced_session_redisplay_restores_completion_confirmation_and_pager() {
+    struct TenCompletion;
+    impl Hooks for TenCompletion {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: [
+                    "alpha-00",
+                    "bravo-01",
+                    "charlie-02",
+                    "delta-03",
+                    "echo-04",
+                    "foxtrot-05",
+                    "golf-06",
+                    "hotel-07",
+                    "india-08",
+                    "juliet-09",
+                ]
+                .into_iter()
+                .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
+                .collect(),
+                ..Default::default()
+            })
+        }
+    }
+
+    for pager in [false, true] {
+        let mut editor = editor(24);
+        editor.terminal_mut().columns = if pager { 20 } else { 80 };
+        editor.terminal_mut().rows = if pager { 5 } else { 24 };
+        editor
+            .load_inputrc_str(if pager {
+                "\"\\C-o\": possible-completions\nset completion-query-items 0\nset page-completions on"
+            } else {
+                "\"\\C-o\": possible-completions\nset completion-query-items 2"
+            })
+            .unwrap();
+        let output = editor.terminal_mut().capture_output();
+        let mut hooks = TenCompletion;
+        let mut read = editor
+            .start_read_line(Prompt::new("> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        let prompt = if pager {
+            "--More--"
+        } else {
+            "Display all 10 possibilities?"
+        };
+        let initial = output.lock().unwrap().clone();
+        assert!(
+            initial.contains(prompt),
+            "pager={pager}, output={initial:?}"
+        );
+
+        read.clear_visible_line().unwrap();
+        read.crlf().unwrap();
+        output.lock().unwrap().push_str("host output\r\n");
+        read.on_new_line().unwrap();
+        let before_redraw = output.lock().unwrap().len();
+        read.force_display_update().unwrap();
+        let after_redraw = output.lock().unwrap().clone();
+        assert!(
+            after_redraw[before_redraw..].contains(prompt),
+            "pager={pager}, output={after_redraw:?}"
+        );
+
+        let answer = if pager {
+            b"q".as_slice()
+        } else {
+            b"n".as_slice()
+        };
+        assert_eq!(read.feed(bytes(answer), &mut hooks).unwrap(), Poll::Pending);
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(Vec::new()))
+        );
+    }
+}
+
+#[test]
 fn erase_empty_line_is_opt_in_and_only_applies_to_accept_line() {
     let mut editor = editor(24);
     assert_eq!(

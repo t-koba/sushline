@@ -293,6 +293,8 @@ fn print_status<T: TerminalIo>(
 
 Call this only when the application's writer targets the same physical
 terminal as the editor; otherwise use `ReadLineSession::write_message`.
+`force_display_update` also restores an active completion confirmation or pager
+prompt after the host output.
 
 ### Programmable completion
 

@@ -527,13 +527,14 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     }
 
     /// Redraw the current prompt and edit line through the configured backend.
-    /// The line buffer and input state are unchanged.
+    /// An active completion confirmation or pager prompt is restored as well;
+    /// the line buffer and input state are unchanged.
     ///
     /// An I/O error ends the session and triggers terminal cleanup. Calls
     /// after the read ends fail without output.
     pub fn force_display_update(&mut self) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
-        read.cleanup.editor.render(&mut read.state)?;
+        read.cleanup.editor.render_session_frame(&mut read.state)?;
         self.active = Some(read);
         Ok(())
     }

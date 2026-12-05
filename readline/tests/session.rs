@@ -550,6 +550,21 @@ fn already_prompted_multiline_prompt_keeps_row_after_zero_width_text() {
 }
 
 #[test]
+fn already_prompted_tab_prompt_tracks_host_tab_stop_rows() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 16;
+    let prompt = Prompt::new("12345678\t> ");
+    editor.terminal_mut().out.push_str(prompt.visible());
+    let mut read = editor
+        .start_read_line_already_prompted(prompt, &mut ())
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+    drop(read);
+    assert_eq!(editor.terminal().moved_up, [1]);
+}
+
+#[test]
 fn already_prompted_exact_width_crlf_cancels_deferred_wrap() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 8;

@@ -17,9 +17,7 @@ use crate::prompt::Prompt;
 use crate::state::{EditorState, RenderedLineHint, SearchDirection};
 use crate::terminal::{TerminalIo, TerminalSize, escape};
 use crate::variables::BoolVariable;
-use crate::width::{
-    last_line_width, measured_rows_for_output, rendered_rows_for_output, visible_width,
-};
+use crate::width::{last_line_width, measured_rows_for_output_with_tab_interval, visible_width};
 use std::borrow::Cow;
 use std::io;
 
@@ -59,6 +57,14 @@ where
         self.tracked_terminal_size(state).columns as usize
     }
 
+    fn measure_terminal_output(&self, output: &str, columns: usize) -> (u16, bool) {
+        measured_rows_for_output_with_tab_interval(
+            output,
+            columns,
+            self.terminal.tab_stop_interval() as usize,
+        )
+    }
+
     pub(crate) fn completion_display_width(&self, state: &EditorState) -> usize {
         let size = state
             .display
@@ -94,8 +100,8 @@ where
     /// Seed display geometry for a prompt the host has already written.
     pub(crate) fn note_prompt_already_displayed(&self, state: &mut EditorState) {
         state.display.last_terminal_size = self.terminal.size().ok();
-        let (mut rows, pending_wrap) =
-            measured_rows_for_output(state.prompt.visible(), self.tracked_terminal_columns(state));
+        let (mut rows, pending_wrap) = self
+            .measure_terminal_output(state.prompt.visible(), self.tracked_terminal_columns(state));
         if pending_wrap {
             rows = rows.saturating_sub(1);
         }
@@ -291,14 +297,15 @@ where
                 self.terminal
                     .write_bytes(&rendered_string_to_bytes(&output))?;
                 self.terminal.clear_after_cursor()?;
-                state.display.rendered_rows = rendered_rows_for_output(&output, columns);
+                state.display.rendered_rows = self.measure_terminal_output(&output, columns).0;
                 state.display.rendered_cursor_row = state.display.rendered_rows;
                 self.terminal.move_to_column(column as u16)?;
                 return self.terminal.flush();
             }
             self.terminal
                 .write_bytes(&rendered_string_to_bytes(&prompt))?;
-            let (rendered_rows, ends_at_wrap_boundary) = measured_rows_for_output(&prompt, columns);
+            let (rendered_rows, ends_at_wrap_boundary) =
+                self.measure_terminal_output(&prompt, columns);
             // Clear only after the wrap sequence: at an exact boundary the
             // cursor is still on the last cell of the prompt's row, so an
             // earlier erase-to-line-end would remove that glyph.
@@ -363,7 +370,7 @@ where
             self.terminal
                 .write_bytes(&rendered_string_to_bytes(&output))?;
             self.terminal.clear_after_cursor()?;
-            state.display.rendered_rows = rendered_rows_for_output(&output, columns);
+            state.display.rendered_rows = self.measure_terminal_output(&output, columns).0;
             state.display.rendered_cursor_row = state.display.rendered_rows;
             self.terminal.move_to_column(column as u16)?;
             return self.terminal.flush();
@@ -379,7 +386,7 @@ where
             .write_bytes(&rendered_string_to_bytes(&buffer))?;
         let rendered_output = format!("{prompt}{buffer}");
         let (rendered_rows, ends_at_wrap_boundary) =
-            measured_rows_for_output(&rendered_output, columns);
+            self.measure_terminal_output(&rendered_output, columns);
         // At an exact boundary, defer the erase until after the wrap: on a
         // deferred-wrap console the cursor still occupies the final glyph's
         // cell, and erase-to-line-end would clear it. The wrap moves to the
@@ -427,7 +434,7 @@ where
         state.display.rendered_cursor_row = state
             .display
             .rendered_cursor_row
-            .saturating_add(rendered_rows_for_output(text, columns));
+            .saturating_add(self.measure_terminal_output(text, columns).0);
     }
 
     pub(crate) fn write_tracked(&mut self, state: &mut EditorState, text: &str) -> io::Result<()> {
@@ -762,7 +769,7 @@ where
                 &highlights,
             );
             let frame = format!("{prompt}{buffer}");
-            let (_, pending_wrap) = measured_rows_for_output(&frame, columns);
+            let (_, pending_wrap) = self.measure_terminal_output(&frame, columns);
             let preview_result = (|| {
                 self.terminal.move_up(state.display.rendered_cursor_row)?;
                 self.terminal.move_to_column(0)?;

@@ -115,6 +115,15 @@ pub trait TerminalIo {
         true
     }
 
+    /// Interval between regular tab stops used for terminal-output geometry.
+    /// The default is eight columns, matching common terminal tab stops; custom
+    /// backends may override it. Measurement clamps a stop beyond the right
+    /// margin to the last visible column. Expand tabs in a prompt to visible
+    /// spaces when the backend uses irregular stops.
+    fn tab_stop_interval(&self) -> u16 {
+        8
+    }
+
     /// Enters raw terminal mode.
     fn enter_raw_mode(&mut self) -> io::Result<()>;
     /// Restores the previous terminal mode.

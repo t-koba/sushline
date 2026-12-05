@@ -101,6 +101,23 @@ pub(crate) fn advance_cell(col: usize, width: usize, columns: usize) -> (usize, 
 /// Measures rendered output once, returning terminal rows and whether output
 /// ends exactly at the wrap boundary.
 pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bool) {
+    measured_rows_with_tab_interval(output, columns, None)
+}
+
+/// Measures terminal output with a periodic horizontal-tab stop interval.
+pub(crate) fn measured_rows_for_output_with_tab_interval(
+    output: &str,
+    columns: usize,
+    tab_interval: usize,
+) -> (u16, bool) {
+    measured_rows_with_tab_interval(output, columns, Some(tab_interval.max(1)))
+}
+
+fn measured_rows_with_tab_interval(
+    output: &str,
+    columns: usize,
+    tab_interval: Option<usize>,
+) -> (u16, bool) {
     let columns = columns.max(1);
     let mut row = 0usize;
     let mut col = 0usize;
@@ -109,6 +126,22 @@ pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bo
     while let Some(ch) = chars.next() {
         if ch == '\x1b' {
             consume_escape_tail(&mut chars);
+            continue;
+        }
+        if ch == '\t'
+            && let Some(interval) = tab_interval
+        {
+            // A host-written HT moves to the next stop without wrapping. If
+            // the preceding printable cell left a deferred wrap, restore the
+            // physical last column before applying the stop and right-margin
+            // clamp.
+            if pending_wrap {
+                row -= 1;
+                col = columns - 1;
+                pending_wrap = false;
+            }
+            col = ((col / interval) + 1) * interval;
+            col = col.min(columns - 1);
             continue;
         }
         if ch == '\r' || ch == '\n' {
@@ -134,9 +167,4 @@ pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bo
         }
     }
     (row as u16, pending_wrap)
-}
-
-/// Returns how many terminal rows a rendered output string occupies.
-pub(crate) fn rendered_rows_for_output(output: &str, columns: usize) -> u16 {
-    measured_rows_for_output(output, columns).0
 }

@@ -230,6 +230,23 @@ exercised by public Rust tests. Differences in ownership, callback timing, and
 terminal policy are boundaries, not hidden claims of parity. Public exports are
 listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 
+### Application-interface crosswalk
+
+| GNU application need | Rust outcome | Public evidence |
+| --- | --- | --- |
+| `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
+| `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
+| `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Temporary message and owned `SavedPrompt` operations on `CommandEditor` and `ReadLineSession` | [editing](readline/tests/editing.rs), [sessions](readline/tests/session.rs) |
+| `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned grouped edits and read-only `UndoRecord` views | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
+| `rl_executing_keyseq` | Raw `ReadLineSnapshot::executing_key_sequence` between dispatches; `CommandContext` exposes the invocation key during callbacks | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) |
+| `rl_input_available_hook`, `rl_event_hook`, `rl_timeout_event_hook`, `rl_signal_event_hook` | `Hooks` notifications with explicit event and deadline semantics | [hooks](readline/tests/hooks.rs), [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs) |
+| `rl_save_state`, `rl_restore_state` | Single-use `SavedReadLineState` checkpoints for active-read semantics; `SuspendedReadLine` separately owns nested-read queues and terminal state | [sessions](readline/tests/session.rs) |
+| `rl_readline_state` | Typed `ReadLineSnapshot::runtime_flags`, plus the existing active mode, keymap, and pending-key views | [sessions](readline/tests/session.rs) |
+
+The rows describe Rust outcomes, not a C ABI or a numeric mirror of GNU's
+internal state. Detailed timing, ownership, and behavioral boundaries follow in
+the sections below.
+
 ### Read a line and identify the application (§2.1, §2.3)
 
 `Config.application_name` selects the inputrc application identity. `Prompt` and
@@ -376,10 +393,10 @@ separate active-read checkpoint; this suspension token owns nested-read queues,
 deadlines, terminal cleanup, and display geometry. Public regression tests are
 in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 
-`ReadLineSession::save_state`/`restore_state` with `SavedReadLineState` are the
-separate checkpoint for the active host-driven read, not a C ABI or symbol-level
-Readline equivalent. The token is opaque, single-use, and non-`Clone`, bound to
-one editor and read generation (including across suspension); a mismatch or an
+`ReadLineSession::save_state`/`restore_state` use `SavedReadLineState` as the
+Rust counterpart for saving and restoring active-read editor semantics. This
+opaque, single-use, non-`Clone` token is bound to one editor and read generation
+(including across suspension); a mismatch or an
 ended session fails before mutation. Restore replaces the saved editor state,
 keymap/mode, and history cursor, adjusting saved indexes if older history
 entries were removed. It syncs persistent memories from the restored state,
@@ -735,8 +752,9 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
   A separate fixture checks one wrapped prompt with invisible runs after PTY
   growth; this is not general resize or redisplay-byte parity. Readline 8.3
   patch 006 also recomputes wrapped-prompt metadata on every handled `SIGWINCH`.
-- **Embedding and terminal policy.** Rust embedding paths and remaining gaps
-  are mapped in [Embedding API map](#embedding-api-map). On Unix, a caught
+- **Embedding and terminal policy.** Rust application outcomes and genuine
+  ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
+  On Unix, a caught
   SIGINT is redelivered to the saved disposition by default; the application can
   opt out for `SIG_DFL` as described in [README](README.md). Terminal and locale
   capabilities can affect output.

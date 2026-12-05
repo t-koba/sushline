@@ -2,6 +2,7 @@ use super::{Editor, EditorOutcome, EditorState, Hooks, Prompt, ReadlineError, Re
 use crate::Edit;
 use crate::EditingMode;
 use crate::KeyMapName;
+use crate::TimeoutEvent;
 use crate::completion::display::CompletionDisplay;
 use crate::prompt::SavedPrompt;
 use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
@@ -169,10 +170,10 @@ impl<T: TerminalIo> Editor<T> {
         already_prompted: bool,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        let mut read = self.begin_read(prompt, hooks, byte_count, already_prompted)?;
+        let mut read = self.begin_read(prompt, hooks, byte_count, already_prompted, &mut now)?;
         if let Some(timeout) = timeout {
             let Some(deadline) = now().checked_add(timeout) else {
-                read.finalize_timeout_display()?;
+                read.end_display()?;
                 read.cleanup.finish()?;
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -182,11 +183,19 @@ impl<T: TerminalIo> Editor<T> {
             };
             read.read_deadline = Some(deadline);
         }
+        let mut idle = false;
         let result = loop {
             let timeout = match read.prepare(hooks, &mut now)? {
                 ControlFlow::Break(result) => break result,
                 ControlFlow::Continue(timeout) => timeout,
             };
+            // A zero-duration wait checks for ready terminal events before
+            // running a due idle hook. Only a timeout indicates no ready event.
+            if idle && read.run_event_hook_if_due(hooks, &mut now) {
+                idle = false;
+                continue;
+            }
+            let timeout = earlier_timeout(timeout, read.remaining_event_timeout(&mut now));
             let event = read.cleanup.editor.terminal.read_event(timeout);
             match event {
                 Ok(event) if read.read_deadline.is_some_and(|deadline| now() >= deadline) => {
@@ -196,17 +205,14 @@ impl<T: TerminalIo> Editor<T> {
                     break ReadlineResult::TimedOut;
                 }
                 event => {
+                    idle = matches!(event, Ok(TerminalEvent::Timeout));
                     if let Poll::Ready(result) = read.process(event, hooks, &mut now)? {
                         break result;
                     }
                 }
             }
         };
-        if result == ReadlineResult::TimedOut {
-            read.finalize_timeout_display()?;
-        }
-        read.cleanup.finish()?;
-        Ok(result)
+        read.finish(result, hooks)
     }
 
     /// Enter raw mode, run [`Hooks::pre_prompt`], draw the prompt, then run
@@ -263,7 +269,13 @@ impl<T: TerminalIo> Editor<T> {
         already_prompted: bool,
     ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
         Ok(ReadLineSession {
-            active: Some(self.begin_read(prompt, hooks, byte_count, already_prompted)?),
+            active: Some(self.begin_read(
+                prompt,
+                hooks,
+                byte_count,
+                already_prompted,
+                Instant::now,
+            )?),
         })
     }
 
@@ -273,6 +285,7 @@ impl<T: TerminalIo> Editor<T> {
         hooks: &mut impl Hooks,
         byte_count: Option<NonZeroUsize>,
         already_prompted: bool,
+        now: impl FnOnce() -> Instant,
     ) -> Result<ActiveRead<'_, T>, ReadlineError> {
         self.bind_tty_special_chars();
         let cleanup = ReadCleanup {
@@ -312,12 +325,26 @@ impl<T: TerminalIo> Editor<T> {
             crate::command::apply_edit(&mut state, edit);
             editor.render(&mut state)?;
         }
-        Ok(ActiveRead {
+        let mut read = ActiveRead {
             cleanup,
             state,
             pending_key_timeout: None,
             read_deadline: None,
-        })
+            event_tick: None,
+        };
+        if let Some(interval) = hooks.event_hook_interval() {
+            if interval.is_zero() {
+                read.end_display()?;
+                read.cleanup.finish()?;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "event hook interval must be positive",
+                )
+                .into());
+            }
+            read.event_tick = Some((now(), interval));
+        }
+        Ok(read)
     }
 }
 
@@ -331,8 +358,9 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// started, finish or drop it before calling [`SuspendedReadLine::resume`];
     /// otherwise resume after the host action completes. Editor-level
     /// persistent memories are saved before a nested session starts so both
-    /// reads share them. The outer key and line deadlines remain absolute and
-    /// continue to elapse while suspended. Dropping the suspended value
+    /// reads share them. The outer key and line deadlines and idle interval
+    /// continue to elapse while suspended, but no outer hooks run until the
+    /// read is driven again after resuming. Dropping the suspended value
     /// cancels the outer read.
     pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T>, ReadlineError> {
         let mut active = self.take_active()?;
@@ -586,10 +614,10 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     ///
     /// Checks queued work and hook signals first. If that completes the read,
     /// input bytes, resize, signal, or EOF from `event` are kept for the next
-    /// read; wakeups and expired timers are session-local. An explicit
-    /// [`TerminalEvent::Timeout`] expires a pending finite key-sequence wait;
-    /// only feed one when that wait expires. A [`TerminalEvent::Wakeup`] does
-    /// not itself expire a key sequence.
+    /// read; wakeups and expired timers are session-local. Feeding
+    /// [`TerminalEvent::Timeout`] or [`TerminalEvent::Wakeup`] is equivalent
+    /// to polling: neither expires a timer before its deadline. Feed ready
+    /// input and signals before polling for the idle callback.
     ///
     /// `Ready` or an error ends the session and restores terminal modes. A
     /// subsequent call to `feed` or `poll` returns an error.
@@ -601,9 +629,9 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         self.advance(Some(event), hooks)
     }
 
-    /// Check hook signals, queued input, and expired key sequences without
-    /// asking the terminal backend for input. See [`Self::feed`] for the result
-    /// and cleanup semantics.
+    /// Check hook signals, queued input, and deadlines without asking the
+    /// terminal backend for input. If still pending, run the idle callback
+    /// only if due. See [`Self::feed`] for result and cleanup semantics.
     pub fn poll(&mut self, hooks: &mut impl Hooks) -> Result<Poll<ReadlineResult>, ReadlineError> {
         self.advance(None, hooks)
     }
@@ -615,13 +643,13 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         Some(&request.command)
     }
 
-    /// Time until the next key-sequence or line deadline, if either is set.
+    /// Time until the earliest key-sequence, line, or idle callback deadline.
     ///
     /// Schedule a call to [`Self::poll`] when this expires (`Duration::ZERO`
     /// means it is already due), then recompute the wait. A line deadline
-    /// returns [`ReadlineResult::TimedOut`]; a key-sequence wait can also be
-    /// expired by feeding [`TerminalEvent::Timeout`]. This is not a timer for
-    /// checking application signals.
+    /// returns [`ReadlineResult::TimedOut`]; a key-sequence deadline dispatches
+    /// fallback; an idle deadline just calls [`Hooks::event_hook`]. Returns
+    /// `None` when none of these timers is active.
     pub fn next_timeout(&self) -> Option<Duration> {
         let read = self.active.as_ref()?;
         let now = Instant::now();
@@ -629,7 +657,10 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         let line_timeout = read
             .read_deadline
             .map(|deadline| deadline.saturating_duration_since(now));
-        earlier_timeout(key_timeout, line_timeout)
+        earlier_timeout(
+            earlier_timeout(key_timeout, line_timeout),
+            read.remaining_event_timeout(|| now),
+        )
     }
 
     /// Set or clear this active read's absolute deadline.
@@ -665,45 +696,32 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         hooks: &mut impl Hooks,
     ) -> Result<Poll<ReadlineResult>, ReadlineError> {
         let mut read = self.take_active()?;
-        let timer = read.pending_key_timeout;
+        let event =
+            event.filter(|event| !matches!(event, TerminalEvent::Timeout | TerminalEvent::Wakeup));
         let result = match read.prepare(hooks, &mut Instant::now)? {
             ControlFlow::Break(result) => {
                 if let Some(event) = event {
-                    match event {
-                        TerminalEvent::Wakeup | TerminalEvent::Timeout => {}
-                        event => read.cleanup.editor.pending_events.push_back(event),
-                    }
+                    read.cleanup.editor.pending_events.push_back(event);
                 }
-                Poll::Ready(result)
+                Some(result)
             }
             ControlFlow::Continue(_) => match event {
-                None => Poll::Pending,
-                // If prepare already resolved this wait, a timeout for the
-                // old sequence must not expire a new one in the same call.
-                Some(TerminalEvent::Timeout) if timer != read.pending_key_timeout => Poll::Pending,
-                Some(event) => {
-                    let result = read.process(Ok(event), hooks, &mut Instant::now)?;
-                    if result.is_pending() {
-                        if let Some(result) = read.finish_if_byte_count_reached()? {
-                            Poll::Ready(result)
-                        } else {
-                            Poll::Pending
-                        }
-                    } else {
-                        result
-                    }
+                None => {
+                    read.run_event_hook_if_due(hooks, &mut Instant::now);
+                    None
                 }
+                Some(event) => match read.process(Ok(event), hooks, &mut Instant::now)? {
+                    Poll::Ready(result) => Some(result),
+                    Poll::Pending => read.finish_if_byte_count_reached()?,
+                },
             },
         };
-        if matches!(&result, Poll::Ready(ReadlineResult::TimedOut)) {
-            read.finalize_timeout_display()?;
-        }
-        if result.is_pending() {
-            self.active = Some(read);
+        if let Some(result) = result {
+            read.finish(result, hooks).map(Poll::Ready)
         } else {
-            read.cleanup.finish()?;
+            self.active = Some(read);
+            Ok(Poll::Pending)
         }
-        Ok(result)
     }
 }
 
@@ -901,15 +919,50 @@ struct ActiveRead<'a, T: TerminalIo> {
     state: EditorState,
     pending_key_timeout: Option<(Instant, Duration)>,
     read_deadline: Option<Instant>,
+    event_tick: Option<(Instant, Duration)>,
 }
 
 impl<T: TerminalIo> ActiveRead<'_, T> {
-    fn finalize_timeout_display(&mut self) -> Result<(), ReadlineError> {
+    fn finish(
+        mut self,
+        result: ReadlineResult,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        if result == ReadlineResult::TimedOut {
+            hooks.timeout_event_hook(TimeoutEvent::ReadDeadline);
+            self.end_display()?;
+        }
+        self.cleanup.finish()?;
+        Ok(result)
+    }
+
+    fn end_display(&mut self) -> Result<(), ReadlineError> {
         self.cleanup
             .editor
             .move_below_rendered_line(&mut self.state)?;
         self.cleanup.editor.terminal.flush()?;
         Ok(())
+    }
+
+    fn remaining_event_timeout(&self, now: impl FnOnce() -> Instant) -> Option<Duration> {
+        self.event_tick.map(|(started, interval)| {
+            interval.saturating_sub(now().saturating_duration_since(started))
+        })
+    }
+
+    fn run_event_hook_if_due(
+        &mut self,
+        hooks: &mut impl Hooks,
+        now: &mut impl FnMut() -> Instant,
+    ) -> bool {
+        if let Some((started, interval)) = &mut self.event_tick
+            && now().saturating_duration_since(*started) >= *interval
+        {
+            hooks.event_hook();
+            *started = now();
+            return true;
+        }
+        false
     }
 
     fn remaining_key_timeout(&self, now: Instant) -> Option<Duration> {
@@ -1054,18 +1107,14 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
             Err(error) => return Err(error.into()),
         };
         match event {
-            TerminalEvent::Wakeup => {}
-            TerminalEvent::Timeout => {
-                if self.pending_key_timeout.is_some() && self.state.completion.display.is_none() {
-                    return self.expire_key(hooks, now);
-                }
-            }
+            TerminalEvent::Wakeup | TerminalEvent::Timeout => {}
             TerminalEvent::Resize(size) => {
                 editor.screen_size_override = None;
                 state.display.last_terminal_size = Some(size);
                 editor.render(state)?;
             }
             TerminalEvent::Signal(signal) => {
+                hooks.signal_event_hook(signal);
                 state.completion.display = None;
                 if let Some(result) = editor.handle_terminal_signal(state, signal)? {
                     editor.save_persistent_state(state);
@@ -1084,6 +1133,7 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
             }
             TerminalEvent::Bytes(bytes) if bytes.is_empty() => {}
             TerminalEvent::Bytes(bytes) => {
+                hooks.input_available_hook();
                 let (outcome, remainder, drawn) =
                     editor.dispatch_input_bytes(state, &bytes, hooks)?;
                 editor
@@ -1138,6 +1188,7 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
         if pending.is_empty() {
             return Ok(Poll::Pending);
         }
+        hooks.timeout_event_hook(TimeoutEvent::KeySequence);
         let editor = &mut *self.cleanup.editor;
         let outcome = editor.handle_unbound(&mut self.state, pending.key(), hooks)?;
         editor

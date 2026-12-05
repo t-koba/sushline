@@ -341,17 +341,15 @@ not a symbol-for-symbol C compatibility claim. Public tests:
 [session](readline/tests/session.rs).
 
 A host-driven session can set an absolute line deadline with
-`ReadLineSession::set_deadline`; `next_timeout` reports the earlier key or line
-deadline. Blocking reads can use `Editor::read_line_with_timeout` with a
-per-read relative duration that starts after startup hooks and prompt rendering.
+`ReadLineSession::set_deadline`. Blocking reads can use
+`Editor::read_line_with_timeout` with a per-read relative duration that starts
+after startup hooks and prompt rendering.
 Both return `ReadlineResult::TimedOut` without accepting the line or adding it
 to history, finalize the display below the prompt, and restore editor-owned
 terminal state. A host-driven session preserves
 a non-advisory event supplied on the call that observes expiration; the blocking
 API similarly queues a non-advisory event returned after its deadline for the
-next read. These per-read Rust APIs are not a process-global `rl_set_timeout`
-variable. There is no
-`rl_timeout_event_hook`; callers observe the timeout through the result.
+next read. These per-read Rust APIs do not expose process-global C timeout state.
 
 `ReadLineSession::suspend` consumes an active session and returns a
 `SuspendedReadLine` token while restoring the terminal. The host may run an
@@ -525,15 +523,37 @@ defines the backend contract.
 A runnable API shape is shown in the
 [README host-driven session example](README.md#host-driven-line-sessions).
 
-There is no `rl_event_hook` or input-availability callback inside the blocking
-loop. The `rl_callback_handler_install`/`rl_callback_read_char`/
-`rl_callback_handler_remove` interface is instead covered by
-`ReadLineSession::feed` and `poll`, with session cleanup owned by the editor;
-there is no separate `rl_callback_sigcleanup` API. There is no
-separate `rl_signal_event_hook`: `Hooks::check_signals` polls application signal
-state, while `TerminalEvent::Signal` arrives through the terminal backend.
-`next_timeout` reports key-sequence and session line deadlines, but expiration
-returns a `TimedOut` result rather than invoking an `rl_timeout_event_hook`.
+`Hooks::input_available_hook` is the Rust counterpart to
+`rl_input_available_hook`. It notifies the application immediately before
+dispatch of each nonempty `TerminalEvent::Bytes` batch already delivered to
+the editor, including queued or host-fed input. It does not probe readiness,
+consume or replace input, or permit direct terminal I/O. Empty byte events,
+timeouts, wakeups, and macro or replay bytes do not trigger it.
+
+`Hooks::event_hook` is the separate Rust counterpart to `rl_event_hook`, not a C
+timing guarantee. It can run with no input: the editor calls it synchronously
+when idle and due, after queued input, signals, and editor deadlines.
+`Hooks::event_hook_interval` is sampled once after initialization
+for each read: `None` (the default) adds no wakeups, zero is `InvalidInput`,
+and a positive duration schedules the first tick. Blocking reads wake for
+this timer even without a read deadline; sessions schedule `poll` via
+`next_timeout` after feeding ready terminal events. No hook runs while a read
+is suspended; delayed ticks coalesce, and the interval restarts on callback
+return. `ReadLineSession::feed` and `poll` cover the C callback interface
+with editor-owned session cleanup; there is no separate `rl_callback_sigcleanup`.
+
+`Hooks::timeout_event_hook` is a notification before key-sequence fallback
+(`TimeoutEvent::KeySequence`) or the overall `TimedOut` result
+(`TimeoutEvent::ReadDeadline`, which takes precedence when both are due).
+`next_timeout` reports the nearest of those deadlines and the idle tick. An
+idle tick or signal polling wait is not a timeout notification, and a terminal
+timeout event is advisory until an editor deadline is due.
+`Hooks::signal_event_hook` is the counterpart to `rl_signal_event_hook`: it
+receives the signal number from a `TerminalEvent::Signal` or a
+`Hooks::check_signals` report before existing signal handling. It is not a
+terminal-output hook and cannot suppress cleanup, change `SigintPolicy`, or
+prevent redelivery.
+
 `TerminalIo::size` reports geometry and `TerminalEvent::Resize` carries backend
 sizes. `Editor::set_screen_size` overrides layout dimensions for future reads,
 including completion lists and already-displayed-prompt handoffs;

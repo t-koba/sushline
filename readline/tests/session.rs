@@ -5,7 +5,9 @@ use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
     Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
     LineHint, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, SigintPolicy, TerminalEvent,
+    TimeoutEvent,
 };
+use std::cell::Cell;
 use std::io;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
@@ -327,23 +329,34 @@ fn empty_line_erasure_of_tall_prompt_does_not_scroll() {
 }
 
 #[test]
-fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
+fn host_and_queued_input_notify_but_macro_replay_does_not() {
     let mut editor = editor(24);
     editor
-        .load_inputrc_str("set enable-bracketed-paste on")
+        .load_inputrc_str(
+            r#"
+set enable-bracketed-paste on
+"\C-o": "\rreplay\r"
+"#,
+        )
         .unwrap();
-    let mut hooks = ();
+    let mut hooks = Notifications::default();
     let prompt = || Prompt::new("> ");
     let mut read = editor.start_read_line(prompt(), &mut hooks).unwrap();
     assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    for event in [bytes(b""), TerminalEvent::Timeout, TerminalEvent::Wakeup] {
+        assert_eq!(read.feed(event, &mut hooks).unwrap(), Poll::Pending);
+    }
+    assert_eq!(hooks.input_batches, 0);
     assert_eq!(
         read.feed(bytes(b"hello"), &mut hooks).unwrap(),
         Poll::Pending
     );
+    assert_eq!(hooks.input_batches, 1);
     assert_eq!(
-        read.feed(bytes(b"\rnext\r"), &mut hooks).unwrap(),
+        read.feed(bytes(b"\x0fnext\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"hello".to_vec()))
     );
+    assert_eq!(hooks.input_batches, 2);
     assert!(read.poll(&mut hooks).is_err());
     drop(read);
     assert!(editor.terminal().out.ends_with("\x1b[?2004l"));
@@ -351,8 +364,17 @@ fn host_feeds_a_line_and_polls_the_next_lines_queued_bytes() {
     let mut read = editor.start_read_line(prompt(), &mut hooks).unwrap();
     assert_eq!(
         read.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"replay".to_vec()))
+    );
+    assert_eq!(hooks.input_batches, 2);
+    drop(read);
+
+    let mut read = editor.start_read_line(prompt(), &mut hooks).unwrap();
+    assert_eq!(
+        read.poll(&mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"next".to_vec()))
     );
+    assert_eq!(hooks.input_batches, 3);
 }
 
 #[test]
@@ -718,6 +740,7 @@ fn session_snapshot_tracks_active_keymap() {
     drop(read);
 
     let mut vi = editor_with_mode(24, EditingMode::Vi);
+    vi.load_inputrc_str("set keyseq-timeout 1").unwrap();
     let mut read = vi.start_read_line(Prompt::new("vi> "), &mut ()).unwrap();
     assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::ViInsert);
     assert_eq!(read.snapshot().unwrap().editing_mode, EditingMode::Vi);
@@ -739,6 +762,7 @@ fn session_snapshot_tracks_active_keymap() {
     assert_eq!(waiting.keymap, &KeyMapName::ViInsert);
     assert_eq!(waiting.executing_key_sequence, b"i");
     assert_eq!(waiting.pending_key_sequence, b"\x1b");
+    std::thread::sleep(read.next_timeout().unwrap());
     assert_eq!(
         read.feed(TerminalEvent::Timeout, &mut ()).unwrap(),
         Poll::Pending
@@ -1578,6 +1602,238 @@ fn hidden_line_does_not_render_or_offer_its_previous_line_hint() {
     assert_eq!(read.snapshot().unwrap().mark, Some(1));
 }
 
+#[derive(Default)]
+struct Notifications {
+    input_batches: usize,
+    timeouts: Vec<TimeoutEvent>,
+    signals: Vec<i32>,
+    pending_signal: Option<i32>,
+}
+
+impl Hooks for Notifications {
+    fn input_available_hook(&mut self) {
+        self.input_batches += 1;
+    }
+
+    fn timeout_event_hook(&mut self, kind: TimeoutEvent) {
+        self.timeouts.push(kind);
+    }
+
+    fn check_signals(&mut self) -> Option<i32> {
+        self.pending_signal.take()
+    }
+
+    fn signal_event_hook(&mut self, signal: i32) {
+        self.signals.push(signal);
+    }
+}
+
+#[test]
+fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
+    use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+
+    const INTERVAL: Duration = Duration::from_millis(5);
+    struct IdleHook {
+        calls: Vec<&'static str>,
+        input: Sender<TerminalEvent>,
+    }
+    impl Hooks for IdleHook {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(INTERVAL)
+        }
+
+        fn event_hook(&mut self) {
+            self.calls.push("idle");
+            if self.calls.len() == 2 {
+                self.input.send(bytes(b"ready\x0f\r")).unwrap();
+            }
+        }
+
+        fn input_available_hook(&mut self) {
+            self.calls.push("input");
+        }
+
+        fn on_command(&mut self, _: CommandContext<'_>, _: &mut CommandEditor) {
+            self.calls.push("command");
+        }
+
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent) {
+            panic!("idle wakeup is not an editor timeout: {kind:?}");
+        }
+    }
+
+    let (input, events) = mpsc::channel();
+    let mut terminal = MemoryTerminal::with_events(Vec::new());
+    let mut waits = 0;
+    terminal.read_from = Some(Mutex::new(Box::new(move |timeout| {
+        let timeout = timeout.expect("idle hook must set a finite wait");
+        assert!(timeout <= INTERVAL);
+        waits += 1;
+        assert!(waits <= 8, "idle callbacks failed to supply input");
+        match events.recv_timeout(timeout) {
+            Ok(event) => event,
+            Err(RecvTimeoutError::Timeout) => TerminalEvent::Timeout,
+            Err(error) => panic!("unexpected input source error: {error}"),
+        }
+    })));
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        keyseq_timeout_ms: 0,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "observe-dispatch")
+        .unwrap();
+    let mut hooks = IdleHook {
+        calls: Vec::new(),
+        input,
+    };
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"ready".to_vec())
+    );
+    assert_eq!(hooks.calls, ["idle", "idle", "input", "command"]);
+}
+
+#[test]
+fn blocking_signal_poll_wait_is_not_a_key_sequence_timeout() {
+    const WAIT: Duration = Duration::from_millis(1);
+    let mut terminal = MemoryTerminal::with_events(Vec::new());
+    let mut events = [TerminalEvent::Timeout, bytes(b"ready\r")].into_iter();
+    terminal.read_from = Some(Mutex::new(Box::new(move |timeout| {
+        assert_eq!(timeout, Some(WAIT));
+        let event = events.next().expect("read should finish on ready input");
+        if event == TerminalEvent::Timeout {
+            std::thread::sleep(WAIT);
+        }
+        event
+    })));
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        keyseq_timeout_ms: 1,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = Notifications::default();
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"ready".to_vec())
+    );
+    assert!(hooks.timeouts.is_empty());
+}
+
+#[test]
+fn session_polls_idle_hooks_at_the_interval_sampled_after_startup() {
+    struct IdleHook {
+        interval: Duration,
+        initialized: bool,
+        samples: Cell<usize>,
+        ticks: usize,
+    }
+    impl Hooks for IdleHook {
+        fn pre_input(&mut self) -> Option<Edit> {
+            self.initialized = true;
+            None
+        }
+
+        fn event_hook_interval(&self) -> Option<Duration> {
+            assert!(self.initialized);
+            self.samples.set(self.samples.get() + 1);
+            Some(self.interval)
+        }
+
+        fn event_hook(&mut self) {
+            self.ticks += 1;
+        }
+    }
+
+    let mut editor = editor(24);
+    let mut hooks = IdleHook {
+        interval: Duration::MAX,
+        initialized: false,
+        samples: Cell::new(0),
+        ticks: 0,
+    };
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    hooks.interval = Duration::from_millis(5);
+    assert!(read.next_timeout().unwrap() > Duration::from_secs(60));
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(hooks.ticks, 0);
+    drop(read);
+
+    hooks.initialized = false;
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    let wait = read.next_timeout().unwrap();
+    assert!(wait <= hooks.interval);
+    std::thread::sleep(wait + hooks.interval * 2);
+    assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(hooks.ticks, 1, "missed ticks must not replay");
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(
+        read.feed(bytes(b"ready\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ready".to_vec()))
+    );
+    assert_eq!(hooks.ticks, 1, "ready input must precede idle work");
+    assert_eq!(hooks.samples.get(), 2);
+    assert_eq!(read.next_timeout(), None);
+}
+
+#[test]
+fn zero_idle_hook_interval_is_invalid_and_restores_terminal() {
+    struct ZeroInterval;
+    impl Hooks for ZeroInterval {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::ZERO)
+        }
+    }
+    let mut editor = editor(24);
+    assert!(matches!(
+        editor.start_read_line(Prompt::new("> "), &mut ZeroInterval),
+        Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
+    ));
+    assert!(editor.terminal().out.ends_with("\r\n"));
+    assert_eq!(editor.terminal().restores, 1);
+}
+
+#[test]
+fn signal_notifications_preserve_sigint_policy() {
+    let mut editor = editor(24);
+    let mut hooks = Notifications::default();
+    editor.set_sigint_policy(SigintPolicy::Continue);
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(TerminalEvent::Signal(libc::SIGINT), &mut hooks)
+            .unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(hooks.signals, [libc::SIGINT]);
+    assert_eq!(
+        read.feed(bytes(b"continue\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"continue".to_vec()))
+    );
+    drop(read);
+
+    editor.set_sigint_policy(SigintPolicy::Interrupted);
+    hooks.pending_signal = Some(libc::SIGINT);
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Interrupted)
+    );
+    assert_eq!(hooks.signals, [libc::SIGINT, libc::SIGINT]);
+}
+
 #[test]
 fn zero_duration_blocking_timeout_finalizes_the_prompt() {
     let terminal = MemoryTerminal::with_events(Vec::new());
@@ -1587,12 +1843,14 @@ fn zero_duration_blocking_timeout_finalizes_the_prompt() {
     };
     let mut editor = Editor::new(config, terminal, History::new());
 
+    let mut hooks = Notifications::default();
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut ())
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
             .unwrap(),
         ReadlineResult::TimedOut
     );
+    assert_eq!(hooks.timeouts, [TimeoutEvent::ReadDeadline]);
     assert!(editor.terminal().out.ends_with("\r\n"));
     assert!(editor.history().entries().is_empty());
     assert_eq!(editor.terminal().restores, 1);
@@ -1656,32 +1914,34 @@ fn session_deadline_is_reported_and_can_be_cleared() {
 #[test]
 fn session_deadline_preempts_late_input_and_preserves_it_for_the_next_read() {
     let mut editor = editor(24);
+    let mut hooks = Notifications::default();
     let mut read = editor
-        .start_read_line(Prompt::new("old> "), &mut ())
+        .start_read_line(Prompt::new("old> "), &mut hooks)
         .unwrap();
     assert_eq!(
-        read.feed(bytes(b"abandoned"), &mut ()).unwrap(),
+        read.feed(bytes(b"abandoned"), &mut hooks).unwrap(),
         Poll::Pending
     );
     read.set_deadline(Some(Instant::now() - Duration::from_secs(1)))
         .unwrap();
     assert_eq!(read.next_timeout(), Some(Duration::ZERO));
     assert_eq!(
-        read.feed(bytes(b"later"), &mut ()).unwrap(),
+        read.feed(bytes(b"later"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::TimedOut)
     );
     assert!(read.snapshot().is_none());
-    assert!(read.poll(&mut ()).is_err());
+    assert!(read.poll(&mut hooks).is_err());
+    assert_eq!(hooks.timeouts, [TimeoutEvent::ReadDeadline]);
     drop(read);
     assert!(editor.history().entries().is_empty());
 
     let mut next = editor
-        .start_read_line(Prompt::new("fresh> "), &mut ())
+        .start_read_line(Prompt::new("fresh> "), &mut hooks)
         .unwrap();
-    assert_eq!(next.poll(&mut ()).unwrap(), Poll::Pending);
+    assert_eq!(next.poll(&mut hooks).unwrap(), Poll::Pending);
     assert_eq!(next.snapshot().unwrap().line, b"later");
     assert_eq!(
-        next.feed(bytes(b"\r"), &mut ()).unwrap(),
+        next.feed(bytes(b"\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"later".to_vec()))
     );
     drop(next);
@@ -2246,27 +2506,52 @@ fn host_edit_discards_the_saved_menu_candidates() {
 }
 
 #[test]
-fn host_timeout_resolves_a_partial_key_sequence() {
+fn early_host_timeout_leaves_a_partial_key_sequence_pending() {
     let mut editor = editor(24);
     editor
         .load_inputrc_str("set keyseq-timeout 60000\n\"ab\": accept-line")
         .unwrap();
-    let mut hooks = ();
+    let mut hooks = Notifications::default();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"a"), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(TerminalEvent::Timeout, &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().pending_key_sequence, b"a");
+    assert!(hooks.timeouts.is_empty());
+    assert_eq!(
+        read.feed(bytes(b"b"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+}
+
+#[test]
+fn host_timeout_resolves_a_partial_key_sequence() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set keyseq-timeout 1\n\"ab\": accept-line")
+        .unwrap();
+    let mut hooks = Notifications::default();
     let mut read = editor
         .start_read_line(Prompt::new("> "), &mut hooks)
         .unwrap();
 
     assert_eq!(read.feed(bytes(b"a"), &mut hooks).unwrap(), Poll::Pending);
-    assert!(read.next_timeout().is_some());
+    std::thread::sleep(read.next_timeout().unwrap());
     assert_eq!(
         read.feed(TerminalEvent::Timeout, &mut hooks).unwrap(),
         Poll::Pending
     );
     assert_eq!(read.next_timeout(), None);
+    assert_eq!(hooks.timeouts, [TimeoutEvent::KeySequence]);
     assert_eq!(
         read.feed(bytes(b"\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"a".to_vec()))
     );
+    assert_eq!(hooks.timeouts, [TimeoutEvent::KeySequence]);
 }
 
 #[test]

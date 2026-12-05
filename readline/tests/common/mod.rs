@@ -5,10 +5,13 @@ use std::time::Duration;
 
 use readline::{TerminalEvent, TerminalIo, TerminalSize};
 
+type EventReader = dyn FnMut(Option<Duration>) -> TerminalEvent + Send;
+
 #[derive(Default)]
 pub struct MemoryTerminal {
     events: VecDeque<TerminalEvent>,
     pub reject_reads: bool,
+    pub read_from: Option<Mutex<Box<EventReader>>>,
     pub fail_on_write: Option<&'static str>,
     pub fail_on_write_bytes: Option<&'static [u8]>,
     pub restores: usize,
@@ -63,6 +66,7 @@ impl MemoryTerminal {
         Self {
             events: events.into(),
             reject_reads: false,
+            read_from: None,
             fail_on_write: None,
             fail_on_write_bytes: None,
             restores: 0,
@@ -109,9 +113,12 @@ impl TerminalIo for MemoryTerminal {
         Ok(())
     }
 
-    fn read_event(&mut self, _timeout: Option<Duration>) -> io::Result<TerminalEvent> {
+    fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent> {
         assert!(!self.reject_reads, "the host supplies input events");
-        Ok(self.events.pop_front().unwrap_or(TerminalEvent::Timeout))
+        Ok(match &mut self.read_from {
+            Some(read) => read.get_mut().unwrap()(timeout),
+            None => self.events.pop_front().unwrap_or(TerminalEvent::Timeout),
+        })
     }
 
     fn write(&mut self, text: &str) -> io::Result<()> {

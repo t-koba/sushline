@@ -134,11 +134,21 @@ completion question, remains visible until dismissed, after which redisplay
 uses the replacement prompt.
 
 `ReadLineSession::set_deadline` sets or clears an absolute deadline without
-resetting it on input. `next_timeout` reports the nearer of this deadline and a
-partial-key deadline; when the line deadline is due, `poll` or `feed` returns
-`ReadlineResult::TimedOut` before processing a later supplied event, which is
-kept for the next read. `TerminalEvent::Timeout` remains the key-sequence timer
-signal, and the blocking `Editor::read_line` has no line-deadline option.
+resetting it on input. `next_timeout` reports the earliest line, partial-key,
+or idle callback deadline. When the line deadline is due, `poll` or `feed`
+returns `ReadlineResult::TimedOut` before processing a later supplied event,
+which is kept for the next read. A terminal timeout event is advisory; the
+editor's clock determines which deadlines have expired. In the blocking driver,
+`keyseq-timeout` also paces signal checks, which do not notify key-sequence
+expiry when no prefix is pending.
+
+Blocking reads and sessions share an event dispatch path. It calls
+`Hooks::input_available_hook` immediately before dispatch of each nonempty
+`TerminalEvent::Bytes` event, including host-fed and queued input. Empty byte
+events, timeout and wakeup events, and internal macro replay do not trigger it.
+The notification observes input already delivered; it cannot consume or replace
+that input and must not perform direct terminal I/O. The separate
+`Hooks::event_hook` runs on its interval when idle, even with no input.
 
 `ReadLineSession::suspend` moves the active read state into a `SuspendedReadLine`
 token and restores terminal mode so the host can perform terminal work, such as
@@ -315,7 +325,7 @@ changed dispositions on exit. Because termios and signal dispositions are
 process-wide, the built-in backend allows only one active raw-mode session; a
 second entry returns `WouldBlock`. Custom `TerminalIo` implementations own
 their signal policy. An interrupted built-in poll/read without a caught event yields
-`TerminalEvent::Timeout` so the editor can recheck `Hooks::check_signals`.
+`TerminalEvent::Wakeup` so the editor can recheck `Hooks::check_signals`.
 
 During an active `read_line`, Sushline may translate terminal and signal events
 into editor behavior; process-wide policy and post-read control flow remain the
@@ -337,12 +347,13 @@ literal Ctrl-C bytes never trigger redelivery. When built-in catching is disable
 caller-owned dispositions remain in force and hooks can report pending signals
 through `Hooks::check_signals`.
 
-Sushline has no general idle or input-available callback corresponding to GNU
-`rl_event_hook` or `rl_input_available_hook`. `Editor::read_line` owns its event
-loop and calls `TerminalIo::read_event` with the configured timeout;
-`Hooks::check_signals` checks application signals during that loop. Neither API
-lets a host drive editing by feeding events from its own loop. `keyseq-timeout`
-controls the editor's terminal read timeout.
+Both read drivers use `ActiveRead` for queued work, editor deadlines, and
+hook dispatch. Blocking reads fold the optional idle interval into the
+backend wait; session hosts supply events and schedule their own poll using
+the same timer state. Key and line expiration notify before fallback or
+completion; terminal and application signal events notify before policy
+handling. Idle callbacks run only after ready work and do not expire editor
+deadlines. Hooks do not own the terminal.
 
 Terminal escape bytes that are not terminfo-backed live in
 `terminal::escape`. Terminfo remains responsible for existing capabilities such

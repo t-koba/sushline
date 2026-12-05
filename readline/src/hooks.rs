@@ -9,6 +9,7 @@ use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
     expand_history_with_status_with_state,
 };
+use std::time::Duration;
 
 /// One application-selected SGR style applied to a raw byte range in the edit line.
 ///
@@ -337,12 +338,57 @@ pub struct QuoteContext<'a> {
     pub quote_filename: bool,
 }
 
-/// Hooks.
+/// The editor deadline that expired during an active read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeoutEvent {
+    /// A finite wait for more key-sequence bytes expired, before fallback dispatch.
+    KeySequence,
+    /// The overall line deadline expired, ending the read with
+    /// [`crate::ReadlineResult::TimedOut`].
+    ReadDeadline,
+}
+
+/// Application callbacks run synchronously by the editor.
 pub trait Hooks {
-    /// Checks for pending application signals.
+    /// Checks for pending application signals. A reported signal goes through
+    /// [`Self::signal_event_hook`] and the normal signal handling path.
     fn check_signals(&mut self) -> Option<i32> {
         None
     }
+
+    /// Returns the idle callback interval for this read. Sampled once after
+    /// [`Self::pre_input`] and initial rendering, including for nested reads.
+    /// `None` (the default) adds no wakeups. `Some(Duration::ZERO)` fails read
+    /// initialization with [`std::io::ErrorKind::InvalidInput`].
+    fn event_hook_interval(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Runs when the idle interval is due, after ready input, signals, and
+    /// expired editor deadlines have been handled. It can run without input.
+    /// Blocking reads wake for it; hosts use [`crate::ReadLineSession::next_timeout`]
+    /// and [`crate::ReadLineSession::poll`]. The first interval starts after
+    /// initialization and the next starts on callback return; missed ticks
+    /// are not replayed. No callback runs while suspended or after the read
+    /// ends. This hook is for application work, not direct terminal output.
+    fn event_hook(&mut self) {}
+
+    /// Observes input already delivered to the editor. Runs once just before
+    /// dispatching each nonempty [`crate::TerminalEvent::Bytes`] event,
+    /// including host-fed and previously queued input, but not macro or
+    /// replay bytes. This hook cannot consume or replace the input and must
+    /// not perform direct terminal I/O.
+    fn input_available_hook(&mut self) {}
+
+    /// Observes expiry before key-sequence fallback or returning `TimedOut`.
+    /// Idle ticks, signal polling waits, and early terminal wakeups are not
+    /// expirations. This notification cannot alter the editor's handling or result.
+    fn timeout_event_hook(&mut self, _kind: TimeoutEvent) {}
+
+    /// Observes a terminal signal event or a signal from [`Self::check_signals`]
+    /// before the editor handles it. This is a notification, not a terminal-output
+    /// hook; it cannot change [`crate::SigintPolicy`], cleanup, or redelivery.
+    fn signal_event_hook(&mut self, _signal: i32) {}
 
     /// Returns the embedding application's version string.
     fn version(&mut self) -> Option<String> {

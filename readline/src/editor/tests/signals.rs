@@ -205,6 +205,9 @@ fn wakeup_does_not_restart_pending_key_sequence_deadline() {
 
 #[test]
 fn actual_timeout_still_resolves_a_pending_key_sequence() {
+    let start = Instant::now();
+    let mut times = [start, start, start + Duration::from_millis(10)].into_iter();
+    let clock = move || times.next().unwrap_or(start + Duration::from_millis(10));
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(vec![0x1b]),
         TerminalEvent::Timeout,
@@ -212,10 +215,12 @@ fn actual_timeout_still_resolves_a_pending_key_sequence() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\eX\": accept-line").unwrap();
+    line.load_inputrc_str("set keyseq-timeout 10\n\"\\eX\": accept-line")
+        .unwrap();
 
     assert_eq!(
-        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        line.read_line_with_clock(Prompt::new("> "), &mut (), clock)
+            .unwrap(),
         ReadlineResult::Line(b"X".to_vec())
     );
 }

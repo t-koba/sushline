@@ -56,10 +56,11 @@ pub enum TerminalEvent {
     /// A process signal represented by its platform signal number. The built-in
     /// Unix backend reports caught signals this way.
     Signal(i32),
-    /// The requested finite wait expired without another event.
+    /// The requested finite wait expired without another event. This prompts
+    /// the editor to check its timers; it does not itself expire a deadline.
     Timeout,
     /// The backend yielded so the editor can recheck external conditions
-    /// without expiring pending key sequences.
+    /// without implying a timer expired.
     Wakeup,
 }
 

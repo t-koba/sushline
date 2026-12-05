@@ -178,11 +178,40 @@ not borrow the session, so it can be kept while suspending a read or running a
 nested interaction. `write_message` remains the separate path for persistent
 host output below the line.
 
-For a blocking read, use `Editor::read_line_with_timeout`; `set_deadline` is
-for host-driven sessions. When a session deadline expires, call `poll` to get
-`ReadlineResult::TimedOut`; after a pending result, call `next_timeout` to
-schedule the next wait. Feed `TerminalEvent::Timeout` only to expire a finite
-key-sequence wait, not a line deadline.
+### Input, idle, timeout, and signal hooks
+
+`Hooks::input_available_hook` reports input already delivered to the editor.
+It runs once before dispatching each nonempty `TerminalEvent::Bytes` batch,
+including host-fed bytes and bytes queued from a previous read. Empty batches,
+timeouts, wakeups, and macro or replay bytes do not trigger it. It cannot
+consume or replace input and must not perform direct terminal I/O.
+
+For periodic application work while waiting for input, implement
+`Hooks::event_hook` and return a positive `Duration` from
+`Hooks::event_hook_interval`. Unlike the input notification, this callback can
+run with no input. The editor samples the interval once per read, after startup
+hooks and rendering. The default `None` adds no wakeups;
+`Some(Duration::ZERO)` fails with `InvalidInput`. Blocking reads wake for idle
+ticks even without a line deadline. In a session, use `next_timeout()` to
+schedule `poll`; feed ready terminal events before polling the timer. The
+editor handles queued input, signals, and expired deadlines before running an
+idle callback. No callbacks run while the read is suspended, and a late wakeup
+runs at most one tick, starting the next interval when the callback returns.
+
+For an overall line deadline, use `Editor::read_line_with_timeout` or a
+session's `set_deadline`. `next_timeout()` reports the earliest line, partial-key,
+or idle deadline. `Hooks::timeout_event_hook` receives `TimeoutEvent::ReadDeadline`
+before the read returns `ReadlineResult::TimedOut`, or `TimeoutEvent::KeySequence`
+before a timed-out key prefix falls back. If both are due, the line deadline
+ends the read. Idle ticks and signal polling waits are not timeout events.
+A host can just `poll` when the timer is due; feeding an early
+`TerminalEvent::Timeout` can't expire a prefix.
+
+`Hooks::signal_event_hook` receives the signal number from a terminal signal
+event or from `Hooks::check_signals` before the editor handles it. The signal
+and timeout hooks are notifications, not overrides of results, `SigintPolicy`,
+or terminal cleanup and redelivery. These hooks do not grant terminal output
+access; the editor still owns redisplay and terminal modes.
 
 ### Host-owned actions from key bindings
 

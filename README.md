@@ -79,6 +79,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 When a host timer expires, call `poll` and recompute `next_timeout`; feed
 `TerminalEvent::Timeout` only for an expired finite key-sequence wait.
 
+### Programmable completion
+
+`Hooks::complete` receives the selected completion word as bytes. Return
+`None` when the application has no matches for that request, leaving Sushline's
+built-in fallback paths available; return a `CompletionResponse` to provide
+application candidates. The default Emacs map invokes completion with Tab. This
+example matches fixed command names by byte prefix and deliberately does not
+parse shell syntax:
+
+```rust,no_run
+use sushline::readline::{
+    CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse,
+    Config, Editor, History, Hooks, Prompt, Terminal,
+};
+
+struct CommandCompletion;
+
+impl Hooks for CommandCompletion {
+    fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        let candidates = ["build", "check", "clean"]
+            .into_iter()
+            .filter(|name| name.as_bytes().starts_with(&request.context.word))
+            .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
+            .collect::<Vec<_>>();
+
+        if candidates.is_empty() {
+            return None;
+        }
+
+        Some(CompletionResponse {
+            candidates,
+            options: CompletionOptions {
+                suppress_append: true,
+                ..CompletionOptions::default()
+            },
+            ..CompletionResponse::default()
+        })
+    }
+}
+
+let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
+let mut hooks = CommandCompletion;
+let _ = editor.read_line(Prompt::new("command> "), &mut hooks);
+```
+
 ### Inline line hints
 
 An embedder can opt in to a display-only suffix, for example the remainder of

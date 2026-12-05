@@ -85,8 +85,10 @@ accepted line or at shutdown according to the application's persistence policy.
 `Config::default()` selects inputrc discovery, which `Editor::new` attempts to
 load. Set `inputrc_path` to
 `InputrcPath::Disabled` to ignore ambient inputrc files, or to
-`InputrcPath::Path(path)` to select one explicitly. An application can instead
-load its own inputrc string after creating the editor:
+`InputrcPath::Path(path)` to select one explicitly. `Editor::new` records an
+initial load error in `initial_inputrc_error()`; use `Editor::try_new` to
+propagate that error. An application can instead load its own inputrc string
+after creating the editor:
 
 ```rust,no_run
 use sushline::readline::{Config, Editor, History, InputrcPath, Terminal};

@@ -115,6 +115,32 @@ fn application_command_owns_redisplay_controls() {
 }
 
 #[test]
+fn application_command_sets_and_clears_a_temporary_message() {
+    struct Message(bool);
+
+    impl Hooks for Message {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            if self.0 {
+                editor.clear_message();
+            } else {
+                editor.set_message("working");
+            }
+            self.0 = !self.0;
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"abc\x0f\x0f\r")]));
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut Message(false))
+            .unwrap(),
+        ReadlineResult::Line(b"abc".to_vec())
+    );
+    assert!(editor.terminal().out.contains("workingabc"));
+    assert!(editor.terminal().out.ends_with("> abc\r\n"));
+}
+
+#[test]
 fn application_command_clears_wrapped_rows_below_cursor() {
     fn cleared_rows(clear: bool) -> (usize, Vec<u16>) {
         struct Clear(bool);

@@ -1,4 +1,5 @@
 use crate::buffer::LineBuffer;
+use crate::prompt::Prompt;
 use crate::terminal::TerminalSize;
 
 #[derive(Debug, Default)]
@@ -8,6 +9,8 @@ pub(crate) struct DisplayState {
     pub(crate) rendered_rows: u16,
     pub(crate) rendered_cursor_row: u16,
     pub(crate) last_terminal_size: Option<TerminalSize>,
+    /// Application message temporarily displayed in place of the prompt.
+    pub(crate) message: Option<Prompt>,
     /// Text that was inserted but not drawn yet.
     ///
     /// GNU Readline defers the redisplay of typed text until the input

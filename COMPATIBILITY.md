@@ -393,10 +393,15 @@ editor-owned output path and follows the effective `bell-style` and
 `prefer-visible-bell` policy. `CommandEditor::list_completions` runs the existing
 completion pipeline at its position in the operation chain without editing the
 line or point; completion hooks receive the originating invocation key. Listing
-uses the configured pager but skips the large-set confirmation. Messages can
-be shown, but there is no general
-`rl_clear_message` or saved-prompt stack (`rl_save_prompt` /
-`rl_restore_prompt`).
+uses the configured pager but skips the large-set confirmation. For blocking
+commands, `CommandEditor::set_message` and `clear_message` queue a transient
+prompt-display message and its removal. Host-driven sessions expose the same
+operations immediately, plus `save_prompt` and `restore_prompt` using an owned
+`SavedPrompt` value rather than a process-global prompt stack. The transient
+message occupies Sushline's prompt display area and preserves the edit buffer;
+this does not claim GNU's terminal echo-area layout. Restoring the prompt leaves
+the message visible until it is cleared; `CommandEditor::message` and
+`ReadLineSession::write_message` remain permanent text posts below the line.
 
 `Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps
 identified by `KeyMapName::Custom`. Use `Editor::bind_api_for_keymap` to
@@ -463,7 +468,10 @@ bracketed paste at the edited point.
 confirmation, layout, and pagination (`None` keeps those defaults).
 `CommandEditor::message` and `ReadLineSession::write_message` post UTF-8 text
 below the rendered line and redraw it without advancing input (the session
-appends CRLF). Public tests:
+appends CRLF). `CommandEditor::set_message`/`clear_message` and the matching
+session methods instead control a temporary message displayed in place of the
+prompt; saved prompt tokens are owned values and restore only the application
+prompt. Public tests:
 [editing](readline/tests/editing.rs), [session](readline/tests/session.rs),
 [completion](readline/tests/completion.rs), and [hooks](readline/tests/hooks.rs).
 

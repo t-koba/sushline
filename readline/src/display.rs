@@ -61,6 +61,22 @@ where
             .unwrap_or_else(|| self.usable_terminal_size())
     }
 
+    pub(crate) fn set_application_message(
+        &mut self,
+        state: &mut EditorState,
+        text: &str,
+    ) -> io::Result<()> {
+        state.display.message = Some(Prompt::new(text));
+        self.render(state)
+    }
+
+    pub(crate) fn clear_application_message(&mut self, state: &mut EditorState) -> io::Result<()> {
+        if state.display.message.take().is_some() {
+            self.render(state)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn update_read_screen_size(
         &mut self,
         state: &mut EditorState,
@@ -164,6 +180,11 @@ where
     }
 
     pub(crate) fn effective_prompt(&self, state: &EditorState) -> (String, usize) {
+        if let Some(message) = state.display.message.as_ref() {
+            let prompt = crate::buffer::escape_raw_marker(message.visible());
+            let width = self.prompt_geometry_width(state, &prompt, message.width());
+            return (prompt, width);
+        }
         if let Some((prompt, extra)) = active_search_prompt(state) {
             let width = last_line_width(&prompt) + extra;
             return (prompt, width);
@@ -216,6 +237,9 @@ where
     }
 
     fn horizontal_prompt(&self, state: &EditorState) -> horizontal::DisplayLine {
+        if let Some(message) = state.display.message.as_ref() {
+            return message.horizontal_line();
+        }
         if let Some((prompt, _)) = active_search_prompt(state) {
             return horizontal_search_prompt_line(&prompt);
         }

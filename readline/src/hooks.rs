@@ -125,6 +125,8 @@ pub struct CommandEditor {
 pub(crate) enum CommandOperation {
     InsertText(Vec<u8>),
     Message(String),
+    SetMessage(String),
+    ClearMessage,
     ClearVisibleLine,
     OnNewLine,
     ForceDisplayUpdate,
@@ -147,6 +149,18 @@ impl CommandEditor {
             self.operations
                 .push(CommandOperation::InsertText(text.to_vec()));
         }
+    }
+
+    /// Display a temporary application message in place of the prompt until
+    /// [`Self::clear_message`] is queued. The edit buffer remains unchanged.
+    pub fn set_message(&mut self, text: &str) {
+        self.operations
+            .push(CommandOperation::SetMessage(text.to_owned()));
+    }
+
+    /// Clear a temporary application message and redisplay the current prompt.
+    pub fn clear_message(&mut self) {
+        self.operations.push(CommandOperation::ClearMessage);
     }
 
     /// Write a message below the rendered line and let the editor redisplay the line.

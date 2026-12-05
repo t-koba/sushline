@@ -323,6 +323,8 @@ where
                     self.write_tracked(state, &text)?;
                     self.write_tracked_newline(state)?;
                 }
+                CommandOperation::SetMessage(text) => self.set_application_message(state, &text)?,
+                CommandOperation::ClearMessage => self.clear_application_message(state)?,
                 CommandOperation::ClearVisibleLine => self.erase_rendered_line(state)?,
                 CommandOperation::OnNewLine => Self::reset_display_frame(state),
                 CommandOperation::ForceDisplayUpdate => self.render(state)?,

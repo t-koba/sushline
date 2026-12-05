@@ -38,8 +38,28 @@ pub enum PromptEscapes {
     Shell,
 }
 
+/// An owned prompt snapshot returned by [`ReadLineSession::save_prompt`].
+///
+/// The token does not borrow or lock a session and can be stored while the
+/// host suspends a read or starts a nested read. Restoring it consumes the
+/// token and changes only the active session's application prompt; it does not
+/// clear an active message overlay or restore other editor state. Applications
+/// own the token and decide whether to keep or clone it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedPrompt(Prompt);
+
+impl SavedPrompt {
+    pub(crate) fn capture(prompt: &Prompt) -> Self {
+        Self(prompt.clone())
+    }
+
+    pub(crate) fn into_prompt(self) -> Prompt {
+        self.0
+    }
+}
+
 /// Prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     raw: String,
     visible: String,

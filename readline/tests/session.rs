@@ -1713,6 +1713,41 @@ fn host_edit_rebases_an_in_progress_bracketed_paste() {
 }
 
 #[test]
+fn saved_prompt_and_temporary_message_restore_without_changing_the_line() {
+    for horizontal in [false, true] {
+        let mut editor = editor(24);
+        if horizontal {
+            editor
+                .load_inputrc_str("set horizontal-scroll-mode on")
+                .unwrap();
+        }
+        let output = editor.terminal_mut().capture_output();
+        let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(read.feed(bytes(b"abc"), &mut ()).unwrap(), Poll::Pending);
+        let saved = read.save_prompt().unwrap();
+        let original_line = read.snapshot().unwrap().line.to_vec();
+
+        read.set_message("working").unwrap();
+        assert_eq!(read.snapshot().unwrap().line, original_line);
+        read.set_prompt(Prompt::new("temporary> ")).unwrap();
+        read.restore_prompt(saved).unwrap();
+        assert_eq!(read.snapshot().unwrap().line, original_line);
+        read.clear_message().unwrap();
+        assert_eq!(read.snapshot().unwrap().line, original_line);
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut ()).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"abc".to_vec()))
+        );
+        drop(read);
+
+        let output = output.lock().unwrap();
+        assert!(output.contains("workingabc"));
+        assert!(output.ends_with("> abc\r\n"));
+        assert!(!output.ends_with("temporary> abc\r\n"));
+    }
+}
+
+#[test]
 fn host_message_redraws_the_line_without_changing_the_edit_or_history() {
     let mut editor = editor(24);
     editor.history_mut().push("previous");

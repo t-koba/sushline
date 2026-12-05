@@ -3,6 +3,7 @@ use crate::Edit;
 use crate::EditingMode;
 use crate::KeyMapName;
 use crate::completion::display::CompletionDisplay;
+use crate::prompt::SavedPrompt;
 use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
 use history::HistoryCursorState;
 use std::collections::VecDeque;
@@ -382,6 +383,48 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         let mut read = self.take_active()?;
         read.state.prompt = prompt;
         read.cleanup.editor.render(&mut read.state)?;
+        self.active = Some(read);
+        Ok(())
+    }
+
+    /// Save an owned copy of this read's application prompt.
+    ///
+    /// The returned token does not borrow the session, so the host can keep it
+    /// while suspending this read or running a nested interaction. It captures
+    /// only the prompt, not transient messages or other editor state.
+    pub fn save_prompt(&self) -> Result<SavedPrompt, ReadlineError> {
+        let read = self
+            .active
+            .as_ref()
+            .ok_or_else(|| io::Error::other("line read session has ended"))?;
+        Ok(SavedPrompt::capture(&read.state.prompt))
+    }
+
+    /// Restore an owned prompt snapshot and redraw the active read.
+    ///
+    /// Any application message remains visible until [`Self::clear_message`].
+    pub fn restore_prompt(&mut self, prompt: SavedPrompt) -> Result<(), ReadlineError> {
+        self.set_prompt(prompt.into_prompt())
+    }
+
+    /// Display a temporary UTF-8 application message in place of the prompt.
+    /// The edit line and byte point remain unchanged; call
+    /// [`Self::clear_message`] to reveal the current application prompt again.
+    pub fn set_message(&mut self, text: &str) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.cleanup
+            .editor
+            .set_application_message(&mut read.state, text)?;
+        self.active = Some(read);
+        Ok(())
+    }
+
+    /// Clear the temporary application message, if any, and redraw the current prompt.
+    pub fn clear_message(&mut self) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.cleanup
+            .editor
+            .clear_application_message(&mut read.state)?;
         self.active = Some(read);
         Ok(())
     }

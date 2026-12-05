@@ -580,7 +580,11 @@ sizes. `Editor::set_screen_size` overrides layout dimensions for future reads,
 including completion lists and already-displayed-prompt handoffs;
 `ReadLineSession::set_screen_size` changes and redraws an active read, while
 `ReadLineSession::resize_terminal` re-queries the backend, clears the override,
-and redraws. A backend resize event also replaces the override. These methods
+and redraws. During completion confirmation or paging, either active-read API
+redraws the pending prompt without consuming its answer or resetting the
+remaining page position; paired regressions exercise both APIs in both modes in
+[session](readline/tests/session.rs). A backend resize event also replaces the
+override. These methods
 control editor layout, not physical terminal dimensions; zero rows and columns
 are normalized independently. `Editor::resize_terminal` clears an override and
 returns the usable backend dimensions for the next read. The editor owns

@@ -94,7 +94,7 @@ where
         };
         state.display.last_terminal_size = Some(size);
         let usable = self.effective_terminal_size(size);
-        self.render(state)?;
+        self.render_session_frame(state)?;
         Ok(usable)
     }
 

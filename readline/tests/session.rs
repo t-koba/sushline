@@ -147,36 +147,38 @@ fn session_redisplay_controls_surround_host_output() {
     assert_eq!(read.snapshot().unwrap().line, b"abcdef");
 }
 
-#[test]
-fn forced_session_redisplay_restores_completion_confirmation_and_pager() {
-    struct TenCompletion;
-    impl Hooks for TenCompletion {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: [
-                    "alpha-00",
-                    "bravo-01",
-                    "charlie-02",
-                    "delta-03",
-                    "echo-04",
-                    "foxtrot-05",
-                    "golf-06",
-                    "hotel-07",
-                    "india-08",
-                    "juliet-09",
-                ]
+const TEN_COMPLETION_NAMES: [&str; 10] = [
+    "alpha-00",
+    "bravo-01",
+    "charlie-02",
+    "delta-03",
+    "echo-04",
+    "foxtrot-05",
+    "golf-06",
+    "hotel-07",
+    "india-08",
+    "juliet-09",
+];
+
+struct TenCompletion;
+impl Hooks for TenCompletion {
+    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        Some(CompletionResponse {
+            candidates: TEN_COMPLETION_NAMES
                 .into_iter()
                 .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
                 .collect(),
-                ..Default::default()
-            })
-        }
+            ..Default::default()
+        })
     }
+}
 
+#[test]
+fn session_resize_redraws_pending_completion_prompts_without_losing_pager_position() {
     for pager in [false, true] {
         let mut editor = editor(24);
         editor.terminal_mut().columns = if pager { 20 } else { 80 };
-        editor.terminal_mut().rows = if pager { 5 } else { 24 };
+        editor.terminal_mut().rows = if pager { 3 } else { 24 };
         editor
             .load_inputrc_str(if pager {
                 "\"\\C-o\": possible-completions\nset completion-query-items 0\nset page-completions on"
@@ -203,25 +205,72 @@ fn forced_session_redisplay_restores_completion_confirmation_and_pager() {
             initial.contains(prompt),
             "pager={pager}, output={initial:?}"
         );
+        if pager {
+            assert_eq!(read.feed(bytes(b"\r"), &mut hooks).unwrap(), Poll::Pending);
+        }
+        let before_resize = output.lock().unwrap().clone();
+        let displayed_before_resize: Vec<_> = TEN_COMPLETION_NAMES
+            .iter()
+            .filter(|name| before_resize.contains(**name))
+            .copied()
+            .collect();
+        if pager {
+            assert!(
+                !displayed_before_resize.is_empty(),
+                "pager output={before_resize:?}"
+            );
+        }
 
         read.clear_visible_line().unwrap();
         read.crlf().unwrap();
         output.lock().unwrap().push_str("host output\r\n");
         read.on_new_line().unwrap();
-        let before_redraw = output.lock().unwrap().len();
+
+        let before_set_size = output.lock().unwrap().len();
+        read.set_screen_size(readline::TerminalSize {
+            columns: if pager { 20 } else { 60 },
+            rows: if pager { 4 } else { 12 },
+        })
+        .unwrap();
+        let after_set_size = output.lock().unwrap().clone();
+        assert!(
+            after_set_size[before_set_size..].contains(prompt),
+            "set-screen-size pager={pager}, output={after_set_size:?}"
+        );
+
+        let before_resize_terminal = after_set_size.len();
+        read.resize_terminal().unwrap();
+        let after_resize = output.lock().unwrap().clone();
+        assert!(
+            after_resize[before_resize_terminal..].contains(prompt),
+            "resize-terminal pager={pager}, output={after_resize:?}"
+        );
+
+        let before_redraw = after_resize.len();
         read.force_display_update().unwrap();
         let after_redraw = output.lock().unwrap().clone();
         assert!(
             after_redraw[before_redraw..].contains(prompt),
-            "pager={pager}, output={after_redraw:?}"
+            "force-display-update pager={pager}, output={after_redraw:?}"
         );
+        assert_eq!(read.snapshot().unwrap().line, b"");
 
-        let answer = if pager {
-            b"q".as_slice()
+        if pager {
+            assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
+            let after_next_page = output.lock().unwrap().clone();
+            for name in &displayed_before_resize {
+                assert_eq!(
+                    after_next_page.matches(name).count(),
+                    before_resize.matches(name).count(),
+                    "pager repeated {name} after resize: {after_next_page:?}"
+                );
+            }
+            if after_next_page[after_redraw.len()..].contains("--More--") {
+                assert_eq!(read.feed(bytes(b"q"), &mut hooks).unwrap(), Poll::Pending);
+            }
         } else {
-            b"n".as_slice()
-        };
-        assert_eq!(read.feed(bytes(answer), &mut hooks).unwrap(), Poll::Pending);
+            assert_eq!(read.feed(bytes(b"n"), &mut hooks).unwrap(), Poll::Pending);
+        }
         assert_eq!(
             read.feed(bytes(b"\r"), &mut hooks).unwrap(),
             Poll::Ready(ReadlineResult::Line(Vec::new()))

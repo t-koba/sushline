@@ -585,6 +585,10 @@ fn prefix_search_point_stays_a_byte_offset_in_a_multibyte_character() {
     // Paired Bash 5.3 PTY probe: with `search-ignore-case` on, prefix `k`
     // recalls the history entry `KELVIN` (U+212A) with READLINE_POINT=1,
     // inside the three-byte character; inserting `X` splits those bytes.
+    let probe = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    if !probe.variables.utf8_locale() {
+        return;
+    }
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"k\x0fX\r".to_vec())]);
     let mut history = History::new();
     history.push("KELVIN");

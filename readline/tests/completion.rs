@@ -5,7 +5,7 @@ use readline::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
     CompletionFileKind, CompletionOptions, CompletionQuoteState, CompletionRequest,
     CompletionResponse, CompletionType, CompletionWordScope, Config, Editor, History, Hooks,
-    Prompt, QuoteContext, ReadlineResult, TerminalEvent,
+    Prompt, QuoteContext, ReadlineResult, TerminalEvent, TerminalSize,
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
@@ -5214,6 +5214,55 @@ impl Hooks for ManyCompletion {
             options: CompletionOptions::default(),
         })
     }
+}
+
+#[test]
+fn completion_display_uses_editor_screen_size_override() {
+    struct WidthHook(Option<usize>);
+
+    impl Hooks for WidthHook {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"candidate".to_vec())],
+                ..Default::default()
+            })
+        }
+
+        fn display_completion_matches(
+            &mut self,
+            context: CompletionDisplayContext<'_>,
+        ) -> Option<String> {
+            self.0 = Some(context.terminal_width);
+            Some("listed".to_owned())
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor.set_screen_size(TerminalSize {
+        columns: 4,
+        rows: 24,
+    });
+    editor
+        .load_inputrc_str(
+            "\"\\C-o\": possible-completions\nset completion-query-items 0\nset completion-display-width 80",
+        )
+        .unwrap();
+    let mut hooks = WidthHook(None);
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(Vec::new())
+    );
+    assert_eq!(hooks.0, Some(4));
+    assert!(editor.terminal().out.contains("listed"));
 }
 
 #[test]

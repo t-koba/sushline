@@ -155,6 +155,8 @@ read. An active session can use `ReadLineSession::set_screen_size` to update and
 redraw immediately, or `ReadLineSession::resize_terminal` to re-query the
 backend, clear the override, and redraw. These calls affect editor layout, not
 the host terminal's physical size; zero dimensions use the editor defaults.
+The override controls wrapping, cursor geometry, completion-list width, and
+already-displayed-prompt handoffs.
 
 For temporary application feedback, `ReadLineSession::set_message` displays
 text in place of the prompt and `clear_message` redraws the current prompt.

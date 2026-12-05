@@ -524,7 +524,8 @@ state, while `TerminalEvent::Signal` arrives through the terminal backend.
 `next_timeout` reports key-sequence and session line deadlines, but expiration
 returns a `TimedOut` result rather than invoking an `rl_timeout_event_hook`.
 `TerminalIo::size` reports geometry and `TerminalEvent::Resize` carries backend
-sizes. `Editor::set_screen_size` overrides layout dimensions for future reads;
+sizes. `Editor::set_screen_size` overrides layout dimensions for future reads,
+including completion lists and already-displayed-prompt handoffs;
 `ReadLineSession::set_screen_size` changes and redraws an active read, while
 `ReadLineSession::resize_terminal` re-queries the backend, clears the override,
 and redraws. A backend resize event also replaces the override. These methods

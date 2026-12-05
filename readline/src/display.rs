@@ -135,20 +135,24 @@ where
     }
 
     pub(crate) fn completion_display_width(&self, state: &EditorState) -> usize {
-        let size = state
-            .display
-            .last_terminal_size
-            .or_else(|| self.terminal.size().ok());
-        let terminal_width = if let Some(size) = size
-            && size.columns > 0
-        {
-            self.effective_terminal_size(size).columns as usize
+        let terminal_width = if self.screen_size_override.is_some() {
+            self.tracked_terminal_columns(state)
         } else {
-            std::env::var("COLUMNS")
-                .ok()
-                .and_then(|value| value.parse::<usize>().ok())
-                .filter(|value| *value > 0)
-                .unwrap_or(80)
+            let size = state
+                .display
+                .last_terminal_size
+                .or_else(|| self.terminal.size().ok());
+            if let Some(size) = size
+                && size.columns > 0
+            {
+                self.effective_terminal_size(size).columns as usize
+            } else {
+                std::env::var("COLUMNS")
+                    .ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .filter(|value| *value > 0)
+                    .unwrap_or(80)
+            }
         };
         self.variables
             .get("completion-display-width")
@@ -168,7 +172,9 @@ where
 
     /// Seed display geometry for a prompt the host has already written.
     pub(crate) fn note_prompt_already_displayed(&self, state: &mut EditorState) {
-        state.display.last_terminal_size = self.terminal.size().ok();
+        state.display.last_terminal_size = self
+            .screen_size_override
+            .or_else(|| self.terminal.size().ok());
         let columns = self.tracked_terminal_columns(state);
         let (mut rows, pending_wrap) =
             self.measure_terminal_output(state.prompt.visible(), columns);

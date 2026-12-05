@@ -648,6 +648,30 @@ fn already_prompted_session_skips_initial_write_and_redraws_prompt() {
 }
 
 #[test]
+fn already_prompted_read_uses_screen_size_override_for_wrapping() {
+    let mut editor = editor(24);
+    editor.set_screen_size(readline::TerminalSize {
+        columns: 4,
+        rows: 24,
+    });
+    editor.terminal_mut().trace_cursor_ops = true;
+    editor.terminal_mut().out.push_str("> ");
+    let mut read = editor
+        .start_read_line_already_prompted(Prompt::new("> "), &mut ())
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"abc"), &mut ()).unwrap(), Poll::Pending);
+    read.set_prompt(Prompt::new("> ")).unwrap();
+    drop(read);
+
+    assert!(
+        editor.terminal().moved_up.iter().any(|rows| *rows > 0),
+        "override width must make the prompt and input wrap: {:?}",
+        editor.terminal().moved_up
+    );
+}
+
+#[test]
 fn already_prompted_multiline_prompt_keeps_row_after_zero_width_text() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 8;

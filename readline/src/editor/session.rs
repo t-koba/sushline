@@ -219,8 +219,9 @@ impl<T: TerminalIo> Editor<T> {
     ///
     /// Display `prompt.visible()` before the call and pass that same prompt.
     /// The editor skips its initial prompt-only render and retains the prompt
-    /// for geometry and later redisplay; a literal HT uses the backend's tab
-    /// stop interval for the host-prompt handoff. Subsequent terminal output
+    /// for geometry and later redisplay, using any configured screen-size
+    /// override; a literal HT uses the backend's tab stop interval for the
+    /// host-prompt handoff. Subsequent terminal output
     /// remains editor-owned, and startup hooks run in their usual order.
     pub fn start_read_line_already_prompted(
         &mut self,

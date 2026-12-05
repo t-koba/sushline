@@ -535,6 +535,60 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
 }
 
 #[test]
+fn application_quote_metadata_survives_builtin_filename_fallback() {
+    let dir = tempfile::tempdir().expect("completion fixture directory");
+    std::fs::write(dir.path().join("match-file"), "").expect("write completion fixture");
+    let input = format!("probe '{}/match", dir.path().display());
+
+    struct Capture {
+        context: Option<CompletionContext>,
+        quote_calls: usize,
+    }
+
+    impl Hooks for Capture {
+        fn completion_quote_state(
+            &mut self,
+            _line: &[u8],
+            _point: usize,
+        ) -> Option<CompletionQuoteState> {
+            Some(CompletionQuoteState::new(Vec::new(), Some('^'), true))
+        }
+
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.context = Some(request.context);
+            Some(CompletionResponse {
+                options: CompletionOptions {
+                    default: true,
+                    suppress_append: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+            self.quote_calls += 1;
+            assert_eq!(context.quote, Some('^'));
+            Some(context.value.to_vec())
+        }
+    }
+
+    let mut hooks = Capture {
+        context: None,
+        quote_calls: 0,
+    };
+    assert_eq!(
+        complete_line(input.as_bytes(), &mut hooks),
+        ReadlineResult::Line(format!("probe {}/match-file", dir.path().display()).into_bytes())
+    );
+    let context = hooks.context.expect("completion request");
+    assert_eq!(context.quote_character, Some('^'));
+    assert!(context.found_quote);
+    assert!(context.quoted_ranges.is_empty());
+    assert_eq!(hooks.quote_calls, 1);
+}
+
+#[test]
 fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook() {
     struct Capture {
         context: Option<CompletionContext>,

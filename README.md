@@ -44,6 +44,42 @@ This example uses the facade crate. When depending on the individual crates,
 use `readline::` for `sushline-readline` and `history::` for
 `sushline-history`.
 
+### History persistence
+
+Choose a path that fits your application; `.sushline_history` below is only an
+example. Loading a missing file is treated as a first run, while other I/O
+errors stay visible. Set `auto_add_history` explicitly because it is disabled
+by default, then append new entries after an accepted line:
+
+```rust,no_run
+use std::{io, path::Path};
+use sushline::readline::{Config, Editor, History, Prompt, ReadlineResult, Terminal};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let history_path = Path::new(".sushline_history");
+    let mut history = History::new();
+    match history.load_file(history_path, None) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    let mut config = Config::default();
+    config.auto_add_history = true;
+    let mut editor = Editor::new(config, Terminal::new(), history);
+    if matches!(
+        editor.read_line(Prompt::new("> "), &mut ())?,
+        ReadlineResult::Line(_)
+    ) {
+        editor.history_mut().append_new_to_file(history_path)?;
+    }
+    Ok(())
+}
+```
+
+For a longer-running application, call `append_new_to_file` after each
+accepted line or at shutdown according to the application's persistence policy.
+
 ### Host-driven line sessions
 
 Use `ReadLineSession` when your application already owns an event loop. A

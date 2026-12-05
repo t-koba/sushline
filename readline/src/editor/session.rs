@@ -218,8 +218,9 @@ impl<T: TerminalIo> Editor<T> {
     ///
     /// Display `prompt.visible()` before the call and pass that same prompt.
     /// The editor skips its initial prompt-only render and retains the prompt
-    /// for geometry and later redisplay. Subsequent terminal output remains
-    /// editor-owned, and startup hooks run in their usual order.
+    /// for geometry and later redisplay; a literal HT uses the backend's tab
+    /// stop interval for the host-prompt handoff. Subsequent terminal output
+    /// remains editor-owned, and startup hooks run in their usual order.
     pub fn start_read_line_already_prompted(
         &mut self,
         prompt: Prompt,
@@ -377,6 +378,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     pub fn set_prompt(&mut self, prompt: Prompt) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
         read.state.prompt = prompt;
+        read.state.display.host_prompt_has_tabs = false;
         read.cleanup.editor.render(&mut read.state)?;
         self.active = Some(read);
         Ok(())

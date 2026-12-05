@@ -550,7 +550,7 @@ fn already_prompted_multiline_prompt_keeps_row_after_zero_width_text() {
 }
 
 #[test]
-fn already_prompted_tab_prompt_tracks_host_tab_stop_rows() {
+fn already_prompted_tab_prompt_tracks_host_tab_geometry() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 16;
     let prompt = Prompt::new("12345678\t> ");
@@ -562,6 +562,7 @@ fn already_prompted_tab_prompt_tracks_host_tab_stop_rows() {
     assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
     drop(read);
     assert_eq!(editor.terminal().moved_up, [1]);
+    assert_eq!(editor.terminal().moved_columns.last(), Some(&2));
 }
 
 #[test]

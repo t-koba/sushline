@@ -7,6 +7,8 @@ pub(crate) struct DisplayState {
     pub(crate) line_hint: Option<RenderedLineHint>,
     pub(crate) rendered_rows: u16,
     pub(crate) rendered_cursor_row: u16,
+    /// Host prompt contained HT and needs terminal-aware geometry on redraw.
+    pub(crate) host_prompt_has_tabs: bool,
     pub(crate) last_terminal_size: Option<TerminalSize>,
     /// Text that was inserted but not drawn yet.
     ///

@@ -101,7 +101,8 @@ pub(crate) fn advance_cell(col: usize, width: usize, columns: usize) -> (usize, 
 /// Measures rendered output once, returning terminal rows and whether output
 /// ends exactly at the wrap boundary.
 pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bool) {
-    measured_rows_with_tab_interval(output, columns, None)
+    let metrics = measure_output_with_tab_interval(output, columns, None);
+    (metrics.rows, metrics.pending_wrap)
 }
 
 /// Measures terminal output with a periodic horizontal-tab stop interval.
@@ -110,16 +111,34 @@ pub(crate) fn measured_rows_for_output_with_tab_interval(
     columns: usize,
     tab_interval: usize,
 ) -> (u16, bool) {
-    measured_rows_with_tab_interval(output, columns, Some(tab_interval.max(1)))
+    let metrics = measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)));
+    (metrics.rows, metrics.pending_wrap)
 }
 
-fn measured_rows_with_tab_interval(
+/// Last-line cursor width after terminal tab expansion and wrapping.
+pub(crate) fn last_line_width_for_output_with_tab_interval(
+    output: &str,
+    columns: usize,
+    tab_interval: usize,
+) -> usize {
+    measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1))).last_line_width
+}
+
+#[derive(Clone, Copy)]
+struct OutputMetrics {
+    rows: u16,
+    pending_wrap: bool,
+    last_line_width: usize,
+}
+
+fn measure_output_with_tab_interval(
     output: &str,
     columns: usize,
     tab_interval: Option<usize>,
-) -> (u16, bool) {
+) -> OutputMetrics {
     let columns = columns.max(1);
     let mut row = 0usize;
+    let mut line_row = 0usize;
     let mut col = 0usize;
     let mut pending_wrap = false;
     let mut chars = output.chars().peekable();
@@ -137,6 +156,7 @@ fn measured_rows_with_tab_interval(
             // clamp.
             if pending_wrap {
                 row -= 1;
+                line_row -= 1;
                 col = columns - 1;
                 pending_wrap = false;
             }
@@ -150,10 +170,12 @@ fn measured_rows_with_tab_interval(
             // not both the wrap and the line feed.
             if pending_wrap {
                 row -= 1;
+                line_row -= 1;
                 pending_wrap = false;
             }
             if ch == '\n' {
                 row += 1;
+                line_row = 0;
             }
             col = 0;
             continue;
@@ -161,10 +183,15 @@ fn measured_rows_with_tab_interval(
         let width = char_width(ch);
         let (added, next) = advance_cell(col, width, columns);
         row += added;
+        line_row += added;
         col = next;
         if width > 0 {
             pending_wrap = col == 0;
         }
     }
-    (row as u16, pending_wrap)
+    OutputMetrics {
+        rows: row as u16,
+        pending_wrap,
+        last_line_width: line_row * columns + col,
+    }
 }

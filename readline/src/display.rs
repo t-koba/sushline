@@ -17,7 +17,10 @@ use crate::prompt::Prompt;
 use crate::state::{EditorState, RenderedLineHint, SearchDirection};
 use crate::terminal::{TerminalIo, TerminalSize, escape};
 use crate::variables::BoolVariable;
-use crate::width::{last_line_width, measured_rows_for_output_with_tab_interval, visible_width};
+use crate::width::{
+    last_line_width, last_line_width_for_output_with_tab_interval,
+    measured_rows_for_output_with_tab_interval, visible_width,
+};
 use std::borrow::Cow;
 use std::io;
 
@@ -65,6 +68,14 @@ where
         )
     }
 
+    fn terminal_output_last_line_width(&self, output: &str, columns: usize) -> usize {
+        last_line_width_for_output_with_tab_interval(
+            output,
+            columns,
+            self.terminal.tab_stop_interval() as usize,
+        )
+    }
+
     pub(crate) fn completion_display_width(&self, state: &EditorState) -> usize {
         let size = state
             .display
@@ -100,8 +111,10 @@ where
     /// Seed display geometry for a prompt the host has already written.
     pub(crate) fn note_prompt_already_displayed(&self, state: &mut EditorState) {
         state.display.last_terminal_size = self.terminal.size().ok();
-        let (mut rows, pending_wrap) = self
-            .measure_terminal_output(state.prompt.visible(), self.tracked_terminal_columns(state));
+        let columns = self.tracked_terminal_columns(state);
+        state.display.host_prompt_has_tabs = state.prompt.visible().contains('\t');
+        let (mut rows, pending_wrap) =
+            self.measure_terminal_output(state.prompt.visible(), columns);
         if pending_wrap {
             rows = rows.saturating_sub(1);
         }
@@ -122,7 +135,11 @@ where
         if let Some(prompt) =
             named_command_prompt(state, self.flag(BoolVariable::MarkModifiedLines))
         {
-            let width = last_line_width(&prompt);
+            let width = if state.display.host_prompt_has_tabs {
+                self.terminal_output_last_line_width(&prompt, self.tracked_terminal_columns(state))
+            } else {
+                last_line_width(&prompt)
+            };
             return (prompt, width);
         }
         if let Some(indicator) = numeric_arg_indicator(state) {
@@ -134,15 +151,17 @@ where
         let mode = self.mode_prompt();
         let decorations = self.prompt_decorations(state);
         let prefix_width = mode.width() + last_line_width(&decorations);
-        let width = state.prompt.width_after_prefix(prefix_width);
-        (
-            format!(
-                "{}{decorations}{}",
-                mode.visible(),
-                crate::buffer::escape_raw_marker(state.prompt.visible())
-            ),
-            width,
-        )
+        let prompt = format!(
+            "{}{decorations}{}",
+            mode.visible(),
+            crate::buffer::escape_raw_marker(state.prompt.visible())
+        );
+        let prompt_width = if state.display.host_prompt_has_tabs {
+            self.terminal_output_last_line_width(&prompt, self.tracked_terminal_columns(state))
+        } else {
+            state.prompt.width_after_prefix(prefix_width)
+        };
+        (prompt, prompt_width)
     }
 
     fn prompt_decorations(&self, state: &EditorState) -> String {

@@ -323,6 +323,10 @@ where
                     self.write_tracked(state, &text)?;
                     self.write_tracked_newline(state)?;
                 }
+                CommandOperation::ClearVisibleLine => self.erase_rendered_line(state)?,
+                CommandOperation::OnNewLine => Self::reset_display_frame(state),
+                CommandOperation::ForceDisplayUpdate => self.render(state)?,
+                CommandOperation::Crlf => self.end_display_output(state)?,
                 CommandOperation::RingBell => self.ding()?,
                 CommandOperation::ListCompletions(key) => {
                     self.list_completions(state, &key, hooks)?;

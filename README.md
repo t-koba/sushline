@@ -228,6 +228,32 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
+### Editor-owned redisplay from application commands
+
+Application commands can request display changes without writing terminal
+control sequences from hooks. The `CommandEditor` queues these operations in
+order. Use `on_new_line` when the host has already advanced the terminal outside
+the hook; it updates display geometry without output.
+
+```rust,no_run
+use sushline::readline::{CommandContext, CommandEditor, Hooks};
+
+struct StatusCommand;
+
+impl Hooks for StatusCommand {
+    fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+        editor.clear_visible_line();
+        editor.crlf();
+        editor.message("status updated");
+        editor.force_display_update();
+    }
+}
+```
+
+The editor keeps the edit buffer intact when clearing visible rows and owns
+subsequent redisplay. Hooks stay terminal-silent; the host may emit its own
+output between session events before a later command calls `on_new_line`.
+
 ### Programmable completion
 
 `Hooks::complete` receives the selected completion word as bytes. Return

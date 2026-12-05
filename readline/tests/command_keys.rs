@@ -55,6 +55,97 @@ fn application_command_can_undo_queued_edits_in_order() {
 }
 
 #[test]
+fn application_command_owns_redisplay_controls() {
+    struct DisplayOperations {
+        clear: bool,
+        crlf: bool,
+        force: bool,
+    }
+
+    impl Hooks for DisplayOperations {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            if self.clear {
+                editor.clear_visible_line();
+            }
+            if self.crlf {
+                editor.crlf();
+            }
+            editor.message("status");
+            if self.force {
+                editor.force_display_update();
+            }
+        }
+    }
+
+    fn run(clear: bool, crlf: bool, force: bool) -> (String, usize) {
+        let terminal = MemoryTerminal::with_events(vec![bytes(b"abc\x0f\r")]);
+        let mut editor = editor(terminal);
+        assert_eq!(
+            editor
+                .read_line(
+                    Prompt::new("> "),
+                    &mut DisplayOperations { clear, crlf, force },
+                )
+                .unwrap(),
+            ReadlineResult::Line(b"abc".to_vec())
+        );
+        (
+            editor.terminal().out.clone(),
+            editor.terminal().cleared_lines,
+        )
+    }
+
+    let (baseline, baseline_clears) = run(false, false, false);
+    let (cleared, clear_calls) = run(true, false, false);
+    assert_eq!(clear_calls, baseline_clears + 1);
+
+    let (with_crlf, _) = run(false, true, false);
+    assert_eq!(
+        with_crlf.matches("\r\n").count(),
+        baseline.matches("\r\n").count() + 1
+    );
+
+    let (forced, _) = run(false, false, true);
+    assert_eq!(
+        forced.matches("> abc").count(),
+        baseline.matches("> abc").count() + 1
+    );
+    assert!(cleared.contains("status"));
+    assert!(cleared.rfind("> abc").unwrap() > cleared.find("status").unwrap());
+}
+
+#[test]
+fn application_command_on_new_line_resets_wrapped_display_geometry() {
+    fn message_rows(after_new_line: bool) -> usize {
+        struct NewLineMessage(bool);
+        impl Hooks for NewLineMessage {
+            fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+                if self.0 {
+                    editor.on_new_line();
+                }
+                editor.message("status");
+            }
+        }
+
+        let mut terminal = MemoryTerminal::with_events(vec![bytes(b"abcdef\x01\x0f\r")]);
+        terminal.columns = 4;
+        let mut editor = editor(terminal);
+        assert_eq!(
+            editor
+                .read_line(Prompt::new(""), &mut NewLineMessage(after_new_line))
+                .unwrap(),
+            ReadlineResult::Line(b"abcdef".to_vec())
+        );
+        let output = &editor.terminal().out;
+        output[..output.find("status").unwrap()]
+            .matches("\r\n")
+            .count()
+    }
+
+    assert!(message_rows(true) < message_rows(false));
+}
+
+#[test]
 fn application_command_undo_without_history_uses_the_configured_bell() {
     struct Undo;
     impl Hooks for Undo {

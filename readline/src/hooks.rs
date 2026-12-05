@@ -125,6 +125,10 @@ pub struct CommandEditor {
 pub(crate) enum CommandOperation {
     InsertText(Vec<u8>),
     Message(String),
+    ClearVisibleLine,
+    OnNewLine,
+    ForceDisplayUpdate,
+    Crlf,
     RingBell,
     ListCompletions(Vec<u8>),
     AcceptLine,
@@ -151,6 +155,33 @@ impl CommandEditor {
     pub fn message(&mut self, text: &str) {
         self.operations
             .push(CommandOperation::Message(text.to_owned()));
+    }
+
+    /// Clear the visible rows occupied by the prompt and edit line without changing the buffer.
+    ///
+    /// The editor may draw the line again during its normal post-command redisplay.
+    pub fn clear_visible_line(&mut self) {
+        self.operations.push(CommandOperation::ClearVisibleLine);
+    }
+
+    /// Tell the editor that application output has moved the cursor to a new empty line.
+    ///
+    /// This updates display geometry without writing terminal output. Use it after output
+    /// outside the hook has advanced the terminal; the editor owns subsequent redraws.
+    pub fn on_new_line(&mut self) {
+        self.operations.push(CommandOperation::OnNewLine);
+    }
+
+    /// Redraw the current prompt and line immediately through the editor's terminal backend.
+    ///
+    /// The normal post-command redisplay may draw it again when the operation sequence ends.
+    pub fn force_display_update(&mut self) {
+        self.operations.push(CommandOperation::ForceDisplayUpdate);
+    }
+
+    /// Write CRLF and start a fresh editor display frame.
+    pub fn crlf(&mut self) {
+        self.operations.push(CommandOperation::Crlf);
     }
 
     /// Queue possible completions for the line at this point in the operation sequence.

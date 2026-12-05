@@ -227,11 +227,8 @@ Chapter 2, “Programming with GNU Readline.” This map groups its functions,
 variables, callbacks, and terminal services by application task; it is not a
 symbol-for-symbol C interface. “Supported” means the Rust surface exists and is
 exercised by public Rust tests. Differences in ownership, callback timing, and
-terminal policy are boundaries, not hidden claims of parity. Gap priorities are
-relative to everyday embedding: high blocks a common interactive workflow,
-medium limits advanced customization, and low is a narrow control or has a
-bounded alternative. Public exports are listed in
-[`readline/src/lib.rs`](readline/src/lib.rs).
+terminal policy are boundaries, not hidden claims of parity. Public exports are
+listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 
 ### Read a line and identify the application (§2.1, §2.3)
 
@@ -470,16 +467,21 @@ appends CRLF). Public tests:
 [editing](readline/tests/editing.rs), [session](readline/tests/session.rs),
 [completion](readline/tests/completion.rs), and [hooks](readline/tests/hooks.rs).
 
-Applications cannot mutate the active buffer through a borrowed pointer, add
-arbitrary undo records, or call a standalone redisplay function. Changes go
-through editor-owned operations so history, cursor state, undo, and terminal
-output remain coherent. `CommandEditor::message` and
-`ReadLineSession::write_message` cover common output-while-editing by writing a
-message below the line and redrawing it; there are no separate low-level
-`rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, or
-`rl_crlf` controls, nor raw terminal writes from command hooks. This is a
-low-priority control gap because the common message-and-redraw operation is
-provided while editor ownership stays intact.
+The buffer remains editor-owned: applications use `CommandEditor::apply_edit`
+or `ReadLineSession::apply_edit` rather than borrowing it mutably. Arbitrary
+undo-list inspection and application-defined undo groups are not yet exposed.
+Changes go through editor-owned operations so history, cursor state, undo, and
+terminal output remain coherent. `CommandEditor::clear_visible_line`,
+`CommandEditor::on_new_line`, `CommandEditor::force_display_update`, and
+`CommandEditor::crlf` queue those operations in order: clear the visible rows
+without changing the buffer, reset display geometry after application output,
+redraw immediately through the configured backend, or emit CRLF and start a new
+display frame. Normal post-command
+redisplay may follow an explicit update. `CommandEditor::message` and
+`ReadLineSession::write_message` remain the editor-owned path for posting text
+below the line and redrawing it; command hooks receive no raw terminal writer.
+Public tests: [command keys](readline/tests/command_keys.rs) and
+[session](readline/tests/session.rs).
 
 ### Input events, terminal management, and signals (§2.4.8–2.4.12; §2.5)
 
@@ -514,8 +516,8 @@ state, while `TerminalEvent::Signal` arrives through the terminal backend.
 returns a `TimedOut` result rather than invoking an `rl_timeout_event_hook`.
 `TerminalIo::size` reports geometry and `TerminalEvent::Resize` carries backend
 sizes; a custom backend can supply its own reported dimensions, but there is no
-editor-level `rl_set_screen_size`/`rl_resize_terminal` control. This is a
-low-priority gap with a backend-owned alternative. The editor owns redisplay;
+editor-level `rl_set_screen_size`/`rl_resize_terminal` control. The editor owns
+redisplay;
 each backend owns raw-mode setup and cleanup; there are no public
 `prep_terminal`/`deprep_terminal`
 calls. A custom `TerminalIo` can supply application-specific terminal behavior

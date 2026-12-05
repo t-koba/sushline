@@ -87,8 +87,9 @@ load. Set `inputrc_path` to
 `InputrcPath::Disabled` to ignore ambient inputrc files, or to
 `InputrcPath::Path(path)` to select one explicitly. `Editor::new` records an
 initial load error in `initial_inputrc_error()`; use `Editor::try_new` to
-propagate that error. An application can instead load its own inputrc string
-after creating the editor:
+propagate that error. Non-fatal inputrc diagnostics are available through
+`Editor::inputrc_diagnostics()` and are printed before the next prompt. An
+application can instead load its own inputrc string after creating the editor:
 
 ```rust,no_run
 use sushline::readline::{Config, Editor, History, InputrcPath, Terminal};

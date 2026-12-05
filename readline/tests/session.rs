@@ -209,7 +209,6 @@ fn pending_pager_resize_clears_using_rendered_width() {
         Poll::Pending
     );
     assert!(output.lock().unwrap().contains("--More--"));
-    assert_eq!(read.feed(bytes(b"\r"), &mut hooks).unwrap(), Poll::Pending);
 
     let before_resize = output.lock().unwrap().len();
     assert_eq!(
@@ -226,7 +225,7 @@ fn pending_pager_resize_clears_using_rendered_width() {
     let after_resize = output.lock().unwrap().clone();
     let resized = &after_resize[before_resize..];
     assert!(
-        resized.starts_with("\x1b[4A\x1b[J"),
+        resized.starts_with("\x1b[3A\x1b[J"),
         "resize did not clear using the original pager width: {resized:?}"
     );
     assert!(

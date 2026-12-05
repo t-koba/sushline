@@ -121,7 +121,11 @@ returns `None` after completion or failure. Both this snapshot and
 `CommandContext` borrow `undo_list` directly from the committed editor stack:
 oldest first, next to undo last. Each immutable `UndoRecord` describes a byte
 offset, bytes to restore and remove, and an optional explicit restore point.
-Pending coalesced edits may be absent; reading does not force a commit.
+Pending coalesced edits may be absent; reading does not force a commit. Its typed
+`runtime_flags` expose a pending numeric argument, keyboard-macro definition,
+overwrite mode, pending vi motion or character-search arguments, active history
+search, and completion confirmation or pager state between input events. They do
+not mirror synchronous C-library lifecycle or terminal flags.
 
 `ReadLineSession::apply_edit` and `apply_edit_group` use the same `Edit` values
 between input events and redraw after the edit or group. The editor dismisses

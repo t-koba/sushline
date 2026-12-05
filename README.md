@@ -158,7 +158,10 @@ the last dispatched binding until another dispatch. After a macro expansion or
 keyboard-macro replay, it reports the last binding run in that replay, not the
 trigger. Both fields are byte slices, without UTF-8 decoding or synthetic Meta
 bytes. The snapshot's `keymap` always names the current map, even when the last
-binding ran in a different map.
+binding ran in a different map. `runtime_flags` reports a pending numeric
+argument, keyboard-macro definition, overwrite mode, pending vi motion or
+character-search argument, active history search, and completion confirmation
+or pager prompt without exposing GNU's internal bit assignments.
 
 Use `ReadLineSession::apply_edit` between input events to set the raw line bytes,
 byte point, and/or mark. Use `apply_edit_group` to apply several `Edit` values in

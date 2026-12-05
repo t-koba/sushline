@@ -29,8 +29,8 @@ pub use completion::{
 };
 pub use config::{Config, EditingMode, InputrcPath};
 pub use editor::{
-    Editor, ReadLineSession, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState,
-    SuspendedReadLine,
+    Editor, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode, ReadLineSession,
+    ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState, SuspendedReadLine,
 };
 pub use history::expansion::{
     HistoryChars, HistoryEvent, HistoryExpansion, HistoryExpansionError, HistoryExpansionPolicy,

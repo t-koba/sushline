@@ -313,7 +313,13 @@ incomplete character awaiting input, empty otherwise) and
 until the first dispatch of the read). Neither includes synthetic Meta lookup
 bytes or is decoded as UTF-8. Macro expansion and keyboard-macro replay update
 the last dispatch in execution order; the keymap can change without clearing the
-last dispatch.
+last dispatch. `runtime_flags` supplies typed Rust counterparts for the
+application-meaningful states represented by GNU's `rl_readline_state`. It
+reports the pending numeric argument, active keyboard-macro definition,
+overwrite mode, pending vi motion and character-search arguments, incremental
+or non-incremental search, and completion confirmation or pager prompt. Existing
+`editing_mode`, `keymap`, and
+key-sequence fields cover the corresponding mode and pending-key states.
 
 `ReadLineSession::apply_edit` and `apply_edit_group` apply
 [`Edit`](readline/src/hooks.rs) values to the line fields. `CommandContext`
@@ -326,10 +332,10 @@ and [editing](readline/tests/editing.rs).
 The variable set is the set Sushline implements, not a complete mirror of
 GNU's variables. Unknown or unsupported inputrc variables are diagnosed rather
 than silently treated as implemented. `Editor::variables` exposes configured
-values, not a general `rl_readline_state` flag set. The active-read snapshot and
-application-command context expose the effective Emacs-or-vi mode separately
-from the active binding map; this does not expose other runtime flags. There is
-no direct pending-input variable or process-global
+values, not a numeric copy of GNU's `rl_readline_state` bitmask. The typed
+snapshot exposes application-meaningful states between input events; terminal,
+signal-handler, and synchronous dispatch bookkeeping remains editor-owned.
+There is no direct pending-input variable or process-global
 `rl_num_chars_to_read`. `Editor::read_line_with_byte_count`,
 `Editor::start_read_line_with_byte_count`, and
 `SuspendedReadLine::start_nested_read_line_with_byte_count` provide a one-shot

@@ -4,8 +4,9 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
     Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
-    LineHint, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState,
-    SigintPolicy, TerminalEvent, TimeoutEvent, UndoRecord,
+    LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode,
+    ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState, SigintPolicy,
+    TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -915,6 +916,170 @@ fn session_snapshot_tracks_active_keymap() {
 }
 
 #[test]
+fn session_snapshot_exposes_runtime_flags_across_state_transitions() {
+    let mut first_editor = editor(24);
+    first_editor
+        .load_inputrc_str(
+            "\"\\C-o\": universal-argument\n\"\\C-p\": start-kbd-macro\n\"\\C-q\": end-kbd-macro",
+        )
+        .unwrap();
+    let mut read = first_editor
+        .start_read_line(Prompt::new("> "), &mut ())
+        .unwrap();
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags,
+        ReadLineRuntimeFlags::default()
+    );
+    assert_eq!(read.feed(bytes(b"\x0f"), &mut ()).unwrap(), Poll::Pending);
+    assert!(
+        read.snapshot()
+            .unwrap()
+            .runtime_flags
+            .numeric_argument_pending
+    );
+    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+    assert!(
+        !read
+            .snapshot()
+            .unwrap()
+            .runtime_flags
+            .numeric_argument_pending
+    );
+    assert_eq!(read.feed(bytes(b"\x10"), &mut ()).unwrap(), Poll::Pending);
+    assert!(
+        read.snapshot()
+            .unwrap()
+            .runtime_flags
+            .keyboard_macro_definition_active
+    );
+    assert_eq!(read.feed(bytes(b"m"), &mut ()).unwrap(), Poll::Pending);
+    assert!(
+        read.snapshot()
+            .unwrap()
+            .runtime_flags
+            .keyboard_macro_definition_active
+    );
+    assert_eq!(read.feed(bytes(b"\x11"), &mut ()).unwrap(), Poll::Pending);
+    assert!(
+        !read
+            .snapshot()
+            .unwrap()
+            .runtime_flags
+            .keyboard_macro_definition_active
+    );
+    drop(read);
+
+    let mut search_editor = editor(24);
+    search_editor.history_mut().push("needle");
+    search_editor.history_mut().reset_cursor();
+    search_editor
+        .load_inputrc_str("\"\\C-o\": non-incremental-reverse-search-history")
+        .unwrap();
+    let mut read = search_editor
+        .start_read_line(Prompt::new("> "), &mut ())
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"\x12"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.search_mode,
+        ReadLineSearchMode::Incremental
+    );
+    assert_eq!(read.feed(bytes(b"\x07"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.search_mode,
+        ReadLineSearchMode::None
+    );
+    assert_eq!(read.feed(bytes(b"\x0f"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.search_mode,
+        ReadLineSearchMode::NonIncremental
+    );
+    assert_eq!(read.feed(bytes(b"\x07"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.search_mode,
+        ReadLineSearchMode::None
+    );
+    drop(read);
+
+    let mut vi_editor = editor_with_mode(24, EditingMode::Vi);
+    let mut read = vi_editor
+        .start_read_line(Prompt::new("vi> "), &mut ())
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"\x1bR"), &mut ()).unwrap(), Poll::Pending);
+    assert!(read.snapshot().unwrap().runtime_flags.overwrite_mode);
+    assert_eq!(read.feed(bytes(b"\x1b0"), &mut ()).unwrap(), Poll::Pending);
+    assert!(!read.snapshot().unwrap().runtime_flags.overwrite_mode);
+    assert_eq!(read.feed(bytes(b"d"), &mut ()).unwrap(), Poll::Pending);
+    assert!(read.snapshot().unwrap().runtime_flags.vi_motion_pending);
+    assert_eq!(read.feed(bytes(b"w"), &mut ()).unwrap(), Poll::Pending);
+    assert!(!read.snapshot().unwrap().runtime_flags.vi_motion_pending);
+    assert_eq!(read.feed(bytes(b"f"), &mut ()).unwrap(), Poll::Pending);
+    assert!(
+        read.snapshot()
+            .unwrap()
+            .runtime_flags
+            .vi_character_search_pending
+    );
+    assert_eq!(read.feed(bytes(b"a"), &mut ()).unwrap(), Poll::Pending);
+    assert!(
+        !read
+            .snapshot()
+            .unwrap()
+            .runtime_flags
+            .vi_character_search_pending
+    );
+    drop(read);
+
+    let mut confirmation_editor = editor(24);
+    confirmation_editor
+        .load_inputrc_str("\"\\C-o\": possible-completions\nset completion-query-items 2")
+        .unwrap();
+    let mut hooks = TenCompletion;
+    let mut read = confirmation_editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::Confirmation
+    );
+    assert_eq!(read.feed(bytes(b"n"), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::None
+    );
+    drop(read);
+
+    let mut pager_editor = editor(24);
+    pager_editor.terminal_mut().columns = 20;
+    pager_editor.terminal_mut().rows = 3;
+    pager_editor
+        .load_inputrc_str(
+            "\"\\C-o\": possible-completions\nset completion-query-items 0\nset page-completions on",
+        )
+        .unwrap();
+    let mut hooks = TenCompletion;
+    let mut read = pager_editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::Pager
+    );
+    assert_eq!(read.feed(bytes(b"q"), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::None
+    );
+}
+
+#[test]
 fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
     let mut editor = editor(24);
     editor.load_inputrc_str("\"\\C-o\": set-mark").unwrap();
@@ -937,6 +1102,7 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
         keymap: &KeyMapName::EmacsStandard,
         executing_key_sequence: b"\x0f",
         pending_key_sequence: b"",
+        runtime_flags: ReadLineRuntimeFlags::default(),
     };
     assert_eq!(read.snapshot(), Some(expected));
 
@@ -2940,6 +3106,7 @@ fn nested_read_preserves_outer_mark_and_undo_history() {
         keymap: &KeyMapName::EmacsStandard,
         executing_key_sequence: b"\x01",
         pending_key_sequence: b"",
+        runtime_flags: ReadLineRuntimeFlags::default(),
     };
     assert_eq!(outer.snapshot(), Some(expected));
 

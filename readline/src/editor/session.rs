@@ -81,6 +81,56 @@ pub struct ReadLineSnapshot<'a> {
     /// input, empty otherwise. Buffered bytes are not a dispatch. Neither
     /// sequence is decoded as UTF-8 or shows synthetic Meta lookup bytes.
     pub pending_key_sequence: &'a [u8],
+    /// Application-relevant editor states after the latest input event.
+    pub runtime_flags: ReadLineRuntimeFlags,
+}
+
+/// Active search operation visible between input events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadLineSearchMode {
+    /// No history search is active.
+    #[default]
+    None,
+    /// An incremental history-search prompt is active.
+    Incremental,
+    /// A non-incremental history-search prompt is active.
+    NonIncremental,
+}
+
+/// Completion prompt currently waiting for an application-provided event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadLineCompletionPrompt {
+    /// No completion prompt is active.
+    #[default]
+    None,
+    /// Readline is asking whether to display all matches.
+    Confirmation,
+    /// Readline is waiting at a completion pager prompt.
+    Pager,
+}
+
+/// Typed view of the Readline runtime state that applications can act on.
+///
+/// This is not a copy of GNU Readline's C bitmask. It describes states that
+/// remain meaningful between calls to [`ReadLineSession::feed`] or
+/// [`ReadLineSession::poll`]; synchronous dispatch, terminal, and signal
+/// bookkeeping remains owned by the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReadLineRuntimeFlags {
+    /// A numeric argument is waiting for the next command.
+    pub numeric_argument_pending: bool,
+    /// A keyboard macro is currently being defined.
+    pub keyboard_macro_definition_active: bool,
+    /// Editor overwrite mode is active.
+    pub overwrite_mode: bool,
+    /// A vi operator is waiting for its motion command.
+    pub vi_motion_pending: bool,
+    /// A vi character-search command is waiting for its target character.
+    pub vi_character_search_pending: bool,
+    /// A history-search operation is active, if any.
+    pub search_mode: ReadLineSearchMode,
+    /// A completion confirmation or pager prompt is awaiting input, if any.
+    pub completion_prompt: ReadLineCompletionPrompt,
 }
 
 /// Opaque, single-use checkpoint of an active host-driven read.
@@ -446,6 +496,27 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             keymap: read.cleanup.editor.keymap.current(),
             executing_key_sequence: &read.state.input.executing_key_sequence,
             pending_key_sequence: read.state.input.pending_key_sequence(),
+            runtime_flags: ReadLineRuntimeFlags {
+                numeric_argument_pending: read.state.numeric_arg.is_some(),
+                keyboard_macro_definition_active: read.state.macro_state.keyboard_macro.is_some(),
+                overwrite_mode: read.state.overwrite_mode,
+                vi_motion_pending: read.state.vi.vi_operator.is_some(),
+                vi_character_search_pending: read.state.vi.pending_char_search.is_some(),
+                search_mode: if read.state.search.reverse_search.is_some() {
+                    ReadLineSearchMode::Incremental
+                } else if read.state.search.non_incremental_search.is_some() {
+                    ReadLineSearchMode::NonIncremental
+                } else {
+                    ReadLineSearchMode::None
+                },
+                completion_prompt: match read.state.completion.display.as_ref() {
+                    Some(CompletionDisplay::Confirm { .. }) => {
+                        ReadLineCompletionPrompt::Confirmation
+                    }
+                    Some(CompletionDisplay::More(_)) => ReadLineCompletionPrompt::Pager,
+                    None => ReadLineCompletionPrompt::None,
+                },
+            },
         })
     }
 

@@ -243,7 +243,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | --- | --- | --- |
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
-| `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Temporary message and owned `SavedPrompt` operations on `CommandEditor` and `ReadLineSession` | [editing](readline/tests/editing.rs), [sessions](readline/tests/session.rs) |
+| `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Temporary messages on `CommandEditor` and `ReadLineSession`; owned `SavedPrompt` save/restore on `ReadLineSession` | [editing](readline/tests/editing.rs), [sessions](readline/tests/session.rs) |
 | `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned grouped edits and read-only `UndoRecord` views | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | Complete an active read from the host | `ReadLineSession::accept_line` immediately accepts the current bytes without keymap dispatch or consuming queued input/events; this is a Rust host operation, not a binding to `rl_done` | [sessions](readline/tests/session.rs) |
 | `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |

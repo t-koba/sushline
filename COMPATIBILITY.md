@@ -348,20 +348,22 @@ variable. There is no
 `rl_timeout_event_hook`; callers observe the timeout through the result.
 
 `ReadLineSession::suspend` consumes an active session and returns a
-`SuspendedReadLine` token. The host can start a second `ReadLineSession` on the
-same editor, complete or drop it, then call `resume` to redraw and continue the
-outer raw-byte line, point, mark, keymap/mode, and history cursor. Suspension
+`SuspendedReadLine` token while restoring the terminal. The host may run an
+application-owned terminal action, such as an external process, then call
+`resume` to redraw and continue the outer raw-byte line, point, mark,
+keymap/mode, and history cursor. The library does not spawn that process or
+parse its command line. The host can also start a second `ReadLineSession` on
+the same editor; finish or drop that nested read before resuming. Suspension
 finalizes the current display before the nested prompt; dropping a pending
-nested session also finalizes its display before the outer prompt is redrawn, while
-a completed nested read does not add an extra row. A pending completion
+nested session also finalizes its display before the outer prompt is redrawn,
+while a completed nested read does not add an extra row. A pending completion
 confirmation or pager prompt remains unadvanced and is redrawn on resume.
 Pending input, macro replay, and events are isolated during the nested read
 and restored ahead of its leftovers; history uses the same editor and auto-add
-policy. Deadlines remain
-absolute while suspended. Dropping the token cancels the outer read and restores
-its queued input. This Rust-owned token covers nested event-loop reads; it is not a
-general `rl_save_state`/`rl_restore_state` equivalent. Public regression tests are
-in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
+policy. Deadlines remain absolute while suspended. Dropping the token cancels
+the outer read and restores its queued input. This Rust-owned token is not a
+general `rl_save_state`/`rl_restore_state` equivalent. Public regression tests
+are in [session](readline/tests/session.rs) and [history](history/tests/history.rs).
 
 ### Application commands, bindings, and keymaps (§2.2; §2.4.1–2.4.4)
 

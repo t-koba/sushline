@@ -115,6 +115,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 When a host timer expires, call `poll` and recompute `next_timeout`; feed
 `TerminalEvent::Timeout` only for an expired finite key-sequence wait.
 
+### Host-owned actions from key bindings
+
+For a host-driven read, bind an application command with
+`editor.bind_api().bind_application_command(...)`. Let `Hooks::on_command`
+record the requested action without doing terminal I/O; after the event's
+`feed` returns, the host can suspend the session, run its own process, and
+resume the line. Suspension restores the terminal, while process selection,
+stdio, and errors remain the host's responsibility. This direct
+`std::process::Command` example does not invoke a shell; replace `fzf` with the
+program your application chooses:
+
+```rust,no_run
+use std::process::Command;
+use sushline::readline::{ReadLineSession, TerminalIo};
+
+fn run_fzf<'a, T: TerminalIo>(
+    read: ReadLineSession<'a, T>,
+) -> Result<ReadLineSession<'a, T>, Box<dyn std::error::Error>> {
+    let suspended = read.suspend()?;
+    let status = Command::new("fzf").status();
+    let read = suspended.resume()?;
+    let _status = status?;
+    Ok(read)
+}
+```
+
 ### Programmable completion
 
 `Hooks::complete` receives the selected completion word as bytes. Return

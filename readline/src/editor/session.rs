@@ -309,15 +309,18 @@ impl<T: TerminalIo> Editor<T> {
 }
 
 impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
-    /// Suspend this read so a nested event-loop read can use the same editor.
+    /// Suspend this read while the host performs terminal work.
     ///
     /// The terminal is restored while suspended. The returned value owns the
-    /// outer editing state and saved input queues; editor-level persistent
-    /// memories are saved before the nested session starts so both reads share
-    /// them. Start and finish the nested session before calling
-    /// [`SuspendedReadLine::resume`]. The outer key and
-    /// line deadlines remain absolute and continue to elapse while suspended.
-    /// Dropping the suspended value cancels the outer read.
+    /// outer editing state and saved input queues; it can start a nested
+    /// event-loop read on the same editor, or let the host run another
+    /// terminal interaction such as an external program. If a nested read is
+    /// started, finish or drop it before calling [`SuspendedReadLine::resume`];
+    /// otherwise resume after the host action completes. Editor-level
+    /// persistent memories are saved before a nested session starts so both
+    /// reads share them. The outer key and line deadlines remain absolute and
+    /// continue to elapse while suspended. Dropping the suspended value
+    /// cancels the outer read.
     pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T>, ReadlineError> {
         let mut active = self.take_active()?;
         active.cleanup.suspend()?;
@@ -639,8 +642,9 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
             .start_read_line_with_byte_count(prompt, byte_count, hooks)
     }
 
-    /// Resume and redraw the outer read after the nested session ends, including
-    /// any active completion confirmation or pager prompt without advancing it.
+    /// Resume and redraw the outer read after the host-side action and any
+    /// nested session end, including any active completion confirmation or
+    /// pager prompt without advancing it.
     pub fn resume(mut self) -> Result<ReadLineSession<'a, T>, ReadlineError> {
         let active = self
             .active

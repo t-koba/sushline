@@ -219,6 +219,29 @@ fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
 }
 
 #[test]
+fn suspended_read_resumes_after_host_action_without_nested_read() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line(Prompt::new("external> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"command"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+
+    let suspended = read.suspend().unwrap();
+    let mut read = suspended.resume().unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"command");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"command".to_vec()))
+    );
+    drop(read);
+    assert_eq!(editor.terminal().restores, 2);
+}
+
+#[test]
 fn nested_byte_count_read_keeps_tail_for_the_outer_session() {
     let mut editor = editor(24);
     let mut hooks = ();

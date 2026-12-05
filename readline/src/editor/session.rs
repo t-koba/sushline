@@ -65,6 +65,17 @@ pub struct ReadLineSnapshot<'a> {
     pub editing_mode: EditingMode,
     /// Currently active keymap, including a registered custom keymap.
     pub keymap: &'a KeyMapName,
+    /// Raw bytes of the most recently dispatched binding, empty before the
+    /// first dispatch of each read. Waiting for more input or changing the
+    /// active map does not replace it. If a binding changes the map, `keymap`
+    /// reports the new map while this still reports the dispatched key.
+    /// Macro expansions and keyboard-macro replay report their own dispatches
+    /// in execution order, leaving the last one visible after replay.
+    pub executing_key_sequence: &'a [u8],
+    /// Raw bytes of a keymap prefix or incomplete character waiting for more
+    /// input, empty otherwise. Buffered bytes are not a dispatch. Neither
+    /// sequence is decoded as UTF-8 or shows synthetic Meta lookup bytes.
+    pub pending_key_sequence: &'a [u8],
 }
 
 impl<T: TerminalIo> Editor<T> {
@@ -352,7 +363,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         })
     }
 
-    /// Return the current line, point, mark, editing mode, and keymap without
+    /// Inspect the current line, editing state, and raw key sequences without
     /// changing the read.
     ///
     /// The snapshot reflects the current state after startup, processed input,
@@ -366,6 +377,8 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
             mark: read.state.mark,
             editing_mode: read.cleanup.editor.effective_editing_mode(),
             keymap: read.cleanup.editor.keymap.current(),
+            executing_key_sequence: &read.state.input.executing_key_sequence,
+            pending_key_sequence: read.state.input.pending_key_sequence(),
         })
     }
 
@@ -1126,7 +1139,7 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
             return Ok(Poll::Pending);
         }
         let editor = &mut *self.cleanup.editor;
-        let outcome = editor.handle_unbound(&mut self.state, pending.as_slice(), hooks)?;
+        let outcome = editor.handle_unbound(&mut self.state, pending.key(), hooks)?;
         editor
             .pending_input
             .append(&mut self.state.input.key_dispatch_remainder);

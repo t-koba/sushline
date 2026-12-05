@@ -307,6 +307,14 @@ inputrc and `BindApi` interfaces configure each editor. While a read is active,
 `ReadLineSession::snapshot` exposes raw line bytes, byte point, mark, effective
 Emacs-or-vi editing mode, and the currently active `KeyMapName`, including
 transitions between vi insert/command modes and a selected custom keymap.
+It also exposes `pending_key_sequence` (raw bytes of a keymap prefix or
+incomplete character awaiting input, empty otherwise) and
+`executing_key_sequence` (raw bytes of the most recent binding dispatch, empty
+until the first dispatch of the read). Neither includes synthetic Meta lookup
+bytes or is decoded as UTF-8. Macro expansion and keyboard-macro replay update
+the last dispatch in execution order; the keymap can change without clearing the
+last dispatch.
+
 `ReadLineSession::apply_edit` applies an [`Edit`](readline/src/hooks.rs) to the
 line fields. `CommandContext` gives application commands the same read-only line
 state. The mode is separate from the active keymap; the keymap still identifies
@@ -421,10 +429,10 @@ capability, not a claim of GNU Readline behavioral parity.
 `KeyMapName::parse`, inputrc, and `bind -m` still select built-in maps only.
 Custom-map registration, selection, and removal are Rust APIs, not inputrc syntax.
 `CommandContext` exposes the current command's invocation key, effective
-Emacs-or-vi mode, and active keymap. `ReadLineSnapshot` exposes the mode to
-host-driven reads; the keymap separately distinguishes vi insert and command
-state. There is no general executing-key-sequence query outside the current
-command callback. `BindApi::binding_for_key_sequence` returns the typed target
+Emacs-or-vi mode, and active keymap. Outside callbacks, `ReadLineSnapshot`
+reports the last binding dispatched and the current map independently, as
+described in [active-read state](#variables-and-active-read-state-23).
+`BindApi::binding_for_key_sequence` returns the typed target
 for a raw-byte key sequence, and `key_sequences_for_function` returns the sorted
 raw sequences for a named function in the selected map. Both work with built-in
 views and

@@ -466,7 +466,7 @@ fn named_command_completion_uses_embedder_supplied_names() {
         ..Default::default()
     });
 
-    line.handle_named_command(&mut state, b"\t", &mut AppCommands)
+    line.handle_bytes(&mut state, b"\t", &mut AppCommands)
         .unwrap();
 
     // Only the hook supplies names with this prefix, so the query must extend
@@ -514,8 +514,7 @@ fn named_command_completion_then_embedder_execution() {
         invoked: Vec::new(),
     };
 
-    line.handle_named_command(&mut state, b"\t", &mut hooks)
-        .unwrap();
+    line.handle_bytes(&mut state, b"\t", &mut hooks).unwrap();
     assert_eq!(
         state
             .input
@@ -524,8 +523,7 @@ fn named_command_completion_then_embedder_execution() {
             .map(|pending| pending.query.as_str()),
         Some("app-insert-X")
     );
-    line.handle_named_command(&mut state, b"\r", &mut hooks)
-        .unwrap();
+    line.handle_bytes(&mut state, b"\r", &mut hooks).unwrap();
 
     assert!(state.input.named_command.is_none());
     assert_eq!(hooks.invoked, vec![b"app-insert-X".to_vec()]);

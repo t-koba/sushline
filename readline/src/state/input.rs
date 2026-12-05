@@ -1,5 +1,5 @@
 use super::EditorState;
-use std::borrow::Cow;
+use std::ops::Range;
 
 #[derive(Debug, Default)]
 pub(crate) struct InputState {
@@ -12,6 +12,7 @@ pub(crate) struct InputState {
     pub(crate) quoted_single_byte: bool,
     pub(crate) interrupted: bool,
     pub(crate) pending_key: PendingKey,
+    pub(crate) executing_key_sequence: Vec<u8>,
     pub(crate) command_key: Option<crate::command::CommandKeyRequest>,
     /// Application-command operations suspended while a completion list is paged.
     pub(crate) command_completion: Option<Vec<crate::command::CommandFrame>>,
@@ -31,10 +32,7 @@ pub(crate) struct InputState {
     pub(crate) csi_introducer_pending: bool,
     pub(crate) arrow_key_prefix: bool,
     pub(crate) pending_replace: bool,
-    /// An ignored vi replacement ESC is waiting for the next input event.
-    pub(crate) pending_replace_esc: bool,
-    /// Consecutive bare ESCs after an ignored replacement are being skipped.
-    pub(crate) pending_replace_esc_run: bool,
+    pub(crate) replace_escape: Option<ReplaceEscape>,
     pub(crate) named_command: Option<PendingNamedCommand>,
     pub(crate) prefix_meta: bool,
     /// Whether the last dispatched key ran a command.
@@ -53,17 +51,88 @@ pub(crate) struct InputState {
     pub(crate) prefix_meta_command_len: usize,
 }
 
-/// A key sequence under lookup. Keep track of synthetic Meta pairs so a
-/// fallback binding's key request can consume the original input instead.
+impl InputState {
+    pub(crate) fn pending_key_sequence(&self) -> &[u8] {
+        if !self.pending_key.is_empty() {
+            return self.pending_key.key().raw();
+        }
+        if let Some(command) = &self.named_command {
+            return &command.pending_bytes;
+        }
+        &self.pending_char_bytes
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum ReplaceEscape {
+    /// An ignored replacement ESC is waiting for the next event or timeout.
+    Prefix(Option<u8>),
+    /// A redundant ESC run may still introduce a following CSI/SS3 key.
+    Run(Option<u8>),
+}
+
+/// A slice of input for lookup and its original bytes, if Meta changed it.
+#[derive(Clone, Copy)]
+pub(crate) struct KeyBytes<'a> {
+    lookup: &'a [u8],
+    mapped: Option<(&'a [u8], &'a [usize])>,
+}
+
+impl<'a> KeyBytes<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            lookup: bytes,
+            mapped: None,
+        }
+    }
+
+    pub(crate) fn as_slice(self) -> &'a [u8] {
+        self.lookup
+    }
+
+    pub(crate) fn raw(self) -> &'a [u8] {
+        self.mapped.map_or(self.lookup, |(raw, _)| raw)
+    }
+
+    pub(crate) fn slice(self, range: Range<usize>) -> Self {
+        let mapped = self.mapped.map(|(raw, ends)| {
+            let base = ends[0];
+            let start = ends[range.start] - base;
+            let end = ends[range.end] - base;
+            (&raw[start..end], &ends[range.start..=range.end])
+        });
+        Self {
+            lookup: &self.lookup[range],
+            mapped,
+        }
+    }
+
+    pub(crate) fn suffix(self, start: usize) -> Self {
+        self.slice(start..self.lookup.len())
+    }
+}
+
+/// A key sequence under lookup. Only translated input needs extra storage.
 #[derive(Debug, Default)]
 pub(crate) struct PendingKey {
     bytes: Vec<u8>,
-    meta_offsets: Vec<usize>,
+    raw: Vec<u8>,
+    // For each boundary in `bytes`, the corresponding boundary in `raw`.
+    // A converted high-bit byte belongs to its synthetic ESC, not its tail:
+    // a fallback binding consuming just the ESC already consumed that byte.
+    raw_ends: Vec<usize>,
 }
 
 impl PendingKey {
     pub(crate) fn as_slice(&self) -> &[u8] {
         &self.bytes
+    }
+
+    pub(crate) fn key(&self) -> KeyBytes<'_> {
+        KeyBytes {
+            lookup: self.as_slice(),
+            mapped: (!self.raw_ends.is_empty()).then_some((&self.raw, &self.raw_ends)),
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -72,47 +141,30 @@ impl PendingKey {
 
     pub(crate) fn clear(&mut self) {
         self.bytes.clear();
-        self.meta_offsets.clear();
+        self.raw.clear();
+        self.raw_ends.clear();
     }
 
-    pub(crate) fn push(&mut self, byte: u8) {
+    pub(crate) fn push_mapped(&mut self, byte: u8, raw: &[u8]) {
+        if self.raw_ends.is_empty() && raw != [byte] {
+            self.raw.extend_from_slice(&self.bytes);
+            self.raw_ends.extend(0..=self.bytes.len());
+        }
         self.bytes.push(byte);
+        if !self.raw_ends.is_empty() {
+            self.raw.extend_from_slice(raw);
+            self.raw_ends.push(self.raw.len());
+        }
     }
 
-    pub(crate) fn extend(&mut self, bytes: &[u8], before_meta: Option<&[u8]>) {
-        if let Some(original) = before_meta {
-            let mut offset = self.bytes.len();
-            for byte in original {
-                if byte & 0x80 != 0 {
-                    self.meta_offsets.push(offset);
-                    offset += 1;
-                }
-                offset += 1;
+    pub(crate) fn extend(&mut self, key: KeyBytes<'_>) {
+        if self.raw_ends.is_empty() && key.mapped.is_none() {
+            self.bytes.extend_from_slice(key.lookup);
+        } else {
+            for (i, &byte) in key.lookup.iter().enumerate() {
+                self.push_mapped(byte, key.slice(i..i + 1).raw());
             }
         }
-        self.bytes.extend_from_slice(bytes);
-    }
-
-    pub(crate) fn raw_suffix(&self, used: usize) -> Cow<'_, [u8]> {
-        let mut pairs = self
-            .meta_offsets
-            .iter()
-            .copied()
-            .filter(|offset| offset + 2 > used);
-        let Some(first) = pairs.next() else {
-            return Cow::Borrowed(&self.bytes[used..]);
-        };
-        let mut raw = Vec::new();
-        let mut start = used;
-        for offset in std::iter::once(first).chain(pairs) {
-            if offset >= start {
-                raw.extend_from_slice(&self.bytes[start..offset]);
-                raw.push(self.bytes[offset + 1] | 0x80);
-            }
-            start = offset + 2;
-        }
-        raw.extend_from_slice(&self.bytes[start..]);
-        Cow::Owned(raw)
     }
 }
 

@@ -150,6 +150,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Use `ReadLineSession::snapshot()` to inspect an active read without consuming
+input. `pending_key_sequence` holds the raw bytes of a buffered keymap prefix or
+incomplete character, and is empty when no such input is buffered.
+`executing_key_sequence` starts empty on each read and holds the raw bytes of
+the last dispatched binding until another dispatch. After a macro expansion or
+keyboard-macro replay, it reports the last binding run in that replay, not the
+trigger. Both fields are byte slices, without UTF-8 decoding or synthetic Meta
+bytes. The snapshot's `keymap` always names the current map, even when the last
+binding ran in a different map.
+
 Supply application-owned geometry with `Editor::set_screen_size` before a
 read. An active session can use `ReadLineSession::set_screen_size` to update and
 redraw immediately, or `ReadLineSession::resize_terminal` to re-query the

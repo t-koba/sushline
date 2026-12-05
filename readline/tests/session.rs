@@ -568,6 +568,136 @@ fn session_snapshot_tracks_raw_line_point_and_mark_until_read_finishes() {
 }
 
 #[test]
+fn session_snapshot_separates_a_partial_utf8_binding_from_the_last_dispatch() {
+    struct Marker;
+    impl Hooks for Marker {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.insert_text(b"!");
+        }
+    }
+    let mut editor = editor_with_utf8_byte_io(24);
+    editor.load_inputrc_str("set keyseq-timeout 60000").unwrap();
+    editor
+        .bind_api()
+        .bind_application_command(r#""é""#, "marker")
+        .unwrap();
+    let mut read = editor
+        .start_read_line(Prompt::new(""), &mut Marker)
+        .unwrap();
+    let initial = read.snapshot().unwrap();
+    assert!(initial.executing_key_sequence.is_empty());
+    assert!(initial.pending_key_sequence.is_empty());
+
+    assert_eq!(
+        read.feed(bytes(b"a\xc3"), &mut Marker).unwrap(),
+        Poll::Pending
+    );
+    let waiting = read.snapshot().unwrap();
+    assert_eq!(waiting.executing_key_sequence, b"a");
+    assert_eq!(waiting.pending_key_sequence, b"\xc3");
+    assert_eq!(waiting.line, b"a");
+
+    assert_eq!(
+        read.feed(bytes(b"\xa9"), &mut Marker).unwrap(),
+        Poll::Pending
+    );
+    let dispatched = read.snapshot().unwrap();
+    assert_eq!(dispatched.executing_key_sequence, "é".as_bytes());
+    assert!(dispatched.pending_key_sequence.is_empty());
+    assert_eq!(dispatched.line, b"a!");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut Marker).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
+    );
+    drop(read);
+    let next = editor
+        .start_read_line(Prompt::new(""), &mut Marker)
+        .unwrap();
+    assert!(next.snapshot().unwrap().executing_key_sequence.is_empty());
+}
+
+#[test]
+fn session_snapshot_reports_original_bytes_of_a_meta_prefix_and_dispatch() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str(
+            r#"
+set convert-meta on
+set keyseq-timeout 60000
+"\C-o": prefix-meta
+"\eax": beginning-of-line
+"\eayw": beginning-of-line
+"\C-t": end-of-line
+"\C-t\eayz": beginning-of-line
+"#,
+        )
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut ()).unwrap();
+    for (input, previous, pending) in [
+        (b"z\xe1".as_slice(), b"z".as_slice(), b"\xe1".as_slice()),
+        (b"\x0fa", b"\x0f", b"a"),
+        (b"\x1ba", b"ax", b"\x1ba"),
+    ] {
+        assert_eq!(read.feed(bytes(input), &mut ()).unwrap(), Poll::Pending);
+        let waiting = read.snapshot().unwrap();
+        assert_eq!(waiting.executing_key_sequence, previous);
+        assert_eq!(waiting.pending_key_sequence, pending);
+
+        assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+        let dispatched = read.snapshot().unwrap();
+        assert_eq!(dispatched.executing_key_sequence, [pending, b"x"].concat());
+        assert!(dispatched.pending_key_sequence.is_empty());
+        assert_eq!(dispatched.line, b"z");
+        assert_eq!(dispatched.point, 0);
+    }
+
+    // A failed longer lookup dispatches C-t, then looks up the Meta suffix
+    // on its own. Its original bytes must survive the second lookup.
+    assert_eq!(
+        read.feed(bytes(b"\x14\xe1y"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().pending_key_sequence, b"\x14\xe1y");
+    assert_eq!(read.feed(bytes(b"w"), &mut ()).unwrap(), Poll::Pending);
+    let fallback = read.snapshot().unwrap();
+    assert_eq!(fallback.executing_key_sequence, b"\xe1yw");
+    assert!(fallback.pending_key_sequence.is_empty());
+}
+
+#[test]
+fn session_snapshot_reports_the_last_binding_in_macro_execution_order() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str(
+            r#"
+"\C-o": "a\C-p"
+"\C-p": "b\C-xq"
+"\C-xq": beginning-of-line
+"#,
+        )
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"\x0f"), &mut ()).unwrap(), Poll::Pending);
+    let expanded = read.snapshot().unwrap();
+    assert_eq!(expanded.line, b"ab");
+    assert_eq!(expanded.point, 0);
+    assert_eq!(expanded.executing_key_sequence, b"\x18q");
+    assert!(expanded.pending_key_sequence.is_empty());
+
+    assert_eq!(
+        read.feed(bytes(b"\x18(c\x18q\x18)"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().executing_key_sequence, b"\x18)");
+    assert_eq!(read.feed(bytes(b"\x18e"), &mut ()).unwrap(), Poll::Pending);
+    let replayed = read.snapshot().unwrap();
+    assert_eq!(replayed.line, b"ccab");
+    assert_eq!(replayed.point, 0);
+    assert_eq!(replayed.executing_key_sequence, b"\x18q");
+    assert!(replayed.pending_key_sequence.is_empty());
+}
+
+#[test]
 fn session_snapshot_tracks_active_keymap() {
     let mut emacs = editor(24);
     let mut read = emacs.start_read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -597,9 +727,26 @@ fn session_snapshot_tracks_active_keymap() {
     );
     assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::ViCommand);
     assert_eq!(read.snapshot().unwrap().editing_mode, EditingMode::Vi);
+    assert_eq!(read.snapshot().unwrap().executing_key_sequence, b"0");
     assert_eq!(read.feed(bytes(b"i"), &mut ()).unwrap(), Poll::Pending);
-    assert_eq!(read.snapshot().unwrap().keymap, &KeyMapName::ViInsert);
-    assert_eq!(read.snapshot().unwrap().editing_mode, EditingMode::Vi);
+    let insert_mode = read.snapshot().unwrap();
+    assert_eq!(insert_mode.keymap, &KeyMapName::ViInsert);
+    assert_eq!(insert_mode.editing_mode, EditingMode::Vi);
+    assert_eq!(insert_mode.executing_key_sequence, b"i");
+
+    assert_eq!(read.feed(bytes(b"\x1b"), &mut ()).unwrap(), Poll::Pending);
+    let waiting = read.snapshot().unwrap();
+    assert_eq!(waiting.keymap, &KeyMapName::ViInsert);
+    assert_eq!(waiting.executing_key_sequence, b"i");
+    assert_eq!(waiting.pending_key_sequence, b"\x1b");
+    assert_eq!(
+        read.feed(TerminalEvent::Timeout, &mut ()).unwrap(),
+        Poll::Pending
+    );
+    let command_mode = read.snapshot().unwrap();
+    assert_eq!(command_mode.keymap, &KeyMapName::ViCommand);
+    assert_eq!(command_mode.executing_key_sequence, b"\x1b");
+    assert!(command_mode.pending_key_sequence.is_empty());
     drop(read);
 
     let mut custom = editor(24);
@@ -648,6 +795,8 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
             mark: Some(1),
             editing_mode: EditingMode::Emacs,
             keymap: &KeyMapName::EmacsStandard,
+            executing_key_sequence: b"\x0f",
+            pending_key_sequence: b"",
         })
     );
 
@@ -660,6 +809,8 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
             mark: Some(1),
             editing_mode: EditingMode::Emacs,
             keymap: &KeyMapName::EmacsStandard,
+            executing_key_sequence: b"\x0f",
+            pending_key_sequence: b"",
         })
     );
     assert_eq!(
@@ -1706,6 +1857,8 @@ fn host_edit_sets_raw_line_point_and_mark_and_cancels_a_partial_key() {
             mark: Some(2),
             editing_mode: EditingMode::Emacs,
             keymap: &KeyMapName::EmacsStandard,
+            executing_key_sequence: b"",
+            pending_key_sequence: b"",
         })
     );
     assert_eq!(read.next_timeout(), None);
@@ -1814,6 +1967,8 @@ fn host_edit_rebases_an_in_progress_bracketed_paste() {
             mark: Some(1),
             editing_mode: EditingMode::Emacs,
             keymap: &KeyMapName::EmacsStandard,
+            executing_key_sequence: b"[200~",
+            pending_key_sequence: b"",
         })
     );
 }
@@ -2153,6 +2308,8 @@ fn nested_read_restores_outer_raw_edit_and_shares_history() {
             mark: None,
             editing_mode: EditingMode::Emacs,
             keymap: &KeyMapName::EmacsStandard,
+            executing_key_sequence: b"a",
+            pending_key_sequence: b"",
         })
     );
     assert_eq!(
@@ -2298,6 +2455,8 @@ fn nested_read_preserves_outer_mark_and_undo_history() {
         mark: Some(2),
         editing_mode: EditingMode::Emacs,
         keymap: &KeyMapName::EmacsStandard,
+        executing_key_sequence: b"\x01",
+        pending_key_sequence: b"",
     };
     assert_eq!(outer.snapshot(), Some(expected));
 

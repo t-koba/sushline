@@ -82,14 +82,22 @@ where
         bytes: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        let mut bytes = bytes;
+        self.handle_key_bytes(state, KeyBytes::new(bytes), hooks)
+    }
+
+    fn handle_key_bytes(
+        &mut self,
+        state: &mut EditorState,
+        mut input: KeyBytes<'_>,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
         // Command-key requests and completion displays consume input before
         // keymap dispatch. Listing can suspend the remaining command frames
         // behind a configured pager, so resume them in this same iterative
         // loop when that display ends.
         loop {
             if state.input.command_key.is_some() {
-                let Some((&byte, rest)) = bytes.split_first() else {
+                let Some((&byte, rest)) = input.as_slice().split_first() else {
                     return Ok(EditorOutcome::Continue);
                 };
                 let outcome = self.resume_application_command(state, Some(byte), hooks)?;
@@ -97,11 +105,11 @@ where
                     state.input.key_dispatch_remainder.extend_from_slice(rest);
                     return Ok(outcome);
                 }
-                bytes = rest;
+                input = input.suffix(1);
                 continue;
             }
             if state.completion.display.is_some() {
-                let Some((&byte, rest)) = bytes.split_first() else {
+                let Some((&byte, rest)) = input.as_slice().split_first() else {
                     return Ok(EditorOutcome::Continue);
                 };
                 self.handle_completion_byte(state, byte, hooks)?;
@@ -116,13 +124,16 @@ where
                 if state.input.interrupted {
                     return Ok(EditorOutcome::Continue);
                 }
-                bytes = rest;
+                input = input.suffix(1);
                 continue;
             }
             if let Some(outcome) = self.resume_command_after_completion(state, hooks)?
                 && !matches!(outcome, EditorOutcome::Continue)
             {
-                state.input.key_dispatch_remainder.extend_from_slice(bytes);
+                state
+                    .input
+                    .key_dispatch_remainder
+                    .extend_from_slice(input.as_slice());
                 return Ok(outcome);
             }
             if state.input.command_key.is_none()
@@ -137,70 +148,59 @@ where
             state.vi.active_vi_register = None;
         }
         if state.input.prefix_meta {
-            return self.handle_meta_prefix(state, bytes, hooks);
+            return self.handle_meta_prefix(state, input, hooks);
         }
         if state.input.skipping_csi {
-            return self.handle_csi_skip(state, bytes, hooks);
+            return self.handle_csi_skip(state, input, hooks);
         }
         if state.input.quoted_insert {
-            return self.handle_quoted_insert(state, bytes, hooks);
+            return self.handle_quoted_insert(state, input, hooks);
         }
         // Once the named-command prompt is open, every byte belongs to the
         // query until a query control ends it. Translating high bytes to Meta
         // here would let byte-oriented mode dispatch them as editing commands
         // instead of showing the raw query text GNU shows.
         if state.input.named_command.is_some() {
-            return self.handle_named_command(state, bytes, hooks);
+            return self.handle_named_command(state, input, hooks);
         }
-        let original = bytes;
-        let translated = self.translate_meta_input(original);
-        let bytes = translated.as_deref().unwrap_or(original);
+        let translated = self.translate_meta_input(input);
+        let input = translated.as_ref().map_or(input, PendingKey::key);
+        let bytes = input.as_slice();
         if state.paste.bracketed_paste {
-            return self.handle_bracketed_paste_input(state, bytes, hooks);
+            return self.handle_bracketed_paste_input(state, input, hooks);
         }
-        if let Some(outcome) = self.handle_pending_vi_mark(state, bytes, hooks)? {
+        if let Some(outcome) = self.handle_pending_vi_mark(state, input, hooks)? {
             return Ok(outcome);
         }
         if self.variables.is_on("sushline-vi-registers")
-            && let Some(outcome) = self.handle_pending_vi_register(state, bytes, hooks)?
+            && let Some(outcome) = self.handle_pending_vi_register(state, input, hooks)?
         {
             return Ok(outcome);
         }
-        if let Some(outcome) = self.handle_pending_char_search(state, bytes, hooks)? {
+        if let Some(outcome) = self.handle_pending_char_search(state, input, hooks)? {
             return Ok(outcome);
         }
         if state.input.pending_replace {
-            return self.handle_replace_input(state, bytes, hooks);
+            return self.handle_replace_input(state, input, hooks);
         }
-        if state.input.pending_replace_esc {
-            // The retained ESC armed keyseq-timeout. Take it here: the
-            // branches below decide afresh whether it prefixes this key,
-            // and a timeout has already delivered it to `handle_unbound`.
-            state.input.pending_key.clear();
-            state.input.pending_replace_esc = false;
+        if let Some(escape) = state.input.replace_escape.take() {
             if bytes.first() == Some(&0x1b) {
-                // A second ESC starts a redundant bare ESC run. GNU consumes
-                // the run before the next key sequence, so this replacement
-                // ESC must not become part of it.
-                if let Some(outcome) = self.handle_replace_esc_run(state, bytes, hooks)? {
-                    return Ok(outcome);
-                }
-                return Ok(EditorOutcome::Continue);
+                // A second ESC starts a redundant bare ESC run; the ignored
+                // replacement ESC must not become part of that sequence.
+                state.input.pending_key.clear();
+                return self.handle_replace_esc_run(state, input, hooks);
             }
-            state.input.pending_key.push(0x1b);
-        } else if state.input.pending_replace_esc_run {
-            if bytes.first() == Some(&0x1b) {
-                if let Some(outcome) = self.handle_replace_esc_run(state, bytes, hooks)? {
-                    return Ok(outcome);
+            match escape {
+                ReplaceEscape::Prefix(raw) if state.input.pending_key.is_empty() => {
+                    state.input.pending_key.push_mapped(0x1b, raw.as_slice());
                 }
-                return Ok(EditorOutcome::Continue);
-            }
-            state.input.pending_replace_esc_run = false;
-            if matches!(bytes.first(), Some(b'[' | b'O')) {
-                state.input.pending_key.push(0x1b);
+                ReplaceEscape::Run(raw) if matches!(bytes.first(), Some(b'[' | b'O')) => {
+                    state.input.pending_key.push_mapped(0x1b, raw.as_slice());
+                }
+                _ => {}
             }
         }
-        if let Some(outcome) = self.handle_numeric_argument_continuation(state, bytes, hooks)? {
+        if let Some(outcome) = self.handle_numeric_argument_continuation(state, input, hooks)? {
             return Ok(outcome);
         }
         // Fragmentation-invariant: batched bytes take the same path as split
@@ -208,12 +208,7 @@ where
         // incomplete-lead buffering in handle_key_dispatch), so mixed
         // control/multibyte chunks cannot swallow bindings and
         // macro/overwrite/undo stay consistent.
-        self.handle_key_dispatch(
-            state,
-            bytes,
-            translated.is_some().then_some(original),
-            hooks,
-        )
+        self.handle_key_dispatch(state, input, hooks)
     }
 
     /// Dispatch the bytes of one terminal event.
@@ -305,7 +300,12 @@ where
                     .take()
                     .expect("NUL-frozen search state");
                 self.restore_isearch_line_for_editing(state, &search, true, true);
-                let outcome = self.apply_binding(state, binding, &remaining[..len], hooks)?;
+                let outcome = self.apply_key_binding(
+                    state,
+                    binding,
+                    KeyBytes::new(&remaining[..len]),
+                    hooks,
+                )?;
                 rest = &remaining[len..];
                 if state.input.interrupted {
                     return Ok((outcome, rest.to_vec(), drawn));
@@ -489,21 +489,22 @@ where
     fn handle_meta_prefix(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         state.input.prefix_meta = false;
+        let bytes = input.as_slice();
         if bytes.is_empty() {
             return Ok(EditorOutcome::Continue);
         }
 
         let (next, rest) = split_first_unit(bytes);
-        let mut prefixed = Vec::with_capacity(next.len() + 1);
-        prefixed.push(0x1b);
-        prefixed.extend_from_slice(next);
+        let mut prefixed = PendingKey::default();
+        prefixed.push_mapped(0x1b, &[]);
+        prefixed.extend(input.slice(0..next.len()));
         let was_prefix_meta_command_len = state.input.prefix_meta_command_len;
-        state.input.prefix_meta_command_len = prefixed.len();
-        let result = self.handle_bytes(state, &prefixed, hooks);
+        state.input.prefix_meta_command_len = prefixed.as_slice().len();
+        let result = self.handle_key_bytes(state, prefixed.key(), hooks);
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -517,15 +518,16 @@ where
         if rest.is_empty() || !matches!(&outcome, EditorOutcome::Continue) {
             return Ok(outcome);
         }
-        self.handle_bytes(state, rest, hooks)
+        self.handle_key_bytes(state, input.suffix(next.len()), hooks)
     }
 
     fn handle_csi_skip(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        let bytes = input.as_slice();
         if state.input.arrow_key_prefix {
             state.input.skipping_csi = false;
             state.input.csi_sequence_started = false;
@@ -550,11 +552,11 @@ where
                 state.consume_numeric_arg_unless_prefix();
                 self.ding()?;
             }
-            return self.handle_bytes(state, &bytes[1..], hooks);
+            return self.handle_key_bytes(state, input.suffix(1), hooks);
         }
         let consumed = state.consume_csi_bytes(bytes);
         if consumed < bytes.len() {
-            return self.handle_bytes(state, &bytes[consumed..], hooks);
+            return self.handle_key_bytes(state, input.suffix(consumed), hooks);
         }
         Ok(EditorOutcome::Continue)
     }
@@ -572,9 +574,10 @@ where
     fn handle_quoted_insert(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        let bytes = input.as_slice();
         let remaining = state.input.quoted_insert_remaining;
         if remaining == 0 {
             state.input.quoted_insert = false;
@@ -605,7 +608,7 @@ where
             state.input.quoted_insert = false;
             state.input.quoted_insert_remaining = 0;
             state.input.quoted_multibyte_tail = false;
-            return self.handle_bytes(state, bytes, hooks);
+            return self.handle_key_bytes(state, input, hooks);
         }
         let take = remaining.min(bytes.len() as u32) as usize;
         for byte in &bytes[..take] {
@@ -617,7 +620,7 @@ where
             state.input.quoted_multibyte_tail = false;
         }
         if take < bytes.len() {
-            return self.handle_bytes(state, &bytes[take..], hooks);
+            return self.handle_key_bytes(state, input.suffix(take), hooks);
         }
         Ok(EditorOutcome::Continue)
     }
@@ -625,12 +628,12 @@ where
     fn handle_bracketed_paste_input(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let mut combined = std::mem::take(&mut state.paste.bracketed_paste_pending);
         let pending_len = combined.len();
-        combined.extend_from_slice(bytes);
+        combined.extend_from_slice(input.as_slice());
         let start = *state
             .paste
             .bracketed_paste_start
@@ -647,7 +650,7 @@ where
         let mut payload = combined[..end_pos].to_vec();
         normalize_bracketed_paste_carriage_returns(&mut payload);
         // Bytes after the end marker are ordinary input, not paste payload.
-        let remainder = combined[end_pos + BRACKETED_PASTE_END_SEQUENCE.len()..].to_vec();
+        let consumed = end_pos + BRACKETED_PASTE_END_SEQUENCE.len() - pending_len;
         if !payload.is_empty() {
             self.insert_literal(state, &payload, false);
         }
@@ -655,8 +658,8 @@ where
         state.paste.bracketed_paste = false;
         state.paste.bracketed_paste_start = None;
         state.paste.bracketed_paste_pending.clear();
-        if !remainder.is_empty() {
-            return self.handle_bytes(state, &remainder, hooks);
+        if consumed < input.as_slice().len() {
+            return self.handle_key_bytes(state, input.suffix(consumed), hooks);
         }
         Ok(EditorOutcome::Continue)
     }
@@ -675,32 +678,30 @@ where
         state.mark = Some(start);
     }
 
-    /// Consume a bare ESC run that followed an ignored replacement ESC.
-    /// Returns `None` while the run is still open and `Some` once the rest of
-    /// the event has been dispatched with a fresh sequence prefix.
+    /// Consume a redundant ESC run after an ignored vi replacement ESC.
     fn handle_replace_esc_run(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
-    ) -> Result<Option<EditorOutcome>, ReadlineError> {
+    ) -> Result<EditorOutcome, ReadlineError> {
+        let bytes = input.as_slice();
         let esc_run = bytes.iter().take_while(|byte| **byte == 0x1b).count();
+        let raw = input.slice(0..esc_run).raw().last().copied();
         if esc_run == bytes.len() {
-            state.input.pending_replace_esc_run = true;
-            return Ok(None);
+            state.input.replace_escape = Some(ReplaceEscape::Run(raw));
+            return Ok(EditorOutcome::Continue);
         }
-        state.input.pending_replace_esc_run = false;
-        let rest = &bytes[esc_run..];
-        if matches!(rest.first(), Some(b'[' | b'O')) {
-            state.input.pending_key.push(0x1b);
+        if matches!(bytes[esc_run], b'[' | b'O') {
+            state.input.pending_key.push_mapped(0x1b, raw.as_slice());
         }
-        self.handle_bytes(state, rest, hooks).map(Some)
+        self.handle_key_bytes(state, input.suffix(esc_run), hooks)
     }
 
     fn handle_replace_input(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         // GNU reads a whole character as the replacement key in a UTF-8
@@ -709,7 +710,7 @@ where
         // a lead byte would be committed and its continuations ring as keys.
         let bytewise = self.char_motion_is_bytewise();
         let mut buffered = std::mem::take(&mut state.input.pending_char_bytes);
-        buffered.extend_from_slice(bytes);
+        buffered.extend_from_slice(input.as_slice());
         if !bytewise && is_incomplete_utf8_prefix(&buffered) {
             state.input.pending_char_bytes = buffered;
             return Ok(EditorOutcome::Continue);
@@ -736,12 +737,13 @@ where
             // the cursor. Decide on the next input event: an ESC there starts
             // a redundant ESC run and must not inherit this prefix, while any
             // other byte needs it to complete its sequence.
-            state.input.pending_replace_esc = true;
+            let escape = input.slice(0..1);
+            state.input.replace_escape = Some(ReplaceEscape::Prefix(escape.raw().first().copied()));
             // Keep the ESC in the ordinary pending-key buffer so the
             // editor's keyseq-timeout expires this prefix; the flag above
             // only records how the next key should be interpreted.
             state.input.pending_key.clear();
-            state.input.pending_key.push(0x1b);
+            state.input.pending_key.extend(escape);
         }
         if !replacement.is_empty() {
             // Vi command-mode `$` leaves the byte point just past the last
@@ -818,7 +820,7 @@ where
         if rest.is_empty() {
             return Ok(EditorOutcome::Continue);
         }
-        self.handle_bytes(state, rest, hooks)
+        self.handle_character_suffix(state, input, rest, hooks)
     }
 
     fn insert_literal(&mut self, state: &mut EditorState, bytes: &[u8], record_macro: bool) {
@@ -976,9 +978,10 @@ where
     fn handle_numeric_argument_continuation(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
+        let bytes = input.as_slice();
         if (state.numeric_arg.is_none() && state.numeric_arg_tail == NumericArgLiteralTail::None)
             || !state.input.pending_key.is_empty()
         {
@@ -1022,8 +1025,7 @@ where
                 self.handle_noop_argument_key(state, *byte, false, true)?;
             }
             if run < bytes.len() {
-                let remainder = bytes[run..].to_vec();
-                let outcome = self.handle_bytes(state, &remainder, hooks)?;
+                let outcome = self.handle_key_bytes(state, input.suffix(run), hooks)?;
                 return Ok(Some(outcome));
             }
             return Ok(Some(EditorOutcome::Continue));
@@ -1050,8 +1052,7 @@ where
             self.ding()?;
         }
         if run < bytes.len() {
-            let remainder = bytes[run..].to_vec();
-            let outcome = self.handle_bytes(state, &remainder, hooks)?;
+            let outcome = self.handle_key_bytes(state, input.suffix(run), hooks)?;
             return Ok(Some(outcome));
         }
         Ok(Some(EditorOutcome::Continue))
@@ -1060,13 +1061,29 @@ where
     fn handle_key_dispatch(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
-        before_meta: Option<&[u8]>,
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        state.input.pending_key.extend(bytes, before_meta);
-        let buffered = std::mem::take(&mut state.input.pending_key);
-        let pending = buffered.as_slice();
+        state.input.pending_key.extend(input);
+        let mut buffered = std::mem::take(&mut state.input.pending_key);
+        let result = self.dispatch_pending_key(state, &mut buffered, hooks);
+        if !buffered.is_empty() && state.input.pending_key.is_empty() {
+            // Retain the lookup storage across ordinary dispatches. Recursive
+            // macro or suffix processing may already own a new pending key.
+            buffered.clear();
+            state.input.pending_key = buffered;
+        }
+        result
+    }
+
+    fn dispatch_pending_key(
+        &mut self,
+        state: &mut EditorState,
+        buffered: &mut PendingKey,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        let input = buffered.key();
+        let pending = input.as_slice();
         // GNU `rl_insert_text` groups only single-byte inserts: buffer an
         // incomplete UTF-8 lead across events (like a keymap prefix) while it
         // takes the default SelfInsert path, so torn reads assemble into one
@@ -1077,7 +1094,7 @@ where
                 Some(KeyBinding::Command(EditCommand::SelfInsert))
             )
         {
-            state.input.pending_key = buffered;
+            state.input.pending_key = std::mem::take(buffered);
             return Ok(EditorOutcome::Continue);
         }
 
@@ -1093,20 +1110,20 @@ where
             && let Some(binding) = self.keymap.lookup(self.keymap.current(), &[0x1b]).cloned()
         {
             state.input.prefix_meta_command_len = 0;
-            let outcome = self.apply_binding(state, binding, &[0x1b], hooks)?;
-            return self.dispatch_key_suffix(state, &buffered, 1, outcome, hooks);
+            let outcome = self.apply_key_binding(state, binding, input.slice(0..1), hooks)?;
+            return self.dispatch_key_suffix(state, input.suffix(1), outcome, hooks);
         }
         // A binding on a prefix is the fallback, not a replacement for its
         // submap. In particular, a direct ESC/C-x binding must not disconnect
         // explicit emacs-meta/emacs-ctlx bindings.
         if self.keymap.has_prefix(self.keymap.current(), pending) {
-            state.input.pending_key = buffered;
+            state.input.pending_key = std::mem::take(buffered);
             return Ok(EditorOutcome::Continue);
         }
 
         if let Some(binding) = self.keymap.lookup(self.keymap.current(), pending).cloned() {
             state.input.prefix_meta_command_len = 0;
-            return self.apply_binding(state, binding, pending, hooks);
+            return self.apply_key_binding(state, binding, input, hooks);
         }
 
         if let Some((len, binding)) = self
@@ -1127,8 +1144,8 @@ where
                 }
             }
             state.input.prefix_meta_command_len = 0;
-            let outcome = self.apply_binding(state, binding, &pending[..use_len], hooks)?;
-            return self.dispatch_key_suffix(state, &buffered, use_len, outcome, hooks);
+            let outcome = self.apply_key_binding(state, binding, input.slice(0..use_len), hooks)?;
+            return self.dispatch_key_suffix(state, input.suffix(use_len), outcome, hooks);
         }
 
         // A bracketed-paste end marker outside a paste is not payload. GNU
@@ -1139,46 +1156,46 @@ where
             && pending.len() < BRACKETED_PASTE_END_SEQUENCE.len()
             && BRACKETED_PASTE_END_SEQUENCE.starts_with(pending)
         {
-            state.input.pending_key = buffered;
+            state.input.pending_key = std::mem::take(buffered);
             return Ok(EditorOutcome::Continue);
         }
         if let Some(remainder) = pending.strip_prefix(BRACKETED_PASTE_END_SEQUENCE) {
             state.input.prefix_meta_command_len = 0;
             self.ding()?;
-            let outcome = self.handle_bytes(state, b"~", hooks)?;
+            let end = BRACKETED_PASTE_END_SEQUENCE.len();
+            let outcome = self.handle_key_bytes(state, input.slice(end - 1..end), hooks)?;
             if !matches!(outcome, EditorOutcome::Continue) {
                 return Ok(outcome);
             }
             if !remainder.is_empty() {
-                return self.handle_bytes(state, remainder, hooks);
+                return self.handle_key_bytes(state, input.suffix(end), hooks);
             }
             return Ok(EditorOutcome::Continue);
         }
 
-        self.handle_unbound(state, pending, hooks)
+        self.handle_unbound(state, input, hooks)
     }
 
     fn dispatch_key_suffix(
         &mut self,
         state: &mut EditorState,
-        buffered: &PendingKey,
-        used: usize,
+        suffix: KeyBytes<'_>,
         outcome: EditorOutcome,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         match outcome {
-            EditorOutcome::Continue if used < buffered.as_slice().len() => {
+            EditorOutcome::Continue if !suffix.as_slice().is_empty() => {
                 if state.input.command_key.is_some() {
-                    self.handle_bytes(state, &buffered.raw_suffix(used), hooks)
+                    self.handle_bytes(state, suffix.raw(), hooks)
                 } else {
-                    self.handle_bytes(state, &buffered.as_slice()[used..], hooks)
+                    self.handle_key_bytes(state, suffix, hooks)
                 }
             }
             EditorOutcome::Accepted(_) | EditorOutcome::Eof => {
                 state
                     .input
                     .key_dispatch_remainder
-                    .extend_from_slice(&buffered.raw_suffix(used));
+                    .extend_from_slice(suffix.raw());
                 Ok(outcome)
             }
             outcome => Ok(outcome),
@@ -1253,26 +1270,29 @@ where
         Ok(EditorOutcome::Continue)
     }
 
-    pub(super) fn translate_meta_input(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+    fn translate_meta_input(&self, input: KeyBytes<'_>) -> Option<PendingKey> {
+        let bytes = input.as_slice();
         if !self.flag(BoolVariable::ConvertMeta) || !bytes.iter().any(|byte| byte & 0x80 != 0) {
             return None;
         }
 
-        let mut translated = Vec::with_capacity(bytes.len());
-        for byte in bytes {
+        let mut translated = PendingKey::default();
+        for (i, &byte) in bytes.iter().enumerate() {
+            let raw = input.slice(i..i + 1).raw();
             if byte & 0x80 != 0 {
-                translated.extend_from_slice(&[0x1b, byte & 0x7f]);
+                translated.push_mapped(0x1b, raw);
+                translated.push_mapped(byte & 0x7f, &[]);
             } else {
-                translated.push(*byte);
+                translated.push_mapped(byte, raw);
             }
         }
         Some(translated)
     }
 
-    pub(super) fn handle_pending_vi_mark(
+    fn handle_pending_vi_mark(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
         let Some(action) = state.vi.pending_vi_mark.take() else {
@@ -1284,10 +1304,10 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte answers the pending
         // mark; trailing bytes are separate input like split reads.
-        let (first, rest) = split_first_byte(bytes);
+        let (first, rest) = split_first_byte(input.as_slice());
         let outcome = self.handle_pending_vi_mark_single(state, action, first)?;
         if !rest.is_empty() {
-            let remainder_outcome = self.handle_bytes(state, rest, hooks)?;
+            let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;
             return Ok(Some(remainder_outcome));
         }
         Ok(Some(outcome))
@@ -1333,10 +1353,10 @@ where
         Ok(EditorOutcome::Continue)
     }
 
-    pub(super) fn handle_pending_vi_register(
+    fn handle_pending_vi_register(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
         if !state.vi.pending_vi_register {
@@ -1349,10 +1369,10 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte selects the register;
         // trailing bytes are separate input like split reads.
-        let (first, rest) = split_first_byte(bytes);
+        let (first, rest) = split_first_byte(input.as_slice());
         let outcome = self.handle_pending_vi_register_single(state, first)?;
         if !rest.is_empty() {
-            let remainder_outcome = self.handle_bytes(state, rest, hooks)?;
+            let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;
             return Ok(Some(remainder_outcome));
         }
         Ok(Some(outcome))
@@ -1381,10 +1401,10 @@ where
         Ok(EditorOutcome::Continue)
     }
 
-    pub(super) fn handle_pending_char_search(
+    fn handle_pending_char_search(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
         if state.vi.pending_char_search.is_none() {
@@ -1394,7 +1414,7 @@ where
         // an incomplete character wait for the rest of it and the search
         // stays pending.
         let bytewise = self.variables.is_on("byte-oriented");
-        let Some((first, rest)) = take_pending_character(state, bytes, bytewise) else {
+        let Some((first, rest)) = take_pending_character(state, input.as_slice(), bytewise) else {
             return Ok(Some(EditorOutcome::Continue));
         };
         let Some(search) = state.vi.pending_char_search.take() else {
@@ -1447,27 +1467,43 @@ where
                 // The failed search consumed ESC, but GNU still lets that ESC
                 // start a fresh key sequence: a following CSI/SS3 arrow moves
                 // the cursor. Re-inject it as a keymap prefix.
-                self.handle_key_dispatch(state, &first, None, hooks)?;
+                self.handle_key_dispatch(state, input.slice(0..1), hooks)?;
             }
         }
 
         if !rest.is_empty() {
-            let remainder_outcome = self.handle_bytes(state, &rest, hooks)?;
+            let remainder_outcome = self.handle_character_suffix(state, input, &rest, hooks)?;
             return Ok(Some(remainder_outcome));
         }
         Ok(Some(EditorOutcome::Continue))
     }
 
+    fn handle_character_suffix(
+        &mut self,
+        state: &mut EditorState,
+        input: KeyBytes<'_>,
+        rest: &[u8],
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        if let Some(start) = input.as_slice().len().checked_sub(rest.len()) {
+            self.handle_key_bytes(state, input.suffix(start), hooks)
+        } else {
+            // A malformed character left some of the previous raw input, too.
+            self.handle_bytes(state, rest, hooks)
+        }
+    }
+
     pub(super) fn handle_unbound(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        let bytes = input.as_slice();
         let prefix_meta_command_len = state.input.prefix_meta_command_len;
         state.input.prefix_meta_command_len = 0;
         if state.input.pending_replace {
-            return self.handle_replace_input(state, bytes, hooks);
+            return self.handle_replace_input(state, input, hooks);
         }
 
         // A binding may also prefix longer sequences (for example, vi-insert
@@ -1476,12 +1512,11 @@ where
         // the exact binding before treating its bytes as unbound input.
         // Replacement ESC has its own timeout semantics: it is ignored and
         // may still introduce a promptly arriving terminal sequence.
-        if !state.input.pending_replace_esc
-            && !state.input.pending_replace_esc_run
+        if state.input.replace_escape.is_none()
             && let Some(binding) = self.keymap.lookup(self.keymap.current(), bytes).cloned()
         {
             state.input.prefix_meta_command_len = 0;
-            return self.apply_binding(state, binding, bytes, hooks);
+            return self.apply_key_binding(state, binding, input, hooks);
         }
 
         if matches!(self.keymap.current_builtin(), KeyMapName::ViCommand) {
@@ -1502,7 +1537,7 @@ where
                 if rest.is_empty() {
                     return Ok(EditorOutcome::Continue);
                 }
-                return self.handle_bytes(state, rest, hooks);
+                return self.handle_key_bytes(state, input.suffix(bytes.len() - rest.len()), hooks);
             }
             if !pending_operator {
                 self.ding()?;
@@ -1512,7 +1547,7 @@ where
             if rest.is_empty() {
                 return Ok(EditorOutcome::Continue);
             }
-            return self.handle_bytes(state, rest, hooks);
+            return self.handle_key_bytes(state, input.suffix(bytes.len() - rest.len()), hooks);
         }
 
         // Unknown Meta-style ESC keys ring; CSI and SS3 keep their literal fallback.
@@ -1522,11 +1557,12 @@ where
         if prefix_meta_command_len > 0 && bytes.len() > prefix_meta_command_len {
             // Only the generated prefix gets literal fallback; redispatch later bytes normally.
             state.input.prefix_meta_command_len = prefix_meta_command_len;
-            let outcome = self.handle_unbound(state, &bytes[..prefix_meta_command_len], hooks)?;
+            let outcome =
+                self.handle_unbound(state, input.slice(0..prefix_meta_command_len), hooks)?;
             if !matches!(&outcome, EditorOutcome::Continue) {
                 return Ok(outcome);
             }
-            return self.handle_bytes(state, &bytes[prefix_meta_command_len..], hooks);
+            return self.handle_key_bytes(state, input.suffix(prefix_meta_command_len), hooks);
         }
 
         let unbound_ctlx_prefix = prefix_meta_command_len == 0
@@ -1543,7 +1579,7 @@ where
             if rest.is_empty() {
                 return Ok(EditorOutcome::Continue);
             }
-            return self.handle_bytes(state, rest, hooks);
+            return self.handle_key_bytes(state, input.suffix(bytes.len() - rest.len()), hooks);
         }
 
         // Unknown CSI/SS3 keys under a live key-sequence prefix take the same
@@ -1565,7 +1601,7 @@ where
             let consumed = (prefix_len + 1).min(bytes.len());
             self.ding()?;
             state.consume_numeric_arg_unless_prefix();
-            return self.handle_bytes(state, &bytes[consumed..], hooks);
+            return self.handle_key_bytes(state, input.suffix(consumed), hooks);
         }
 
         if let Ok(text) = std::str::from_utf8(bytes) {
@@ -1621,7 +1657,7 @@ where
             || self.variables.is_on("byte-oriented")
             || !self.variables.utf8_locale()
         {
-            return self.handle_reverse_search_single(state, bytes, hooks);
+            return self.handle_reverse_search_single(state, KeyBytes::new(bytes), hooks);
         }
         // In a UTF-8 locale the query extends one whole character at a time.
         // Dispatching an incomplete prefix would search with invalid bytes
@@ -1633,7 +1669,7 @@ where
         if !pending.is_empty() && !rest.is_empty() {
             return self.append_invalid_search_prefix(state, &pending, bytes[0], hooks);
         }
-        let outcome = self.handle_reverse_search_single(state, &first, hooks)?;
+        let outcome = self.handle_reverse_search_single(state, KeyBytes::new(&first), hooks)?;
         if !matches!(outcome, EditorOutcome::Continue) || rest.is_empty() {
             return Ok(outcome);
         }
@@ -1666,7 +1702,8 @@ where
                     .is_some_and(|search| search.nul_pending)
             {
                 let single = [bytes[pos]];
-                let outcome = self.handle_reverse_search_single(state, &single, hooks)?;
+                let outcome =
+                    self.handle_reverse_search_single(state, KeyBytes::new(&single), hooks)?;
                 if !matches!(outcome, EditorOutcome::Continue) {
                     return Ok(outcome);
                 }
@@ -1697,7 +1734,8 @@ where
                     continue;
                 }
                 let len = first.len() - pending.len();
-                let outcome = self.handle_reverse_search_single(state, &first, hooks)?;
+                let outcome =
+                    self.handle_reverse_search_single(state, KeyBytes::new(&first), hooks)?;
                 if !matches!(outcome, EditorOutcome::Continue) {
                     return Ok(outcome);
                 }
@@ -1717,7 +1755,8 @@ where
                     && !matches!(binding, KeyBinding::Command(EditCommand::SelfInsert))
                 {
                     let chunk = suffix[..len].to_vec();
-                    let outcome = self.handle_reverse_search_single(state, &chunk, hooks)?;
+                    let outcome =
+                        self.handle_reverse_search_single(state, KeyBytes::new(&chunk), hooks)?;
                     if !matches!(outcome, EditorOutcome::Continue) {
                         return Ok(outcome);
                     }
@@ -1725,10 +1764,11 @@ where
                     continue;
                 }
             } else if self.keymap.has_prefix(self.keymap.current(), suffix) {
-                return self.handle_reverse_search_single(state, suffix, hooks);
+                return self.handle_reverse_search_single(state, KeyBytes::new(suffix), hooks);
             }
             let single = [bytes[pos]];
-            let outcome = self.handle_reverse_search_single(state, &single, hooks)?;
+            let outcome =
+                self.handle_reverse_search_single(state, KeyBytes::new(&single), hooks)?;
             if !matches!(outcome, EditorOutcome::Continue) {
                 return Ok(outcome);
             }
@@ -2066,16 +2106,16 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         if matches!(byte, 0x07 | 0x03) {
-            return self.handle_reverse_search_single(state, &[byte], hooks);
+            return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
         if byte == 0x1b && self.is_isearch_terminator(&[byte]) {
             // ESC ends the search; the stale prefix is not query text.
             // Appending it would poison a matched query and lose the match.
-            return self.handle_reverse_search_single(state, &[byte], hooks);
+            return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
         if byte == 0x00 {
             self.append_search_query_bytes(state, pending)?;
-            return self.handle_reverse_search_single(state, &[byte], hooks);
+            return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
         if byte == 0x01 {
             return self.append_search_query_bytes(state, pending);
@@ -2102,9 +2142,10 @@ where
     fn handle_reverse_search_single(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        let bytes = input.as_slice();
         // An unquoted NUL freezes the query: after the freeze, following
         // query-editing input is ignored, whether printable, quoted or
         // control. Accept, abort, Ctrl-C, Ctrl-U and configured isearch
@@ -2153,7 +2194,7 @@ where
                     .take()
                     .expect("NUL-frozen search state");
                 self.restore_isearch_line_for_editing(state, &search, true, true);
-                return self.apply_binding(state, binding, bytes, hooks);
+                return self.apply_key_binding(state, binding, input, hooks);
             }
             let failed = state
                 .search
@@ -2197,10 +2238,10 @@ where
             // once at execute instead.
             return self.append_search_query_bytes(state, bytes);
         }
-        if let Some(translated) = self.translate_meta_input(bytes) {
+        if let Some(translated) = self.translate_meta_input(input) {
             // Keep the Meta sequence atomic for terminator and binding lookup;
             // a pending quote above consumes the raw byte instead.
-            return self.handle_reverse_search_single(state, &translated, hooks);
+            return self.handle_reverse_search_single(state, translated.key(), hooks);
         }
         // Incremental searches allow anything bound to quoted-insert to
         // start a quote (CHANGES 8.3 2.i inside the patch 0 baseline).
@@ -2311,12 +2352,12 @@ where
                 self.restore_isearch_line_for_editing(state, &search, true, false);
                 return match self.keymap.lookup(self.keymap.current(), bytes).cloned() {
                     Some(binding @ KeyBinding::Macro(_)) => {
-                        self.apply_binding(state, binding, bytes, hooks)
+                        self.apply_key_binding(state, binding, input, hooks)
                     }
-                    _ => self.apply_binding(
+                    _ => self.apply_key_binding(
                         state,
                         KeyBinding::Command(EditCommand::UnixLineDiscard),
-                        bytes,
+                        input,
                         hooks,
                     ),
                 };
@@ -2370,7 +2411,7 @@ where
                     ) =>
             {
                 state.search.reverse_search = Some(search.clone());
-                return self.update_search_with_input(state, search, bytes, hooks);
+                return self.update_search_with_input(state, search, input, hooks);
             }
             // GNU's Ctrl-Y extends the query with the rest of the displayed
             // line after the last successful match; it does not yank from the
@@ -2451,7 +2492,7 @@ where
                 state.search.reverse_search = Some(search);
                 EditorOutcome::Continue
             }
-            _ => return self.update_search_with_input(state, search, bytes, hooks),
+            _ => return self.update_search_with_input(state, search, input, hooks),
         };
         Ok(outcome)
     }
@@ -2460,9 +2501,10 @@ where
         &mut self,
         state: &mut EditorState,
         mut search: ReverseSearchState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        let bytes = input.as_slice();
         // In a non-UTF-8 C/POSIX raw-meta configuration, a high-bit byte
         // leaves search and is dispatched as ordinary input, not added to
         // the query. An opted-in UTF-8 byte-I/O backend overrides the process
@@ -2547,9 +2589,9 @@ where
             save_incremental_search(state, &search);
             state.after_non_kill_command();
             if let Some(binding) = command_binding {
-                return self.apply_binding(state, binding, bytes, hooks);
+                return self.apply_key_binding(state, binding, input, hooks);
             }
-            return self.handle_bytes(state, bytes, hooks);
+            return self.handle_key_bytes(state, input, hooks);
         }
         // Fragmentation-invariant: keep ASCII non-controls even when the
         // chunk as a whole is invalid UTF-8, matching split reads.
@@ -2908,12 +2950,13 @@ where
         }
     }
 
-    pub(super) fn handle_named_command(
+    fn handle_named_command(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        let bytes = input.as_slice();
         // Fragmentation-invariant: a batched chunk may mix query text with
         // the terminating Enter/ESC/DEL, so dispatch per unit like split
         // reads instead of swallowing embedded controls as query text.
@@ -2921,7 +2964,7 @@ where
             let mut pos = 0;
             while pos < bytes.len() {
                 if state.input.named_command.is_none() {
-                    return self.handle_bytes(state, &bytes[pos..], hooks);
+                    return self.handle_key_bytes(state, input.suffix(pos), hooks);
                 }
                 let remaining = &bytes[pos..];
                 // Single-byte controls first, matching the one-byte path.

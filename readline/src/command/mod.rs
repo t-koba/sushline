@@ -70,6 +70,23 @@ impl<T> Editor<T>
 where
     T: TerminalIo,
 {
+    pub(crate) fn apply_key_binding(
+        &mut self,
+        state: &mut EditorState,
+        binding: KeyBinding,
+        key: KeyBytes<'_>,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        // Capture before execution: a macro may dispatch other bindings, and
+        // the last of those (not the wrapper) must remain in the snapshot.
+        state.input.executing_key_sequence.clear();
+        state
+            .input
+            .executing_key_sequence
+            .extend_from_slice(key.raw());
+        self.apply_binding(state, binding, key.as_slice(), hooks)
+    }
+
     pub(crate) fn apply_binding(
         &mut self,
         state: &mut EditorState,

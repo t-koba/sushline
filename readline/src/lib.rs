@@ -47,5 +47,6 @@ pub use hooks::{
 pub use inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
 pub use keymap::{EditCommand, KeyBinding, KeyMapError, KeyMapName, KeySequence};
 pub use prompt::{Prompt, PromptEscapes, SavedPrompt};
+pub use state::UndoRecord;
 pub use terminal::{SigintPolicy, Terminal, TerminalEvent, TerminalIo, TerminalSize};
 pub use variables::Variables;

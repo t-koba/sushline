@@ -108,18 +108,28 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-During an active read, `ReadLineSession::snapshot` returns a read-only view
-of the raw line bytes, byte point, and mark without advancing input. It
-returns `None` after completion or failure.
+`CommandEditor::apply_edit_group` queues any number of `Edit` values as one
+operation. A nonempty group closes the preceding pending edit, applies each
+change to line bytes, byte point, and/or mark in order, then commits one undo
+diff between the initial and final bytes. An unchanged line adds no record.
+Built-in undo uses the existing editor path, including its mode-specific point
+handling; the group is independent of neighboring edits. Applications cannot
+write undo records or supply undo callbacks.
 
-`ReadLineSession::apply_edit` uses the same `Edit` as application commands to
-set line bytes, point, and/or mark. The editor dismisses completion confirmation
-as `n` or pagination as `q`, discards saved completion state, and cancels partial
-commands, searches, and key deadlines, and clears vi replace backspace
-history from the previous buffer while preserving replace mode. It tracks the
-change as a history edit when applicable and groups the line change separately
-for undo. An in-progress bracketed paste keeps its buffered bytes and completes
-at the edited point.
+`ReadLineSession::snapshot` inspects the active read without advancing input and
+returns `None` after completion or failure. Both this snapshot and
+`CommandContext` borrow `undo_list` directly from the committed editor stack:
+oldest first, next to undo last. Each immutable `UndoRecord` describes a byte
+offset, bytes to restore and remove, and an optional explicit restore point.
+Pending coalesced edits may be absent; reading does not force a commit.
+
+`ReadLineSession::apply_edit` and `apply_edit_group` use the same `Edit` values
+between input events and redraw after the edit or group. The editor dismisses
+completion confirmation as `n` or pagination as `q`, discards saved completion
+state, cancels partial commands, searches, and key deadlines, and clears vi
+replace backspace history while preserving replace mode. It tracks the final
+line as a history edit when applicable. An in-progress bracketed paste keeps
+its buffered bytes and completes at the edited point.
 
 `ReadLineSession::write_message` posts UTF-8 text below the rendered line and
 appends CRLF. Pass text without cursor-moving controls or a final newline;

@@ -5,7 +5,7 @@ use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
     Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
     LineHint, Prompt, ReadLineSnapshot, ReadlineError, ReadlineResult, SigintPolicy, TerminalEvent,
-    TimeoutEvent,
+    TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -811,32 +811,21 @@ fn host_can_update_prompt_without_changing_raw_edit_state_or_consuming_input() {
         read.feed(bytes(b"\x02\x0f"), &mut hooks).unwrap(),
         Poll::Pending
     );
-    assert_eq!(
-        read.snapshot(),
-        Some(ReadLineSnapshot {
-            line: b"\xffa",
-            point: 1,
-            mark: Some(1),
-            editing_mode: EditingMode::Emacs,
-            keymap: &KeyMapName::EmacsStandard,
-            executing_key_sequence: b"\x0f",
-            pending_key_sequence: b"",
-        })
-    );
+    let undo_list = read.snapshot().unwrap().undo_list.to_vec();
+    let expected = ReadLineSnapshot {
+        line: b"\xffa",
+        point: 1,
+        mark: Some(1),
+        undo_list: &undo_list,
+        editing_mode: EditingMode::Emacs,
+        keymap: &KeyMapName::EmacsStandard,
+        executing_key_sequence: b"\x0f",
+        pending_key_sequence: b"",
+    };
+    assert_eq!(read.snapshot(), Some(expected));
 
     read.set_prompt(Prompt::new("async> ")).unwrap();
-    assert_eq!(
-        read.snapshot(),
-        Some(ReadLineSnapshot {
-            line: b"\xffa",
-            point: 1,
-            mark: Some(1),
-            editing_mode: EditingMode::Emacs,
-            keymap: &KeyMapName::EmacsStandard,
-            executing_key_sequence: b"\x0f",
-            pending_key_sequence: b"",
-        })
-    );
+    assert_eq!(read.snapshot(), Some(expected));
     assert_eq!(
         read.feed(bytes(b"X\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"\xffXa".to_vec()))
@@ -2109,7 +2098,7 @@ fn host_edit_sets_raw_line_point_and_mark_and_cancels_a_partial_key() {
         mark: Some(Some(2)),
     })
     .unwrap();
-    assert_eq!(
+    assert!(matches!(
         read.snapshot(),
         Some(ReadLineSnapshot {
             line: b"\xffab",
@@ -2119,8 +2108,9 @@ fn host_edit_sets_raw_line_point_and_mark_and_cancels_a_partial_key() {
             keymap: &KeyMapName::EmacsStandard,
             executing_key_sequence: b"",
             pending_key_sequence: b"",
+            ..
         })
-    );
+    ));
     assert_eq!(read.next_timeout(), None);
     assert_eq!(
         read.feed(bytes(b"X\r"), &mut ()).unwrap(),
@@ -2145,6 +2135,94 @@ fn host_edit_is_one_undo_group_between_typed_edits() {
     assert_eq!(read.snapshot().unwrap().line, b"before");
     assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
     assert!(read.snapshot().unwrap().line.is_empty());
+}
+
+#[test]
+fn host_edit_group_commits_one_raw_diff_between_separate_edits() {
+    let mut editor = editor(24);
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"abc!"), &mut ()).unwrap(), Poll::Pending);
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+    read.apply_edit_group([]).unwrap();
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+
+    read.apply_edit_group([
+        Edit {
+            line: Some(b"aXc!".to_vec()),
+            mark: Some(Some(1)),
+            ..Edit::default()
+        },
+        Edit {
+            line: Some(b"aX\xff!".to_vec()),
+            point: Some(2),
+            ..Edit::default()
+        },
+    ])
+    .unwrap();
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(
+        (snapshot.line, snapshot.point, snapshot.mark),
+        (&b"aX\xff!"[..], 2, Some(1))
+    );
+    let [typed, group]: &[UndoRecord] = snapshot.undo_list else {
+        panic!("expected one entry for typing and one for the group");
+    };
+    assert_eq!(typed.removed_bytes(), b"abc!");
+    assert_eq!(typed.restored_point(), Some(0));
+    assert_eq!(group.start(), 1);
+    assert_eq!(group.restored_bytes(), b"bc");
+    assert_eq!(group.removed_bytes(), b"X\xff");
+    assert_eq!(group.restored_point(), None);
+
+    read.apply_edit_group([Edit {
+        point: Some(0),
+        mark: Some(None),
+        ..Edit::default()
+    }])
+    .unwrap();
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(
+        (snapshot.point, snapshot.mark, snapshot.undo_list.len()),
+        (0, None, 2)
+    );
+
+    read.apply_edit(Edit {
+        line: Some(b"after".to_vec()),
+        ..Edit::default()
+    })
+    .unwrap();
+    assert_eq!(read.snapshot().unwrap().undo_list.len(), 3);
+    for (expected, remaining) in [(&b"aX\xff!"[..], 2), (b"abc!", 1), (b"", 0)] {
+        assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
+        let snapshot = read.snapshot().unwrap();
+        assert_eq!(snapshot.line, expected);
+        assert_eq!(snapshot.undo_list.len(), remaining);
+    }
+    assert_eq!(read.snapshot().unwrap().point, 0);
+}
+
+#[test]
+fn host_edit_group_keeps_its_undo_boundary_on_history_recall_in_vi() {
+    let mut editor = editor_with_mode(24, EditingMode::Vi);
+    editor.history_mut().push("old");
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"\x1bk"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"old");
+    read.apply_edit_group([b"odd".as_slice(), b"ox"].map(|line| Edit {
+        line: Some(line.to_vec()),
+        ..Edit::default()
+    }))
+    .unwrap();
+    assert_eq!(read.feed(bytes(b"j"), &mut ()).unwrap(), Poll::Pending);
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+    assert_eq!(read.feed(bytes(b"k"), &mut ()).unwrap(), Poll::Pending);
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(snapshot.line, b"ox");
+    assert_eq!(snapshot.undo_list.len(), 1);
+    assert_eq!(read.feed(bytes(b"u"), &mut ()).unwrap(), Poll::Pending);
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (&b"old"[..], 2));
+    assert!(snapshot.undo_list.is_empty());
 }
 
 #[test]
@@ -2219,7 +2297,7 @@ fn host_edit_rebases_an_in_progress_bracketed_paste() {
     .unwrap();
     assert_eq!(read.snapshot().unwrap().line, b"ab");
     assert_eq!(read.feed(bytes(b"1~"), &mut ()).unwrap(), Poll::Pending);
-    assert_eq!(
+    assert!(matches!(
         read.snapshot(),
         Some(ReadLineSnapshot {
             line: b"aoneb",
@@ -2229,8 +2307,9 @@ fn host_edit_rebases_an_in_progress_bracketed_paste() {
             keymap: &KeyMapName::EmacsStandard,
             executing_key_sequence: b"[200~",
             pending_key_sequence: b"",
+            ..
         })
-    );
+    ));
 }
 
 #[test]
@@ -2585,7 +2664,7 @@ fn nested_read_restores_outer_raw_edit_and_shares_history() {
     drop(nested);
 
     let mut outer = suspended.resume().unwrap();
-    assert_eq!(
+    assert!(matches!(
         outer.snapshot(),
         Some(ReadLineSnapshot {
             line: b"\xffa",
@@ -2595,8 +2674,9 @@ fn nested_read_restores_outer_raw_edit_and_shares_history() {
             keymap: &KeyMapName::EmacsStandard,
             executing_key_sequence: b"a",
             pending_key_sequence: b"",
+            ..
         })
-    );
+    ));
     assert_eq!(
         outer.feed(bytes(b"!\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(vec![0xff, b'a', b'!']))
@@ -2734,10 +2814,12 @@ fn nested_read_preserves_outer_mark_and_undo_history() {
         outer.feed(bytes(b"abc\x02\x0f\x01"), &mut hooks).unwrap(),
         Poll::Pending
     );
+    let undo_list = outer.snapshot().unwrap().undo_list.to_vec();
     let expected = ReadLineSnapshot {
         line: b"abc",
         point: 0,
         mark: Some(2),
+        undo_list: &undo_list,
         editing_mode: EditingMode::Emacs,
         keymap: &KeyMapName::EmacsStandard,
         executing_key_sequence: b"\x01",

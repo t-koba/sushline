@@ -4,6 +4,7 @@ use crate::completion::{
 };
 use crate::config::EditingMode;
 use crate::keymap::KeyMapName;
+use crate::state::UndoRecord;
 use history::History;
 use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
@@ -96,6 +97,9 @@ pub struct CommandContext<'a> {
     pub point: usize,
     /// Mark.
     pub mark: Option<usize>,
+    /// Committed undo records, oldest first and next to undo last.
+    /// Pending coalesced edits may be absent.
+    pub undo_list: &'a [UndoRecord],
     /// Numeric argument from the invoking key sequence, if any. Name-invoked
     /// commands and extra-key callbacks receive `None`.
     pub argument: Option<i32>,
@@ -138,6 +142,7 @@ pub(crate) enum CommandOperation {
     AcceptLineHint,
     RequestKey,
     ApplyEdit(Edit),
+    ApplyEditGroup(Vec<Edit>),
     Undo,
     InvokeApplicationCommand(String),
 }
@@ -244,6 +249,17 @@ impl CommandEditor {
     /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
     pub fn apply_edit(&mut self, edit: Edit) {
         self.operations.push(CommandOperation::ApplyEdit(edit));
+    }
+
+    /// Queue a group of edits to apply in order as one operation.
+    /// One undo reverses the group's net line change, separately from other edits.
+    /// An empty group does nothing; a group with no text diff adds no undo record.
+    pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
+        let edits: Vec<_> = edits.into_iter().collect();
+        if !edits.is_empty() {
+            self.operations
+                .push(CommandOperation::ApplyEditGroup(edits));
+        }
     }
 
     /// Queue one editor-owned undo at this point in the operation sequence.

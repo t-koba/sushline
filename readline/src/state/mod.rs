@@ -22,7 +22,8 @@ pub(crate) use macros::*;
 pub(crate) use paste::*;
 pub(crate) use repeat::*;
 pub(crate) use search::*;
-pub(crate) use undo::*;
+pub use undo::UndoRecord;
+use undo::UndoState;
 pub(crate) use vi::*;
 
 /// Composition inherited from a universal-argument no-op on an explicit count.

@@ -315,10 +315,10 @@ bytes or is decoded as UTF-8. Macro expansion and keyboard-macro replay update
 the last dispatch in execution order; the keymap can change without clearing the
 last dispatch.
 
-`ReadLineSession::apply_edit` applies an [`Edit`](readline/src/hooks.rs) to the
-line fields. `CommandContext` gives application commands the same read-only line
-state. The mode is separate from the active keymap; the keymap still identifies
-vi insert versus command state. Public tests:
+`ReadLineSession::apply_edit` and `apply_edit_group` apply
+[`Edit`](readline/src/hooks.rs) values to the line fields. `CommandContext`
+gives application commands the same read-only line state. The mode is separate
+from the active keymap, which identifies vi insert versus command state. Public tests:
 [variables](readline/tests/variables.rs),
 [inputrc and binding](readline/tests/bind.rs), [session](readline/tests/session.rs),
 and [editing](readline/tests/editing.rs).
@@ -460,18 +460,28 @@ runtime; the embedder supplies shell behavior and application status policy.
 
 ### Editing, undo, redisplay, and output (§2.4.5–2.4.7)
 
-The editor owns the active line buffer, undo stack, and redisplay, including its
-built-in undo command. A custom command queues `CommandEditor::insert_text`,
-`CommandEditor::apply_edit`, or `CommandEditor::undo`; undo runs in operation
-order through the editor-owned stack using the effective editing mode and
-configured bell policy. Applications still cannot inspect or mutate the undo
-stack directly or add arbitrary undo records. A host can use
-`ReadLineSession::apply_edit` between input events. Edits use raw bytes and byte
-indexes. A line change forms one separate undo group and redraws synchronously
-without reading host input or running hooks. It cancels stale partial commands,
-searches, completion state, and key deadlines; clears old vi
-replace-backspace history without leaving replace mode; and rebases buffered
-bracketed paste at the edited point.
+The editor owns the active line buffer, undo stack, and redisplay. Application
+commands can queue `insert_text`, `apply_edit`, `apply_edit_group`, or `undo`
+through `CommandEditor`. Hosts can apply edits or groups between input events
+through `ReadLineSession`. A group applies its edits in order as one operation;
+one built-in undo reverses its net text change without undoing neighboring
+edits. Point/mark-only changes or other groups with no net text change add no
+undo record. Host edits redraw synchronously without reading input or running
+hooks. They cancel stale partial commands, searches, completion state, and key
+deadlines, clear vi replace-backspace history without leaving replace mode,
+and rebase buffered bracketed paste at the edited point.
+
+`CommandContext::undo_list` and `ReadLineSnapshot::undo_list` borrow committed
+`UndoRecord`s, oldest first and next to undo last. Each describes a raw-byte
+start offset, bytes restored and removed, and an optional restored point.
+Pending coalesced edits may be absent. Unlike GNU's mutable undo-list API,
+Sushline does not allow applications to mutate the list, inject arbitrary
+records, or supply custom undo callbacks. Undo still uses the effective
+editing mode and configured bell policy. Grouped edits on recalled history
+retain their undo boundary when recalled again, with normal vi point clamping.
+See [application-command](readline/tests/command_keys.rs) and
+[session](readline/tests/session.rs) tests.
+
 `Hooks::display_completion_matches` can replace the built-in match-list
 confirmation, layout, and pagination (`None` keeps those defaults).
 `CommandEditor::message` and `ReadLineSession::write_message` post UTF-8 text
@@ -483,11 +493,7 @@ prompt. Public tests:
 [editing](readline/tests/editing.rs), [session](readline/tests/session.rs),
 [completion](readline/tests/completion.rs), and [hooks](readline/tests/hooks.rs).
 
-The buffer remains editor-owned: applications use `CommandEditor::apply_edit`
-or `ReadLineSession::apply_edit` rather than borrowing it mutably. Arbitrary
-undo-list inspection and application-defined undo groups are not yet exposed.
-Changes go through editor-owned operations so history, cursor state, undo, and
-terminal output remain coherent. `CommandEditor::clear_visible_line`,
+`CommandEditor::clear_visible_line`,
 `CommandEditor::on_new_line`, `CommandEditor::force_display_update`, and
 `CommandEditor::crlf` queue those operations during a command callback. The
 equivalent `ReadLineSession` methods apply immediately between host events, so the host can

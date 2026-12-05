@@ -55,6 +55,80 @@ fn application_command_can_undo_queued_edits_in_order() {
 }
 
 #[test]
+fn application_command_group_is_visible_in_order_and_undoes_as_one_edit() {
+    struct Group;
+    impl Hooks for Group {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            match ctx.command {
+                "ask" => {
+                    assert!(ctx.undo_list.is_empty());
+                    editor.apply_edit(Edit {
+                        line: Some(b"base!".to_vec()),
+                        ..Edit::default()
+                    });
+                    editor.apply_edit_group([
+                        Edit {
+                            line: Some(b"bore!".to_vec()),
+                            mark: Some(Some(2)),
+                            ..Edit::default()
+                        },
+                        Edit {
+                            line: Some(b"bone!".to_vec()),
+                            point: Some(1),
+                            ..Edit::default()
+                        },
+                    ]);
+                    editor.invoke_application_command("inspect");
+                    editor.apply_edit_group([
+                        Edit {
+                            line: Some(b"temporary".to_vec()),
+                            ..Edit::default()
+                        },
+                        Edit {
+                            line: Some(b"bone!".to_vec()),
+                            point: Some(1),
+                            ..Edit::default()
+                        },
+                    ]);
+                    editor.apply_edit(Edit {
+                        line: Some(b"done!".to_vec()),
+                        ..Edit::default()
+                    });
+                }
+                "inspect" => {
+                    assert_eq!((ctx.line, ctx.point, ctx.mark), (&b"bone!"[..], 1, Some(2)));
+                    let [first, group] = ctx.undo_list else {
+                        panic!("expected one entry for the first edit and one for the group");
+                    };
+                    assert_eq!(first.removed_bytes(), b"base!");
+                    assert_eq!(group.start(), 1);
+                    assert_eq!(group.restored_bytes(), b"as");
+                    assert_eq!(group.removed_bytes(), b"on");
+                }
+                name => panic!("unexpected command {name}"),
+            }
+        }
+    }
+
+    let mut editor = host_editor();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut Group).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut Group).unwrap(),
+        Poll::Pending
+    );
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(snapshot.line, b"done!");
+    assert_eq!(snapshot.undo_list.len(), 3);
+    for expected in [&b"bone!"[..], b"base!", b""] {
+        assert_eq!(
+            read.feed(bytes(b"\x1f"), &mut Group).unwrap(),
+            Poll::Pending
+        );
+        assert_eq!(read.snapshot().unwrap().line, expected);
+    }
+}
+
+#[test]
 fn application_command_owns_redisplay_controls() {
     struct DisplayOperations {
         clear: bool,

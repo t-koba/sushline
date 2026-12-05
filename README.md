@@ -160,6 +160,16 @@ trigger. Both fields are byte slices, without UTF-8 decoding or synthetic Meta
 bytes. The snapshot's `keymap` always names the current map, even when the last
 binding ran in a different map.
 
+Use `ReadLineSession::apply_edit` between input events to set the raw line bytes,
+byte point, and/or mark. Use `apply_edit_group` to apply several `Edit` values in
+order, redraw afterward, and make the net text change reversible with one
+built-in undo. Edits before and after the group are undone separately. Point
+and mark changes alone do not add an undo record. Application command hooks can use
+`CommandEditor::apply_edit_group` to queue the same kind of edit as one operation.
+Both the session snapshot and the hook's `CommandContext` borrow an `undo_list`
+of read-only `UndoRecord`s, oldest first and next to undo last. Pending coalesced
+edits, such as an open typing run, may not yet appear in the list.
+
 Supply application-owned geometry with `Editor::set_screen_size` before a
 read. An active session can use `ReadLineSession::set_screen_size` to update and
 redraw immediately, or `ReadLineSession::resize_terminal` to re-query the

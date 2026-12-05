@@ -39,15 +39,32 @@ pub(crate) struct CommandKeyRequest {
 }
 
 pub(crate) fn apply_edit(state: &mut EditorState, edit: Edit) {
+    apply_edits(state, [edit]);
+}
+
+// Both callers skip empty groups before applying them.
+pub(crate) fn apply_edit_group(state: &mut EditorState, edits: impl IntoIterator<Item = Edit>) {
+    apply_edits(state, edits);
+    let previous_len = state.undo.undo_stack.len();
+    state.commit_pending_undo();
+    if state.undo.undo_stack.len() != previous_len {
+        // A later vi put must not coalesce with this explicit undo boundary.
+        state.clear_vi_put_undo();
+    }
+}
+
+fn apply_edits(state: &mut EditorState, edits: impl IntoIterator<Item = Edit>) {
     state.record_undo();
-    if let Some(line) = edit.line {
-        state.buffer = LineBuffer::from_bytes(line);
-    }
-    if let Some(point) = edit.point {
-        state.buffer.set_point(point);
-    }
-    if let Some(mark) = edit.mark {
-        state.mark = mark;
+    for edit in edits {
+        if let Some(line) = edit.line {
+            state.buffer = LineBuffer::from_bytes(line);
+        }
+        if let Some(point) = edit.point {
+            state.buffer.set_point(point);
+        }
+        if let Some(mark) = edit.mark {
+            state.mark = mark;
+        }
     }
 }
 
@@ -269,6 +286,7 @@ where
             line: state.buffer.as_bytes(),
             point: state.buffer.point(),
             mark: state.mark,
+            undo_list: &state.undo.undo_stack,
             argument,
             key,
             editing_mode: self.effective_editing_mode(),
@@ -360,6 +378,7 @@ where
                     break;
                 }
                 CommandOperation::ApplyEdit(edit) => apply_edit(state, edit),
+                CommandOperation::ApplyEditGroup(edits) => apply_edit_group(state, edits),
                 CommandOperation::Undo => undo_edits(self, state, 1)?,
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();

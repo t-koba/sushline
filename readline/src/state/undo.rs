@@ -7,7 +7,7 @@ const MAX_PUT_UNDO_BYTES: usize = 20;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UndoState {
-    pub(crate) undo_stack: Vec<UndoEntry>,
+    pub(crate) undo_stack: Vec<UndoRecord>,
     pub(crate) pending_undo: Option<LineBuffer>,
     /// The pending insert run has written bytes identical to those it replaced.
     pub(crate) pending_noop_undo: bool,
@@ -32,13 +32,13 @@ pub(crate) struct UndoState {
     pub(crate) vi_put_undo_yank_len: Option<usize>,
 }
 
+/// A committed, editor-owned undo diff. Offsets and text are in raw bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UndoEntry {
-    pub(crate) start: usize,
-    pub(crate) deleted: Vec<u8>,
-    pub(crate) inserted: Vec<u8>,
-    /// Point to restore on undo, when it differs from the end of `deleted`.
-    pub(crate) undo_point: Option<usize>,
+pub struct UndoRecord {
+    start: usize,
+    deleted: Vec<u8>,
+    inserted: Vec<u8>,
+    undo_point: Option<usize>,
 }
 
 impl EditorState {
@@ -113,7 +113,7 @@ impl EditorState {
             .undo
             .pending_undo
             .as_ref()
-            .and_then(|before| UndoEntry::from_buffers(before, &self.buffer))
+            .and_then(|before| UndoRecord::from_buffers(before, &self.buffer))
             .map(|entry| entry.inserted.len() >= 20)
             .unwrap_or(false);
         if capped {
@@ -159,7 +159,7 @@ impl EditorState {
                 .pending_replace_undo_point
                 .take()
                 .unwrap_or_else(|| self.buffer.next_boundary(point).unwrap_or(point + 1));
-            self.undo.undo_stack.push(UndoEntry {
+            self.undo.undo_stack.push(UndoRecord {
                 start,
                 deleted: Vec::new(),
                 inserted: Vec::new(),
@@ -174,7 +174,7 @@ impl EditorState {
     pub(crate) fn record_noop_undo(&mut self) {
         self.commit_pending_undo();
         self.undo.pending_replace_undo_point = None;
-        self.undo.undo_stack.push(UndoEntry {
+        self.undo.undo_stack.push(UndoRecord {
             start: self.buffer.point(),
             deleted: Vec::new(),
             inserted: Vec::new(),
@@ -208,7 +208,7 @@ impl EditorState {
         let mut group_before = before.clone();
         while remaining.len() > chunk_len {
             let (chunk, tail) = remaining.split_at(chunk_len);
-            self.undo.undo_stack.push(UndoEntry {
+            self.undo.undo_stack.push(UndoRecord {
                 start,
                 deleted: Vec::new(),
                 inserted: chunk.to_vec(),
@@ -219,7 +219,7 @@ impl EditorState {
             start += chunk_len;
             remaining = tail;
         }
-        self.undo.undo_stack.push(UndoEntry {
+        self.undo.undo_stack.push(UndoRecord {
             start,
             deleted: Vec::new(),
             inserted: remaining.to_vec(),
@@ -268,9 +268,9 @@ impl EditorState {
         }
         let stack = &self.undo.undo_stack;
         if stack.len() < 2
-            || UndoEntry::from_buffers(&before, before_edit).as_ref()
+            || UndoRecord::from_buffers(&before, before_edit).as_ref()
                 != Some(&stack[stack.len() - 2])
-            || UndoEntry::from_buffers(before_edit, &self.buffer).as_ref() != stack.last()
+            || UndoRecord::from_buffers(before_edit, &self.buffer).as_ref() != stack.last()
         {
             self.clear_vi_put_undo();
             return false;
@@ -355,7 +355,7 @@ impl EditorState {
         self.clear_vi_put_undo();
         self.undo.undo_stack = lines
             .iter()
-            .map(|entry| UndoEntry {
+            .map(|entry| UndoRecord {
                 start: entry.start,
                 deleted: entry.deleted.clone(),
                 inserted: entry.inserted.clone(),
@@ -373,7 +373,7 @@ impl EditorState {
         let noop = std::mem::take(&mut self.undo.pending_noop_undo);
         let undo_point = self.undo.pending_replace_undo_point.take();
         let insert_point = self.undo.pending_insert_undo_point.take();
-        if let Some(mut entry) = UndoEntry::from_buffers(&before, &self.buffer) {
+        if let Some(mut entry) = UndoRecord::from_buffers(&before, &self.buffer) {
             if undo_point.is_some() {
                 entry.undo_point = undo_point;
             } else if entry.deleted.is_empty() {
@@ -381,7 +381,7 @@ impl EditorState {
             }
             self.undo.undo_stack.push(entry);
         } else if noop {
-            self.undo.undo_stack.push(UndoEntry {
+            self.undo.undo_stack.push(UndoRecord {
                 start: undo_point.unwrap_or_else(|| self.buffer.point()),
                 deleted: Vec::new(),
                 inserted: Vec::new(),
@@ -391,8 +391,29 @@ impl EditorState {
     }
 }
 
-impl UndoEntry {
-    pub(crate) fn from_buffers(before: &LineBuffer, after: &LineBuffer) -> Option<Self> {
+impl UndoRecord {
+    /// Byte offset where undo replaces the removed bytes with the restored bytes.
+    pub fn start(&self) -> usize {
+        self.start
+    }
+
+    /// Bytes that undo restores at [`Self::start`].
+    pub fn restored_bytes(&self) -> &[u8] {
+        &self.deleted
+    }
+
+    /// Bytes that undo removes at [`Self::start`].
+    pub fn removed_bytes(&self) -> &[u8] {
+        &self.inserted
+    }
+
+    /// Explicit byte point to restore, if recorded. Otherwise undo places point
+    /// just after the restored bytes. The editor's usual point clamping applies.
+    pub fn restored_point(&self) -> Option<usize> {
+        self.undo_point
+    }
+
+    fn from_buffers(before: &LineBuffer, after: &LineBuffer) -> Option<Self> {
         let before = before.as_bytes();
         let after = after.as_bytes();
         if before == after {
@@ -420,7 +441,7 @@ impl UndoEntry {
         })
     }
 
-    pub(crate) fn undo(self, buffer: &mut LineBuffer) {
+    fn undo(self, buffer: &mut LineBuffer) {
         buffer.replace_range_bytes(self.start, self.start + self.inserted.len(), &self.deleted);
         if let Some(point) = self.undo_point {
             buffer.set_point(point.min(buffer.len_chars()));

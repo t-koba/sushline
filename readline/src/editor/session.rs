@@ -3,6 +3,7 @@ use crate::Edit;
 use crate::EditingMode;
 use crate::KeyMapName;
 use crate::TimeoutEvent;
+use crate::UndoRecord;
 use crate::completion::display::CompletionDisplay;
 use crate::prompt::SavedPrompt;
 use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
@@ -62,6 +63,9 @@ pub struct ReadLineSnapshot<'a> {
     pub point: usize,
     /// Mark as a byte index, if set.
     pub mark: Option<usize>,
+    /// Committed undo records, oldest first and next to undo last.
+    /// Pending coalesced edits may be absent.
+    pub undo_list: &'a [UndoRecord],
     /// Effective Emacs or vi editing mode for this read.
     pub editing_mode: EditingMode,
     /// Currently active keymap, including a registered custom keymap.
@@ -395,14 +399,15 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// changing the read.
     ///
     /// The snapshot reflects the current state after startup, processed input,
-    /// and successful [`Self::apply_edit`] calls. Taking a snapshot does not
-    /// poll the session. It is `None` after the read ends.
+    /// and successful host edits. Taking a snapshot does not poll the session.
+    /// It is `None` after the read ends.
     pub fn snapshot(&self) -> Option<ReadLineSnapshot<'_>> {
         let read = self.active.as_ref()?;
         Some(ReadLineSnapshot {
             line: read.state.buffer.as_bytes(),
             point: read.state.buffer.byte_point(),
             mark: read.state.mark,
+            undo_list: &read.state.undo.undo_stack,
             editing_mode: read.cleanup.editor.effective_editing_mode(),
             keymap: read.cleanup.editor.keymap.current(),
             executing_key_sequence: &read.state.input.executing_key_sequence,
@@ -472,21 +477,34 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     }
 
     /// Set the raw line bytes, byte point, and/or mark, and redraw synchronously.
-    /// A change to the line is a separate undo group. This does not consume
-    /// host input or run hooks. It dismisses completion confirmation as `n`
-    /// or a pager as `q`, discards saved completion state, and cancels partial
-    /// key sequences and searches and clears vi replace backspace history tied
-    /// to the previous buffer, while preserving replace mode. An application
-    /// command waiting for a key sees the edited state when it resumes; an
-    /// operation chain suspended by completion paging is canceled. An
-    /// in-progress bracketed paste keeps its buffered bytes and finishes at
-    /// the edited point.
+    /// A change to the line is a separate undo group. See [`Self::apply_edit_group`]
+    /// for effects on pending input and display. An all-default edit does nothing.
+    pub fn apply_edit(&mut self, edit: Edit) -> Result<(), ReadlineError> {
+        self.apply_edit_group((edit != Edit::default()).then_some(edit))
+    }
+
+    /// Apply edits in order and redraw synchronously. One undo reverses the
+    /// group's net line change, separately from other edits. An empty group
+    /// does nothing; a group with no text diff adds no undo record.
+    ///
+    /// This does not consume host input or run hooks. It dismisses completion
+    /// confirmation as `n` or a pager as `q`, discards saved completion state,
+    /// and cancels partial key sequences and searches. It clears vi replace
+    /// backspace history tied to the previous buffer, while preserving replace
+    /// mode. An application command waiting for a key sees the edited state
+    /// when it resumes; an operation chain suspended by completion paging is
+    /// canceled. An in-progress bracketed paste keeps its buffered bytes and
+    /// finishes at the edited point.
     ///
     /// Success leaves the session active. An I/O error ends the session and
     /// triggers terminal cleanup. Calls after the read ends fail without output.
-    pub fn apply_edit(&mut self, edit: Edit) -> Result<(), ReadlineError> {
+    pub fn apply_edit_group(
+        &mut self,
+        edits: impl IntoIterator<Item = Edit>,
+    ) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
-        if edit == Edit::default() {
+        let mut edits = edits.into_iter().peekable();
+        if edits.peek().is_none() {
             self.active = Some(read);
             return Ok(());
         }
@@ -505,10 +523,9 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         state.search.history_navigation_needle = None;
         read.pending_key_timeout = None;
 
-        crate::command::apply_edit(state, edit);
+        crate::command::apply_edit_group(state, edits);
         state.overwrite_steps.clear();
         state.note_history_edit();
-        state.commit_pending_undo();
         if state.paste.bracketed_paste {
             state.paste.bracketed_paste_start = Some(state.buffer.point());
         }

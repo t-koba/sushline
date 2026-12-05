@@ -43,6 +43,41 @@ This example uses the facade crate. When depending on the individual crates,
 use `readline::` for `sushline-readline` and `history::` for
 `sushline-history`.
 
+### Host-driven line sessions
+
+Use `ReadLineSession` when your application already owns an event loop. A
+session never calls `TerminalIo::read_event`: the host supplies raw
+`TerminalEvent`s, calls `poll` when work or a deadline is due, and uses
+`next_timeout` to schedule the next timer. The session keeps terminal modes and
+redisplay editor-owned while active; hooks and output run synchronously. It is
+not a `Future`, so this path adds no async-runtime dependency. The example uses
+one synthetic input event; replace it with events from your host's input source.
+
+```rust,no_run
+use std::task::Poll;
+use sushline::readline::{
+    Config, Editor, History, Prompt, ReadlineResult, Terminal, TerminalEvent,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
+    let mut hooks = ();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut hooks)?;
+
+    assert!(matches!(read.poll(&mut hooks)?, Poll::Pending));
+    let _next_timeout = read.next_timeout();
+    let result = read.feed(TerminalEvent::Bytes(b"hello\r".to_vec()), &mut hooks)?;
+    match result {
+        Poll::Ready(ReadlineResult::Line(line)) => assert_eq!(line, b"hello"),
+        other => panic!("expected an accepted line, got {other:?}"),
+    }
+    Ok(())
+}
+```
+
+When a host timer expires, call `poll` and recompute `next_timeout`; feed
+`TerminalEvent::Timeout` only for an expired finite key-sequence wait.
+
 ### Inline line hints
 
 An embedder can opt in to a display-only suffix, for example the remainder of

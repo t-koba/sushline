@@ -479,6 +479,8 @@ and `Hooks::check_signals` represent terminal events and host signal policy.
 Public tests: [session](readline/tests/session.rs) and
 [signals](readline/tests/signals.rs); [`TerminalIo`](readline/src/terminal.rs)
 defines the backend contract.
+A runnable API shape is shown in the
+[README host-driven session example](README.md#host-driven-line-sessions).
 
 There is no `rl_event_hook` or input-availability callback inside the blocking
 loop. The `rl_callback_handler_install`/`rl_callback_read_char`/

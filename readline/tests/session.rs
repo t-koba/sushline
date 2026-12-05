@@ -188,6 +188,59 @@ impl Hooks for TenCompletion {
 }
 
 #[test]
+fn pending_pager_resize_clears_using_rendered_width() {
+    let mut editor = editor(3);
+    editor.terminal_mut().columns = 20;
+    editor.terminal_mut().rows = 3;
+    editor.terminal_mut().trace_cursor_ops = true;
+    editor
+        .load_inputrc_str(
+            "\"\\C-o\": possible-completions\nset completion-query-items 0\nset page-completions on",
+        )
+        .unwrap();
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = TenCompletion;
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert!(output.lock().unwrap().contains("--More--"));
+    assert_eq!(read.feed(bytes(b"\r"), &mut hooks).unwrap(), Poll::Pending);
+
+    let before_resize = output.lock().unwrap().len();
+    assert_eq!(
+        read.set_screen_size(readline::TerminalSize {
+            columns: 4,
+            rows: 3,
+        })
+        .unwrap(),
+        readline::TerminalSize {
+            columns: 4,
+            rows: 3,
+        }
+    );
+    let after_resize = output.lock().unwrap().clone();
+    let resized = &after_resize[before_resize..];
+    assert!(
+        resized.starts_with("\x1b[4A\x1b[J"),
+        "resize did not clear using the original pager width: {resized:?}"
+    );
+    assert!(
+        resized.contains("--More--"),
+        "pager was not redrawn: {resized:?}"
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"");
+    assert_eq!(read.feed(bytes(b"q"), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+}
+
+#[test]
 fn session_resize_redraws_pending_completion_prompts_without_losing_pager_position() {
     for pager in [false, true] {
         let mut editor = editor(24);

@@ -82,16 +82,12 @@ where
         state: &mut EditorState,
         size: Option<TerminalSize>,
     ) -> io::Result<TerminalSize> {
-        let size = match size {
-            Some(size) => {
-                self.screen_size_override = Some(size);
-                size
-            }
-            None => {
-                self.screen_size_override = None;
-                self.terminal_size_or_default()
-            }
+        let (size, screen_size_override) = match size {
+            Some(size) => (size, Some(size)),
+            None => (self.terminal_size_or_default(), None),
         };
+        self.clear_current_display_frame(state)?;
+        self.screen_size_override = screen_size_override;
         state.display.last_terminal_size = Some(size);
         let usable = self.effective_terminal_size(size);
         self.render_session_frame(state)?;

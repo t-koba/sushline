@@ -39,7 +39,8 @@ pub use history::expansion::{
     history_tokenize,
 };
 pub use history::{
-    History, HistoryDirection, HistoryEntry, HistoryMultiline, HistorySearchMatch, HistoryState,
+    History, HistoryBackend, HistoryCursorState, HistoryDirection, HistoryEntry, HistoryMultiline,
+    HistorySearchMatch, HistoryState, HistoryUndoEntry,
 };
 pub use hooks::{
     CommandContext, CommandEditor, Edit, HighlightSpan, HistoryExpansionContext, Hooks,

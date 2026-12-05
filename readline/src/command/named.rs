@@ -88,7 +88,7 @@ fn named_command_group(command: &str) -> NamedCommandGroup {
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

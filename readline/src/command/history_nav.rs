@@ -1,7 +1,7 @@
 use super::*;
 use crate::variables::BoolVariable;
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -59,9 +59,7 @@ where
                             // An excessive repeat past the newest entry restores the
                             // saved edit; after prior successes in this command,
                             // stay at the newest match instead (Bash 5.3 PTY).
-                            if matched
-                                && self.history.where_history() >= self.history.entries().len()
-                            {
+                            if matched && self.history.where_history() >= self.history.len() {
                                 self.history.set_pos(before_pos);
                                 state.buffer = before_buffer;
                                 break;
@@ -144,7 +142,7 @@ where
                             // Do not load a nonmatching saved edit as a search
                             // result. After prior successes, stop at the newest
                             // match silently even if the saved edit matches.
-                            if self.history.where_history() >= self.history.entries().len()
+                            if self.history.where_history() >= self.history.len()
                                 && (matched
                                     || (state.history_entry_index.is_some()
                                         && !search_prefix_matches(
@@ -250,7 +248,7 @@ where
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -517,7 +515,7 @@ where
                     // distinct from the preserved history cursor for emacs
                     // searches begun on an existing entry. Restore the actual
                     // cursor if this repeat fails.
-                    let len = self.history.entries().len();
+                    let len = self.history.len();
                     let saved_pos = self.history.where_history().min(len);
                     let match_pos = state
                         .search
@@ -567,16 +565,17 @@ where
                 // negative one. Without an argument it prefills the entry
                 // after the current cursor, when there is one.
                 self.pending_initial_line = match state.numeric_arg.take() {
-                    Some(0) => self
-                        .history
-                        .get_1_based_entry(1)
-                        .map(|entry| entry.line_bytes.clone()),
+                    Some(0) => self.history.get(0).map(|entry| entry.line_bytes.clone()),
                     Some(arg) if arg > 0 => self
                         .history
-                        .get_1_based_entry(arg as usize)
+                        .get(arg as usize - 1)
                         .map(|entry| entry.line_bytes.clone()),
                     Some(_) => None,
-                    None => self.history.next_after_current_cursor_bytes(),
+                    None => self
+                        .history
+                        .current_index()
+                        .and_then(|index| self.history.get(index + 1))
+                        .map(|entry| entry.line_bytes.clone()),
                 };
                 return Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()));
             }

@@ -4,7 +4,7 @@ use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, Hooks}
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::state::*;
 use crate::terminal::TerminalIo;
-use history::HistoryDirection;
+use history::{HistoryBackend, HistoryDirection};
 use std::vec;
 
 mod completion_cmd;
@@ -68,8 +68,8 @@ fn apply_edits(state: &mut EditorState, edits: impl IntoIterator<Item = Edit>) {
     }
 }
 
-fn undo_edits<T: TerminalIo>(
-    editor: &mut Editor<T>,
+fn undo_edits<T: TerminalIo, H: HistoryBackend>(
+    editor: &mut Editor<T, H>,
     state: &mut EditorState,
     count: i32,
 ) -> Result<(), ReadlineError> {
@@ -83,7 +83,7 @@ fn undo_edits<T: TerminalIo>(
     Ok(())
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

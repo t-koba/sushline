@@ -1,6 +1,7 @@
 use crate::completion::{CompletionCandidate, CompletionDisplayContext, CompletionResponse};
 use crate::hooks::Hooks;
 use crate::width::{measured_rows_for_output, visible_width};
+use history::HistoryBackend;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -345,7 +346,7 @@ pub(crate) enum CompletionDisplay {
     More(std::vec::IntoIter<String>),
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

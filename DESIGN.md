@@ -33,8 +33,8 @@ Important source areas: `editor.rs`, `state/`, `input.rs`, `keymap/`,
 `prompt.rs`, `width.rs`, `terminal.rs`, `terminal/`, and `hooks.rs`.
 
 The `sushline-history` package owns history data structures and algorithms.
-Important source areas: `lib.rs`, `file.rs`, and `expansion.rs`. History save
-policy belongs to the embedder.
+Important source areas: `lib.rs`, `backend.rs`, `file.rs`, and `expansion.rs`.
+History save policy belongs to the embedder.
 
 ## Text and Byte Model
 
@@ -252,9 +252,9 @@ maps; their ownership and selection are per editor, as described in
 
 ## Editor Runtime State
 
-`Editor` owns configuration, terminal I/O, keymaps, variables, and the shared
-history object. A single `read_line` call creates an `EditorState` for the
-active line.
+`Editor<T, H>` owns configuration, terminal I/O, keymaps, variables, and the
+concrete history backend `H` (default: `History`). A single `read_line` call
+creates an `EditorState` for the active line.
 
 `EditorState` holds per-line runtime state: the line buffer, pending key bytes,
 numeric argument, mark, undo stack, search state, completion state,
@@ -552,7 +552,12 @@ quoting helpers stay in their own sibling modules.
 
 ## History Storage and Files
 
-The `history` crate stores entries, timestamps, undo metadata, cursor state,
+`HistoryBackend` is the synchronous editor contract. Editor navigation and
+search dispatch through `H` and borrow entries by resident index; expansion
+hooks and binding configuration can borrow through the object-safe trait.
+Persistence is not part of the contract.
+
+The built-in `History` stores entries, timestamps, undo metadata, cursor state,
 stifling state, and the loaded-file boundary used by append-new writes. Search,
 navigation, expansion helpers, and file reads that preserve command-line bytes
 operate on that state. Timestamp metadata is decoded with invalid UTF-8

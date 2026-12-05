@@ -1,4 +1,4 @@
-use super::History;
+use super::{HistoryBackend, HistoryEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Characters that control history expansion parsing.
@@ -228,7 +228,7 @@ impl HistoryExpansionError {
 /// substitution and search memory across calls.
 pub fn expand_history(
     line: &[u8],
-    history: &History,
+    history: &dyn HistoryBackend,
     histchars: HistoryChars,
     policy: &HistoryExpansionPolicy,
     inhibit: impl Fn(usize) -> bool,
@@ -240,7 +240,7 @@ pub fn expand_history(
 /// Expand history with session state.
 pub fn expand_history_with_state(
     line: &[u8],
-    history: &History,
+    history: &dyn HistoryBackend,
     histchars: HistoryChars,
     policy: &HistoryExpansionPolicy,
     state: &mut HistoryExpansionState,
@@ -256,7 +256,7 @@ pub fn expand_history_with_state(
 /// `expand_history` for the session-state variant.
 pub fn expand_history_with_status(
     line: &[u8],
-    history: &History,
+    history: &dyn HistoryBackend,
     histchars: HistoryChars,
     policy: &HistoryExpansionPolicy,
     inhibit: impl Fn(usize) -> bool,
@@ -268,7 +268,7 @@ pub fn expand_history_with_status(
 /// Expand history with status and session state.
 pub fn expand_history_with_status_with_state(
     line: &[u8],
-    history: &History,
+    history: &dyn HistoryBackend,
     histchars: HistoryChars,
     policy: &HistoryExpansionPolicy,
     state: &mut HistoryExpansionState,
@@ -293,7 +293,7 @@ pub fn expand_history_with_status_with_state(
         && let Some(quick) = quick
         && line.first() == Some(&quick)
         && let Some((old, new, next_after_fields)) = parse_quick_substitution(line, quick)
-        && let Some(last) = history.entries().last()
+        && let Some(last) = newest_entry(history)
     {
         // GNU records the parsed pair before attempting replacement, so a
         // no-match failure replaces stale memory for later `&`/empty-old.
@@ -492,7 +492,7 @@ fn is_escaped_history_expansion(line: &[u8], idx: usize) -> bool {
 /// Get history event.
 pub fn get_history_event(
     line: &[u8],
-    history: &History,
+    history: &dyn HistoryBackend,
     histchars: HistoryChars,
     policy: &HistoryExpansionPolicy,
 ) -> Result<Option<HistoryEvent>, HistoryExpansionError> {
@@ -512,10 +512,14 @@ pub fn get_history_event(
     )
 }
 
+fn newest_entry(history: &dyn HistoryBackend) -> Option<&HistoryEntry> {
+    history.get(history.len().checked_sub(1)?)
+}
+
 fn parse_history_event(
     line: &[u8],
     mut idx: usize,
-    history: &History,
+    history: &dyn HistoryBackend,
     histchars: HistoryChars,
     policy: &HistoryExpansionPolicy,
     state: &mut HistoryExpansionState,
@@ -525,9 +529,7 @@ fn parse_history_event(
     match line.get(idx).copied() {
         Some(byte) if Some(byte) == ascii_marker(histchars.expansion) => {
             idx += 1;
-            history
-                .entries()
-                .last()
+            newest_entry(history)
                 .map(|entry| {
                     Some(HistoryEvent {
                         line: entry.line_bytes.clone(),
@@ -539,7 +541,7 @@ fn parse_history_event(
         }
         Some(b'%') => {
             state.word_specifier_consumed = true;
-            if history.entries().is_empty() {
+            if history.is_empty() {
                 return Err(HistoryExpansionError::EventNotFound("!%".to_string()));
             }
             let matched_word = state.last_matched_word.clone().unwrap_or_default();
@@ -552,10 +554,7 @@ fn parse_history_event(
         Some(b'*') => {
             state.word_specifier_consumed = true;
             idx += 1;
-            let words = history
-                .entries()
-                .last()
-                .map(|entry| command_words(&entry.line_bytes, policy));
+            let words = newest_entry(history).map(|entry| command_words(&entry.line_bytes, policy));
             let Some(words) = words else {
                 return Err(HistoryExpansionError::EventNotFound("!*".to_string()));
             };
@@ -576,9 +575,7 @@ fn parse_history_event(
         Some(b'$') => {
             state.word_specifier_consumed = true;
             idx += 1;
-            let last_arg = history
-                .entries()
-                .last()
+            let last_arg = newest_entry(history)
                 .and_then(|entry| command_words(&entry.line_bytes, policy).last().cloned());
             last_arg
                 .map(|event| {
@@ -602,9 +599,7 @@ fn parse_history_event(
                 idx = read_word_range_end(line, idx + 1);
             }
             let designator = &line[start..idx];
-            let entry = history
-                .entries()
-                .last()
+            let entry = newest_entry(history)
                 .ok_or_else(|| HistoryExpansionError::EventNotFound("!^".to_string()))?;
             let line = select_history_words(&entry.line_bytes, designator, policy)?;
             Ok(Some(HistoryEvent {
@@ -636,10 +631,10 @@ fn parse_history_event(
             let spec_text = String::from_utf8_lossy(spec);
             let event = spec_text.parse::<isize>().ok().and_then(|event| {
                 if event < 0 {
-                    let pos = history.entries().len() as isize + event;
-                    (pos >= 0)
-                        .then(|| history.entries().get(pos as usize))
-                        .flatten()
+                    history
+                        .len()
+                        .checked_sub(event.unsigned_abs())
+                        .and_then(|index| history.get(index))
                         .map(|entry| entry.line_bytes.clone())
                 } else {
                     history
@@ -687,10 +682,9 @@ fn parse_history_event(
             if needle.is_empty() {
                 return Err(HistoryExpansionError::EventNotFound("!??".to_string()));
             }
-            let found = history
-                .entries()
-                .iter()
+            let found = (0..history.len())
                 .rev()
+                .filter_map(|index| history.get(index))
                 .find(|entry| find_bytes_local(&entry.line_bytes, &needle).is_some())
                 .map(|entry| {
                     let matched_word =
@@ -713,9 +707,7 @@ fn parse_history_event(
                 ))),
             }
         }
-        Some(b':') => history
-            .entries()
-            .last()
+        Some(b':') => newest_entry(history)
             .map(|entry| {
                 Some(HistoryEvent {
                     line: entry.line_bytes.clone(),
@@ -740,10 +732,9 @@ fn parse_history_event(
                 return Ok(None);
             }
             let prefix = &line[start..idx];
-            history
-                .entries()
-                .iter()
+            (0..history.len())
                 .rev()
+                .filter_map(|index| history.get(index))
                 .find(|entry| entry.line_bytes.starts_with(prefix))
                 .map(|entry| {
                     Some(HistoryEvent {

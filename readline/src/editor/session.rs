@@ -7,7 +7,7 @@ use crate::UndoRecord;
 use crate::completion::display::CompletionDisplay;
 use crate::prompt::SavedPrompt;
 use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
-use history::HistoryCursorState;
+use history::{History, HistoryBackend, HistoryCursorState};
 use std::collections::VecDeque;
 use std::io;
 use std::num::NonZeroUsize;
@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 /// leaves the cursor below its rendered display before restoring the terminal.
 /// This is not a `Future` and does not register a waker.
 #[must_use = "dropping an active session cancels the read"]
-pub struct ReadLineSession<'a, T: TerminalIo> {
-    active: Option<ActiveRead<'a, T>>,
+pub struct ReadLineSession<'a, T: TerminalIo, H: HistoryBackend = History> {
+    active: Option<ActiveRead<'a, T, H>>,
 }
 
 /// An outer event-loop read temporarily suspended for a nested prompt.
@@ -38,8 +38,8 @@ pub struct ReadLineSession<'a, T: TerminalIo> {
 /// Dropping this value cancels the outer read and
 /// restores its queued input, macro replay, and events to the editor.
 #[must_use = "resume the suspended read or drop it to cancel the outer read"]
-pub struct SuspendedReadLine<'a, T: TerminalIo> {
-    active: Option<ActiveRead<'a, T>>,
+pub struct SuspendedReadLine<'a, T: TerminalIo, H: HistoryBackend = History> {
+    active: Option<ActiveRead<'a, T, H>>,
     current_keymap: crate::keymap::KeyMapName,
     editing_mode: Option<String>,
     pending_input: Option<Vec<u8>>,
@@ -164,7 +164,7 @@ pub struct SavedReadLineState {
     read_id: u64,
 }
 
-impl<T: TerminalIo> Editor<T> {
+impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     /// Read a line, waiting for events from the terminal backend.
     pub fn read_line(
         &mut self,
@@ -313,7 +313,7 @@ impl<T: TerminalIo> Editor<T> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         self.start_read_line_with_byte_count_option(prompt, hooks, None, false)
     }
 
@@ -329,7 +329,7 @@ impl<T: TerminalIo> Editor<T> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         self.start_read_line_with_byte_count_option(prompt, hooks, None, true)
     }
 
@@ -342,7 +342,7 @@ impl<T: TerminalIo> Editor<T> {
         prompt: Prompt,
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         self.start_read_line_with_byte_count_option(prompt, hooks, Some(byte_count), false)
     }
 
@@ -352,7 +352,7 @@ impl<T: TerminalIo> Editor<T> {
         hooks: &mut impl Hooks,
         byte_count: Option<NonZeroUsize>,
         already_prompted: bool,
-    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         Ok(ReadLineSession {
             active: Some(self.begin_read(
                 prompt,
@@ -371,7 +371,7 @@ impl<T: TerminalIo> Editor<T> {
         byte_count: Option<NonZeroUsize>,
         already_prompted: bool,
         now: impl FnOnce() -> Instant,
-    ) -> Result<ActiveRead<'_, T>, ReadlineError> {
+    ) -> Result<ActiveRead<'_, T, H>, ReadlineError> {
         self.bind_tty_special_chars();
         let cleanup = ReadCleanup {
             editor: self,
@@ -436,7 +436,7 @@ impl<T: TerminalIo> Editor<T> {
     }
 }
 
-impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
+impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// Suspend this read while the host performs terminal work.
     ///
     /// The terminal is restored while suspended. The returned value owns the
@@ -450,7 +450,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     /// continue to elapse while suspended, but no outer hooks run until the
     /// read is driven again after resuming. Dropping the suspended value
     /// cancels the outer read.
-    pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T>, ReadlineError> {
+    pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T, H>, ReadlineError> {
         let mut active = self.take_active()?;
         active.cleanup.suspend()?;
         active
@@ -898,7 +898,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         Ok(())
     }
 
-    fn take_active(&mut self) -> Result<ActiveRead<'a, T>, ReadlineError> {
+    fn take_active(&mut self) -> Result<ActiveRead<'a, T, H>, ReadlineError> {
         // Own the guard during calls into the backend and hooks so cleanup
         // also runs if a caller catches an unwind and keeps the session.
         self.active
@@ -941,7 +941,7 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
     }
 }
 
-impl<T: TerminalIo> Drop for ReadLineSession<'_, T> {
+impl<T: TerminalIo, H: HistoryBackend> Drop for ReadLineSession<'_, T, H> {
     fn drop(&mut self) {
         let Some(active) = self.active.as_mut() else {
             return;
@@ -956,7 +956,7 @@ impl<T: TerminalIo> Drop for ReadLineSession<'_, T> {
     }
 }
 
-impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
+impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
     /// Start a nested host-driven read on the same editor.
     ///
     /// Drop or complete the returned session before resuming the outer read.
@@ -964,7 +964,7 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         let active = self
             .active
             .as_mut()
@@ -979,7 +979,7 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         let active = self
             .active
             .as_mut()
@@ -997,7 +997,7 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
         prompt: Prompt,
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T>, ReadlineError> {
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         let active = self
             .active
             .as_mut()
@@ -1011,7 +1011,7 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
     /// Resume and redraw the outer read after the host-side action and any
     /// nested session end, including any active completion confirmation or
     /// pager prompt without advancing it.
-    pub fn resume(mut self) -> Result<ReadLineSession<'a, T>, ReadlineError> {
+    pub fn resume(mut self) -> Result<ReadLineSession<'a, T, H>, ReadlineError> {
         let active = self
             .active
             .as_mut()
@@ -1051,7 +1051,7 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
     }
 
     fn restore_queued_state(
-        active: &mut ActiveRead<'a, T>,
+        active: &mut ActiveRead<'a, T, H>,
         pending_input: &mut Option<Vec<u8>>,
         pending_events: &mut Option<VecDeque<TerminalEvent>>,
         pending_macro_replay: &mut Option<Vec<u8>>,
@@ -1076,7 +1076,7 @@ impl<'a, T: TerminalIo> SuspendedReadLine<'a, T> {
     }
 }
 
-impl<T: TerminalIo> Drop for SuspendedReadLine<'_, T> {
+impl<T: TerminalIo, H: HistoryBackend> Drop for SuspendedReadLine<'_, T, H> {
     fn drop(&mut self) {
         if let Some(active) = self.active.as_mut() {
             Self::restore_queued_state(
@@ -1090,12 +1090,12 @@ impl<T: TerminalIo> Drop for SuspendedReadLine<'_, T> {
     }
 }
 
-struct ReadCleanup<'a, T: TerminalIo> {
-    editor: &'a mut Editor<T>,
+struct ReadCleanup<'a, T: TerminalIo, H: HistoryBackend> {
+    editor: &'a mut Editor<T, H>,
     armed: bool,
 }
 
-impl<T: TerminalIo> ReadCleanup<'_, T> {
+impl<T: TerminalIo, H: HistoryBackend> ReadCleanup<'_, T, H> {
     fn suspend(&mut self) -> Result<(), ReadlineError> {
         self.editor.cleanup_after_signal()?;
         self.armed = false;
@@ -1114,7 +1114,7 @@ impl<T: TerminalIo> ReadCleanup<'_, T> {
     }
 }
 
-impl<T: TerminalIo> Drop for ReadCleanup<'_, T> {
+impl<T: TerminalIo, H: HistoryBackend> Drop for ReadCleanup<'_, T, H> {
     fn drop(&mut self) {
         if self.armed {
             let _ = self.editor.cleanup_after_signal();
@@ -1130,8 +1130,8 @@ fn earlier_timeout(first: Option<Duration>, second: Option<Duration>) -> Option<
     }
 }
 
-struct ActiveRead<'a, T: TerminalIo> {
-    cleanup: ReadCleanup<'a, T>,
+struct ActiveRead<'a, T: TerminalIo, H: HistoryBackend> {
+    cleanup: ReadCleanup<'a, T, H>,
     state: EditorState,
     pending_key_timeout: Option<(Instant, Duration)>,
     read_deadline: Option<Instant>,
@@ -1139,7 +1139,7 @@ struct ActiveRead<'a, T: TerminalIo> {
     read_id: u64,
 }
 
-impl<T: TerminalIo> ActiveRead<'_, T> {
+impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
     fn finish(
         mut self,
         result: ReadlineResult,

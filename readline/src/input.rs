@@ -5,7 +5,7 @@ use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::state::*;
 use crate::terminal::{SigintPolicy, TerminalIo};
 use crate::variables::BoolVariable;
-use history::HistoryDirection;
+use history::{HistoryBackend, HistoryDirection};
 
 const BRACKETED_PASTE_START_SEQUENCE: &[u8] = b"\x1b[200~";
 const BRACKETED_PASTE_END_SEQUENCE: &[u8] = b"\x1b[201~";
@@ -28,7 +28,7 @@ fn normalize_bracketed_paste_carriage_returns(bytes: &mut [u8]) {
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -1851,7 +1851,7 @@ where
             let point = self.isearch_terminate_point(buffer.as_bytes(), search, buffer.point());
             buffer.set_point(point);
         } else if matches!(search.direction, SearchDirection::Forward)
-            && search.original_history_pos >= self.history.entries().len()
+            && search.original_history_pos >= self.history.len()
         {
             buffer.set_point(search.original_point.min(buffer.len_chars()));
         } else {
@@ -2010,17 +2010,19 @@ where
         let Some(first) = query.chars().next() else {
             return false;
         };
-        self.history.entries().iter().any(|entry| {
-            entry.line_bytes.len() < first.len_utf8()
-                && search_bytes_offset(
-                    &entry.line_bytes,
-                    &search.query,
-                    ignore_case,
-                    Some(&locale_lowercase),
-                    false,
-                )
-                .is_some()
-        })
+        (0..self.history.len())
+            .filter_map(|index| self.history.get(index))
+            .any(|entry| {
+                entry.line_bytes.len() < first.len_utf8()
+                    && search_bytes_offset(
+                        &entry.line_bytes,
+                        &search.query,
+                        ignore_case,
+                        Some(&locale_lowercase),
+                        false,
+                    )
+                    .is_some()
+            })
     }
 
     fn search_query_failed(
@@ -2715,7 +2717,7 @@ where
                 // rings, from a stored cursor or an unsaved line alike
                 // (GNU 8.3 source and paired PTY oracle).
                 let unsaved_line = search.original_history_entry_index.is_none()
-                    && search.original_history_pos >= self.history.entries().len()
+                    && search.original_history_pos >= self.history.len()
                     && !search.unsaved_line_match;
                 if (unsaved_line || prior_failure) && !switched {
                     self.ding()?;
@@ -2832,9 +2834,7 @@ where
                 let found = if search.vi {
                     match search.direction {
                         SearchDirection::Backward => {
-                            let end = search
-                                .original_history_pos
-                                .min(self.history.entries().len());
+                            let end = search.original_history_pos.min(self.history.len());
                             search_history_backward(
                                 &self.history,
                                 &query,
@@ -2847,7 +2847,7 @@ where
                             let start = search
                                 .original_history_pos
                                 .saturating_add(1)
-                                .min(self.history.entries().len());
+                                .min(self.history.len());
                             search_history_forward_from(
                                 &self.history,
                                 &query,
@@ -2878,7 +2878,7 @@ where
                     // entry displays the match without moving the history
                     // cursor; search started from the current-line position
                     // moves it to the match. Keep vi's existing cursor rule.
-                    let history_len = self.history.entries().len();
+                    let history_len = self.history.len();
                     let cursor = if !search.vi && search.original_history_pos < history_len {
                         search.original_history_pos
                     } else {

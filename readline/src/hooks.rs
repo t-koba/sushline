@@ -5,12 +5,12 @@ use crate::completion::{
 use crate::config::EditingMode;
 use crate::keymap::KeyMapName;
 use crate::state::UndoRecord;
-use history::History;
+use history::HistoryBackend;
 use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
     expand_history_with_status_with_state,
 };
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 /// One application-selected SGR style applied to a raw byte range in the edit line.
 ///
@@ -284,13 +284,12 @@ impl CommandEditor {
     }
 }
 
-#[derive(Debug)]
-/// HistoryExpansionContext.
+/// Inputs and per-session state for a history expansion hook.
 pub struct HistoryExpansionContext<'a> {
     /// Line.
     pub line: &'a [u8],
-    /// History.
-    pub history: &'a History,
+    /// Read-only access to the editor's history backend.
+    pub history: &'a dyn HistoryBackend,
     /// Histchars.
     pub histchars: HistoryChars,
     /// Policy.
@@ -305,6 +304,17 @@ pub struct HistoryExpansionContext<'a> {
     /// it via `expand_history_with_status_with_state`; implementations that
     /// ignore it stay single-call.
     pub expansion_state: &'a mut HistoryExpansionState,
+}
+
+impl fmt::Debug for HistoryExpansionContext<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryExpansionContext")
+            .field("line", &self.line)
+            .field("histchars", &self.histchars)
+            .field("policy", &self.policy)
+            .field("expansion_state", &self.expansion_state)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

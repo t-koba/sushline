@@ -10,8 +10,9 @@ use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
 use crate::state::EditorState;
 use crate::terminal::TerminalIo;
+use history::HistoryBackend;
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

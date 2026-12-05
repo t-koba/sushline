@@ -1,6 +1,6 @@
 use crate::locale::LocaleLowercase;
 use crate::width::visible_width;
-use history::{History, HistoryDirection, HistorySearchMatch};
+use history::{HistoryBackend, HistoryDirection, HistoryEntry, HistorySearchMatch};
 
 use super::{EditorState, UndoState};
 
@@ -126,7 +126,7 @@ pub(crate) enum SearchDirection {
 
 pub(crate) fn update_reverse_search_match(
     search: &mut ReverseSearchState,
-    history: &History,
+    history: &impl HistoryBackend,
     repeat: bool,
     ignore_case: bool,
     locale_lowercase: Option<&LocaleLowercase>,
@@ -155,7 +155,7 @@ pub(crate) fn update_reverse_search_match(
     let unsaved_candidate = search.original_history_entry_index.is_none()
         && !search.exclude_cursor
         && !search.query.is_empty()
-        && (from_end || search.original_history_pos >= history.entries().len());
+        && (from_end || search.original_history_pos >= history.len());
     let repeated = if repeat && had_match {
         // An unsaved match keeps match_index None so history.set_pos never
         // sees an out-of-range index; the in-line helper only needs its
@@ -212,7 +212,7 @@ pub(crate) fn update_reverse_search_match(
         && from_end
         && !search.exclude_cursor
         && !search.query.is_empty()
-        && search.original_history_pos < history.entries().len();
+        && search.original_history_pos < history.len();
     if edited_start
         && let Some(offset) = unsaved_initial_match_offset(
             &search.original_line,
@@ -276,7 +276,7 @@ pub(crate) fn update_reverse_search_match(
                         locale_lowercase,
                         false,
                     ) == Some(0)
-                    && let Some(line) = history.entries().get(idx)
+                    && let Some(line) = history.get(idx)
                 {
                     // GNU finds the query on the stale line but then redisplays
                     // `lines[history_pos]`, the retained last-found line, and
@@ -298,9 +298,9 @@ pub(crate) fn update_reverse_search_match(
                     // No occurrence at or before the point in the displayed
                     // entry: continue below it instead of re-finding a later
                     // occurrence in the same entry.
-                    search.original_history_pos.min(history.entries().len())
+                    search.original_history_pos.min(history.len())
                 } else if search.exclude_cursor {
-                    search.original_history_pos.min(history.entries().len())
+                    search.original_history_pos.min(history.len())
                 } else {
                     let found_end = search
                         .match_index
@@ -317,14 +317,14 @@ pub(crate) fn update_reverse_search_match(
                     } else {
                         found_end
                     };
-                    end.min(history.entries().len())
+                    end.min(history.len())
                 };
                 // GNU skips a short line only when moving to another entry.
                 // Exempt the entry the search actually starts on: a displayed
                 // match from a query edit, or a selected history entry. From
                 // the unsaved line the newest history entry is moved-to, so
                 // it stays subject to the skip.
-                let history_len = history.entries().len();
+                let history_len = history.len();
                 let start_exempt = search
                     .match_index
                     .or_else(|| {
@@ -347,7 +347,7 @@ pub(crate) fn update_reverse_search_match(
                     search
                         .original_history_pos
                         .saturating_add(1)
-                        .min(history.entries().len())
+                        .min(history.len())
                 } else if stale_line.is_some() && search.match_index.is_some() {
                     // After a failed forward extension GNU re-searches
                     // strictly above the retained last-found index. Unlike a
@@ -358,12 +358,12 @@ pub(crate) fn update_reverse_search_match(
                         .match_index
                         .unwrap_or(0)
                         .saturating_add(1)
-                        .min(history.entries().len())
+                        .min(history.len())
                 } else {
                     search
                         .match_index
                         .unwrap_or(search.original_history_pos)
-                        .min(history.entries().len())
+                        .min(history.len())
                 };
                 let mut first = start;
                 // The start-point skip belongs to the entry the search began
@@ -459,7 +459,7 @@ pub(crate) fn update_reverse_search_match(
     // GNU leaves `sline` at the line where the scan exhausted. A backward
     // scan over the history fails after examining the oldest entry, so that
     // is the stale line the next edit re-checks at offset 0.
-    search.failed_search_line = history.entries().first().map(|e| e.line_bytes.clone());
+    search.failed_search_line = history.get(0).map(|e| e.line_bytes.clone());
     false
 }
 
@@ -679,8 +679,15 @@ fn incremental_history_line_reachable(
     first_utf8_character(needle).is_none_or(|first| line.len() >= first.len_utf8())
 }
 
+fn indexed_entries(
+    history: &impl HistoryBackend,
+    indexes: impl DoubleEndedIterator<Item = usize>,
+) -> impl DoubleEndedIterator<Item = (usize, &HistoryEntry)> {
+    indexes.filter_map(|index| Some((index, history.get(index)?)))
+}
+
 pub(crate) fn search_history_backward(
-    history: &History,
+    history: &impl HistoryBackend,
     needle: &[u8],
     before: Option<usize>,
     ignore_case: bool,
@@ -690,7 +697,7 @@ pub(crate) fn search_history_backward(
 }
 
 pub(crate) fn search_history_backward_with_start(
-    history: &History,
+    history: &impl HistoryBackend,
     needle: &[u8],
     before: Option<usize>,
     ignore_case: bool,
@@ -700,12 +707,8 @@ pub(crate) fn search_history_backward_with_start(
     if needle.is_empty() {
         return None;
     }
-    let end = before
-        .unwrap_or(history.entries().len())
-        .min(history.entries().len());
-    history.entries()[..end]
-        .iter()
-        .enumerate()
+    let end = before.unwrap_or(history.len()).min(history.len());
+    indexed_entries(history, 0..end)
         .rev()
         .find(|(idx, entry)| {
             (Some(*idx) == start_index
@@ -728,7 +731,7 @@ pub(crate) fn search_history_backward_with_start(
 }
 
 pub(crate) fn search_history_forward(
-    history: &History,
+    history: &impl HistoryBackend,
     needle: &[u8],
     after: Option<usize>,
     ignore_case: bool,
@@ -737,12 +740,12 @@ pub(crate) fn search_history_forward(
     let start = after
         .map(|idx| idx.saturating_add(1))
         .unwrap_or(0)
-        .min(history.entries().len());
+        .min(history.len());
     search_history_forward_from(history, needle, start, ignore_case, locale_lowercase)
 }
 
 pub(crate) fn search_history_forward_from(
-    history: &History,
+    history: &impl HistoryBackend,
     needle: &[u8],
     start: usize,
     ignore_case: bool,
@@ -759,7 +762,7 @@ pub(crate) fn search_history_forward_from(
 }
 
 pub(crate) fn search_history_forward_from_with_start(
-    history: &History,
+    history: &impl HistoryBackend,
     needle: &[u8],
     start: usize,
     ignore_case: bool,
@@ -769,12 +772,10 @@ pub(crate) fn search_history_forward_from_with_start(
     if needle.is_empty() {
         return None;
     }
-    let start = start.min(history.entries().len());
-    history.entries()[start..]
-        .iter()
-        .enumerate()
-        .find(|(offset, entry)| {
-            (Some(start + *offset) == start_index
+    let start = start.min(history.len());
+    indexed_entries(history, start..history.len())
+        .find(|(index, entry)| {
+            (Some(*index) == start_index
                 || incremental_history_line_reachable(
                     &entry.line_bytes,
                     needle,
@@ -790,7 +791,7 @@ pub(crate) fn search_history_forward_from_with_start(
                 )
                 .is_some()
         })
-        .map(|(offset, entry)| (start + offset, entry.line_bytes.clone()))
+        .map(|(index, entry)| (index, entry.line_bytes.clone()))
 }
 
 /// Match starts in `haystack`, last occurrence first. Each step searches a
@@ -935,7 +936,7 @@ pub(crate) fn search_prefix_matches(
 }
 
 pub(crate) fn history_search_with_locale(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     needle: &[u8],
     direction: HistoryDirection,
     ignore_case: bool,
@@ -944,16 +945,14 @@ pub(crate) fn history_search_with_locale(
     if !ignore_case || locale_lowercase.is_none() {
         return history.history_search_bytes_with_case(needle, direction, ignore_case);
     }
-    if needle.is_empty() || history.entries().is_empty() {
+    if needle.is_empty() || history.is_empty() {
         return None;
     }
-    let position = history.where_history().min(history.entries().len());
+    let position = history.where_history().min(history.len());
     let found = match direction {
         HistoryDirection::Previous => {
-            let end = position.min(history.entries().len().saturating_sub(1));
-            history.entries()[..=end]
-                .iter()
-                .enumerate()
+            let end = position.min(history.len().saturating_sub(1));
+            indexed_entries(history, 0..=end)
                 .rev()
                 .find_map(|(index, entry)| {
                     search_bytes_offset(&entry.line_bytes, needle, true, locale_lowercase, true)
@@ -961,15 +960,10 @@ pub(crate) fn history_search_with_locale(
                 })
         }
         HistoryDirection::Next => {
-            history.entries()[position..]
-                .iter()
-                .enumerate()
-                .find_map(|(offset, entry)| {
-                    search_bytes_offset(&entry.line_bytes, needle, true, locale_lowercase, false)
-                        .map(|byte_offset| {
-                            (position + offset, byte_offset, entry.line_bytes.clone())
-                        })
-                })
+            indexed_entries(history, position..history.len()).find_map(|(index, entry)| {
+                search_bytes_offset(&entry.line_bytes, needle, true, locale_lowercase, false)
+                    .map(|byte_offset| (index, byte_offset, entry.line_bytes.clone()))
+            })
         }
     }?;
     history.set_pos(found.0);
@@ -981,7 +975,7 @@ pub(crate) fn history_search_with_locale(
 }
 
 pub(crate) fn history_prefix_backward_with_locale(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     prefix: &[u8],
     current: Vec<u8>,
     ignore_case: bool,
@@ -996,18 +990,16 @@ pub(crate) fn history_prefix_backward_with_locale(
 }
 
 fn history_prefix_backward_matching(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     prefix: &[u8],
     current: Vec<u8>,
     matches: impl Fn(&[u8]) -> bool,
 ) -> Option<Vec<u8>> {
-    let start = history.where_history().min(history.entries().len());
+    let start = history.where_history().min(history.len());
     // Preserve the public API's saved-current-edit side effect, but do not
     // trust its ASCII match: the locale matcher is authoritative per entry.
     history.search_prefix_backward_bytes_with_case(prefix, current, true);
-    let found = history.entries()[..start]
-        .iter()
-        .enumerate()
+    let found = indexed_entries(history, 0..start)
         .rev()
         .find(|(_, entry)| matches(&entry.line_bytes))
         .map(|(index, entry)| (index, entry.line_bytes.clone()));
@@ -1021,7 +1013,7 @@ fn history_prefix_backward_matching(
 }
 
 pub(crate) fn history_prefix_forward_with_locale(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     prefix: &[u8],
     ignore_case: bool,
     locale_lowercase: Option<&LocaleLowercase>,
@@ -1035,22 +1027,20 @@ pub(crate) fn history_prefix_forward_with_locale(
 }
 
 fn history_prefix_forward_matching(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     matches: impl Fn(&[u8]) -> bool,
 ) -> Option<Vec<u8>> {
     let start = history.where_history();
-    if start >= history.entries().len() {
+    if start >= history.len() {
         return None;
     }
-    let found = history.entries()[start + 1..]
-        .iter()
-        .enumerate()
+    let found = indexed_entries(history, start + 1..history.len())
         .find(|(_, entry)| matches(&entry.line_bytes))
-        .map(|(offset, entry)| (start + 1 + offset, entry.line_bytes.clone()));
+        .map(|(index, entry)| (index, entry.line_bytes.clone()));
     if let Some((index, line)) = found {
         history.set_pos(index);
         Some(line)
-    } else if start + 1 >= history.entries().len() {
+    } else if start + 1 >= history.len() {
         // Past the newest match, return to the saved current edit; otherwise
         // preserve the current line (see Bash 5.3 PTY fixtures above).
         history.end_bytes()
@@ -1060,7 +1050,7 @@ fn history_prefix_forward_matching(
 }
 
 pub(crate) fn history_substring_forward_with_locale(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     needle: &[u8],
     current: Vec<u8>,
     ignore_case: bool,
@@ -1079,7 +1069,7 @@ pub(crate) fn history_substring_forward_with_locale(
 }
 
 fn history_substring_forward_matching(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     needle: &[u8],
     current: Vec<u8>,
     matches: impl Fn(&[u8]) -> bool,
@@ -1087,16 +1077,14 @@ fn history_substring_forward_matching(
     let start = history.where_history();
     // Keep current-edit bookkeeping while rejecting ASCII-only matches below.
     history.search_containing_forward_from_cursor_bytes_with_case(needle, current, true);
-    if start >= history.entries().len() {
+    if start >= history.len() {
         return None;
     }
-    let current_matches = matches(&history.entries()[start].line_bytes);
+    let current_matches = matches(&history.get(start)?.line_bytes);
     let first = start + usize::from(current_matches);
-    let found = history.entries()[first..]
-        .iter()
-        .enumerate()
+    let found = indexed_entries(history, first..history.len())
         .find(|(_, entry)| matches(&entry.line_bytes))
-        .map(|(offset, entry)| (first + offset, entry.line_bytes.clone()));
+        .map(|(index, entry)| (index, entry.line_bytes.clone()));
     if let Some((index, line)) = found {
         history.set_pos(index);
         Some(line)
@@ -1107,7 +1095,7 @@ fn history_substring_forward_matching(
 }
 
 pub(crate) fn history_substring_backward_with_locale(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     needle: &[u8],
     current: Vec<u8>,
     ignore_case: bool,
@@ -1126,17 +1114,15 @@ pub(crate) fn history_substring_backward_with_locale(
 }
 
 fn history_substring_backward_matching(
-    history: &mut History,
+    history: &mut impl HistoryBackend,
     needle: &[u8],
     current: Vec<u8>,
     matches: impl Fn(&[u8]) -> bool,
 ) -> Option<Vec<u8>> {
-    let start = history.where_history().min(history.entries().len());
+    let start = history.where_history().min(history.len());
     // Keep current-edit bookkeeping while rejecting ASCII-only matches below.
     history.search_containing_backward_from_cursor_bytes_with_case(needle, current, true);
-    let found = history.entries()[..start]
-        .iter()
-        .enumerate()
+    let found = indexed_entries(history, 0..start)
         .rev()
         .find(|(_, entry)| matches(&entry.line_bytes))
         .map(|(index, entry)| (index, entry.line_bytes.clone()));
@@ -1152,6 +1138,7 @@ fn history_substring_backward_matching(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use history::History;
 
     fn utf8_locale() -> Option<LocaleLowercase> {
         LocaleLowercase::new("C.UTF-8")

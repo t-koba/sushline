@@ -221,7 +221,7 @@ fn vi_insert_redo(change: &[u8]) -> Option<ViInsertRedo> {
     })
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -372,7 +372,7 @@ fn named_vi_command_group(command: &str) -> Option<ViCommandGroup> {
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -1181,7 +1181,7 @@ fn vi_initial_redo_start(bytes: &[u8]) -> usize {
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

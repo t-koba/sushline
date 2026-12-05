@@ -2,10 +2,208 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    Config, Editor, History, HistoryChars, HistoryExpansion, HistoryExpansionContext,
-    HistoryExpansionPolicy, Hooks, Prompt, ReadlineResult, TerminalEvent, get_history_event,
-    history_arg_extract, history_tokenize,
+    Config, Editor, History, HistoryBackend, HistoryChars, HistoryCursorState, HistoryDirection,
+    HistoryEntry, HistoryExpansion, HistoryExpansionContext, HistoryExpansionPolicy,
+    HistorySearchMatch, HistoryUndoEntry, Hooks, InputrcPath, Prompt, ReadlineResult,
+    TerminalEvent, get_history_event, history_arg_extract, history_tokenize,
 };
+use std::task::Poll;
+
+struct CustomHistory {
+    inner: History,
+    accepted: usize,
+}
+
+impl HistoryBackend for CustomHistory {
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn get(&self, index: usize) -> Option<&HistoryEntry> {
+        self.inner.get(index)
+    }
+
+    fn get_event_entry(&self, event: usize) -> Option<&HistoryEntry> {
+        HistoryBackend::get_event_entry(&self.inner, event)
+    }
+
+    fn push_bytes(&mut self, line: Vec<u8>) {
+        self.accepted += 1;
+        self.inner.push_bytes(line)
+    }
+
+    fn enforce_max_len_preserving_position(&mut self, max_len: Option<usize>) {
+        self.inner.enforce_max_len_preserving_position(max_len)
+    }
+
+    fn where_history(&self) -> usize {
+        self.inner.where_history()
+    }
+
+    fn set_pos(&mut self, pos: usize) -> bool {
+        self.inner.set_pos(pos)
+    }
+
+    fn reset_cursor(&mut self) {
+        self.inner.reset_cursor()
+    }
+
+    fn cursor_state(&self) -> HistoryCursorState {
+        self.inner.cursor_state()
+    }
+
+    fn restore_cursor_state(&mut self, state: HistoryCursorState) -> usize {
+        self.inner.restore_cursor_state(state)
+    }
+
+    fn navigate_bytes(&mut self, direction: HistoryDirection, current: Vec<u8>) -> Option<Vec<u8>> {
+        self.inner.navigate_bytes(direction, current)
+    }
+
+    fn beginning_bytes(&mut self, current: Vec<u8>) -> Option<Vec<u8>> {
+        self.inner.beginning_bytes(current)
+    }
+
+    fn end_bytes(&mut self) -> Option<Vec<u8>> {
+        self.inner.end_bytes()
+    }
+
+    fn history_search_bytes_with_case(
+        &mut self,
+        needle: &[u8],
+        direction: HistoryDirection,
+        ignore_case: bool,
+    ) -> Option<HistorySearchMatch> {
+        self.inner
+            .history_search_bytes_with_case(needle, direction, ignore_case)
+    }
+
+    fn search_prefix_backward_bytes_with_case(
+        &mut self,
+        prefix: &[u8],
+        current: Vec<u8>,
+        ignore_case: bool,
+    ) -> Option<Vec<u8>> {
+        self.inner
+            .search_prefix_backward_bytes_with_case(prefix, current, ignore_case)
+    }
+
+    fn search_prefix_forward_bytes_with_case(
+        &mut self,
+        prefix: &[u8],
+        ignore_case: bool,
+    ) -> Option<Vec<u8>> {
+        self.inner
+            .search_prefix_forward_bytes_with_case(prefix, ignore_case)
+    }
+
+    fn search_containing_backward_from_cursor_bytes_with_case(
+        &mut self,
+        needle: &[u8],
+        current: Vec<u8>,
+        ignore_case: bool,
+    ) -> Option<Vec<u8>> {
+        self.inner
+            .search_containing_backward_from_cursor_bytes_with_case(needle, current, ignore_case)
+    }
+
+    fn search_containing_forward_from_cursor_bytes_with_case(
+        &mut self,
+        needle: &[u8],
+        current: Vec<u8>,
+        ignore_case: bool,
+    ) -> Option<Vec<u8>> {
+        self.inner
+            .search_containing_forward_from_cursor_bytes_with_case(needle, current, ignore_case)
+    }
+
+    fn set_line_bytes(&mut self, index: usize, line: Vec<u8>) -> bool {
+        self.inner.set_line_bytes(index, line)
+    }
+
+    fn set_undo_list(&mut self, index: usize, undo_list: Vec<HistoryUndoEntry>) -> bool {
+        self.inner.set_undo_list(index, undo_list)
+    }
+
+    fn restore_line_and_undo(
+        &mut self,
+        index: usize,
+        line: Vec<u8>,
+        undo_list: Vec<HistoryUndoEntry>,
+        modified: bool,
+    ) -> bool {
+        self.inner
+            .restore_line_and_undo(index, line, undo_list, modified)
+    }
+}
+#[test]
+fn editor_uses_a_custom_backend_through_nested_reads() {
+    let mut inner = History::new();
+    for line in [b"discard".as_slice(), b"older", b"echo \xff"] {
+        inner.push_bytes(line.to_vec());
+    }
+    let history = CustomHistory { inner, accepted: 0 };
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        auto_add_history: true,
+        ..Default::default()
+    };
+    let terminal = MemoryTerminal::with_events(Vec::new()).with_utf8_byte_io();
+    let mut editor: Editor<_, CustomHistory> = Editor::new(config, terminal, history);
+    editor.bind_api().apply_line("set history-size 2").unwrap();
+    editor
+        .bind_api()
+        .apply_line(r#""\C-o": history-expand-line"#)
+        .unwrap();
+    assert_eq!(editor.history().get(0).unwrap().line_bytes, b"older");
+    editor.history_mut().reset_cursor();
+
+    let bytes = |input: &[u8]| TerminalEvent::Bytes(input.to_vec());
+    let mut hooks = HistoryHook;
+    let mut outer = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    // Edit the newest entry, leave it to commit the edit, then recall it again.
+    assert_eq!(
+        outer
+            .feed(bytes(b"draft\x10!\x10\x0e"), &mut hooks)
+            .unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(outer.snapshot().unwrap().line, b"echo \xff!");
+    assert_eq!(outer.snapshot().unwrap().undo_list.len(), 1);
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
+        .unwrap();
+    // Expansion borrows the same backend; the accepted line trims "older".
+    assert_eq!(
+        nested.feed(bytes(b"!2\x0f\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"echo \xff!".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.feed(bytes(b"\x1f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(outer.snapshot().unwrap().line, b"echo \xff");
+    // Restored cursor points to the original entry after the trim, not to the
+    // nested line. Step onto the nested line, then return to the saved draft.
+    assert_eq!(
+        outer.feed(bytes(b"\x0e"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(outer.snapshot().unwrap().line, b"echo \xff!");
+    assert_eq!(
+        outer.feed(bytes(b"\x0e\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"draft".to_vec()))
+    );
+    drop(outer);
+    assert_eq!(editor.history().accepted, 2);
+    assert_eq!(editor.history().get(1).unwrap().line_bytes, b"draft");
+}
 
 struct AliasHook;
 

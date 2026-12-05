@@ -1,9 +1,12 @@
 //! History storage, navigation, persistence, and expansion.
 #![warn(missing_docs)]
 
+mod backend;
 /// Expansion.
 pub mod expansion;
 mod file;
+
+pub use backend::HistoryBackend;
 
 use std::borrow::Cow;
 use std::num::NonZeroUsize;
@@ -310,14 +313,20 @@ pub struct HistoryState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// A history cursor and its saved edit, for restoring navigation around nested
-/// work.
+/// work. Backends construct this snapshot; the editor passes it back unchanged.
 pub struct HistoryCursorState {
-    position: usize,
-    length: usize,
-    front_trims: usize,
-    clear_generation: usize,
-    current_edit: Vec<u8>,
-    pending_edit_restore: bool,
+    /// Numeric history position when saved.
+    pub position: usize,
+    /// Resident length when saved, to distinguish the unsaved line from an entry.
+    pub length: usize,
+    /// Cumulative front removals used to translate indexes after a trim.
+    pub front_trims: usize,
+    /// Generation changed by clearing history, so old indexes are not reused.
+    pub clear_generation: usize,
+    /// Original draft bytes saved on entering history.
+    pub current_edit: Vec<u8>,
+    /// Whether a trim left a draft pending restoration at the unsaved line.
+    pub pending_edit_restore: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

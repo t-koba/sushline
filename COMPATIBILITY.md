@@ -175,10 +175,17 @@ cases only.
 ### History expansion and storage
 
 The editor supports history navigation, prefix and substring search, and
-incremental and non-incremental search. The `History` API provides entry and
-cursor management, timestamps, stifling (an entry cap), and byte-oriented
-search. Its explicit case-insensitive byte-search helper folds ASCII only; it is
-separate from the editor's `search-ignore-case` setting.
+incremental and non-incremental search. `HistoryBackend` is a synchronous,
+byte-oriented Rust embedding contract; `Editor<T, H = History>` accepts custom
+live backends, while the built-in `History` remains the default and canonical
+implementation. The trait exposes borrowed resident entries, cursor/draft
+restoration, event lookup, byte search, and undo metadata; file persistence
+remains host-owned and outside the contract. This is a Sushline embedding
+extension, not a GNU C storage API. The `History` API also provides timestamp
+metadata and stifling (an entry cap). Its explicit case-insensitive byte-search
+helper folds ASCII only; it is separate from the editor's `search-ignore-case`
+setting. Public tests: [backend contract](history/tests/backend.rs) and
+[editor integration](readline/tests/history.rs).
 
 The history expander supports event and word designators, modifiers, quick
 substitution, and print-only results. `HistoryExpansionState` retains search and
@@ -256,12 +263,15 @@ returns the accepted raw bytes. Public tests: [session](readline/tests/session.r
 [stream EOF](readline/tests/stream_eof.rs), and [hooks](readline/tests/hooks.rs).
 
 The caller constructs an `Editor` with a `TerminalIo` backend and a
-[`History`](history/src/lib.rs) instance for history storage, navigation,
-persistence, and expansion. There are no process-global streams or editor state;
-this is the Rust-owned alternative to a C `readline()` call and its `FILE *`
-streams. `TerminalIo` abstracts terminal input and output. `Hooks::pre_prompt`
-returns an editor-owned `Edit` before Sushline's initial render, so that display
-can contain a prepared line without exposing terminal access. In the
+[`HistoryBackend`](history/src/backend.rs) implementation (the default is
+[`History`](history/src/lib.rs)) for live history storage, navigation, and
+expansion. The chosen backend participates in editing and nested reads; custom
+backend persistence remains host-owned. There are no process-global streams or
+editor state; this is the Rust-owned alternative to a C `readline()` call and its
+`FILE *` streams. `TerminalIo` abstracts terminal input and output.
+`Hooks::pre_prompt` returns an editor-owned `Edit` before Sushline's initial
+render, so that display can contain a prepared line without exposing terminal
+access. In the
 already-displayed-prompt mode, the caller has displayed the prompt before this
 hook runs. `Hooks::pre_input` remains the `rl_pre_input_hook`-style
 initialization point after the prompt is visible and before macro replay or
@@ -292,9 +302,9 @@ tests: [hooks](readline/tests/hooks.rs) and [session](readline/tests/session.rs)
 
 `Editor::set_line_hinter` optionally supplies a `LineHint`: raw suffix bytes
 and one ANSI SGR style. The `Send + 'static` callback receives the raw edit
-line, byte point, and a read-only view of the editor-owned history. It may run
-repeatedly during redraw and must not write to the terminal. In wrapped and
-horizontal display, Sushline draws the suffix after the line without changing
+line, byte point, and a read-only reference to the concrete history backend.
+It may run repeatedly during redraw and must not write to the terminal. In
+wrapped and horizontal display, Sushline draws the suffix after the line without changing
 the buffer, point, mark, undo, or history. On submission, it removes the
 preview from the final displayed line.
 Hidden search and named-command lines do not show or offer a hint. Returning

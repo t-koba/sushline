@@ -2,7 +2,7 @@ use super::*;
 use crate::completion::CompletionType;
 use crate::hooks::{LineExpansionContext, SpellCorrectionContext};
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -410,7 +410,7 @@ where
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

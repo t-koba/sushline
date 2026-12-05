@@ -6,7 +6,7 @@ use crate::keymap::{
 };
 use crate::state::shifted_history_index;
 use crate::variables::Variables;
-use history::History;
+use history::HistoryBackend;
 use std::fs;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl From<InputrcError> for BindError {
 pub struct BindApi<'a> {
     keymap: &'a mut KeyMap,
     variables: &'a mut Variables,
-    history: Option<&'a mut History>,
+    history: Option<&'a mut dyn HistoryBackend>,
     /// Editor-wide index memory, which follows entries removed from the
     /// front by a `history-size` line.
     persistent_search_match_index: Option<&'a mut Option<usize>>,
@@ -84,7 +84,7 @@ impl<'a> BindApi<'a> {
         keymap: &'a mut KeyMap,
         variables: &'a mut Variables,
         config: &Config,
-        history: &'a mut History,
+        history: &'a mut dyn HistoryBackend,
         persistent_search_match_index: &'a mut Option<usize>,
     ) -> Self {
         Self::new(
@@ -100,7 +100,7 @@ impl<'a> BindApi<'a> {
         keymap: &'a mut KeyMap,
         variables: &'a mut Variables,
         config: &Config,
-        history: Option<&'a mut History>,
+        history: Option<&'a mut dyn HistoryBackend>,
         persistent_search_match_index: Option<&'a mut Option<usize>>,
     ) -> Self {
         let target_map = keymap.current().clone();

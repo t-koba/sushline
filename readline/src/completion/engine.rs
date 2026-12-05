@@ -13,6 +13,7 @@ use crate::hooks::Hooks;
 use crate::keymap::KeyMapName;
 use crate::state::EditorState;
 use crate::terminal::TerminalIo;
+use history::HistoryBackend;
 
 pub(crate) struct FilenameLookupScope<'a> {
     context: &'a CompletionContext,
@@ -53,7 +54,7 @@ impl<'a> FilenameLookupScope<'a> {
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

@@ -159,7 +159,7 @@ pub(super) fn named_completion_command(command: &str) -> Option<CompletionComman
         .find_map(|(name, entry)| (*name == command).then_some(*entry))
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -182,7 +182,7 @@ where
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -214,7 +214,7 @@ where
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -237,11 +237,9 @@ where
             return Ok(());
         }
         let mut matches: Vec<CompletionCandidate> = Vec::new();
-        for word in self
-            .history
-            .entries()
-            .iter()
+        for word in (0..self.history.len())
             .rev()
+            .filter_map(|index| self.history.get(index))
             .flat_map(|entry| self.shell_words(&entry.line_bytes, hooks))
             .filter(|word| word.starts_with(&prefix) && word.as_slice() != prefix.as_slice())
         {
@@ -288,8 +286,8 @@ where
         hooks: &mut impl Hooks,
         cycle_history: bool,
     ) -> Result<(), ReadlineError> {
-        let entries = self.history.entries();
-        if entries.is_empty() {
+        let len = self.history.len();
+        if len == 0 {
             self.ding()?;
             return Ok(());
         };
@@ -308,7 +306,7 @@ where
             }
             match arg {
                 Some(arg) if arg < 0 => (
-                    (previous.history_index + 1).min(entries.len().saturating_sub(1)),
+                    (previous.history_index + 1).min(len.saturating_sub(1)),
                     previous.arg,
                 ),
                 _ => (previous.history_index.saturating_sub(1), previous.arg),
@@ -322,9 +320,9 @@ where
                 self.ding()?;
                 return Ok(());
             }
-            (entries.len().saturating_sub(1), arg.unwrap_or(-1))
+            (len.saturating_sub(1), arg.unwrap_or(-1))
         };
-        let Some(entry) = entries.get(history_index) else {
+        let Some(entry) = self.history.get(history_index) else {
             self.ding()?;
             return Ok(());
         };

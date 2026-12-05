@@ -13,6 +13,7 @@ use crate::hooks::Hooks;
 use crate::state::{EditorState, MenuCompletionState, repeat_count};
 use crate::terminal::TerminalIo;
 use crate::variables::BoolVariable;
+use history::HistoryBackend;
 
 struct MenuCompleteContext {
     edit: CompletionEdit,
@@ -30,7 +31,7 @@ fn menu_completion_type(backward: bool) -> CompletionType {
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

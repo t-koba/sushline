@@ -10,7 +10,7 @@ fn set_word_kill_mark(state: &mut EditorState) {
     state.mark = Some(state.buffer.point());
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -187,7 +187,7 @@ where
     }
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

@@ -11,6 +11,7 @@ use crate::hooks::{Hooks, QuoteContext};
 use crate::state::{CompletionAttemptState, EditorState};
 use crate::terminal::TerminalIo;
 use crate::variables::BoolVariable;
+use history::HistoryBackend;
 
 pub(super) struct CompletionReplacement {
     pub(super) bytes: Vec<u8>,
@@ -212,7 +213,7 @@ fn shell_filename_suffix_overlap_len(
     )
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

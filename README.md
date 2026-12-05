@@ -80,6 +80,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 For a longer-running application, call `append_new_to_file` after each
 accepted line or at shutdown according to the application's persistence policy.
 
+### Custom history backends
+
+Implement `HistoryBackend` (available from either `sushline::history` or
+`sushline::readline`) on your storage type and pass an instance to `Editor::new`
+or `Editor::try_new`. The editor infers `H` from that argument:
+
+```rust,no_run
+use sushline::readline::{Config, Editor, HistoryBackend, Terminal};
+
+fn make_editor<H: HistoryBackend>(backend: H) -> Editor<Terminal, H> {
+    Editor::new(Config::default(), Terminal::new(), backend)
+}
+```
+
+The backend lends individual entries by index; it need not store them in a
+contiguous slice or decode lines as UTF-8. It owns the history cursor, saved
+draft and entry undo metadata, including across nested reads. Expansion hooks
+receive a read-only `&dyn HistoryBackend` and can pass it to the built-in
+expansion functions.
+
+`Editor<T>` still uses `History`. On any `Editor<T, H>`, `history()` and
+`history_mut()` return `&H` and `&mut H`, so you can call the concrete backend's
+own methods (including the file methods on `History`). Persistence is host-owned:
+`auto_add_history` updates the backend on acceptance but does not load or save
+files. Load, flush or otherwise persist the backend according to your host's
+policy, outside the editing operations.
+
 ### Key bindings and inputrc
 
 `Config::default()` selects inputrc discovery, which `Editor::new` attempts to

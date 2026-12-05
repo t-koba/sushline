@@ -8,11 +8,11 @@ use crate::prompt::Prompt;
 use crate::state::*;
 use crate::terminal::{SigintPolicy, TerminalEvent, TerminalIo, TerminalSize, escape};
 use crate::variables::{BellKind, BoolVariable, Variables};
-use history::History;
 use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
     HistoryExpansionStatus,
 };
+use history::{History, HistoryBackend};
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
@@ -107,10 +107,14 @@ fn next_editor_id() -> u64 {
 
 pub(crate) type LineHighlighter = dyn FnMut(&[u8], usize) -> Vec<HighlightSpan> + Send;
 
-pub(crate) type LineHinter = dyn FnMut(&[u8], usize, &History) -> Option<LineHint> + Send;
+pub(crate) type LineHinter<H> = dyn FnMut(&[u8], usize, &H) -> Option<LineHint> + Send;
 
-/// Editor.
-pub struct Editor<T>
+/// Line editor with a synchronous history backend (in-memory [`History`] by default).
+///
+/// Pass a custom [`HistoryBackend`] to [`Self::new`] or [`Self::try_new`].
+/// [`Self::history`] and [`Self::history_mut`] expose the concrete backend;
+/// the host, not the editor, decides how and when to persist it.
+pub struct Editor<T, H: HistoryBackend = History>
 where
     T: TerminalIo,
 {
@@ -120,13 +124,13 @@ where
     /// Whether the terminal defers wrapping after its rightmost column.
     pub(crate) auto_wrap: bool,
     pub(crate) screen_size_override: Option<TerminalSize>,
-    pub(crate) history: History,
+    pub(crate) history: H,
     pub(crate) keymap: KeyMap,
     default_keymap: Option<KeyMapName>,
     pub(crate) variables: Variables,
     // Accessed only through `get_mut`; these mutexes keep Send-only callbacks Sync.
     pub(crate) line_highlighter: Option<Mutex<Box<LineHighlighter>>>,
-    pub(crate) line_hinter: Option<Mutex<Box<LineHinter>>>,
+    pub(crate) line_hinter: Option<Mutex<Box<LineHinter<H>>>>,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
@@ -159,12 +163,12 @@ where
     read_seq: u64,
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
-    /// New.
-    pub fn new(config: Config, terminal: T, history: History) -> Self {
+    /// Create an editor with the supplied terminal and history backend.
+    pub fn new(config: Config, terminal: T, history: H) -> Self {
         let mut line = Self::new_without_inputrc(config, terminal, history);
         if let Err(err) = line.reload_inputrc() {
             line.initial_inputrc_error = Some(err.to_string());
@@ -172,14 +176,14 @@ where
         line
     }
 
-    /// Try new.
-    pub fn try_new(config: Config, terminal: T, history: History) -> Result<Self, ReadlineError> {
+    /// Create an editor, returning an error if loading inputrc fails.
+    pub fn try_new(config: Config, terminal: T, history: H) -> Result<Self, ReadlineError> {
         let mut line = Self::new_without_inputrc(config, terminal, history);
         line.reload_inputrc()?;
         Ok(line)
     }
 
-    fn new_without_inputrc(config: Config, terminal: T, history: History) -> Self {
+    fn new_without_inputrc(config: Config, terminal: T, history: H) -> Self {
         let mut keymap = KeyMap::emacs_default();
         let mut variables = Variables::default_for_config(&config);
         if terminal.uses_utf8_io() {
@@ -273,19 +277,19 @@ where
     /// Set an opt-in callback that supplies a display-only suffix for the edit line.
     ///
     /// The callback receives the raw line bytes, byte point, and read-only
-    /// editor-owned history. It may run repeatedly during redraw and must not
-    /// write to the terminal. It is not called while a non-incremental search
-    /// or named-command prompt hides the edit line. Return `None` to display no
-    /// hint. Sushline renders and styles the suffix without changing the edit
-    /// line, selection, undo, or history.
+    /// access to the concrete history backend. It may run repeatedly during
+    /// redraw and must not write to the terminal. It is not called while a
+    /// non-incremental search or named-command prompt hides the edit line.
+    /// Return `None` to display no hint. Sushline renders and styles the suffix
+    /// without changing the edit line, selection, undo, or history.
     /// Applications can explicitly append it with
     /// [`CommandEditor::accept_line_hint`](crate::CommandEditor::accept_line_hint).
     ///
     /// The callback is owned by the editor and must be `Send + 'static`.
-    /// `Editor` remains `Send` and `Sync` when its backend supports those traits.
+    /// The callback does not affect whether `Editor` is `Send` or `Sync`.
     pub fn set_line_hinter(
         &mut self,
-        hinter: impl FnMut(&[u8], usize, &History) -> Option<LineHint> + Send + 'static,
+        hinter: impl FnMut(&[u8], usize, &H) -> Option<LineHint> + Send + 'static,
     ) {
         self.line_hinter = Some(Mutex::new(Box::new(hinter)));
     }
@@ -384,13 +388,13 @@ where
         &mut self.terminal
     }
 
-    /// History.
-    pub fn history(&self) -> &History {
+    /// Borrow this editor's concrete history backend.
+    pub fn history(&self) -> &H {
         &self.history
     }
 
-    /// History mut.
-    pub fn history_mut(&mut self) -> &mut History {
+    /// Mutably borrow this editor's concrete history backend.
+    pub fn history_mut(&mut self) -> &mut H {
         &mut self.history
     }
 
@@ -625,7 +629,7 @@ where
                             edit.modified,
                         );
                     }
-                    self.history.revert_current_edit();
+                    self.history.reset_cursor();
                 }
                 // Explicit History insertions allow empty entries; automatic
                 // editor history keeps its separate empty-line suppression.
@@ -983,9 +987,9 @@ where
         state.history_modified = false;
         state.clear_undo();
         if let Some(index) = target
-            && let Some(undo_list) = self.history.undo_list(index)
+            && let Some(entry) = self.history.get(index)
         {
-            state.restore_undo_snapshot_lines(undo_list);
+            state.restore_undo_snapshot_lines(&entry.undo_list);
         }
         if self.flag(BoolVariable::HistoryPreservePoint) {
             state.buffer.set_point(point);

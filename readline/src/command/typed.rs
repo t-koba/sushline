@@ -130,7 +130,7 @@ fn typed_command_group(command: EditCommand) -> TypedCommandGroup {
         .unwrap_or(TypedCommandGroup::Misc)
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

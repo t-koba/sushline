@@ -21,10 +21,11 @@ use crate::width::{
     last_line_width, last_line_width_for_output_with_tab_interval,
     measured_rows_for_output_with_tab_interval, visible_width,
 };
+use history::HistoryBackend;
 use std::borrow::Cow;
 use std::io;
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
@@ -807,7 +808,7 @@ fn active_search_prompt(state: &EditorState) -> Option<(String, usize)> {
     Some((format!("{prefix}`{query}': "), extra))
 }
 
-impl<T> Editor<T>
+impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {

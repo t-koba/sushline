@@ -649,8 +649,10 @@ fn ansi_c_filename_completion_obeys_case_and_separator_mapping_like_bash_5_3() {
         let mut keys = format!("echo $'{}", fixture.prefix).into_bytes();
         keys.extend_from_slice(b"\x0fX\r");
         let bash = run_bash_readline_with_inputrc_file_and_env_in_dir(&keys, &inputrc, &env, &cwd);
-        let sushline =
-            run_sushline_harness_with_inputrc_and_env_in_dir(&keys, &inputrc, &env, &cwd);
+        let sushline_run = run_sushline_harness_with_inputrc_and_env_in_dir_diagnostic(
+            &keys, &inputrc, &env, &cwd,
+        );
+        let sushline = String::from_utf8_lossy(&sushline_run.transcript).into_owned();
         let context = format!(
             "{} (ignore_case={}, map_case={})",
             fixture.name, fixture.ignore_case, fixture.map_case
@@ -665,7 +667,7 @@ fn ansi_c_filename_completion_obeys_case_and_separator_mapping_like_bash_5_3() {
         assert_eq!(
             sushline_line.as_deref().map(str::as_bytes),
             Some(fixture.expected),
-            "Sushline bytes for {context}"
+            "Sushline bytes for {context}; PTY diagnostics: {sushline_run:#?}"
         );
         let bash_cursor = bash_line
             .as_deref()

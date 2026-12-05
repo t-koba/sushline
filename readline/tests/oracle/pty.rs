@@ -6,7 +6,7 @@ use portable_pty::{
     Child, CommandBuilder, ExitStatus, MasterPty, NativePtySystem, PtySize, PtySystem,
 };
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
@@ -126,8 +126,23 @@ struct PtySession {
     #[cfg_attr(not(unix), allow(dead_code))]
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
-    output: mpsc::Receiver<Vec<u8>>,
+    output: mpsc::Receiver<PtyEvent>,
     reader: Option<thread::JoinHandle<()>>,
+    reader_end: Option<PtyReaderEnd>,
+}
+
+/// An event sent by the PTY reader thread.
+enum PtyEvent {
+    Chunk(Vec<u8>),
+    ReaderEnded(PtyReaderEnd),
+}
+
+/// How the PTY reader thread stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PtyReaderEnd {
+    Eof,
+    Error(io::ErrorKind),
+    ChannelDisconnected,
 }
 
 /// What a read from a [`PtySession`] returned.
@@ -136,7 +151,7 @@ enum PtyOutput {
     Chunk(Vec<u8>),
     /// The child wrote nothing within the timeout.
     Timeout,
-    /// The child closed its output.
+    /// The PTY reader thread reached EOF, an I/O error, or disconnection.
     Closed,
 }
 
@@ -150,17 +165,18 @@ impl PtySession {
         let (tx, rx) = mpsc::channel();
         let reader_thread = thread::spawn(move || {
             let mut buf = [0_u8; 1024];
-            loop {
+            let end = loop {
                 match reader.read(&mut buf) {
-                    Ok(0) => break,
+                    Ok(0) => break PtyReaderEnd::Eof,
                     Ok(n) => {
-                        if tx.send(buf[..n].to_vec()).is_err() {
-                            break;
+                        if tx.send(PtyEvent::Chunk(buf[..n].to_vec())).is_err() {
+                            break PtyReaderEnd::ChannelDisconnected;
                         }
                     }
-                    Err(_) => break,
+                    Err(error) => break PtyReaderEnd::Error(error.kind()),
                 }
-            }
+            };
+            let _ = tx.send(PtyEvent::ReaderEnded(end));
         });
         Self {
             child,
@@ -168,6 +184,7 @@ impl PtySession {
             writer,
             output: rx,
             reader: Some(reader_thread),
+            reader_end: None,
         }
     }
 
@@ -177,13 +194,62 @@ impl PtySession {
         self.writer.flush().expect("flush keys");
     }
 
+    /// Writes bytes while retaining how much was accepted before an error.
+    fn write_with_progress(&mut self, bytes: &[u8]) -> (usize, Option<io::ErrorKind>) {
+        let mut written = 0;
+        while written < bytes.len() {
+            match self.writer.write(&bytes[written..]) {
+                Ok(0) => return (written, Some(io::ErrorKind::WriteZero)),
+                Ok(count) => written += count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return (written, Some(error.kind())),
+            }
+        }
+        match self.writer.flush() {
+            Ok(()) => (written, None),
+            Err(error) => (written, Some(error.kind())),
+        }
+    }
+
     /// Reads what the child wrote, waiting at most `timeout`.
     fn read(&mut self, timeout: Duration) -> PtyOutput {
         match self.output.recv_timeout(timeout) {
-            Ok(chunk) => PtyOutput::Chunk(chunk),
+            Ok(PtyEvent::Chunk(chunk)) => PtyOutput::Chunk(chunk),
+            Ok(PtyEvent::ReaderEnded(end)) => {
+                self.reader_end = Some(end);
+                PtyOutput::Closed
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => PtyOutput::Timeout,
-            Err(mpsc::RecvTimeoutError::Disconnected) => PtyOutput::Closed,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if self.reader_end.is_none() {
+                    self.reader_end = Some(PtyReaderEnd::ChannelDisconnected);
+                }
+                PtyOutput::Closed
+            }
         }
+    }
+
+    fn observe_queued_reader_end(&mut self) {
+        loop {
+            match self.output.try_recv() {
+                Ok(PtyEvent::Chunk(_)) => {}
+                Ok(PtyEvent::ReaderEnded(end)) => {
+                    self.reader_end = Some(end);
+                    return;
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if self.reader_end.is_none() {
+                        self.reader_end = Some(PtyReaderEnd::ChannelDisconnected);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    fn reader_end(&self) -> Option<PtyReaderEnd> {
+        self.reader_end
     }
 
     /// Whether the child has exited.
@@ -1081,12 +1147,10 @@ pub(super) fn run_sushline_harness_with_inputrc_and_env_raw(
     )
 }
 
-pub(super) fn run_sushline_harness_with_inputrc_and_env_in_dir(
-    keys: &[u8],
+fn sushline_harness_with_inputrc_and_env_command(
     inputrc: &str,
     env: &[(&str, &str)],
-    cwd: &std::path::Path,
-) -> String {
+) -> CommandBuilder {
     let mut command = sushline_harness_command();
     command.env("SUSHLINE_INPUTRC", inputrc);
     command.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -1094,7 +1158,41 @@ pub(super) fn run_sushline_harness_with_inputrc_and_env_in_dir(
     for (name, value) in env {
         command.env(name, value);
     }
-    run_pty_in_dir(command, keys, cwd)
+    command
+}
+
+pub(super) fn run_sushline_harness_with_inputrc_and_env_in_dir(
+    keys: &[u8],
+    inputrc: &str,
+    env: &[(&str, &str)],
+    cwd: &std::path::Path,
+) -> String {
+    run_pty_in_dir(
+        sushline_harness_with_inputrc_and_env_command(inputrc, env),
+        keys,
+        cwd,
+    )
+}
+
+/// Runs the same Sushline fixture as the ordinary helper while retaining PTY failure evidence.
+pub(super) fn run_sushline_harness_with_inputrc_and_env_in_dir_diagnostic(
+    keys: &[u8],
+    inputrc: &str,
+    env: &[(&str, &str)],
+    cwd: &std::path::Path,
+) -> PtyRunDiagnostics {
+    run_pty_in_dir_with_size_diagnostics(
+        sushline_harness_with_inputrc_and_env_command(inputrc, env),
+        keys,
+        cwd,
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        "SUSHLINE_ACCEPTED:",
+    )
 }
 
 pub(super) fn run_sushline_harness_with_inputrc_and_env_removing(
@@ -1490,6 +1588,25 @@ pub(super) fn run_pty_in_dir_with_size_raw_until(
     command.env("TERM", "xterm-256color");
     command.cwd(cwd);
     run_pty_with_size_until_after_prompt_inner_raw(
+        command,
+        keys,
+        size,
+        READY_PROMPT.as_bytes(),
+        stop_marker,
+        None::<fn()>,
+    )
+}
+
+fn run_pty_in_dir_with_size_diagnostics(
+    mut command: CommandBuilder,
+    keys: &[u8],
+    cwd: &std::path::Path,
+    size: PtySize,
+    stop_marker: &str,
+) -> PtyRunDiagnostics {
+    command.env("TERM", "xterm-256color");
+    command.cwd(cwd);
+    run_pty_with_size_until_after_prompt_inner_diagnostic(
         command,
         keys,
         size,
@@ -2298,46 +2415,124 @@ fn run_pty_with_size_until_after_prompt_inner<F: FnOnce()>(
     ))
 }
 
+#[derive(Debug)]
+pub(super) struct PtyRunDiagnostics {
+    pub(super) transcript: Vec<u8>,
+    pub(super) stop_reason: PtyStopReason,
+    pub(super) ready_after: Option<Duration>,
+    pub(super) keys_write_after: Option<Duration>,
+    pub(super) keys_written_bytes: usize,
+    pub(super) keys_write_error: Option<io::ErrorKind>,
+    pub(super) reader_end_before_cleanup: Option<PtyReaderEnd>,
+    pub(super) child_exit_status_before_cleanup: Option<ExitStatus>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PtyStopReason {
+    StopMarker,
+    ReaderEnded,
+    Deadline,
+    KeyWriteFailed(io::ErrorKind),
+}
+
 fn run_pty_with_size_until_after_prompt_inner_raw<F: FnOnce()>(
     command: CommandBuilder,
     keys: &[u8],
     size: PtySize,
     ready_marker: &[u8],
     stop_marker: &str,
-    mut after_prompt: Option<F>,
+    after_prompt: Option<F>,
 ) -> Vec<u8> {
+    run_pty_with_size_until_after_prompt_inner_diagnostic(
+        command,
+        keys,
+        size,
+        ready_marker,
+        stop_marker,
+        after_prompt,
+    )
+    .transcript
+}
+
+fn run_pty_with_size_until_after_prompt_inner_diagnostic<F: FnOnce()>(
+    command: CommandBuilder,
+    keys: &[u8],
+    size: PtySize,
+    ready_marker: &[u8],
+    stop_marker: &str,
+    mut after_prompt: Option<F>,
+) -> PtyRunDiagnostics {
     require_oracle_host();
     let mut session = PtySession::spawn(command, size);
     // Poll the reader thread so the deadline stays effective while the child
     // starts slowly on a loaded runner; a blocking read would ignore it.
-    // The hang bound only binds the failure path: success returns on the
+    // The hang bound only limits the failure path: success returns on the
     // stop marker in well under a second.
-    let deadline = Instant::now() + PTY_HANG_BOUND;
+    let started = Instant::now();
+    let deadline = started + PTY_HANG_BOUND;
     let mut out = Vec::new();
-    let mut sent_keys = false;
+    let mut ready_after = None;
+    let mut keys_write_after = None;
+    let mut keys_written_bytes = 0;
+    let mut keys_write_error = None;
+    let mut stop_reason = PtyStopReason::Deadline;
 
     while Instant::now() < deadline {
         match session.read(Duration::from_millis(20)) {
             PtyOutput::Chunk(chunk) => {
                 out.extend_from_slice(&chunk);
-                if !sent_keys && find_bytes(&out, ready_marker).is_some() {
+                if ready_after.is_none() && find_bytes(&out, ready_marker).is_some() {
+                    ready_after = Some(started.elapsed());
                     if let Some(after_prompt) = after_prompt.take() {
                         after_prompt();
                     }
-                    session.write(keys);
-                    sent_keys = true;
+                    let (written, error) = session.write_with_progress(keys);
+                    keys_write_after = Some(started.elapsed());
+                    keys_written_bytes = written;
+                    keys_write_error = error;
+                    if let Some(error) = error {
+                        stop_reason = PtyStopReason::KeyWriteFailed(error);
+                        break;
+                    }
                 }
                 if stop_marker_line_complete(&out, stop_marker) {
+                    stop_reason = PtyStopReason::StopMarker;
                     break;
                 }
             }
             PtyOutput::Timeout => {}
-            PtyOutput::Closed => break,
+            PtyOutput::Closed => {
+                stop_reason = PtyStopReason::ReaderEnded;
+                break;
+            }
         }
     }
 
+    // The stop marker may be followed by an already-queued reader-end event.
+    // Retain that event without appending post-marker bytes to the transcript.
+    session.observe_queued_reader_end();
+    let reader_end_before_cleanup = session.reader_end();
+    let mut child_exit_status_before_cleanup = session.child_exit_status();
+    if matches!(stop_reason, PtyStopReason::ReaderEnded)
+        && child_exit_status_before_cleanup.is_none()
+    {
+        let exit_status_deadline = Instant::now() + Duration::from_millis(100);
+        while child_exit_status_before_cleanup.is_none() && Instant::now() < exit_status_deadline {
+            thread::sleep(Duration::from_millis(5));
+            child_exit_status_before_cleanup = session.child_exit_status();
+        }
+    }
     session.finish();
-    out
+    PtyRunDiagnostics {
+        transcript: out,
+        stop_reason,
+        ready_after,
+        keys_write_after,
+        keys_written_bytes,
+        keys_write_error,
+        reader_end_before_cleanup,
+        child_exit_status_before_cleanup,
+    }
 }
 
 fn lossy_output(output: &[u8]) -> String {
@@ -2997,4 +3192,81 @@ pub(super) fn run_sushline_harness_with_prompt(
         command.env(name, value);
     }
     run_pty_with_size(command, keys, size)
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_diagnostics_report_readiness_key_delivery_and_stop_marker() {
+    let mut command = CommandBuilder::new("sh");
+    command.args([
+        "-c",
+        "printf 'SUSHLINE_READY>'; IFS= read -r line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
+    ]);
+    let result = run_pty_with_size_until_after_prompt_inner_diagnostic(
+        command,
+        b"answer\n",
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        b"SUSHLINE_READY>",
+        "SUSHLINE_ACCEPTED:",
+        None::<fn()>,
+    );
+
+    assert_eq!(result.stop_reason, PtyStopReason::StopMarker, "{result:#?}");
+    assert!(result.ready_after.is_some(), "{result:#?}");
+    assert!(result.keys_write_after.is_some(), "{result:#?}");
+    assert_eq!(result.keys_written_bytes, b"answer\n".len(), "{result:#?}");
+    assert_eq!(result.keys_write_error, None, "{result:#?}");
+    assert!(
+        String::from_utf8_lossy(&result.transcript).contains("SUSHLINE_ACCEPTED:answer"),
+        "{result:#?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_diagnostics_report_reader_end_and_child_status_without_ready_prompt() {
+    let mut command = CommandBuilder::new("sh");
+    command.args(["-c", "printf 'child ended\\n'; exit 23"]);
+    let result = run_pty_with_size_until_after_prompt_inner_diagnostic(
+        command,
+        b"must-not-be-sent\n",
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        b"SUSHLINE_READY>",
+        "SUSHLINE_ACCEPTED:",
+        None::<fn()>,
+    );
+
+    assert_eq!(
+        result.stop_reason,
+        PtyStopReason::ReaderEnded,
+        "{result:#?}"
+    );
+    assert_eq!(result.ready_after, None, "{result:#?}");
+    assert_eq!(result.keys_write_after, None, "{result:#?}");
+    assert_eq!(result.keys_written_bytes, 0, "{result:#?}");
+    assert!(
+        matches!(
+            result.reader_end_before_cleanup,
+            Some(PtyReaderEnd::Eof | PtyReaderEnd::Error(_))
+        ),
+        "{result:#?}"
+    );
+    assert_eq!(
+        result
+            .child_exit_status_before_cleanup
+            .as_ref()
+            .map(ExitStatus::exit_code),
+        Some(23),
+        "{result:#?}"
+    );
 }

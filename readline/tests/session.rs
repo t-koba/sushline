@@ -651,17 +651,24 @@ fn set_prompt_tab_uses_terminal_geometry_for_cursor_position() {
 
 #[test]
 fn literal_carriage_return_prompt_positions_input_at_physical_cursor() {
-    let mut editor = editor(24);
-    editor.terminal_mut().columns = 8;
-    let prompt = Prompt::new("abcd\r> ");
-    assert_eq!(prompt.width(), 6);
-    let mut read = editor.start_read_line(prompt, &mut ()).unwrap();
+    for horizontal in [false, true] {
+        let mut editor = editor(24);
+        editor.terminal_mut().columns = 24;
+        if horizontal {
+            editor
+                .load_inputrc_str("set horizontal-scroll-mode on")
+                .unwrap();
+        }
+        let prompt = Prompt::new("abcd\r> ");
+        assert_eq!(prompt.width(), 6);
+        let mut read = editor.start_read_line(prompt, &mut ()).unwrap();
 
-    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
-    drop(read);
+        assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+        drop(read);
 
-    assert!(editor.terminal().out.contains("abcd\r> x"));
-    assert_eq!(editor.terminal().moved_columns.last().copied(), Some(3));
+        assert!(editor.terminal().out.contains("abcd\r> x"));
+        assert_eq!(editor.terminal().moved_columns.last().copied(), Some(3));
+    }
 }
 
 #[test]

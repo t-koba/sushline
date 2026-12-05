@@ -83,13 +83,16 @@ impl DisplayLine {
     }
 
     /// Prompt text: count unmarked ANSI sequences as logical prompt width
-    /// while emitting their complete bytes. Explicit Readline hidden spans
-    /// are supplied separately by the prompt parser at zero width.
+    /// while emitting their complete bytes. A carriage return starts a new
+    /// physical column origin for the horizontal layout. Explicit Readline
+    /// hidden spans are supplied separately by the prompt parser at zero width.
     pub(crate) fn push_prompt_text(&mut self, text: &str) {
         let mut chars = text.char_indices().peekable();
         while let Some((start, ch)) = chars.next() {
             if ch == '\n' {
                 self.finish_prompt_line("\n");
+            } else if ch == '\r' {
+                self.finish_prompt_line("\r");
             } else if ch == '\x1b' {
                 match chars.next().map(|(_, ch)| ch) {
                     Some('[') => {
@@ -146,8 +149,8 @@ impl DisplayLine {
         }
         self.prefix.push_str(suffix);
         self.width = 0;
-        // The scroll edge belongs to the last prompt line, so the bytes of
-        // the finished lines do not count towards it.
+        // The scroll edge belongs to the final physical prompt row, so the
+        // bytes before a newline or carriage return do not count towards it.
         self.prompt_bytes = 0;
     }
 
@@ -426,6 +429,32 @@ mod tests {
         buffer.set_point(point);
         line.append(buffer.horizontal_line(None, RenderOptions::default(), prompt.width()));
         line
+    }
+
+    #[test]
+    fn carriage_return_prompt_resets_horizontal_column_geometry() {
+        let prompt = Prompt::new("abcd\r> ");
+        assert_eq!(prompt.width(), 6);
+        let mut line = prompt.horizontal_line();
+        assert_eq!(line.prefix, "abcd\r");
+        assert_eq!(line.width, 2);
+
+        let mut buffer = LineBuffer::from("x");
+        buffer.set_point(1);
+        line.append(buffer.horizontal_line(None, RenderOptions::default(), 2));
+
+        assert_eq!(
+            HorizontalViewport::default().layout(&line, 24),
+            ("abcd\r> x".to_owned(), 3)
+        );
+
+        let mut clipped_line = prompt.horizontal_line();
+        let mut buffer = LineBuffer::from("0123456789");
+        buffer.set_point(9);
+        clipped_line.append(buffer.horizontal_line(None, RenderOptions::default(), 2));
+        let (clipped, column) = HorizontalViewport::default().layout(&clipped_line, 8);
+        assert!(clipped.starts_with("abcd\r<"), "{clipped:?}");
+        assert!(column < 8);
     }
 
     #[test]

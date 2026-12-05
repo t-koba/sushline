@@ -1412,9 +1412,13 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
         let marker = output
             .find("SUSHLINE_ACCEPTED:")
             .expect("accepted-line marker");
-        let frame_end = output[..marker].rfind("\r\n").expect("acceptance newline");
+        let accepted_prefix = &output[..marker];
+        let acceptance_newline = accepted_prefix.rfind("\r\n").expect("acceptance newline");
+        // The editor may emit carriage-return positioning before the PTY's
+        // CRLF; exclude it with the acceptance newline, not from the frame.
+        let frame = accepted_prefix[..acceptance_newline].trim_end_matches('\r');
         let mut screen = Screen::new(8, 24);
-        screen.feed(&output.as_bytes()[..frame_end]);
+        screen.feed(frame.as_bytes());
         let rows = screen.rows_text();
         let input_row = rows
             .iter()

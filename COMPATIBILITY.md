@@ -362,8 +362,13 @@ than silently treated as implemented. `Editor::variables` exposes configured
 values, not a numeric copy of GNU's `rl_readline_state` bitmask. The typed
 snapshot exposes application-meaningful states between input events; terminal,
 signal-handler, and synchronous dispatch bookkeeping remains editor-owned.
-There is no direct pending-input variable or process-global
-`rl_num_chars_to_read`. `Editor::read_line_with_byte_count`,
+`Editor::queue_input(&[u8])` appends raw bytes to that editor's pending input
+between reads. A later read consumes them after already-buffered input and before
+requesting more terminal input. Queueing does no terminal I/O, and an empty
+slice has no effect. This is a per-editor Rust API, not a direct equivalent of
+GNU Readline's `rl_pending_input` variable.
+
+There is no process-global `rl_num_chars_to_read`. `Editor::read_line_with_byte_count`,
 `Editor::start_read_line_with_byte_count`, and
 `SuspendedReadLine::start_nested_read_line_with_byte_count` provide a one-shot
 automatic accept when the raw line buffer reaches a positive

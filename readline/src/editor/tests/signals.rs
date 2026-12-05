@@ -98,6 +98,35 @@ fn blocking_timeout_preserves_an_event_returned_after_expiration() {
 }
 
 #[test]
+fn queued_input_follows_an_event_buffered_after_timeout_expiration() {
+    let start = Instant::now();
+    let mut times = [start, start, start, start, start + Duration::from_secs(1)].into_iter();
+    let clock = move || times.next().unwrap_or(start + Duration::from_secs(1));
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"late-".to_vec()),
+        TerminalEvent::Eof,
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+
+    assert_eq!(
+        line.read_line_with_timeout_and_clock(
+            Prompt::new("timed> "),
+            Duration::from_millis(10),
+            &mut (),
+            clock,
+        )
+        .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert!(line.terminal.out.ends_with("\r\n"));
+    line.queue_input(b"queued\r");
+    assert_eq!(
+        line.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"late-queued".to_vec())
+    );
+}
+
+#[test]
 fn blocking_timeout_before_first_wait_cleans_display_without_consuming_input() {
     let start = Instant::now();
     let mut times = [start, start + Duration::from_millis(6)].into_iter();

@@ -149,12 +149,9 @@ where
     initial_inputrc_error: Option<String>,
     inputrc_diagnostics: Vec<InputrcDiagnostic>,
     inputrc_report_pending: bool,
-    /// Input that was read but not consumed yet.
-    ///
-    /// The bytes that follow an accepted line stay here, like GNU
-    /// Readline's input stream, so the next read continues with them.
+    /// Unconsumed input bytes, including the remainder after an accepted line.
     pending_input: Vec<u8>,
-    /// Host events received after queued input had already completed a read.
+    /// Events drained after `pending_input` and before new terminal reads.
     /// Advisory wakeups and expired timers are session-local and are not kept.
     pending_events: VecDeque<TerminalEvent>,
     /// Unique identity for checkpoint tokens; assigned once per editor.
@@ -386,6 +383,22 @@ where
     /// Terminal mut.
     pub fn terminal_mut(&mut self) -> &mut T {
         &mut self.terminal
+    }
+
+    /// Queue raw input bytes on this editor between reads.
+    /// A later read processes them after buffered input and before requesting
+    /// more terminal input. An empty slice does nothing. This method performs
+    /// no terminal I/O.
+    pub fn queue_input(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if self.pending_events.is_empty() {
+            self.pending_input.extend_from_slice(bytes);
+        } else {
+            self.pending_events
+                .push_back(TerminalEvent::Bytes(bytes.to_vec()));
+        }
     }
 
     /// Borrow this editor's concrete history backend.

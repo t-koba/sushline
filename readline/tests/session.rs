@@ -613,6 +613,51 @@ fn byte_count_session_accepts_prefilled_line_before_supplied_input() {
 }
 
 #[test]
+fn queued_raw_bytes_are_consumed_by_a_later_blocking_read() {
+    let mut editor = editor_with_utf8_byte_io(24);
+    editor.queue_input(b"\xffx\r");
+    assert!(editor.terminal().out.is_empty());
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"\xffx".to_vec())
+    );
+}
+
+#[test]
+fn queued_input_follows_buffered_remainder_and_precedes_new_terminal_reads() {
+    let terminal = MemoryTerminal::with_events(vec![
+        bytes(b"first\rbuffered-"),
+        bytes(b"terminal\r"),
+        TerminalEvent::Eof,
+    ]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"first".to_vec())
+    );
+
+    editor.terminal_mut().reject_reads = true;
+    editor.queue_input(b"queued-");
+    editor.queue_input(b"");
+    editor.queue_input(b"again\r");
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"buffered-queued-again".to_vec())
+    );
+
+    editor.terminal_mut().reject_reads = false;
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"terminal".to_vec())
+    );
+}
+
+#[test]
 fn blocking_byte_count_read_accepts_raw_bytes_and_keeps_batch_tail() {
     let terminal =
         MemoryTerminal::with_events(vec![bytes(&[0xff, b'x', b'\r'])]).with_utf8_byte_io();

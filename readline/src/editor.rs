@@ -6,7 +6,7 @@ use crate::inputrc::{InputrcDiagnostic, InputrcParser, discover_inputrc_path};
 use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapError, KeyMapName, KeySequence};
 use crate::prompt::Prompt;
 use crate::state::*;
-use crate::terminal::{SigintPolicy, TerminalEvent, TerminalIo, escape};
+use crate::terminal::{SigintPolicy, TerminalEvent, TerminalIo, TerminalSize, escape};
 use crate::variables::{BellKind, BoolVariable, Variables};
 use history::History;
 use history::expansion::{
@@ -109,6 +109,7 @@ where
     pub(crate) sigint_policy: SigintPolicy,
     /// Whether the terminal defers wrapping after its rightmost column.
     pub(crate) auto_wrap: bool,
+    pub(crate) screen_size_override: Option<TerminalSize>,
     pub(crate) history: History,
     pub(crate) keymap: KeyMap,
     default_keymap: Option<KeyMapName>,
@@ -178,6 +179,7 @@ where
             config,
             sigint_policy: terminal.sigint_policy(),
             auto_wrap: terminal.auto_wrap(),
+            screen_size_override: None,
             terminal,
             history,
             keymap,
@@ -206,6 +208,27 @@ where
             pending_input: Vec::new(),
             pending_events: VecDeque::new(),
         }
+    }
+
+    /// Set the dimensions used by future reads without resizing the host terminal.
+    ///
+    /// Zero columns or rows are normalized independently to the editor defaults.
+    /// The override persists across reads until [`Self::resize_terminal`] or a
+    /// backend resize event supplies current dimensions. Use
+    /// [`ReadLineSession::set_screen_size`] to update an active host-driven read.
+    pub fn set_screen_size(&mut self, size: TerminalSize) {
+        self.screen_size_override = Some(size);
+    }
+
+    /// Clear a screen-size override and query the terminal backend.
+    ///
+    /// This affects subsequent reads; use [`ReadLineSession::resize_terminal`]
+    /// to remeasure and redraw an active host-driven read. Returns the usable
+    /// dimensions after zero-size and wrap-policy normalization. If the
+    /// backend cannot report its size, the editor uses 80 columns by 24 rows.
+    pub fn resize_terminal(&mut self) -> TerminalSize {
+        self.screen_size_override = None;
+        self.usable_terminal_size()
     }
 
     /// Set an opt-in byte-oriented line highlighter.

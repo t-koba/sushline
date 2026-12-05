@@ -3,7 +3,7 @@ use crate::Edit;
 use crate::EditingMode;
 use crate::KeyMapName;
 use crate::completion::display::CompletionDisplay;
-use crate::terminal::{TerminalEvent, TerminalIo};
+use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
 use history::HistoryCursorState;
 use std::collections::VecDeque;
 use std::io;
@@ -430,6 +430,33 @@ impl<'a, T: TerminalIo> ReadLineSession<'a, T> {
         editor.render(state)?;
         self.active = Some(read);
         Ok(())
+    }
+
+    /// Set the dimensions used by this active read and subsequent reads.
+    /// This changes editor layout only; it does not resize the host terminal.
+    /// Zero dimensions are normalized independently to editor defaults.
+    pub fn set_screen_size(&mut self, size: TerminalSize) -> Result<TerminalSize, ReadlineError> {
+        let mut read = self.take_active()?;
+        let usable = read
+            .cleanup
+            .editor
+            .update_read_screen_size(&mut read.state, Some(size))?;
+        self.active = Some(read);
+        Ok(usable)
+    }
+
+    /// Remeasure the terminal backend, clear an application size override,
+    /// and redraw the active read. Returns the usable dimensions after the
+    /// editor's zero-size and wrap-policy normalization. If the backend cannot
+    /// report its size, the editor uses 80 columns by 24 rows.
+    pub fn resize_terminal(&mut self) -> Result<TerminalSize, ReadlineError> {
+        let mut read = self.take_active()?;
+        let usable = read
+            .cleanup
+            .editor
+            .update_read_screen_size(&mut read.state, None)?;
+        self.active = Some(read);
+        Ok(usable)
     }
 
     /// Clear every visible row occupied by the prompt and edit line without
@@ -976,6 +1003,7 @@ impl<T: TerminalIo> ActiveRead<'_, T> {
                 }
             }
             TerminalEvent::Resize(size) => {
+                editor.screen_size_override = None;
                 state.display.last_terminal_size = Some(size);
                 editor.render(state)?;
             }

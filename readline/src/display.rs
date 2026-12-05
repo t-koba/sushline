@@ -39,11 +39,17 @@ where
         size
     }
 
-    pub(crate) fn usable_terminal_size(&self) -> TerminalSize {
-        let size = self.terminal.size().unwrap_or(TerminalSize {
+    fn terminal_size_or_default(&self) -> TerminalSize {
+        self.terminal.size().unwrap_or(TerminalSize {
             columns: 80,
             rows: 24,
-        });
+        })
+    }
+
+    pub(crate) fn usable_terminal_size(&self) -> TerminalSize {
+        let size = self
+            .screen_size_override
+            .unwrap_or_else(|| self.terminal_size_or_default());
         self.effective_terminal_size(size)
     }
 
@@ -53,6 +59,27 @@ where
             .last_terminal_size
             .map(|size| self.effective_terminal_size(size))
             .unwrap_or_else(|| self.usable_terminal_size())
+    }
+
+    pub(crate) fn update_read_screen_size(
+        &mut self,
+        state: &mut EditorState,
+        size: Option<TerminalSize>,
+    ) -> io::Result<TerminalSize> {
+        let size = match size {
+            Some(size) => {
+                self.screen_size_override = Some(size);
+                size
+            }
+            None => {
+                self.screen_size_override = None;
+                self.terminal_size_or_default()
+            }
+        };
+        state.display.last_terminal_size = Some(size);
+        let usable = self.effective_terminal_size(size);
+        self.render(state)?;
+        Ok(usable)
     }
 
     /// Terminal columns, always at least one (normalized sizes never report zero).

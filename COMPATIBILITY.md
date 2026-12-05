@@ -516,12 +516,16 @@ state, while `TerminalEvent::Signal` arrives through the terminal backend.
 `next_timeout` reports key-sequence and session line deadlines, but expiration
 returns a `TimedOut` result rather than invoking an `rl_timeout_event_hook`.
 `TerminalIo::size` reports geometry and `TerminalEvent::Resize` carries backend
-sizes; a custom backend can supply its own reported dimensions, but there is no
-editor-level `rl_set_screen_size`/`rl_resize_terminal` control. The editor owns
-redisplay;
-each backend owns raw-mode setup and cleanup; there are no public
-`prep_terminal`/`deprep_terminal`
-calls. A custom `TerminalIo` can supply application-specific terminal behavior
+sizes. `Editor::set_screen_size` overrides layout dimensions for future reads;
+`ReadLineSession::set_screen_size` changes and redraws an active read, while
+`ReadLineSession::resize_terminal` re-queries the backend, clears the override,
+and redraws. A backend resize event also replaces the override. These methods
+control editor layout, not physical terminal dimensions; zero rows and columns
+are normalized independently. `Editor::resize_terminal` clears an override and
+returns the usable backend dimensions for the next read. The editor owns
+redisplay; each backend owns raw-mode setup and cleanup; there are no public
+`prep_terminal`/`deprep_terminal` calls. A custom `TerminalIo` can supply
+application-specific terminal behavior
 without exposing terminal writes to editing hooks. A session is not a `Future`:
 the host schedules polling and input, there is no GNU callback-timing guarantee,
 and an I/O error ends the read with terminal cleanup. Windows behavior is

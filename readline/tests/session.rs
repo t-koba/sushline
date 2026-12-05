@@ -56,6 +56,59 @@ fn assert_clean_row_before_prompt(output: &str, rendered: &str, next_prompt: &st
 }
 
 #[test]
+fn screen_size_override_and_terminal_resize_update_active_read_geometry() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 8;
+    editor.set_screen_size(readline::TerminalSize {
+        columns: 4,
+        rows: 4,
+    });
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"abcdef"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"abcdef");
+    let initial_output = output.lock().unwrap().clone();
+    assert!(initial_output.contains("\r\n"));
+
+    let before_widening = initial_output.len();
+    assert_eq!(
+        read.set_screen_size(readline::TerminalSize {
+            columns: 20,
+            rows: 12,
+        })
+        .unwrap(),
+        readline::TerminalSize {
+            columns: 20,
+            rows: 12,
+        }
+    );
+    let widened_output = output.lock().unwrap().clone();
+    let after_widening = widened_output.len();
+    assert!(after_widening > before_widening);
+    assert!(!widened_output[before_widening..].contains("\r\n"));
+
+    assert_eq!(
+        read.resize_terminal().unwrap(),
+        readline::TerminalSize {
+            columns: 8,
+            rows: 24,
+        }
+    );
+    let resized_output = output.lock().unwrap().clone();
+    assert!(resized_output.len() > after_widening);
+    assert!(resized_output[after_widening..].contains("\r\n"));
+    assert_eq!(read.snapshot().unwrap().line, b"abcdef");
+    drop(read);
+    assert_eq!(
+        editor.resize_terminal(),
+        readline::TerminalSize {
+            columns: 8,
+            rows: 24,
+        }
+    );
+}
+
+#[test]
 fn session_redisplay_controls_surround_host_output() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 4;

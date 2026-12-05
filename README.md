@@ -150,6 +150,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Supply application-owned geometry with `Editor::set_screen_size` before a
+read. An active session can use `ReadLineSession::set_screen_size` to update and
+redraw immediately, or `ReadLineSession::resize_terminal` to re-query the
+backend, clear the override, and redraw. These calls affect editor layout, not
+the host terminal's physical size; zero dimensions use the editor defaults.
+
 For a blocking read, use `Editor::read_line_with_timeout`; `set_deadline` is
 for host-driven sessions. When a session deadline expires, call `poll` to get
 `ReadlineResult::TimedOut`; after a pending result, call `next_timeout` to

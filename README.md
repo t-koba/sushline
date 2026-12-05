@@ -200,6 +200,13 @@ Both the session snapshot and the hook's `CommandContext` borrow an `undo_list`
 of read-only `UndoRecord`s, oldest first and next to undo last. Pending coalesced
 edits, such as an open typing run, may not yet appear in the list.
 
+When a host action should submit the line, call `read.accept_line()` after any
+host edits. Unless the read already has a pending interruption, it returns the
+current raw bytes as `ReadlineResult::Line` without simulating Enter or running
+a key binding. It ends the session, using normal history and terminal cleanup,
+and leaves queued input and events for the next read. Call it from the host
+event loop, not from a hook.
+
 Supply application-owned geometry with `Editor::set_screen_size` before a
 read. An active session can use `ReadLineSession::set_screen_size` to update and
 redraw immediately, or `ReadLineSession::resize_terminal` to re-query the

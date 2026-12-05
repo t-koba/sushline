@@ -852,6 +852,22 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         self.advance(None, hooks)
     }
 
+    /// Accept the current buffer as raw bytes without dispatching a key.
+    ///
+    /// Unlike [`Self::feed`] or [`Self::poll`], this does not run hooks, check
+    /// deadlines, or process queued input. Queued input and events remain for
+    /// the next read. Normal acceptance finalizes the display and applies the
+    /// editor's history policy. A pending interruption takes precedence and
+    /// returns [`ReadlineResult::Interrupted`].
+    ///
+    /// This ends the session and restores terminal modes, including on a
+    /// terminal I/O failure. Calling it after the session ends returns an error.
+    pub fn accept_line(&mut self) -> Result<ReadlineResult, ReadlineError> {
+        let mut read = self.take_active()?;
+        let result = read.accept_line()?;
+        read.finish(result, &mut ())
+    }
+
     /// Name of the application command waiting for one raw byte or EOF, if any.
     /// Feed the usual input events; no separate terminal read is needed.
     pub fn pending_command_key_request(&self) -> Option<&str> {
@@ -1442,14 +1458,18 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         }
     }
 
+    fn accept_line(&mut self) -> Result<ReadlineResult, ReadlineError> {
+        let outcome = EditorOutcome::Accepted(self.state.buffer.as_bytes().to_vec());
+        let Poll::Ready(result) = self.finish_if_done(outcome)? else {
+            unreachable!("an accepted outcome always finishes the read");
+        };
+        Ok(result)
+    }
+
     fn finish_if_byte_count_reached(&mut self) -> Result<Option<ReadlineResult>, ReadlineError> {
         if !self.state.byte_count_reached() {
             return Ok(None);
         }
-        let outcome = EditorOutcome::Accepted(self.state.buffer.as_bytes().to_vec());
-        Ok(match self.finish_if_done(outcome)? {
-            Poll::Ready(result) => Some(result),
-            Poll::Pending => None,
-        })
+        self.accept_line().map(Some)
     }
 }

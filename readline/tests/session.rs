@@ -494,6 +494,90 @@ set enable-bracketed-paste on
 }
 
 #[test]
+fn host_accept_line_returns_edited_bytes_and_finishes_the_session() {
+    let config = Config {
+        auto_add_history: true,
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut terminal = MemoryTerminal::with_events(Vec::new());
+    terminal.reject_reads = true;
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .load_inputrc_str(
+            r#""\C-m": beginning-of-line
+"\C-j": beginning-of-line"#,
+        )
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    let line = b"\xffedited";
+    read.apply_edit(Edit {
+        line: Some(line.to_vec()),
+        point: Some(1),
+        ..Edit::default()
+    })
+    .unwrap();
+
+    assert_eq!(
+        read.accept_line().unwrap(),
+        ReadlineResult::Line(line.to_vec())
+    );
+    assert!(read.snapshot().is_none());
+    assert!(read.accept_line().is_err());
+    drop(read);
+    assert_eq!(editor.terminal().restores, 1);
+    assert_eq!(editor.history().entries().len(), 1);
+    assert_eq!(editor.history().entries()[0].line_bytes, line);
+}
+
+#[test]
+fn host_accept_line_leaves_queued_input_and_events_for_the_next_read() {
+    let mut editor = editor(24);
+    editor.queue_input(b"queued-");
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    // Expire the seed read before it processes either source of input.
+    read.set_deadline(Some(Instant::now())).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"event\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::TimedOut)
+    );
+    drop(read);
+
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    read.apply_edit(Edit {
+        line: Some(b"host".to_vec()),
+        ..Edit::default()
+    })
+    .unwrap();
+    assert_eq!(
+        read.accept_line().unwrap(),
+        ReadlineResult::Line(b"host".to_vec())
+    );
+    drop(read);
+
+    let mut next = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        next.poll(&mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"queued-event".to_vec()))
+    );
+}
+
+#[test]
+fn host_accept_line_restores_terminal_modes_on_output_error() {
+    let mut editor = editor(24);
+    editor.terminal_mut().fail_on_write = Some("\r\n");
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    assert!(matches!(
+        read.accept_line(),
+        Err(ReadlineError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe
+    ));
+    assert!(read.snapshot().is_none());
+    drop(read);
+    assert_eq!(editor.terminal().restores, 1);
+}
+
+#[test]
 fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
     let mut editor = editor(24);
     let mut hooks = ();

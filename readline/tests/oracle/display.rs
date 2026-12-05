@@ -1398,27 +1398,22 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
         command.env_remove("COLUMNS");
         command.env_remove("LINES");
 
-        let output = run_pty_steps_with_size_until(
+        // Capture the settled editing frame before Enter adds its own CRLF.
+        let cursor_marker = if bash { "\x08" } else { "\x1b[2G" };
+        let (output, before_enter) = run_pty_steps_with_final_checkpoint(
             command,
-            &[("> ", b"x\x01\r")],
+            &[("> ", b"x"), ("x", b"\x01"), (cursor_marker, b"\r")],
+            root.path(),
             size,
-            "SUSHLINE_ACCEPTED:x",
         );
+        let output_text = String::from_utf8_lossy(&output);
         assert_eq!(
-            accepted_line(&output),
+            accepted_line(output_text.as_ref()),
             Some("x".to_string()),
-            "Bash={bash}: {output:?}"
+            "Bash={bash}: {output_text:?}"
         );
-        let marker = output
-            .find("SUSHLINE_ACCEPTED:")
-            .expect("accepted-line marker");
-        let accepted_prefix = &output[..marker];
-        let acceptance_newline = accepted_prefix.rfind("\r\n").expect("acceptance newline");
-        // The editor may emit carriage-return positioning before the PTY's
-        // CRLF; exclude it with the acceptance newline, not from the frame.
-        let frame = accepted_prefix[..acceptance_newline].trim_end_matches('\r');
         let mut screen = Screen::new(8, 24);
-        screen.feed(frame.as_bytes());
+        screen.feed(&output[..before_enter]);
         let rows = screen.rows_text();
         let input_row = rows
             .iter()

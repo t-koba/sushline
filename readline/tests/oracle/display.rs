@@ -1334,3 +1334,95 @@ fn bash_and_sushline_automatic_widening_redisplay_differs() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+    use super::screen::Screen;
+    use portable_pty::CommandBuilder;
+
+    require_oracle_host();
+    assert!(host_carries(MEASURED_RELEASE));
+    let root = tempfile::tempdir().expect("TAB prompt PTY root");
+    let inputrc = root.path().join("inputrc");
+    let inputrc_text = "set horizontal-scroll-mode off\nset enable-bracketed-paste off\n";
+    std::fs::write(&inputrc, inputrc_text).expect("write TAB prompt inputrc");
+    let size = PtySize {
+        rows: 8,
+        cols: 16,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let prompt = "123456789012345\t> ";
+    let mut reference = None;
+
+    for bash in [true, false] {
+        let mut command = if bash {
+            let mut command = CommandBuilder::new("bash");
+            command.args([
+                "--noprofile",
+                "--norc",
+                "-i",
+                "-c",
+                "stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p \"$PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
+            ]);
+            command
+        } else {
+            let mut command = sushline_harness_command();
+            command.env("SUSHLINE_INPUTRC", inputrc_text);
+            command.env("SUSHLINE_PROMPT", prompt);
+            command.env("SUSHLINE_HISTORY", "");
+            command
+        };
+        command.env("PROMPT", prompt);
+        command.env("INPUTRC", &inputrc);
+        command.env("HOME", root.path());
+        command.env("HISTFILE", root.path().join("history"));
+        command.env("TERM", "xterm");
+        command.env("LC_ALL", "C");
+        command.env_remove("COLUMNS");
+        command.env_remove("LINES");
+
+        let output = run_pty_steps_with_size_until(
+            command,
+            &[("> ", b"x"), ("x", b"\x01"), ("x", b"\r")],
+            size,
+            "SUSHLINE_ACCEPTED:x",
+        );
+        assert_eq!(
+            accepted_line(&output),
+            Some("x".to_string()),
+            "Bash={bash}: {output:?}"
+        );
+        let marker = output
+            .find("SUSHLINE_ACCEPTED:")
+            .expect("accepted-line marker");
+        let frame_end = output[..marker].rfind("\r\n").expect("acceptance newline");
+        let mut screen = Screen::new(8, 16);
+        screen.feed(&output.as_bytes()[..frame_end]);
+        let rows = screen.rows_text();
+        let prompt_row = rows
+            .iter()
+            .rposition(|row| row.starts_with("> x"))
+            .expect("rendered TAB prompt row");
+        assert!(prompt_row > 0, "Bash={bash}: {rows:?}");
+        assert_eq!(
+            rows[prompt_row - 1],
+            "123456789012345",
+            "Bash={bash}: {rows:?}"
+        );
+        assert_eq!(screen.cursor(), (prompt_row, 2), "Bash={bash}: {rows:?}");
+        let observation = (
+            rows[prompt_row - 1].clone(),
+            rows[prompt_row].clone(),
+            screen.cursor(),
+        );
+        if let Some(expected) = reference.as_ref() {
+            assert_eq!(&observation, expected, "Bash={bash}: {rows:?}");
+        } else {
+            reference = Some(observation);
+        }
+    }
+}

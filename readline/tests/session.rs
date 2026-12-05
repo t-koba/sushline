@@ -565,6 +565,25 @@ fn already_prompted_exact_width_crlf_cancels_deferred_wrap() {
 }
 
 #[test]
+fn prompt_tab_counts_as_a_visible_column_when_positioning_the_line() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 16;
+    let prompt = Prompt::new("123456789012345\t> ");
+    assert_eq!(prompt.width(), 18);
+
+    let mut read = editor.start_read_line(prompt, &mut ()).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"x\x01\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"x".to_vec()))
+    );
+    drop(read);
+
+    // The prompt's TAB advances one cell to the next eight-column stop at
+    // column 16; Ctrl-A returns to the start of the input, after `> `.
+    assert_eq!(editor.terminal().moved_columns.last().copied(), Some(2));
+}
+
+#[test]
 fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
     struct StartupHooks(Vec<&'static str>);
 

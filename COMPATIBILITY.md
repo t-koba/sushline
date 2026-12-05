@@ -198,8 +198,13 @@ claim of complete file-format parity.
 backend manages raw mode, size and resize events, and signals; redisplay uses
 terminfo where available and ANSI sequences for cursor movement and bracketed
 paste. Terminal capabilities affect the display, and exact cursor or wrap
-bytes are not promised across backends. The built-in terminal sends diagnostics
-to stderr.
+bytes are not promised across backends. A [paired Linux PTY fixture](readline/tests/oracle/display.rs)
+uses a 16-column terminal and an ordinary prompt with a literal TAB immediately
+before the right margin; after moving the cursor to the start of the input, it
+compares wrapped rows and cursor position and verifies the accepted byte against
+the pinned Bash/Readline 8.3 patch-level-6 host. This one fixed tab-stop case
+does not imply general TAB or terminal parity. The built-in terminal sends
+diagnostics to stderr.
 
 Bracketed paste is a byte-stream convention, not an authenticated clipboard
 boundary. If a terminal or backend forwards an `ESC[201~` sequence from

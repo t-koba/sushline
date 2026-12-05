@@ -104,7 +104,10 @@ impl Prompt {
         &self.visible
     }
 
-    /// Width.
+    /// The logical visible width of the prompt's last line for editor geometry.
+    ///
+    /// An unmarked tab counts as one prompt column; the terminal may expand it
+    /// to its next tab stop when the prompt is written.
     pub fn width(&self) -> usize {
         self.width
     }
@@ -185,10 +188,15 @@ fn strip_readline_markers(raw: &str, escapes: PromptEscapes) -> (String, usize) 
         if ch == '\n' {
             width = 0;
         } else if !hidden {
-            // Prompt accounting is not rendered-output measurement: only
-            // explicit nonprinting spans hide escape bytes. In the Bash 5.3
-            // LC_ALL=C CSI fixture, ESC itself counts as one logical column.
-            width += if ch == '\x1b' { 1 } else { char_width(ch) };
+            // Prompt accounting is not rendered-output measurement. An
+            // unmarked TAB is one logical column here, while the terminal may
+            // expand it to a tab stop. The C-locale CSI fixture likewise
+            // counts an unmarked ESC as one logical column.
+            width += if matches!(ch, '\x1b' | '\t') {
+                1
+            } else {
+                char_width(ch)
+            };
         }
     });
     (visible, width)

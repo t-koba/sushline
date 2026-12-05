@@ -1400,7 +1400,7 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
 
         let output = run_pty_steps_with_size_until(
             command,
-            &[("> ", b"x"), ("x", b"\x01"), ("x", b"\r")],
+            &[("> ", b"x\x01\r")],
             size,
             "SUSHLINE_ACCEPTED:x",
         );

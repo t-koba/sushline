@@ -297,6 +297,32 @@ fn application_command_undo_without_history_uses_the_configured_bell() {
 }
 
 #[test]
+fn blocking_command_input_runs_after_the_batch_and_before_the_terminal() {
+    struct Inject;
+    impl Hooks for Inject {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.queue_input(b"injected");
+            editor.queue_input(b"");
+            editor.queue_input(b"\x01>\r"); // Move to the start, insert, and accept.
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![
+        bytes(b"\x0ftail-"),
+        bytes(b"terminal\r"),
+        TerminalEvent::Eof,
+    ]));
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Inject).unwrap(),
+        ReadlineResult::Line(b">tail-injected".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Inject).unwrap(),
+        ReadlineResult::Line(b"terminal".to_vec())
+    );
+}
+
+#[test]
 fn blocking_request_observes_current_context_and_keeps_the_batch_tail() {
     struct Ask;
     impl Hooks for Ask {

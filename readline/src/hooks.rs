@@ -129,6 +129,7 @@ pub struct CommandEditor {
 #[derive(Debug, Clone)]
 pub(crate) enum CommandOperation {
     InsertText(Vec<u8>),
+    QueueInput(Vec<u8>),
     Message(String),
     SetMessage(String),
     ClearMessage,
@@ -154,6 +155,19 @@ impl CommandEditor {
         if !text.is_empty() {
             self.operations
                 .push(CommandOperation::InsertText(text.to_vec()));
+        }
+    }
+
+    /// Queue raw input bytes at this point in the operation sequence.
+    ///
+    /// The editor processes them as ordinary input, after already-buffered
+    /// bytes (including the rest of the current batch) and before requesting
+    /// more terminal input. Bytes still queued when the line is accepted are
+    /// available to the next read. An empty slice does nothing.
+    pub fn queue_input(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.operations
+                .push(CommandOperation::QueueInput(bytes.to_vec()));
         }
     }
 

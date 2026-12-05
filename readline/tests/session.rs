@@ -658,6 +658,51 @@ fn queued_input_follows_buffered_remainder_and_precedes_new_terminal_reads() {
 }
 
 #[test]
+fn accepted_session_keeps_hook_input_between_the_batch_tail_and_later_queueing() {
+    struct Inject;
+    impl Hooks for Inject {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.request_key();
+            editor.accept_line();
+            editor.queue_input(b"ignored");
+        }
+
+        fn on_command_key(
+            &mut self,
+            _: CommandContext<'_>,
+            key: Option<u8>,
+            editor: &mut CommandEditor,
+        ) {
+            assert_eq!(key, Some(b'!'));
+            editor.queue_input(b"hook-");
+        }
+    }
+
+    let mut editor = editor(24);
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "inject")
+        .unwrap();
+    let mut read = editor
+        .start_read_line(Prompt::new(""), &mut Inject)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"first\x0f!tail-"), &mut Inject).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"first".to_vec()))
+    );
+    drop(read);
+
+    editor.queue_input(b"later\r");
+    let mut read = editor
+        .start_read_line(Prompt::new(""), &mut Inject)
+        .unwrap();
+    assert_eq!(
+        read.poll(&mut Inject).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"tail-hook-later".to_vec()))
+    );
+}
+
+#[test]
 fn blocking_byte_count_read_accepts_raw_bytes_and_keeps_batch_tail() {
     let terminal =
         MemoryTerminal::with_events(vec![bytes(&[0xff, b'x', b'\r'])]).with_utf8_byte_io();

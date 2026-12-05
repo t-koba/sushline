@@ -245,6 +245,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
 | `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Temporary message and owned `SavedPrompt` operations on `CommandEditor` and `ReadLineSession` | [editing](readline/tests/editing.rs), [sessions](readline/tests/session.rs) |
 | `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned grouped edits and read-only `UndoRecord` views | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
+| `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_executing_keyseq` | Raw `ReadLineSnapshot::executing_key_sequence` between dispatches; `CommandContext` exposes the invocation key during callbacks | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) |
 | `rl_input_available_hook`, `rl_event_hook`, `rl_timeout_event_hook`, `rl_signal_event_hook` | `Hooks` notifications with explicit event and deadline semantics | [hooks](readline/tests/hooks.rs), [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs) |
 | `rl_save_state`, `rl_restore_state` | Single-use `SavedReadLineState` checkpoints for active-read semantics; `SuspendedReadLine` separately owns nested-read queues and terminal state | [sessions](readline/tests/session.rs) |
@@ -428,9 +429,14 @@ input/event order while the token restores the outer line.
 `Hooks::on_command` receives that name and a read-only `CommandContext`
 (including the invocation key and keymap), plus a `CommandEditor` to queue
 edits, `message`, `ring_bell`, `list_completions`, `accept_line`,
-`invoke_application_command`, or `request_key`.
+`invoke_application_command`, `queue_input`, or `request_key`.
 Operations apply in order and stop at acceptance, including across nested
-commands. An invocation runs before later operations. A key request suspends
+commands. `CommandEditor::queue_input` appends nonempty byte slices to the
+same per-editor queue as `Editor::queue_input`. The editor processes these
+bytes as ordinary input after any buffered bytes, including the rest of the
+current batch, and before requesting more terminal input. Acceptance leaves
+unconsumed bytes for the next read. An invocation runs before later operations.
+A key request suspends
 later operations until `Hooks::on_command_key` receives one raw input byte or
 EOF and its operations run. A completion listing uses the current completion
 hooks and the editor's default or custom display; a configured pager suspends

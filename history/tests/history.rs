@@ -1286,6 +1286,50 @@ fn reads_writes_appends_and_truncates_history_files() {
 }
 
 #[cfg(any(unix, windows))]
+fn history_append_batch(writer: usize, records: usize, timestamps: bool) -> (History, Vec<u8>) {
+    let mut history = History::new();
+    let mut batch = Vec::new();
+    for record in 0..records {
+        let mut line = format!("writer {writer} record {record} ").into_bytes();
+        line.push(0xff);
+        let timestamp = format!("#{}", 1700000000 + writer * records + record);
+        history.push_bytes(line.clone());
+        history.add_time(&timestamp);
+        if timestamps {
+            batch.extend_from_slice(timestamp.as_bytes());
+            batch.push(b'\n');
+        }
+        batch.extend_from_slice(&line);
+        batch.push(b'\n');
+    }
+    (history, batch)
+}
+
+#[cfg(any(unix, windows))]
+fn assert_whole_history_batches(
+    path: &std::path::Path,
+    mut expected: Vec<Vec<u8>>,
+    timestamps: bool,
+) {
+    let bytes = fs::read(path).unwrap();
+    let mut remaining = bytes.as_slice();
+    // Batch order is unspecified, but each batch must appear exactly once.
+    for batch in 0..expected.len() {
+        let index = expected
+            .iter()
+            .position(|expected| remaining.starts_with(expected))
+            .unwrap_or_else(|| {
+                panic!("missing or interleaved batch {batch} (timestamps={timestamps})")
+            });
+        remaining = &remaining[expected.swap_remove(index).len()..];
+    }
+    assert!(
+        remaining.is_empty(),
+        "trailing bytes (timestamps={timestamps})"
+    );
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn concurrent_history_appends_keep_whole_batches_intact() {
     use std::sync::Barrier;
@@ -1299,24 +1343,10 @@ fn concurrent_history_appends_keep_whole_batches_intact() {
             .path()
             .join(if timestamps { "timestamped" } else { "plain" });
         let start = Barrier::new(WRITERS);
-        let mut expected = thread::scope(|scope| {
+        let expected = thread::scope(|scope| {
             let mut expected = Vec::new();
             for writer in 0..WRITERS {
-                let mut history = History::new();
-                let mut batch = Vec::new();
-                for record in 0..RECORDS {
-                    let mut line = format!("writer {writer} record {record} ").into_bytes();
-                    line.push(0xff);
-                    let timestamp = format!("#{}", 1700000000 + writer * RECORDS + record);
-                    history.push_bytes(line.clone());
-                    history.add_time(&timestamp);
-                    if timestamps {
-                        batch.extend_from_slice(timestamp.as_bytes());
-                        batch.push(b'\n');
-                    }
-                    batch.extend_from_slice(&line);
-                    batch.push(b'\n');
-                }
+                let (history, batch) = history_append_batch(writer, RECORDS, timestamps);
                 expected.push(batch);
                 let (start, path) = (&start, &path);
                 scope.spawn(move || {
@@ -1328,23 +1358,117 @@ fn concurrent_history_appends_keep_whole_batches_intact() {
             }
             expected
         });
+        assert_whole_history_batches(&path, expected, timestamps);
+    }
+}
 
-        let bytes = fs::read(&path).unwrap();
-        let mut remaining = bytes.as_slice();
-        // Batch order is unspecified, but each batch must appear exactly once.
-        for batch in 0..WRITERS {
-            let index = expected
-                .iter()
-                .position(|expected| remaining.starts_with(expected))
-                .unwrap_or_else(|| {
-                    panic!("missing or interleaved batch {batch} (timestamps={timestamps})")
-                });
-            remaining = &remaining[expected.swap_remove(index).len()..];
+#[cfg(any(unix, windows))]
+#[test]
+fn concurrent_history_appends_keep_whole_batches_intact_across_processes() {
+    use std::env;
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const TEST: &str = "concurrent_history_appends_keep_whole_batches_intact_across_processes";
+    const CHILD_DIR: &str = "SUSHLINE_TEST_APPEND_CHILD_DIR";
+    const WRITERS: usize = 4;
+    const RECORDS: usize = 2048;
+    const TIMEOUT: Duration = Duration::from_secs(15);
+
+    // Reap every spawned child, including on timeout, failed spawn, or assertion failure.
+    struct AppendChild(Child);
+    impl Drop for AppendChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
-        assert!(
-            remaining.is_empty(),
-            "trailing bytes (timestamps={timestamps})"
-        );
+    }
+
+    fn wait_until(
+        deadline: Instant,
+        what: impl std::fmt::Display,
+        mut ready: impl FnMut() -> bool,
+    ) {
+        while !ready() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    // Re-enter only this test in each subprocess; signal readiness after building the batch.
+    if let Some(dir) = env::var_os(CHILD_DIR) {
+        let dir = PathBuf::from(dir);
+        let writer = env::var("SUSHLINE_TEST_APPEND_WRITER")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let timestamps = env::var("SUSHLINE_TEST_APPEND_TIMESTAMPS").unwrap() == "1";
+        let (history, _) = history_append_batch(writer, RECORDS, timestamps);
+        let release = dir.join("release");
+        fs::write(dir.join(format!("ready-{writer}")), []).unwrap();
+        wait_until(Instant::now() + TIMEOUT, "append release", || {
+            release.try_exists().unwrap()
+        });
+        history
+            .append_file_with_timestamps(dir.join("history"), 0, timestamps)
+            .unwrap();
+        return;
+    }
+
+    let exe = env::current_exe().unwrap();
+    for timestamps in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let mut children: Vec<_> = (0..WRITERS)
+            .map(|writer| {
+                AppendChild(
+                    Command::new(&exe)
+                        .args(["--exact", TEST, "--nocapture"])
+                        .env(CHILD_DIR, path)
+                        .env("SUSHLINE_TEST_APPEND_WRITER", writer.to_string())
+                        .env(
+                            "SUSHLINE_TEST_APPEND_TIMESTAMPS",
+                            if timestamps { "1" } else { "0" },
+                        )
+                        .stdout(Stdio::null())
+                        .spawn()
+                        .unwrap(),
+                )
+            })
+            .collect();
+        let ready_deadline = Instant::now() + TIMEOUT;
+        for (writer, child) in children.iter_mut().enumerate() {
+            let ready = path.join(format!("ready-{writer}"));
+            wait_until(
+                ready_deadline,
+                format_args!("writer {writer} readiness"),
+                || {
+                    assert!(
+                        child.0.try_wait().unwrap().is_none(),
+                        "writer {writer} exited before release"
+                    );
+                    ready.try_exists().unwrap()
+                },
+            );
+        }
+        fs::write(path.join("release"), []).unwrap();
+
+        let exit_deadline = Instant::now() + TIMEOUT;
+        for (writer, child) in children.iter_mut().enumerate() {
+            wait_until(exit_deadline, format_args!("writer {writer} exit"), || {
+                let Some(status) = child.0.try_wait().unwrap() else {
+                    return false;
+                };
+                assert!(status.success(), "writer {writer} failed: {status}");
+                true
+            });
+        }
+        let expected = (0..WRITERS)
+            .map(|writer| history_append_batch(writer, RECORDS, timestamps).1)
+            .collect();
+        assert_whole_history_batches(&path.join("history"), expected, timestamps);
     }
 }
 

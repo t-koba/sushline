@@ -21,7 +21,6 @@ import subprocess
 import tempfile
 import termios
 import time
-import tty
 
 
 STAGE_TIMEOUT = 10
@@ -42,10 +41,6 @@ def measure(probe, expected_library, env):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         except OSError as error:
             raise SystemExit(f"Could not size the PTY to 24x80: {error}") from None
-        try:
-            tty.setraw(slave)
-        except termios.error as error:
-            raise SystemExit(f"Could not put the PTY in raw mode: {error}") from None
         with (
             selectors.DefaultSelector() as streams,
             subprocess.Popen(

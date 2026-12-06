@@ -49,10 +49,14 @@ env:
   BASH_ORACLE_READLINE: "installed"
 
 jobs:
+  # Recent green workflows finish in about six minutes. Give the Rust and
+  # Windows checks 30 minutes, and oracle jobs 60 minutes for pinned-host
+  # setup and optional measurements, instead of the platform's six-hour cap.
   # The Rust checks do not need the oracle host, so a network fault in the
   # host download cannot hide them.
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -75,6 +79,7 @@ jobs:
 
   windows-terminal:
     runs-on: windows-2025
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -117,6 +122,7 @@ jobs:
 
   oracle:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4603,6 +4609,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
     needs: oracle
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

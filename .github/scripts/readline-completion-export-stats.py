@@ -548,6 +548,20 @@ def run(harness):
                 "match-missing": "35",
             },
         )
+        sushline_label = "Sushline (colored stats; ln=target)"
+        sushline_output = measure(sushline_label, harness, links, color_env)
+        check_sushline_colored_listing(
+            sushline_output,
+            targets,
+            "@",
+            sushline_label,
+            expected_styles={
+                "match-dir": "34",
+                "match-exec": "32",
+                "match-file": "31",
+                "match-missing": "35",
+            },
+        )
 
         directories = root / "escaped-class-color"
         directories.mkdir()
@@ -568,6 +582,15 @@ def run(harness):
             label,
             directory_env["LS_COLORS"],
             {"match-one": "31:1", "match-two": "31:1"},
+        )
+        sushline_label = "Sushline (colored stats; escaped colon in di)"
+        sushline_output = measure(sushline_label, harness, directories, directory_env)
+        check_sushline_colored_listing(
+            sushline_output,
+            names,
+            "/",
+            sushline_label,
+            expected_styles={"match-one": "31:1", "match-two": "31:1"},
         )
 
         suffix_links = root / "ln-target-suffix"

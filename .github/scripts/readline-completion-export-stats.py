@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Measure GNU/Sushline export records for regular, special, control, and raw-byte
-filenames."""
+"""Measure GNU/Sushline export records and GNU colored symlink listings."""
 
 from itertools import permutations
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -39,7 +39,7 @@ def measure(label, executable, cwd, env):
     return result.stdout
 
 
-def gnu_records(stdout, expected_library):
+def gnu_output(stdout, expected_library):
     version, _, rest = stdout.partition(b"\n")
     library_line, _, stdout = rest.partition(b"\n")
     require(version == b"readline_release=8.3", "Unexpected GNU Readline runtime version")
@@ -48,9 +48,30 @@ def gnu_records(stdout, expected_library):
         key == b"readline_library" and loaded and Path(os.fsdecode(loaded)).resolve() == expected_library,
         "The probe did not load the pinned GNU Readline library",
     )
-    records, _, accepted = stdout.partition(b"\r\n")[2].partition(b"READLINE_ACCEPTED:")
+    output, _, accepted = stdout.partition(b"READLINE_ACCEPTED:")
     require(accepted == b"probe ./mat\n", "Unexpected GNU Readline accepted line")
-    return records
+    return output
+
+
+def gnu_records(stdout, expected_library):
+    return gnu_output(stdout, expected_library).partition(b"\r\n")[2]
+
+
+def gnu_symlink_listing(output, names, label):
+    # Skip the initial input line and stop at the start of the prompt redraw line.
+    after_input = output.partition(b"\n")[2]
+    redraw = re.search(rb"(?m)^(?:\r|\x1b\[[0-?]*[ -/]*[@-~])*probe> ", after_input)
+    require(redraw, f"{label}: missing prompt redraw after listing")
+    listing = after_input[:redraw.start()]
+    # Match literal `targetm` first so CSI doesn't consume just its initial `t`.
+    visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", listing).split()
+    # Filename display can use basenames; compare a returned ./ prefix as written.
+    expected = sorted(f"{name}@".encode() for name in names)
+    require(
+        sorted(visible) in (expected, [b"./" + name for name in expected]),
+        f"{label}: unexpected listing candidates {visible!r}",
+    )
+    return listing
 
 
 def sushline_records(stdout):
@@ -92,6 +113,8 @@ def complete_export_errors(label, records, candidates):
 
 def run(harness):
     require(os.environ.get("READLINE_ORACLE_VERSION") == "8.3", "Readline 8.3 is required")
+    # The CI installer verifies the patch series; the runtime reports only major/minor.
+    require(os.environ.get("READLINE_ORACLE_PATCHLEVEL") == "6", "Readline patch level 6 is required")
     prefix = Path.home() / ".cache/sushline/readline-oracle"
     include = prefix / "include"
     library = prefix / "lib/libreadline.so"
@@ -448,6 +471,33 @@ def run(harness):
         require(sushline == expected_non_utf8, f"Unexpected Sushline ({label}) records: {sushline!r}")
         print(f"GNU export records ({label}): {gnu!r}")
         print(f"Sushline export records ({label}): {sushline!r}")
+
+        links = root / "link-colors"
+        links.mkdir()
+        (links / "target-dir").mkdir()
+        for target, mode in (("target-file", 0o644), ("target-exec", 0o755)):
+            (links / target).touch()
+            (links / target).chmod(mode)
+        targets = {
+            "match-dir": "target-dir", "match-exec": "target-exec",
+            "match-file": "target-file", "match-missing": "missing",
+        }
+        for name, target in targets.items():
+            (links / name).symlink_to(target)
+        # Use the display command, not export-completions, to exercise terminal colors.
+        inputrc.write_text(
+            'set enable-bracketed-paste off\n'
+            'set visible-stats on\n'
+            'set colored-stats on\n'
+            '"\\C-o": possible-completions\n',
+            encoding="ascii",
+        )
+        color_env = {**env, "TERM": "xterm", "LS_COLORS": "ln=target:fi=31:ex=32:di=34:or=35:mi=36"}
+        label = "GNU Readline (colored stats; ln=target)"
+        output = gnu_output(measure(label, probe, links, color_env), expected_library)
+        listing = gnu_symlink_listing(output, targets, label)
+        print(f"{label}: LS_COLORS={color_env['LS_COLORS']!r} listing={listing!r}")
+
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))
 

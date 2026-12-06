@@ -539,15 +539,29 @@ including for reads whose prompt was already displayed; emit any prompt text
 you want to keep. Clear it with `clear_redisplay_callback` to restore built-in
 rendering.
 
+This compact renderer assumes printable ASCII and horizontally scrolls the
+line into one row, reserving the final column so output never wraps. A renderer
+that wraps text or supports wide/combining characters must measure terminal
+cells and return matching frame geometry.
+
 ```rust,no_run
 use sushline::readline::{
     Config, Editor, History, Prompt, RedisplayFrame, Terminal,
 };
 
+const APP_PROMPT: &[u8] = b"[app] ";
 let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
 editor.set_redisplay_callback(|ctx, mut io| {
-    io.write("[app] ")?;
-    io.write_bytes(ctx.line)?;
+    let columns = usize::from(ctx.terminal_size.columns.max(1));
+    let prompt_width = APP_PROMPT.len().min(columns.saturating_sub(1));
+    let input_width = columns.saturating_sub(prompt_width + 1);
+    let point = ctx.point.min(ctx.line.len());
+    let start = point.saturating_sub(input_width.saturating_sub(1));
+    let end = (start + input_width).min(ctx.line.len());
+
+    io.write_bytes(&APP_PROMPT[..prompt_width])?;
+    io.write_bytes(&ctx.line[start..end])?;
+    io.move_to_column((prompt_width + point - start) as u16)?;
     Ok(RedisplayFrame::single_line())
 });
 let _ = editor.read_line(Prompt::new("> "), &mut ());

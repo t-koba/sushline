@@ -709,3 +709,66 @@ fn redisplay_callback_replaces_prompt_and_reports_cursor_moves() {
         "the replacement must draw the line: {out:?}"
     );
 }
+
+#[test]
+fn redisplay_callback_scrolls_long_ascii_line_and_positions_cursor() {
+    use readline::{RedisplayFrame, RedisplayIo};
+    use std::sync::{Arc, Mutex};
+
+    type Layout = (Vec<u8>, usize, Vec<u8>, usize, usize);
+    let layouts: Arc<Mutex<Vec<Layout>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = layouts.clone();
+    let mut terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"abcdefghij".to_vec()),
+        TerminalEvent::Bytes(vec![0x01]), // Ctrl-A
+        TerminalEvent::Bytes(vec![0x06]), // Ctrl-F
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    terminal.columns = 10;
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_, MemoryTerminal>| {
+        const PROMPT: &[u8] = b"[app] ";
+        let columns = usize::from(ctx.terminal_size.columns.max(1));
+        let prompt_width = PROMPT.len().min(columns.saturating_sub(1));
+        let input_width = columns.saturating_sub(prompt_width + 1);
+        let point = ctx.point.min(ctx.line.len());
+        let start = point.saturating_sub(input_width.saturating_sub(1));
+        let end = (start + input_width).min(ctx.line.len());
+        let cursor_column = prompt_width + point - start;
+        let visible = ctx.line[start..end].to_vec();
+
+        io.write_bytes(&PROMPT[..prompt_width])?;
+        io.write_bytes(&visible)?;
+        io.move_to_column(cursor_column as u16)?;
+        seen.lock().unwrap().push((
+            ctx.line.to_vec(),
+            point,
+            visible,
+            cursor_column,
+            prompt_width + end - start,
+        ));
+        Ok(RedisplayFrame::single_line())
+    });
+
+    assert_eq!(
+        line.read_line(Prompt::new("DEFAULT> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"abcdefghij".to_vec())
+    );
+    let layouts = layouts.lock().unwrap();
+    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 10, b"ij".to_vec(), 8, 8)));
+    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 0, b"abc".to_vec(), 6, 9)));
+    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 1, b"abc".to_vec(), 7, 9)));
+    assert!(layouts.iter().all(|layout| layout.4 < 10));
+
+    let out = &line.terminal().out;
+    assert!(!out.contains("DEFAULT> "), "{out:?}");
+    assert!(out.contains("[app] ij"), "{out:?}");
+    assert!(out.contains("[app] abc"), "{out:?}");
+    for column in [6, 7, 8] {
+        assert!(
+            line.terminal().moved_columns.contains(&column),
+            "cursor column {column} was not rendered: {:?}",
+            line.terminal().moved_columns
+        );
+    }
+}

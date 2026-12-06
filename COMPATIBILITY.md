@@ -99,6 +99,9 @@ colors the custom label when provided, or the basename
 otherwise. Labels with explicit SGR styling are not recolored; appended
 directory slashes and `visible-stats` markers are outside the `colored-stats`
 span. It does not resolve targets for `ln=target` on annotated links.
+For filesystem candidates classified as `fi`, a literal, case-sensitive
+`*suffix` entry takes precedence over `fi`; the last matching suffix wins.
+This lookup does not change the candidate spelling or accepted line.
 When `LS_COLORS` is absent or empty, the pinned GNU Readline 8.3 p6 oracle
 checks `01;34` for `di`, `01;32` for `ex`, `01;36` for `ln`, `33` for `pi`,
 and `01;35` for `so`; regular files stay uncolored. A paired Unix fixture

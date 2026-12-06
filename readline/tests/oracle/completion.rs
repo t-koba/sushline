@@ -11425,6 +11425,49 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_display_regular_file_suffix_colors() {
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Regular-file suffix colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let cwd = tempfile::tempdir().expect("temp cwd");
+    for name in ["alpha.tar.gz", "alpha.txt"] {
+        fs::write(cwd.path().join(name), b"").expect("write regular-file fixture");
+    }
+    let keys = b"al\x0f\r";
+    let inputrc = r#""\C-o": possible-filename-completions
+set colored-stats on"#;
+    // The later, shorter suffix wins for alpha.tar.gz; alpha.txt uses fi.
+    let env = [("LS_COLORS", "*.tar.gz=33:*.gz=32:fi=31")];
+    let bash = run_bash_readline_with_inputrc_file_and_env_in_dir(keys, inputrc, &env, cwd.path());
+    let sushline =
+        run_sushline_harness_with_inputrc_and_env_in_dir(keys, inputrc, &env, cwd.path());
+    let listing_prompt = format!("{READY_PROMPT}al");
+    for (implementation, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            [["alpha.tar.gz", "alpha.txt"]],
+            "complete regular-file listing for {implementation}: {output:?}"
+        );
+        for (name, code) in [("alpha.tar.gz", "32"), ("alpha.txt", "31")] {
+            let expected = format!("\x1b[{code}m{name}\x1b[0m");
+            assert!(
+                output.contains(&expected),
+                "missing {expected:?} for {implementation}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(output).as_deref(),
+            Some("al"),
+            "accepted line for {implementation}: {output:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_colored_fifo_and_socket_stats() {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;

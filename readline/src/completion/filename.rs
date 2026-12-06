@@ -563,6 +563,20 @@ pub(super) fn filename_ls_color_code(
         // extended to other candidate kinds by the measured type-code change.
         return Some(color);
     }
+    // Readline checks literal suffixes (last match wins) while the path is
+    // still classified as a regular file, before using its `fi` style.
+    if kind == "fi"
+        && let Some(path) = path
+        && let Some(color) = ls_color_entries(colors).rev().find_map(|(key, value)| {
+            let suffix = key.strip_prefix('*')?;
+            path.as_os_str()
+                .as_encoded_bytes()
+                .ends_with(suffix.as_bytes())
+                .then_some(value)
+        })
+    {
+        return Some(color.to_string());
+    }
     let color = ls_color_type_code(colors, kind);
     if matches!(kind, "cd" | "bd") && color.is_none() {
         return Some("01;33".to_string());
@@ -601,11 +615,14 @@ fn filename_is_executable(_path: &Path) -> bool {
     false
 }
 
+fn ls_color_entries(colors: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
+    colors.split(':').filter_map(|part| part.split_once('='))
+}
+
 fn ls_color_type_code(colors: &str, kind: &str) -> Option<String> {
-    colors.split(':').rev().find_map(|part| {
-        let (key, value) = part.split_once('=')?;
-        (key == kind).then(|| value.to_string())
-    })
+    ls_color_entries(colors)
+        .rev()
+        .find_map(|(key, value)| (key == kind).then(|| value.to_string()))
 }
 
 pub(crate) fn ls_color_code_from_spec(
@@ -615,10 +632,7 @@ pub(crate) fn ls_color_code_from_spec(
     colors: &str,
 ) -> Option<String> {
     let mut fallback = None;
-    for part in colors.split(':') {
-        let Some((key, value)) = part.split_once('=') else {
-            continue;
-        };
+    for (key, value) in ls_color_entries(colors) {
         if let Some(pattern) = key.strip_prefix('*')
             && (name.ends_with(pattern) || ls_colors_glob_match(pattern, name))
         {
@@ -1260,6 +1274,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn regular_file_colors_use_the_last_literal_suffix_before_fi() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let spec = "*.tar.gz=33:*.gz=32:*alpha.tx?=34:fi=31";
+        for (name, expected) in [
+            ("alpha.tar.gz", "32"),
+            ("alpha.txt", "31"),
+            ("alpha.GZ", "31"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"").expect("write regular-file fixture");
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"al", &replacement, None, spec).as_deref(),
+                Some(expected),
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn regular_file_color_suffix_uses_path_bytes_not_display_escapes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("alpha\x07");
+        fs::write(&path, b"").expect("write regular-file fixture");
+        let metadata = FilenameMetadata::Filesystem {
+            path,
+            kind: CompletionFileKind::RegularFile,
+        };
+        let color = |spec| filename_ls_color_code(b"al", b"alpha\x07", Some(&metadata), spec);
+        assert_eq!(color("*\x07=32:fi=31").as_deref(), Some("32"));
+    }
+
+    #[test]
     fn annotated_filename_colors_use_portable_classes() {
         use CompletionFileKind::*;
 
@@ -1289,6 +1337,7 @@ mod tests {
             assert_eq!(color(kind, spec).as_deref(), expected, "{kind:?}");
         }
         assert_eq!(color(Directory, "*item=37:di=31").as_deref(), Some("37"));
+        assert_eq!(color(RegularFile, "*item=37:fi=34").as_deref(), Some("34"));
         assert_eq!(
             color(Symlink { to_directory: true }, "ln=target:di=31"),
             None

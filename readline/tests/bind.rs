@@ -6,7 +6,7 @@
 //! runs them.
 
 use readline::{
-    BindQuery, Config, EditCommand, Editor, History, KeyBinding, KeySequence, Terminal,
+    BindQuery, Config, EditCommand, Editor, History, InputrcPath, KeyBinding, KeySequence, Terminal,
 };
 
 fn editor() -> Editor<Terminal> {
@@ -63,6 +63,30 @@ fn default_variables_are_visible_to_bind_api() {
     assert!(output.contains("set keyseq-timeout 500"));
     assert!(output.contains("set completion-query-items 100"));
     assert!(output.contains("set show-all-if-ambiguous off"));
+}
+
+#[test]
+fn configured_application_name_selects_inputrc_application_condition() {
+    let config = Config {
+        application_name: "sushline-app-name-probe".to_string(),
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, Terminal::default(), History::new());
+    line.load_inputrc_str(
+        r#"$if sushline-app-name-probe
+"\C-b": forward-char
+$else
+"\C-b": backward-char
+$endif
+"#,
+    )
+    .unwrap();
+
+    let query = line
+        .bind_api()
+        .print(BindQuery::QueryFunction("forward-char".to_string()));
+    assert!(query.contains(r#""\C-b""#), "{query}");
 }
 
 #[test]

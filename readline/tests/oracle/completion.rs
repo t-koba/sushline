@@ -11637,6 +11637,8 @@ fn bash_readline_and_sushline_display_colored_character_device_stats() {
         "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
     for (ls_colors, code) in [
         (Some("cd=36"), "36"),
+        // The escaped colon belongs to the suffix key, not an LS_COLORS entry boundary.
+        (Some(r"cd=36:*foo\:cd=35"), "36"),
         (Some("cd="), ""),
         (Some(""), "01;33"),
         (None, "01;33"),

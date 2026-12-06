@@ -739,27 +739,26 @@ fn ls_color_key_escape(prefix: u8, bytes: &mut std::slice::Iter<'_, u8>) -> Opti
 }
 
 fn ls_color_entry(colors: &str) -> (&str, &str) {
-    let equal = colors.find('=');
-    if let Some(colon) = colors.find(':')
-        && equal.is_none_or(|equal| colon < equal)
-    {
-        return (&colors[..colon], &colors[colon + 1..]);
-    }
+    let bytes = colors.as_bytes();
+    let mut index = 0;
+    let equal = loop {
+        match bytes.get(index) {
+            Some(b'\\') => index = (index + 2).min(bytes.len()),
+            Some(b':') => return (&colors[..index], &colors[index + 1..]),
+            Some(b'=') => break Some(index),
+            Some(_) => index += 1,
+            None => break None,
+        }
+    };
     let Some(equal) = equal else {
         return (colors, "");
     };
-    let key = &colors[..equal];
-    let value = &colors[equal + 1..];
-    let end = if key.starts_with('*') {
-        value.find(':')
-    } else {
-        ls_color_class_value_separator(value)
+    let value_start = equal + 1;
+    let Some(end) = ls_color_class_value_separator(&colors[value_start..]) else {
+        return (colors, "");
     };
-    end.map_or((colors, ""), |end| {
-        let end = equal + 1 + end;
-        let (entry, rest) = colors.split_at(end);
-        (entry, &rest[1..])
-    })
+    let (entry, rest) = colors.split_at(value_start + end);
+    (entry, &rest[1..])
 }
 
 fn ls_color_class_value_separator(value: &str) -> Option<usize> {
@@ -1539,6 +1538,14 @@ mod tests {
                 "{name:?}"
             );
         }
+    }
+
+    #[test]
+    fn escaped_suffix_key_colons_do_not_create_class_entries() {
+        assert_eq!(
+            ls_color_type_code(r"cd=36:*foo\:cd=35", "cd").as_deref(),
+            Some("36")
+        );
     }
 
     #[test]

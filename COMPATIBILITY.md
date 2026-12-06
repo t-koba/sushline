@@ -120,8 +120,11 @@ classified as `fi`, a literal, case-sensitive
 `*suffix` entry takes precedence over `fi`; the last matching suffix wins.
 Suffix keys match filesystem bytes: unit tests cover `^G`, `\a`, and `\007`
 for BEL, hexadecimal byte escapes, and literal `:` and `=` written as `\:`
-and `\=`. The paired Readline 8.3 p6 fixture checks that `*^G=33` colors a
-BEL-ending filename displayed as `^G` without changing the accepted line.
+and `\=`. A paired Readline 8.3 p6 character-device fixture also confirms that
+`LS_COLORS='cd=36:*foo\:cd=35'` keeps `/dev/null` at `cd=36` and accepts
+`/dev/nul`; the escaped colon in a suffix key is not an entry boundary. The
+paired fixture checks that `*^G=33` colors a BEL-ending filename displayed as
+`^G` without changing the accepted line.
 When `LS_COLORS` is absent or empty, the pinned GNU Readline 8.3 p6 oracle
 checks `01;34` for `di`, `01;32` for `ex`, `01;36` for `ln`, `33` for `pi`,
 and `01;35` for `so`; regular files stay uncolored. A paired Unix fixture

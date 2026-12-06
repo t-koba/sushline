@@ -651,9 +651,10 @@ def run(harness):
         }
         for name, target in targets.items():
             (default_links / name).symlink_to(target)
+        # Leave `fi` absent so the regular-file target stays a no-style control.
         for colors, label_suffix in (
             ("ln=target", "absent target classes"),
-            ("ln=target:di=:ex=:fi=:pi=:cd=", "empty target classes"),
+            ("ln=target:di=:ex=:pi=:cd=", "empty target classes"),
         ):
             default_env = {**color_env, "LS_COLORS": colors}
             label = f"GNU Readline (colored stats; ln=target {label_suffix})"

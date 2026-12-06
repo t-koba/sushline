@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure GNU/Sushline export records and GNU colored listings."""
+"""Measure GNU/Sushline completion exports and colored listings."""
 
 from itertools import permutations
 import os
@@ -540,6 +540,34 @@ def run(harness):
             label,
             directory_env["LS_COLORS"],
             {"match-one": "31:1", "match-two": "31:1"},
+        )
+
+        suffix_links = root / "ln-target-suffix"
+        suffix_links.mkdir()
+        (suffix_links / "target.txt").touch()
+        (suffix_links / "target.bin").touch()
+        targets = {"match-suffix": "target.txt", "match-class": "target.bin"}
+        for name, target in targets.items():
+            (suffix_links / name).symlink_to(target)
+        # Separate target-suffix style from the regular-file class to expose precedence.
+        suffix_env = {**color_env, "LS_COLORS": "ln=target:*.txt=32:fi=31"}
+        label = "GNU Readline (colored stats; ln=target suffix)"
+        output = gnu_output(measure(label, probe, suffix_links, suffix_env), expected_library)
+        check_gnu_colored_listing(output, targets, "@", label, suffix_env["LS_COLORS"])
+
+        sushline_label = "Sushline (colored stats; ln=target suffix)"
+        sushline_output = measure(sushline_label, harness, suffix_links, suffix_env)
+        body, accepted_marker, accepted = sushline_output.partition(b"SUSHLINE_ACCEPTED:")
+        require(
+            accepted_marker and accepted == b"probe ./mat\n",
+            f"{sushline_label}: unexpected accepted line {accepted!r}",
+        )
+        visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", body)
+        expected_rows = sorted(f"{name}@".encode() for name in targets)
+        rows = [line.split() for line in visible.splitlines()]
+        require(
+            expected_rows in rows or [b"./" + name for name in expected_rows] in rows,
+            f"{sushline_label}: unexpected listing candidates {rows!r}",
         )
 
         if matrix_errors:

@@ -11423,6 +11423,149 @@ fn bash_readline_and_sushline_display_colored_filename_stats_for_tested_types() 
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_display_colored_fifo_and_socket_stats() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::net::UnixListener;
+
+    require_oracle_host();
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fifo = dir.path().join("alpha-fifo");
+    let fifo_c = CString::new(fifo.as_os_str().as_bytes()).expect("fifo path");
+    // SAFETY: the path is a NUL-terminated temporary fixture path and the
+    // mode is a valid permission mask; the FIFO is removed with the tempdir.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+    let socket_path = dir.path().join("alpha-sock");
+    let _listener = UnixListener::bind(&socket_path).expect("bind socket");
+
+    let typed = format!("{}/al\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/al", dir.path().display());
+    let expected_line = format!("{}/al", dir.path().display());
+    let binding = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999\nset colored-stats on";
+    let explicit = "pi=35:so=36";
+
+    fn assert_color(output: &str, name: &str, code: &str) {
+        let expected = format!("\x1b[{code}m{name}\x1b[0m");
+        assert!(
+            output.contains(&expected),
+            "missing {expected:?} in {output:?}"
+        );
+    }
+
+    fn assert_marker_outside(output: &str, name: &str, code: &str, marker: char) {
+        let colored = format!("\x1b[{code}m{name}\x1b[0m");
+        let start = output
+            .find(&colored)
+            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"));
+        let after = &output[start + colored.len()..];
+        let after_clear = after.strip_prefix("\x1b[K").unwrap_or(after);
+        assert!(
+            after_clear.starts_with(marker),
+            "marker {marker:?} must follow the SGR reset, outside colored text: {output:?}"
+        );
+        assert!(
+            !output.contains(&format!("\x1b[{code}m{name}{marker}\x1b[0m")),
+            "marker must not be colored: {output:?}"
+        );
+    }
+
+    let env = [("LS_COLORS", explicit)];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), binding, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), binding, &env);
+    let expected_rows = vec![vec!["alpha-fifo".to_owned(), "alpha-sock".to_owned()]];
+    for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_rows,
+            "complete colored fifo/socket listing for {implementation}: {output:?}"
+        );
+        assert_color(output, "alpha-fifo", "35");
+        assert_color(output, "alpha-sock", "36");
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "fifo/socket accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+
+    let visible = format!("{binding}\nset visible-stats on");
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), &visible, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), &visible, &env);
+    let expected_visible = vec![vec!["alpha-fifo|".to_owned(), "alpha-sock=".to_owned()]];
+    for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_visible,
+            "visible fifo/socket listing for {implementation}: {output:?}"
+        );
+        assert_marker_outside(output, "alpha-fifo", "35", '|');
+        assert_marker_outside(output, "alpha-sock", "36", '=');
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line with visible-stats for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "visible fifo/socket accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+
+    for ls_colors in [None, Some("")] {
+        let (bash, sushline) = match ls_colors {
+            Some(ls) => {
+                let env = [("LS_COLORS", ls)];
+                (
+                    run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), binding, &env),
+                    run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), binding, &env),
+                )
+            }
+            None => (
+                run_bash_readline_with_inputrc_file_and_env_removing(
+                    typed.as_bytes(),
+                    binding,
+                    &[],
+                    &["LS_COLORS"],
+                ),
+                run_sushline_harness_with_inputrc_and_env_removing(
+                    typed.as_bytes(),
+                    binding,
+                    &[],
+                    &["LS_COLORS"],
+                ),
+            ),
+        };
+        for (output, implementation) in [(&bash, "bash"), (&sushline, "sushline")] {
+            assert_eq!(
+                visible_completion_listing_tokens(output, &listing_prompt, 80),
+                expected_rows,
+                "fallback fifo/socket listing for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+            assert_color(output, "alpha-fifo", "33");
+            assert_color(output, "alpha-sock", "01;35");
+            assert_eq!(
+                accepted_line(output),
+                Some(expected_line.clone()),
+                "fallback accepted line for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "fallback accepted line differs, LS_COLORS={ls_colors:?}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+}
+
 #[test]
 fn bash_readline_and_sushline_complete_same_command_and_variable_fallbacks() {
     let dir = tempfile::tempdir().expect("tempdir");

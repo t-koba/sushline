@@ -119,7 +119,9 @@ impl CompletionFileKind {
             Self::Symlink { .. } => Some("ln"),
             Self::Executable => Some("ex"),
             Self::RegularFile => Some("fi"),
-            Self::Fifo | Self::Socket | Self::Other => None,
+            Self::Fifo => Some("pi"),
+            Self::Socket => Some("so"),
+            Self::Other => None,
         }
     }
 
@@ -534,6 +536,10 @@ pub(super) fn filename_ls_color_code(
                 "ex"
             } else if file_type.is_file() {
                 "fi"
+            } else if file_type_is_fifo(&file_type) {
+                "pi"
+            } else if file_type_is_socket(&file_type) {
+                "so"
             } else {
                 return None;
             }
@@ -565,6 +571,9 @@ pub(super) fn filename_ls_color_code(
         "ln" => Some("01;36".to_string()),
         // Bash's tested default for regular files is no visible SGR style.
         "fi" => None,
+        // Pinned GNU Readline 8.3 p6 special-file defaults for empty/absent LS_COLORS.
+        "pi" => Some("33".to_string()),
+        "so" => Some("01;35".to_string()),
         _ => None,
     })
 }
@@ -576,6 +585,28 @@ fn filename_is_executable(path: &Path) -> bool {
 
 #[cfg(not(unix))]
 fn filename_is_executable(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn file_type_is_fifo(file_type: &fs::FileType) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    file_type.is_fifo()
+}
+
+#[cfg(not(unix))]
+fn file_type_is_fifo(_file_type: &fs::FileType) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn file_type_is_socket(file_type: &fs::FileType) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    file_type.is_socket()
+}
+
+#[cfg(not(unix))]
+fn file_type_is_socket(_file_type: &fs::FileType) -> bool {
     false
 }
 
@@ -1258,8 +1289,8 @@ mod tests {
             ),
             (Executable, Some("33")),
             (RegularFile, Some("34")),
-            (Fifo, None),
-            (Socket, None),
+            (Fifo, Some("35")),
+            (Socket, Some("36")),
             (Other, None),
         ] {
             assert_eq!(color(kind, spec).as_deref(), expected, "{kind:?}");

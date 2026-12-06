@@ -315,6 +315,30 @@ fn sushline_ctrl_c_signal_interrupts_readline_without_io_error() {
 }
 
 #[test]
+fn bash_echo_control_characters_measures_interrupt_echo() {
+    require_oracle_host();
+    for setting in ["on", "off"] {
+        let inputrc = format!("set echo-control-characters {setting}\n");
+        let bash = run_bash_interactive_after_ctrl_c_with_inputrc(&inputrc, b"abc\x03");
+        let sushline = run_sushline_harness_after_ctrl_c_with_inputrc(&inputrc, b"abc\x03");
+
+        assert!(
+            bash.contains("SUSHLINE_ACCEPTED:ok"),
+            "Bash {setting}: {bash:?}"
+        );
+        assert!(
+            sushline.contains("SUSHLINE_ACCEPTED_2:ok"),
+            "Sushline {setting}: {sushline:?}"
+        );
+        eprintln!(
+            "p6 echo-control-characters={setting}: Bash ctrl_c_echo={}, Sushline ctrl_c_echo={}; Bash={bash:?}; Sushline={sushline:?}",
+            bash.contains("^C"),
+            sushline.contains("^C")
+        );
+    }
+}
+
+#[test]
 fn bash_and_sushline_ctrl_c_return_to_next_prompt_without_partial_line() {
     let bash = run_bash_interactive_after_ctrl_c();
     let sushline = run_sushline_harness_after_ctrl_c();

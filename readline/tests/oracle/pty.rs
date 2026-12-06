@@ -1086,6 +1086,50 @@ pub(super) fn run_bash_interactive_after_ctrl_c_with_keys(keys: &[u8]) -> String
     output
 }
 
+/// Runs the GNU host's interrupt case with the specified inputrc file. The returned
+/// output is measurement-only; callers decide which p6 observations to assert.
+pub(super) fn run_bash_interactive_after_ctrl_c_with_inputrc(inputrc: &str, keys: &[u8]) -> String {
+    let mut output = String::new();
+    for attempt in 1..=BASH_INTERRUPT_ATTEMPTS {
+        output = run_bash_interactive_after_ctrl_c_once_with_inputrc(inputrc, keys);
+        if output.contains("SUSHLINE_ACCEPTED:ok") {
+            if attempt > 1 {
+                eprintln!("the GNU host run needed {attempt} attempts");
+            }
+            return output;
+        }
+        eprintln!("the GNU host run attempt {attempt} did not reach the next prompt");
+    }
+    output
+}
+
+fn run_bash_interactive_after_ctrl_c_once_with_inputrc(inputrc: &str, keys: &[u8]) -> String {
+    let dir = tempfile::tempdir().expect("interrupt inputrc root");
+    let path = dir.path().join("inputrc");
+    fs::write(&path, inputrc).expect("write interrupt inputrc");
+    let mut command = CommandBuilder::new("bash");
+    command.env("INPUTRC", path.to_string_lossy().as_ref());
+    command.env("PS1", "SUSHLINE_READY1>");
+    command.env("__sushline_prompt_count", "0");
+    command.env(
+        "PROMPT_COMMAND",
+        "__sushline_prompt_count=$((__sushline_prompt_count + 1)); PS1=\"SUSHLINE_READY${__sushline_prompt_count}>\"",
+    );
+    command.args(["--noprofile", "--norc", "-i"]);
+    run_pty_steps_until_with_timeout(
+        command,
+        &[
+            ("SUSHLINE_READY1>", keys),
+            (
+                "SUSHLINE_READY2>",
+                b"printf 'SUSHLINE_ACCEPTED:ok\\n'\r".as_slice(),
+            ),
+        ],
+        "SUSHLINE_ACCEPTED:ok",
+        INTERRUPT_HANG_BOUND,
+    )
+}
+
 pub(super) fn run_sushline_harness_after_ctrl_c() -> String {
     run_sushline_harness_after_ctrl_c_with_keys(b"abc\x03")
 }
@@ -1095,8 +1139,12 @@ pub(super) fn run_sushline_harness_after_ctrl_c() -> String {
 /// The keys may carry input that arrives with the interrupt, so the case can
 /// observe whether the editor accepts it in the next read.
 pub(super) fn run_sushline_harness_after_ctrl_c_with_keys(keys: &[u8]) -> String {
+    run_sushline_harness_after_ctrl_c_with_inputrc("", keys)
+}
+
+pub(super) fn run_sushline_harness_after_ctrl_c_with_inputrc(inputrc: &str, keys: &[u8]) -> String {
     let mut command = sushline_harness_command();
-    command.env("SUSHLINE_INPUTRC", "");
+    command.env("SUSHLINE_INPUTRC", inputrc);
     command.env("SUSHLINE_PROMPT", "SUSHLINE_READY");
     command.env("SUSHLINE_NUMBERED_PROMPTS", "1");
     command.env("SUSHLINE_HISTORY", "");

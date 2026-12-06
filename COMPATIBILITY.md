@@ -101,7 +101,10 @@ directory slashes and `visible-stats` markers are outside the `colored-stats`
 span. It does not resolve targets for `ln=target` on annotated links.
 For filesystem candidates classified as `fi`, a literal, case-sensitive
 `*suffix` entry takes precedence over `fi`; the last matching suffix wins.
-This lookup does not change the candidate spelling or accepted line.
+Suffix keys match filesystem bytes: unit tests cover `^G`, `\a`, and `\007`
+for BEL, hexadecimal byte escapes, and literal `:` and `=` written as `\:`
+and `\=`. The paired Readline 8.3 p6 fixture checks that `*^G=33` colors a
+BEL-ending filename displayed as `^G` without changing the accepted line.
 When `LS_COLORS` is absent or empty, the pinned GNU Readline 8.3 p6 oracle
 checks `01;34` for `di`, `01;32` for `ex`, `01;36` for `ln`, `33` for `pi`,
 and `01;35` for `so`; regular files stay uncolored. A paired Unix fixture

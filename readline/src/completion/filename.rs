@@ -563,19 +563,10 @@ pub(super) fn filename_ls_color_code(
         // extended to other candidate kinds by the measured type-code change.
         return Some(color);
     }
-    // Readline checks literal suffixes (last match wins) while the path is
-    // still classified as a regular file, before using its `fi` style.
     if kind == "fi"
         && let Some(path) = path
-        && let Some(color) = ls_color_entries(colors).rev().find_map(|(key, value)| {
-            let suffix = key.strip_prefix('*')?;
-            path.as_os_str()
-                .as_encoded_bytes()
-                .ends_with(suffix.as_bytes())
-                .then_some(value)
-        })
     {
-        return Some(color.to_string());
+        return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
     }
     let color = ls_color_type_code(colors, kind);
     if matches!(kind, "cd" | "bd") && color.is_none() {
@@ -613,6 +604,98 @@ fn filename_is_executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn filename_is_executable(_path: &Path) -> bool {
     false
+}
+
+fn ls_color_regular_file_code(mut colors: &str, path: &[u8]) -> Option<String> {
+    let mut suffix_color = None;
+    let mut file_color = None;
+    while !colors.is_empty() {
+        let key = colors.strip_prefix('*');
+        let (suffix, tail) = key.map_or((None, colors), ls_color_suffix_key);
+        let (entry, rest) = tail.split_once(':').unwrap_or((tail, ""));
+        if key.is_some() {
+            if let Some(value) = entry.strip_prefix('=')
+                && suffix.is_some_and(|suffix| path.ends_with(&suffix))
+            {
+                suffix_color = Some(value);
+            }
+        } else if let Some(value) = entry.strip_prefix("fi=") {
+            file_color = Some(value);
+        }
+        colors = rest;
+    }
+    // The last matching suffix takes precedence over the regular-file class.
+    suffix_color.or(file_color).map(str::to_string)
+}
+
+// Decode only suffix keys, leaving class names and style values literal.
+// Readline's get_funky_string stops at an unescaped ':' or '=' in a key.
+fn ls_color_suffix_key(key: &str) -> (Option<Cow<'_, [u8]>>, &str) {
+    let mut bytes = key.as_bytes().iter();
+    let mut decoded = None;
+    while let Some(&byte) = bytes.as_slice().first() {
+        if matches!(byte, b':' | b'=') {
+            break;
+        }
+        bytes.next();
+        let byte = if matches!(byte, b'\\' | b'^') {
+            let prefix_len = key.len() - bytes.len() - 1;
+            decoded.get_or_insert_with(|| key.as_bytes()[..prefix_len].to_vec());
+            let Some(byte) = ls_color_key_escape(byte, &mut bytes) else {
+                return (None, &key[key.len() - bytes.len()..]);
+            };
+            byte
+        } else {
+            byte
+        };
+        if let Some(suffix) = &mut decoded {
+            suffix.push(byte);
+        }
+    }
+    let (literal, tail) = key.split_at(key.len() - bytes.len());
+    let suffix = decoded.map_or(Cow::Borrowed(literal.as_bytes()), Cow::Owned);
+    (Some(suffix), tail)
+}
+
+fn ls_color_key_escape(prefix: u8, bytes: &mut std::slice::Iter<'_, u8>) -> Option<u8> {
+    if prefix == b'^' {
+        let value = match *bytes.as_slice().first()? {
+            b'?' => 0x7f,
+            byte @ b'@'..=b'~' => byte & 0x1f,
+            _ => return None,
+        };
+        bytes.next();
+        return Some(value);
+    }
+
+    let (radix, mut value) = match *bytes.next()? {
+        digit @ b'0'..=b'7' => (8, digit - b'0'),
+        b'x' | b'X' => (16, 0),
+        byte => {
+            return Some(match byte {
+                b'a' => 0x07,
+                b'b' => 0x08,
+                b'e' => 0x1b,
+                b'f' => 0x0c,
+                b'n' => b'\n',
+                b'r' => b'\r',
+                b't' => b'\t',
+                b'v' => 0x0b,
+                b'?' => 0x7f,
+                b'_' => b' ',
+                _ => byte,
+            });
+        }
+    };
+    while let Some(digit) = bytes
+        .as_slice()
+        .first()
+        .and_then(|&byte| char::from(byte).to_digit(radix))
+    {
+        value = value.wrapping_mul(radix as u8).wrapping_add(digit as u8);
+        bytes.next();
+    }
+    Some(value)
 }
 
 fn ls_color_entries(colors: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
@@ -1303,8 +1386,47 @@ mod tests {
             path,
             kind: CompletionFileKind::RegularFile,
         };
-        let color = |spec| filename_ls_color_code(b"al", b"alpha\x07", Some(&metadata), spec);
-        assert_eq!(color("*\x07=32:fi=31").as_deref(), Some("32"));
+        for (spec, expected) in [
+            ("*\x07=32:fi=31", "32"),
+            ("*^G=33:fi=31", "33"),
+            (r"*\a=33:fi=31", "33"),
+            (r"*\007=33:fi=31", "33"),
+            (r"*^G=33:*\x07=32:fi=31", "32"),
+            (r"*\^G=33:fi=31", "31"),
+        ] {
+            assert_eq!(
+                filename_ls_color_code(b"al", b"alpha\x07", Some(&metadata), spec).as_deref(),
+                Some(expected),
+                "{spec:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn regular_file_color_suffix_keys_accept_escaped_delimiters_and_non_utf8_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let spec = r"fi=31:*\:fi=33:*tag\=end=34:*\xFF=35";
+        for (name, expected) in [
+            (&b"alpha:fi"[..], "33"),
+            (&b"alpha-tag=end"[..], "34"),
+            (&b"alpha\xff"[..], "35"),
+            (&b"alpha.txt"[..], "31"),
+        ] {
+            let path = dir.path().join(std::ffi::OsStr::from_bytes(name));
+            fs::write(&path, b"").expect("write regular-file fixture");
+            let metadata = FilenameMetadata::Filesystem {
+                path,
+                kind: CompletionFileKind::RegularFile,
+            };
+            assert_eq!(
+                filename_ls_color_code(b"al", name, Some(&metadata), spec).as_deref(),
+                Some(expected),
+                "{name:?}"
+            );
+        }
     }
 
     #[test]

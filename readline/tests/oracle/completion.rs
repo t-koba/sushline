@@ -11433,14 +11433,15 @@ fn bash_readline_and_sushline_display_regular_file_suffix_colors() {
     }
 
     let cwd = tempfile::tempdir().expect("temp cwd");
-    for name in ["alpha.tar.gz", "alpha.txt"] {
+    for name in ["alpha.bell\x07", "alpha.tar.gz", "alpha.txt"] {
         fs::write(cwd.path().join(name), b"").expect("write regular-file fixture");
     }
     let keys = b"al\x0f\r";
     let inputrc = r#""\C-o": possible-filename-completions
 set colored-stats on"#;
     // The later, shorter suffix wins for alpha.tar.gz; alpha.txt uses fi.
-    let env = [("LS_COLORS", "*.tar.gz=33:*.gz=32:fi=31")];
+    // The caret key matches a raw BEL, which the listing still spells ^G.
+    let env = [("LS_COLORS", "*.tar.gz=33:*.gz=32:*^G=33:fi=31")];
     let bash = run_bash_readline_with_inputrc_file_and_env_in_dir(keys, inputrc, &env, cwd.path());
     let sushline =
         run_sushline_harness_with_inputrc_and_env_in_dir(keys, inputrc, &env, cwd.path());
@@ -11448,10 +11449,14 @@ set colored-stats on"#;
     for (implementation, output) in [("Bash", &bash), ("Sushline", &sushline)] {
         assert_eq!(
             visible_completion_listing_tokens(output, &listing_prompt, 80),
-            [["alpha.tar.gz", "alpha.txt"]],
+            [["alpha.bell^G", "alpha.tar.gz", "alpha.txt"]],
             "complete regular-file listing for {implementation}: {output:?}"
         );
-        for (name, code) in [("alpha.tar.gz", "32"), ("alpha.txt", "31")] {
+        for (name, code) in [
+            ("alpha.bell^G", "33"),
+            ("alpha.tar.gz", "32"),
+            ("alpha.txt", "31"),
+        ] {
             let expected = format!("\x1b[{code}m{name}\x1b[0m");
             assert!(
                 output.contains(&expected),

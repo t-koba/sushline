@@ -525,14 +525,23 @@ def run(harness):
         for name, target in targets.items():
             (links / name).symlink_to(target)
         # Use the display command, not export-completions, to exercise terminal colors.
+        # Pin directory marking so only visible-stats markers follow the labels.
         inputrc.write_text(
             'set enable-bracketed-paste off\n'
             'set visible-stats on\n'
             'set colored-stats on\n'
+            'set mark-directories off\n'
+            'set mark-symlinked-directories off\n'
             '"\\C-o": possible-completions\n',
             encoding="ascii",
         )
         color_env = {**env, "TERM": "xterm", "LS_COLORS": "ln=target:fi=31:ex=32:di=34:or=35:mi=36"}
+        styles = {
+            "match-dir": "34",
+            "match-exec": "32",
+            "match-file": "31",
+            "match-missing": "35",
+        }
         label = "GNU Readline (colored stats; ln=target)"
         output = gnu_output(measure(label, probe, links, color_env), expected_library)
         check_gnu_colored_listing(
@@ -541,12 +550,7 @@ def run(harness):
             "@",
             label,
             color_env["LS_COLORS"],
-            {
-                "match-dir": "34",
-                "match-exec": "32",
-                "match-file": "31",
-                "match-missing": "35",
-            },
+            expected_styles=styles,
         )
         sushline_label = "Sushline (colored stats; ln=target)"
         sushline_output = measure(sushline_label, harness, links, color_env)
@@ -555,12 +559,7 @@ def run(harness):
             targets,
             "@",
             sushline_label,
-            expected_styles={
-                "match-dir": "34",
-                "match-exec": "32",
-                "match-file": "31",
-                "match-missing": "35",
-            },
+            expected_styles=styles,
         )
 
         directories = root / "escaped-class-color"
@@ -573,6 +572,7 @@ def run(harness):
             directory_env["LS_COLORS"].encode() == b"di=31\x5c:1",
             "Escaped-class LS_COLORS must contain exactly one backslash before the colon",
         )
+        styles = {"match-one": "31:1", "match-two": "31:1"}
         label = "GNU Readline (colored stats; escaped colon in di)"
         output = gnu_output(measure(label, probe, directories, directory_env), expected_library)
         check_gnu_colored_listing(
@@ -581,7 +581,7 @@ def run(harness):
             "/",
             label,
             directory_env["LS_COLORS"],
-            {"match-one": "31:1", "match-two": "31:1"},
+            expected_styles=styles,
         )
         sushline_label = "Sushline (colored stats; escaped colon in di)"
         sushline_output = measure(sushline_label, harness, directories, directory_env)
@@ -590,7 +590,7 @@ def run(harness):
             names,
             "/",
             sushline_label,
-            expected_styles={"match-one": "31:1", "match-two": "31:1"},
+            expected_styles=styles,
         )
 
         suffix_links = root / "ln-target-suffix"
@@ -602,6 +602,7 @@ def run(harness):
             (suffix_links / name).symlink_to(target)
         # Separate target-suffix style from the regular-file class to expose precedence.
         suffix_env = {**color_env, "LS_COLORS": "ln=target:*.txt=32:fi=31"}
+        styles = {"match-class": "31", "match-suffix": "31"}
         label = "GNU Readline (colored stats; ln=target suffix)"
         output = gnu_output(measure(label, probe, suffix_links, suffix_env), expected_library)
         check_gnu_colored_listing(
@@ -610,7 +611,7 @@ def run(harness):
             "@",
             label,
             suffix_env["LS_COLORS"],
-            expected_styles={"match-class": "31", "match-suffix": "31"},
+            expected_styles=styles,
         )
 
         sushline_label = "Sushline (colored stats; ln=target suffix)"
@@ -620,7 +621,7 @@ def run(harness):
             targets,
             "@",
             sushline_label,
-            expected_styles={"match-suffix": "31", "match-class": "31"},
+            expected_styles=styles,
         )
 
         default_links = root / "ln-target-default-directory"
@@ -634,15 +635,6 @@ def run(harness):
         }
         for name, target in targets.items():
             (default_links / name).symlink_to(target)
-        inputrc.write_text(
-            'set enable-bracketed-paste off\n'
-            'set visible-stats on\n'
-            'set colored-stats on\n'
-            'set mark-directories off\n'
-            'set mark-symlinked-directories off\n'
-            '"\\C-o": possible-completions\n',
-            encoding="ascii",
-        )
         for colors, label_suffix in (
             ("ln=target", "absent di"),
             ("ln=target:di=", "empty di"),

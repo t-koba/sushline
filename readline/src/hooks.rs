@@ -101,11 +101,18 @@ pub struct CommandContext<'a> {
     /// Committed undo records, oldest first and next to undo last.
     /// Pending coalesced edits may be absent.
     pub undo_list: &'a [UndoRecord],
-    /// Numeric argument from the invoking key sequence, if any. Name-invoked
-    /// commands and extra-key callbacks receive `None`.
+    /// Numeric argument from the invoking key sequence, if any. `None`
+    /// means no explicit argument was given. An explicit prefix typed
+    /// before `execute-named-command` is preserved through the name prompt,
+    /// so `M-x <name>` reports `None` while `M-1 M-x <name>` reports
+    /// `Some(1)`. Commands run via
+    /// [`CommandEditor::invoke_application_command`] and extra-key
+    /// callbacks receive `None`.
     pub argument: Option<i32>,
-    /// Key sequence that invoked this command. Name-invoked commands receive an
-    /// empty slice, as do extra-key callbacks.
+    /// Key sequence that invoked this command. Commands run from
+    /// `execute-named-command` receive an empty slice, as do commands run
+    /// via [`CommandEditor::invoke_application_command`] and extra-key
+    /// callbacks.
     pub key: &'a [u8],
     /// Effective Emacs or vi editing mode. The keymap separately identifies
     /// the active binding map, including vi insert or command mode.

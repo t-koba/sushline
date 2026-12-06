@@ -303,7 +303,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_set_keyboard_input_timeout`, `rl_set_timeout`, `rl_clear_timeout`, `rl_timeout_remaining` | `keyseq-timeout` controls key fallback; blocking reads and host sessions use per-read timeout/deadline APIs and `next_timeout`, not process-global timeout state | [variables](readline/tests/variables.rs), [sessions](readline/tests/session.rs) |
 | `rl_num_chars_to_read` | No process-global counterpart: `Editor::read_line_with_byte_count`, `Editor::start_read_line_with_byte_count`, and `SuspendedReadLine::start_nested_read_line_with_byte_count` provide a one-shot positive raw-byte threshold, unlike GNU's character count. | [sessions](readline/tests/session.rs) |
 | `rl_executing_keyseq` | Raw `ReadLineSnapshot::executing_key_sequence` between dispatches; `CommandContext` exposes the invocation key during callbacks | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) |
-| `rl_numeric_arg`, `rl_explicit_arg` | `CommandContext.argument` carries the optional value into key-invoked commands; `ReadLineSnapshot::runtime_flags` reports a pending argument. There is no separate GNU-style explicit-argument flag. | [application commands](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
+| `rl_numeric_arg`, `rl_explicit_arg` | `CommandContext.argument` carries the optional value into key-invoked commands, including through `execute-named-command` (`M-x <name>` reports `None`, `M-1 M-x <name>` reports `Some(1)`); commands run via `CommandEditor::invoke_application_command` and `Hooks::on_command_key` callbacks receive `None`. `ReadLineSnapshot::runtime_flags` reports a pending argument. There is no separate GNU-style explicit-argument flag. | [application commands](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_input_available_hook`, `rl_event_hook`, `rl_timeout_event_hook`, `rl_signal_event_hook` | `Hooks` notifications with explicit event and deadline semantics | [hooks](readline/tests/hooks.rs), [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs) |
 | `rl_save_state`, `rl_restore_state` | Single-use `SavedReadLineState` checkpoints for active-read semantics; `SuspendedReadLine` separately owns nested-read queues and terminal state | [sessions](readline/tests/session.rs) |
 | `rl_readline_state` | Typed `ReadLineSnapshot::runtime_flags`, plus the existing active mode, keymap, and pending-key views | [sessions](readline/tests/session.rs) |
@@ -498,9 +498,12 @@ later operations until `Hooks::on_command_key` receives one raw input byte or
 EOF and its operations run. A completion listing uses the current completion
 hooks and the editor's default or custom display; a configured pager suspends
 later operations until dismissed, but listing does not ask for confirmation.
-Name-invoked commands and key callbacks see the current editing state with no
-numeric argument and an empty invocation key. EOF answers only the request; it
-is not line EOF.
+Commands run via `CommandEditor::invoke_application_command` and key callbacks
+see the current editing state with no numeric argument and an empty invocation
+key. Commands run from `execute-named-command` keep an explicit prefix as
+their numeric argument (`M-x <name>` reports `None`, `M-1 M-x <name>` reports
+`Some(1)`) and likewise use an empty invocation key. EOF answers only the
+request; it is not line EOF.
 `Editor::read_line` uses its normal terminal driver, and `ReadLineSession`
 reports the requesting name through `pending_command_key_request` and takes
 input through `feed`. Subsequent bytes remain available for normal dispatch,

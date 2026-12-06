@@ -374,6 +374,47 @@ fn blocking_request_observes_current_context_and_keeps_the_batch_tail() {
 }
 
 #[test]
+fn named_command_preserves_explicit_numeric_argument() {
+    #[derive(Default)]
+    struct Probe {
+        arguments: Vec<Option<i32>>,
+    }
+
+    impl Hooks for Probe {
+        fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+            vec![b"ask".to_vec()]
+        }
+
+        fn on_command(&mut self, ctx: CommandContext<'_>, _: &mut CommandEditor) {
+            assert_eq!(ctx.command, "ask");
+            assert!(ctx.key.is_empty());
+            self.arguments.push(ctx.argument);
+        }
+    }
+
+    fn run(input: &[u8]) -> Vec<Option<i32>> {
+        let config = Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(
+            config,
+            MemoryTerminal::with_events(vec![bytes(input)]),
+            History::new(),
+        );
+        let mut hooks = Probe::default();
+        assert_eq!(
+            editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+            ReadlineResult::Line(Vec::new())
+        );
+        hooks.arguments
+    }
+
+    assert_eq!(run(b"\x1bxask\r\r"), vec![None]);
+    assert_eq!(run(b"\x1b1\x1bxask\r\r"), vec![Some(1)]);
+}
+
+#[test]
 fn session_exposes_nested_requests_and_acceptance_discards_all_suspended_operations() {
     struct Chain;
     impl Hooks for Chain {

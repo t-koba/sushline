@@ -102,11 +102,17 @@ span. With `ln=target`, the GNU Readline 8.3 p6 fixture checks `di` for a
 directory target, `ex` for an executable regular file, `fi` for a non-executable
 regular file, and `or` for a missing target of an existing link. Sushline uses
 only these target classes and leaves unsupported or unreadable targets
-uncolored. Portable annotations opt in with
+uncolored. The fixture also checks that suffix entries do not recolor the
+target: with `ln=target:*.txt=32:fi=31`, both a `.txt` target and a
+non-matching target use `fi=31`. When `di` is absent, a directory target uses
+the `01;34` directory default; an explicitly empty `di=` keeps an empty SGR
+value, and a regular-file target with no `fi` stays uncolored. Portable
+annotations opt in with
 `CompletionFileKind::SymlinkWithTarget { target }` and a `SymlinkTargetKind`;
 `Symlink { to_directory }` supplies no color target, and annotated links never
 consult the filesystem. Both annotations keep the `@` marker, and a `Directory`
-target follows the same slash rules as `Symlink { to_directory: true }`.
+target follows the same slash rules as `Symlink { to_directory: true }` and the
+same absent/empty `di` distinction.
 For non-suffix class values, the guarded GNU Readline 8.3 p6 listing fixture
 asserts that `di=31\:1` uses SGR `31:1` and still accepts `probe ./mat`; this
 does not establish decoding of other value escapes. For filesystem candidates

@@ -616,7 +616,14 @@ pub(super) fn filename_ls_color_code(
             _ => SymlinkTargetKind::read_target(path?)?,
         };
         // Use the target's type style, not a pattern on the link's name.
-        return ls_color_type_code(colors, target.color_class()).filter(|color| color != "target");
+        let target_kind = target.color_class();
+        let color = ls_color_type_code(colors, target_kind);
+        if color.as_deref() == Some("target") {
+            return None;
+        }
+        // Pinned GNU Readline 8.3 p6 uses the default directory style when
+        // `di` is absent; an explicitly empty class stays empty.
+        return color.or_else(|| (target_kind == "di").then(|| "01;34".to_string()));
     }
     color.or_else(|| match kind {
         "di" => Some("01;34".to_string()),
@@ -1633,6 +1640,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn annotated_directory_target_uses_the_measured_default_directory_color() {
+        use CompletionFileKind::SymlinkWithTarget;
+        use SymlinkTargetKind::{Directory, RegularFile};
+
+        let name = b"virtual-link";
+        let color = |kind, spec| {
+            let candidate = CompletionCandidate::with_file_kind(name.to_vec(), None, kind);
+            let metadata = candidate.filename_metadata();
+            filename_ls_color_code(b"vi", name, metadata, spec)
+        };
+        let directory = SymlinkWithTarget { target: Directory };
+        assert_eq!(color(directory, "ln=target").as_deref(), Some("01;34"));
+        assert_eq!(color(directory, "ln=target:di=").as_deref(), Some(""));
+        assert_eq!(color(directory, "ln=target:di=34").as_deref(), Some("34"));
+        assert_eq!(
+            color(
+                SymlinkWithTarget {
+                    target: RegularFile,
+                },
+                "ln=target",
+            ),
+            None
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn filesystem_symlink_target_colors_require_a_measured_target_class() {
@@ -1665,6 +1698,19 @@ mod tests {
                 filename_ls_color_code(b"mat", &replacement, None, LINK_TARGET_COLORS).as_deref(),
                 expected,
                 "{name}"
+            );
+        }
+        for (name, spec, expected) in [
+            ("match-dir", "ln=target", Some("01;34")),
+            ("match-dir", "ln=target:di=", Some("")),
+            ("match-file", "ln=target", None),
+        ] {
+            let replacement =
+                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                expected,
+                "{name} with LS_COLORS={spec:?}"
             );
         }
     }

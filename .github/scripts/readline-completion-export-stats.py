@@ -57,7 +57,9 @@ def gnu_records(stdout, expected_library):
     return gnu_output(stdout, expected_library).partition(b"\r\n")[2]
 
 
-def check_gnu_colored_listing(output, names, marker, label, colors, expected_styles=None):
+def check_gnu_colored_listing(
+    output, names, marker, label, colors, expected_styles=None, expected_unstyled=(),
+):
     prompt = output.rfind(b"probe> ")
     require(prompt >= 0, f"{label}: missing GNU prompt before listing")
     listing_start = prompt + len(b"probe> ")
@@ -84,6 +86,9 @@ def check_gnu_colored_listing(output, names, marker, label, colors, expected_sty
     for name, style in (expected_styles or {}).items():
         sequence = f"\x1b[{style}m{name}\x1b[0m".encode()
         require(sequence in listing, f"{label}: {name} did not use measured style {style!r}")
+    for name in expected_unstyled:
+        styled_name = rb"\x1b\[[0-?]*m" + re.escape(name.encode()) + rb"\x1b\[0m"
+        require(not re.search(styled_name, listing), f"{label}: {name} was unexpectedly styled")
 
 
 def check_sushline_colored_listing(
@@ -576,7 +581,14 @@ def run(harness):
         suffix_env = {**color_env, "LS_COLORS": "ln=target:*.txt=32:fi=31"}
         label = "GNU Readline (colored stats; ln=target suffix)"
         output = gnu_output(measure(label, probe, suffix_links, suffix_env), expected_library)
-        check_gnu_colored_listing(output, targets, "@", label, suffix_env["LS_COLORS"])
+        check_gnu_colored_listing(
+            output,
+            targets,
+            "@",
+            label,
+            suffix_env["LS_COLORS"],
+            expected_styles={"match-class": "31", "match-suffix": "31"},
+        )
 
         sushline_label = "Sushline (colored stats; ln=target suffix)"
         sushline_output = measure(sushline_label, harness, suffix_links, suffix_env)
@@ -617,7 +629,20 @@ def run(harness):
             output = gnu_output(
                 measure(label, probe, default_links, default_env), expected_library
             )
-            check_gnu_colored_listing(output, targets, "@", label, colors)
+            directory_styles = (
+                {"match-dir-one": "01;34", "match-dir-two": "01;34"}
+                if colors == "ln=target"
+                else {"match-dir-one": "", "match-dir-two": ""}
+            )
+            check_gnu_colored_listing(
+                output,
+                targets,
+                "@",
+                label,
+                colors,
+                expected_styles=directory_styles,
+                expected_unstyled=("match-file",),
+            )
             sushline_label = f"Sushline (colored stats; ln=target {label_suffix})"
             sushline_output = measure(sushline_label, harness, default_links, default_env)
             check_sushline_colored_listing(
@@ -625,12 +650,8 @@ def run(harness):
                 targets,
                 "@",
                 sushline_label,
-                expected_unstyled=targets if colors == "ln=target" else (),
-                expected_styles=(
-                    {"match-dir-one": "", "match-dir-two": ""}
-                    if colors == "ln=target:di="
-                    else {}
-                ),
+                expected_unstyled=("match-file",),
+                expected_styles=directory_styles,
             )
 
         if matrix_errors:

@@ -1122,7 +1122,7 @@ fn run_bash_interactive_after_ctrl_c_once_with_inputrc(inputrc: &str, keys: &[u8
             ("SUSHLINE_READY1>", keys),
             (
                 "SUSHLINE_READY2>",
-                b"printf 'SUSHLINE_ACCEPTED:ok\\n'\r".as_slice(),
+                b"printf 'SUSHLINE_ACCEPTED:%s\\n' ok\r".as_slice(),
             ),
         ],
         "SUSHLINE_ACCEPTED:ok",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record how many bytes Readline 8.3-p6 accepts with rl_num_chars_to_read=2."""
+"""Record line-buffer bytes with rl_num_chars_to_read=2 on Readline 8.3-p6."""
 
 import os
 from pathlib import Path
@@ -12,6 +12,67 @@ import tty
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
+
+
+def run_probe_case(probe, env, fed, case, expected_library):
+    """Run one bounded PTY probe process and return its line-buffer bytes."""
+    require(len(fed) <= 16, f"Refusing unbounded PTY input for case {case!r}")
+    master, slave = os.openpty()
+    try:
+        tty.setraw(slave)
+        require(os.write(master, fed) == len(fed), f"Incomplete PTY input for case {case!r}")
+        result = subprocess.run(
+            [probe],
+            stdin=slave,
+            capture_output=True,
+            timeout=10,
+            env=env,
+        )
+    except subprocess.TimeoutExpired as error:
+        print(f"GNU Readline num-chars-to-read [{case}]: timeout\nstdout={error.stdout!r}\nstderr={error.stderr!r}")
+        raise SystemExit(f"GNU Readline num-chars-to-read probe did not finish for case {case!r}") from None
+    finally:
+        os.close(slave)
+        os.close(master)
+    print(
+        f"GNU Readline num-chars-to-read [{case}]: exit={result.returncode}\n"
+        f"stdout={result.stdout!r}\nstderr={result.stderr!r}"
+    )
+    require(result.returncode == 0, f"GNU Readline num-chars-to-read probe failed for case {case!r}")
+    require(len(result.stdout) <= 8192, f"Unbounded probe output for case {case!r}")
+    lines = result.stdout.splitlines()
+    require(
+        len(lines) >= 2 and lines[0] == b"readline_release=8.3",
+        f"Missing GNU Readline runtime identity or unexpected version for case {case!r}",
+    )
+    key, _, loaded = lines[1].partition(b"=")
+    require(
+        key == b"readline_library"
+        and loaded
+        and Path(os.fsdecode(loaded)).resolve() == expected_library,
+        f"The probe did not load the pinned GNU Readline library for case {case!r}",
+    )
+    multibyte_line = next(
+        (line for line in lines if line.startswith(b"readline_multibyte_max=")),
+        None,
+    )
+    require(
+        multibyte_line is not None
+        and int(multibyte_line.partition(b"=")[2]) > 1,
+        f"The probe did not activate a multibyte LC_CTYPE locale for case {case!r}: {result.stdout!r}",
+    )
+    length_match = re.search(rb"accepted_length=([0-9]+)\n", result.stdout)
+    hex_match = re.search(rb"accepted_hex=([0-9a-f]*)\n", result.stdout)
+    require(
+        length_match is not None and hex_match is not None,
+        f"Missing accepted line-buffer length/hex report for case {case!r}: {result.stdout!r}",
+    )
+    accepted = bytes.fromhex(hex_match.group(1).decode("ascii"))
+    require(
+        len(accepted) == int(length_match.group(1)),
+        f"Inconsistent accepted line-buffer length and hex for case {case!r}: {result.stdout!r}",
+    )
+    return accepted
 
 
 def run():
@@ -72,66 +133,42 @@ def run():
             encoding="ascii",
         )
         env["INPUTRC"] = str(inputrc)
-        master, slave = os.openpty()
-        try:
-            tty.setraw(slave)
-            fed = "あい".encode("utf-8") + b"Z\r"
-            require(os.write(master, fed) == len(fed), "Incomplete PTY input")
-            result = subprocess.run(
-                [probe],
-                stdin=slave,
-                capture_output=True,
-                timeout=10,
-                env=env,
-            )
-        except subprocess.TimeoutExpired as error:
-            print(f"GNU Readline num-chars-to-read: timeout\nstdout={error.stdout!r}\nstderr={error.stderr!r}")
-            raise SystemExit("GNU Readline num-chars-to-read probe did not finish") from None
-        finally:
-            os.close(slave)
-            os.close(master)
+        # Case 1: multibyte prefix. Raw PTY input bytes are the UTF-8
+        # encoding of U+3042 U+3044 followed by "Z" and CR; the reported
+        # values below are line-buffer bytes, not raw input byte counts.
+        multibyte_fed = "あい".encode("utf-8") + b"Z\r"
+        multibyte_accepted = run_probe_case(
+            probe, env, multibyte_fed, "multibyte-prefix", expected_library
+        )
+        require(
+            multibyte_accepted == bytes.fromhex("e381"),
+            f"Unexpected line-buffer bytes for multibyte-prefix case: {multibyte_accepted.hex()!r}",
+        )
+        print("Readline 8.3-p6: pinned linkage verified; num-chars-to-read observation recorded [multibyte-prefix]")
         print(
-            f"GNU Readline num-chars-to-read: exit={result.returncode}\n"
-            f"stdout={result.stdout!r}\nstderr={result.stderr!r}"
+            "num_chars_to_read observation [multibyte-prefix]: "
+            f"rl_num_chars_to_read=2 fed_raw_hex={multibyte_fed.hex()} "
+            f"accepted_line_buffer_length={len(multibyte_accepted)} "
+            f"accepted_line_buffer_hex={multibyte_accepted.hex()}"
         )
-        require(result.returncode == 0, "GNU Readline num-chars-to-read probe failed")
-        lines = result.stdout.splitlines()
-        require(
-            len(lines) >= 2 and lines[0] == b"readline_release=8.3",
-            "Missing GNU Readline runtime identity or unexpected version",
+        # Case 2: control prefix. Raw PTY input bytes are C-a (0x01),
+        # "a", "b", and CR; C-a moves point without inserting line-buffer
+        # bytes. Report the resulting line-buffer bytes without asserting
+        # their value: this measures whether the non-inserting byte counts
+        # toward the rl_num_chars_to_read cutoff.
+        control_fed = b"\x01ab\r"
+        control_accepted = run_probe_case(
+            probe, env, control_fed, "control-prefix", expected_library
         )
-        key, _, loaded = lines[1].partition(b"=")
-        require(
-            key == b"readline_library"
-            and loaded
-            and Path(os.fsdecode(loaded)).resolve() == expected_library,
-            "The probe did not load the pinned GNU Readline library",
+        print("Readline 8.3-p6: pinned linkage verified; num-chars-to-read observation recorded [control-prefix]")
+        # Measurement-only for the control-prefix case: report the
+        # line-buffer bytes without asserting which value is expected.
+        print(
+            "num_chars_to_read observation [control-prefix]: "
+            f"rl_num_chars_to_read=2 fed_raw_hex={control_fed.hex()} "
+            f"accepted_line_buffer_length={len(control_accepted)} "
+            f"accepted_line_buffer_hex={control_accepted.hex()}"
         )
-        multibyte_line = next(
-            (line for line in lines if line.startswith(b"readline_multibyte_max=")),
-            None,
-        )
-        require(
-            multibyte_line is not None
-            and int(multibyte_line.partition(b"=")[2]) > 1,
-            f"The probe did not activate a multibyte LC_CTYPE locale: {result.stdout!r}",
-        )
-        # Measurement-only: report the accepted raw length and hex without
-        # asserting which bytes Readline accepted yet.
-        length_match = re.search(rb"accepted_length=([0-9]+)\n", result.stdout)
-        hex_match = re.search(rb"accepted_hex=([0-9a-f]*)\n", result.stdout)
-        require(
-            length_match is not None and hex_match is not None,
-            f"Missing accepted length/hex report: {result.stdout!r}",
-        )
-        accepted = bytes.fromhex(hex_match.group(1).decode("ascii"))
-        require(
-            len(accepted) == int(length_match.group(1)),
-            f"Inconsistent accepted length and hex: {result.stdout!r}",
-        )
-        print("Readline 8.3-p6: pinned linkage verified; num-chars-to-read observation recorded")
-        # Record the observation without asserting which input bytes were accepted.
-        print(f"num_chars_to_read observation: requested=2 accepted_length={len(accepted)} accepted_hex={accepted.hex()}")
 
 
 if __name__ == "__main__":

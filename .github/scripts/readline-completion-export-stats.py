@@ -57,12 +57,20 @@ def gnu_records(stdout, expected_library):
     return gnu_output(stdout, expected_library).partition(b"\r\n")[2]
 
 
-def check_gnu_colored_listing(output, names, marker, label, colors):
-    # Skip the initial input line and stop at the start of the prompt redraw line.
-    after_input = output.partition(b"\n")[2]
-    redraw = re.search(rb"(?m)^(?:\r|\x1b\[[0-?]*[ -/]*[@-~])*probe> ", after_input)
-    require(redraw, f"{label}: missing prompt redraw after listing")
-    listing = after_input[:redraw.start()]
+def check_gnu_colored_listing(output, names, marker, label, colors, expected_styles=None):
+    prompt = output.rfind(b"probe> ")
+    require(prompt >= 0, f"{label}: missing GNU prompt before listing")
+    listing_start = prompt + len(b"probe> ")
+    line_break = next(
+        (
+            ending
+            for ending in (b"\r\n", b"\n")
+            if output.startswith(ending, listing_start)
+        ),
+        None,
+    )
+    require(line_break, f"{label}: missing line break before listing")
+    listing = output[listing_start + len(line_break):]
     print(f"{label}: LS_COLORS={colors!r} listing={listing!r}")
     # Ignore CSI parameters, including colons, when checking the visible listing.
     # Match literal `targetm` first so CSI doesn't consume just its initial `t`.
@@ -73,6 +81,9 @@ def check_gnu_colored_listing(output, names, marker, label, colors):
         sorted(visible) in (expected, [b"./" + name for name in expected]),
         f"{label}: unexpected listing candidates {visible!r}",
     )
+    for name, style in (expected_styles or {}).items():
+        sequence = f"\x1b[{style}m{name}\x1b[0m".encode()
+        require(sequence in listing, f"{label}: {name} did not use measured style {style!r}")
 
 
 def sushline_records(stdout):
@@ -496,7 +507,19 @@ def run(harness):
         color_env = {**env, "TERM": "xterm", "LS_COLORS": "ln=target:fi=31:ex=32:di=34:or=35:mi=36"}
         label = "GNU Readline (colored stats; ln=target)"
         output = gnu_output(measure(label, probe, links, color_env), expected_library)
-        check_gnu_colored_listing(output, targets, "@", label, color_env["LS_COLORS"])
+        check_gnu_colored_listing(
+            output,
+            targets,
+            "@",
+            label,
+            color_env["LS_COLORS"],
+            {
+                "match-dir": "34",
+                "match-exec": "32",
+                "match-file": "31",
+                "match-missing": "35",
+            },
+        )
 
         directories = root / "escaped-class-color"
         directories.mkdir()

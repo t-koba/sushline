@@ -502,6 +502,34 @@ editor.set_line_hinter(|line, point, history| {
 let _ = editor.read_line(Prompt::new("> "), &mut ());
 ```
 
+### Custom redisplay
+
+`Editor::set_redisplay_callback` replaces built-in prompt and line rendering
+on editor-owned redraws, including blocking reads and `ReadLineSession`. The
+callback sees raw line bytes and byte point (including cursor-only moves) with
+the effective prompt, and draws only through `RedisplayIo`; it cannot take over
+input or terminal-mode lifecycle. Blocking reads keep the editor's event loop,
+while a host-driven session still receives events from its caller. The callback
+bypasses the line highlighter and hinter for the replaced redraw without
+changing accepted bytes. The callback owns the full prompt-and-line frame,
+including for reads whose prompt was already displayed; emit any prompt text
+you want to keep. Clear it with `clear_redisplay_callback` to restore built-in
+rendering.
+
+```rust,no_run
+use sushline::readline::{
+    Config, Editor, History, Prompt, RedisplayFrame, Terminal,
+};
+
+let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
+editor.set_redisplay_callback(|ctx, mut io| {
+    io.write("[app] ")?;
+    io.write_bytes(ctx.line)?;
+    Ok(RedisplayFrame::single_line())
+});
+let _ = editor.read_line(Prompt::new("> "), &mut ());
+```
+
 On Unix, the built-in terminal restores terminal/signal state and, by default,
 re-delivers an actually caught SIGINT to the saved disposition, including fatal
 `SIG_DFL`.

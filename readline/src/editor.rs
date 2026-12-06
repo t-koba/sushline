@@ -5,6 +5,7 @@ use crate::hooks::{HighlightSpan, HistoryExpansionContext, Hooks, LineHint};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser, discover_inputrc_path};
 use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapError, KeyMapName, KeySequence};
 use crate::prompt::Prompt;
+use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
 use crate::state::*;
 use crate::terminal::{SigintPolicy, TerminalEvent, TerminalIo, TerminalSize, escape};
 use crate::variables::{BellKind, BoolVariable, Variables};
@@ -131,6 +132,7 @@ where
     // Accessed only through `get_mut`; these mutexes keep Send-only callbacks Sync.
     pub(crate) line_highlighter: Option<Mutex<Box<LineHighlighter>>>,
     pub(crate) line_hinter: Option<Mutex<Box<LineHinter<H>>>>,
+    pub(crate) redisplay_callback: Option<Mutex<Box<RedisplayCallback<T>>>>,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
@@ -202,6 +204,7 @@ where
             variables,
             line_highlighter: None,
             line_hinter: None,
+            redisplay_callback: None,
             pending_initial_line: None,
             history_expansion_state: HistoryExpansionState::new(),
             kill_ring: Vec::new(),
@@ -294,6 +297,53 @@ where
     /// Clear the optional edit-line hinter.
     pub fn clear_line_hinter(&mut self) {
         self.line_hinter = None;
+    }
+
+    /// Set a per-editor callback that replaces built-in prompt/line rendering.
+    ///
+    /// The editor owns redisplay, terminal lifecycle, editing, and acceptance.
+    /// Blocking reads keep the editor's event loop; host-driven sessions keep
+    /// the caller's event loop and event feeding. In either path, the editor
+    /// clears the previous frame, invokes the callback with
+    /// the raw line bytes and byte point (including cursor-only moves), the
+    /// mark, the effective prompt text and width, a `line_is_hidden` flag for
+    /// search and named-command overlays, and the usable terminal dimensions,
+    /// then records the returned [`RedisplayFrame`] and flushes. There is no
+    /// process-global state.
+    ///
+    /// The callback draws only through [`RedisplayIo`]; it cannot read events
+    /// or change terminal modes. A frame whose cursor row lies beyond its last
+    /// row is reported as an I/O error, never a panic. Completion listings,
+    /// session messages, and diagnostics retain their existing output handling;
+    /// the callback replaces only the edit frame and does not render those
+    /// outputs. Echo-area messages appear through the effective prompt. The
+    /// replacement bypasses the configured line highlighter and hinter
+    /// for the replaced redraw, without changing the accepted bytes.
+    ///
+    /// The callback is owned by this editor, may run repeatedly during redraw,
+    /// and must be `Send + 'static`. It is stored behind a mutex like the
+    /// line highlighter, preserving `Editor`'s `Send` and `Sync` traits when
+    /// the terminal backend supports them. Clear it with
+    /// [`Self::clear_redisplay_callback`].
+    pub fn set_redisplay_callback(
+        &mut self,
+        callback: impl FnMut(
+            RedisplayContext<'_>,
+            RedisplayIo<'_, T>,
+        ) -> std::io::Result<RedisplayFrame>
+        + Send
+        + 'static,
+    ) {
+        self.redisplay_callback = Some(Mutex::new(Box::new(callback)));
+    }
+
+    /// Clear the optional redisplay replacement and restore built-in rendering.
+    pub fn clear_redisplay_callback(&mut self) {
+        self.redisplay_callback = None;
+    }
+
+    pub(crate) fn has_redisplay_callback(&self) -> bool {
+        self.redisplay_callback.is_some()
     }
 
     /// Returns the current SIGINT and unquoted Ctrl-C policy.
@@ -600,6 +650,20 @@ where
         &mut self,
         state: &mut EditorState,
     ) -> Result<(), ReadlineError> {
+        // A replacement owns prompt rendering, so never reprint the built-in
+        // prompt here; clear the custom frame and echo the interrupt instead.
+        // The continuing read redraws through the callback afterwards.
+        if self.has_redisplay_callback() {
+            if state.display.rendered_cursor_row > 0 {
+                self.terminal.move_up(state.display.rendered_cursor_row)?;
+            }
+            self.terminal.move_to_column(0)?;
+            self.terminal.clear_to_screen_end()?;
+            self.terminal.write("^C\r\n")?;
+            self.terminal.flush()?;
+            Self::reset_display_frame(state);
+            return Ok(());
+        }
         if state.display.rendered_cursor_row > 0 {
             self.terminal.move_up(state.display.rendered_cursor_row)?;
         }
@@ -610,8 +674,7 @@ where
             .write_bytes(&crate::buffer::rendered_string_to_bytes(&prompt))?;
         self.terminal.write("^C\r\n")?;
         self.terminal.flush()?;
-        state.display.rendered_rows = 0;
-        state.display.rendered_cursor_row = 0;
+        Self::reset_display_frame(state);
         Ok(())
     }
 

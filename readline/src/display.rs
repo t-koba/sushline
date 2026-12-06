@@ -14,6 +14,7 @@ use crate::editor::{Editor, ReadlineError};
 use crate::hooks::{HighlightSpan, LineHint, is_valid_sgr};
 use crate::keymap::KeyMapName;
 use crate::prompt::Prompt;
+use crate::redisplay::{RedisplayContext, RedisplayIo};
 use crate::state::{EditorState, RenderedLineHint, SearchDirection};
 use crate::terminal::{TerminalIo, TerminalSize, escape};
 use crate::variables::BoolVariable;
@@ -180,6 +181,7 @@ where
         }
         state.display.rendered_rows = rows;
         state.display.rendered_cursor_row = rows;
+        state.display.has_rendered_frame = true;
     }
 
     pub(crate) fn effective_prompt(&self, state: &EditorState) -> (String, usize) {
@@ -337,6 +339,70 @@ where
         self.render_line_with_hint(state, false)
     }
 
+    /// Clear the previous frame and invoke the redisplay replacement callback.
+    ///
+    /// The callback replaces built-in prompt/line rendering only; completion
+    /// listings, host-posted session messages, and diagnostics use their
+    /// existing output paths. Echo-area messages appear through the effective
+    /// prompt. The configured line highlighter and hinter are bypassed for
+    /// this redraw. An invalid frame (cursor beyond the last row) is an I/O
+    /// error, never a panic.
+    fn render_with_redisplay_callback(&mut self, state: &mut EditorState) -> io::Result<()> {
+        let cursor_row = self.current_frame_cursor_row(state);
+        if state.display.has_rendered_frame || state.display.rendered_rows > 0 || cursor_row > 0 {
+            if cursor_row > 0 {
+                self.terminal.move_up(cursor_row)?;
+            }
+            self.terminal.move_to_column(0)?;
+            if state.display.has_rendered_frame
+                && state.display.rendered_rows == 0
+                && cursor_row == 0
+            {
+                self.terminal.clear_after_cursor()?;
+            } else {
+                self.terminal.clear_to_screen_end()?;
+            }
+        }
+        self.terminal.move_to_column(0)?;
+        let (prompt, prompt_width) = self.effective_prompt(state);
+        let terminal_size = self.usable_terminal_size();
+        let line_is_hidden = state.line_is_hidden();
+        let point = state.buffer.point();
+        let mark = state.mark;
+        let frame = {
+            let line: &[u8] = state.buffer.as_bytes();
+            let context = RedisplayContext {
+                line,
+                point,
+                mark,
+                prompt: &prompt,
+                prompt_width,
+                line_is_hidden,
+                terminal_size,
+            };
+            let slot = self
+                .redisplay_callback
+                .as_mut()
+                .expect("redisplay callback checked before rendering");
+            let callback = slot
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let io = RedisplayIo::new(&mut self.terminal);
+            callback(context, io)?
+        };
+        if frame.cursor_row > frame.last_row {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "redisplay cursor row exceeds last rendered row",
+            ));
+        }
+        state.display.rendered_rows = frame.last_row;
+        state.display.rendered_cursor_row = frame.cursor_row;
+        state.display.has_rendered_frame = true;
+        state.display.horizontal = horizontal::HorizontalViewport::default();
+        self.terminal.flush()
+    }
+
     fn render_line_with_hint(
         &mut self,
         state: &mut EditorState,
@@ -344,6 +410,9 @@ where
     ) -> io::Result<()> {
         state.display.line_hint = None;
         state.display.pending_text = false;
+        if self.has_redisplay_callback() {
+            return self.render_with_redisplay_callback(state);
+        }
         let cursor_row = self.current_frame_cursor_row(state);
         if state.display.rendered_rows > 0 || cursor_row > 0 {
             if cursor_row > 0 {
@@ -384,6 +453,7 @@ where
                 state.display.rendered_rows = self.measure_terminal_output(&output, columns).0;
                 state.display.rendered_cursor_row = state.display.rendered_rows;
                 self.terminal.move_to_column(column as u16)?;
+                state.display.has_rendered_frame = true;
                 return self.terminal.flush();
             }
             self.terminal
@@ -401,6 +471,7 @@ where
             state.display.rendered_cursor_row = state.display.rendered_rows;
             self.terminal
                 .move_to_column((prompt_width % columns.max(1)) as u16)?;
+            state.display.has_rendered_frame = true;
             return self.terminal.flush();
         }
         let mut highlights = self.line_highlights(state);
@@ -426,6 +497,7 @@ where
             &highlights,
             hint_suffix.as_deref().unwrap_or_default(),
         )?;
+        state.display.has_rendered_frame = true;
         state.display.line_hint = hint_suffix.map(|suffix| RenderedLineHint {
             source_line: state.buffer.as_bytes().to_vec(),
             source_point: state.buffer.point(),
@@ -500,12 +572,19 @@ where
         state: &mut EditorState,
     ) -> io::Result<()> {
         let cursor_row = self.current_frame_cursor_row(state);
-        if state.display.rendered_rows > 0 || cursor_row > 0 {
+        if state.display.has_rendered_frame || state.display.rendered_rows > 0 || cursor_row > 0 {
             if cursor_row > 0 {
                 self.terminal.move_up(cursor_row)?;
             }
             self.terminal.move_to_column(0)?;
-            self.terminal.clear_to_screen_end()?;
+            if state.display.has_rendered_frame
+                && state.display.rendered_rows == 0
+                && cursor_row == 0
+            {
+                self.terminal.clear_after_cursor()?;
+            } else {
+                self.terminal.clear_to_screen_end()?;
+            }
             self.terminal.flush()?;
         }
         Self::reset_display_frame(state);
@@ -524,6 +603,7 @@ where
     pub(crate) fn reset_display_frame(state: &mut EditorState) {
         state.display.rendered_rows = 0;
         state.display.rendered_cursor_row = 0;
+        state.display.has_rendered_frame = false;
     }
 
     pub(crate) fn write_tracked_newline(&mut self, state: &mut EditorState) -> io::Result<()> {
@@ -648,15 +728,13 @@ where
             self.terminal.clear_after_cursor()?;
         }
         self.terminal.flush()?;
-        state.display.rendered_rows = 0;
-        state.display.rendered_cursor_row = 0;
+        Self::reset_display_frame(state);
         Ok(())
     }
 
     pub(crate) fn clear_display_and_reset(&mut self, state: &mut EditorState) -> io::Result<()> {
         self.terminal.clear_display()?;
-        state.display.rendered_rows = 0;
-        state.display.rendered_cursor_row = 0;
+        Self::reset_display_frame(state);
         Ok(())
     }
 
@@ -817,6 +895,11 @@ where
         state: &mut EditorState,
         inserted: &str,
     ) -> Result<(), ReadlineError> {
+        // Built-in blink geometry assumes built-in rendering; a replacement
+        // owns cursor placement, so there is nothing to blink against.
+        if self.has_redisplay_callback() {
+            return Ok(());
+        }
         if !inserted.ends_with(')') {
             return Ok(());
         }
@@ -906,8 +989,7 @@ where
             self.terminal.move_up(match_row as u16)?;
             self.terminal.move_to_column(0)?;
             self.terminal.clear_to_screen_end()?;
-            state.display.rendered_rows = 0;
-            state.display.rendered_cursor_row = 0;
+            Self::reset_display_frame(state);
             self.render(state)?;
             return Ok(());
         }

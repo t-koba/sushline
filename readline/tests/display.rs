@@ -611,3 +611,101 @@ fn horizontal_search_prompt_uses_absolute_columns_for_repeated_tabs() {
         "both TABs must use the cumulative physical column"
     );
 }
+
+#[test]
+fn redisplay_callback_clears_previous_single_row_before_redraw() {
+    use readline::{RedisplayFrame, RedisplayIo};
+    use std::sync::{Arc, Mutex};
+
+    let calls = Arc::new(Mutex::new(0));
+    let callback_calls = calls.clone();
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"abc".to_vec()),
+        TerminalEvent::Bytes(vec![0x01]), // Ctrl-A
+        TerminalEvent::Bytes(vec![0x0b]), // Ctrl-K
+        TerminalEvent::Bytes(vec![b'\r']),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_, MemoryTerminal>| {
+        *callback_calls.lock().unwrap() += 1;
+        io.write_bytes(ctx.line)?;
+        Ok(RedisplayFrame::single_line())
+    });
+
+    assert_eq!(
+        line.read_line(Prompt::new("DEFAULT> "), &mut ()).unwrap(),
+        ReadlineResult::Line(Vec::new())
+    );
+    let calls = *calls.lock().unwrap();
+    assert!(calls >= 4, "expected multiple redraws, got {calls}");
+    assert!(
+        line.terminal().cleared_lines >= calls - 1,
+        "each redraw after the first must clear the previous single-row frame"
+    );
+}
+
+#[test]
+fn redisplay_callback_rejects_cursor_outside_reported_frame() {
+    use readline::RedisplayFrame;
+
+    let mut line = Editor::new(
+        Config::default(),
+        MemoryTerminal::with_events(Vec::new()),
+        History::new(),
+    );
+    line.set_redisplay_callback(|_, _| Ok(RedisplayFrame::new(0, 1)));
+
+    let error = line
+        .read_line(Prompt::new("DEFAULT> "), &mut ())
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("redisplay cursor row exceeds last rendered row")
+    );
+}
+
+#[test]
+fn redisplay_callback_replaces_prompt_and_reports_cursor_moves() {
+    use readline::{RedisplayFrame, RedisplayIo};
+    use std::sync::{Arc, Mutex};
+
+    type Observation = (Vec<u8>, usize);
+    let observations: Arc<Mutex<Vec<Observation>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = observations.clone();
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"abc".to_vec()),
+        TerminalEvent::Bytes(vec![0x01]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_, MemoryTerminal>| {
+        seen.lock().unwrap().push((ctx.line.to_vec(), ctx.point));
+        io.write("[CUSTOM_REDISPLAY]")?;
+        io.write_bytes(ctx.line)?;
+        Ok(RedisplayFrame::single_line())
+    });
+    let result = line.read_line(Prompt::new("DEFAULT> "), &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"abc".to_vec()));
+    let observations = observations.lock().unwrap();
+    assert!(
+        observations.len() >= 3,
+        "expected at least initial, typed, and moved redraws: {observations:?}"
+    );
+    assert_eq!(observations[0], (Vec::new(), 0));
+    assert_eq!(observations[1], (b"abc".to_vec(), 3));
+    assert_eq!(observations[2], (b"abc".to_vec(), 0));
+    let out = &line.terminal().out;
+    assert!(
+        !out.contains("DEFAULT> "),
+        "the built-in prompt must stay suppressed: {out:?}"
+    );
+    assert!(
+        out.contains("[CUSTOM_REDISPLAY]"),
+        "the replacement marker must reach the terminal: {out:?}"
+    );
+    assert!(
+        out.contains("abc"),
+        "the replacement must draw the line: {out:?}"
+    );
+}

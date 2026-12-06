@@ -412,6 +412,7 @@ where
             // Redraw from below the messages rather than clearing them with the old frame.
             state.display.rendered_rows = 0;
             state.display.rendered_cursor_row = 0;
+            state.display.has_rendered_frame = false;
         }
         state.after_non_kill_command();
         if accept {

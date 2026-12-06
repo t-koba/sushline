@@ -77,10 +77,8 @@ after completion with the mapping, or `b'probe ./alias-dir '` without it. With
 `visible-stats on` and `mark-directories off`, both export `./alias-dir/` with
 the mapping or `./alias-dir` without it, and accept `probe ./ali` in either case.
 Rust API fixtures separately cover non-UTF-8 bytes in both paths of a Unix alias.
-In pinned GNU Readline 8.3 `complete.c` (commit
-`8408f8668578da438709149515ea0f16127aae22`),
-`append_to_match` and `stat_char` call the stat-path hook before `stat`/`lstat`;
-`colored_stat_start` does not. Sushline also leaves `LS_COLORS` independent.
+The paired p6 fixture above covers the redirected path for insertion and
+visible-stat output. Sushline also leaves `LS_COLORS` independent.
 
 `export-completions` reports candidates and a byte range; paired cases check its
 records and the accepted line.
@@ -282,7 +280,8 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 
 | GNU application need | Rust outcome | Public evidence |
 | --- | --- | --- |
-| `readline`, `rl_instream`, `rl_outstream`, `rl_getc_function`, `rl_redisplay_function` | `Editor::read_line` uses a per-editor `TerminalIo`; host-driven sessions receive events, while Sushline owns redisplay. There are no process-global `FILE *` streams or replaceable renderer callback. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) |
+| `readline`, `rl_instream`, `rl_outstream`, `rl_getc_function` | `Editor::read_line` uses a per-editor `TerminalIo` for byte transport; host-driven sessions receive events. There are no process-global `FILE *` streams. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) |
+| `rl_redisplay_function` | Per-editor `Editor::set_redisplay_callback`/`clear_redisplay_callback` with a borrowed `RedisplayContext` (raw line bytes, byte point, mark, effective prompt text/width, hidden-line flag, usable size), an output-only `RedisplayIo`, and a `RedisplayFrame` cursor/last-row report. This replacement renderer is distinct from `TerminalIo` transport and does not take over `ReadLineSession` event feeding; it runs during editor-owned redraws in either read style, with no process-global state. The guarded GNU Readline 8.3 p6 probe ([C](.github/scripts/readline-custom-redisplay.c), [driver](.github/scripts/readline-custom-redisplay.py), [pinned build](.github/scripts/install-readline-oracle.sh)) sees line bytes and point including cursor-only moves, suppresses the default prompt, and still accepts `abc`. | [display](readline/tests/display.rs) |
 | `rl_readline_name` | `Config.application_name` selects application-conditioned inputrc stanzas; the identity is editor-owned, not process-global. | [bind](readline/tests/bind.rs) |
 | `rl_startup_hook`, `rl_pre_input_hook` | `Hooks::pre_prompt` can initialize before the initial render; `Hooks::pre_input` runs after the prompt is visible and before input. | [hooks](readline/tests/hooks.rs) |
 | `rl_prompt`, `rl_set_prompt` | `Prompt` supplies the read prompt; `ReadLineSession::set_prompt` replaces and redraws it during an active host-driven read. | [sessions](readline/tests/session.rs) |

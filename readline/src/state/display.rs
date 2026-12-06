@@ -8,6 +8,8 @@ pub(crate) struct DisplayState {
     pub(crate) line_hint: Option<RenderedLineHint>,
     pub(crate) rendered_rows: u16,
     pub(crate) rendered_cursor_row: u16,
+    /// Whether a rendered frame exists even when it occupies only one row.
+    pub(crate) has_rendered_frame: bool,
     pub(crate) last_terminal_size: Option<TerminalSize>,
     /// Application message temporarily displayed in place of the prompt.
     pub(crate) message: Option<Prompt>,

@@ -301,7 +301,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_read_key` | `CommandEditor::request_key` suspends later operations until `Hooks::on_command_key` receives one raw byte or EOF; this is a continuation, not a synchronous read | [application commands](readline/tests/command_keys.rs) |
 | `rl_set_keyboard_input_timeout`, `rl_set_timeout`, `rl_clear_timeout`, `rl_timeout_remaining` | `keyseq-timeout` controls key fallback; blocking reads and host sessions use per-read timeout/deadline APIs and `next_timeout`, not process-global timeout state | [variables](readline/tests/variables.rs), [sessions](readline/tests/session.rs) |
-| `rl_num_chars_to_read` | No process-global counterpart: `Editor::read_line_with_byte_count`, `Editor::start_read_line_with_byte_count`, and `SuspendedReadLine::start_nested_read_line_with_byte_count` provide a one-shot positive raw-byte threshold, unlike GNU's character count. | [sessions](readline/tests/session.rs) |
+| `rl_num_chars_to_read` | No process-global counterpart: `Editor::read_line_with_exact_byte_count`, `Editor::start_read_line_with_exact_byte_count`, and `SuspendedReadLine::start_nested_read_line_with_exact_byte_count` provide a per-read raw line-buffer-byte cutoff with bytewise default self-inserts; the pinned 8.3-p6 oracle accepts a partial UTF-8 scalar at the boundary and does not count a non-inserting `C-a`. Existing `*_with_byte_count` APIs retain their complete-dispatch threshold behavior. | [sessions](readline/tests/session.rs), [pinned oracle](.github/scripts/readline-num-chars-to-read.py) |
 | `rl_executing_keyseq` | Raw `ReadLineSnapshot::executing_key_sequence` between dispatches; `CommandContext.key` exposes callback invocation bytes, including `b"x"` for an application command submitted by default `M-x` (not the full `ESC x` sequence) | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) |
 | `rl_numeric_arg`, `rl_explicit_arg` | `CommandContext.argument` carries the optional value into key-invoked commands, including through `execute-named-command` (`M-x <name>` reports `None`, `M-1 M-x <name>` reports `Some(1)`); these named application commands receive `b"x"` in `CommandContext.key` for default `M-x`. Commands run via `CommandEditor::invoke_application_command` and `Hooks::on_command_key` callbacks receive `None` and an empty key. `ReadLineSnapshot::runtime_flags` reports a pending argument. There is no separate GNU-style explicit-argument flag. | [application commands](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_input_available_hook`, `rl_event_hook`, `rl_timeout_event_hook`, `rl_signal_event_hook` | `Hooks` notifications with explicit event and deadline semantics | [hooks](readline/tests/hooks.rs), [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs) |
@@ -426,15 +426,21 @@ requesting more terminal input. Queueing does no terminal I/O, and an empty
 slice has no effect. This is a per-editor Rust API, not a direct equivalent of
 GNU Readline's `rl_pending_input` variable.
 
-There is no process-global `rl_num_chars_to_read`. `Editor::read_line_with_byte_count`,
-`Editor::start_read_line_with_byte_count`, and
-`SuspendedReadLine::start_nested_read_line_with_byte_count` provide a one-shot
-automatic accept when the raw line buffer reaches a positive
-byte count; the default read still waits for `accept-line`. The count is raw
-bytes rather than GNU Readline's locale-aware multibyte character count, and a
-command that inserts multiple bytes can exceed it. This is a per-read Rust API,
-not a symbol-for-symbol C compatibility claim. Public tests:
-[session](readline/tests/session.rs).
+There is no process-global `rl_num_chars_to_read`. The existing
+`Editor::read_line_with_byte_count`, `Editor::start_read_line_with_byte_count`,
+and `SuspendedReadLine::start_nested_read_line_with_byte_count` APIs retain a
+one-shot threshold checked after complete key dispatch; they count raw line
+buffer bytes, and a multibyte self-insert or other command may pass the count.
+The separate `*_with_exact_byte_count` APIs check default self-inserts at raw
+byte boundaries. GNU Readline 8.3-p6 accepted `e381` from a UTF-8 `あ` at limit
+2, so this mode can return a partial scalar; `C-a` followed by `ab` at limit 2
+accepted `6162`, showing non-inserting control keys do not count. Batch bytes
+after the cutoff remain queued for a later read, while a command that inserts
+multiple bytes can still pass the threshold. These per-read Rust APIs count
+line-buffer bytes, not Unicode characters or display columns, and are not a
+symbol-for-symbol C compatibility claim. Public tests:
+[session](readline/tests/session.rs); the guarded p6 observation is recorded by
+the [oracle fixture](.github/scripts/readline-num-chars-to-read.py).
 
 A host-driven session can set an absolute line deadline with
 `ReadLineSession::set_deadline`. Blocking reads can use

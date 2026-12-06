@@ -6,6 +6,7 @@ use crate::TimeoutEvent;
 use crate::UndoRecord;
 use crate::completion::display::CompletionDisplay;
 use crate::prompt::SavedPrompt;
+use crate::state::ByteCountLimit;
 use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
 use history::{History, HistoryBackend, HistoryCursorState};
 use std::collections::VecDeque;
@@ -201,7 +202,31 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         self.read_line_with_clock_and_options(
             prompt,
             hooks,
-            Some(byte_count),
+            Some(ByteCountLimit::Threshold(byte_count)),
+            None,
+            false,
+            Instant::now,
+        )
+    }
+
+    /// Read a line and accept when its raw line buffer reaches `byte_count`
+    /// bytes, dispatching default multibyte self-inserts one byte at a time.
+    /// This can accept a partial UTF-8 scalar, matching the measured raw-byte
+    /// boundary of GNU Readline 8.3-p6. The count is line-buffer bytes: control
+    /// keys that do not insert text do not count, and commands that insert
+    /// multiple bytes may pass the threshold. A prefilled line already at the
+    /// threshold is accepted before input; input after the accepted byte remains
+    /// queued for the next read.
+    pub fn read_line_with_exact_byte_count(
+        &mut self,
+        prompt: Prompt,
+        byte_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        self.read_line_with_clock_and_options(
+            prompt,
+            hooks,
+            Some(ByteCountLimit::Bytewise(byte_count)),
             None,
             false,
             Instant::now,
@@ -250,7 +275,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-        byte_count: Option<NonZeroUsize>,
+        byte_count: Option<ByteCountLimit>,
         timeout: Option<Duration>,
         already_prompted: bool,
         mut now: impl FnMut() -> Instant,
@@ -343,14 +368,35 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(prompt, hooks, Some(byte_count), false)
+        self.start_read_line_with_byte_count_option(
+            prompt,
+            hooks,
+            Some(ByteCountLimit::Threshold(byte_count)),
+            false,
+        )
+    }
+
+    /// Start an event-loop read with the bytewise raw-buffer cutoff; see
+    /// [`Editor::read_line_with_exact_byte_count`] for its semantics.
+    pub fn start_read_line_with_exact_byte_count(
+        &mut self,
+        prompt: Prompt,
+        byte_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
+        self.start_read_line_with_byte_count_option(
+            prompt,
+            hooks,
+            Some(ByteCountLimit::Bytewise(byte_count)),
+            false,
+        )
     }
 
     fn start_read_line_with_byte_count_option(
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-        byte_count: Option<NonZeroUsize>,
+        byte_count: Option<ByteCountLimit>,
         already_prompted: bool,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         Ok(ReadLineSession {
@@ -368,7 +414,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-        byte_count: Option<NonZeroUsize>,
+        byte_count: Option<ByteCountLimit>,
         already_prompted: bool,
         now: impl FnOnce() -> Instant,
     ) -> Result<ActiveRead<'_, T, H>, ReadlineError> {
@@ -1016,6 +1062,24 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
             .cleanup
             .editor
             .start_read_line_with_byte_count(prompt, byte_count, hooks)
+    }
+
+    /// Start a nested read with the bytewise raw-buffer cutoff; see
+    /// [`Editor::read_line_with_exact_byte_count`] for its semantics.
+    pub fn start_nested_read_line_with_exact_byte_count(
+        &mut self,
+        prompt: Prompt,
+        byte_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
+        active
+            .cleanup
+            .editor
+            .start_read_line_with_exact_byte_count(prompt, byte_count, hooks)
     }
 
     /// Resume and redraw the outer read after the host-side action and any

@@ -26,6 +26,27 @@ pub use undo::UndoRecord;
 use undo::UndoState;
 pub(crate) use vi::*;
 
+/// Per-read raw line-buffer byte threshold and input-boundary behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ByteCountLimit {
+    /// Check the byte count after a complete key dispatch.
+    Threshold(NonZeroUsize),
+    /// Dispatch default multibyte self-inserts bytewise before checking the count.
+    Bytewise(NonZeroUsize),
+}
+
+impl ByteCountLimit {
+    fn count(self) -> usize {
+        match self {
+            Self::Threshold(count) | Self::Bytewise(count) => count.get(),
+        }
+    }
+
+    fn is_bytewise(self) -> bool {
+        matches!(self, Self::Bytewise(_))
+    }
+}
+
 /// Composition inherited from a universal-argument no-op on an explicit count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumericArgComposition {
@@ -84,7 +105,7 @@ pub(crate) struct EditorState {
     pub(crate) numeric_arg_composition: NumericArgComposition,
     pub(crate) numeric_arg_tail: NumericArgLiteralTail,
     /// Automatically accept once the raw line buffer reaches this byte count.
-    pub(crate) byte_count_limit: Option<NonZeroUsize>,
+    pub(crate) byte_count_limit: Option<ByteCountLimit>,
     /// The current line was accepted through the normal `accept-line` command.
     pub(crate) accepted_by_newline: bool,
     pub(crate) mark: Option<usize>,
@@ -152,7 +173,12 @@ impl EditorState {
 
     pub(crate) fn byte_count_reached(&self) -> bool {
         self.byte_count_limit
-            .is_some_and(|limit| self.buffer.as_bytes().len() >= limit.get())
+            .is_some_and(|limit| self.buffer.as_bytes().len() >= limit.count())
+    }
+
+    pub(crate) fn byte_count_is_bytewise(&self) -> bool {
+        self.byte_count_limit
+            .is_some_and(ByteCountLimit::is_bytewise)
     }
 
     /// Translate every entry index held by an active read after a front trim.

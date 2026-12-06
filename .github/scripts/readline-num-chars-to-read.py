@@ -153,16 +153,17 @@ def run():
         )
         # Case 2: control prefix. Raw PTY input bytes are C-a (0x01),
         # "a", "b", and CR; C-a moves point without inserting line-buffer
-        # bytes. Report the resulting line-buffer bytes without asserting
-        # their value: this measures whether the non-inserting byte counts
-        # toward the rl_num_chars_to_read cutoff.
+        # bytes. The pinned p6 observation shows that this non-inserting byte
+        # does not count toward the raw line-buffer-byte cutoff.
         control_fed = b"\x01ab\r"
         control_accepted = run_probe_case(
             probe, env, control_fed, "control-prefix", expected_library
         )
-        print("Readline 8.3-p6: pinned linkage verified; num-chars-to-read observation recorded [control-prefix]")
-        # Measurement-only for the control-prefix case: report the
-        # line-buffer bytes without asserting which value is expected.
+        require(
+            control_accepted == b"ab",
+            f"Unexpected line-buffer bytes for control-prefix case: {control_accepted.hex()!r}",
+        )
+        print("Readline 8.3-p6: pinned linkage verified; control-prefix cutoff asserted")
         print(
             "num_chars_to_read observation [control-prefix]: "
             f"rl_num_chars_to_read=2 fed_raw_hex={control_fed.hex()} "

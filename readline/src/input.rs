@@ -1084,15 +1084,17 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         let input = buffered.key();
         let pending = input.as_slice();
-        // GNU `rl_insert_text` groups only single-byte inserts: buffer an
-        // incomplete UTF-8 lead across events (like a keymap prefix) while it
-        // takes the default SelfInsert path, so torn reads assemble into one
-        // insert before undo grouping; complete bindings dispatch below.
+        // Buffer an incomplete UTF-8 lead across events on ordinary reads, so
+        // torn input assembles into one SelfInsert before undo grouping. The
+        // bytewise-count mode instead inserts default text bytes immediately
+        // unless the prefix belongs to an explicit key binding.
         if is_incomplete_utf8_prefix(pending)
             && matches!(
                 self.keymap.lookup(self.keymap.current(), &pending[..1]),
                 Some(KeyBinding::Command(EditCommand::SelfInsert))
             )
+            && (!state.byte_count_is_bytewise()
+                || self.keymap.has_prefix(self.keymap.current(), pending))
         {
             state.input.pending_key = std::mem::take(buffered);
             return Ok(EditorOutcome::Continue);
@@ -1131,15 +1133,19 @@ where
             .longest_matching_prefix(self.keymap.current(), pending)
             .map(|(len, binding)| (len, binding.clone()))
         {
-            // Insert a complete multibyte char as one SelfInsert so it opens
-            // its own undo entry like GNU; single bytes keep per-byte dispatch.
+            // Ordinary reads insert a complete multibyte char as one SelfInsert
+            // so it opens one undo entry; bytewise-count reads retain raw byte
+            // boundaries so the count can stop inside that character.
             let mut use_len = len;
             if matches!(binding, KeyBinding::Command(EditCommand::SelfInsert))
                 && len == 1
                 && pending[0] >= 0x80
             {
                 let char_len = split_first_unit(pending).0.len();
-                if char_len > 1 && std::str::from_utf8(&pending[..char_len]).is_ok() {
+                if !state.byte_count_is_bytewise()
+                    && char_len > 1
+                    && std::str::from_utf8(&pending[..char_len]).is_ok()
+                {
                     use_len = char_len;
                 }
             }

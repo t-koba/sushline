@@ -669,6 +669,63 @@ fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
 }
 
 #[test]
+fn bytewise_byte_count_session_accepts_partial_utf8_and_keeps_batch_tail() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line_with_exact_byte_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(2).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(&[0xe3, 0x81, 0x82, b'z', b'\r']), &mut hooks)
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line(vec![0xe3, 0x81]))
+    );
+    drop(read);
+
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(vec![0x82, b'z']))
+    );
+}
+
+#[test]
+fn nested_bytewise_byte_count_ignores_noninserting_keys_and_keeps_batch_tail() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line_with_exact_byte_count(
+            Prompt::new("nested> "),
+            NonZeroUsize::new(2).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        nested.feed(bytes(b"\x01abtail\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"tail".to_vec()))
+    );
+}
+
+#[test]
 fn suspended_read_resumes_after_host_action_without_nested_read() {
     let mut editor = editor(24);
     let mut hooks = ();
@@ -861,6 +918,54 @@ fn blocking_byte_count_read_accepts_raw_bytes_and_keeps_batch_tail() {
     assert_eq!(
         editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
         ReadlineResult::Line(b"x".to_vec())
+    );
+}
+
+#[test]
+fn blocking_byte_count_keeps_complete_multibyte_dispatch_behavior() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(&[0xe3, 0x81, 0x82, b'z', b'\r'])])
+        .with_utf8_byte_io();
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_byte_count(Prompt::new("> "), NonZeroUsize::new(2).unwrap(), &mut (),)
+            .unwrap(),
+        ReadlineResult::Line(vec![0xe3, 0x81, 0x82])
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"z".to_vec())
+    );
+}
+
+#[test]
+fn blocking_bytewise_byte_count_accepts_partial_utf8_and_keeps_batch_tail() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(&[0xe3, 0x81, 0x82, b'z', b'\r'])])
+        .with_utf8_byte_io();
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_exact_byte_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(2).unwrap(),
+                &mut (),
+            )
+            .unwrap(),
+        ReadlineResult::Line(vec![0xe3, 0x81])
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(vec![0x82, b'z'])
     );
 }
 

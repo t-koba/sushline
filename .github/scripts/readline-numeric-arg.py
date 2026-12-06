@@ -11,7 +11,10 @@ unchanged. Scenarios cover an implicit key binding versus an explicit
 (``execute-named-command``) with and without ``M-1``, a nested
 application-command call through ``rl_named_function``, and an
 application callback that calls ``rl_read_key`` so the globals can be
-observed before and after its continuation.
+observed before and after its continuation. Two final independent reads
+resolve the explicit ``M-1`` prefix for the nested call and the
+``rl_read_key`` continuation; they are reported with labels and only
+shape, order, count and key are asserted.
 """
 
 import errno
@@ -73,6 +76,29 @@ TRIGGERS = (
     ),
 )
 
+# Final explicit-prefix resolutions use the existing nested (C-^) and
+# read-key (C-o) probes. Only shape, order, count and key are asserted;
+# the numeric/explicit globals are reported without assertion.
+EXPLICIT_NESTED_TRIGGER = b"\x1b1\x1e"
+EXPLICIT_NESTED_LABEL = "explicit M-1 nested application-command call"
+EXPLICIT_READKEY_TRIGGER = b"\x1b1\x0f"
+EXPLICIT_READKEY_CONTINUATION = b"Z"
+EXPLICIT_READKEY_LABEL = "explicit M-1 read-key continuation"
+EXPLICIT_READKEY_BEFORE_PREFIX = b"record=readkey-before:count=1:key=15:"
+EXPLICIT_READKEY_AFTER_PREFIX = b"record=readkey-after:count=1:key=90:"
+EXPLICIT_NESTED_AFTER_PREFIX = b"record=outer-after:count=1:key=30:"
+# Tail order after EXPECTED_BODY: outer-before/inner/outer-after,
+# accepted, readkey-before/readkey-after, accepted.
+EXPLICIT_TAIL_EXPECTED = (
+    (b"outer-before", 1, 30),
+    (b"inner", 1, 30),
+    (b"outer-after", 1, 30),
+    None,
+    (b"readkey-before", 1, 15),
+    (b"readkey-after", 1, 90),
+    None,
+)
+
 EXPECTED_BODY = (
     b"record=single:count=1:key=29:numeric=1:explicit=0",
     b"accepted=",
@@ -123,8 +149,11 @@ def measure(probe, expected_library, env):
             streams.register(master, selectors.EVENT_READ, output)
             streams.register(child.stderr, selectors.EVENT_READ, report)
 
-            def read_stage(stage, target=None):
-                # Only a complete record arriving in this stage can advance it.
+            def read_stage(stage, target=None, prefix=False):
+                # Wait for a complete line: the exact target line, or a
+                # complete line starting with target when prefix is set.
+                # Prefix stages advance on shape/order/count/key only; the
+                # numeric/explicit suffix stays measurement-only.
                 start = len(report)
                 deadline = time.monotonic() + STAGE_TIMEOUT
                 while streams.get_map():
@@ -143,8 +172,16 @@ def measure(probe, expected_library, env):
                             streams.unregister(key.fileobj)
                         key.data.extend(chunk)
                         require(len(key.data) <= OUTPUT_LIMIT, f"Excess output during {stage}")
-                    if target is not None and b"\n" + target + b"\n" in report[max(0, start - 1):]:
-                        return
+                    if target is None:
+                        continue
+                    window = bytes(report[max(0, start - 1):])
+                    if not prefix:
+                        if b"\n" + target + b"\n" in window:
+                            return
+                    else:
+                        at = window.find(b"\n" + target)
+                        if at != -1 and b"\n" in window[at + 1:]:
+                            return
                 require(target is None, f"Probe closed its output before {stage}")
 
             for index, (trigger, record, stage) in enumerate(TRIGGERS):
@@ -165,6 +202,35 @@ def measure(probe, expected_library, env):
                     f"Incomplete PTY input during accepting {stage}",
                 )
                 read_stage(f"accepting {stage}", b"accepted=")
+            # Two final independent reads resolve the explicit prefix for
+            # the nested call and the read-key continuation. Each trigger
+            # is one bounded single write and each accepted line stays
+            # empty; only shape/order/count/key advance the stage.
+            require(
+                os.write(master, EXPLICIT_NESTED_TRIGGER) == len(EXPLICIT_NESTED_TRIGGER),
+                f"Incomplete PTY input during {EXPLICIT_NESTED_LABEL}",
+            )
+            read_stage(EXPLICIT_NESTED_LABEL, EXPLICIT_NESTED_AFTER_PREFIX, prefix=True)
+            require(
+                os.write(master, b"\r") == 1,
+                f"Incomplete PTY input during accepting {EXPLICIT_NESTED_LABEL}",
+            )
+            read_stage(f"accepting {EXPLICIT_NESTED_LABEL}", b"accepted=")
+            require(
+                os.write(master, EXPLICIT_READKEY_TRIGGER) == len(EXPLICIT_READKEY_TRIGGER),
+                f"Incomplete PTY input during {EXPLICIT_READKEY_LABEL}",
+            )
+            read_stage(f"{EXPLICIT_READKEY_LABEL} before", EXPLICIT_READKEY_BEFORE_PREFIX, prefix=True)
+            require(
+                os.write(master, EXPLICIT_READKEY_CONTINUATION) == len(EXPLICIT_READKEY_CONTINUATION),
+                f"Incomplete PTY input during {EXPLICIT_READKEY_LABEL} continuation",
+            )
+            read_stage(EXPLICIT_READKEY_LABEL, EXPLICIT_READKEY_AFTER_PREFIX, prefix=True)
+            require(
+                os.write(master, b"\r") == 1,
+                f"Incomplete PTY input during accepting {EXPLICIT_READKEY_LABEL}",
+            )
+            read_stage(f"accepting {EXPLICIT_READKEY_LABEL}", b"accepted=")
             read_stage("probe exit")
             require(child.wait(timeout=STAGE_TIMEOUT) == 0, "Readline probe failed")
         finally:
@@ -176,10 +242,30 @@ def measure(probe, expected_library, env):
     require(lines[0].startswith(b"library="), "The probe report must start with the library")
     body = lines[1:-1]
     require(
-        list(body) == list(EXPECTED_BODY),
+        list(body[:len(EXPECTED_BODY)]) == list(EXPECTED_BODY),
         f"Unexpected numeric-argument records: {body!r}",
     )
-    for line in body:
+    tail = body[len(EXPECTED_BODY):]
+    require(
+        list(tail) and len(tail) == len(EXPLICIT_TAIL_EXPECTED),
+        f"Unexpected explicit-prefix records: {tail!r}",
+    )
+    for line, expected in zip(tail, EXPLICIT_TAIL_EXPECTED):
+        if expected is None:
+            require(line == b"accepted=", f"Expected an unchanged accepted line: {line!r}")
+            continue
+        require(RECORD_PATTERN.fullmatch(line), f"Malformed record: {line!r}")
+        tag, count, key = expected
+        fields = line.split(b":")
+        require(len(fields) == 5, f"Malformed record: {line!r}")
+        actual_tag = fields[0].partition(b"=")[2]
+        actual_count = int(fields[1].partition(b"=")[2].decode("ascii"))
+        actual_key = int(fields[2].partition(b"=")[2].decode("ascii"))
+        require(
+            actual_tag == tag and actual_count == count and actual_key == key,
+            f"Unexpected explicit-prefix record: {line!r}",
+        )
+    for line in body[:len(EXPECTED_BODY)]:
         if line.startswith(b"record="):
             require(RECORD_PATTERN.fullmatch(line), f"Malformed record: {line!r}")
         else:
@@ -225,6 +311,9 @@ def main():
         report = measure(probe, library.resolve(strict=True), env)
     print("Readline 8.3-p6: pinned linkage verified; numeric-argument dispatch recorded")
     print(report)
+    tail = report.split("\n")[len(EXPECTED_BODY):]
+    print(f"{EXPLICIT_NESTED_LABEL}: {' / '.join(tail[0:3])}")
+    print(f"{EXPLICIT_READKEY_LABEL}: {' / '.join(tail[4:6])}")
 
 
 if __name__ == "__main__":

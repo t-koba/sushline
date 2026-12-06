@@ -94,7 +94,7 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 10; ++i) {
         char *line = readline("NUMARG> ");
         if (!line) return EXIT_FAILURE;
         fputs("accepted=", stderr);

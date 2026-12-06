@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure GNU/Sushline export records and GNU colored symlink listings."""
+"""Measure GNU/Sushline export records and GNU colored listings."""
 
 from itertools import permutations
 import os
@@ -57,21 +57,22 @@ def gnu_records(stdout, expected_library):
     return gnu_output(stdout, expected_library).partition(b"\r\n")[2]
 
 
-def gnu_symlink_listing(output, names, label):
+def check_gnu_colored_listing(output, names, marker, label, colors):
     # Skip the initial input line and stop at the start of the prompt redraw line.
     after_input = output.partition(b"\n")[2]
     redraw = re.search(rb"(?m)^(?:\r|\x1b\[[0-?]*[ -/]*[@-~])*probe> ", after_input)
     require(redraw, f"{label}: missing prompt redraw after listing")
     listing = after_input[:redraw.start()]
+    print(f"{label}: LS_COLORS={colors!r} listing={listing!r}")
+    # Ignore CSI parameters, including colons, when checking the visible listing.
     # Match literal `targetm` first so CSI doesn't consume just its initial `t`.
     visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", listing).split()
     # Filename display can use basenames; compare a returned ./ prefix as written.
-    expected = sorted(f"{name}@".encode() for name in names)
+    expected = sorted(f"{name}{marker}".encode() for name in names)
     require(
         sorted(visible) in (expected, [b"./" + name for name in expected]),
         f"{label}: unexpected listing candidates {visible!r}",
     )
-    return listing
 
 
 def sushline_records(stdout):
@@ -495,8 +496,21 @@ def run(harness):
         color_env = {**env, "TERM": "xterm", "LS_COLORS": "ln=target:fi=31:ex=32:di=34:or=35:mi=36"}
         label = "GNU Readline (colored stats; ln=target)"
         output = gnu_output(measure(label, probe, links, color_env), expected_library)
-        listing = gnu_symlink_listing(output, targets, label)
-        print(f"{label}: LS_COLORS={color_env['LS_COLORS']!r} listing={listing!r}")
+        check_gnu_colored_listing(output, targets, "@", label, color_env["LS_COLORS"])
+
+        directories = root / "escaped-class-color"
+        directories.mkdir()
+        names = ("match-one", "match-two")
+        for name in names:
+            (directories / name).mkdir()
+        directory_env = {**color_env, "LS_COLORS": r"di=31\:1"}
+        require(
+            directory_env["LS_COLORS"].encode() == b"di=31\x5c:1",
+            "Escaped-class LS_COLORS must contain exactly one backslash before the colon",
+        )
+        label = "GNU Readline (colored stats; escaped colon in di)"
+        output = gnu_output(measure(label, probe, directories, directory_env), expected_library)
+        check_gnu_colored_listing(output, names, "/", label, directory_env["LS_COLORS"])
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

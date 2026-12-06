@@ -920,7 +920,7 @@ fn paged_application_completion_list_resumes_remaining_operations_afterward() {
 
 #[test]
 fn application_completion_listing_propagates_terminal_write_errors() {
-    let mut terminal = MemoryTerminal::with_events(vec![bytes(b"a\x0f")]);
+    let mut terminal = MemoryTerminal::with_events(vec![bytes(b"a\x0f"), TerminalEvent::Eof]);
     terminal.fail_on_write_bytes = Some(b"alpha");
     let mut editor = editor(terminal);
     let mut hooks = ListCompletions {
@@ -930,7 +930,15 @@ fn application_completion_listing_propagates_terminal_write_errors() {
         display_calls: 0,
     };
 
-    assert!(editor.read_line(Prompt::new(""), &mut hooks).is_err());
+    let result = editor.read_line(Prompt::new(""), &mut hooks);
+    assert!(
+        matches!(
+            &result,
+            Err(readline::ReadlineError::Io(error))
+                if error.kind() == std::io::ErrorKind::BrokenPipe
+        ),
+        "unexpected result: {result:?}"
+    );
 }
 
 #[test]

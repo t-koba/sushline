@@ -629,20 +629,27 @@ def run(harness):
             expected_styles=styles,
         )
 
-        default_links = root / "ln-target-default-directory"
+        default_links = root / "ln-target-default-classes"
         default_links.mkdir()
         (default_links / "target-dir").mkdir()
         (default_links / "target-file").touch()
+        target_exec = default_links / "target-exec"
+        target_exec.touch()
+        target_exec.chmod(0o755)
+        os.mkfifo(default_links / "target-fifo")
         targets = {
             "match-dir-one": "target-dir",
             "match-dir-two": "target-dir",
             "match-file": "target-file",
+            "match-exec": "target-exec",
+            "match-fifo": "target-fifo",
+            "match-char": "/dev/null",
         }
         for name, target in targets.items():
             (default_links / name).symlink_to(target)
         for colors, label_suffix in (
-            ("ln=target", "absent di"),
-            ("ln=target:di=", "empty di"),
+            ("ln=target", "absent target classes"),
+            ("ln=target:di=:ex=:fi=:pi=:cd=", "empty target classes"),
         ):
             default_env = {**color_env, "LS_COLORS": colors}
             label = f"GNU Readline (colored stats; ln=target {label_suffix})"

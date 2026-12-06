@@ -59,6 +59,7 @@ def gnu_records(stdout, expected_library):
 
 def check_gnu_colored_listing(
     output, names, marker, label, colors, expected_styles=None, expected_unstyled=(),
+    expected_unmarked=(),
 ):
     prompt = output.rfind(b"probe> ")
     require(prompt >= 0, f"{label}: missing GNU prompt before listing")
@@ -78,7 +79,10 @@ def check_gnu_colored_listing(
     # Match literal `targetm` first so CSI doesn't consume just its initial `t`.
     visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", listing).split()
     # Filename display can use basenames; compare a returned ./ prefix as written.
-    expected = sorted(f"{name}{marker}".encode() for name in names)
+    expected = sorted(
+        [f"{name}{marker}".encode() for name in names]
+        + [name.encode() for name in expected_unmarked]
+    )
     require(
         sorted(visible) in (expected, [b"./" + name for name in expected]),
         f"{label}: unexpected listing candidates {visible!r}",
@@ -93,17 +97,27 @@ def check_gnu_colored_listing(
 
 def check_sushline_colored_listing(
     stdout, names, marker, label, expected_styles=None, expected_unstyled=(),
+    expected_unmarked=(),
 ):
     body, accepted_marker, accepted = stdout.partition(b"SUSHLINE_ACCEPTED:")
     require(
         accepted_marker and accepted == b"probe ./mat\n",
         f"{label}: unexpected accepted line {accepted!r}",
     )
-    visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", body)
-    marker_bytes = marker.encode()
-    expected_candidates = sorted(f"{name}{marker}".encode() for name in names)
+    visible_lines = re.sub(
+        rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", body
+    ).splitlines()
+    prompts = [
+        index for index, line in enumerate(visible_lines) if line.startswith(b"probe> ")
+    ]
+    require(len(prompts) >= 2, f"{label}: missing prompt around listing")
+    listing_rows = visible_lines[prompts[0] + 1:prompts[-1]]
     listed_candidates = sorted(
-        token for token in visible.split() if token.endswith(marker_bytes)
+        token for row in listing_rows for token in row.split()
+    )
+    expected_candidates = sorted(
+        [f"{name}{marker}".encode() for name in names]
+        + [name.encode() for name in expected_unmarked]
     )
     require(
         listed_candidates
@@ -609,6 +623,8 @@ def run(harness):
         }
         for name, target in targets.items():
             (suffix_links / name).symlink_to(target)
+        unmarked_candidate = "match-unmarked-control"
+        (suffix_links / unmarked_candidate).touch()
         # Keep visible-link and target suffixes independent, with a class-only control.
         suffix_env = {**color_env, "LS_COLORS": "ln=target:*.txt=32:fi=31"}
         styles = {"match-class": "31", "match-target-suffix": "31"}
@@ -621,6 +637,7 @@ def run(harness):
             label,
             suffix_env["LS_COLORS"],
             expected_styles=styles,
+            expected_unmarked=(unmarked_candidate,),
         )
 
         sushline_label = "Sushline (colored stats; ln=target suffix)"
@@ -631,6 +648,7 @@ def run(harness):
             "@",
             sushline_label,
             expected_styles=styles,
+            expected_unmarked=(unmarked_candidate,),
         )
 
         default_links = root / "ln-target-default-classes"
@@ -651,6 +669,8 @@ def run(harness):
         }
         for name, target in targets.items():
             (default_links / name).symlink_to(target)
+        unmarked_candidate = "match-unmarked-control"
+        (default_links / unmarked_candidate).touch()
         # Leave `fi` absent so the regular-file target stays a no-style control.
         for colors, label_suffix in (
             ("ln=target", "absent target classes"),
@@ -674,6 +694,7 @@ def run(harness):
                 colors,
                 expected_styles=directory_styles,
                 expected_unstyled=("match-file",),
+                expected_unmarked=(unmarked_candidate,),
             )
             sushline_label = f"Sushline (colored stats; ln=target {label_suffix})"
             sushline_output = measure(sushline_label, harness, default_links, default_env)
@@ -684,6 +705,7 @@ def run(harness):
                 sushline_label,
                 expected_unstyled=("match-file",),
                 expected_styles=directory_styles,
+                expected_unmarked=(unmarked_candidate,),
             )
 
         if matrix_errors:

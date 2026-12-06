@@ -628,7 +628,10 @@ where
                 unreachable!("continue outcomes are handled in the read loop")
             }
             EditorOutcome::Accepted(bytes) => {
-                if bytes.is_empty()
+                // Completion output is already below the edit line.
+                if state.completion.display.is_some() {
+                    self.dismiss_pending_completion(state)?;
+                } else if bytes.is_empty()
                     && state.accepted_by_newline
                     && self.flag(BoolVariable::EraseEmptyLine)
                 {

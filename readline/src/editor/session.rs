@@ -709,14 +709,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         }
         let editor = &mut *read.cleanup.editor;
         let state = &mut read.state;
-        let dismiss = match state.completion.display {
-            Some(CompletionDisplay::Confirm { .. }) => Some(b'n'),
-            Some(CompletionDisplay::More { .. }) => Some(b'q'),
-            None => None,
-        };
-        if let Some(byte) = dismiss {
-            editor.handle_completion_byte(state, byte, &mut ())?;
-        }
+        editor.dismiss_pending_completion(state)?;
         state.completion = Default::default();
         state.cancel_pending_command();
         state.search.history_navigation_needle = None;
@@ -856,9 +849,9 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     ///
     /// Unlike [`Self::feed`] or [`Self::poll`], this does not run hooks, check
     /// deadlines, or process queued input. Queued input and events remain for
-    /// the next read. Normal acceptance finalizes the display and applies the
-    /// editor's history policy. A pending interruption takes precedence and
-    /// returns [`ReadlineResult::Interrupted`].
+    /// the next read. Normal acceptance dismisses any pending completion prompt,
+    /// finalizes the display, and applies the editor's history policy. A pending
+    /// interruption takes precedence and returns [`ReadlineResult::Interrupted`].
     ///
     /// This ends the session and restores terminal modes, including on a
     /// terminal I/O failure. Calling it after the session ends returns an error.

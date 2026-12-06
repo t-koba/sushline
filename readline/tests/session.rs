@@ -20,14 +20,20 @@ fn editor(rows: u16) -> Editor<MemoryTerminal> {
 }
 
 fn editor_with_mode(rows: u16, editing_mode: EditingMode) -> Editor<MemoryTerminal> {
+    editor_with_config(
+        rows,
+        Config {
+            editing_mode,
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+    )
+}
+
+fn editor_with_config(rows: u16, config: Config) -> Editor<MemoryTerminal> {
     let mut terminal = MemoryTerminal::with_events(Vec::new());
     terminal.reject_reads = true;
     terminal.rows = rows;
-    let config = Config {
-        editing_mode,
-        inputrc_path: InputrcPath::Disabled,
-        ..Config::default()
-    };
     Editor::new(config, terminal, History::new())
 }
 
@@ -2992,7 +2998,14 @@ impl Hooks for Completions {
 }
 
 fn completion_editor() -> Editor<MemoryTerminal> {
-    let mut editor = editor(2);
+    let mut editor = editor_with_config(
+        2,
+        Config {
+            auto_add_history: true,
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+    );
     editor
         .load_inputrc_str(
             "set completion-query-items 1\nset page-completions on\nset completion-display-width 8",
@@ -3032,6 +3045,64 @@ fn completion_confirmation_and_pager_wait_for_host_events() {
     assert!(output.contains("\r\nwaiting for pager\r\npager> \r\nfirst\r\n--More--"));
     assert!(output.contains("pager> hello"));
     assert!(!output.contains("second"));
+}
+
+#[test]
+fn host_accept_line_dismisses_completion_confirmation_and_pager() {
+    for (keys, pending, prompt, dismissal) in [
+        (
+            &b"\x1b?"[..],
+            ReadLineCompletionPrompt::Confirmation,
+            "Display all 2 possibilities? (y or n)",
+            "\r\n",
+        ),
+        (
+            &b"\x1b?y"[..],
+            ReadLineCompletionPrompt::Pager,
+            "--More--",
+            "\x1b[1A\x1b[J\r\n",
+        ),
+    ] {
+        let mut editor = completion_editor();
+        editor.terminal_mut().trace_cursor_ops = true;
+        let mut hooks = Completions;
+        let mut read = editor
+            .start_read_line(Prompt::new("> "), &mut hooks)
+            .unwrap();
+        let line = b"\xffhost";
+        read.apply_edit(Edit {
+            line: Some(line.to_vec()),
+            ..Edit::default()
+        })
+        .unwrap();
+        assert_eq!(read.feed(bytes(keys), &mut hooks).unwrap(), Poll::Pending);
+        if pending == ReadLineCompletionPrompt::Pager {
+            // At four columns, clearing the entire pager prompt requires moving up one row.
+            read.set_screen_size(readline::TerminalSize {
+                columns: 4,
+                rows: 4,
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            read.snapshot().unwrap().runtime_flags.completion_prompt,
+            pending
+        );
+        assert_eq!(
+            read.accept_line().unwrap(),
+            ReadlineResult::Line(line.to_vec())
+        );
+        assert!(read.snapshot().is_none());
+        drop(read);
+
+        let output = &editor.terminal().out;
+        let (_, after_prompt) = output.rsplit_once(prompt).expect("completion prompt");
+        assert!(after_prompt.starts_with(dismissal), "{output:?}");
+        assert!(!output.contains("second"));
+        assert_eq!(editor.terminal().restores, 1);
+        assert_eq!(editor.history().entries().len(), 1);
+        assert_eq!(editor.history().entries()[0].line_bytes, line);
+    }
 }
 
 #[test]

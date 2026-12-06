@@ -521,6 +521,18 @@ where
         }
     }
 
+    /// Dismiss the pending display without dispatching a response byte.
+    pub(crate) fn dismiss_pending_completion(
+        &mut self,
+        state: &mut EditorState,
+    ) -> std::io::Result<()> {
+        match state.completion.display.take() {
+            Some(CompletionDisplay::Confirm { .. }) => self.write_tracked_newline(state),
+            Some(CompletionDisplay::More { .. }) => self.dismiss_completion_prompt(state),
+            None => Ok(()),
+        }
+    }
+
     fn clear_more_prompt(&mut self, state: &EditorState) -> std::io::Result<()> {
         let columns = self.tracked_terminal_columns(state);
         let (rows, pending_wrap) = measured_rows_for_output(MORE_PROMPT, columns);

@@ -181,6 +181,10 @@ pub enum CompletionFileKind {
     Fifo,
     /// Socket.
     Socket,
+    /// Character device.
+    CharacterDevice,
+    /// Block device.
+    BlockDevice,
     /// Other kind without a type marker or color class.
     Other,
 }

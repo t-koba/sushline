@@ -11566,6 +11566,71 @@ fn bash_readline_and_sushline_display_colored_fifo_and_socket_stats() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_display_colored_character_device_stats() {
+    use std::os::unix::fs::FileTypeExt;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Character-device stats were measured on Readline 8.3 p6");
+        return;
+    }
+    if !fs::symlink_metadata("/dev/null")
+        .is_ok_and(|metadata| metadata.file_type().is_char_device())
+    {
+        eprintln!("Skipping character-device fixture: /dev/null is not a character device");
+        return;
+    }
+
+    let typed = b"/dev/nul\x0f\r";
+    let listing_prompt = format!("{READY_PROMPT}/dev/nul");
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+    for (ls_colors, code) in [
+        (Some("cd=36"), "36"),
+        (Some("cd="), ""),
+        (Some(""), "01;33"),
+        (None, "01;33"),
+    ] {
+        let env = ls_colors.map(|value| [("LS_COLORS", value)]);
+        let (env, remove) = match &env {
+            Some(env) => (env.as_slice(), &[][..]),
+            None => (&[][..], &["LS_COLORS"][..]),
+        };
+        let bash =
+            run_bash_readline_with_inputrc_file_and_env_removing(typed, inputrc, env, remove);
+        let sushline =
+            run_sushline_harness_with_inputrc_and_env_removing(typed, inputrc, env, remove);
+        let colored_name = format!("\x1b[{code}mnull\x1b[0m");
+        for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+            assert_eq!(
+                visible_completion_listing_rows(output, &listing_prompt, 80),
+                ["null%"],
+                "character-device listing for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+            let after = output
+                .split_once(&colored_name)
+                .unwrap_or_else(|| {
+                    panic!("missing {colored_name:?} for {implementation}: {output:?}")
+                })
+                .1;
+            assert!(
+                after
+                    .strip_prefix("\x1b[K")
+                    .unwrap_or(after)
+                    .starts_with('%'),
+                "marker must be outside the color span for {implementation}: {output:?}"
+            );
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some("/dev/nul"),
+                "accepted line for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn bash_readline_and_sushline_complete_same_command_and_variable_fallbacks() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -88,17 +88,27 @@ impl CompletionFileKind {
                 Self::RegularFile
             };
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileTypeExt;
-            let file_type = metadata.file_type();
-            if file_type.is_socket() {
-                return Self::Socket;
-            }
-            if file_type.is_fifo() {
-                return Self::Fifo;
-            }
+        Self::from_special_file_type(metadata.file_type())
+    }
+
+    #[cfg(unix)]
+    fn from_special_file_type(file_type: fs::FileType) -> Self {
+        use std::os::unix::fs::FileTypeExt;
+        if file_type.is_socket() {
+            Self::Socket
+        } else if file_type.is_fifo() {
+            Self::Fifo
+        } else if file_type.is_char_device() {
+            Self::CharacterDevice
+        } else if file_type.is_block_device() {
+            Self::BlockDevice
+        } else {
+            Self::Other
         }
+    }
+
+    #[cfg(not(unix))]
+    fn from_special_file_type(_file_type: fs::FileType) -> Self {
         Self::Other
     }
 
@@ -109,6 +119,8 @@ impl CompletionFileKind {
             Self::Executable => Some('*'),
             Self::Fifo => Some('|'),
             Self::Socket => Some('='),
+            Self::CharacterDevice => Some('%'),
+            Self::BlockDevice => Some('#'),
             Self::RegularFile | Self::Other => None,
         }
     }
@@ -121,6 +133,8 @@ impl CompletionFileKind {
             Self::RegularFile => Some("fi"),
             Self::Fifo => Some("pi"),
             Self::Socket => Some("so"),
+            Self::CharacterDevice => Some("cd"),
+            Self::BlockDevice => Some("bd"),
             Self::Other => None,
         }
     }
@@ -536,12 +550,8 @@ pub(super) fn filename_ls_color_code(
                 "ex"
             } else if file_type.is_file() {
                 "fi"
-            } else if file_type_is_fifo(&file_type) {
-                "pi"
-            } else if file_type_is_socket(&file_type) {
-                "so"
             } else {
-                return None;
+                CompletionFileKind::from_special_file_type(file_type).color_class()?
             }
         }
     };
@@ -554,6 +564,9 @@ pub(super) fn filename_ls_color_code(
         return Some(color);
     }
     let color = ls_color_type_code(colors, kind);
+    if matches!(kind, "cd" | "bd") && color.is_none() {
+        return Some("01;33".to_string());
+    }
     if kind == "ln" && color.as_deref() == Some("target") {
         // The measured ln=target case follows a regular, non-executable file
         // target and uses its fi style. Without a path or a supported target
@@ -585,28 +598,6 @@ fn filename_is_executable(path: &Path) -> bool {
 
 #[cfg(not(unix))]
 fn filename_is_executable(_path: &Path) -> bool {
-    false
-}
-
-#[cfg(unix)]
-fn file_type_is_fifo(file_type: &fs::FileType) -> bool {
-    use std::os::unix::fs::FileTypeExt;
-    file_type.is_fifo()
-}
-
-#[cfg(not(unix))]
-fn file_type_is_fifo(_file_type: &fs::FileType) -> bool {
-    false
-}
-
-#[cfg(unix)]
-fn file_type_is_socket(file_type: &fs::FileType) -> bool {
-    use std::os::unix::fs::FileTypeExt;
-    file_type.is_socket()
-}
-
-#[cfg(not(unix))]
-fn file_type_is_socket(_file_type: &fs::FileType) -> bool {
     false
 }
 
@@ -1277,7 +1268,7 @@ mod tests {
             let candidate = CompletionCandidate::with_file_kind(name.to_vec(), None, kind);
             filename_ls_color_code(b"vi", name, candidate.filename_metadata(), spec)
         };
-        let spec = "di=31:ln=32:ex=33:fi=34:pi=35:so=36";
+        let spec = "di=31:ln=32:ex=33:fi=34:pi=35:so=36:cd=37:bd=38;5;42";
         for (kind, expected) in [
             (Directory, Some("31")),
             (Symlink { to_directory: true }, Some("32")),
@@ -1291,6 +1282,8 @@ mod tests {
             (RegularFile, Some("34")),
             (Fifo, Some("35")),
             (Socket, Some("36")),
+            (CharacterDevice, Some("37")),
+            (BlockDevice, Some("38;5;42")),
             (Other, None),
         ] {
             assert_eq!(color(kind, spec).as_deref(), expected, "{kind:?}");
@@ -1299,6 +1292,56 @@ mod tests {
         assert_eq!(
             color(Symlink { to_directory: true }, "ln=target:di=31"),
             None
+        );
+    }
+
+    #[test]
+    fn annotated_devices_use_visible_markers_and_color_fallbacks() {
+        use CompletionFileKind::{BlockDevice, CharacterDevice};
+
+        let name = b"virtual-device";
+        for (kind, marker) in [(CharacterDevice, '%'), (BlockDevice, '#')] {
+            let candidate = CompletionCandidate::with_file_kind(name.to_vec(), None, kind);
+            let metadata = candidate.filename_metadata();
+            assert_eq!(
+                filename_visible_stats_marker(b"vi", name, metadata, &mut ()),
+                Some(marker)
+            );
+            for spec in ["", "fi=31"] {
+                assert_eq!(
+                    filename_ls_color_code(b"vi", name, metadata, spec).as_deref(),
+                    Some("01;33"),
+                    "{kind:?} with LS_COLORS={spec:?}"
+                );
+            }
+            assert_eq!(
+                filename_ls_color_code(b"vi", name, metadata, "cd=:bd=").as_deref(),
+                Some(""),
+                "an explicitly empty class stays empty for {kind:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dev_null_is_classified_as_a_character_device() {
+        use std::os::unix::fs::FileTypeExt;
+
+        let path = Path::new("/dev/null");
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.file_type().is_char_device())
+        {
+            eprintln!("Skipping character-device fixture: /dev/null is not a character device");
+            return;
+        }
+        assert_eq!(
+            CompletionFileKind::read(path),
+            CompletionFileKind::CharacterDevice
+        );
+        assert_eq!(
+            filename_ls_color_code(b"/dev/nul", b"/dev/null", None, "bd=35:cd=36").as_deref(),
+            Some("36")
         );
     }
 

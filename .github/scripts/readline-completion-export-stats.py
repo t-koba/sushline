@@ -100,11 +100,15 @@ def check_sushline_colored_listing(
         f"{label}: unexpected accepted line {accepted!r}",
     )
     visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", body)
-    expected_rows = sorted(f"{name}{marker}".encode() for name in names)
-    rows = [line.split() for line in visible.splitlines()]
+    marker_bytes = marker.encode()
+    expected_candidates = sorted(f"{name}{marker}".encode() for name in names)
+    listed_candidates = sorted(
+        token for token in visible.split() if token.endswith(marker_bytes)
+    )
     require(
-        expected_rows in rows or [b"./" + name for name in expected_rows] in rows,
-        f"{label}: unexpected listing candidates {rows!r}",
+        listed_candidates
+        in (expected_candidates, [b"./" + name for name in expected_candidates]),
+        f"{label}: unexpected listing candidates {listed_candidates!r}",
     )
     for name, style in (expected_styles or {}).items():
         sequence = f"\x1b[{style}m{name}\x1b[0m".encode()

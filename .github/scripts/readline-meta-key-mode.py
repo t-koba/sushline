@@ -13,9 +13,13 @@ linked against the pinned headers/library and then with the local
 settings. Keypad and bracketed paste stay off in every inputrc to isolate
 this behavior.
 
-Only the pinned runtime/library/source identity and the exact accepted-line
-bytes are asserted. Raw terminal output is reported for observation; no
-mode-sequence behavior is asserted or inferred before p6 output exists.
+Only the pinned runtime/library/source identity, the exact accepted-line
+bytes (``probe`` / ``70726f6265`` / length 5), and the exact GNU terminal
+transcript ``b'META> probe\r\n'`` (``4d4554413e2070726f62650d0a``) are
+asserted for default, explicit-on, and explicit-off. This is a bounded
+runtime observation on the validated entry (``km``, ``smm=\\E[?1034h``,
+``rmm=\\E[?1034l``); it is not source-level proof and covers no other
+terminal or setting. Raw output/accepted bytes are still printed as evidence.
 """
 
 import errno
@@ -40,6 +44,8 @@ TERM_NAME = "sushline-meta-test"
 FED_LINE = b"probe\r"
 EXPECTED_ACCEPTED = b"probe"
 EXPECTED_ACCEPTED_HEX = EXPECTED_ACCEPTED.hex().encode("ascii")
+EXPECTED_TERMINAL = b"META> probe\r\n"
+EXPECTED_TERMINAL_HEX = "4d4554413e2070726f62650d0a"
 PROMPT = b"META> "
 
 CASES = ("default", "explicit-on", "explicit-off")
@@ -100,6 +106,15 @@ def parse_gnu_report(report):
     return release, loaded, bytes.fromhex(accepted_hex.decode("ascii"))
 
 
+def check_gnu_terminal(terminal, case):
+    """Require the exact GNU PTY transcript for one meta-key case."""
+    require(
+        bytes(terminal) == EXPECTED_TERMINAL,
+        f"Unexpected GNU terminal bytes [{case}]: {bytes(terminal)!r}",
+    )
+    return bytes(terminal)
+
+
 def parse_harness_accepted(terminal):
     """Return the accepted bytes from a harness PTY transcript."""
     marker = b"SUSHLINE_ACCEPTED:"
@@ -118,6 +133,14 @@ def self_test_parsers():
     require(release == b"8.3", "GNU release parser regression")
     require(loaded == b"/pinned/libreadline.so", "GNU library parser regression")
     require(accepted == b"probe", "GNU accepted-bytes parser regression")
+    require(
+        EXPECTED_TERMINAL == b"META> probe\r\n"
+        and EXPECTED_TERMINAL.hex() == EXPECTED_TERMINAL_HEX
+        and EXPECTED_TERMINAL_HEX == "4d4554413e2070726f62650d0a",
+        "GNU terminal transcript regression",
+    )
+    for case in CASES:
+        check_gnu_terminal(EXPECTED_TERMINAL, case)
     for case, setting in (("default", None), ("explicit-on", "on"), ("explicit-off", "off")):
         text = inputrc_text(case)
         require("set enable-bracketed-paste off\n" in text, f"Missing bracketed-paste isolation: {case}")
@@ -133,6 +156,18 @@ def self_test_parsers():
         parse_harness_accepted(b"\x1b[1GMETA> probe\r\nSUSHLINE_ACCEPTED:probe\n") == b"probe",
         "Harness accepted-line parser regression",
     )
+    for bad_terminal in (
+        b"META> probe\r\n\x1b[?1034h",
+        b"\x1b[?1034hMETA> probe\r\n",
+        b"META> probe\n",
+        b"",
+    ):
+        try:
+            check_gnu_terminal(bad_terminal, "default")
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f"Terminal check accepted malformed transcript: {bad_terminal!r}")
     for bad in (
         b"library=/pinned/libreadline.so\nreadline_release=8.3\naccepted_hex=zz\naccepted_length=1\n",
         b"library=/pinned/libreadline.so\nreadline_release=8.3\naccepted_hex=70726f6265\naccepted_length=4\n",
@@ -295,6 +330,7 @@ def run(harness):
                 "TERMINFO": str(terminfo_dir), "INPUTRC": str(inputrc),
             }
             terminal, report = drive_once([probe], env, f"GNU Readline [{case}]", True)
+            check_gnu_terminal(terminal, case)
             release, loaded, accepted = parse_gnu_report(report)
             require(release == b"8.3", f"Unexpected GNU runtime version [{case}]: {release!r}")
             require(

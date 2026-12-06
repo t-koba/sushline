@@ -260,6 +260,13 @@ cursor position and verifies the accepted byte against the pinned Bash/Readline
 8.3 patch-level-6 host. This one fixed tab-stop case does not imply general TAB
 or terminal parity. The built-in terminal sends diagnostics to stderr.
 
+A guarded Readline 8.3-p6 fixture ([driver](.github/scripts/readline-meta-key-mode.py))
+pins one meta-key-mode runtime observation on the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l`
+entry: with keypad/bracketed paste off, default, explicit-on, and explicit-off
+`enable-meta-key` each emit exactly `b'META> probe\r\n'` (`4d4554413e2070726f62650d0a`)
+and accept `probe` (`70726f6265`/5). This bounded observation is not source-level
+proof and covers no other terminal, setting, or mode sequence.
+
 Bracketed paste is a byte-stream convention, not an authenticated clipboard
 boundary. If a terminal or backend forwards an `ESC[201~` sequence from
 clipboard data, Sushline cannot distinguish it from the real terminator: the

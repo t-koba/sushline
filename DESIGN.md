@@ -305,9 +305,13 @@ Ctrl-C is console input, not a POSIX signal, so the Windows default SIGINT
 policy is `Interrupted`. On targets that are neither Unix nor Windows, the
 built-in backend remains available for compilation but returns `Unsupported`
 for live terminal operations. `enable-meta-key` defaults on, but the built-in
-backend emits no meta-mode sequences. Bash 5.3 `bind -v` and PTY probes
-observed the same default and no meta-mode output; these are runtime
-observations, not source-level proof of GNU's implementation. The editor still
+backend emits no meta-mode sequences. The guarded Readline 8.3-p6 fixture
+([driver](.github/scripts/readline-meta-key-mode.py)) records one bounded
+runtime observation on the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l`
+entry: default, explicit-on, and explicit-off `enable-meta-key` each emit
+exactly `b'META> probe\r\n'` (`4d4554413e2070726f62650d0a`) and accept
+`probe` (`70726f6265`/5); this is not source-level proof and covers no other
+terminal or setting. The editor still
 notifies `TerminalIo::set_meta_key_enabled` during setup, cleanup, and signal
 recovery; custom `TerminalIo` implementations own whether and how to act on
 that notification. Tests and embedders can provide their own `TerminalIo`

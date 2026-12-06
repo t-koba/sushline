@@ -2586,6 +2586,9 @@ fn application_file_kinds_apply_filename_policies_to_nonexistent_paths() {
     let link_file = Symlink {
         to_directory: false,
     };
+    let link_with_dir_target = SymlinkWithTarget {
+        target: readline::SymlinkTargetKind::Directory,
+    };
     let (on, off) = ("on", "off");
     // With both listing flags on, a symlink to a directory lists as `/@`,
     // while export uses only `@`. mark-symlinked-directories governs insertion.
@@ -2600,6 +2603,24 @@ fn application_file_kinds_apply_filename_policies_to_nonexistent_paths() {
         (Some(link_dir), true, (on, off, on), ("", "/@", "@")),
         (Some(link_dir), true, (off, on, on), ("", "@", "@")),
         (Some(link_dir), true, (off, on, off), ("", "", "")),
+        (
+            Some(link_with_dir_target),
+            true,
+            (on, on, on),
+            ("/", "/@", "@"),
+        ),
+        (
+            Some(link_with_dir_target),
+            true,
+            (on, off, on),
+            ("", "/@", "@"),
+        ),
+        (
+            Some(link_with_dir_target),
+            true,
+            (off, on, on),
+            ("", "@", "@"),
+        ),
         (Some(link_file), true, (on, on, on), (" ", "@", "@")),
         (Some(Executable), true, (on, off, on), (" ", "*", "*")),
         (Some(Executable), true, (on, off, off), (" ", "", "")),

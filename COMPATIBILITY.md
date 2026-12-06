@@ -98,7 +98,15 @@ of FIFOs, sockets and devices is Unix-only; annotations are portable. The list
 colors the custom label when provided, or the basename
 otherwise. Labels with explicit SGR styling are not recolored; appended
 directory slashes and `visible-stats` markers are outside the `colored-stats`
-span. It does not resolve targets for `ln=target` on annotated links.
+span. With `ln=target`, the GNU Readline 8.3 p6 fixture checks `di` for a
+directory target, `ex` for an executable regular file, `fi` for a non-executable
+regular file, and `or` for a missing target of an existing link. Sushline uses
+only these target classes and leaves unsupported or unreadable targets
+uncolored. Portable annotations opt in with
+`CompletionFileKind::SymlinkWithTarget { target }` and a `SymlinkTargetKind`;
+`Symlink { to_directory }` supplies no color target, and annotated links never
+consult the filesystem. Both annotations keep the `@` marker, and a `Directory`
+target follows the same slash rules as `Symlink { to_directory: true }`.
 For filesystem candidates classified as `fi`, a literal, case-sensitive
 `*suffix` entry takes precedence over `fi`; the last matching suffix wins.
 Suffix keys match filesystem bytes: unit tests cover `^G`, `\a`, and `\007`

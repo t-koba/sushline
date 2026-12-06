@@ -1,11 +1,13 @@
 use crate::completion::{
     CompletionCandidate, CompletionContext, CompletionFileKind, CompletionResponse,
+    SymlinkTargetKind,
 };
 use crate::hooks::Hooks;
 use crate::locale::LocaleLowercase;
 use crate::variables::Variables;
 use std::borrow::Cow;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub(super) struct DirectoryCompletion {
@@ -115,7 +117,7 @@ impl CompletionFileKind {
     fn visible_stats_marker(self) -> Option<char> {
         match self {
             Self::Directory => Some('/'),
-            Self::Symlink { .. } => Some('@'),
+            Self::Symlink { .. } | Self::SymlinkWithTarget { .. } => Some('@'),
             Self::Executable => Some('*'),
             Self::Fifo => Some('|'),
             Self::Socket => Some('='),
@@ -128,7 +130,7 @@ impl CompletionFileKind {
     fn color_class(self) -> Option<&'static str> {
         match self {
             Self::Directory => Some("di"),
-            Self::Symlink { .. } => Some("ln"),
+            Self::Symlink { .. } | Self::SymlinkWithTarget { .. } => Some("ln"),
             Self::Executable => Some("ex"),
             Self::RegularFile => Some("fi"),
             Self::Fifo => Some("pi"),
@@ -140,7 +142,14 @@ impl CompletionFileKind {
     }
 
     fn is_directory(self) -> bool {
-        matches!(self, Self::Directory | Self::Symlink { to_directory: true })
+        matches!(
+            self,
+            Self::Directory
+                | Self::Symlink { to_directory: true }
+                | Self::SymlinkWithTarget {
+                    target: SymlinkTargetKind::Directory,
+                }
+        )
     }
 
     fn directory(self, opts: &FilenameOptions) -> Option<DirectoryCompletion> {
@@ -148,6 +157,31 @@ impl CompletionFileKind {
             append_slash: opts.mark_directories
                 && (self == Self::Directory || opts.mark_symlinked_directories),
         })
+    }
+}
+
+impl SymlinkTargetKind {
+    // Called only after symlink_metadata has confirmed that the link exists.
+    fn read_target(path: &Path) -> Option<Self> {
+        match fs::metadata(path) {
+            Ok(metadata) if metadata.is_dir() => Some(Self::Directory),
+            Ok(metadata) if metadata.is_file() => Some(if filename_is_executable(&metadata) {
+                Self::Executable
+            } else {
+                Self::RegularFile
+            }),
+            Err(error) if error.kind() == ErrorKind::NotFound => Some(Self::Missing),
+            _ => None,
+        }
+    }
+
+    fn color_class(self) -> &'static str {
+        match self {
+            Self::Directory => "di",
+            Self::Executable => "ex",
+            Self::RegularFile => "fi",
+            Self::Missing => "or",
+        }
     }
 }
 
@@ -540,13 +574,14 @@ pub(super) fn filename_ls_color_code(
         Some(FilenameMetadata::Annotated(kind)) => kind.color_class()?,
         _ => {
             let path = path?;
-            let file_type = path.symlink_metadata().ok()?.file_type();
+            let metadata = path.symlink_metadata().ok()?;
+            let file_type = metadata.file_type();
             // Filesystem coloring keeps its own platform policy for executables.
             if file_type.is_dir() {
                 "di"
             } else if file_type.is_symlink() {
                 "ln"
-            } else if file_type.is_file() && filename_is_executable(path) {
+            } else if file_type.is_file() && filename_is_executable(&metadata) {
                 "ex"
             } else if file_type.is_file() {
                 "fi"
@@ -573,15 +608,15 @@ pub(super) fn filename_ls_color_code(
         return Some("01;33".to_string());
     }
     if kind == "ln" && color.as_deref() == Some("target") {
-        // The measured ln=target case follows a regular, non-executable file
-        // target and uses its fi style. Without a path or a supported target
-        // kind, do not use `target` as an SGR parameter.
-        let path = path?;
-        let target = fs::metadata(path).ok()?;
-        if target.is_file() && !filename_is_executable(path) {
-            return ls_color_type_code(colors, "fi").filter(|color| color != "target");
-        }
-        return None;
+        let target = match metadata {
+            Some(FilenameMetadata::Annotated(CompletionFileKind::SymlinkWithTarget { target })) => {
+                *target
+            }
+            Some(FilenameMetadata::Annotated(_)) => return None,
+            _ => SymlinkTargetKind::read_target(path?)?,
+        };
+        // Use the target's type style, not a pattern on the link's name.
+        return ls_color_type_code(colors, target.color_class()).filter(|color| color != "target");
     }
     color.or_else(|| match kind {
         "di" => Some("01;34".to_string()),
@@ -596,14 +631,8 @@ pub(super) fn filename_ls_color_code(
     })
 }
 
-#[cfg(unix)]
-fn filename_is_executable(path: &Path) -> bool {
-    is_executable_file(path)
-}
-
-#[cfg(not(unix))]
-fn filename_is_executable(_path: &Path) -> bool {
-    false
+fn filename_is_executable(metadata: &fs::Metadata) -> bool {
+    cfg!(unix) && metadata_is_executable(metadata)
 }
 
 fn ls_color_regular_file_code(mut colors: &str, path: &[u8]) -> Option<String> {
@@ -1460,10 +1489,84 @@ mod tests {
         }
         assert_eq!(color(Directory, "*item=37:di=31").as_deref(), Some("37"));
         assert_eq!(color(RegularFile, "*item=37:fi=34").as_deref(), Some("34"));
-        assert_eq!(
-            color(Symlink { to_directory: true }, "ln=target:di=31"),
-            None
-        );
+    }
+
+    const LINK_TARGET_COLORS: &str = "ln=target:fi=31:ex=32:di=34:or=35:mi=36";
+
+    #[test]
+    fn annotated_symlink_target_colors_keep_link_markers() {
+        use CompletionFileKind::{Symlink, SymlinkWithTarget};
+        use SymlinkTargetKind::*;
+
+        let name = b"virtual-link";
+        for (kind, expected) in [
+            (SymlinkWithTarget { target: Directory }, Some("34")),
+            (SymlinkWithTarget { target: Executable }, Some("32")),
+            (
+                SymlinkWithTarget {
+                    target: RegularFile,
+                },
+                Some("31"),
+            ),
+            (SymlinkWithTarget { target: Missing }, Some("35")),
+            (Symlink { to_directory: true }, None),
+            (
+                Symlink {
+                    to_directory: false,
+                },
+                None,
+            ),
+        ] {
+            let candidate = CompletionCandidate::with_file_kind(name.to_vec(), None, kind);
+            let metadata = candidate.filename_metadata();
+            let color = |spec| filename_ls_color_code(b"vi", name, metadata, spec);
+            assert_eq!(color(LINK_TARGET_COLORS).as_deref(), expected, "{kind:?}");
+            assert_eq!(color("ln=36").as_deref(), Some("36"), "{kind:?}");
+            assert_eq!(
+                color("ln=target:di=target:ex=target:fi=target:or=target"),
+                None
+            );
+            assert_eq!(
+                filename_visible_stats_marker(b"vi", name, metadata, &mut ()),
+                Some('@')
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_symlink_target_colors_require_a_measured_target_class() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        fs::create_dir(dir.path().join("dir")).unwrap();
+        for (name, mode) in [("file", 0o644), ("exec", 0o755)] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let _socket = UnixListener::bind(dir.path().join("socket")).unwrap();
+        for (target, name, expected) in [
+            (Some("dir"), "match-dir", Some("34")),
+            (Some("exec"), "match-exec", Some("32")),
+            (Some("file"), "match-file", Some("31")),
+            (Some("missing"), "match-missing", Some("35")),
+            (Some("socket"), "match-special", None),
+            (Some("match-loop"), "match-loop", None),
+            (None, "match-absent", None),
+        ] {
+            let path = dir.path().join(name);
+            if let Some(target) = target {
+                symlink(target, &path).unwrap();
+            }
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).unwrap();
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, LINK_TARGET_COLORS).as_deref(),
+                expected,
+                "{name}"
+            );
+        }
     }
 
     #[test]

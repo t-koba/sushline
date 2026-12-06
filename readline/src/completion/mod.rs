@@ -168,10 +168,15 @@ pub struct CompletionRequest {
 pub enum CompletionFileKind {
     /// Directory.
     Directory,
-    /// Symbolic link.
+    /// Symbolic link without a target class for `LS_COLORS`'s `ln=target`.
     Symlink {
         /// Whether directory insertion and listing rules apply to this link.
         to_directory: bool,
+    },
+    /// Symbolic link with an explicit target class for `LS_COLORS`'s `ln=target`.
+    SymlinkWithTarget {
+        /// Target class; a directory target also enables symlink directory rules.
+        target: SymlinkTargetKind,
     },
     /// Non-executable regular file.
     RegularFile,
@@ -187,6 +192,19 @@ pub enum CompletionFileKind {
     BlockDevice,
     /// Other kind without a type marker or color class.
     Other,
+}
+
+/// Portable target classes for [`CompletionFileKind::SymlinkWithTarget`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymlinkTargetKind {
+    /// Directory.
+    Directory,
+    /// Executable regular file.
+    Executable,
+    /// Non-executable regular file.
+    RegularFile,
+    /// Missing target of an existing symbolic link.
+    Missing,
 }
 
 /// Completion candidate with replacement bytes and optional display text.

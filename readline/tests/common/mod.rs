@@ -147,7 +147,11 @@ impl TerminalIo for MemoryTerminal {
         {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        if self.fail_on_write_bytes == Some(bytes) {
+        // Match the configured sequence inside a payload: coalescing adjacent
+        // output bytes must not disable a terminal-write failure regression.
+        if self.fail_on_write_bytes.is_some_and(|expected| {
+            expected.is_empty() || bytes.windows(expected.len()).any(|part| part == expected)
+        }) {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         self.write_output(&String::from_utf8_lossy(bytes));

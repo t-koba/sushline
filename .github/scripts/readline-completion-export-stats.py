@@ -86,6 +86,29 @@ def check_gnu_colored_listing(output, names, marker, label, colors, expected_sty
         require(sequence in listing, f"{label}: {name} did not use measured style {style!r}")
 
 
+def check_sushline_colored_listing(
+    stdout, names, marker, label, expected_styles=None, expected_unstyled=(),
+):
+    body, accepted_marker, accepted = stdout.partition(b"SUSHLINE_ACCEPTED:")
+    require(
+        accepted_marker and accepted == b"probe ./mat\n",
+        f"{label}: unexpected accepted line {accepted!r}",
+    )
+    visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", body)
+    expected_rows = sorted(f"{name}{marker}".encode() for name in names)
+    rows = [line.split() for line in visible.splitlines()]
+    require(
+        expected_rows in rows or [b"./" + name for name in expected_rows] in rows,
+        f"{label}: unexpected listing candidates {rows!r}",
+    )
+    for name, style in (expected_styles or {}).items():
+        sequence = f"\x1b[{style}m{name}\x1b[0m".encode()
+        require(sequence in body, f"{label}: {name} did not use measured style {style!r}")
+    for name in expected_unstyled:
+        styled_name = rb"\x1b\[[0-?]*m" + re.escape(name.encode()) + rb"\x1b\[0m"
+        require(not re.search(styled_name, body), f"{label}: {name} was unexpectedly styled")
+
+
 def sushline_records(stdout):
     # Sushline redraws after export; the record block ends before that redraw.
     records, redraw, tail = stdout.partition(b"\r\n")[2].partition(b"\x1b[")
@@ -557,18 +580,58 @@ def run(harness):
 
         sushline_label = "Sushline (colored stats; ln=target suffix)"
         sushline_output = measure(sushline_label, harness, suffix_links, suffix_env)
-        body, accepted_marker, accepted = sushline_output.partition(b"SUSHLINE_ACCEPTED:")
-        require(
-            accepted_marker and accepted == b"probe ./mat\n",
-            f"{sushline_label}: unexpected accepted line {accepted!r}",
+        check_sushline_colored_listing(
+            sushline_output,
+            targets,
+            "@",
+            sushline_label,
+            expected_styles={"match-suffix": "31", "match-class": "31"},
         )
-        visible = re.sub(rb"\x1b\[(?:targetm|[0-?]*[ -/]*[@-~])", b"", body)
-        expected_rows = sorted(f"{name}@".encode() for name in targets)
-        rows = [line.split() for line in visible.splitlines()]
-        require(
-            expected_rows in rows or [b"./" + name for name in expected_rows] in rows,
-            f"{sushline_label}: unexpected listing candidates {rows!r}",
+
+        default_links = root / "ln-target-default-directory"
+        default_links.mkdir()
+        (default_links / "target-dir").mkdir()
+        (default_links / "target-file").touch()
+        targets = {
+            "match-dir-one": "target-dir",
+            "match-dir-two": "target-dir",
+            "match-file": "target-file",
+        }
+        for name, target in targets.items():
+            (default_links / name).symlink_to(target)
+        inputrc.write_text(
+            'set enable-bracketed-paste off\n'
+            'set visible-stats on\n'
+            'set colored-stats on\n'
+            'set mark-directories off\n'
+            'set mark-symlinked-directories off\n'
+            '"\\C-o": possible-completions\n',
+            encoding="ascii",
         )
+        for colors, label_suffix in (
+            ("ln=target", "absent di"),
+            ("ln=target:di=", "empty di"),
+        ):
+            default_env = {**color_env, "LS_COLORS": colors}
+            label = f"GNU Readline (colored stats; ln=target {label_suffix})"
+            output = gnu_output(
+                measure(label, probe, default_links, default_env), expected_library
+            )
+            check_gnu_colored_listing(output, targets, "@", label, colors)
+            sushline_label = f"Sushline (colored stats; ln=target {label_suffix})"
+            sushline_output = measure(sushline_label, harness, default_links, default_env)
+            check_sushline_colored_listing(
+                sushline_output,
+                targets,
+                "@",
+                sushline_label,
+                expected_unstyled=targets if colors == "ln=target" else (),
+                expected_styles=(
+                    {"match-dir-one": "", "match-dir-two": ""}
+                    if colors == "ln=target:di="
+                    else {}
+                ),
+            )
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

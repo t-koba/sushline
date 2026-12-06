@@ -533,7 +533,14 @@ def run(harness):
         )
         label = "GNU Readline (colored stats; escaped colon in di)"
         output = gnu_output(measure(label, probe, directories, directory_env), expected_library)
-        check_gnu_colored_listing(output, names, "/", label, directory_env["LS_COLORS"])
+        check_gnu_colored_listing(
+            output,
+            names,
+            "/",
+            label,
+            directory_env["LS_COLORS"],
+            {"match-one": "31:1", "match-two": "31:1"},
+        )
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

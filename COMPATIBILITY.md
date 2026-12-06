@@ -107,7 +107,10 @@ uncolored. Portable annotations opt in with
 `Symlink { to_directory }` supplies no color target, and annotated links never
 consult the filesystem. Both annotations keep the `@` marker, and a `Directory`
 target follows the same slash rules as `Symlink { to_directory: true }`.
-For filesystem candidates classified as `fi`, a literal, case-sensitive
+For non-suffix class values, the guarded GNU Readline 8.3 p6 listing fixture
+asserts that `di=31\:1` uses SGR `31:1` and still accepts `probe ./mat`; this
+does not establish decoding of other value escapes. For filesystem candidates
+classified as `fi`, a literal, case-sensitive
 `*suffix` entry takes precedence over `fi`; the last matching suffix wins.
 Suffix keys match filesystem bytes: unit tests cover `^G`, `\a`, and `\007`
 for BEL, hexadecimal byte escapes, and literal `:` and `=` written as `\:`

@@ -641,20 +641,24 @@ fn ls_color_regular_file_code(mut colors: &str, path: &[u8]) -> Option<String> {
     while !colors.is_empty() {
         let key = colors.strip_prefix('*');
         let (suffix, tail) = key.map_or((None, colors), ls_color_suffix_key);
-        let (entry, rest) = tail.split_once(':').unwrap_or((tail, ""));
+        let (entry, rest) = if key.is_some() {
+            tail.split_once(':').unwrap_or((tail, ""))
+        } else {
+            ls_color_entry(colors)
+        };
         if key.is_some() {
             if let Some(value) = entry.strip_prefix('=')
                 && suffix.is_some_and(|suffix| path.ends_with(&suffix))
             {
-                suffix_color = Some(value);
+                suffix_color = Some(value.to_string());
             }
         } else if let Some(value) = entry.strip_prefix("fi=") {
-            file_color = Some(value);
+            file_color = Some(ls_color_class_value(value).into_owned());
         }
         colors = rest;
     }
     // The last matching suffix takes precedence over the regular-file class.
-    suffix_color.or(file_color).map(str::to_string)
+    suffix_color.or(file_color)
 }
 
 // Decode only suffix keys, leaving class names and style values literal.
@@ -727,14 +731,86 @@ fn ls_color_key_escape(prefix: u8, bytes: &mut std::slice::Iter<'_, u8>) -> Opti
     Some(value)
 }
 
-fn ls_color_entries(colors: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
-    colors.split(':').filter_map(|part| part.split_once('='))
+fn ls_color_entry(colors: &str) -> (&str, &str) {
+    let equal = colors.find('=');
+    if let Some(colon) = colors.find(':')
+        && equal.is_none_or(|equal| colon < equal)
+    {
+        return (&colors[..colon], &colors[colon + 1..]);
+    }
+    let Some(equal) = equal else {
+        return (colors, "");
+    };
+    let key = &colors[..equal];
+    let value = &colors[equal + 1..];
+    let end = if key.starts_with('*') {
+        value.find(':')
+    } else {
+        ls_color_class_value_separator(value)
+    };
+    end.map_or((colors, ""), |end| {
+        let end = equal + 1 + end;
+        let (entry, rest) = colors.split_at(end);
+        (entry, &rest[1..])
+    })
+}
+
+fn ls_color_class_value_separator(value: &str) -> Option<usize> {
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() {
+            index += 2;
+        } else if bytes[index] == b':' {
+            return Some(index);
+        } else {
+            index += 1;
+        }
+    }
+    None
+}
+
+fn ls_color_class_value(value: &str) -> Cow<'_, str> {
+    if !value.contains(r"\:") {
+        return Cow::Borrowed(value);
+    }
+
+    let mut decoded = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '\\' && chars.peek() == Some(&':') {
+            chars.next();
+            decoded.push(':');
+        } else {
+            decoded.push(character);
+        }
+    }
+    Cow::Owned(decoded)
+}
+
+fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::from_fn(move || {
+        loop {
+            if colors.is_empty() {
+                return None;
+            }
+            let (entry, rest) = ls_color_entry(colors);
+            colors = rest;
+            if let Some(entry) = entry.split_once('=') {
+                return Some(entry);
+            }
+        }
+    })
 }
 
 fn ls_color_type_code(colors: &str, kind: &str) -> Option<String> {
-    ls_color_entries(colors)
-        .rev()
-        .find_map(|(key, value)| (key == kind).then(|| value.to_string()))
+    let mut style = None;
+    for (key, value) in ls_color_entries(colors) {
+        if key == kind {
+            style = Some(ls_color_class_value(value).into_owned());
+        }
+    }
+    style
 }
 
 pub(crate) fn ls_color_code_from_spec(
@@ -756,10 +832,10 @@ pub(crate) fn ls_color_code_from_spec(
                 metadata.file_type().is_symlink() && fs::metadata(path).is_err()
             })
         {
-            return Some(value.to_string());
+            return Some(ls_color_class_value(value).into_owned());
         }
         if key == fallback_kind {
-            fallback = Some(value.to_string());
+            fallback = Some(ls_color_class_value(value).into_owned());
         }
     }
     fallback
@@ -1456,6 +1532,30 @@ mod tests {
                 "{name:?}"
             );
         }
+    }
+
+    #[test]
+    fn non_suffix_class_values_decode_escaped_colons() {
+        assert_eq!(
+            ls_color_type_code(r"di=31\:1", "di").as_deref(),
+            Some("31:1")
+        );
+        assert_eq!(
+            ls_color_type_code(r"di=31\:1:di=", "di").as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            ls_color_code_from_spec("directory", None, "di", r"di=31\:1"),
+            Some("31:1".to_string())
+        );
+        assert_eq!(
+            ls_color_regular_file_code(r"fi=31\:1", b"file").as_deref(),
+            Some("31:1")
+        );
+        assert_eq!(
+            ls_color_regular_file_code(r"fi=31\:1:*.txt=32", b"file.txt").as_deref(),
+            Some("32")
+        );
     }
 
     #[test]

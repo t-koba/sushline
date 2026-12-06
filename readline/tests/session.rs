@@ -674,9 +674,14 @@ fn bytewise_byte_count_session_accepts_partial_utf8_and_keeps_batch_tail() {
     // Keep the batch malformed in every locale: the ASCII byte breaks the
     // incomplete UTF-8 prefix, so the byte cutoff must retain the raw prefix
     // and queue the untouched tail rather than wait for a complete character.
+    // Disable convert-meta so the high-bit bytes stay raw insertions
+    // independent of locale instead of becoming meta-prefixed keys.
     editor
         .variables_mut()
         .insert("byte-oriented".to_string(), "on".to_string());
+    editor
+        .variables_mut()
+        .insert("convert-meta".to_string(), "off".to_string());
     let mut hooks = ();
     let mut read = editor
         .start_read_line_with_exact_byte_count(

@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Record what rl_completion_display_matches_hook receives for duplicate matches."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import tty
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run():
+    require(os.environ.get("READLINE_ORACLE_VERSION") == "8.3", "Readline 8.3 is required")
+    require(
+        os.environ.get("READLINE_ORACLE_PATCHLEVEL") == "6",
+        "Readline 8.3 patch level 6 is required",
+    )
+    prefix = Path.home() / ".cache/sushline/readline-oracle"
+    include = prefix / "include"
+    header = include / "readline/readline.h"
+    library = prefix / "lib/libreadline.so"
+    marker = prefix / "build-source"
+    require(
+        header.is_file() and library.is_file() and marker.is_file(),
+        "The pinned Readline headers, shared library, and source marker are required",
+    )
+    require(
+        header.resolve().is_relative_to(include.resolve()),
+        "The pinned Readline header must remain inside the installed include tree",
+    )
+    expected_library = library.resolve(strict=True)
+    require(
+        marker.read_text(encoding="ascii").partition(" ")[0] == "8.3-p6",
+        "The pinned Readline build-source marker must identify 8.3-p6",
+    )
+    require(
+        expected_library.parent == library.parent.resolve(),
+        "Unexpected Readline library location",
+    )
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        probe = root / "probe"
+        env = {"PATH": os.defpath, "LC_ALL": "C", "TERM": "dumb"}
+        subprocess.run(
+            [
+                "cc",
+                "-std=c11",
+                "-fPIC",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{include}",
+                f"-Wl,-rpath,{library.parent}",
+                Path(__file__).with_suffix(".c"),
+                library,
+                "-ldl",
+                "-o",
+                probe,
+            ],
+            check=True,
+            timeout=10,
+            env=env,
+        )
+        inputrc = root / "inputrc"
+        inputrc.write_text(
+            "set enable-bracketed-paste off\n",
+            encoding="ascii",
+        )
+        env["INPUTRC"] = str(inputrc)
+        master, slave = os.openpty()
+        try:
+            tty.setraw(slave)
+            os.write(master, b"probe \t\r")
+            result = subprocess.run(
+                [probe],
+                stdin=slave,
+                capture_output=True,
+                timeout=10,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as error:
+            print(f"GNU Readline display-matches: timeout\nstdout={error.stdout!r}\nstderr={error.stderr!r}")
+            raise SystemExit("GNU Readline display-matches probe did not finish") from None
+        finally:
+            os.close(slave)
+            os.close(master)
+        print(
+            f"GNU Readline display-matches: exit={result.returncode}\n"
+            f"stdout={result.stdout!r}\nstderr={result.stderr!r}"
+        )
+        require(result.returncode == 0, "GNU Readline display-matches probe failed")
+        lines = result.stdout.splitlines()
+        require(
+            len(lines) >= 2 and lines[0] == b"readline_release=8.3",
+            "Missing GNU Readline runtime identity or unexpected version",
+        )
+        key, _, loaded = lines[1].partition(b"=")
+        require(
+            key == b"readline_library"
+            and loaded
+            and Path(os.fsdecode(loaded)).resolve() == expected_library,
+            "The probe did not load the pinned GNU Readline library",
+        )
+        require(
+            result.stdout.endswith(b"READLINE_ACCEPTED:probe \n"),
+            f"Unexpected GNU accepted line: {result.stdout!r}",
+        )
+        stderr = result.stderr
+        require(
+            b"display_matches num=" in stderr,
+            f"The display-matches hook did not run: {stderr!r}",
+        )
+        displayed = {
+            line.partition(b"=")[2]
+            for line in stderr.splitlines()
+            if line.startswith(b"display_match ")
+        }
+        require(
+            {b"aaa", b"bbb", b"ccc"}.issubset(displayed),
+            f"The display hook did not receive every generated candidate: {stderr!r}",
+        )
+        print("Readline 8.3-p6: pinned linkage verified; display matches recorded")
+        # Record the observation without assuming candidate order or duplicates.
+        print(f"display_matches observation: {stderr!r}")
+
+
+if __name__ == "__main__":
+    try:
+        run()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"GNU Readline display-matches probe: {error}") from None

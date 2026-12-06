@@ -6,7 +6,8 @@ use crate::completion::filename::{
 };
 use crate::completion::quoting::*;
 use crate::completion::{
-    CompletionContext, CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope,
+    CompletionAction, CompletionContext, CompletionPickerContext, CompletionRequest,
+    CompletionResponse, CompletionType, CompletionWordScope,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
@@ -54,10 +55,79 @@ impl<'a> FilenameLookupScope<'a> {
     }
 }
 
+fn picker_insertion_type(completion_type: CompletionType) -> Option<CompletionType> {
+    match completion_type {
+        CompletionType::Complete
+        | CompletionType::Command
+        | CompletionType::Filename
+        | CompletionType::Hostname
+        | CompletionType::Username
+        | CompletionType::Variable
+        | CompletionType::GlobCompleteWord => Some(completion_type),
+        CompletionType::PossibleCompletions => Some(CompletionType::Complete),
+        CompletionType::PossibleCommandCompletions => Some(CompletionType::Command),
+        CompletionType::PossibleFilenameCompletions => Some(CompletionType::Filename),
+        CompletionType::PossibleHostnameCompletions => Some(CompletionType::Hostname),
+        CompletionType::PossibleUsernameCompletions => Some(CompletionType::Username),
+        CompletionType::PossibleVariableCompletions => Some(CompletionType::Variable),
+        CompletionType::GlobListExpansions => Some(CompletionType::GlobCompleteWord),
+        _ => None,
+    }
+}
+
+fn is_picker_list_type(completion_type: CompletionType) -> bool {
+    matches!(
+        completion_type,
+        CompletionType::PossibleCompletions
+            | CompletionType::PossibleCommandCompletions
+            | CompletionType::PossibleFilenameCompletions
+            | CompletionType::PossibleHostnameCompletions
+            | CompletionType::PossibleUsernameCompletions
+            | CompletionType::PossibleVariableCompletions
+            | CompletionType::GlobListExpansions
+    )
+}
+
 impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
+    fn picker_selected_index(
+        &mut self,
+        response: &CompletionResponse,
+        edit: &CompletionEdit,
+        completion_type: CompletionType,
+        hooks: &mut impl Hooks,
+    ) -> Result<Option<(usize, CompletionType)>, ReadlineError> {
+        let Some(insertion_type) = picker_insertion_type(completion_type) else {
+            return Ok(None);
+        };
+        if response.options.action == Some(CompletionAction::DisplayOnly) {
+            return Ok(None);
+        }
+        if response.candidates.is_empty() {
+            return Ok(None);
+        }
+        if !is_picker_list_type(completion_type) && response.candidates.len() < 2 {
+            return Ok(None);
+        }
+        let selected = hooks.select_completion_candidate(CompletionPickerContext {
+            candidates: &response.candidates,
+            line: &edit.line,
+            point: edit.point,
+            word: edit.matching_word(),
+            completion_type,
+        });
+        match selected {
+            None => Ok(None),
+            Some(index) if index < response.candidates.len() => Ok(Some((index, insertion_type))),
+            Some(_) => {
+                self.ding()?;
+                Ok(None)
+            }
+        }
+    }
+
     pub(crate) fn complete(
         &mut self,
         state: &mut EditorState,
@@ -98,6 +168,21 @@ where
 
         let mut edit = self.completion_edit(state, hooks);
         let response = self.completion_response(state, key, completion_type, &mut edit, hooks);
+        if let Some((index, insert_type)) =
+            self.picker_selected_index(&response, &edit, completion_type, hooks)?
+        {
+            let single = CompletionResponse {
+                candidates: vec![response.candidates[index].clone()],
+                common_prefix: response.common_prefix.clone(),
+                options: response.options.clone(),
+            };
+            let stored = single.clone();
+            self.insert_completion_response(state, single, &edit, insert_type, hooks)?;
+            if is_picker_list_type(completion_type) {
+                state.completion.last_completion = Some(stored);
+            }
+            return Ok(());
+        }
         match completion_type {
             CompletionType::PossibleCompletions
             | CompletionType::PossibleCommandCompletions
@@ -191,6 +276,22 @@ where
             &mut edit,
             hooks,
         );
+        if let Some((index, insert_type)) = self.picker_selected_index(
+            &response,
+            &edit,
+            CompletionType::PossibleCompletions,
+            hooks,
+        )? {
+            let single = CompletionResponse {
+                candidates: vec![response.candidates[index].clone()],
+                common_prefix: response.common_prefix.clone(),
+                options: response.options.clone(),
+            };
+            let stored = single.clone();
+            self.insert_completion_response(state, single, &edit, insert_type, hooks)?;
+            state.completion.last_completion = Some(stored);
+            return Ok(());
+        }
         self.display_completions_for_word_without_query(state, &response, &edit.word_bytes, hooks)?;
         state.completion.last_completion = Some(response);
         Ok(())

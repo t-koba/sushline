@@ -325,6 +325,27 @@ pub struct CompletionDisplayContext<'a> {
     pub terminal_width: usize,
 }
 
+/// Borrowed finalized candidates for [`crate::Hooks::select_completion_candidate`].
+///
+/// The editor owns sorting, deduplication, insertion, and quoting. The hook
+/// only selects an index into the finalized order; `None` keeps the normal
+/// list or common-prefix behavior. The line and point are the original edit
+/// state before any common-prefix mutation, and `word` is the matched word
+/// the editor would complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompletionPickerContext<'a> {
+    /// Finalized candidates in the editor's insertion and list order.
+    pub candidates: &'a [CompletionCandidate],
+    /// Raw edit line before any common-prefix mutation.
+    pub line: &'a [u8],
+    /// Byte point before any common-prefix mutation.
+    pub point: usize,
+    /// Matched completion word before any common-prefix mutation.
+    pub word: &'a [u8],
+    /// Requested completion type, before any list-to-insert mapping.
+    pub completion_type: CompletionType,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// CompletionAction.
 pub enum CompletionAction {

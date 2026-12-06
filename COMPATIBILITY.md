@@ -291,7 +291,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_variable_bind`, `rl_variable_value` | `Variables`, `Editor::variables_mut`, and `BindApi` configure or inspect the supported per-editor variable set; unsupported names are diagnosed. | [variables](readline/tests/variables.rs), [bind](readline/tests/bind.rs) |
 | `rl_erase_empty_line` | The per-editor `erase-empty-line` variable defaults to `off` and is not set through inputrc; it affects only normal empty-line `accept-line`, clearing the visible display without changing returned bytes or empty-line history policy. | [session](readline/tests/session.rs) |
 | `rl_callback_handler_install`, `rl_callback_read_char`, `rl_callback_handler_remove`, `rl_callback_sigcleanup` | `ReadLineSession` provides host-fed `feed`/`poll` and editor-owned terminal cleanup; the host schedules events, with no separate C callback handler or cleanup call. | [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs), [host-driven session](README.md#host-driven-line-sessions) |
-| `rl_attempted_completion_function`, `rl_completion_entry_function`, `rl_completion_display_matches_hook` | `Hooks` completion providers, `CompletionOptions`, and the display hook supply application policy while the editor owns replacement and terminal output. | [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs) |
+| `rl_attempted_completion_function`, `rl_completion_entry_function`, `rl_completion_display_matches_hook` | `Hooks` completion providers, `CompletionOptions`, the display-only match-list override, and the editor-owned finalized-candidate picker supply application policy while the editor owns sorting, deduplication, replacement, quoting, and terminal output. The picker sees the finalized order and inserts through the normal path; the display hook only replaces list text. | [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs) |
 | `rl_macro_display_hook` | `Hooks::display_keyboard_macro` supplies optional text for the named macro-display command; the editor owns output. | [hooks](readline/tests/hooks.rs) |
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
@@ -741,9 +741,28 @@ dynamic-history completion bypass both hooks.
 Candidate filtering runs after fallback and completion-option rewriting but
 before sorting, deduplication, display, or insertion; it also filters built-in
 filename, dynamic-history, and `dabbrev-expand` matches. It can mutate
-returned candidates, not directory entries before matching. Other hooks quote
+returned candidates, not directory entries before matching. After sorting and
+deduplication, `Hooks::select_completion_candidate` may select one finalized
+index with `CompletionPickerContext` (finalized candidates, raw line, byte
+point, matched word, requested completion type) before any common-prefix
+mutation for multi-candidate regular completion and before listing for
+`Possible*`/`GlobListExpansions` and list-completions operations, using the
+original edit state. `None` keeps the normal common-prefix or list behavior,
+including any `Hooks::display_completion_matches` text override. A valid
+`Some` index is inserted through the normal insertion and quoting path by
+cloning the response with only that candidate and preserving options and
+filename metadata, so `Hooks::quote_completion` and filename quoting still
+run; list types map to the corresponding normal insertion type. The picker is
+skipped for `DisplayOnly` responses and menu cycling, and an out-of-range
+index rings the bell and falls back to the normal behavior. Other hooks quote
 with `Hooks::quote_completion`, expand globs with `Hooks::glob_expand`, and
-replace the match-list display with `Hooks::display_completion_matches`.
+replace the match-list display with `Hooks::display_completion_matches`, which
+never changes candidates, quoting, or insertion. The guarded GNU Readline 8.3 p6 probe ([C](.github/scripts/readline-completion-display-matches.c),
+[driver](.github/scripts/readline-completion-display-matches.py),
+[installer](.github/scripts/install-readline-oracle.sh)) records the GNU display
+hook input for an out-of-order/duplicate generator and checks that the accepted
+input is unchanged. It guards the exact 8.3 p6 build marker and makes no
+sorting or deduplication claim until measured.
 
 Built-in filename completion has independent, opt-in rewrites. Each returns
 `None` to keep its input unchanged. Application-provided candidates bypass

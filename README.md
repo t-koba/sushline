@@ -445,6 +445,29 @@ let mut hooks = CommandCompletion;
 let _ = editor.read_line(Prompt::new("command> "), &mut hooks);
 ```
 
+To select one finalized candidate without editing bytes, implement
+`Hooks::select_completion_candidate`. It sees the sorted and deduplicated
+candidates with the original line, point, matched word, and completion type;
+return the finalized index to insert or `None` to keep the normal behavior.
+The editor inserts a valid selection through the normal quoting path, maps
+list operations to their normal insertion type, skips `DisplayOnly` and menu
+cycling, and rings the bell on an out-of-range index:
+
+```rust,no_run
+use sushline::readline::{CompletionPickerContext, Hooks};
+
+struct PickFirst;
+
+impl Hooks for PickFirst {
+    fn select_completion_candidate(
+        &mut self,
+        context: CompletionPickerContext<'_>,
+    ) -> Option<usize> {
+        (!context.candidates.is_empty()).then_some(0)
+    }
+}
+```
+
 ### Line highlighting
 
 `Editor::set_line_highlighter` styles raw edit-line byte ranges from the

@@ -25,10 +25,21 @@ static int show_marker(int count, int key) {
     return 0;
 }
 
+static int show_redisplay(int count, int key) {
+    (void)count;
+    (void)key;
+    rl_message("P6_ECHO_AREA_MARKER");
+    rl_redisplay();
+    fputs("probe_redisplay_called=1\n", stderr);
+    fflush(stderr);
+    return 0;
+}
+
 static int hide_marker(int count, int key) {
     (void)count;
     (void)key;
     rl_clear_message();
+    rl_redisplay();
     fputs("probe_clear_called=1\n", stderr);
     fflush(stderr);
     return 0;
@@ -52,6 +63,10 @@ int main(void) {
     rl_initialize();
     if (rl_bind_key('!', show_marker)) {
         fputs("Could not bind the echo-area message probe\n", stderr);
+        return EXIT_FAILURE;
+    }
+    if (rl_bind_key('@', show_redisplay)) {
+        fputs("Could not bind the echo-area redisplay probe\n", stderr);
         return EXIT_FAILURE;
     }
     if (rl_bind_key('~', hide_marker)) {

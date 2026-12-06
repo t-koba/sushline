@@ -11616,6 +11616,100 @@ fn bash_readline_and_sushline_display_colored_fifo_and_socket_stats() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_color_ln_target_special_files() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{FileTypeExt, symlink};
+    use std::os::unix::net::UnixListener;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Special ln=target colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let char_device = std::path::Path::new("/dev/null");
+    if !fs::symlink_metadata(char_device)
+        .is_ok_and(|metadata| metadata.file_type().is_char_device())
+    {
+        eprintln!("Skipping character-device target: /dev/null is not a character device");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fifo_target = dir.path().join("target-fifo");
+    let fifo_c = CString::new(fifo_target.as_os_str().as_bytes()).expect("fifo path");
+    // SAFETY: the path is a NUL-terminated temporary fixture path and the
+    // mode is a valid permission mask; the FIFO is removed with the tempdir.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+    let socket_target = dir.path().join("target-socket");
+    let _listener = UnixListener::bind(&socket_target).expect("bind socket target");
+
+    for (target, name) in [
+        (char_device, "match-char"),
+        (fifo_target.as_path(), "match-fifo"),
+        (socket_target.as_path(), "match-socket"),
+    ] {
+        symlink(target, dir.path().join(name)).expect("create target symlink");
+    }
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+    let env = [("LS_COLORS", "ln=target:pi=35:so=36:cd=33")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    let expected_rows = vec![vec![
+        "match-char@".to_owned(),
+        "match-fifo@".to_owned(),
+        "match-socket@".to_owned(),
+    ]];
+
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_rows,
+            "complete ln=target special-file listing for {implementation}: {output:?}"
+        );
+        for (name, code) in [
+            ("match-char", "33"),
+            ("match-fifo", "35"),
+            ("match-socket", "36"),
+        ] {
+            let colored = format!("\x1b[{code}m{name}\x1b[0m");
+            let after = output
+                .split_once(&colored)
+                .unwrap_or_else(|| panic!("missing {colored:?} for {implementation}: {output:?}"))
+                .1;
+            assert!(
+                after
+                    .strip_prefix("\x1b[K")
+                    .unwrap_or(after)
+                    .starts_with('@'),
+                "the symlink marker must follow the reset, outside colored text for {implementation}: {output:?}"
+            );
+            assert!(
+                !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
+                "the symlink marker must not be colored for {implementation}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "special ln=target accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_colored_character_device_stats() {
     use std::os::unix::fs::FileTypeExt;
 

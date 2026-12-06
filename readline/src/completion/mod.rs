@@ -203,6 +203,12 @@ pub enum SymlinkTargetKind {
     Executable,
     /// Non-executable regular file.
     RegularFile,
+    /// Named pipe.
+    Fifo,
+    /// Socket.
+    Socket,
+    /// Character device.
+    CharacterDevice,
     /// Missing target of an existing symbolic link.
     Missing,
 }

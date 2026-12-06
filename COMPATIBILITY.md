@@ -98,12 +98,14 @@ of FIFOs, sockets and devices is Unix-only; annotations are portable. The list
 colors the custom label when provided, or the basename
 otherwise. Labels with explicit SGR styling are not recolored; appended
 directory slashes and `visible-stats` markers are outside the `colored-stats`
-span. With `ln=target`, the GNU Readline 8.3 p6 fixture checks `di` for a
-directory target, `ex` for an executable regular file, `fi` for a non-executable
-regular file, and `or` for a missing target of an existing link. Sushline uses
-only these target classes and leaves unsupported or unreadable targets
-uncolored. The fixture also checks that suffix entries do not recolor the
-target: with `ln=target:*.txt=32:fi=31`, both a `.txt` target and a
+span. With `ln=target`, the guarded GNU Readline 8.3 p6 fixtures check `di`
+for a directory target, `ex` for an executable regular file, `fi` for a
+non-executable regular file, `or` for a missing target of an existing link, and
+`pi`, `so`, and `cd` for FIFO, socket, and character-device targets. Sushline's
+filesystem and portable classifications cover those measured classes; it
+leaves unclassified or unreadable targets uncolored, and block-device targets
+are not measured here. The fixture also checks that suffix entries do not
+recolor the target: with `ln=target:*.txt=32:fi=31`, both a `.txt` target and a
 non-matching target use `fi=31`. When `di` is absent, a directory target uses
 the `01;34` directory default; an explicitly empty `di=` keeps an empty SGR
 value, and a regular-file target with no `fi` stays uncolored. Portable

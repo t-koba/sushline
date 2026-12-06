@@ -164,12 +164,34 @@ impl SymlinkTargetKind {
     // Called only after symlink_metadata has confirmed that the link exists.
     fn read_target(path: &Path) -> Option<Self> {
         match fs::metadata(path) {
-            Ok(metadata) if metadata.is_dir() => Some(Self::Directory),
-            Ok(metadata) if metadata.is_file() => Some(if filename_is_executable(&metadata) {
-                Self::Executable
-            } else {
-                Self::RegularFile
-            }),
+            Ok(metadata) => {
+                if metadata.is_dir() {
+                    return Some(Self::Directory);
+                }
+                if metadata.is_file() {
+                    return Some(if filename_is_executable(&metadata) {
+                        Self::Executable
+                    } else {
+                        Self::RegularFile
+                    });
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::FileTypeExt;
+
+                    let file_type = metadata.file_type();
+                    if file_type.is_fifo() {
+                        return Some(Self::Fifo);
+                    }
+                    if file_type.is_socket() {
+                        return Some(Self::Socket);
+                    }
+                    if file_type.is_char_device() {
+                        return Some(Self::CharacterDevice);
+                    }
+                }
+                None
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => Some(Self::Missing),
             _ => None,
         }
@@ -180,6 +202,9 @@ impl SymlinkTargetKind {
             Self::Directory => "di",
             Self::Executable => "ex",
             Self::RegularFile => "fi",
+            Self::Fifo => "pi",
+            Self::Socket => "so",
+            Self::CharacterDevice => "cd",
             Self::Missing => "or",
         }
     }
@@ -1605,7 +1630,7 @@ mod tests {
         assert_eq!(color(RegularFile, "*item=37:fi=34").as_deref(), Some("34"));
     }
 
-    const LINK_TARGET_COLORS: &str = "ln=target:fi=31:ex=32:di=34:or=35:mi=36";
+    const LINK_TARGET_COLORS: &str = "ln=target:fi=31:ex=32:di=34:or=35:mi=36:pi=37:so=38:cd=39";
 
     #[test]
     fn annotated_symlink_target_colors_keep_link_markers() {
@@ -1623,6 +1648,14 @@ mod tests {
                 Some("31"),
             ),
             (SymlinkWithTarget { target: Missing }, Some("35")),
+            (SymlinkWithTarget { target: Fifo }, Some("37")),
+            (SymlinkWithTarget { target: Socket }, Some("38")),
+            (
+                SymlinkWithTarget {
+                    target: CharacterDevice,
+                },
+                Some("39"),
+            ),
             (Symlink { to_directory: true }, None),
             (
                 Symlink {
@@ -1676,8 +1709,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn filesystem_symlink_target_colors_require_a_measured_target_class() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
         use std::os::unix::net::UnixListener;
+        use std::path::Path;
 
         let dir = tempfile::tempdir().expect("temp dir");
         fs::create_dir(dir.path().join("dir")).unwrap();
@@ -1686,13 +1722,19 @@ mod tests {
             fs::write(&path, b"").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
         }
+        let fifo = dir.path().join("fifo");
+        let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a NUL-terminated temporary fixture path and the
+        // mode is a valid permission mask; the FIFO is removed with the tempdir.
+        assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
         let _socket = UnixListener::bind(dir.path().join("socket")).unwrap();
         for (target, name, expected) in [
             (Some("dir"), "match-dir", Some("34")),
             (Some("exec"), "match-exec", Some("32")),
             (Some("file"), "match-file", Some("31")),
             (Some("missing"), "match-missing", Some("35")),
-            (Some("socket"), "match-special", None),
+            (Some("fifo"), "match-fifo", Some("37")),
+            (Some("socket"), "match-socket", Some("38")),
             (Some("match-loop"), "match-loop", None),
             (None, "match-absent", None),
         ] {
@@ -1705,6 +1747,19 @@ mod tests {
                 filename_ls_color_code(b"mat", &replacement, None, LINK_TARGET_COLORS).as_deref(),
                 expected,
                 "{name}"
+            );
+        }
+        if Path::new("/dev/null")
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.file_type().is_char_device())
+        {
+            let path = dir.path().join("match-char");
+            symlink("/dev/null", &path).unwrap();
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).unwrap();
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, LINK_TARGET_COLORS).as_deref(),
+                Some("39"),
+                "character-device target"
             );
         }
         for (name, spec, expected) in [

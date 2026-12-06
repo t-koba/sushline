@@ -671,6 +671,12 @@ fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
 #[test]
 fn bytewise_byte_count_session_accepts_partial_utf8_and_keeps_batch_tail() {
     let mut editor = editor(24);
+    // Keep this cutoff-and-queue test byte-oriented throughout, so accepting
+    // the partial UTF-8 prefix and redispatching its raw tail do not depend on
+    // the host locale's decoding of incomplete UTF-8 input.
+    editor
+        .variables_mut()
+        .insert("byte-oriented".to_string(), "on".to_string());
     let mut hooks = ();
     let mut read = editor
         .start_read_line_with_exact_byte_count(

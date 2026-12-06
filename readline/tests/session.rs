@@ -671,9 +671,9 @@ fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
 #[test]
 fn bytewise_byte_count_session_accepts_partial_utf8_and_keeps_batch_tail() {
     let mut editor = editor(24);
-    // Keep this cutoff-and-queue test byte-oriented throughout, so accepting
-    // the partial UTF-8 prefix and redispatching its raw tail do not depend on
-    // the host locale's decoding of incomplete UTF-8 input.
+    // Keep the batch malformed in every locale: the ASCII byte breaks the
+    // incomplete UTF-8 prefix, so the byte cutoff must retain the raw prefix
+    // and queue the untouched tail rather than wait for a complete character.
     editor
         .variables_mut()
         .insert("byte-oriented".to_string(), "on".to_string());
@@ -687,7 +687,7 @@ fn bytewise_byte_count_session_accepts_partial_utf8_and_keeps_batch_tail() {
         .unwrap();
 
     assert_eq!(
-        read.feed(bytes(&[0xe3, 0x81, 0x82, b'z', b'\r']), &mut hooks)
+        read.feed(bytes(&[0xe3, 0x81, b'z', b'\r']), &mut hooks)
             .unwrap(),
         Poll::Ready(ReadlineResult::Line(vec![0xe3, 0x81]))
     );
@@ -698,7 +698,7 @@ fn bytewise_byte_count_session_accepts_partial_utf8_and_keeps_batch_tail() {
         .unwrap();
     assert_eq!(
         next.poll(&mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(vec![0x82, b'z']))
+        Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
     );
 }
 

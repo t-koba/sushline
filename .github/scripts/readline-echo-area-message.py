@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Measure echo-area message display with blocking GNU Readline on a PTY.
+"""Measure staged echo-area messages with blocking GNU Readline on a PTY.
 
-Measurement-only first step: run against the pinned Readline 8.3
-patch-level-6 oracle build, show ``P6_ECHO_AREA_MARKER`` via ``!``,
-clear it via ``~``, accept the line, and record the terminal bytes plus
-the accepted bytes. The probe asserts the runtime/library guards and
-that the read returns; it does not assert message placement or clearing
-yet.
+The guarded Readline 8.3-p6 probe waits for the prompt, sends the show key,
+records terminal output before sending the clear key, then supplies more text
+and accepts the line. It records raw terminal bytes and returned line-buffer
+bytes without asserting placement or terminal-clearing semantics.
 """
 
 import errno
@@ -26,7 +24,8 @@ import tty
 
 STAGE_TIMEOUT = 10
 OUTPUT_LIMIT = 8192
-FEED = b"ab!c~d\r"
+DRAIN_QUIET_SECONDS = 0.1
+DRAIN_MAX_SECONDS = 1
 
 
 def require(condition, message):
@@ -41,8 +40,6 @@ def measure(probe, expected_library, env):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         except OSError as error:
             raise SystemExit(f"Could not size the PTY to 24x80: {error}") from None
-        # Put the slave in raw mode before feeding input so the kernel
-        # does not translate or buffer the probe bytes.
         try:
             tty.setraw(slave)
         except termios.error as error:
@@ -53,8 +50,6 @@ def measure(probe, expected_library, env):
                 [probe], stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
             ) as child,
         ):
-            # The child duplicated the slave onto stdin/stdout; close the
-            # parent copy so the master observes hangup when the child exits.
             os.close(slave)
             slave = -1
             try:
@@ -64,58 +59,76 @@ def measure(probe, expected_library, env):
                 streams.register(master, selectors.EVENT_READ, output)
                 streams.register(child.stderr, selectors.EVENT_READ, report)
 
-                def read_until_accepted(stage):
-                    # Only the accepted report arriving in this stage completes it.
+                def collect(key):
+                    try:
+                        chunk = os.read(key.fd, 4096)
+                    except BlockingIOError:
+                        return
+                    except OSError as error:
+                        if key.fd != master or error.errno != errno.EIO:
+                            raise
+                        chunk = b""  # Linux PTY hangup
+                    if not chunk:
+                        try:
+                            streams.unregister(key.fileobj)
+                        except KeyError:
+                            pass
+                    else:
+                        key.data.extend(chunk)
+                    require(len(key.data) <= OUTPUT_LIMIT, "Excess probe output")
+
+                def wait_until(predicate, stage):
                     deadline = time.monotonic() + STAGE_TIMEOUT
-                    while streams.get_map():
+                    while not predicate():
                         remaining = deadline - time.monotonic()
                         require(remaining > 0, f"Timed out during {stage}")
                         ready = streams.select(remaining)
                         require(ready, f"Timed out during {stage}")
                         for key, _ in ready:
-                            try:
-                                chunk = os.read(key.fd, 4096)
-                            except BlockingIOError:
-                                continue
-                            except OSError as error:
-                                if key.fd != master or error.errno != errno.EIO:
-                                    raise
-                                chunk = b""  # Linux PTY hangup
-                            if not chunk:
-                                streams.unregister(key.fileobj)
-                            key.data.extend(chunk)
-                            require(len(key.data) <= OUTPUT_LIMIT, f"Excess output during {stage}")
-                        if b"\naccepted=" in report:
-                            return
-                    require(b"\naccepted=" in report, f"Probe closed its output before {stage}")
+                            collect(key)
 
-                require(os.write(master, FEED) == len(FEED), "Incomplete PTY input")
-                read_until_accepted("echo-area message observation")
-                require(child.wait(timeout=STAGE_TIMEOUT) == 0, "Readline probe failed")
-                # Drain any terminal bytes that arrived with the final
-                # redisplay, bounded in both time and size.
-                deadline = time.monotonic() + 1
-                while streams.get_map() and time.monotonic() < deadline:
-                    ready = streams.select(max(0, deadline - time.monotonic()))
-                    if not ready:
-                        break
-                    for key, _ in ready:
-                        try:
-                            chunk = os.read(key.fd, 4096)
-                        except BlockingIOError:
+                def drain_quiet(stage):
+                    deadline = time.monotonic() + DRAIN_MAX_SECONDS
+                    quiet_until = time.monotonic() + DRAIN_QUIET_SECONDS
+                    while streams.get_map() and time.monotonic() < deadline:
+                        until = min(deadline, quiet_until)
+                        ready = streams.select(max(0, until - time.monotonic()))
+                        if not ready:
+                            if time.monotonic() >= quiet_until:
+                                break
                             continue
-                        except OSError as error:
-                            if key.fd != master or error.errno != errno.EIO:
-                                raise
-                            chunk = b""
-                        if not chunk:
-                            try:
-                                streams.unregister(key.fileobj)
-                            except KeyError:
-                                pass
-                        else:
-                            key.data.extend(chunk)
-                        require(len(key.data) <= OUTPUT_LIMIT, "Excess output during drain")
+                        for key, _ in ready:
+                            collect(key)
+                        quiet_until = time.monotonic() + DRAIN_QUIET_SECONDS
+                    require(
+                        len(output) <= OUTPUT_LIMIT and len(report) <= OUTPUT_LIMIT,
+                        f"Excess output during {stage}",
+                    )
+
+                def feed(data, stage):
+                    require(os.write(master, data) == len(data), f"Incomplete PTY input during {stage}")
+
+                wait_until(lambda: b"prompt> " in output, "initial prompt")
+                prompt_terminal = bytes(output)
+
+                show_start = len(output)
+                feed(b"ab!", "show message")
+                wait_until(lambda: b"probe_show_called=1\n" in report, "show callback")
+                drain_quiet("message redisplay")
+                show_terminal = bytes(output[show_start:])
+
+                clear_start = len(output)
+                feed(b"~", "clear message")
+                wait_until(lambda: b"probe_clear_called=1\n" in report, "clear callback")
+                drain_quiet("message clearing")
+                clear_terminal = bytes(output[clear_start:])
+
+                accepted_start = len(output)
+                feed(b"cd\r", "continued input")
+                wait_until(lambda: b"\naccepted=" in report, "line acceptance")
+                require(child.wait(timeout=STAGE_TIMEOUT) == 0, "Readline probe failed")
+                drain_quiet("final redisplay")
+                final_terminal = bytes(output[accepted_start:])
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -137,22 +150,28 @@ def measure(probe, expected_library, env):
         and Path(os.fsdecode(loaded)).resolve(strict=True) == expected_library,
         "The probe did not load the pinned Readline shared library",
     )
-    accepted = next(
-        (line for line in lines[1:] if line.startswith(b"accepted=")),
-        None,
-    )
+    require(b"probe_show_called=1" in lines, "The show-message callback was not recorded")
+    require(b"probe_clear_called=1" in lines, "The clear-message callback was not recorded")
+    accepted = next((line for line in lines if line.startswith(b"accepted=")), None)
     require(accepted is not None, f"Missing accepted report: {bytes(report)!r}")
     accepted_hex = accepted.partition(b"=")[2]
     require(
         re.fullmatch(rb"[0-9a-f]*", accepted_hex) is not None,
         f"Malformed accepted report: {accepted!r}",
     )
-    terminal = bytes(output)
+    accepted_bytes = bytes.fromhex(accepted_hex.decode("ascii"))
+    terminal = prompt_terminal + show_terminal + clear_terminal + final_terminal
+    print(f"prompt_terminal_bytes={prompt_terminal!r}")
+    print(f"show_terminal_bytes={show_terminal!r}")
+    print(f"show_marker_visible={b'P6_ECHO_AREA_MARKER' in show_terminal}")
+    print(f"clear_terminal_bytes={clear_terminal!r}")
+    print(f"clear_marker_reprinted={b'P6_ECHO_AREA_MARKER' in clear_terminal}")
+    print(f"continued_terminal_bytes={final_terminal!r}")
     print(f"terminal_bytes={terminal!r}")
     print(f"terminal_hex={terminal.hex()}")
     print(f"accepted_hex={accepted_hex.decode('ascii')}")
-    print(f"accepted_bytes={bytes.fromhex(accepted_hex.decode('ascii'))!r}")
-    return terminal, bytes.fromhex(accepted_hex.decode("ascii"))
+    print(f"accepted_bytes={accepted_bytes!r}")
+    return terminal, accepted_bytes
 
 
 def main():
@@ -170,8 +189,6 @@ def main():
         and library.is_file() and library.resolve().parent == library.parent,
         "The pinned Readline headers and shared library are required",
     )
-    # The ABI version does not encode the patch level; the CI installer checks
-    # the pinned source digests and records the source identity after installing.
     require(
         (prefix / "build-source").read_text(encoding="ascii").partition(" ")[0] == "8.3-p6",
         "The pinned Readline build-source marker must identify 8.3-p6",
@@ -180,7 +197,6 @@ def main():
         probe = Path(scratch) / "probe"
         inputrc = Path(scratch) / "inputrc"
         inputrc.write_text("set editing-mode emacs\nset enable-bracketed-paste off\n", encoding="ascii")
-        # Do not inherit compiler include overrides or dynamic loader overrides.
         env = {
             "PATH": os.defpath,
             "LC_ALL": "C.UTF-8",
@@ -193,13 +209,13 @@ def main():
                 f"-Wl,-rpath,{library.parent}", Path(__file__).with_suffix(".c"), library,
                 "-ldl", "-o", probe,
             ],
-            check=True, timeout=15, env=env,
+            check=True,
+            timeout=15,
+            env=env,
         )
         terminal, accepted = measure(probe, library.resolve(strict=True), env)
-    print("Readline 8.3-p6: pinned linkage verified; echo-area observation recorded")
-    # Measurement-only: report the terminal and accepted bytes without
-    # asserting message placement or clearing yet.
-    print(f"echo-area observation: fed={FEED!r} accepted={accepted!r} terminal_bytes={len(terminal)}")
+    print("Readline 8.3-p6: pinned linkage verified; staged echo-area observation recorded")
+    print(f"echo-area observation: accepted={accepted!r} terminal_bytes={len(terminal)}")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ static int show_marker(int count, int key) {
     (void)count;
     (void)key;
     rl_message("P6_ECHO_AREA_MARKER");
+    fputs("probe_show_called=1\n", stderr);
+    fflush(stderr);
     return 0;
 }
 
@@ -27,6 +29,8 @@ static int hide_marker(int count, int key) {
     (void)count;
     (void)key;
     rl_clear_message();
+    fputs("probe_clear_called=1\n", stderr);
+    fflush(stderr);
     return 0;
 }
 

@@ -597,12 +597,17 @@ def run(harness):
         suffix_links.mkdir()
         (suffix_links / "target.txt").touch()
         (suffix_links / "target.bin").touch()
-        targets = {"match-suffix": "target.txt", "match-class": "target.bin"}
+        targets = {
+            "match-target-suffix": "target.txt",
+            "match-class": "target.bin",
+            "match-link-suffix.txt": "target.bin",
+            "match-both-suffixes.txt": "target.txt",
+        }
         for name, target in targets.items():
             (suffix_links / name).symlink_to(target)
-        # Separate target-suffix style from the regular-file class to expose precedence.
+        # Keep visible-link and target suffixes independent, with a class-only control.
         suffix_env = {**color_env, "LS_COLORS": "ln=target:*.txt=32:fi=31"}
-        styles = {"match-class": "31", "match-suffix": "31"}
+        styles = {"match-class": "31", "match-target-suffix": "31"}
         label = "GNU Readline (colored stats; ln=target suffix)"
         output = gnu_output(measure(label, probe, suffix_links, suffix_env), expected_library)
         check_gnu_colored_listing(

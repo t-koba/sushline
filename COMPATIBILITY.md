@@ -291,7 +291,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_variable_bind`, `rl_variable_value` | `Variables`, `Editor::variables_mut`, and `BindApi` configure or inspect the supported per-editor variable set; unsupported names are diagnosed. | [variables](readline/tests/variables.rs), [bind](readline/tests/bind.rs) |
 | `rl_erase_empty_line` | The per-editor `erase-empty-line` variable defaults to `off` and is not set through inputrc; it affects only normal empty-line `accept-line`, clearing the visible display without changing returned bytes or empty-line history policy. | [session](readline/tests/session.rs) |
 | `rl_callback_handler_install`, `rl_callback_read_char`, `rl_callback_handler_remove`, `rl_callback_sigcleanup` | `ReadLineSession` provides host-fed `feed`/`poll` and editor-owned terminal cleanup; the host schedules events, with no separate C callback handler or cleanup call. | [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs), [host-driven session](README.md#host-driven-line-sessions) |
-| `rl_attempted_completion_function`, `rl_completion_entry_function`, `rl_completion_display_matches_hook` | `Hooks` completion providers, `CompletionOptions`, the display-only match-list override, and the editor-owned finalized-candidate picker supply application policy while the editor owns sorting, deduplication, replacement, quoting, and terminal output. The picker sees the finalized order and inserts through the normal path; the display hook only replaces list text. | [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs) |
+| `rl_attempted_completion_function`, `rl_completion_entry_function`, `rl_completion_display_matches_hook` | `Hooks` completion providers, `CompletionOptions`, the display-only match-list override, and the editor-owned finalized-candidate picker supply application policy while the editor applies configured sorting and duplicate-handling options and owns replacement, quoting, and terminal output. The picker sees the resulting finalized candidates and inserts through the normal path; the display hook only replaces list text. | [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs) |
 | `rl_macro_display_hook` | `Hooks::display_keyboard_macro` supplies optional text for the named macro-display command; the editor owns output. | [hooks](readline/tests/hooks.rs) |
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
@@ -739,11 +739,14 @@ controls replacement and quoting. Cycling a saved menu and raw-prefix
 dynamic-history completion bypass both hooks.
 
 Candidate filtering runs after fallback and completion-option rewriting but
-before sorting, deduplication, display, or insertion; it also filters built-in
-filename, dynamic-history, and `dabbrev-expand` matches. It can mutate
-returned candidates, not directory entries before matching. After sorting and
-deduplication, `Hooks::select_completion_candidate` may select one finalized
-index with `CompletionPickerContext` (finalized candidates, raw line, byte
+before configured sorting and duplicate handling, display, or insertion; it
+also filters built-in filename, dynamic-history, and `dabbrev-expand` matches.
+It can mutate returned candidates, not directory entries before matching.
+`CompletionOptions::nosort` preserves post-filter order, and
+`CompletionOptions::preserve_duplicates` retains duplicate replacements;
+defaults sort candidates and remove duplicate replacements.
+`Hooks::select_completion_candidate` may select one finalized index with
+`CompletionPickerContext` (candidates, raw line, byte
 point, matched word, requested completion type) before any common-prefix
 mutation for multi-candidate regular completion and before listing for
 `Possible*`/`GlobListExpansions` and list-completions operations, using the

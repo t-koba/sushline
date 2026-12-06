@@ -5498,7 +5498,7 @@ fn sigint_after_completion_confirm_abort_follows_policy() {
 }
 
 #[test]
-fn completion_picker_sees_sorted_deduplicated_final_candidates() {
+fn completion_picker_sees_default_sorted_deduplicated_candidates() {
     struct Picker {
         seen: Option<Vec<Vec<u8>>>,
         line: Option<Vec<u8>>,
@@ -5559,6 +5559,60 @@ fn completion_picker_sees_sorted_deduplicated_final_candidates() {
     assert_eq!(hooks.point, Some(4));
     assert_eq!(hooks.word.as_deref(), Some(b"".as_slice()));
     assert_eq!(hooks.completion_type, Some(CompletionType::Complete));
+}
+
+#[test]
+fn completion_picker_respects_unsorted_and_duplicate_options() {
+    struct Picker {
+        seen: Option<Vec<Vec<u8>>>,
+    }
+
+    impl Hooks for Picker {
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: [b"ccc".as_slice(), b"aaa", b"bbb", b"aaa"]
+                    .into_iter()
+                    .map(|word| CompletionCandidate::plain(word.to_vec()))
+                    .collect(),
+                options: CompletionOptions {
+                    nosort: true,
+                    preserve_duplicates: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn select_completion_candidate(
+            &mut self,
+            context: CompletionPickerContext<'_>,
+        ) -> Option<usize> {
+            self.seen = Some(
+                context
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.replacement_bytes().to_vec())
+                    .collect(),
+            );
+            None
+        }
+    }
+
+    let mut hooks = Picker { seen: None };
+    let input = b"cmd ";
+    assert_eq!(
+        complete_line(input, &mut hooks),
+        ReadlineResult::Line(input.to_vec())
+    );
+    assert_eq!(
+        hooks.seen,
+        Some(vec![
+            b"ccc".to_vec(),
+            b"aaa".to_vec(),
+            b"bbb".to_vec(),
+            b"aaa".to_vec()
+        ])
+    );
 }
 
 #[test]

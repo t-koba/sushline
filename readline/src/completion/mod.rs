@@ -327,14 +327,16 @@ pub struct CompletionDisplayContext<'a> {
 
 /// Borrowed finalized candidates for [`crate::Hooks::select_completion_candidate`].
 ///
-/// The editor owns sorting, deduplication, insertion, and quoting. The hook
-/// only selects an index into the finalized order; `None` keeps the normal
-/// list or common-prefix behavior. The line and point are the original edit
-/// state before any common-prefix mutation, and `word` is the matched word
-/// the editor would complete.
+/// The editor applies the response's [`CompletionOptions`] before invoking
+/// the hook: by default it sorts and deduplicates, while `nosort` and
+/// `preserve_duplicates` disable those steps respectively. The editor owns
+/// insertion and quoting; the hook selects an index into that finalized list.
+/// `None` keeps normal list or common-prefix behavior. The hook receives the
+/// original line, point, and matched word before common-prefix mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CompletionPickerContext<'a> {
-    /// Finalized candidates in the editor's insertion and list order.
+    /// Finalized candidates in insertion and list order after configured
+    /// sorting and duplicate handling.
     pub candidates: &'a [CompletionCandidate],
     /// Raw edit line before any common-prefix mutation.
     pub line: &'a [u8],
@@ -368,11 +370,12 @@ pub struct CompletionOptions {
     pub fullquote: bool,
     /// Disable default filename quoting unless `fullquote` is set.
     pub noquote: bool,
-    /// Nosort.
+    /// Skip sorting candidates, preserving post-filter order for listing,
+    /// insertion, and picker selection.
     pub nosort: bool,
-    /// Preserve duplicate replacement candidates instead of keeping only the
-    /// first candidate for each replacement after sorting. False (the default)
-    /// keeps the existing first-occurrence behavior.
+    /// Keep duplicate replacement candidates instead of keeping only the
+    /// first candidate for each replacement in the ordered list. False (the
+    /// default) keeps the first occurrence.
     pub preserve_duplicates: bool,
     /// Bashdefault.
     pub bashdefault: bool,

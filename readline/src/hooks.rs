@@ -627,19 +627,22 @@ pub trait Hooks {
 
     /// Selects one finalized candidate for insertion, without editing bytes.
     ///
-    /// Receives the sorted and deduplicated candidates in the editor's
-    /// finalized list order, with the original line, point, matched word, and
-    /// requested completion type. Return `None` (the default) to keep the
-    /// normal common-prefix or list behavior, including any
-    /// [`Self::display_completion_matches`] text override. A valid `Some`
-    /// index is inserted by the editor through the normal completion
-    /// insertion and quoting path: the editor clones the response with only
-    /// that candidate and preserves its options and filename metadata, so
-    /// quoting and [`Self::quote_completion`] still run. For a list
-    /// operation the editor maps `Possible*` and `GlobListExpansions` types
-    /// to the corresponding normal insertion type. The hook is skipped for
-    /// `DisplayOnly` responses and menu cycling; an out-of-range index rings
-    /// the bell and falls back to the normal list or complete behavior.
+    /// Receives the finalized candidates after the response's
+    /// [`CompletionOptions`](crate::completion::CompletionOptions) are applied.
+    /// By default, candidates are sorted and duplicate replacements are
+    /// removed; `nosort` preserves post-filter order and
+    /// `preserve_duplicates` retains duplicates. The context includes the
+    /// original line, point, matched word, and requested completion type.
+    /// Return `None` (the default) to keep the normal common-prefix or list
+    /// behavior, including any [`Self::display_completion_matches`] override.
+    /// A valid `Some` index uses the normal completion insertion and quoting
+    /// path: the editor clones the response with only that candidate and
+    /// preserves its options and filename metadata, so quoting and
+    /// [`Self::quote_completion`] still run. For list operations the editor
+    /// maps `Possible*` and `GlobListExpansions` types to the corresponding
+    /// normal insertion type. The hook is skipped for `DisplayOnly` responses
+    /// and menu cycling; an out-of-range index rings the bell and falls back
+    /// to the normal list or complete behavior.
     fn select_completion_candidate(
         &mut self,
         _context: CompletionPickerContext<'_>,

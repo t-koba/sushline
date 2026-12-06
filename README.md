@@ -446,9 +446,13 @@ let _ = editor.read_line(Prompt::new("command> "), &mut hooks);
 ```
 
 To select one finalized candidate without editing bytes, implement
-`Hooks::select_completion_candidate`. It sees the sorted and deduplicated
-candidates with the original line, point, matched word, and completion type;
-return the finalized index to insert or `None` to keep the normal behavior.
+`Hooks::select_completion_candidate`. It sees the candidates after configured
+sorting and duplicate handling, with the original line, point, matched word,
+and completion type. By default candidates are sorted and duplicate
+replacements are removed; `CompletionOptions::nosort` preserves post-filter
+order, and `CompletionOptions::preserve_duplicates` keeps repeated
+replacements.
+Return the finalized index to insert or `None` to keep the normal behavior.
 The editor inserts a valid selection through the normal quoting path, maps
 list operations to their normal insertion type, skips `DisplayOnly` and menu
 cycling, and rings the bell on an out-of-range index:

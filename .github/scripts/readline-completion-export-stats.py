@@ -627,7 +627,13 @@ def run(harness):
         (suffix_links / unmarked_candidate).touch()
         # Keep visible-link and target suffixes independent, with a class-only control.
         suffix_env = {**color_env, "LS_COLORS": "ln=target:*.txt=32:fi=31"}
-        styles = {"match-class": "31", "match-target-suffix": "31"}
+        styles = {
+            "match-class": "31",
+            "match-target-suffix": "31",
+            "match-link-suffix.txt": "32",
+            "match-both-suffixes.txt": "32",
+            "match-unmarked-control": "31",
+        }
         label = "GNU Readline (colored stats; ln=target suffix)"
         output = gnu_output(measure(label, probe, suffix_links, suffix_env), expected_library)
         check_gnu_colored_listing(
@@ -681,10 +687,22 @@ def run(harness):
             output = gnu_output(
                 measure(label, probe, default_links, default_env), expected_library
             )
-            directory_styles = (
-                {"match-dir-one": "01;34", "match-dir-two": "01;34"}
+            target_styles = (
+                {
+                    "match-dir-one": "01;34",
+                    "match-dir-two": "01;34",
+                    "match-exec": "01;32",
+                    "match-fifo": "33",
+                    "match-char": "01;33",
+                }
                 if colors == "ln=target"
-                else {"match-dir-one": "", "match-dir-two": ""}
+                else {
+                    "match-dir-one": "",
+                    "match-dir-two": "",
+                    "match-exec": "",
+                    "match-fifo": "",
+                    "match-char": "",
+                }
             )
             check_gnu_colored_listing(
                 output,
@@ -692,7 +710,7 @@ def run(harness):
                 "@",
                 label,
                 colors,
-                expected_styles=directory_styles,
+                expected_styles=target_styles,
                 expected_unstyled=("match-file",),
                 expected_unmarked=(unmarked_candidate,),
             )
@@ -704,7 +722,7 @@ def run(harness):
                 "@",
                 sushline_label,
                 expected_unstyled=("match-file",),
-                expected_styles=directory_styles,
+                expected_styles=target_styles,
                 expected_unmarked=(unmarked_candidate,),
             )
 

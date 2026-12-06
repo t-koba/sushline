@@ -654,15 +654,28 @@ pub(super) fn filename_ls_color_code(
             Some(FilenameMetadata::Annotated(_)) => return None,
             _ => SymlinkTargetKind::read_target(path?)?,
         };
-        // Use the target's type style, not a pattern on the link's name.
         let target_kind = target.color_class();
+        // The pinned fixture measures visible-name suffix precedence for
+        // links to regular files; leave missing and other target classes on
+        // their existing target-class path.
+        if target_kind == "fi"
+            && let Some(suffix) = ls_color_suffix_code(colors, replacement)
+        {
+            return Some(suffix);
+        }
         let color = ls_color_type_code(colors, target_kind);
         if color.as_deref() == Some("target") {
             return None;
         }
-        // Pinned GNU Readline 8.3 p6 uses the default directory style when
-        // `di` is absent; an explicitly empty class stays empty.
-        return color.or_else(|| (target_kind == "di").then(|| "01;34".to_string()));
+        // Pinned GNU Readline 8.3 p6 defaults only these measured target
+        // classes; Some("") preserves an explicitly empty class rule.
+        return color.or_else(|| match target_kind {
+            "di" => Some("01;34".to_string()),
+            "ex" => Some("01;32".to_string()),
+            "pi" => Some("33".to_string()),
+            "cd" => Some("01;33".to_string()),
+            _ => None,
+        });
     }
     color.or_else(|| match kind {
         "di" => Some("01;34".to_string()),
@@ -681,9 +694,8 @@ fn filename_is_executable(metadata: &fs::Metadata) -> bool {
     cfg!(unix) && metadata_is_executable(metadata)
 }
 
-fn ls_color_regular_file_code(mut colors: &str, path: &[u8]) -> Option<String> {
+fn ls_color_suffix_code(mut colors: &str, path: &[u8]) -> Option<String> {
     let mut suffix_color = None;
-    let mut file_color = None;
     while !colors.is_empty() {
         let key = colors.strip_prefix('*');
         let (suffix, tail) = key.map_or((None, colors), ls_color_suffix_key);
@@ -692,19 +704,20 @@ fn ls_color_regular_file_code(mut colors: &str, path: &[u8]) -> Option<String> {
         } else {
             ls_color_entry(colors)
         };
-        if key.is_some() {
-            if let Some(value) = entry.strip_prefix('=')
-                && suffix.is_some_and(|suffix| path.ends_with(&suffix))
-            {
-                suffix_color = Some(value.to_string());
-            }
-        } else if let Some(value) = entry.strip_prefix("fi=") {
-            file_color = Some(ls_color_class_value(value).into_owned());
+        if key.is_some()
+            && let Some(value) = entry.strip_prefix('=')
+            && suffix.is_some_and(|suffix| path.ends_with(&suffix))
+        {
+            suffix_color = Some(value.to_string());
         }
         colors = rest;
     }
+    suffix_color
+}
+
+fn ls_color_regular_file_code(colors: &str, path: &[u8]) -> Option<String> {
     // The last matching suffix takes precedence over the regular-file class.
-    suffix_color.or(file_color)
+    ls_color_suffix_code(colors, path).or_else(|| ls_color_type_code(colors, "fi"))
 }
 
 // Decode only suffix keys, leaving class names and style values literal.
@@ -1692,7 +1705,9 @@ mod tests {
             assert_eq!(color(LINK_TARGET_COLORS).as_deref(), expected, "{kind:?}");
             assert_eq!(color("ln=36").as_deref(), Some("36"), "{kind:?}");
             assert_eq!(
-                color("ln=target:di=target:ex=target:fi=target:or=target"),
+                color(
+                    "ln=target:di=target:ex=target:fi=target:or=target:pi=target:so=target:cd=target"
+                ),
                 None
             );
             assert_eq!(
@@ -1786,7 +1801,13 @@ mod tests {
         }
         for (name, spec, expected) in [
             ("match-dir", "ln=target", Some("01;34")),
+            ("match-exec", "ln=target", Some("01;32")),
+            ("match-fifo", "ln=target", Some("33")),
+            ("match-char", "ln=target", Some("01;33")),
             ("match-dir", "ln=target:di=", Some("")),
+            ("match-exec", "ln=target:ex=", Some("")),
+            ("match-fifo", "ln=target:pi=", Some("")),
+            ("match-char", "ln=target:cd=", Some("")),
             ("match-file", "ln=target", None),
         ] {
             let replacement =
@@ -1797,6 +1818,59 @@ mod tests {
                 "{name} with LS_COLORS={spec:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ln_target_suffix_precedence_uses_the_visible_link_spelling() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        fs::write(dir.path().join("target.txt"), b"").expect("write target.txt");
+        fs::write(dir.path().join("target.bin"), b"").expect("write target.bin");
+        for (name, target) in [
+            ("match-target-suffix", "target.txt"),
+            ("match-class", "target.bin"),
+            ("match-link-suffix.txt", "target.bin"),
+            ("match-both-suffixes.txt", "target.txt"),
+            ("match-broken.txt", "missing-target"),
+        ] {
+            symlink(target, dir.path().join(name)).expect("link fixture");
+        }
+        fs::write(dir.path().join("match-unmarked-control"), b"").expect("write control");
+        let spec = "ln=target:*.txt=32:fi=31";
+        for (name, expected) in [
+            ("match-both-suffixes.txt", Some("32")),
+            ("match-link-suffix.txt", Some("32")),
+            ("match-target-suffix", Some("31")),
+            ("match-class", Some("31")),
+            ("match-unmarked-control", Some("31")),
+        ] {
+            let replacement =
+                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                expected,
+                "{name} with LS_COLORS={spec:?}"
+            );
+        }
+        // An explicitly empty visible-link suffix stays empty.
+        let link = os_str_to_completion_bytes(dir.path().join("match-link-suffix.txt").as_os_str())
+            .unwrap();
+        assert_eq!(
+            filename_ls_color_code(b"mat", &link, None, "ln=target:*.txt=:fi=31").as_deref(),
+            Some(""),
+            "empty visible-link suffix stays empty"
+        );
+        // Preserve the existing missing-target `or` class outside the
+        // measured regular-file suffix case.
+        let broken =
+            os_str_to_completion_bytes(dir.path().join("match-broken.txt").as_os_str()).unwrap();
+        assert_eq!(
+            filename_ls_color_code(b"mat", &broken, None, "ln=target:*.txt=32:or=35").as_deref(),
+            Some("35"),
+            "missing target retains its `or` class"
+        );
     }
 
     #[test]

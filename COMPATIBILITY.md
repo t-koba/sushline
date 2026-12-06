@@ -110,11 +110,19 @@ non-executable regular file, `or` for a missing target of an existing link, and
 `pi`, `so`, and `cd` for FIFO, socket, and character-device targets. Sushline's
 filesystem and portable classifications cover those measured classes; it
 leaves unclassified or unreadable targets uncolored, and block-device targets
-are not measured here. The fixture also checks that suffix entries do not
-recolor the target: with `ln=target:*.txt=32:fi=31`, both a `.txt` target and a
-non-matching target use `fi=31`. When `di` is absent, a directory target uses
-the `01;34` directory default; an explicitly empty `di=` keeps an empty SGR
-value, and a regular-file target with no `fi` stays uncolored. Portable
+are not measured here. For the regular-file targets in the fixture,
+`ln=target:*.txt=32:fi=31` applies suffix style from the visible link name:
+`match-both-suffixes.txt` (target
+`target.txt`) and `match-link-suffix.txt` (target `target.bin`) use `32`,
+while `match-target-suffix` (visible link without `.txt`, target `target.txt`)
+and `match-class` use `fi=31`; the unmarked regular-file control also uses
+`31`. A suffix only on the target does not recolor the link. This precedence
+is measured only for this fixture and `*.txt`/`fi` combination. With
+`LS_COLORS=ln=target`, the fixture measures defaults for directory (`01;34`),
+executable (`01;32`), FIFO (`33`), and character-device (`01;33`) targets;
+explicitly empty `di=`, `ex=`, `pi=`, and `cd=` rules keep an empty SGR value.
+Regular-file targets with no `fi` and the unmarked regular-file control stay
+unstyled. These target defaults are limited to the measured classes. Portable
 annotations opt in with
 `CompletionFileKind::SymlinkWithTarget { target }` and a `SymlinkTargetKind`;
 `Symlink { to_directory }` supplies no color target, and annotated links never

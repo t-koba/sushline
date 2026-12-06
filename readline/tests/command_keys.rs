@@ -374,10 +374,10 @@ fn blocking_request_observes_current_context_and_keeps_the_batch_tail() {
 }
 
 #[test]
-fn named_command_preserves_explicit_numeric_argument() {
+fn named_command_preserves_argument_and_reports_its_invocation_key() {
     #[derive(Default)]
     struct Probe {
-        arguments: Vec<Option<i32>>,
+        contexts: Vec<(Option<i32>, Vec<u8>)>,
     }
 
     impl Hooks for Probe {
@@ -387,12 +387,11 @@ fn named_command_preserves_explicit_numeric_argument() {
 
         fn on_command(&mut self, ctx: CommandContext<'_>, _: &mut CommandEditor) {
             assert_eq!(ctx.command, "ask");
-            assert!(ctx.key.is_empty());
-            self.arguments.push(ctx.argument);
+            self.contexts.push((ctx.argument, ctx.key.to_vec()));
         }
     }
 
-    fn run(input: &[u8]) -> Vec<Option<i32>> {
+    fn run(input: &[u8]) -> Vec<(Option<i32>, Vec<u8>)> {
         let config = Config {
             inputrc_path: InputrcPath::Disabled,
             ..Config::default()
@@ -407,11 +406,11 @@ fn named_command_preserves_explicit_numeric_argument() {
             editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
             ReadlineResult::Line(Vec::new())
         );
-        hooks.arguments
+        hooks.contexts
     }
 
-    assert_eq!(run(b"\x1bxask\r\r"), vec![None]);
-    assert_eq!(run(b"\x1b1\x1bxask\r\r"), vec![Some(1)]);
+    assert_eq!(run(b"\x1bxask\r\r"), vec![(None, b"x".to_vec())]);
+    assert_eq!(run(b"\x1b1\x1bxask\r\r"), vec![(Some(1), b"x".to_vec())]);
 }
 
 #[test]
@@ -422,6 +421,7 @@ fn session_exposes_nested_requests_and_acceptance_discards_all_suspended_operati
             match ctx.command {
                 "ask" => editor.insert_text(b"A"),
                 "inner" => {
+                    assert!(ctx.key.is_empty());
                     assert_eq!(ctx.line, b"AB");
                     editor.insert_text(b"C");
                 }

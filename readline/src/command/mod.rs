@@ -162,7 +162,7 @@ where
         match binding {
             KeyBinding::Command(command) => self.apply_command(state, command, key, hooks),
             KeyBinding::NamedCommand(command) => {
-                self.apply_named_command(state, &command, key, hooks)
+                self.apply_named_command(state, &command, key, key, hooks)
             }
             KeyBinding::Macro(text) => {
                 // Inputrc macro bindings ignore numeric arguments; clear the

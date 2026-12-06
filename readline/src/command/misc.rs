@@ -260,6 +260,7 @@ where
         state: &mut EditorState,
         command: &str,
         key: &[u8],
+        application_key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         match command {
@@ -388,7 +389,7 @@ where
                     .iter()
                     .any(|name| name.as_slice() == command.as_bytes())
                 {
-                    return self.apply_application_command(state, command, key, hooks);
+                    return self.apply_application_command(state, command, application_key, hooks);
                 }
                 self.ding()?;
                 state.after_non_kill_command();

@@ -547,7 +547,7 @@ where
                 _ => None,
             };
             if let Some(command) = command {
-                self.apply_named_command(state, command, &bytes[..1], hooks)?;
+                self.apply_named_command(state, command, &bytes[..1], &bytes[..1], hooks)?;
             } else {
                 state.consume_numeric_arg_unless_prefix();
                 self.ding()?;
@@ -3071,7 +3071,10 @@ where
                         _ => {}
                     }
                 }
-                self.apply_named_command(state, command, b"", hooks)
+                match pending.invoking_key {
+                    Some(key) => self.apply_named_command(state, command, b"", &[key], hooks),
+                    None => self.apply_named_command(state, command, b"", b"", hooks),
+                }
             }
             &[0x07] => {
                 // GNU rings once when abort dismisses the named-command

@@ -109,10 +109,12 @@ pub struct CommandContext<'a> {
     /// [`CommandEditor::invoke_application_command`] and extra-key
     /// callbacks receive `None`.
     pub argument: Option<i32>,
-    /// Key sequence that invoked this command. Commands run from
-    /// `execute-named-command` receive an empty slice, as do commands run
-    /// via [`CommandEditor::invoke_application_command`] and extra-key
-    /// callbacks.
+    /// Raw key bytes associated with this invocation. A key-bound command
+    /// receives its binding sequence; an application command submitted by the
+    /// default `M-x` binding receives `b"x"`, matching GNU Readline 8.3-p6's
+    /// measured key value 120, rather than the full `ESC x` sequence. Commands
+    /// run via [`CommandEditor::invoke_application_command`] and extra-key
+    /// callbacks receive an empty slice.
     pub key: &'a [u8],
     /// Effective Emacs or vi editing mode. The keymap separately identifies
     /// the active binding map, including vi insert or command mode.

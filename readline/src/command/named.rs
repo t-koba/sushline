@@ -97,6 +97,7 @@ where
         state: &mut EditorState,
         command: &str,
         key: &[u8],
+        application_key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         // A named command is a command, so it redraws like the binding
@@ -107,7 +108,7 @@ where
             return Ok(EditorOutcome::Continue);
         }
         if command == "vi-set-register" && !self.variables.is_on("sushline-vi-registers") {
-            return self.apply_named_misc_command(state, command, key, hooks);
+            return self.apply_named_misc_command(state, command, key, application_key, hooks);
         }
         if let Some(command) = EditCommand::parse(command) {
             return self.apply_command(state, command, key, hooks);
@@ -159,7 +160,9 @@ where
                 self.apply_named_completion_command(state, command, key, hooks)
             }
             NamedCommandGroup::Vi => self.apply_vi_named_command(state, command, key, hooks),
-            NamedCommandGroup::Misc => self.apply_named_misc_command(state, command, key, hooks),
+            NamedCommandGroup::Misc => {
+                self.apply_named_misc_command(state, command, key, application_key, hooks)
+            }
         };
         if !builds_arg {
             state.consume_numeric_arg_unless_prefix();

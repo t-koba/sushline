@@ -147,6 +147,8 @@ jobs:
         run: bash .github/scripts/install-readline-oracle.sh
       - name: Measure num-chars-to-read against the pinned release
         run: python3 .github/scripts/readline-num-chars-to-read.py
+      - name: Measure echo-area messages against the pinned release
+        run: python3 .github/scripts/readline-echo-area-message.py
       - name: Measure numeric arguments against the pinned release
         run: python3 .github/scripts/readline-numeric-arg.py
       - name: Measure custom redisplay against the pinned release

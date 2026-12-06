@@ -1,0 +1,64 @@
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <readline/readline.h>
+
+#if RL_READLINE_VERSION != 0x0803
+#error The probe requires Readline 8.3 headers
+#endif
+
+static void report_bytes(const char *text) {
+    for (const unsigned char *byte = (const unsigned char *)text; *byte; ++byte)
+        fprintf(stderr, "%02x", (unsigned int)*byte);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+static int show_marker(int count, int key) {
+    (void)count;
+    (void)key;
+    rl_message("P6_ECHO_AREA_MARKER");
+    return 0;
+}
+
+static int hide_marker(int count, int key) {
+    (void)count;
+    (void)key;
+    rl_clear_message();
+    return 0;
+}
+
+int main(void) {
+    Dl_info library;
+    if (rl_readline_version != RL_READLINE_VERSION ||
+        !dladdr((void *)readline, &library)) {
+        fputs("Could not identify the loaded Readline 8.3 library\n", stderr);
+        return EXIT_FAILURE;
+    }
+    fprintf(stderr, "library=%s\n", library.dli_fname);
+    fflush(stderr);
+
+    if (setlocale(LC_CTYPE, "") == NULL) {
+        fputs("Could not activate the LC_CTYPE locale\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    rl_initialize();
+    if (rl_bind_key('!', show_marker)) {
+        fputs("Could not bind the echo-area message probe\n", stderr);
+        return EXIT_FAILURE;
+    }
+    if (rl_bind_key('~', hide_marker)) {
+        fputs("Could not bind the echo-area clear probe\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    char *line = readline("prompt> ");
+    if (!line) return EXIT_FAILURE;
+    fputs("accepted=", stderr);
+    report_bytes(line);
+    free(line);
+    return EXIT_SUCCESS;
+}

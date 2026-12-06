@@ -57,7 +57,10 @@ changes the directory prefix of built-in candidates without changing lookup,
 basename matching, or the kinds discovered on disk.
 `Hooks::rewrite_filename_prefix` can rewrite the typed basename prefix, and
 `Hooks::rewrite_filename_entry` can rewrite the filesystem basenames used for
-matching and insertion while retaining their original filesystem metadata. With
+matching and insertion. A rewritten basename (alias) classifies from the
+visible spelling by default for directory insertion, listing slashes, and
+`visible-stats`, so a missing alias is a non-directory; an unrewritten basename
+keeps its cached filesystem kind. With
 `CompletionOptions::filenames` enabled, application providers can supply a
 portable `CompletionFileKind` with `CompletionCandidate::with_file_kind`;
 `CompletionCandidate::directory` is shorthand for `Directory`. The editor
@@ -68,7 +71,8 @@ the spelling-based filesystem fallback. `Hooks::rewrite_filename_stat_path`
 receives the resolved candidate spelling (including aliases) and can redirect
 filesystem classification for directory insertion, listing slashes, and
 `visible-stats` without changing candidate spellings or labels. A slash already
-in the label remains. A `None` result keeps the default classification; explicit
+in the label remains. A `None` result keeps the default classification (the
+visible spelling for a rewritten alias, the cached kind otherwise); explicit
 file kinds bypass the hook. In a [paired Linux fixture](.github/scripts/readline-completion-stat-path.py),
 GNU Readline 8.3 and Sushline both classify the supplied, nonexistent
 `./alias-dir` as a directory when the stat-path hook redirects it to `./real-dir`.
@@ -78,7 +82,11 @@ after completion with the mapping, or `b'probe ./alias-dir '` without it. With
 the mapping or `./alias-dir` without it, and accept `probe ./ali` in either case.
 Rust API fixtures separately cover non-UTF-8 bytes in both paths of a Unix alias.
 The paired p6 fixture above covers the redirected path for insertion and
-visible-stat output. Sushline also leaves `LS_COLORS` independent.
+visible-stat output. A second [paired p6 fixture](.github/scripts/readline-completion-rewrite-entry.py)
+pins the default alias classification without any stat-path override: the real
+`./real-dir` rewritten to the missing `./alias-dir` inserts `probe ./alias-dir `
+(no slash), exports `./alias-dir` (no slash), and lists `alias-dir` (no slash)
+on both implementations. Sushline also leaves `LS_COLORS` independent.
 
 `export-completions` reports candidates and a byte range; paired cases check its
 records and the accepted line.
@@ -804,12 +812,17 @@ these hooks; built-in filename fallback still uses them:
   This is the narrow counterpart to `rl_completion_rewrite_hook`.
 - `Hooks::rewrite_filename_entry` receives raw filesystem basenames, including
   `.` and `..`, before hidden-file filtering and prefix matching. The returned
-  spelling is used for comparison, display, export, and insertion. The
-  [pinned Readline 8.3 fixture](.github/scripts/readline-completion-rewrite.py)
+  spelling is used for comparison, display, export, and insertion. A rewritten
+  basename classifies from the visible spelling by default for directory
+  insertion, listing slashes, and `visible-stats`; an unrewritten basename
+  keeps its cached kind and `rewrite_filename_stat_path` can override either
+  case. The [pinned Readline 8.3 fixture](.github/scripts/readline-completion-rewrite.py)
   verifies this pre-comparison rewrite, including a non-UTF-8 basename and a
-  hidden entry rewritten to a visible one. Unlike GNU Readline in the fixture,
-  Sushline defaults to the original file kind for directory and stat markers
-  even when the displayed alias does not exist on disk.
+  hidden entry rewritten to a visible one. The [pinned Readline 8.3-p6 entry
+  fixture](.github/scripts/readline-completion-rewrite-entry.py) pins the
+  measured default for a missing alias (`real-dir` to `alias-dir`): no
+  insertion slash, no export slash, and no listing slash on both
+  implementations.
 
 Candidate kinds classify application-provided rows; they do not provide
 paths or stat metadata or change the built-in lookup or metadata pipeline.

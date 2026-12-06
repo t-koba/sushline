@@ -2895,7 +2895,7 @@ fn filename_stat_path_rewrite_uses_visible_raw_path_for_a_filesystem_alias() {
         calls: 0,
     };
     for (alternate, tail, listed) in [
-        (None, b"/alias/".as_slice(), "alias/\r\n"),
+        (None, b"/alias ".as_slice(), "alias\r\n"),
         (
             Some(alternate.as_os_str().as_bytes().to_vec()),
             b"/alias ",
@@ -2915,11 +2915,7 @@ fn filename_stat_path_rewrite_uses_visible_raw_path_for_a_filesystem_alias() {
         assert_eq!(accepted, ReadlineResult::Line(input.clone()));
         assert_eq!(listing, listed);
 
-        let expected_directory_label = if hooks.alternate.is_some() {
-            "alias\r\n"
-        } else {
-            "alias/\r\n"
-        };
+        let expected_directory_label = "alias\r\n";
         let (_, directory_listing) = run_filename_rewrite(
             &listing_input,
             "possible-completions\nset mark-directories on\nset visible-stats off",
@@ -4381,7 +4377,7 @@ fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {
     let (_, listing) = run_filename_rewrite(b"@/typed\x0f\r", export, &mut hooks);
     assert_eq!(
         listing,
-        "3\n@/typed\n0:7\n@/alias-\n@/alias-dir/\n@/alias-run-�*\n"
+        "3\n@/typed\n0:7\n@/alias-\n@/alias-dir\n@/alias-run-�\n"
     );
 
     // Hidden-file policy sees the rewritten names even with an empty prefix.
@@ -4390,7 +4386,7 @@ fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {
     assert_eq!(
         listing,
         format!(
-            "4\n{parent}\n0:{}\n{parent}\n{parent}alias-dir/\n{parent}alias-run-�*\n{parent}current/\n",
+            "4\n{parent}\n0:{}\n{parent}\n{parent}alias-dir\n{parent}alias-run-�\n{parent}current\n",
             parent.len()
         )
     );
@@ -4407,10 +4403,13 @@ fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {
         "possible-filename-completions\nset colored-stats on\nset mark-directories on",
         &mut hooks,
     );
-    assert!(listing.contains("malias-dir\x1b[0m/"), "{listing:?}");
+    assert!(
+        listing.contains("malias-dir\x1b[0m") && !listing.contains("malias-dir\x1b[0m/"),
+        "{listing:?}"
+    );
 
     for (prefix, tail) in [
-        (b"alias-d", b"alias-dir/".as_slice()),
+        (b"alias-d", b"alias-dir ".as_slice()),
         (b"alias-r", b"alias-run-\xfe "),
     ] {
         assert_eq!(
@@ -4513,7 +4512,7 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
     let mut hooks = RewriteFile::default();
     assert_filename_collision(&mut hooks, root.path(), "alias/");
     hooks.remove_directory = true;
-    assert_filename_collision(&mut hooks, root.path(), "alias");
+    assert_filename_collision(&mut hooks, root.path(), "alias/");
 
     hooks.remove_directory = false;
     hooks.preserve_duplicates = true;
@@ -4527,14 +4526,17 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
     );
     assert_eq!(
         exported,
-        format!("3\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}\n", word.len())
+        format!(
+            "3\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}/\n",
+            word.len()
+        )
     );
     let (_, listing) = run_filename_rewrite(
         format!("{word}\x0f\r").as_bytes(),
         "possible-completions\nset mark-directories on",
         &mut hooks,
     );
-    assert_eq!(listing, "alias/  alias\r\n");
+    assert_eq!(listing, "alias/  alias/\r\n");
     let accepted = completion_line(
         format!("{word}\x0f").as_bytes(),
         "menu-complete",
@@ -4542,7 +4544,7 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
     );
     assert_eq!(
         accepted,
-        ReadlineResult::Line(format!("{alias} ").into_bytes())
+        ReadlineResult::Line(format!("{alias}/").into_bytes())
     );
 }
 
@@ -4615,7 +4617,7 @@ fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
         (
             0,
             format!(
-                "4\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}\n{alias}/\n",
+                "4\n{word}\n0:{}\n{alias}/\n{alias}/\n{alias}/\n{alias}/\n",
                 word.len()
             ),
         ),

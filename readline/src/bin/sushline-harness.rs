@@ -37,6 +37,15 @@ impl Hooks for HarnessApplication {
         Some(to.into_encoded_bytes())
     }
 
+    fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        let from = std::env::var_os("SUSHLINE_FILENAME_ENTRY_FROM")?;
+        if name != from.as_encoded_bytes() {
+            return None;
+        }
+        let to = std::env::var_os("SUSHLINE_FILENAME_ENTRY_TO")?;
+        Some(to.into_encoded_bytes())
+    }
+
     fn command_names(&mut self) -> Vec<Vec<u8>> {
         let mut names = vec![b"echo".to_vec()];
         for dir in std::env::var_os("PATH")

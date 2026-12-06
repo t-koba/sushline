@@ -20,7 +20,17 @@ pub(crate) enum FilenameMetadata {
     Filesystem {
         path: PathBuf,
         kind: CompletionFileKind,
+        /// True when `rewrite_filename_entry` changed the visible basename.
+        /// Only then does default classification stat the visible spelling;
+        /// unrewritten rows keep the cached kind.
+        alias: bool,
     },
+}
+
+impl FilenameMetadata {
+    pub(crate) fn is_basename_rewritten(&self) -> bool {
+        matches!(self, Self::Filesystem { alias: true, .. })
+    }
 }
 
 impl CompletionCandidate {
@@ -380,9 +390,13 @@ fn complete_filenames_with_tilde_context(
                 continue;
             }
             let replacement = join_display_dir(output_dir, name);
-            let metadata = FilenameMetadata::Filesystem { path, kind };
+            let alias = name != original.as_slice();
+            let metadata = FilenameMetadata::Filesystem { path, kind, alias };
             // The stat path override affects suffix classification, not matching.
-            let classified_kind = if opts.mark_directories {
+            // A rewritten basename (alias) classifies from the visible
+            // spelling by default so a missing alias is not a directory; an
+            // explicit stat-path alternate still overrides either case.
+            let classified_kind = if opts.mark_directories || alias {
                 filename_stat_kind(
                     &display_word,
                     &replacement,
@@ -880,12 +894,12 @@ fn filename_stat_kind(
     default_path: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
     read_kind: impl FnOnce(&Path) -> CompletionFileKind,
 ) -> Option<CompletionFileKind> {
-    let (cached_kind, word) = match metadata {
+    let (cached_kind, alias, word) = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => return Some(*kind),
         // Built-in rows already include the full output prefix, even if it
         // was rewritten to be empty. Do not put the typed directory back.
-        Some(FilenameMetadata::Filesystem { kind, .. }) => (Some(*kind), &[][..]),
-        None => (None, word),
+        Some(FilenameMetadata::Filesystem { kind, alias, .. }) => (Some(*kind), *alias, &[][..]),
+        None => (None, false, word),
     };
     let path = completion_replacement_path(word, replacement);
     if let Some(bytes) = path
@@ -894,6 +908,12 @@ fn filename_stat_kind(
         && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes)
     {
         return Some(read_kind(&path_from_bytes(&alternate)?));
+    }
+    if alias {
+        // A rewritten basename (alias) falls back to the visible spelling so
+        // GNU Readline 8.3-p6 and Sushline both treat a missing alias as a
+        // non-directory. Unrewritten rows keep the cached kind.
+        return Some(read_kind(&default_path(path)?));
     }
     cached_kind.or_else(|| Some(read_kind(&default_path(path)?)))
 }
@@ -1521,6 +1541,7 @@ mod tests {
         let metadata = FilenameMetadata::Filesystem {
             path,
             kind: CompletionFileKind::RegularFile,
+            alias: false,
         };
         for (spec, expected) in [
             ("*\x07=32:fi=31", "32"),
@@ -1556,6 +1577,7 @@ mod tests {
             let metadata = FilenameMetadata::Filesystem {
                 path,
                 kind: CompletionFileKind::RegularFile,
+                alias: false,
             };
             assert_eq!(
                 filename_ls_color_code(b"al", name, Some(&metadata), spec).as_deref(),
@@ -2035,6 +2057,8 @@ mod tests {
         let response = complete_filenames_bytes(&alias_word, &opts, &mut Rewrite);
         assert_eq!(response.candidates.len(), 1);
         assert_eq!(response.candidates[0].replacement_bytes(), alias);
+        // The visible alias does not exist, so it classifies as a
+        // non-directory even though the original is a directory.
         assert!(
             filename_directory_completion(
                 &alias_word,
@@ -2043,8 +2067,7 @@ mod tests {
                 response.candidates[0].filename_metadata(),
                 &mut (),
             )
-            .unwrap()
-            .append_slash
+            .is_none()
         );
 
         opts.mark_directories = false;

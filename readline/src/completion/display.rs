@@ -659,7 +659,12 @@ where
                     if !options.mark_directories || item.contains("\x1b[") {
                         return false;
                     }
-                    if item.ends_with('/') {
+                    // A rewritten basename (alias) never uses the cached kind:
+                    // the trailing-slash check must stat the visible spelling
+                    // like insertion and visible-stats do.
+                    if item.ends_with('/')
+                        && !metadata.is_some_and(|metadata| metadata.is_basename_rewritten())
+                    {
                         metadata
                             .and_then(|metadata| {
                                 cached_filename_directory_completion(metadata, options)

@@ -4462,6 +4462,8 @@ jobs:
         run: python3 .github/scripts/readline-completion-export-stats.py target/debug/sushline-harness
       - name: Measure filename stat-path classification against the pinned release
         run: python3 .github/scripts/readline-completion-stat-path.py target/debug/sushline-harness
+      - name: Measure filename entry-rewrite classification against the pinned release
+        run: python3 .github/scripts/readline-completion-rewrite-entry.py target/debug/sushline-harness
       - name: Record display-matches hook input against the pinned release
         run: python3 .github/scripts/readline-completion-display-matches.py
       - name: Run the oracle suite

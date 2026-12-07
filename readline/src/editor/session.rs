@@ -688,7 +688,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         read.cleanup
             .editor
             .finish_active_configuration(&mut read.state, history_before)?;
-        read.cleanup.editor.render(&mut read.state)?;
+        read.cleanup.editor.render_session_frame(&mut read.state)?;
         self.active = Some(read);
         Ok(result)
     }

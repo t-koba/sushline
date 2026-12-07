@@ -3303,6 +3303,64 @@ fn completion_editor() -> Editor<MemoryTerminal> {
 }
 
 #[test]
+fn active_configuration_diagnostics_restore_completion_prompts() {
+    let mut editor = completion_editor();
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = Completions;
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x1b?"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::Confirmation
+    );
+
+    let before_confirmation_diagnostic = output.lock().unwrap().len();
+    read.with_configuration(|configuration| {
+        configuration.load_inputrc_str("set unknown-variable on")
+    })
+    .unwrap()
+    .unwrap();
+    let after_confirmation_diagnostic = output.lock().unwrap().clone();
+    let confirmation_redraw = &after_confirmation_diagnostic[before_confirmation_diagnostic..];
+    assert!(confirmation_redraw.contains("unknown-variable: unknown variable name"));
+    assert!(confirmation_redraw.contains("Display all 2 possibilities? (y or n)"));
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::Confirmation
+    );
+
+    assert_eq!(read.feed(bytes(b"y"), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::Pager
+    );
+    let before_pager_diagnostic = output.lock().unwrap().len();
+    read.with_configuration(|configuration| {
+        configuration.load_inputrc_str("set unknown-variable on")
+    })
+    .unwrap()
+    .unwrap();
+    let after_pager_diagnostic = output.lock().unwrap().clone();
+    let pager_redraw = &after_pager_diagnostic[before_pager_diagnostic..];
+    assert!(pager_redraw.contains("unknown-variable: unknown variable name"));
+    assert!(pager_redraw.contains("--More--"));
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::Pager
+    );
+    assert_eq!(
+        read.feed(bytes(b"qhello\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"hello".to_vec()))
+    );
+}
+
+#[test]
 fn completion_confirmation_and_pager_wait_for_host_events() {
     let mut editor = completion_editor();
     let mut read = editor

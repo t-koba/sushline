@@ -171,6 +171,16 @@ jobs:
           path: ${{ runner.temp }}/readline_pre_input_hook.json
           if-no-files-found: error
           retention-days: 14
+      - name: Measure prompt save and restore against the pinned release
+        run: python3 .github/scripts/readline-save-restore-prompt.py
+      - name: Upload prompt save and restore measurement
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-save-restore-prompt-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_save_restore_prompt.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Measure numeric arguments against the pinned release
         run: python3 .github/scripts/readline-numeric-arg.py
       - name: Measure custom redisplay against the pinned release

@@ -1,6 +1,6 @@
 use super::{
-    History, HistoryAppendOptions, HistoryEntry, HistoryMultiline, HistoryNulPolicy,
-    HistoryRangePolicy, HistoryReadOptions, HistoryWriteOptions,
+    History, HistoryAppendOptions, HistoryEntry, HistoryHomeUnsetPolicy, HistoryMultiline,
+    HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryWriteOptions,
 };
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -51,10 +51,11 @@ fn default_file_path_from_home(home: Option<&std::ffi::OsStr>) -> PathBuf {
         .join(".history")
 }
 
-fn default_file_path_from_environment(
+fn default_file_path_from_environment_with_home_unset_policy(
     get: impl Fn(&str) -> Option<OsString>,
     windows: bool,
-) -> PathBuf {
+    policy: HistoryHomeUnsetPolicy,
+) -> Option<PathBuf> {
     let home = get("HOME").or_else(|| {
         if !windows {
             return None;
@@ -65,7 +66,51 @@ fn default_file_path_from_environment(
             Some(Path::new(&drive).join(path).into_os_string())
         })
     });
-    default_file_path_from_home(home.as_deref())
+    match home {
+        Some(home) => Some(default_file_path_from_home(Some(&home))),
+        None => match policy {
+            HistoryHomeUnsetPolicy::CurrentDirectory => Some(default_file_path_from_home(None)),
+            HistoryHomeUnsetPolicy::NoFile => None,
+        },
+    }
+}
+
+fn default_file_path_from_environment(
+    get: impl Fn(&str) -> Option<OsString>,
+    windows: bool,
+) -> PathBuf {
+    default_file_path_from_environment_with_home_unset_policy(
+        get,
+        windows,
+        HistoryHomeUnsetPolicy::CurrentDirectory,
+    )
+    .expect("current-directory policy always selects a history path")
+}
+
+fn read_default_file_from_environment(
+    get: impl Fn(&str) -> Option<OsString>,
+    windows: bool,
+    policy: HistoryHomeUnsetPolicy,
+) -> io::Result<History> {
+    match default_file_path_from_environment_with_home_unset_policy(get, windows, policy) {
+        Some(path) => History::read_file(path),
+        None => Ok(History::new()),
+    }
+}
+
+fn load_default_file_from_environment(
+    history: &mut History,
+    get: impl Fn(&str) -> Option<OsString>,
+    windows: bool,
+    policy: HistoryHomeUnsetPolicy,
+    max_entries: Option<usize>,
+) -> io::Result<()> {
+    if let Some(path) =
+        default_file_path_from_environment_with_home_unset_policy(get, windows, policy)
+    {
+        history.load_file(path, max_entries)?;
+    }
+    Ok(())
 }
 
 impl History {
@@ -75,14 +120,28 @@ impl History {
     /// `.history` path when `HOME` is empty. If `HOME` is unset on Windows,
     /// `USERPROFILE` is used, then the `HOMEDRIVE`/`HOMEPATH` pair; otherwise
     /// the path is relative `./.history`. On Unix, non-UTF-8 `HOME` bytes are
-    /// preserved. No GNU path-equivalence claim is made for missing `HOME`.
+    /// preserved. This path helper keeps the current-directory fallback; use
+    /// [`Self::read_default_file_with_home_unset_policy`] or
+    /// [`Self::load_default_file_with_home_unset_policy`] to choose a read
+    /// policy when no home directory is configured.
     pub fn default_file_path() -> PathBuf {
         default_file_path_from_environment(|name| std::env::var_os(name), cfg!(windows))
     }
 
-    /// Read default file.
+    /// Read the default history file using the existing current-directory
+    /// fallback when no home directory is configured.
     pub fn read_default_file() -> io::Result<Self> {
-        Self::read_file(Self::default_file_path())
+        Self::read_default_file_with_home_unset_policy(HistoryHomeUnsetPolicy::CurrentDirectory)
+    }
+
+    /// Read the default history file with an explicit policy for an unset home.
+    /// `NoFile` returns an empty history without opening `./.history`; on Unix,
+    /// this matches only the pinned GNU Readline 8.3-p6 `read_history(NULL)`
+    /// fixture. A present but empty `HOME` still selects `.history`.
+    pub fn read_default_file_with_home_unset_policy(
+        policy: HistoryHomeUnsetPolicy,
+    ) -> io::Result<Self> {
+        read_default_file_from_environment(|name| std::env::var_os(name), cfg!(windows), policy)
     }
 
     /// Read file.
@@ -206,9 +265,32 @@ impl History {
         Ok(history)
     }
 
-    /// Load default file.
+    /// Load the default history file using the existing current-directory
+    /// fallback when no home directory is configured.
     pub fn load_default_file(&mut self, max_entries: Option<usize>) -> io::Result<()> {
-        self.load_file(Self::default_file_path(), max_entries)
+        self.load_default_file_with_home_unset_policy(
+            max_entries,
+            HistoryHomeUnsetPolicy::CurrentDirectory,
+        )
+    }
+
+    /// Load the default history file with an explicit policy for an unset home.
+    /// `NoFile` leaves this history unchanged without opening `./.history`; on
+    /// Unix, this matches only the pinned GNU Readline 8.3-p6
+    /// `read_history(NULL)` fixture. A present but empty `HOME` still selects
+    /// `.history`.
+    pub fn load_default_file_with_home_unset_policy(
+        &mut self,
+        max_entries: Option<usize>,
+        policy: HistoryHomeUnsetPolicy,
+    ) -> io::Result<()> {
+        load_default_file_from_environment(
+            self,
+            |name| std::env::var_os(name),
+            cfg!(windows),
+            policy,
+            max_entries,
+        )
     }
 
     /// Load file.
@@ -1448,6 +1530,67 @@ mod tests {
             default_file_path_from_home(None),
             PathBuf::from("./.history")
         );
+    }
+
+    #[test]
+    fn default_read_no_file_policy_handles_only_an_unset_home() {
+        assert_eq!(
+            default_file_path_from_environment_with_home_unset_policy(
+                |_| None,
+                false,
+                HistoryHomeUnsetPolicy::NoFile,
+            ),
+            None
+        );
+        assert_eq!(
+            default_file_path_from_environment_with_home_unset_policy(
+                |_| None,
+                false,
+                HistoryHomeUnsetPolicy::CurrentDirectory,
+            ),
+            Some(PathBuf::from("./.history"))
+        );
+        assert_eq!(
+            default_file_path_from_environment_with_home_unset_policy(
+                |name| (name == "HOME").then(OsString::new),
+                false,
+                HistoryHomeUnsetPolicy::NoFile,
+            ),
+            Some(PathBuf::from(".history"))
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".history");
+        fs::write(&path, "home-entry\n").unwrap();
+        let home = dir.path().as_os_str().to_os_string();
+        let loaded = read_default_file_from_environment(
+            |name| (name == "HOME").then(|| home.clone()),
+            false,
+            HistoryHomeUnsetPolicy::NoFile,
+        )
+        .unwrap();
+        assert_eq!(loaded.entries()[0].line(), "home-entry");
+    }
+
+    #[test]
+    fn default_read_no_file_policy_is_a_noop_without_home() {
+        let read =
+            read_default_file_from_environment(|_| None, false, HistoryHomeUnsetPolicy::NoFile)
+                .unwrap();
+        assert!(read.is_empty());
+
+        let mut loaded = History::new();
+        loaded.push("existing");
+        load_default_file_from_environment(
+            &mut loaded,
+            |_| None,
+            false,
+            HistoryHomeUnsetPolicy::NoFile,
+            None,
+        )
+        .unwrap();
+        assert_eq!(loaded.entries()[0].line(), "existing");
+        assert_eq!(loaded.where_history(), 0);
     }
 
     #[test]

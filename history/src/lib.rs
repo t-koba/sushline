@@ -271,6 +271,19 @@ pub struct HistoryReadOptions {
     pub range_policy: HistoryRangePolicy,
 }
 
+/// Policy for default history reads when no home-directory environment value
+/// is available.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryHomeUnsetPolicy {
+    /// Read `./.history`. This preserves Sushline's existing default behavior.
+    #[default]
+    CurrentDirectory,
+    /// Return an empty history or leave a loaded history unchanged without
+    /// opening a file. On Unix, this matches only the pinned GNU Readline
+    /// 8.3-p6 `read_history(NULL)` fixture; it is not a general GNU guarantee.
+    NoFile,
+}
+
 /// Missing-destination policy for history-file appends. Defaults to creating
 /// missing destinations. See [`History::append_file_with_options`] for locking
 /// and durability semantics.

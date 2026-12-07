@@ -7,6 +7,7 @@ use crate::completion::{
 use crate::config::{Config, EditingMode, InputrcPath};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser};
 use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
+use crate::prompt::Prompt;
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
 use crate::state::{UndoRecord, shifted_history_index};
 use crate::variables::Variables;
@@ -193,6 +194,7 @@ pub(crate) enum CommandOperation {
         restored: Vec<u8>,
     },
     Undo,
+    SetPrompt(Prompt),
     InvokeApplicationCommand(String),
 }
 
@@ -259,6 +261,19 @@ impl<'a> CommandEditor<'a> {
     /// The normal post-command redisplay may draw it again when the operation sequence ends.
     pub fn force_display_update(&mut self) {
         self.operations.push(CommandOperation::ForceDisplayUpdate);
+    }
+
+    /// Replace the active prompt and redraw it through the editor-owned renderer.
+    ///
+    /// The editor applies this operation in order with the other queued
+    /// operations, reusing the active host-session prompt behavior: it swaps
+    /// the read's application prompt and redraws without consuming input,
+    /// running hooks, exposing the editor or terminal, or requiring manual
+    /// display manipulation. The line bytes, byte point, mark, undo records,
+    /// and acceptance state are unchanged, so continued input edits the same
+    /// line at the same point.
+    pub fn set_prompt(&mut self, prompt: Prompt) {
+        self.operations.push(CommandOperation::SetPrompt(prompt));
     }
 
     /// Write CRLF and start a fresh editor display frame.

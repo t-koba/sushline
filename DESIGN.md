@@ -147,6 +147,14 @@ preserves editing and pending-input state; a transient editor prompt, such as a
 completion question, remains visible until dismissed, after which redisplay
 uses the replacement prompt.
 
+A blocking command uses the narrow `CommandEditor::set_prompt` operation on the
+same editor-owned path. The hook queues the replacement `Prompt` without
+mutable editor or terminal access and without manual display manipulation; the
+editor applies it in operation order and redraws. Like the host-session
+replacement, it leaves the line bytes, byte point, mark, undo records, and
+acceptance state unchanged, so continued input edits the same line at the same
+point. It does not run hooks or consume input.
+
 `ReadLineSession::set_deadline` sets or clears an absolute deadline without
 resetting it on input. `next_timeout` reports the earliest line, partial-key,
 or idle callback deadline. When the line deadline is due, `poll` or `feed`

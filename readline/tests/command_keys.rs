@@ -1222,3 +1222,66 @@ fn direct_in_hook_history_limit_change_preserves_active_history_entry() {
     );
     assert_eq!(editor.history().len(), 2);
 }
+
+#[test]
+fn bound_command_replaces_prompt_without_changing_edit_state() {
+    struct ReplacePrompt {
+        seen_line: Option<Vec<u8>>,
+        seen_point: Option<usize>,
+        seen_mark: Option<Option<usize>>,
+        seen_undo_len: Option<usize>,
+    }
+
+    impl Hooks for ReplacePrompt {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(context.command, "replace-prompt");
+            assert_eq!(context.line, b"abc");
+            assert_eq!(context.point, 3);
+            assert_eq!(context.mark, None);
+            self.seen_line = Some(context.line.to_vec());
+            self.seen_point = Some(context.point);
+            self.seen_mark = Some(context.mark);
+            self.seen_undo_len = Some(context.undo_list.len());
+            // Narrow editor-owned prompt replacement: no mutable editor or
+            // terminal access, no manual display manipulation.
+            editor.set_prompt(Prompt::new("new> "));
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"abc\x0f"), bytes(b"d\r")]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "replace-prompt")
+        .unwrap();
+    let mut hooks = ReplacePrompt {
+        seen_line: None,
+        seen_point: None,
+        seen_mark: None,
+        seen_undo_len: None,
+    };
+    assert_eq!(
+        editor.read_line(Prompt::new("old> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"abcd".to_vec())
+    );
+    assert_eq!(hooks.seen_line.as_deref(), Some(b"abc".as_slice()));
+    assert_eq!(hooks.seen_point, Some(3));
+    assert_eq!(hooks.seen_mark, Some(None));
+    assert_eq!(hooks.seen_undo_len, Some(0));
+    let output = &editor.terminal().out;
+    assert!(
+        output.contains("new> "),
+        "replacement prompt was not redrawn: {output:?}"
+    );
+    assert!(
+        output.contains("new> abc"),
+        "replacement prompt did not keep the edit visible: {output:?}"
+    );
+}

@@ -114,6 +114,32 @@ int main(int argc, char **argv) {
             int failed = report_entries("read_history_hash_lead_isolated_report");
             return failed;
         }
+        if (strcmp(argv[1], "--multiline-test") == 0) {
+            int setting;
+            if (strcmp(argv[2], "0") == 0)
+                setting = 0;
+            else if (strcmp(argv[2], "1") == 0)
+                setting = 1;
+            else if (strcmp(argv[2], "2") == 0)
+                setting = 2;
+            else
+                return 2;
+            history_comment_char = '!';
+            history_write_timestamps = 0;
+            history_multiline_entries = setting;
+            printf("history_comment_char_selected=0x%02x\n",
+                   (unsigned char)history_comment_char);
+            printf("history_multiline_entries_set=%d\n", setting);
+            report_state("multiline_control_before_read");
+            printf("operation=read_history_multiline_control fixture=%s ", argv[3]);
+            int status = read_history(argv[4]);
+            printf("status=%d ", status);
+            int failed = report_entries("read_history_multiline_control_report");
+            if (failed)
+                return failed;
+            report_state("multiline_control_after_read");
+            return 0;
+        }
         if (strcmp(argv[1], "--read-test") != 0)
             return 2;
         int setting;
@@ -384,6 +410,12 @@ fi
     # earlier reads/writes cannot carry history state into the observation.
     LC_ALL=C timeout 5 "$work/probe" --read-test "$setting" mismatched-marker-hash \
       "$work/marker-hash"
+  done
+  # Each invocation starts a new process with identical marker and write-time
+  # settings, isolating the explicit history_multiline_entries value.
+  for setting in 0 1 2; do
+    LC_ALL=C timeout 5 "$work/probe" --multiline-test "$setting" \
+      mismatched-marker-hash "$work/marker-hash"
   done
   # Each invocation starts a new process, isolating the comment-char setting.
   for mode in default hash; do

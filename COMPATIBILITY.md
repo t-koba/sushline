@@ -258,10 +258,20 @@ variables. Editor expansion commands use session state and can defer to the
 embedder for application policy, including alias expansion.
 
 History files support full and ranged imports, writes, appends, truncation, and
-optional timestamp output. Multiline grouping and import details are explicit
-policies; the [History tests](history/tests/) compare selected behaviors with
-GNU. Ranged reads and loads default to the pinned GNU Readline 8.3
-patch-level-6 edge selection for the tested timestamped, plain-file, and
+optional timestamp output. Rust multiline grouping is an explicit per-read
+`HistoryMultiline::PerLine` or `HistoryMultiline::Joined` policy. A pinned GNU
+Readline 8.3-p6 probe measured a separate process-global transition: in the
+fixture with comment marker `!`, `history_write_timestamps=1`, and input
+`!1700000000\nbang-entry\n`, a read changed `history_multiline_entries` from
+0 to 1; clearing history preserved 1, and the following read of
+`#1700000000\nhash-entry\n` returned one 22-byte joined entry. With
+`history_write_timestamps=0`, that fixture left the flag at 0 and returned two
+entries of 11 and 10 bytes for the following read. This records only the
+measured sequence; Sushline does not emulate automatic mutation of GNU's
+process-global flag, but the explicit `HistoryMultiline::Joined` policy remains
+available. The [History tests](history/tests/) compare selected behaviors with
+GNU. Ranged reads and loads default to the pinned GNU Readline
+8.3 patch-level-6 edge selection for the tested timestamped, plain-file, and
 blank-line matrix; the previous Sushline equal-position and
 reversed-through-EOF selection remains available as explicit
 `HistoryRangePolicy::Sushline`. Forward ranges, explicit suffixes, grouping,

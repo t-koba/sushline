@@ -2388,6 +2388,44 @@ fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
 }
 
 #[test]
+fn custom_marker_timestamp_records_survive_enabled_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("history");
+    let output = dir.path().join("written");
+    let options = HistoryReadOptions {
+        timestamp_marker: Some(b'!'),
+        ..Default::default()
+    };
+    fs::write(&input, b"plain-first\n!1700000000\nbang-later\n").unwrap();
+
+    let before = current_unix_seconds_for_marker_tests();
+    let history = History::read_file_with_options(&input, options).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(history.entries().len(), 2);
+    assert_eq!(history.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(
+        history.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+    assert_eq!(history.entries()[1].line_bytes, b"bang-later");
+    assert_eq!(
+        history.entries()[1].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+
+    history.write_file_with_timestamps(&output, false).unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"plain-first\nbang-later\n");
+
+    history.write_file_with_timestamps(&output, true).unwrap();
+    let mut expected = Vec::new();
+    expected.extend_from_slice(history.entries()[0].timestamp.as_deref().unwrap());
+    expected.extend_from_slice(b"\nplain-first\n!1700000000\nbang-later\n");
+    assert_eq!(fs::read(&output).unwrap(), expected);
+}
+
+#[test]
 fn custom_marker_assigns_generated_timestamps_to_plain_commands() {
     // The guarded GNU 8.3-p6 plain-only fixture establishes a generated
     // timestamp for its unmarked entry. This per-line test also exercises

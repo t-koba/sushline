@@ -108,7 +108,7 @@ fn backend_restores_undo_metadata_with_the_original_bytes() {
     assert!(backend.restore_line_and_undo(0, original.to_vec(), vec![undo.clone()], false));
     let entry = backend.get(0).unwrap();
     assert_eq!(entry.line_bytes, original);
-    assert_eq!(entry.timestamp.as_deref(), Some("#123"));
+    assert_eq!(entry.timestamp.as_deref(), Some(b"#123" as &[u8]));
     assert_eq!(entry.undo_list, [undo]);
     assert!(!entry.modified);
     assert_eq!(

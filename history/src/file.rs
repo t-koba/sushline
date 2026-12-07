@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const HISTORY_TRUNCATE_BUFFER_SIZE: usize = 64 * 1024;
+type HistoryFileRecord = (Vec<u8>, Option<Vec<u8>>);
 
 #[cfg(any(unix, windows))]
 struct AppendGuard {
@@ -363,7 +364,7 @@ impl History {
     /// Write file with timestamps using the default [`HistoryWriteOptions`]
     /// (100 attempts).
     ///
-    /// When enabled, writes stored timestamp text including any NUL suffix.
+    /// When enabled, writes stored timestamp bytes including any NUL suffix.
     /// On Unix, with umask 022, full writes create missing destinations with
     /// mode `0o600` and replace existing mode-0644 destinations with mode `0o600`.
     /// On Unix, if `path` is a symlink (or a relative symlink chain) to an
@@ -459,7 +460,7 @@ impl History {
     /// Append file with timestamps, creating a missing destination even if no
     /// entries are selected.
     ///
-    /// When enabled, writes stored timestamp text including any NUL suffix.
+    /// When enabled, writes stored timestamp bytes including any NUL suffix.
     /// File semantics follow [`Self::append_file_with_options`].
     pub fn append_file_with_timestamps(
         &self,
@@ -721,11 +722,7 @@ impl History {
         Ok(())
     }
 
-    fn import_records(
-        &mut self,
-        records: Vec<(Vec<u8>, Option<String>)>,
-        max_entries: Option<usize>,
-    ) {
+    fn import_records(&mut self, records: Vec<HistoryFileRecord>, max_entries: Option<usize>) {
         let position = self.where_history();
         for (line, timestamp) in records {
             self.push_entry(line, timestamp, false);
@@ -740,7 +737,7 @@ fn read_history_range_records(
     from: usize,
     to: Option<usize>,
     options: HistoryReadOptions,
-) -> io::Result<Vec<(Vec<u8>, Option<String>)>> {
+) -> io::Result<Vec<HistoryFileRecord>> {
     let gnu_edge = options.range_policy == HistoryRangePolicy::GnuReadline83
         && to.is_some_and(|to| to <= from);
     let count = if gnu_edge { 1 } else { range_count(from, to) };
@@ -949,7 +946,8 @@ fn write_entry(
     write_timestamps: bool,
 ) -> io::Result<()> {
     if write_timestamps && let Some(timestamp) = &entry.timestamp {
-        writeln!(file, "{timestamp}")?;
+        file.write_all(timestamp)?;
+        file.write_all(b"\n")?;
     }
     file.write_all(&entry.line_bytes)?;
     file.write_all(b"\n")
@@ -958,7 +956,7 @@ fn write_entry(
 fn read_history_records(
     file: fs::File,
     options: HistoryReadOptions,
-) -> io::Result<Vec<(Vec<u8>, Option<String>)>> {
+) -> io::Result<Vec<HistoryFileRecord>> {
     let blocks = read_history_blocks(file, 0, None, options.nul_policy, false)?;
     Ok(group_history_blocks(&blocks, options.multiline, None))
 }
@@ -966,9 +964,9 @@ fn read_history_records(
 /// The physical lines a timestamp record opens, or the lines that precede
 /// the first timestamp record.
 struct HistoryBlock {
-    /// The timestamp record that opened the block; None for the lines
+    /// The raw timestamp record bytes that opened the block; None for the lines
     /// before the first timestamp record.
-    timestamp: Option<String>,
+    timestamp: Option<Vec<u8>>,
     /// A nonblank command before the retained range already carried the timestamp.
     carrier_skipped: bool,
     /// The retained physical lines of the block.
@@ -976,7 +974,7 @@ struct HistoryBlock {
 }
 
 enum HistoryLine<'a> {
-    Timestamp(String),
+    Timestamp(Vec<u8>),
     Command(&'a mut Vec<u8>),
 }
 
@@ -1025,9 +1023,7 @@ fn scan_history_lines(
             first_line = false;
         }
         let keep_scanning = if timestamped_file && timestamp_record {
-            visit(HistoryLine::Timestamp(
-                String::from_utf8_lossy(&line).into_owned(),
-            ))
+            visit(HistoryLine::Timestamp(line.clone()))
         } else {
             visit(HistoryLine::Command(&mut line))
         };
@@ -1100,7 +1096,7 @@ fn read_history_suffix(
     file: fs::File,
     limit: usize,
     nul_policy: HistoryNulPolicy,
-) -> io::Result<Vec<(Vec<u8>, Option<String>)>> {
+) -> io::Result<Vec<HistoryFileRecord>> {
     let mut suffix = VecDeque::new();
     let mut pending_timestamp = None;
     scan_history_lines(file, nul_policy, |line| {
@@ -1122,7 +1118,7 @@ fn read_history_joined_suffix(
     file: fs::File,
     limit: usize,
     nul_policy: HistoryNulPolicy,
-) -> io::Result<Vec<(Vec<u8>, Option<String>)>> {
+) -> io::Result<Vec<HistoryFileRecord>> {
     let mut suffix = VecDeque::new();
     let mut joined = Vec::new();
     let mut timestamp = None;
@@ -1172,9 +1168,9 @@ fn buffer_fits(capacity: usize, len: usize) -> bool {
 // the stored entry and drop the oversized scratch so a shrunken tail cannot
 // retain megabytes in either place.
 fn retain_history_suffix(
-    suffix: &mut VecDeque<(Vec<u8>, Option<String>)>,
+    suffix: &mut VecDeque<HistoryFileRecord>,
     line: &mut Vec<u8>,
-    timestamp: Option<String>,
+    timestamp: Option<Vec<u8>>,
     limit: usize,
 ) {
     if limit == 0 {
@@ -1206,7 +1202,7 @@ fn group_history_blocks(
     blocks: &[HistoryBlock],
     multiline: HistoryMultiline,
     selection: Option<(usize, usize)>,
-) -> Vec<(Vec<u8>, Option<String>)> {
+) -> Vec<HistoryFileRecord> {
     let mut records = Vec::new();
     let mut range_index = 0usize;
     for block in blocks {
@@ -1475,18 +1471,18 @@ mod tests {
         let mut line = b"long first command".to_vec();
         let first_buffer = line.as_ptr();
         let first_capacity = line.capacity();
-        retain_history_suffix(&mut suffix, &mut line, Some("#1".into()), 1);
+        retain_history_suffix(&mut suffix, &mut line, Some(b"#1".to_vec()), 1);
         assert!(line.is_empty());
         assert_eq!(
             suffix[0],
-            (b"long first command".to_vec(), Some("#1".into()))
+            (b"long first command".to_vec(), Some(b"#1".to_vec()))
         );
 
         line.extend_from_slice(b"x");
         let second_buffer = line.as_ptr();
-        retain_history_suffix(&mut suffix, &mut line, Some("#2".into()), 1);
+        retain_history_suffix(&mut suffix, &mut line, Some(b"#2".to_vec()), 1);
         assert_eq!(suffix.len(), 1);
-        assert_eq!(suffix[0], (b"x".to_vec(), Some("#2".into())));
+        assert_eq!(suffix[0], (b"x".to_vec(), Some(b"#2".to_vec())));
         assert_eq!(suffix[0].0.as_ptr(), second_buffer);
         assert!(line.is_empty());
         assert_eq!(line.as_ptr(), first_buffer);
@@ -1501,7 +1497,7 @@ mod tests {
 
         let mut empty = VecDeque::new();
         line.extend_from_slice(b"discarded");
-        retain_history_suffix(&mut empty, &mut line, Some("#3".into()), 0);
+        retain_history_suffix(&mut empty, &mut line, Some(b"#3".to_vec()), 0);
         assert!(empty.is_empty());
     }
 
@@ -1519,7 +1515,7 @@ mod tests {
             retain_history_suffix(
                 &mut suffix,
                 &mut line,
-                Some(format!("#{}", 1000 + index)),
+                Some(format!("#{}", 1000 + index).into_bytes()),
                 3,
             );
             assert!(line.is_empty());
@@ -1530,13 +1526,13 @@ mod tests {
             retain_history_suffix(
                 &mut suffix,
                 &mut line,
-                Some(format!("#{}", 2000 + index)),
+                Some(format!("#{}", 2000 + index).into_bytes()),
                 3,
             );
             assert!(line.is_empty());
         }
         assert_eq!(suffix.len(), 3);
-        let expected: [(&[u8], &str); 3] = [(b"a", "#2003"), (b"b", "#2004"), (b"c", "#2005")];
+        let expected: [(&[u8], &[u8]); 3] = [(b"a", b"#2003"), (b"b", b"#2004"), (b"c", b"#2005")];
         for ((bytes, timestamp), (expected_bytes, expected_timestamp)) in
             suffix.iter().zip(expected.iter())
         {
@@ -1584,7 +1580,8 @@ mod tests {
                 .load_file_with_multiline(&path, Some(3), multiline)
                 .unwrap();
             assert_eq!(history.len(), 3, "multiline {multiline:?}");
-            let expected: [(&[u8], &str); 3] = [(b"a", "#2003"), (b"b", "#2004"), (b"c", "#2005")];
+            let expected: [(&[u8], &[u8]); 3] =
+                [(b"a", b"#2003"), (b"b", b"#2004"), (b"c", b"#2005")];
             for (entry, (expected_bytes, expected_timestamp)) in
                 history.entries().iter().zip(expected.iter())
             {

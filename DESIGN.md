@@ -564,9 +564,12 @@ Persistence is not part of the contract.
 The built-in `History` stores entries, timestamps, undo metadata, cursor state,
 stifling state, and the loaded-file boundary used by append-new writes. Search,
 navigation, expansion helpers, and file reads that preserve command-line bytes
-operate on that state. Timestamp metadata is decoded with invalid UTF-8
-replaced; the stored text retains NUL suffixes, while `gnu_timestamp_text()`
-exposes the prefix before the first NUL.
+operate on that state. Timestamp metadata retains its raw bytes, including
+invalid UTF-8 and NUL suffixes under the default read policy; explicit NUL
+truncation is available with `HistoryNulPolicy::TruncateAtNul`. The
+`gnu_timestamp_bytes()` accessor exposes the bytes before the first NUL, and
+`gnu_timestamp_text()` is the corresponding lossy UTF-8 view. Timestamped
+writes preserve the stored timestamp bytes.
 
 Full history writes and truncation are unlocked. For regular destinations, they
 write through a unique sibling temporary file created with exclusive creation,

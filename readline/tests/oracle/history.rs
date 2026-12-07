@@ -3761,7 +3761,7 @@ fn bash_history_timestamp_file_records_load_as_sushline_timestamps() {
         entry
             .timestamp
             .as_deref()
-            .is_some_and(|timestamp| timestamp.starts_with('#'))
+            .is_some_and(|timestamp| timestamp.starts_with(b"#"))
     }));
 }
 

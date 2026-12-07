@@ -19,10 +19,10 @@ const TIMESTAMP_MARKER: u8 = b'#';
 pub struct HistoryEntry {
     /// Line bytes.
     pub line_bytes: Vec<u8>,
-    /// Retained decoded timestamp metadata. File input replaces invalid UTF-8
-    /// with U+FFFD and preserves NUL suffixes unless explicitly truncated by
-    /// [`HistoryNulPolicy::TruncateAtNul`].
-    pub timestamp: Option<String>,
+    /// Retained raw timestamp record bytes. File input preserves the exact
+    /// record bytes, including invalid UTF-8 and NUL suffixes, unless
+    /// explicitly truncated by [`HistoryNulPolicy::TruncateAtNul`].
+    pub timestamp: Option<Vec<u8>>,
     /// Modified.
     pub modified: bool,
     /// Undo list.
@@ -38,23 +38,42 @@ impl HistoryEntry {
         String::from_utf8_lossy(&self.line_bytes)
     }
 
-    /// A GNU-style view of the stored timestamp text before its first NUL, or
-    /// `None` if the entry has no timestamp. This does not control writes and is
-    /// not a general GNU compatibility guarantee; paired observations are in
+    /// The exact stored timestamp record bytes before the first NUL, or
+    /// `None` if the entry has no timestamp. This preserves invalid UTF-8
+    /// exactly; use [`Self::gnu_timestamp_text`] for a lossy text view. This
+    /// does not control writes and is not a general GNU compatibility
+    /// guarantee; paired observations are in `history/tests/history.rs`.
+    pub fn gnu_timestamp_bytes(&self) -> Option<&[u8]> {
+        self.timestamp.as_deref().map(|bytes| {
+            let end = bytes
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(bytes.len());
+            &bytes[..end]
+        })
+    }
+
+    /// A GNU-style lossy text view of the stored timestamp bytes before the
+    /// first NUL, or `None` if the entry has no timestamp. Invalid UTF-8 is
+    /// replaced with U+FFFD. Use [`Self::gnu_timestamp_bytes`] to preserve
+    /// the original bytes. This does not control writes and is not a general
+    /// GNU compatibility guarantee; paired observations are in
     /// `history/tests/history.rs`.
-    pub fn gnu_timestamp_text(&self) -> Option<&str> {
-        self.timestamp
-            .as_deref()
-            .map(|text| text.split('\0').next().unwrap_or(text))
+    pub fn gnu_timestamp_text(&self) -> Option<Cow<'_, str>> {
+        self.gnu_timestamp_bytes()
+            .map(|bytes| String::from_utf8_lossy(bytes))
     }
 
     /// The seconds the entry's timestamp record carries.
     ///
-    /// The record's text is the `#`-plus-digits form the reader recognizes,
+    /// The record's bytes are the `#`-plus-digits form the reader recognizes,
     /// and the seconds are the number that follows the `#`, read the way
     /// the C library's number conversion reads it: the whitespace that
     /// conversion skips, an optional sign, then a decimal prefix. Missing
-    /// digits or a value outside `i64` yields `None`.
+    /// digits or a value outside `i64` yields `None`. Parsing operates over
+    /// the raw ASCII bytes before the first NUL with the existing
+    /// C `strtol`-prefix rules, so invalid UTF-8 after the digit prefix does
+    /// not change the value.
     ///
     /// GNU's function reports the absence of a time as zero, so there a
     /// record whose time is the epoch cannot be told from a record without
@@ -66,35 +85,34 @@ impl HistoryEntry {
     /// caller set it to `#`. Readline 8.3 source likewise checks the current
     /// comment character before calling `strtol`.
     pub fn timestamp_seconds(&self) -> Option<i64> {
-        let text = self.timestamp.as_deref()?;
-        let digits = text.strip_prefix(TIMESTAMP_MARKER as char)?;
+        let bytes = self.gnu_timestamp_bytes()?;
+        let digits = bytes.strip_prefix(&[TIMESTAMP_MARKER])?;
         parse_seconds(digits)
     }
 
     /// A GNU `history_get_time`-style view using an explicit comment marker.
     ///
     /// Returns the parsed seconds only when the first byte of the GNU
-    /// timestamp-text view matches `comment_char`; otherwise it returns zero.
+    /// timestamp-bytes view matches `comment_char`; otherwise it returns zero.
     /// The decimal-prefix conversion uses the same rules as
     /// [`timestamp_seconds`](Self::timestamp_seconds). Like GNU, a missing
     /// timestamp or failed conversion returns zero. This is a read-only view
     /// and does not change the stored timestamp or process-global state.
     pub fn gnu_timestamp_seconds(&self, comment_char: u8) -> i64 {
-        let Some(text) = self.gnu_timestamp_text() else {
+        let Some(bytes) = self.gnu_timestamp_bytes() else {
             return 0;
         };
-        if text.as_bytes().first().copied() != Some(comment_char) {
+        if bytes.first().copied() != Some(comment_char) {
             return 0;
         }
-        text.get(1..).and_then(parse_seconds).unwrap_or(0)
+        bytes.get(1..).and_then(parse_seconds).unwrap_or(0)
     }
 }
 
 /// Read the base-10 integer prefix after a timestamp record's marker.
 /// The whitespace the C library's number conversion skips and a sign are
 /// accepted; no digits or a value outside `i64` has no value.
-fn parse_seconds(text: &str) -> Option<i64> {
-    let bytes = text.as_bytes();
+fn parse_seconds(bytes: &[u8]) -> Option<i64> {
     let mut index = 0;
     while index < bytes.len() && is_c_whitespace(bytes[index]) {
         index += 1;
@@ -188,7 +206,7 @@ pub enum HistoryMultiline {
 /// How completed physical history-file lines handle embedded NUL bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryNulPolicy {
-    /// Retain command bytes and decoded timestamp suffixes (the default).
+    /// Retain command bytes and raw timestamp record bytes (the default).
     #[default]
     Preserve,
     /// Discard the first NUL and everything after it on each completed line,
@@ -582,14 +600,23 @@ impl History {
 
     /// Add time.
     ///
-    /// The value is the timestamp record's text, the `#`-plus-digits form the
+    /// The value is the timestamp record's bytes, the `#`-plus-digits form the
     /// reader recognizes and GNU writes, so a history written with
     /// timestamps is a history the reader reads back with its timestamps.
     pub fn add_time(&mut self, timestamp: impl Into<String>) -> bool {
+        self.add_time_bytes(timestamp.into().into_bytes())
+    }
+
+    /// Add raw timestamp record bytes to the last entry.
+    ///
+    /// This preserves the exact record bytes, including invalid UTF-8; see
+    /// [`HistoryEntry::gnu_timestamp_bytes`] for the exact view and
+    /// [`HistoryEntry::gnu_timestamp_text`] for the lossy text view.
+    pub fn add_time_bytes(&mut self, timestamp: Vec<u8>) -> bool {
         let Some(entry) = self.entries.last_mut() else {
             return false;
         };
-        entry.timestamp = Some(timestamp.into());
+        entry.timestamp = Some(timestamp);
         true
     }
 
@@ -717,8 +744,8 @@ impl History {
         self.current_history()
     }
 
-    /// Total bytes of resident lines plus resident timestamps (UTF-8 byte
-    /// lengths, without terminators); this is content accounting, not a
+    /// Total bytes of resident lines plus resident raw timestamp bytes
+    /// (without terminators); this is content accounting, not a
     /// heap-allocation measure.
     pub fn total_bytes(&self) -> usize {
         self.entries
@@ -732,7 +759,7 @@ impl History {
     fn push_entry(
         &mut self,
         line: Vec<u8>,
-        timestamp: Option<String>,
+        timestamp: Option<Vec<u8>>,
         suppress_adjacent_duplicate: bool,
     ) {
         let added = !suppress_adjacent_duplicate

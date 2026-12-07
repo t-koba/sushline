@@ -1987,9 +1987,9 @@ fn history_files_join_timestamp_delimited_multiline_and_preserve_blanks() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#1700000000"), "line one".to_string()),
+            (Some(b"#1700000000" as &[u8]), "line one".to_string()),
             (None, "line two".to_string()),
-            (Some("#1700000001"), "next".to_string()),
+            (Some(b"#1700000001" as &[u8]), "next".to_string()),
         ]
     );
 
@@ -2003,8 +2003,11 @@ fn history_files_join_timestamp_delimited_multiline_and_preserve_blanks() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#1700000000"), "line one\n\nline two".to_string()),
-            (Some("#1700000001"), "next".to_string()),
+            (
+                Some(b"#1700000000" as &[u8]),
+                "line one\n\nline two".to_string()
+            ),
+            (Some(b"#1700000001" as &[u8]), "next".to_string()),
         ]
     );
 
@@ -2057,9 +2060,9 @@ fn history_files_group_physical_lines_by_multiline_policy() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#123"), "one".to_string()),
+            (Some(b"#123" as &[u8]), "one".to_string()),
             (None, "two".to_string()),
-            (Some("#456"), "three".to_string()),
+            (Some(b"#456" as &[u8]), "three".to_string()),
             (None, "four".to_string()),
         ]
     );
@@ -2074,8 +2077,8 @@ fn history_files_group_physical_lines_by_multiline_policy() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#123"), "one\ntwo".to_string()),
-            (Some("#456"), "three\nfour".to_string()),
+            (Some(b"#123" as &[u8]), "one\ntwo".to_string()),
+            (Some(b"#456" as &[u8]), "three\nfour".to_string()),
         ]
     );
 }
@@ -2126,7 +2129,10 @@ fn load_file_variants_take_the_multiline_policy() {
     let mut loaded = History::new();
     loaded.load_file(&path, None).unwrap();
     assert_eq!(loaded.entries().len(), 2);
-    assert_eq!(loaded.entries()[0].timestamp.as_deref(), Some("#123"));
+    assert_eq!(
+        loaded.entries()[0].timestamp.as_deref(),
+        Some(b"#123" as &[u8])
+    );
 
     let mut joined = History::new();
     joined
@@ -2262,19 +2268,31 @@ fn history_files_preserve_embedded_nul_bytes() {
     std::fs::write(&path, b"#123\nalpha\0tail\nbeta\n#456\nlast\n").unwrap();
     let loaded = History::read_file(&path).unwrap();
     assert_eq!(loaded.entries().len(), 3);
-    assert_eq!(loaded.entries()[0].timestamp.as_deref(), Some("#123"));
+    assert_eq!(
+        loaded.entries()[0].timestamp.as_deref(),
+        Some(b"#123" as &[u8])
+    );
     assert_eq!(loaded.entries()[0].line_bytes, b"alpha\0tail");
     assert_eq!(loaded.entries()[1].timestamp.as_deref(), None);
     assert_eq!(loaded.entries()[1].line_bytes, b"beta");
-    assert_eq!(loaded.entries()[2].timestamp.as_deref(), Some("#456"));
+    assert_eq!(
+        loaded.entries()[2].timestamp.as_deref(),
+        Some(b"#456" as &[u8])
+    );
     assert_eq!(loaded.entries()[2].line_bytes, b"last");
 
     // The joined grouping keeps the physical lines of the block together.
     let joined = History::read_file_with_multiline(&path, HistoryMultiline::Joined).unwrap();
     assert_eq!(joined.entries().len(), 2);
-    assert_eq!(joined.entries()[0].timestamp.as_deref(), Some("#123"));
+    assert_eq!(
+        joined.entries()[0].timestamp.as_deref(),
+        Some(b"#123" as &[u8])
+    );
     assert_eq!(joined.entries()[0].line_bytes, b"alpha\0tail\nbeta");
-    assert_eq!(joined.entries()[1].timestamp.as_deref(), Some("#456"));
+    assert_eq!(
+        joined.entries()[1].timestamp.as_deref(),
+        Some(b"#456" as &[u8])
+    );
     assert_eq!(joined.entries()[1].line_bytes, b"last");
 
     // Retain timestamp metadata while exposing the pinned GNU 8.3 text view;
@@ -2284,11 +2302,15 @@ fn history_files_preserve_embedded_nul_bytes() {
     assert_eq!(loaded.entries().len(), 2);
     assert_eq!(
         loaded.entries()[0].timestamp.as_deref(),
-        Some("#1700000000\0suffix")
+        Some(b"#1700000000\0suffix" as &[u8])
     );
     assert_eq!(
-        loaded.entries()[0].gnu_timestamp_text(),
+        loaded.entries()[0].gnu_timestamp_text().as_deref(),
         Some("#1700000000")
+    );
+    assert_eq!(
+        loaded.entries()[0].gnu_timestamp_bytes(),
+        Some(b"#1700000000" as &[u8])
     );
     assert_eq!(loaded.entries()[0].timestamp_seconds(), Some(1_700_000_000));
     assert_eq!(loaded.entries()[0].line_bytes, b"alpha");
@@ -2304,7 +2326,7 @@ fn history_files_preserve_embedded_nul_bytes() {
     assert_eq!(roundtrip.entries().len(), 2);
     assert_eq!(
         roundtrip.entries()[0].timestamp.as_deref(),
-        Some("#1700000000\0suffix")
+        Some(b"#1700000000\0suffix" as &[u8])
     );
     assert_eq!(roundtrip.entries()[0].line_bytes, b"alpha");
     assert_eq!(roundtrip.entries()[1].timestamp.as_deref(), None);
@@ -2328,7 +2350,7 @@ fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
         HistoryNulPolicy::Preserve
     );
     // Pinned GNU History 8.3 full-file command and timestamp NUL fixtures.
-    type ExpectedEntry<'a> = (&'a [u8], Option<&'a str>);
+    type ExpectedEntry<'a> = (&'a [u8], Option<&'a [u8]>);
     let fixtures: &[(&[u8], &[ExpectedEntry<'_>])] = &[
         (
             b"one\0hidden\nnext\0tail\nfinal\n",
@@ -2338,14 +2360,14 @@ fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
         (
             b"#123\nalpha\0tail\nbeta\n#456\nlast\n",
             &[
-                (b"alpha", Some("#123")),
+                (b"alpha", Some(b"#123" as &[u8])),
                 (b"beta", None),
-                (b"last", Some("#456")),
+                (b"last", Some(b"#456" as &[u8])),
             ],
         ),
         (
             b"#1700000000\0suffix\nalpha\nbeta\n",
-            &[(b"alpha", Some("#1700000000")), (b"beta", None)],
+            &[(b"alpha", Some(b"#1700000000" as &[u8])), (b"beta", None)],
         ),
     ];
     for &(bytes, expected) in fixtures {
@@ -2385,11 +2407,14 @@ fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
     );
     fs::write(&path, b"#1\0\xff\nalpha\n").unwrap();
     let loaded = History::read_file_with_options(&path, options).unwrap();
-    assert_eq!(loaded.entries()[0].timestamp.as_deref(), Some("#1"));
+    assert_eq!(
+        loaded.entries()[0].timestamp.as_deref(),
+        Some(b"#1" as &[u8])
+    );
     let preserved = History::read_file(&path).unwrap();
     assert_eq!(
         preserved.entries()[0].timestamp.as_deref(),
-        Some("#1\0\u{fffd}")
+        Some(b"#1\0\xff" as &[u8])
     );
 }
 
@@ -2575,9 +2600,9 @@ fn nul_policies_apply_to_range_capped_and_joined_reads() {
             assert_eq!(
                 range.entries()[0].timestamp.as_deref(),
                 Some(if nul_policy == HistoryNulPolicy::Preserve {
-                    "#1\0suffix"
+                    b"#1\0suffix".as_slice()
                 } else {
-                    "#1"
+                    b"#1".as_slice()
                 })
             );
             for cap in [None, Some(0), Some(1)] {
@@ -2614,11 +2639,14 @@ fn gnu_timestamp_text_views_first_nul_or_absent_timestamp() {
         modified: false,
         undo_list: Vec::new(),
     };
-    assert_eq!(entry.gnu_timestamp_text(), None);
-    entry.timestamp = Some("#123".into());
-    assert_eq!(entry.gnu_timestamp_text(), Some("#123"));
-    entry.timestamp = Some("#123\0suffix\0more".into());
-    assert_eq!(entry.gnu_timestamp_text(), Some("#123"));
+    assert_eq!(entry.gnu_timestamp_text().as_deref(), None);
+    assert_eq!(entry.gnu_timestamp_bytes(), None);
+    entry.timestamp = Some(b"#123".to_vec());
+    assert_eq!(entry.gnu_timestamp_bytes(), Some(b"#123" as &[u8]));
+    assert_eq!(entry.gnu_timestamp_text().as_deref(), Some("#123"));
+    entry.timestamp = Some(b"#123\0suffix\0more".to_vec());
+    assert_eq!(entry.gnu_timestamp_bytes(), Some(b"#123" as &[u8]));
+    assert_eq!(entry.gnu_timestamp_text().as_deref(), Some("#123"));
 }
 
 #[test]
@@ -2649,7 +2677,7 @@ fn history_entry_timestamp_seconds_parse_decimal_prefixes_and_overflow() {
     for (timestamp, expected) in cases {
         let entry = HistoryEntry {
             line_bytes: Vec::new(),
-            timestamp: Some(timestamp.to_string()),
+            timestamp: Some(timestamp.as_bytes().to_vec()),
             modified: false,
             undo_list: Vec::new(),
         };
@@ -2672,20 +2700,20 @@ fn history_entry_timestamp_seconds_parse_decimal_prefixes_and_overflow() {
 #[test]
 fn gnu_timestamp_seconds_respects_explicit_comment_marker() {
     let cases = [
-        (Some("#1700000000"), b'#', 1_700_000_000),
-        (Some("#1700000000"), b'!', 0),
-        (Some("#1700000000"), 0, 0),
-        (Some("! -17tail"), b'!', -17),
-        (Some("#\u{b}1700000000"), b'#', 1_700_000_000),
-        (Some("#9223372036854775808"), b'#', 0),
-        (Some("#1700000000\0suffix"), b'#', 1_700_000_000),
+        (Some(b"#1700000000" as &[u8]), b'#', 1_700_000_000),
+        (Some(b"#1700000000" as &[u8]), b'!', 0),
+        (Some(b"#1700000000" as &[u8]), 0, 0),
+        (Some(b"! -17tail" as &[u8]), b'!', -17),
+        (Some(b"#\x0b1700000000" as &[u8]), b'#', 1_700_000_000),
+        (Some(b"#9223372036854775808" as &[u8]), b'#', 0),
+        (Some(b"#1700000000\0suffix" as &[u8]), b'#', 1_700_000_000),
         (None, b'#', 0),
     ];
 
     for (timestamp, comment_char, expected) in cases {
         let entry = HistoryEntry {
             line_bytes: Vec::new(),
-            timestamp: timestamp.map(str::to_owned),
+            timestamp: timestamp.map(|bytes| bytes.to_vec()),
             modified: false,
             undo_list: Vec::new(),
         };
@@ -2721,7 +2749,7 @@ fn timestamp_records_survive_a_write_and_read() {
     assert_eq!(loaded.entries().len(), 1);
     assert_eq!(
         loaded.entries()[0].timestamp.as_deref(),
-        Some("#1700000000")
+        Some(b"#1700000000" as &[u8])
     );
     assert_eq!(loaded.entries()[0].line(), "echo one");
 }
@@ -2740,7 +2768,7 @@ fn treats_digits_with_trailing_junk_as_timestamp() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#1700000000abc"), "foo".to_string()),
+            (Some(b"#1700000000abc" as &[u8]), "foo".to_string()),
             (None, "# not timestamp".to_string()),
         ]
     );
@@ -2753,7 +2781,10 @@ fn treats_digits_with_trailing_junk_as_timestamp() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000000abc"), "foo\n# not timestamp".to_string()),]
+        vec![(
+            Some(b"#1700000000abc" as &[u8]),
+            "foo\n# not timestamp".to_string()
+        ),]
     );
 }
 
@@ -2767,26 +2798,104 @@ fn recognizes_timestamp_delimiters_before_utf8_decoding() {
     assert_eq!(loaded.entries().len(), 3);
     assert_eq!(
         loaded.entries()[0].timestamp.as_deref(),
-        Some("#123\u{fffd}")
+        Some(b"#123\xff" as &[u8])
     );
     assert_eq!(loaded.entries()[0].line_bytes, b"one");
     assert_eq!(loaded.entries()[1].timestamp.as_deref(), None);
     assert_eq!(loaded.entries()[1].line_bytes, b"two");
-    assert_eq!(loaded.entries()[2].timestamp.as_deref(), Some("#456"));
+    assert_eq!(
+        loaded.entries()[2].timestamp.as_deref(),
+        Some(b"#456" as &[u8])
+    );
     assert_eq!(loaded.entries()[2].line_bytes, b"last");
 
     // The joined grouping keeps the block together.
     let joined = History::read_file_with_multiline(&path, HistoryMultiline::Joined).unwrap();
     assert_eq!(joined.entries().len(), 2);
     assert_eq!(joined.entries()[0].line_bytes, b"one\ntwo");
-    assert_eq!(joined.entries()[1].timestamp.as_deref(), Some("#456"));
+    assert_eq!(
+        joined.entries()[1].timestamp.as_deref(),
+        Some(b"#456" as &[u8])
+    );
     assert_eq!(joined.entries()[1].line_bytes, b"last");
+
+    assert_eq!(
+        loaded.entries()[0].gnu_timestamp_bytes(),
+        Some(b"#123\xff" as &[u8])
+    );
+    assert_eq!(
+        loaded.entries()[0].gnu_timestamp_text().as_deref(),
+        Some("#123\u{fffd}")
+    );
+    assert_eq!(loaded.entries()[0].timestamp_seconds(), Some(123));
+    assert_eq!(loaded.entries()[0].gnu_timestamp_seconds(b'#'), 123);
 
     let output = dir.path().join("roundtrip");
     loaded.write_file_with_timestamps(&output, true).unwrap();
     assert_eq!(
-        fs::read(output).unwrap(),
-        b"#123\xef\xbf\xbd\none\ntwo\n#456\nlast\n"
+        fs::read(&output).unwrap(),
+        b"#123\xff\none\ntwo\n#456\nlast\n"
+    );
+    let reread = History::read_file(&output).unwrap();
+    assert_eq!(reread.entries(), loaded.entries());
+}
+
+#[test]
+fn preserves_non_utf8_timestamp_record_bytes_like_pinned_gnu() {
+    // Pinned GNU History 8.3 patch-level-6 probe artifact
+    // `b4c839b6345e47229ef0255ecf3e348e` measured this exact fixture:
+    // a `#1700000000` record with a trailing `0xff` byte stamps
+    // `plain-entry`. This asserts the measured read/write/reread bytes for
+    // that fixture only, not general GNU equivalence for other byte values.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    let fixture = b"#1700000000\xff\nplain-entry\n";
+    fs::write(&path, fixture).unwrap();
+
+    let loaded = History::read_file(&path).unwrap();
+    assert_eq!(loaded.entries().len(), 1);
+    assert_eq!(loaded.entries()[0].line_bytes, b"plain-entry");
+    assert_eq!(
+        loaded.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000\xff" as &[u8])
+    );
+    assert_eq!(
+        loaded.entries()[0].gnu_timestamp_bytes(),
+        Some(b"#1700000000\xff" as &[u8])
+    );
+    assert_eq!(
+        loaded.entries()[0].gnu_timestamp_text().as_deref(),
+        Some("#1700000000\u{fffd}")
+    );
+    assert_eq!(loaded.entries()[0].timestamp_seconds(), Some(1_700_000_000));
+    assert_eq!(
+        loaded.entries()[0].gnu_timestamp_seconds(b'#'),
+        1_700_000_000
+    );
+
+    let output = dir.path().join("roundtrip");
+    loaded.write_file_with_timestamps(&output, true).unwrap();
+    assert_eq!(fs::read(&output).unwrap(), fixture);
+
+    let reread = History::read_file(&output).unwrap();
+    assert_eq!(reread.entries(), loaded.entries());
+}
+
+#[test]
+fn add_time_bytes_writes_raw_timestamp_record_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    let fixture = b"#1700000000\xff\nplain-entry\n";
+    let mut history = History::new();
+    history.push("plain-entry");
+    assert!(history.add_time_bytes(b"#1700000000\xff".to_vec()));
+
+    history.write_file_with_timestamps(&path, true).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), fixture);
+    let reread = History::read_file(&path).unwrap();
+    assert_eq!(
+        reread.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000\xff" as &[u8])
     );
 }
 
@@ -2808,9 +2917,9 @@ fn preserves_timestamped_history_file_records() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#1700000000"), "echo one".to_string()),
+            (Some(b"#1700000000" as &[u8]), "echo one".to_string()),
             (None, "# not timestamp".to_string()),
-            (Some("#1700000001"), "printf two".to_string()),
+            (Some(b"#1700000001" as &[u8]), "printf two".to_string()),
         ]
     );
 
@@ -2826,7 +2935,7 @@ fn preserves_timestamped_history_file_records() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000002"), "printf three".to_string())]
+        vec![(Some(b"#1700000002" as &[u8]), "printf three".to_string())]
     );
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
@@ -3345,7 +3454,7 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#1700000001"), "two".to_string()),
+            (Some(b"#1700000001" as &[u8]), "two".to_string()),
             (None, "three".to_string()),
         ]
     );
@@ -3357,7 +3466,7 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000001"), "two".to_string())]
+        vec![(Some(b"#1700000001" as &[u8]), "two".to_string())]
     );
 
     let to_end = History::read_file_range(&path, 1, None).unwrap();
@@ -3399,7 +3508,7 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000001"), "two\nthree".to_string())]
+        vec![(Some(b"#1700000001" as &[u8]), "two\nthree".to_string())]
     );
 
     let no_timestamps = dir.path().join("no-timestamps");
@@ -3420,10 +3529,15 @@ fn finite_ranges_preserve_carriers_and_grouping_at_crlf_boundaries() {
         b"#1\r\n\r\nA\r\n\r\nB\r\n#2\r\n#3\r\n\r\nC\r\n\r\nD\r\nfragment",
     )
     .unwrap();
-    type Entries = &'static [(&'static str, Option<&'static str>)];
+    type Entries = &'static [(&'static str, Option<&'static [u8]>)];
     let cases: &[(usize, Option<usize>, Entries, Entries)] = &[
         (0, Some(1), &[], &[("", None)]),
-        (0, Some(3), &[("A", Some("#1"))], &[("A", Some("#1"))]),
+        (
+            0,
+            Some(3),
+            &[("A", Some(b"#1" as &[u8]))],
+            &[("A", Some(b"#1" as &[u8]))],
+        ),
         // The #1 carrier A was discarded. The block must still use
         // timestamped Joined rules: trim boundary blanks, do not inherit
         // the timestamp, and emit an empty entry only for a one-line cut.
@@ -3432,17 +3546,27 @@ fn finite_ranges_preserve_carriers_and_grouping_at_crlf_boundaries() {
         (
             2,
             Some(8),
-            &[("B", None), ("C", Some("#3")), ("D", None)],
-            &[("B", None), ("C\n\nD", Some("#3"))],
+            &[("B", None), ("C", Some(b"#3" as &[u8])), ("D", None)],
+            &[("B", None), ("C\n\nD", Some(b"#3" as &[u8]))],
         ),
-        (4, Some(6), &[("C", Some("#3"))], &[("C", Some("#3"))]),
-        (5, Some(7), &[("C", Some("#3"))], &[("C", Some("#3"))]),
+        (
+            4,
+            Some(6),
+            &[("C", Some(b"#3" as &[u8]))],
+            &[("C", Some(b"#3" as &[u8]))],
+        ),
+        (
+            5,
+            Some(7),
+            &[("C", Some(b"#3" as &[u8]))],
+            &[("C", Some(b"#3" as &[u8]))],
+        ),
         (6, Some(6), &[], &[("", None)]),
         (
             5,
             Some(8),
-            &[("C", Some("#3")), ("D", None)],
-            &[("C\n\nD", Some("#3"))],
+            &[("C", Some(b"#3" as &[u8])), ("D", None)],
+            &[("C\n\nD", Some(b"#3" as &[u8]))],
         ),
         (8, Some(9), &[], &[]),
         (7, Some(0), &[("D", None)], &[("D", None)]),
@@ -3473,17 +3597,22 @@ fn finite_timestamped_ranges_discard_carriers_but_not_block_grouping() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     fs::write(&path, b"#1\nold\n\n\nB\n\n#2\n#3\n\nC\n\n#4\nfragment").unwrap();
-    type Entries = &'static [(&'static str, Option<&'static str>)];
+    type Entries = &'static [(&'static str, Option<&'static [u8]>)];
     let cases: &[(usize, usize, Entries, Entries)] = &[
         (1, 3, &[], &[]), // Multiple blanks do not make a timestamped entry.
         (1, 5, &[("B", None)], &[("B", None)]),
         (
             1,
             8,
-            &[("B", None), ("C", Some("#3"))],
-            &[("B", None), ("C", Some("#3"))],
+            &[("B", None), ("C", Some(b"#3" as &[u8]))],
+            &[("B", None), ("C", Some(b"#3" as &[u8]))],
         ),
-        (5, 8, &[("C", Some("#3"))], &[("C", Some("#3"))]),
+        (
+            5,
+            8,
+            &[("C", Some(b"#3" as &[u8]))],
+            &[("C", Some(b"#3" as &[u8]))],
+        ),
         (8, 9, &[], &[]), // Empty trailing block and unterminated fragment.
     ];
     for &(from, to, per_line, joined) in cases {
@@ -3546,36 +3675,44 @@ fn finite_plain_joined_ranges_keep_blanks_and_later_timestamp_text() {
 fn suffix_timestamped_ranges_preserve_carriers_and_grouping() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
-    type Entries = &'static [(&'static str, Option<&'static str>)];
+    type Entries = &'static [(&'static str, Option<&'static [u8]>)];
     let cases: &[(usize, Entries, Entries)] = &[
         // Skipping only a blank leaves the first command's carrier intact.
         (
             1,
             &[
-                ("old", Some("#1")),
+                ("old", Some(b"#1" as &[u8])),
                 ("B", None),
                 ("C", None),
-                ("D", Some("#3")),
+                ("D", Some(b"#3" as &[u8])),
                 ("E", None),
             ],
-            &[("old\n\nB\n\nC", Some("#1")), ("D\n\nE", Some("#3"))],
+            &[
+                ("old\n\nB\n\nC", Some(b"#1" as &[u8])),
+                ("D\n\nE", Some(b"#3" as &[u8])),
+            ],
         ),
         // Skipping the old carrier must not turn its block into plain grouping.
         (
             2,
-            &[("B", None), ("C", None), ("D", Some("#3")), ("E", None)],
-            &[("B\n\nC", None), ("D\n\nE", Some("#3"))],
+            &[
+                ("B", None),
+                ("C", None),
+                ("D", Some(b"#3" as &[u8])),
+                ("E", None),
+            ],
+            &[("B\n\nC", None), ("D\n\nE", Some(b"#3" as &[u8]))],
         ),
         // Consecutive markers at the selected boundary replace the old carrier.
         (
             6,
-            &[("D", Some("#3")), ("E", None)],
-            &[("D\n\nE", Some("#3"))],
+            &[("D", Some(b"#3" as &[u8])), ("E", None)],
+            &[("D\n\nE", Some(b"#3" as &[u8]))],
         ),
         (
             7,
-            &[("D", Some("#3")), ("E", None)],
-            &[("D\n\nE", Some("#3"))],
+            &[("D", Some(b"#3" as &[u8])), ("E", None)],
+            &[("D\n\nE", Some(b"#3" as &[u8]))],
         ),
         (8, &[("E", None)], &[("E", None)]),
         (10, &[], &[]), // An open-ended blank-only block creates no entry.
@@ -4191,7 +4328,7 @@ fn range_bounds_count_physical_command_lines() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000001"), "next".to_string())]
+        vec![(Some(b"#1700000001" as &[u8]), "next".to_string())]
     );
 
     // Equal bounds select the command line at FROM under explicit Sushline
@@ -4220,7 +4357,7 @@ fn range_bounds_count_physical_command_lines() {
             .collect::<Vec<_>>(),
         vec![
             (None, "line two".to_string()),
-            (Some("#1700000001"), "next".to_string())
+            (Some(b"#1700000001" as &[u8]), "next".to_string())
         ]
     );
 
@@ -4235,7 +4372,10 @@ fn range_bounds_count_physical_command_lines() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000000"), "line one\n\nline two".to_string())]
+        vec![(
+            Some(b"#1700000000" as &[u8]),
+            "line one\n\nline two".to_string()
+        )]
     );
 
     let partial =
@@ -4249,7 +4389,7 @@ fn range_bounds_count_physical_command_lines() {
             .collect::<Vec<_>>(),
         vec![
             (None, "line two".to_string()),
-            (Some("#1700000001"), "next".to_string()),
+            (Some(b"#1700000001" as &[u8]), "next".to_string()),
         ]
     );
 
@@ -5997,13 +6137,19 @@ fn explicit_empty_entries_affect_event_expansion_and_stifling() {
         Vec::<u8>::new()
     );
     assert!(history.add_time("#123"));
-    assert_eq!(history.entries()[1].timestamp.as_deref(), Some("#123"));
+    assert_eq!(
+        history.entries()[1].timestamp.as_deref(),
+        Some(b"#123" as &[u8])
+    );
 
     history.push_bytes(Vec::new());
     assert_eq!(history.len(), 3);
     assert!(history.entries()[2].line_bytes.is_empty());
     assert!(history.add_time("#456"));
-    assert_eq!(history.entries()[2].timestamp.as_deref(), Some("#456"));
+    assert_eq!(
+        history.entries()[2].timestamp.as_deref(),
+        Some(b"#456" as &[u8])
+    );
 
     let mut bounded = History::new();
     bounded.stifle(2);
@@ -6032,7 +6178,10 @@ fn supports_history_library_state_and_stifle_operations() {
     h.push("two");
     h.push("three");
     assert!(h.add_time("#1700000000"));
-    assert_eq!(h.entries()[2].timestamp.as_deref(), Some("#1700000000"));
+    assert_eq!(
+        h.entries()[2].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
     assert_eq!(
         h.total_bytes(),
         "one".len() + "two".len() + "three".len() + "#1700000000".len()
@@ -6128,7 +6277,7 @@ fn set_line_bytes_preserves_metadata_and_marks_only_changed_content() {
     assert_eq!(history.entries()[0].line_bytes, b"new timed");
     assert_eq!(
         history.entries()[0].timestamp.as_deref(),
-        Some("#1700000000")
+        Some(b"#1700000000" as &[u8])
     );
     assert_eq!(history.undo_list(0), Some(undo.as_slice()));
     assert!(!history.set_line_bytes(1, b"missing".to_vec()));
@@ -6150,13 +6299,13 @@ fn replace_preserves_timestamps_undo_history_and_timestamped_serialization() {
 
     let previous = history.replace(0, "new timed").unwrap();
     assert_eq!(previous.line_bytes, b"old timed");
-    assert_eq!(previous.timestamp.as_deref(), Some("#1700000000"));
+    assert_eq!(previous.timestamp.as_deref(), Some(b"#1700000000" as &[u8]));
     assert!(!previous.modified);
     assert_eq!(previous.undo_list, undo);
     assert_eq!(history.entries()[0].line_bytes, b"new timed");
     assert_eq!(
         history.entries()[0].timestamp.as_deref(),
-        Some("#1700000000")
+        Some(b"#1700000000" as &[u8])
     );
     assert!(history.entries()[0].modified);
     assert_eq!(history.undo_list(0), Some(undo.as_slice()));
@@ -6525,8 +6674,8 @@ fn timestamped_reads_strip_leading_blanks_and_drop_blank_only_gaps() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#1700000000"), "foo".to_string()),
-            (Some("#1700000001"), "bar".to_string()),
+            (Some(b"#1700000000" as &[u8]), "foo".to_string()),
+            (Some(b"#1700000001" as &[u8]), "bar".to_string()),
         ]
     );
     let joined = History::read_file_with_multiline(&path, HistoryMultiline::Joined).unwrap();
@@ -6537,8 +6686,8 @@ fn timestamped_reads_strip_leading_blanks_and_drop_blank_only_gaps() {
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
         vec![
-            (Some("#1700000000"), "foo".to_string()),
-            (Some("#1700000001"), "bar".to_string()),
+            (Some(b"#1700000000" as &[u8]), "foo".to_string()),
+            (Some(b"#1700000001" as &[u8]), "bar".to_string()),
         ]
     );
 
@@ -6551,7 +6700,7 @@ fn timestamped_reads_strip_leading_blanks_and_drop_blank_only_gaps() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000001"), "foo".to_string()),]
+        vec![(Some(b"#1700000001" as &[u8]), "foo".to_string()),]
     );
     let joined = History::read_file_with_multiline(&path, HistoryMultiline::Joined).unwrap();
     assert_eq!(
@@ -6560,7 +6709,7 @@ fn timestamped_reads_strip_leading_blanks_and_drop_blank_only_gaps() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#1700000001"), "foo".to_string()),]
+        vec![(Some(b"#1700000001" as &[u8]), "foo".to_string()),]
     );
 
     // Internal and trailing blanks are still preserved by the joined grouping.
@@ -6618,7 +6767,10 @@ fn ignores_unterminated_trailing_fragment_like_gnu() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#123"), "one".to_string()), (None, "two".to_string()),]
+        vec![
+            (Some(b"#123" as &[u8]), "one".to_string()),
+            (None, "two".to_string()),
+        ]
     );
 
     // The joined grouping joins the multiline entry.
@@ -6629,7 +6781,7 @@ fn ignores_unterminated_trailing_fragment_like_gnu() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#123"), "one\ntwo".to_string()),]
+        vec![(Some(b"#123" as &[u8]), "one\ntwo".to_string()),]
     );
 
     // An unterminated trailing line drops out of the delimited entry.
@@ -6641,7 +6793,7 @@ fn ignores_unterminated_trailing_fragment_like_gnu() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#123"), "one".to_string()),]
+        vec![(Some(b"#123" as &[u8]), "one".to_string()),]
     );
     let joined = History::read_file_with_multiline(&path, HistoryMultiline::Joined).unwrap();
     assert_eq!(
@@ -6650,7 +6802,7 @@ fn ignores_unterminated_trailing_fragment_like_gnu() {
             .iter()
             .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
             .collect::<Vec<_>>(),
-        vec![(Some("#123"), "one".to_string()),]
+        vec![(Some(b"#123" as &[u8]), "one".to_string()),]
     );
 }
 
@@ -8222,8 +8374,14 @@ fn full_file_crlf_import_matches_measured_grouping_and_timestamps() {
                 } else {
                     1
                 };
-                assert_eq!(entries[0].timestamp.as_deref(), Some("#1700000000"));
-                assert_eq!(entries[second].timestamp.as_deref(), Some("#1700000001"));
+                assert_eq!(
+                    entries[0].timestamp.as_deref(),
+                    Some(b"#1700000000" as &[u8])
+                );
+                assert_eq!(
+                    entries[second].timestamp.as_deref(),
+                    Some(b"#1700000001" as &[u8])
+                );
             }
         }
     }

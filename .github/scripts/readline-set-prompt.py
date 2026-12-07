@@ -40,12 +40,10 @@ def measure(probe, expected_library, env):
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-        with (
-            selectors.DefaultSelector() as streams,
-            subprocess.Popen(
+        with selectors.DefaultSelector() as streams:
+            child = subprocess.Popen(
                 [probe], stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
-            ) as child,
-        ):
+            )
             os.close(slave)
             slave = -1
             os.set_blocking(master, False)
@@ -119,15 +117,19 @@ def measure(probe, expected_library, env):
             continued_stage = bytes(terminal[continue_start:])
             require(child.returncode == 0, f"Readline probe failed with status {child.returncode}")
     finally:
+        # Popen's context manager waits before cleanup can kill a stalled child.
+        if "child" in locals():
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            if child.stderr is not None:
+                child.stderr.close()
         for fd in (master, slave):
             if fd >= 0:
                 try:
                     os.close(fd)
                 except OSError:
                     pass
-        if "child" in locals() and child.poll() is None:
-            child.kill()
-            child.wait()
 
     lines = bytes(report).splitlines()
     library_line = next((line for line in lines if line.startswith(b"library=")), None)

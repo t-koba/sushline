@@ -50,6 +50,12 @@ static int report_entries(const char *operation) {
     return 0;
 }
 
+static void report_state(const char *stage) {
+    printf("state=%s history_comment_char=0x%02x history_multiline_entries=%d history_write_timestamps=%d history_length=%d\n",
+           stage, (unsigned char)history_comment_char, history_multiline_entries,
+           history_write_timestamps, history_length);
+}
+
 static int dump_file(const char *operation, const char *path) {
     FILE *file = fopen(path, "rb");
     if (!file) {
@@ -171,49 +177,145 @@ int main(int argc, char **argv) {
         failed = dump_file(dump_operation, argv[6]);
         return failed;
     }
+    if (argc == 6 && strcmp(argv[1], "--sequence-test") == 0) {
+        if (strcmp(argv[2], "bang-prefix") == 0) {
+            int setting;
+            if (strcmp(argv[3], "0") == 0)
+                setting = 0;
+            else if (strcmp(argv[3], "1") == 0)
+                setting = 1;
+            else
+                return 2;
+            history_comment_char = '!';
+            history_write_timestamps = setting;
+            printf("sequence=bang-prefix history_write_timestamps=%d\n", setting);
+            report_state("bang_prefix_before_read_marker_bang");
+            int bang_status = read_history(argv[4]);
+            printf("operation=sequence_read_marker_bang status=%d ", bang_status);
+            int failed = report_entries("sequence_read_marker_bang_report");
+            if (failed)
+                return failed;
+            report_state("bang_prefix_after_read_marker_bang");
+            report_state("bang_prefix_before_clear");
+            clear_history();
+            report_state("bang_prefix_after_clear");
+            report_state("bang_prefix_before_read_mismatched_marker_hash");
+            int hash_status = read_history(argv[5]);
+            printf("operation=sequence_read_mismatched_marker_hash status=%d ", hash_status);
+            failed = report_entries("sequence_mismatched_marker_hash_report");
+            if (failed)
+                return failed;
+            report_state("bang_prefix_after_read_mismatched_marker_hash");
+            return 0;
+        }
+        if (strcmp(argv[2], "write-prefix") == 0) {
+            report_state("write_prefix_before_read_initial");
+            int initial_status = read_history(argv[3]);
+            printf("operation=write_prefix_read_initial status=%d ", initial_status);
+            int failed = report_entries("write_prefix_read_initial_report");
+            if (failed)
+                return failed;
+            report_state("write_prefix_after_read_initial");
+            history_write_timestamps = 1;
+            report_state("write_prefix_after_set_write_timestamps");
+            int write_status = write_history(argv[4]);
+            printf("operation=write_prefix_write_initial timestamps=1 status=%d\n", write_status);
+            failed = dump_file("operation=write_prefix_output", argv[4]);
+            if (failed)
+                return failed;
+            report_state("write_prefix_after_write_initial");
+            report_state("write_prefix_before_clear_after_write");
+            clear_history();
+            report_state("write_prefix_after_clear_after_write");
+            report_state("write_prefix_before_read_written_file");
+            int reread_status = read_history(argv[4]);
+            printf("operation=write_prefix_read_written status=%d ", reread_status);
+            failed = report_entries("write_prefix_read_written_report");
+            if (failed)
+                return failed;
+            report_state("write_prefix_after_read_written");
+            report_state("write_prefix_before_clear_before_mismatch");
+            clear_history();
+            report_state("write_prefix_after_clear_before_mismatch");
+            history_comment_char = '!';
+            report_state("write_prefix_after_set_bang_marker");
+            report_state("write_prefix_before_read_mismatched_marker_hash");
+            int hash_status = read_history(argv[5]);
+            printf("operation=write_prefix_read_mismatched_marker_hash status=%d ", hash_status);
+            failed = report_entries("write_prefix_mismatched_marker_hash_report");
+            if (failed)
+                return failed;
+            report_state("write_prefix_after_read_mismatched_marker_hash");
+            return 0;
+        }
+        return 2;
+    }
     if (argc != 6)
         return 2;
+    report_state("stateful_before_read_initial");
     int read_status = read_history(argv[1]);
     printf("operation=read_history status=%d ", read_status);
     int failed = report_entries("read_history_report");
     if (failed)
         return failed;
+    report_state("stateful_after_read_initial");
     history_write_timestamps = 1;
+    report_state("stateful_after_set_write_timestamps");
+    report_state("stateful_before_write_initial");
     int write_status = write_history(argv[2]);
     printf("operation=write_history timestamps=1 status=%d\n", write_status);
     failed = dump_file("operation=write_history_output", argv[2]);
     if (failed)
         return failed;
+    report_state("stateful_after_write_initial");
+    report_state("stateful_before_clear_after_write");
     clear_history();
+    report_state("stateful_after_clear_after_write");
+    report_state("stateful_before_read_reread");
     int reread_status = read_history(argv[2]);
     printf("operation=read_history_reread status=%d ", reread_status);
     failed = report_entries("read_history_reread_report");
     if (failed)
         return failed;
+    report_state("stateful_after_read_reread");
+    report_state("stateful_before_clear_after_reread");
     clear_history();
+    report_state("stateful_after_clear_after_reread");
 
     history_comment_char = '!';
     printf("history_comment_char_nondefault=0x%02x\n",
            (unsigned char)history_comment_char);
+    report_state("stateful_before_read_marker_bang");
     int bang_status = read_history(argv[3]);
     printf("operation=read_history_nondefault_marker_bang status=%d ", bang_status);
     failed = report_entries("read_history_nondefault_marker_bang_report");
     if (failed)
         return failed;
+    report_state("stateful_after_read_marker_bang");
+    report_state("stateful_before_clear_after_marker_bang");
     clear_history();
+    report_state("stateful_after_clear_after_marker_bang");
+    report_state("stateful_before_read_marker_hash");
     int hash_status = read_history(argv[4]);
     printf("operation=read_history_nondefault_marker_hash status=%d ", hash_status);
     failed = report_entries("read_history_nondefault_marker_hash_report");
     if (failed)
         return failed;
+    report_state("stateful_after_read_marker_hash");
+    report_state("stateful_before_clear_after_marker_hash");
     clear_history();
+    report_state("stateful_after_clear_after_marker_hash");
+    report_state("stateful_before_read_marker_later");
     int later_status = read_history(argv[5]);
     printf("operation=read_history_nondefault_marker_after_command status=%d ",
            later_status);
     failed = report_entries("read_history_nondefault_marker_after_command_report");
     if (failed)
         return failed;
+    report_state("stateful_after_read_marker_later");
+    report_state("stateful_before_final_clear");
     clear_history();
+    report_state("stateful_after_final_clear");
     return 0;
 }
 PROBE
@@ -261,6 +363,14 @@ fi
   printf '\n'
   LC_ALL=C timeout 5 "$work/probe" "$work/fixture" "$work/written" \
     "$work/marker-bang" "$work/marker-hash" "$work/marker-later"
+  # Isolate the two earlier-operation prefixes that precede the reused read.
+  # Each command starts a new process; only the named prefix is carried over.
+  for setting in 0 1; do
+    LC_ALL=C timeout 5 "$work/probe" --sequence-test bang-prefix "$setting" \
+      "$work/marker-bang" "$work/marker-hash"
+  done
+  LC_ALL=C timeout 5 "$work/probe" --sequence-test write-prefix \
+    "$work/fixture" "$work/write-prefix-history" "$work/marker-hash"
   printf 'written_bytes=%s written_hex=' "$(wc -c < "$work/written")"
   od -An -v -tx1 "$work/written" | tr -d ' \n'
   printf '\n'

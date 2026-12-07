@@ -7,7 +7,7 @@ use crate::completion::{
 use crate::config::{Config, EditingMode, InputrcPath};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser};
 use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
-use crate::prompt::Prompt;
+use crate::prompt::{Prompt, SavedPrompt};
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
 use crate::state::{UndoRecord, shifted_history_index};
 use crate::variables::Variables;
@@ -150,6 +150,7 @@ pub struct CommandEditor<'a> {
     pub(crate) operations: Vec<CommandOperation>,
     pub(crate) invocation_key: Vec<u8>,
     pub(crate) runtime: Option<ActiveReadConfiguration<'a>>,
+    pub(crate) saved_prompt: SavedPrompt,
 }
 
 /// Safe configuration access for an active read, without exposing its editor
@@ -274,6 +275,28 @@ impl<'a> CommandEditor<'a> {
     /// line at the same point.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.operations.push(CommandOperation::SetPrompt(prompt));
+    }
+
+    /// Save the active application prompt seen at command-hook entry.
+    ///
+    /// The snapshot is taken when the hook starts, so a prompt queued with
+    /// [`Self::set_prompt`] earlier in the same hook does not affect it. The
+    /// token is owned and can be stored across input; restore it with
+    /// [`Self::restore_prompt`].
+    pub fn save_prompt(&self) -> SavedPrompt {
+        self.saved_prompt.clone()
+    }
+
+    /// Queue restoration of a prompt saved with [`Self::save_prompt`].
+    ///
+    /// The editor applies this in operation order through the same
+    /// editor-owned path as [`Self::set_prompt`]: it replaces only the
+    /// read's application prompt and redraws, leaving an active message
+    /// overlay visible until cleared and preserving line bytes, byte point,
+    /// mark, undo records, and acceptance state.
+    pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
+        self.operations
+            .push(CommandOperation::SetPrompt(prompt.into_prompt()));
     }
 
     /// Write CRLF and start a fresh editor display frame.

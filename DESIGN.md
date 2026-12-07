@@ -155,6 +155,18 @@ replacement, it leaves the line bytes, byte point, mark, undo records, and
 acceptance state unchanged, so continued input edits the same line at the same
 point. It does not run hooks or consume input.
 
+A blocking command snapshots the active application prompt with
+`CommandEditor::save_prompt` and restores it with
+`CommandEditor::restore_prompt`. The snapshot is taken at hook entry, including
+for nested application commands and `on_command_key` continuations, so a
+prompt queued earlier in the same hook does not retroactively change it.
+Restoration queues the same editor-owned `SetPrompt` path, replacing only the
+application prompt, leaving any message overlay visible until cleared, and
+preserving edit state. The measured GNU Readline 8.3 patchlevel 6 behavior here
+is only the save/replace stage with visible `new> ` and line `616263`, the
+restore stage with visible `old> ` and line `61626364`, and the accepted line
+`6162636465`.
+
 `ReadLineSession::set_deadline` sets or clears an absolute deadline without
 resetting it on input. `next_timeout` reports the earliest line, partial-key,
 or idle callback deadline. When the line deadline is due, `poll` or `feed`

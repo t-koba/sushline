@@ -2,6 +2,7 @@ use crate::buffer::LineBuffer;
 use crate::editor::{Editor, EditorOutcome, ReadlineError};
 use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, Hooks};
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
+use crate::prompt::SavedPrompt;
 use crate::state::*;
 use crate::terminal::TerminalIo;
 use history::{HistoryBackend, HistoryDirection};
@@ -246,6 +247,7 @@ where
             operations: Vec::new(),
             invocation_key: key.to_vec(),
             runtime: Some(self.active_read_configuration()),
+            saved_prompt: SavedPrompt::capture(&state.prompt),
         };
         hooks.on_command(context, &mut editor);
         let operations = std::mem::take(&mut editor.operations);
@@ -256,6 +258,7 @@ where
             operations,
             invocation_key,
             runtime: None,
+            saved_prompt: SavedPrompt::capture(&state.prompt),
         };
         self.run_command_operations(state, Vec::new(), command.to_owned(), editor, hooks)
     }
@@ -277,6 +280,7 @@ where
             operations: Vec::new(),
             invocation_key: Vec::new(),
             runtime: Some(self.active_read_configuration()),
+            saved_prompt: SavedPrompt::capture(&state.prompt),
         };
         hooks.on_command_key(context, byte, &mut editor);
         let operations = std::mem::take(&mut editor.operations);
@@ -287,6 +291,7 @@ where
             operations,
             invocation_key,
             runtime: None,
+            saved_prompt: SavedPrompt::capture(&state.prompt),
         };
         self.run_command_operations(state, frames, command, editor, hooks)
     }
@@ -443,6 +448,7 @@ where
                         operations: Vec::new(),
                         invocation_key: Vec::new(),
                         runtime: Some(self.active_read_configuration()),
+                        saved_prompt: SavedPrompt::capture(&state.prompt),
                     };
                     hooks.on_command(context, &mut nested);
                     let nested_operations = std::mem::take(&mut nested.operations);

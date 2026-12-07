@@ -6,8 +6,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
     CompletionOptions, CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor,
-    History, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult, SigintPolicy, TerminalEvent,
-    TerminalSize,
+    History, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult, SavedPrompt, SigintPolicy,
+    TerminalEvent, TerminalSize, UndoRecord,
 };
 use std::task::Poll;
 use std::time::Instant;
@@ -1283,5 +1283,250 @@ fn bound_command_replaces_prompt_without_changing_edit_state() {
     assert!(
         output.contains("new> abc"),
         "replacement prompt did not keep the edit visible: {output:?}"
+    );
+}
+
+#[test]
+fn bound_commands_save_and_restore_prompt_preserving_edit_state() {
+    struct SaveRestore {
+        saved: Option<SavedPrompt>,
+        reference: Option<SavedPrompt>,
+        save_line: Option<Vec<u8>>,
+        save_point: Option<usize>,
+        save_mark: Option<Option<usize>>,
+        save_undo: Option<Vec<UndoRecord>>,
+        restore_line: Option<Vec<u8>>,
+        restore_point: Option<usize>,
+        restore_mark: Option<Option<usize>>,
+        restore_undo: Option<Vec<UndoRecord>>,
+        verified_line: Option<Vec<u8>>,
+        verified_point: Option<usize>,
+        verified_mark: Option<Option<usize>>,
+        verified_undo: Option<Vec<UndoRecord>>,
+    }
+
+    impl Hooks for SaveRestore {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            match ctx.command {
+                "save-replace" => {
+                    assert_eq!(ctx.line, b"abc");
+                    assert_eq!(ctx.point, 3);
+                    let first = editor.save_prompt();
+                    editor.set_prompt(Prompt::new("new> "));
+                    let second = editor.save_prompt();
+                    assert_eq!(
+                        first, second,
+                        "a queued replacement must not retroactively change the snapshot"
+                    );
+                    self.save_line = Some(ctx.line.to_vec());
+                    self.save_point = Some(ctx.point);
+                    self.save_mark = Some(ctx.mark);
+                    self.save_undo = Some(ctx.undo_list.to_vec());
+                    self.reference = Some(first.clone());
+                    self.saved = Some(first);
+                }
+                "restore-saved" => {
+                    assert_eq!(ctx.line, b"abcd");
+                    assert_eq!(ctx.point, 4);
+                    self.restore_line = Some(ctx.line.to_vec());
+                    self.restore_point = Some(ctx.point);
+                    self.restore_mark = Some(ctx.mark);
+                    self.restore_undo = Some(ctx.undo_list.to_vec());
+                    assert_eq!(
+                        self.save_mark, self.restore_mark,
+                        "mark must survive continued editing before restore"
+                    );
+                    assert_eq!(
+                        self.save_undo.as_ref().map(Vec::len),
+                        self.restore_undo.as_ref().map(Vec::len),
+                        "committed undo must survive continued editing before restore"
+                    );
+                    // The entry snapshot now sees the replacement prompt, not the saved one.
+                    assert_ne!(
+                        Some(editor.save_prompt()),
+                        self.reference,
+                        "key entry must snapshot the current replacement prompt"
+                    );
+                    let saved = self.saved.take().expect("missing saved prompt");
+                    editor.restore_prompt(saved);
+                    editor.invoke_application_command("verify-after-restore");
+                }
+                "verify-after-restore" => {
+                    assert_eq!(ctx.line, b"abcd");
+                    assert_eq!(ctx.point, 4);
+                    self.verified_line = Some(ctx.line.to_vec());
+                    self.verified_point = Some(ctx.point);
+                    self.verified_mark = Some(ctx.mark);
+                    self.verified_undo = Some(ctx.undo_list.to_vec());
+                    assert_eq!(
+                        self.restore_line, self.verified_line,
+                        "restore must not change the line"
+                    );
+                    assert_eq!(
+                        self.restore_point, self.verified_point,
+                        "restore must not move point"
+                    );
+                    assert_eq!(
+                        self.restore_mark, self.verified_mark,
+                        "restore must not change the mark"
+                    );
+                    assert_eq!(
+                        self.restore_undo, self.verified_undo,
+                        "restore must not change undo records"
+                    );
+                    assert_eq!(
+                        Some(editor.save_prompt()),
+                        self.reference,
+                        "nested entry must snapshot the restored prompt"
+                    );
+                }
+                name => panic!("unexpected command {name}"),
+            }
+        }
+    }
+
+    let terminal =
+        MemoryTerminal::with_events(vec![bytes(b"abc\x00\x0f"), bytes(b"d\x0e"), bytes(b"e\r")]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "save-replace")
+        .unwrap();
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-n""#, "restore-saved")
+        .unwrap();
+    let mut hooks = SaveRestore {
+        saved: None,
+        reference: None,
+        save_line: None,
+        save_point: None,
+        save_mark: None,
+        save_undo: None,
+        restore_line: None,
+        restore_point: None,
+        restore_mark: None,
+        restore_undo: None,
+        verified_line: None,
+        verified_point: None,
+        verified_mark: None,
+        verified_undo: None,
+    };
+    assert_eq!(
+        editor.read_line(Prompt::new("old> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"abcde".to_vec())
+    );
+    assert_eq!(hooks.save_line.as_deref(), Some(b"abc".as_slice()));
+    assert_eq!(hooks.save_point, Some(3));
+    assert_eq!(hooks.save_mark, Some(Some(3)));
+    assert_eq!(hooks.restore_line.as_deref(), Some(b"abcd".as_slice()));
+    assert_eq!(hooks.restore_point, Some(4));
+    assert_eq!(hooks.verified_line.as_deref(), Some(b"abcd".as_slice()));
+    assert_eq!(hooks.verified_point, Some(4));
+    assert_eq!(hooks.verified_mark, hooks.restore_mark);
+    assert_eq!(hooks.verified_undo, hooks.restore_undo);
+    assert!(
+        hooks.saved.is_none(),
+        "restore must consume the saved token"
+    );
+    let output = editor.terminal().out.as_bytes();
+    let contains_bytes = |expected: &[u8]| {
+        output
+            .windows(expected.len())
+            .any(|actual| actual == expected)
+    };
+    assert!(
+        contains_bytes(b"new> abc"),
+        "save stage must redraw the replacement prompt with line 616263: {output:?}"
+    );
+    assert!(
+        contains_bytes(b"old> abcd"),
+        "restore stage must redraw the saved prompt with line 61626364: {output:?}"
+    );
+    assert!(
+        contains_bytes(b"old> abcde"),
+        "continued input must edit the restored line: {output:?}"
+    );
+}
+
+#[test]
+fn command_key_continuation_snapshots_the_current_prompt() {
+    struct KeyPrompt {
+        saved: Option<SavedPrompt>,
+        replacement: Option<SavedPrompt>,
+        key_line: Option<Vec<u8>>,
+    }
+
+    impl Hooks for KeyPrompt {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "ask-key");
+            assert_eq!(ctx.line, b"abc");
+            self.saved = Some(editor.save_prompt());
+            editor.set_prompt(Prompt::new("new> "));
+            editor.request_key();
+        }
+
+        fn on_command_key(
+            &mut self,
+            ctx: CommandContext<'_>,
+            key: Option<u8>,
+            editor: &mut CommandEditor,
+        ) {
+            assert_eq!(ctx.command, "ask-key");
+            assert_eq!(key, Some(b'q'));
+            assert_eq!(ctx.line, b"abc");
+            assert_eq!(ctx.point, 3);
+            // The continuation entry sees the replacement queued before the key request.
+            self.replacement = Some(editor.save_prompt());
+            assert_ne!(self.replacement, self.saved);
+            self.key_line = Some(ctx.line.to_vec());
+            let saved = self.saved.take().expect("missing saved prompt");
+            editor.restore_prompt(saved);
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"abc\x0f"), bytes(b"q\r")]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "ask-key")
+        .unwrap();
+    let mut hooks = KeyPrompt {
+        saved: None,
+        replacement: None,
+        key_line: None,
+    };
+    assert_eq!(
+        editor.read_line(Prompt::new("old> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"abc".to_vec())
+    );
+    assert_eq!(hooks.key_line.as_deref(), Some(b"abc".as_slice()));
+    assert!(
+        hooks.saved.is_none(),
+        "restore must consume the saved token"
+    );
+    assert!(hooks.replacement.is_some());
+    let output = &editor.terminal().out;
+    assert!(
+        output.contains("new> abc"),
+        "continuation entry must see new> : {output:?}"
+    );
+    assert!(
+        output.contains("old> abc"),
+        "restore must redraw old> : {output:?}"
     );
 }

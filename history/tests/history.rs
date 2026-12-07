@@ -2235,6 +2235,38 @@ fn history_files_preserve_non_utf8_bytes() {
     );
 }
 
+fn current_unix_seconds_for_marker_tests() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn assert_generated_marker_timestamp(
+    timestamp: Option<&[u8]>,
+    marker: u8,
+    before: u64,
+    after: u64,
+) {
+    let bytes = timestamp.expect("unmarked command must carry a generated timestamp");
+    assert_eq!(
+        bytes.first().copied(),
+        Some(marker),
+        "generated record must start with the selected marker"
+    );
+    let digits = &bytes[1..];
+    assert!(
+        !digits.is_empty() && digits.iter().all(|byte| byte.is_ascii_digit()),
+        "generated record must be marker plus decimal seconds"
+    );
+    let text = std::str::from_utf8(digits).expect("generated seconds must be ASCII");
+    let seconds: u64 = text.parse().expect("generated seconds must parse");
+    assert!(
+        seconds >= before && seconds <= after,
+        "generated seconds {seconds} must lie within [{before}, {after}]"
+    );
+}
+
 #[test]
 fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
     let dir = tempfile::tempdir().unwrap();
@@ -2245,18 +2277,46 @@ fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
     };
     fs::write(&path, b"plain-first\n!1700000000\nbang-later\n").unwrap();
 
+    // The guarded GNU 8.3-p6 `!` fixture for this exact file reports a dynamic
+    // timestamp for the unmarked command; the explicit record is preserved.
+    let before = current_unix_seconds_for_marker_tests();
     let full = History::read_file_with_options(&path, custom).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
     assert_eq!(full.entries().len(), 2);
     assert_eq!(full.entries()[0].line_bytes, b"plain-first");
-    // The guarded GNU fixture reports a dynamic timestamp for this unmarked
-    // command; Sushline keeps its existing no-timestamp behavior here.
-    assert_eq!(full.entries()[0].timestamp, None);
+    assert_generated_marker_timestamp(full.entries()[0].timestamp.as_deref(), b'!', before, after);
     assert_eq!(full.entries()[1].line_bytes, b"bang-later");
     assert_eq!(
         full.entries()[1].timestamp.as_deref(),
         Some(b"!1700000000" as &[u8])
     );
 
+    let before = current_unix_seconds_for_marker_tests();
+    let range_all = History::read_file_range_with_options(&path, 0, None, custom).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(range_all.entries().len(), 2);
+    assert_eq!(range_all.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(
+        range_all.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+    assert_eq!(
+        range_all.entries()[1].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+    let before = current_unix_seconds_for_marker_tests();
+    let range_first = History::read_file_range_with_options(&path, 0, Some(1), custom).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(range_first.entries().len(), 1);
+    assert_eq!(range_first.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(
+        range_first.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
     let range = History::read_file_range_with_options(&path, 1, None, custom).unwrap();
     assert_eq!(range.entries().len(), 1);
     assert_eq!(range.entries()[0].line_bytes, b"bang-later");
@@ -2264,11 +2324,28 @@ fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
         range.entries()[0].timestamp.as_deref(),
         Some(b"!1700000000" as &[u8])
     );
+    let before = current_unix_seconds_for_marker_tests();
     let mut capped = History::new();
     capped
+        .load_file_with_options(&path, Some(2), custom)
+        .unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(capped.entries().len(), 2);
+    assert_generated_marker_timestamp(
+        capped.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+    assert_eq!(
+        capped.entries()[1].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+    let mut capped_last = History::new();
+    capped_last
         .load_file_with_options(&path, Some(1), custom)
         .unwrap();
-    assert_eq!(capped.entries(), &full.entries()[1..]);
+    assert_eq!(capped_last.entries(), &full.entries()[1..]);
     let mut capped_range = History::new();
     capped_range
         .load_file_range_with_options(&path, 1, None, Some(1), custom)
@@ -2279,9 +2356,17 @@ fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
         multiline: HistoryMultiline::Joined,
         ..custom
     };
+    let before = current_unix_seconds_for_marker_tests();
     let joined_full = History::read_file_with_options(&path, joined).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
     assert_eq!(joined_full.entries().len(), 2);
     assert_eq!(joined_full.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(
+        joined_full.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
     assert_eq!(joined_full.entries()[1].line_bytes, b"bang-later");
     assert_eq!(
         joined_full.entries()[1].timestamp.as_deref(),
@@ -2294,6 +2379,105 @@ fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
     assert_eq!(default.entries()[0].line_bytes, b"plain-first");
     assert_eq!(default.entries()[1].line_bytes, b"#1700000000");
     assert_eq!(default.entries()[2].line_bytes, b"hash-later");
+    assert!(
+        default
+            .entries()
+            .iter()
+            .all(|entry| entry.timestamp.is_none())
+    );
+}
+
+#[test]
+fn custom_marker_assigns_generated_timestamps_to_plain_commands() {
+    // The guarded GNU 8.3-p6 plain-only fixture establishes a generated
+    // timestamp for its unmarked entry. This per-line test also exercises
+    // Sushline's policy across multiple entries without claiming that this
+    // exact multi-entry fixture was measured against GNU.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    let custom = HistoryReadOptions {
+        timestamp_marker: Some(b'!'),
+        ..Default::default()
+    };
+    fs::write(&path, b"plain-one\nplain-two\n").unwrap();
+
+    let before = current_unix_seconds_for_marker_tests();
+    let full = History::read_file_with_options(&path, custom).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(full.entries().len(), 2);
+    assert_eq!(full.entries()[0].line_bytes, b"plain-one");
+    assert_eq!(full.entries()[1].line_bytes, b"plain-two");
+    for entry in full.entries() {
+        assert_generated_marker_timestamp(entry.timestamp.as_deref(), b'!', before, after);
+    }
+
+    let before = current_unix_seconds_for_marker_tests();
+    let range = History::read_file_range_with_options(&path, 0, Some(1), custom).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(range.entries().len(), 1);
+    assert_eq!(range.entries()[0].line_bytes, b"plain-one");
+    assert_generated_marker_timestamp(range.entries()[0].timestamp.as_deref(), b'!', before, after);
+
+    let before = current_unix_seconds_for_marker_tests();
+    let mut capped = History::new();
+    capped
+        .load_file_with_options(&path, Some(1), custom)
+        .unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(capped.entries().len(), 1);
+    assert_eq!(capped.entries()[0].line_bytes, b"plain-two");
+    assert_generated_marker_timestamp(
+        capped.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+
+    let before = current_unix_seconds_for_marker_tests();
+    let mut capped_range = History::new();
+    capped_range
+        .load_file_range_with_options(&path, 0, Some(1), Some(1), custom)
+        .unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(capped_range.entries().len(), 1);
+    assert_eq!(capped_range.entries()[0].line_bytes, b"plain-one");
+    assert_generated_marker_timestamp(
+        capped_range.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+
+    let joined = HistoryReadOptions {
+        multiline: HistoryMultiline::Joined,
+        ..custom
+    };
+    let before = current_unix_seconds_for_marker_tests();
+    let joined_full = History::read_file_with_options(&path, joined).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(joined_full.entries().len(), 1);
+    assert_eq!(joined_full.entries()[0].line_bytes, b"plain-one\nplain-two");
+    assert_generated_marker_timestamp(
+        joined_full.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+
+    // Explicit `Some(b'#')` keeps the default no-timestamp result and the
+    // default read leaves plain commands untimestamped.
+    let explicit_hash = HistoryReadOptions {
+        timestamp_marker: Some(b'#'),
+        ..Default::default()
+    };
+    let hashed = History::read_file_with_options(&path, explicit_hash).unwrap();
+    assert!(
+        hashed
+            .entries()
+            .iter()
+            .all(|entry| entry.timestamp.is_none())
+    );
+    let default = History::read_file(&path).unwrap();
     assert!(
         default
             .entries()
@@ -2469,12 +2653,42 @@ fn timestamp_marker_option_applies_to_full_range_and_capped_loads() {
     )
     .unwrap();
     assert_eq!(zero_marker.entries(), default.entries());
+    // Without an explicit `!` record, both commands carry a generated
+    // `<marker><current Unix seconds>` timestamp for the custom marker.
+    let before = current_unix_seconds_for_marker_tests();
     let mismatched = History::read_file_with_options(&path, custom).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
     assert_eq!(mismatched.entries().len(), 2);
     assert_eq!(mismatched.entries()[0].line_bytes, b"#1700000000");
-    assert_eq!(mismatched.entries()[0].timestamp, None);
+    assert_generated_marker_timestamp(
+        mismatched.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
     assert_eq!(mismatched.entries()[1].line_bytes, b"hash-entry");
-    assert_eq!(mismatched.entries()[1].timestamp, None);
+    assert_generated_marker_timestamp(
+        mismatched.entries()[1].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+    // Explicit `Some(b'#')` keeps the default no-timestamp result, as does
+    // `None`/`Some(0)`; only a non-default marker generates timestamps.
+    let explicit_hash = History::read_file_with_options(
+        &path,
+        HistoryReadOptions {
+            timestamp_marker: Some(b'#'),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(explicit_hash.entries().len(), 1);
+    assert_eq!(explicit_hash.entries()[0].line_bytes, b"hash-entry");
+    assert_eq!(
+        explicit_hash.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
 }
 
 #[test]

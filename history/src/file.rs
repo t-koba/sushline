@@ -99,8 +99,9 @@ impl History {
     /// later `#` records delimit entries only in that format. An explicitly
     /// selected non-default marker is recognized throughout the file, including
     /// after an initial command line, matching the guarded GNU 8.3-p6 `!`
-    /// fixture. The options-taking readers accept this setting; see
-    /// [`HistoryReadOptions::timestamp_marker`].
+    /// fixture. The options-taking readers then assign a generated
+    /// `<marker><current Unix seconds>` timestamp to entries without an
+    /// explicit record; see [`HistoryReadOptions::timestamp_marker`].
     pub fn read_file_with_multiline(
         path: impl AsRef<Path>,
         multiline: HistoryMultiline,
@@ -119,7 +120,9 @@ impl History {
     /// Format selection follows [`Self::read_file_with_multiline`], after the
     /// NUL policy is applied to each completed physical line. The range policy
     /// is ignored for full-file reads and loads; `timestamp_marker` controls
-    /// which record prefix is recognized.
+    /// which record prefix is recognized and, for an explicitly selected
+    /// non-default marker, which generated `<marker><current Unix seconds>`
+    /// timestamps fill entries without an explicit record.
     pub fn read_file_with_options(
         path: impl AsRef<Path>,
         options: HistoryReadOptions,
@@ -759,11 +762,9 @@ fn read_history_range_records(
         options.timestamp_marker,
         gnu_edge,
     )?;
-    Ok(group_history_blocks(
-        &blocks,
-        options.multiline,
-        Some((0, count)),
-    ))
+    let mut records = group_history_blocks(&blocks, options.multiline, Some((0, count)));
+    fill_missing_timestamps(&mut records, options.timestamp_marker);
+    Ok(records)
 }
 
 fn range_count(from: usize, to: Option<usize>) -> usize {
@@ -954,6 +955,50 @@ fn is_timestamp_record(line: &[u8], marker: u8) -> bool {
     line.len() >= 2 && line[0] == marker && line[1].is_ascii_digit()
 }
 
+/// The explicitly selected non-default timestamp marker that enables generated
+/// timestamps, or `None` for the default `#` behavior. `None`, `Some(0)` and
+/// explicit `Some(b'#')` all keep the existing no-timestamp result for command
+/// lines without an explicit record.
+fn explicit_custom_marker(timestamp_marker: Option<u8>) -> Option<u8> {
+    match timestamp_marker {
+        Some(marker) if marker != 0 && marker != super::DEFAULT_TIMESTAMP_MARKER => Some(marker),
+        _ => None,
+    }
+}
+
+fn current_unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn generated_timestamp_record(marker: u8, now: u64) -> Vec<u8> {
+    let mut record = Vec::with_capacity(1 + 20);
+    record.push(marker);
+    record.extend_from_slice(now.to_string().as_bytes());
+    record
+}
+
+/// Assign a generated `<marker><current Unix seconds>` record to every entry
+/// without an explicit timestamp when a non-default marker was explicitly
+/// selected. Default `#`, `None`/`Some(0)` and explicit `Some(b'#')` keep
+/// `None`.
+fn fill_missing_timestamps(records: &mut [HistoryFileRecord], timestamp_marker: Option<u8>) {
+    let Some(marker) = explicit_custom_marker(timestamp_marker) else {
+        return;
+    };
+    if !records.iter().any(|(_, timestamp)| timestamp.is_none()) {
+        return;
+    }
+    let generated = generated_timestamp_record(marker, current_unix_seconds());
+    for (_, timestamp) in records.iter_mut() {
+        if timestamp.is_none() {
+            *timestamp = Some(generated.clone());
+        }
+    }
+}
+
 fn write_entry(
     file: &mut fs::File,
     entry: &HistoryEntry,
@@ -979,7 +1024,9 @@ fn read_history_records(
         options.timestamp_marker,
         false,
     )?;
-    Ok(group_history_blocks(&blocks, options.multiline, None))
+    let mut records = group_history_blocks(&blocks, options.multiline, None);
+    fill_missing_timestamps(&mut records, options.timestamp_marker);
+    Ok(records)
 }
 
 /// The physical lines a timestamp record opens, or the lines that precede
@@ -1141,7 +1188,9 @@ fn read_history_suffix(
         }
         true
     })?;
-    Ok(suffix.into_iter().collect())
+    let mut records: Vec<HistoryFileRecord> = suffix.into_iter().collect();
+    fill_missing_timestamps(&mut records, timestamp_marker);
+    Ok(records)
 }
 
 /// Keep only the capped suffix and one incrementally joined block. A plain
@@ -1186,7 +1235,9 @@ fn read_history_joined_suffix(
     if started {
         retain_history_suffix(&mut suffix, &mut joined, timestamp, limit);
     }
-    Ok(suffix.into_iter().collect())
+    let mut records: Vec<HistoryFileRecord> = suffix.into_iter().collect();
+    fill_missing_timestamps(&mut records, timestamp_marker);
+    Ok(records)
 }
 
 // A buffer fits when it holds at most four times the record it would carry,

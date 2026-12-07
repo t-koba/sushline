@@ -618,12 +618,15 @@ direct-History fixtures, setting `history_comment_char` to `!` made `!` records
 metadata and a `#` record command text; a later `!` record was also metadata
 after a plain first command line. Sushline recognizes explicitly selected
 non-default markers throughout the file, while retaining first-line selection
-for default `#`. These are fixture-scoped claims, not a general GNU
-compatibility guarantee. The writer emits a record before an
-entry that carries one, so a timestamp-enabled write can begin with a command
-line and hold a record later. With the default `#` marker, a later `#` record in
-that plain-first file is command text; an explicitly selected non-default
-marker can recognize later records as described above.
+for default `#`. The options-based readers assign a generated
+`<marker><current Unix seconds>` timestamp to entries without an explicit
+record for such a marker, matching the guarded `!` fixture for a plain-only
+file and `plain-first\n!1700000000\nbang-later\n`. These are fixture-scoped
+claims, not a general GNU compatibility guarantee. The writer emits a record
+before an entry that carries one, so a timestamp-enabled write can begin with
+a command line and hold a record later. With the default `#` marker, a later
+`#` record in that plain-first file is command text; an explicitly selected
+non-default marker can recognize later records as described above.
 `read_file`/`load_file` and their range variants take the default; the
 `read_file_with_multiline`, `load_file_with_multiline`,
 `read_file_range_with_multiline` and `load_file_range_with_multiline` entry

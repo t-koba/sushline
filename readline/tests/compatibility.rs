@@ -31,3 +31,38 @@ fn compatibility_document_links_to_existing_paths() {
     }
     assert!(local_links > 0, "guide should link to local evidence paths");
 }
+
+#[test]
+fn compatibility_document_keeps_terminal_claims_fixture_scoped() {
+    let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../COMPATIBILITY.md");
+    let markdown = fs::read_to_string(&guide).expect("read COMPATIBILITY.md");
+
+    for overclaim in [
+        "not an exhaustive parity list",
+        "equivalence across all terminal capabilities, locales, and Unicode cases",
+        "exact redisplay parity is not promised",
+    ] {
+        assert!(
+            !markdown.contains(overclaim),
+            "compatibility guide retains an unscoped disclaimer: {overclaim}"
+        );
+    }
+
+    for fact in [
+        "GNU Readline emits exactly",
+        r#"`b'META> probe\r\n'`"#,
+        "Sushline accepts the same bytes in all three settings",
+        "transcript excludes the exact advertised `smm` and `rmm` sequences",
+        "comparison with Sushline terminal bytes or proof of where a terminal renders",
+        r#"`b'\r\x1b[11@P6_ECHO_AREA_MARKER\x1b[C\x1b[C'`"#,
+        r#"`rl_redisplay` emits `b''`"#,
+        "accepted as `b'abcd'` (`61626364`)",
+        "no byte-identical or
+all-layout equivalence is claimed",
+    ] {
+        assert!(
+            markdown.contains(fact),
+            "missing bounded compatibility fact: {fact}"
+        );
+    }
+}

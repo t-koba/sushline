@@ -26,9 +26,9 @@ GNU Readline command. Sushline is not a Bash implementation.
 
 ## Implemented surfaces
 
-The areas below describe what Sushline implements, not an exhaustive parity
-list. Comparisons establish only what the fixtures assert: matching accepted
-input, for example, does not imply matching screen contents or terminal output.
+The following sections map implemented areas to evidence. Comparisons establish
+only what the fixtures assert: matching accepted input, for example, does not
+imply matching screen contents or terminal output.
 
 ### Editing, keymaps, and inputrc
 
@@ -254,16 +254,15 @@ embedder for application policy, including alias expansion.
 
 History files support full and ranged imports, writes, appends, truncation, and
 optional timestamp output. Multiline grouping and import details are explicit
-policies; selected GNU comparisons live in the History tests rather than a
-claim of complete file-format parity.
+policies; the [History tests](history/tests/) compare selected behaviors with
+GNU.
 
 ### Terminal integration
 
 `TerminalIo` separates editor behavior from terminal I/O. The built-in Unix
 backend manages raw mode, size and resize events, and signals; redisplay uses
 terminfo where available and ANSI sequences for cursor movement and bracketed
-paste. Terminal capabilities affect the display, and exact cursor or wrap
-bytes are not promised across backends. A [paired Linux PTY fixture](readline/tests/oracle/display.rs)
+paste. A [paired Linux PTY fixture](readline/tests/oracle/display.rs)
 uses a 24-column terminal and an ordinary prompt whose literal TAB advances
 to an in-range eight-column stop before later prompt text wraps at the margin;
 after moving the cursor to the start of input, it compares rendered rows and
@@ -273,10 +272,13 @@ or terminal parity. The built-in terminal sends diagnostics to stderr.
 
 A guarded Readline 8.3-p6 fixture ([driver](.github/scripts/readline-meta-key-mode.py))
 pins one meta-key-mode runtime observation on the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l`
-entry: with keypad/bracketed paste off, default, explicit-on, and explicit-off
-`enable-meta-key` each emit exactly `b'META> probe\r\n'` (`4d4554413e2070726f62650d0a`)
-and accept `probe` (`70726f6265`/5). This bounded observation is not source-level
-proof and covers no other terminal, setting, or mode sequence.
+entry. With keypad/bracketed paste off, GNU Readline emits exactly
+`b'META> probe\r\n'` (`4d4554413e2070726f62650d0a`) and accepts `probe`
+(`70726f6265`/5) for default, explicit-on, and explicit-off
+`enable-meta-key`. Sushline accepts the same bytes in all three settings; its
+transcript excludes the exact advertised `smm` and `rmm` sequences. Other
+redraw bytes are not compared. This bounded runtime observation is not
+source-level proof and covers no other terminal or setting.
 
 Bracketed paste is a byte-stream convention, not an authenticated clipboard
 boundary. If a terminal or backend forwards an `ESC[201~` sequence from
@@ -321,7 +323,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_macro_display_hook` | `Hooks::display_keyboard_macro` supplies optional text for the named macro-display command; the editor owns output. | [hooks](readline/tests/hooks.rs) |
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
-| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | `CommandEditor` and `ReadLineSession` temporary messages retain the edit buffer and restore the current prompt when cleared, matching the measured p6 message/forced-update/clear flow without promising byte-identical terminal output or every GNU echo-area layout; owned `SavedPrompt` save/restore on `ReadLineSession` | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
+| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Sushline's per-editor `set_message`/`clear_message` methods preserve the edit buffer and restore the current prompt in focused session tests. The separate p6 PTY capture records GNU callback output; it does not prove rendered placement or full echo-area equivalence. `ReadLineSession` prompt save/restore uses an owned `SavedPrompt`. | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
 | `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned grouped edits and read-only `UndoRecord` views | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | Complete an active read from the host | `ReadLineSession::accept_line` immediately accepts the current bytes without keymap dispatch or consuming queued input/events; this is a Rust host operation, not a binding to `rl_done` | [sessions](readline/tests/session.rs) |
 | `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
@@ -559,12 +561,18 @@ prompt-display message and its removal. Host-driven sessions expose the same
 operations immediately, plus `save_prompt` and `restore_prompt` using an owned
 `SavedPrompt` value rather than a process-global prompt stack. The transient
 message occupies Sushline's prompt display area and preserves the edit buffer.
-The guarded Readline 8.3-p6 PTY probe records the `rl_message` output, an empty
-`rl_redisplay` stage in that callback fixture, forced-update bytes containing
-the marker and existing `ab`, clear/update bytes restoring `prompt> ab`, and
-continued input accepted as `abcd`. The editor-owned API matches that measured
-message/clear and line-preservation flow; its terminal bytes are not a byte-for-
-byte GNU rendering, and the probe does not establish every echo-area layout.
+The guarded GNU Readline 8.3-p6 PTY probe pins raw callback-stage bytes: a
+no-redisplay `rl_message` emits
+`b'\r\x1b[11@P6_ECHO_AREA_MARKER\x1b[C\x1b[C'`; `rl_redisplay` emits `b''`;
+a forced update emits `b'P6_ECHO_AREA_MARKERab'`; and `rl_clear_message` plus
+forced update emits
+`b'\r\x1b[11Pprompt> \x1b[C\x1b[Cprompt> ab'`. Continued `cd` input is
+accepted as `b'abcd'` (`61626364`). These are GNU observations, not a
+comparison with Sushline terminal bytes or proof of where a terminal renders
+the marker. Separate Sushline session tests verify that `set_message` preserves
+the edit buffer, `clear_message` restores the prompt, and further input is
+accepted. The below-line message methods remain distinct; no byte-identical or
+all-layout equivalence is claimed.
 Active history-search feedback takes display precedence while the message remains
 stored and reappears when search ends. Restoring the prompt leaves the message
 visible until it is cleared; `CommandEditor::message` and
@@ -903,20 +911,17 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
 ## Deliberate choices and known differences
 
 - **Input and display.** Lines remain byte-oriented, including invalid UTF-8
-  and byte edits inside a character. Sushline's redraw strategy can differ in
-  cursor placement, emitted bytes, and timing; exact redisplay parity is not
-  promised. The PTY fixtures check a clean prompt tail and accepted input after
-  a specific unterminated-output prelude (GNU patch 004), and accepted input
-  for a specific long wrapped prompt that previously aborted GNU (patch 005).
-  A separate fixture checks one wrapped prompt with invisible runs after PTY
-  growth; this is not general resize or redisplay-byte parity. Readline 8.3
-  patch 006 also recomputes wrapped-prompt metadata on every handled `SIGWINCH`.
+  and byte edits inside a character. The PTY fixtures check a clean prompt tail
+  and accepted input after a specific unterminated-output prelude (GNU patch
+  004), and accepted input for a specific long wrapped prompt that previously
+  aborted GNU (patch 005). A separate fixture checks one wrapped prompt with
+  invisible runs after PTY growth. Readline 8.3 patch 006 also recomputes
+  wrapped-prompt metadata on every handled `SIGWINCH`.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught
   SIGINT is redelivered to the saved disposition by default; the application can
-  opt out for `SIG_DFL` as described in [README](README.md). Terminal and locale
-  capabilities can affect output.
+  opt out for `SIG_DFL` as described in [README](README.md).
 - **Configuration and paths.** Recursive inputrc includes are bounded (default
   depth 32) with a diagnostic. Home and tilde lookup use platform-specific
   sources; named vi registers and `prefix-meta` are opt-in extensions.
@@ -938,9 +943,7 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
 Sushline does not provide the C API or ABI, process-global GNU library state,
 Bash syntax or builtins, or a shell runtime. Aliases, variables, jobs, exact
 shell parsing and expansion, external editing, and `bind -x` execution belong
-to the embedder, through `Hooks` where applicable. The library does not promise
-byte-for-byte redisplay, identical redraw timing, or equivalence across all
-terminal capabilities, locales, and Unicode cases.
+to the embedder, through `Hooks` where applicable.
 
 - [Readline PTY oracle modules](readline/tests/oracle/) contain paired runtime
   comparisons for editing, inputrc, completion, history, and display. They are

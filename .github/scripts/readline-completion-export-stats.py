@@ -57,6 +57,22 @@ def gnu_records(stdout, expected_library):
     return gnu_output(stdout, expected_library).partition(b"\r\n")[2]
 
 
+def require_filename_style(listing, name, style, label):
+    if style is None:
+        sgr_prefix = rb"\x1b\[[0-?]*m" + re.escape(name.encode())
+        require(
+            not re.search(sgr_prefix, listing),
+            f"{label}: {name} unexpectedly had an SGR prefix",
+        )
+        require(
+            name.encode() + b"\x1b[0m" in listing,
+            f"{label}: {name} did not retain the measured trailing reset",
+        )
+        return
+    sequence = f"\x1b[{style}m{name}\x1b[0m".encode()
+    require(sequence in listing, f"{label}: {name} did not use measured style {style!r}")
+
+
 def check_gnu_colored_listing(
     output, names, marker, label, colors, expected_styles=None, expected_unstyled=(),
     expected_unmarked=(),
@@ -88,11 +104,9 @@ def check_gnu_colored_listing(
         f"{label}: unexpected listing candidates {visible!r}",
     )
     for name, style in (expected_styles or {}).items():
-        sequence = f"\x1b[{style}m{name}\x1b[0m".encode()
-        require(sequence in listing, f"{label}: {name} did not use measured style {style!r}")
+        require_filename_style(listing, name, style, label)
     for name in expected_unstyled:
-        styled_name = rb"\x1b\[[0-?]*m" + re.escape(name.encode()) + rb"\x1b\[0m"
-        require(not re.search(styled_name, listing), f"{label}: {name} was unexpectedly styled")
+        require_filename_style(listing, name, None, label)
 
 
 def check_sushline_colored_listing(
@@ -125,11 +139,9 @@ def check_sushline_colored_listing(
         f"{label}: unexpected listing candidates {listed_candidates!r}",
     )
     for name, style in (expected_styles or {}).items():
-        sequence = f"\x1b[{style}m{name}\x1b[0m".encode()
-        require(sequence in body, f"{label}: {name} did not use measured style {style!r}")
+        require_filename_style(body, name, style, label)
     for name in expected_unstyled:
-        styled_name = rb"\x1b\[[0-?]*m" + re.escape(name.encode()) + rb"\x1b\[0m"
-        require(not re.search(styled_name, body), f"{label}: {name} was unexpectedly styled")
+        require_filename_style(body, name, None, label)
 
 
 def sushline_records(stdout):
@@ -687,6 +699,8 @@ def run(harness):
             output = gnu_output(
                 measure(label, probe, default_links, default_env), expected_library
             )
+            # p6 emits no SGR prefix for `ex=` here; other explicit-empty
+            # target classes emit the empty SGR sequence.
             target_styles = (
                 {
                     "match-dir-one": "01;34",
@@ -699,7 +713,7 @@ def run(harness):
                 else {
                     "match-dir-one": "",
                     "match-dir-two": "",
-                    "match-exec": "",
+                    "match-exec": None,
                     "match-fifo": "",
                     "match-char": "",
                 }
@@ -711,7 +725,7 @@ def run(harness):
                 label,
                 colors,
                 expected_styles=target_styles,
-                expected_unstyled=("match-file",),
+                expected_unstyled=("match-file", unmarked_candidate),
                 expected_unmarked=(unmarked_candidate,),
             )
             sushline_label = f"Sushline (colored stats; ln=target {label_suffix})"
@@ -721,7 +735,7 @@ def run(harness):
                 targets,
                 "@",
                 sushline_label,
-                expected_unstyled=("match-file",),
+                expected_unstyled=("match-file", unmarked_candidate),
                 expected_styles=target_styles,
                 expected_unmarked=(unmarked_candidate,),
             )

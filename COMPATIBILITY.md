@@ -119,10 +119,13 @@ and `match-class` use `fi=31`; the unmarked regular-file control also uses
 `31`. A suffix only on the target does not recolor the link. This precedence
 is measured only for this fixture and `*.txt`/`fi` combination. With
 `LS_COLORS=ln=target`, the fixture measures defaults for directory (`01;34`),
-executable (`01;32`), FIFO (`33`), and character-device (`01;33`) targets;
-explicitly empty `di=`, `ex=`, `pi=`, and `cd=` rules keep an empty SGR value.
-Regular-file targets with no `fi` and the unmarked regular-file control stay
-unstyled. These target defaults are limited to the measured classes. Portable
+executable (`01;32`), FIFO (`33`), and character-device (`01;33`) targets.
+For explicit-empty rules in that filesystem fixture, `di=`, `pi=`, and `cd=`
+produce the empty SGR prefix (`\x1b[m`), while `ex=` on an executable target
+produces no SGR prefix; each filename still has the trailing reset (`\x1b[0m`).
+Regular-file targets with no `fi` and the unmarked
+regular-file control stay unstyled. These target defaults are limited to the
+measured classes. Portable
 annotations opt in with
 `CompletionFileKind::SymlinkWithTarget { target }` and a `SymlinkTargetKind`;
 `Symlink { to_directory }` supplies no color target, and annotated links never

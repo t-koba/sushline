@@ -667,8 +667,16 @@ pub(super) fn filename_ls_color_code(
         if color.as_deref() == Some("target") {
             return None;
         }
+        if target_kind == "ex"
+            && color.as_deref() == Some("")
+            && !matches!(metadata, Some(FilenameMetadata::Annotated(_)))
+        {
+            // GNU Readline 8.3 p6 emits no SGR prefix for a filesystem link
+            // whose executable target has an explicitly empty `ex` rule.
+            return None;
+        }
         // Pinned GNU Readline 8.3 p6 defaults only these measured target
-        // classes; Some("") preserves an explicitly empty class rule.
+        // classes; other explicitly empty class values remain empty.
         return color.or_else(|| match target_kind {
             "di" => Some("01;34".to_string()),
             "ex" => Some("01;32".to_string()),
@@ -1715,6 +1723,17 @@ mod tests {
                 Some('@')
             );
         }
+        let executable = CompletionCandidate::with_file_kind(
+            name.to_vec(),
+            None,
+            SymlinkWithTarget { target: Executable },
+        );
+        assert_eq!(
+            filename_ls_color_code(b"vi", name, executable.filename_metadata(), "ln=target:ex=",)
+                .as_deref(),
+            Some(""),
+            "annotated targets retain the Sushline empty-class style"
+        );
     }
 
     #[test]
@@ -1805,7 +1824,7 @@ mod tests {
             ("match-fifo", "ln=target", Some("33")),
             ("match-char", "ln=target", Some("01;33")),
             ("match-dir", "ln=target:di=", Some("")),
-            ("match-exec", "ln=target:ex=", Some("")),
+            ("match-exec", "ln=target:ex=", None),
             ("match-fifo", "ln=target:pi=", Some("")),
             ("match-char", "ln=target:cd=", Some("")),
             ("match-file", "ln=target", None),

@@ -699,13 +699,13 @@ where
                     visible_marker.is_some_and(|marker| item.ends_with(marker));
                 if let Some(colors) = &colors
                     && !item.contains("\x1b[")
-                    && let Some(color) = filename_ls_color_code(
+                {
+                    let color = filename_ls_color_code(
                         word,
                         candidate.replacement_bytes(),
                         metadata,
                         colors,
-                    )
-                {
+                    );
                     let color_end = if matches!(metadata, Some(FilenameMetadata::Annotated(_)))
                         && candidate.display.is_some()
                     {
@@ -722,7 +722,18 @@ where
                         item.starts_with(&name).then_some(name.len())
                     };
                     if let Some(end) = color_end {
-                        item = format!("\x1b[{color}m{}\x1b[0m{}", &item[..end], &item[end..]);
+                        match color {
+                            Some(color) => {
+                                item =
+                                    format!("\x1b[{color}m{}\x1b[0m{}", &item[..end], &item[end..]);
+                            }
+                            None if !matches!(metadata, Some(FilenameMetadata::Annotated(_))) => {
+                                // GNU Readline resets after filesystem names even when
+                                // their measured class has no SGR prefix.
+                                item = format!("{}\x1b[0m{}", &item[..end], &item[end..]);
+                            }
+                            None => {}
+                        }
                     }
                 }
                 if let Some(marker) = visible_marker

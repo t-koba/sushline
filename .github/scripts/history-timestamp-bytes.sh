@@ -128,6 +128,30 @@ int main(int argc, char **argv) {
         int failed = report_entries("read_history_isolated_report");
         return failed;
     }
+    if (argc == 6 && strcmp(argv[1], "--write-timestamps-test") == 0) {
+        int setting;
+        if (strcmp(argv[2], "0") == 0)
+            setting = 0;
+        else if (strcmp(argv[2], "1") == 0)
+            setting = 1;
+        else
+            return 2;
+        history_write_timestamps = setting;
+        printf("history_comment_char_selected=0x%02x\n",
+               (unsigned char)history_comment_char);
+        printf("operation=read_history_write_isolated fixture=%s history_write_timestamps=%d ",
+               argv[3], setting);
+        int status = read_history(argv[4]);
+        printf("status=%d ", status);
+        int failed = report_entries("read_history_write_isolated_report");
+        if (failed)
+            return failed;
+        int write_status = write_history(argv[5]);
+        printf("operation=write_history_write_isolated timestamps=%d status=%d\n",
+               setting, write_status);
+        failed = dump_file("operation=write_history_write_isolated_output", argv[5]);
+        return failed;
+    }
     int read_status = read_history(argv[1]);
     printf("operation=read_history status=%d ", read_status);
     int failed = report_entries("read_history_report");
@@ -230,5 +254,13 @@ fi
   for mode in default hash; do
     LC_ALL=C timeout 5 "$work/probe" --hash-lead-read-test "$mode" hash-lead \
       "$work/marker-hash-later"
+  done
+  # Each invocation starts a new process with the default comment char,
+  # isolating the write-time timestamp setting.
+  for setting in 0 1; do
+    LC_ALL=C timeout 5 "$work/probe" --write-timestamps-test "$setting" plain-control \
+      "$work/plain-control" "$work/written-write-${setting}-plain-control"
+    LC_ALL=C timeout 5 "$work/probe" --write-timestamps-test "$setting" hash-lead \
+      "$work/marker-hash-later" "$work/written-write-${setting}-hash-lead"
   done
 } 2>&1 | tee "$report"

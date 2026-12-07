@@ -2823,6 +2823,23 @@ fn timestamp_marker_option_applies_to_full_range_and_capped_loads() {
         before,
         after,
     );
+
+    let joined_mismatched = HistoryReadOptions {
+        multiline: HistoryMultiline::Joined,
+        ..custom
+    };
+    let before = current_unix_seconds_for_marker_tests();
+    let joined = History::read_file_with_options(&path, joined_mismatched).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(joined.entries().len(), 1);
+    assert_eq!(joined.entries()[0].line_bytes, b"#1700000000\nhash-entry");
+    assert_generated_marker_timestamp(
+        joined.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+
     // Explicit `Some(b'#')` keeps the explicit `#1700000000` record here;
     // unmarked commands under an explicitly selected marker instead carry a
     // generated timestamp (see the explicit-`#` plain-first fixture test).

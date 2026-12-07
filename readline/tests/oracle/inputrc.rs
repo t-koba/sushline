@@ -10,6 +10,17 @@ use std::io::Write;
 use std::path::Path;
 
 #[test]
+fn bash_bind_x_rebinds_the_active_read_keymap() {
+    use super::host::require_oracle_host;
+
+    require_oracle_host();
+    let setup = r#"__sushline_reconfigure() { bind '"\C-a": end-of-line'; }; bind -x '"\C-o": __sushline_reconfigure'"#;
+    let bash = run_bash_readline_with_setup(b"ab\x0f\x01c\r", setup);
+
+    assert_eq!(accepted_line(&bash).as_deref(), Some("abc"), "{bash}");
+}
+
+#[test]
 fn bash_readline_and_sushline_match_crlf_backward_char_and_lf_control() {
     assert_eq!(
         super::host_readline::host_readline_identity()

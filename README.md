@@ -350,6 +350,22 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
+### Changing configuration during a blocking read
+
+A blocking-read command hook can synchronously change the editor's runtime
+configuration without receiving `&mut Editor` or terminal access. Use
+`CommandEditor::bind_api` or `bind_api_for_keymap` for bindings and validated
+inputrc-style settings, `load_inputrc_str`/`load_inputrc_file` to apply inputrc,
+`variables`/`variables_mut` for direct per-editor values,
+`set_application_name` for later inputrc conditions, `select_keymap` for the
+current read, and `set_redisplay_callback`/`clear_redisplay_callback` for the
+next editor redraw. The hook's configuration changes are synchronous; queued
+line and output operations still run afterward in their documented order.
+Prefer `BindApi` and inputrc loading when Readline-style validation is needed;
+`variables_mut` is the lower-level storage API. Host-driven embedders can make
+the same changes with `ReadLineSession::with_configuration`; it preserves active
+history selection, reports inputrc diagnostics, and redraws before returning.
+
 ### Editor-owned redisplay from application commands
 
 Application commands can request display changes without writing terminal
@@ -532,9 +548,12 @@ let _ = editor.read_line(Prompt::new("> "), &mut ());
 ### Custom redisplay
 
 `Editor::set_redisplay_callback` replaces built-in prompt and line rendering
-on editor-owned redraws, including blocking reads and `ReadLineSession`. The
-callback sees raw line bytes and byte point (including cursor-only moves) with
-the effective prompt, and draws only through `RedisplayIo`; it cannot take over
+on editor-owned redraws, including blocking reads and `ReadLineSession`. A
+blocking command hook can replace or clear the callback for the current read
+with `CommandEditor::set_redisplay_callback`/`clear_redisplay_callback`; a host-
+driven session can use the same setters through `with_configuration`. The callback
+sees raw line bytes and byte point (including cursor-only moves) with the
+effective prompt, and draws only through `RedisplayIo`; it cannot take over
 input or terminal-mode lifecycle. Blocking reads keep the editor's event loop,
 while a host-driven session still receives events from its caller. The callback
 bypasses the line highlighter and hinter for the replaced redraw without

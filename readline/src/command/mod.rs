@@ -240,14 +240,23 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         state.completion.menu_completion = None;
         let argument = state.take_numeric_arg();
+        let context = self.command_context(state, command, argument, key);
+        let history_before = (self.history.len(), self.variables.history_size_limit());
         let mut editor = CommandEditor {
             operations: Vec::new(),
             invocation_key: key.to_vec(),
+            runtime: Some(self.active_read_configuration()),
         };
-        hooks.on_command(
-            self.command_context(state, command, argument, key),
-            &mut editor,
-        );
+        hooks.on_command(context, &mut editor);
+        let operations = std::mem::take(&mut editor.operations);
+        let invocation_key = std::mem::take(&mut editor.invocation_key);
+        drop(editor);
+        self.finish_active_configuration(state, history_before)?;
+        let editor = CommandEditor {
+            operations,
+            invocation_key,
+            runtime: None,
+        };
         self.run_command_operations(state, Vec::new(), command.to_owned(), editor, hooks)
     }
 
@@ -262,15 +271,23 @@ where
         }
         let CommandKeyRequest { command, frames } =
             state.input.command_key.take().expect("pending key request");
+        let context = self.command_context(state, &command, None, &[]);
+        let history_before = (self.history.len(), self.variables.history_size_limit());
         let mut editor = CommandEditor {
             operations: Vec::new(),
             invocation_key: Vec::new(),
+            runtime: Some(self.active_read_configuration()),
         };
-        hooks.on_command_key(
-            self.command_context(state, &command, None, &[]),
-            byte,
-            &mut editor,
-        );
+        hooks.on_command_key(context, byte, &mut editor);
+        let operations = std::mem::take(&mut editor.operations);
+        let invocation_key = std::mem::take(&mut editor.invocation_key);
+        drop(editor);
+        self.finish_active_configuration(state, history_before)?;
+        let editor = CommandEditor {
+            operations,
+            invocation_key,
+            runtime: None,
+        };
         self.run_command_operations(state, frames, command, editor, hooks)
     }
 
@@ -294,12 +311,28 @@ where
         }
     }
 
+    pub(crate) fn finish_active_configuration(
+        &mut self,
+        state: &mut EditorState,
+        history_before: (usize, Option<usize>),
+    ) -> Result<(), ReadlineError> {
+        let removed = history_before.0.saturating_sub(self.history.len());
+        if removed != 0 {
+            state.shift_history_indices(removed);
+        }
+        if history_before.1 != self.variables.history_size_limit() {
+            self.enforce_history_size_limit(Some(state));
+        }
+        self.report_inputrc_diagnostics(Some(state))?;
+        Ok(())
+    }
+
     fn run_command_operations(
         &mut self,
         state: &mut EditorState,
         mut frames: Vec<CommandFrame>,
         command: String,
-        editor: CommandEditor,
+        editor: CommandEditor<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         frames.push(CommandFrame {
@@ -400,20 +433,23 @@ where
                     break;
                 }
                 CommandOperation::InvokeApplicationCommand(command) => {
+                    let context = self.command_context(state, &command, None, &[]);
+                    let history_before = (self.history.len(), self.variables.history_size_limit());
                     let mut nested = CommandEditor {
                         operations: Vec::new(),
                         invocation_key: Vec::new(),
+                        runtime: Some(self.active_read_configuration()),
                     };
-                    hooks.on_command(
-                        self.command_context(state, &command, None, &[]),
-                        &mut nested,
-                    );
+                    hooks.on_command(context, &mut nested);
+                    let nested_operations = std::mem::take(&mut nested.operations);
+                    drop(nested);
+                    self.finish_active_configuration(state, history_before)?;
                     if frame.operations.len() == 0 {
                         frames.pop();
                     }
                     frames.push(CommandFrame {
                         command,
-                        operations: nested.operations.into_iter(),
+                        operations: nested_operations.into_iter(),
                     });
                 }
             }

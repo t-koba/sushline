@@ -44,8 +44,9 @@ pub use history::{
     HistorySearchMatch, HistoryState, HistoryUndoEntry,
 };
 pub use hooks::{
-    CommandContext, CommandEditor, Edit, HighlightSpan, HistoryExpansionContext, Hooks,
-    LineExpansionContext, LineHint, QuoteContext, SpellCorrectionContext, TimeoutEvent,
+    ActiveReadConfiguration, CommandContext, CommandEditor, Edit, HighlightSpan,
+    HistoryExpansionContext, Hooks, LineExpansionContext, LineHint, QuoteContext,
+    SpellCorrectionContext, TimeoutEvent,
 };
 pub use inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
 pub use keymap::{EditCommand, KeyBinding, KeyMapError, KeyMapName, KeySequence};

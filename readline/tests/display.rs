@@ -626,7 +626,7 @@ fn redisplay_callback_clears_previous_single_row_before_redraw() {
         TerminalEvent::Bytes(vec![b'\r']),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_, MemoryTerminal>| {
+    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_>| {
         *callback_calls.lock().unwrap() += 1;
         io.write_bytes(ctx.line)?;
         Ok(RedisplayFrame::single_line())
@@ -679,7 +679,7 @@ fn redisplay_callback_replaces_prompt_and_reports_cursor_moves() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_, MemoryTerminal>| {
+    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_>| {
         seen.lock().unwrap().push((ctx.line.to_vec(), ctx.point));
         io.write("[CUSTOM_REDISPLAY]")?;
         io.write_bytes(ctx.line)?;
@@ -726,7 +726,7 @@ fn redisplay_callback_scrolls_long_ascii_line_and_positions_cursor() {
     ]);
     terminal.columns = 10;
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_, MemoryTerminal>| {
+    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_>| {
         const PROMPT: &[u8] = b"[app] ";
         let columns = usize::from(ctx.terminal_size.columns.max(1));
         let prompt_width = PROMPT.len().min(columns.saturating_sub(1));
@@ -771,4 +771,61 @@ fn redisplay_callback_scrolls_long_ascii_line_and_positions_cursor() {
             line.terminal().moved_columns
         );
     }
+}
+
+#[test]
+fn command_hook_redisplay_callback_is_used_for_current_read() {
+    use readline::{CommandContext, CommandEditor, Hooks, RedisplayFrame, RedisplayIo};
+    use std::sync::{Arc, Mutex};
+
+    struct InstallHook {
+        calls: Arc<Mutex<usize>>,
+    }
+    impl Hooks for InstallHook {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "ask");
+            let calls = self.calls.clone();
+            editor.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_>| {
+                *calls.lock().unwrap() += 1;
+                io.write("[HOOK]")?;
+                io.write_bytes(ctx.line)?;
+                Ok(RedisplayFrame::single_line())
+            });
+            editor.insert_text(b"hi");
+        }
+    }
+
+    let calls = Arc::new(Mutex::new(0));
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "ask")
+        .unwrap();
+    let mut hooks = InstallHook {
+        calls: calls.clone(),
+    };
+    assert_eq!(
+        line.read_line(Prompt::new("DEFAULT> "), &mut hooks)
+            .unwrap(),
+        ReadlineResult::Line(b"hi".to_vec())
+    );
+    assert!(
+        *calls.lock().unwrap() >= 1,
+        "callback installed in the hook must run before the read ends"
+    );
+    let out = &line.terminal().out;
+    assert!(
+        out.contains("[HOOK]hi"),
+        "the hook-installed replacement must draw the current read: {out:?}"
+    );
 }

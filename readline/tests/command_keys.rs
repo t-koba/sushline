@@ -1015,3 +1015,210 @@ fn host_edit_cancels_a_command_chain_paused_by_completion_paging() {
         Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
     );
 }
+
+#[test]
+fn in_hook_binding_and_variable_apply_before_next_dispatch() {
+    use readline::KeySequence;
+
+    struct Rebind;
+    impl Hooks for Rebind {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            match ctx.command {
+                "ask" => {
+                    editor
+                        .bind_api()
+                        .bind_application_command(r#""\C-n""#, "second")
+                        .unwrap();
+                    let seq = KeySequence::parse(r#""\C-n""#).expect("valid test key sequence");
+                    let binding = editor
+                        .bind_api_for_keymap(&KeyMapName::EmacsStandard)
+                        .unwrap()
+                        .binding_for_key_sequence(&seq)
+                        .cloned();
+                    assert!(
+                        matches!(
+                            binding,
+                            Some(readline::KeyBinding::ApplicationCommand(ref name))
+                                if name == "second"
+                        ),
+                        "new binding must be visible synchronously: {binding:?}"
+                    );
+                    editor
+                        .variables_mut()
+                        .insert("bell-style".to_string(), "none".to_string());
+                    assert_eq!(
+                        editor.variables().get("bell-style").map(String::as_str),
+                        Some("none")
+                    );
+                    editor
+                        .load_inputrc_str("set show-all-if-ambiguous on")
+                        .unwrap();
+                    assert_eq!(
+                        editor
+                            .variables()
+                            .get("show-all-if-ambiguous")
+                            .map(String::as_str),
+                        Some("on")
+                    );
+                    editor.select_keymap(&KeyMapName::EmacsStandard).unwrap();
+                    editor.insert_text(b"first-");
+                }
+                "second" => {
+                    assert_eq!(
+                        editor.variables().get("bell-style").map(String::as_str),
+                        Some("none"),
+                        "variable set by the previous command must persist"
+                    );
+                    assert_eq!(
+                        editor
+                            .variables()
+                            .get("show-all-if-ambiguous")
+                            .map(String::as_str),
+                        Some("on")
+                    );
+                    editor.insert_text(b"second");
+                }
+                name => panic!("unexpected command {name}"),
+            }
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"\x0f\x0e\r")]));
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Rebind).unwrap(),
+        ReadlineResult::Line(b"first-second".to_vec())
+    );
+    assert_eq!(
+        editor.variables().get("bell-style").map(String::as_str),
+        Some("none")
+    );
+}
+
+#[test]
+fn in_hook_active_keymap_switch_uses_a_custom_map_for_the_next_key() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"\x0f"), bytes(b"a\r")]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    let map = editor.create_keymap("hook-map").unwrap();
+    editor
+        .bind_api_for_keymap(&map)
+        .unwrap()
+        .bind_application_command(r#""a""#, "selected")
+        .unwrap();
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "switch")
+        .unwrap();
+
+    struct Switch;
+    impl Hooks for Switch {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            match ctx.command {
+                "switch" => editor
+                    .select_keymap(&KeyMapName::Custom("hook-map".into()))
+                    .unwrap(),
+                "selected" => {
+                    assert_eq!(ctx.keymap, KeyMapName::Custom("hook-map".into()));
+                    editor.select_keymap(&KeyMapName::EmacsStandard).unwrap();
+                    editor.insert_text(b"selected");
+                }
+                name => panic!("unexpected command {name}"),
+            }
+        }
+    }
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Switch).unwrap(),
+        ReadlineResult::Line(b"selected".to_vec())
+    );
+}
+
+#[test]
+fn in_hook_inputrc_file_uses_updated_application_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let inputrc = directory.path().join("inputrc");
+    std::fs::write(&inputrc, "$if in-read-name\nset bell-style none\n$endif\n").unwrap();
+
+    let mut editor = Editor::new(
+        Config {
+            application_name: "before-read".to_string(),
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        MemoryTerminal::with_events(vec![bytes(b"\x0f\r")]),
+        History::new(),
+    );
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "configure")
+        .unwrap();
+
+    struct Configure(std::path::PathBuf);
+    impl Hooks for Configure {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "configure");
+            editor.set_application_name("in-read-name");
+            editor.load_inputrc_file(&self.0).unwrap();
+            assert_eq!(editor.application_name(), "in-read-name");
+        }
+    }
+
+    let mut hooks = Configure(inputrc);
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(Vec::new())
+    );
+    assert_eq!(
+        editor.variables().get("bell-style").map(String::as_str),
+        Some("none")
+    );
+}
+
+#[test]
+fn direct_in_hook_history_limit_change_preserves_active_history_entry() {
+    let mut history = History::new();
+    for entry in ["one", "two", "three", "four"] {
+        history.push(entry);
+    }
+    history.reset_cursor();
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        MemoryTerminal::with_events(vec![
+            bytes(b"\x10"),
+            bytes(b"\x10"),
+            bytes(b"\x0f"),
+            bytes(b"\r"),
+        ]),
+        history,
+    );
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "configure")
+        .unwrap();
+
+    struct Configure;
+    impl Hooks for Configure {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "configure");
+            assert_eq!(ctx.line, b"three");
+            editor
+                .variables_mut()
+                .insert("history-size".to_string(), "2".to_string());
+        }
+    }
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut Configure).unwrap(),
+        ReadlineResult::Line(b"three".to_vec())
+    );
+    assert_eq!(editor.history().len(), 2);
+}

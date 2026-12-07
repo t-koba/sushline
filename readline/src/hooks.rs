@@ -1,17 +1,23 @@
+use crate::bind::BindApi;
 use crate::completion::{
     CompletionCandidate, CompletionContext, CompletionDisplayContext, CompletionPickerContext,
     CompletionQuoteState, CompletionRequest, CompletionResponse, CompletionType,
     CompletionWordScope,
 };
-use crate::config::EditingMode;
-use crate::keymap::KeyMapName;
-use crate::state::UndoRecord;
+use crate::config::{Config, EditingMode, InputrcPath};
+use crate::inputrc::{InputrcDiagnostic, InputrcParser};
+use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
+use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
+use crate::state::{UndoRecord, shifted_history_index};
+use crate::variables::Variables;
 use history::HistoryBackend;
 use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
     expand_history_with_status_with_state,
 };
-use std::{fmt, time::Duration};
+use std::path::Path;
+use std::sync::Mutex;
+use std::{fmt, io, time::Duration};
 
 /// One application-selected SGR style applied to a raw byte range in the edit line.
 ///
@@ -129,11 +135,38 @@ pub struct CommandContext<'a> {
 /// The editor applies operations in order after the hook returns, up to and
 /// including the first acceptance. An invoked application command runs at its
 /// position in that order, and its operations finish before the caller's next
-/// operation. The hook has no direct terminal or editor state access; its
-/// [`CommandContext`] describes the line before that hook's operations.
-pub struct CommandEditor {
+/// operation. The hook receives neither the full editor nor terminal access;
+/// its [`CommandContext`] describes the line at callback entry.
+///
+/// Configuration accessors ([`Self::bind_api`], [`Self::bind_api_for_keymap`],
+/// [`Self::variables`], [`Self::variables_mut`], [`Self::load_inputrc_str`],
+/// [`Self::load_inputrc_file`], [`Self::select_keymap`],
+/// [`Self::set_redisplay_callback`], [`Self::clear_redisplay_callback`])
+/// act synchronously on the editor's runtime configuration while the hook
+/// runs; the normal post-command redraw observes them. Queued edit and output
+/// operations keep their existing order.
+pub struct CommandEditor<'a> {
     pub(crate) operations: Vec<CommandOperation>,
     pub(crate) invocation_key: Vec<u8>,
+    pub(crate) runtime: Option<ActiveReadConfiguration<'a>>,
+}
+
+/// Safe configuration access for an active read, without exposing its editor
+/// or terminal.
+///
+/// Obtain this value from [`CommandEditor`] inside a blocking-read hook or use
+/// [`ReadLineSession::with_configuration`](crate::ReadLineSession::with_configuration)
+/// for a host-driven session. Changes apply to the current read; the owner
+/// reports inputrc diagnostics and preserves active history state afterward.
+pub struct ActiveReadConfiguration<'a> {
+    pub(crate) keymap: &'a mut KeyMap,
+    pub(crate) variables: &'a mut Variables,
+    pub(crate) history: &'a mut dyn HistoryBackend,
+    pub(crate) persistent_match_index: &'a mut Option<usize>,
+    pub(crate) config: &'a mut Config,
+    pub(crate) redisplay: &'a mut Option<Mutex<Box<RedisplayCallback>>>,
+    pub(crate) diagnostics: &'a mut Vec<InputrcDiagnostic>,
+    pub(crate) diagnostics_pending: &'a mut bool,
 }
 
 #[derive(Debug, Clone)]
@@ -163,7 +196,7 @@ pub(crate) enum CommandOperation {
     InvokeApplicationCommand(String),
 }
 
-impl CommandEditor {
+impl<'a> CommandEditor<'a> {
     /// Insert bytes at the current point and advance it past them, as one undoable edit.
     /// Does nothing for an empty slice.
     pub fn insert_text(&mut self, text: &[u8]) {
@@ -330,6 +363,177 @@ impl CommandEditor {
         self.operations
             .push(CommandOperation::InvokeApplicationCommand(name.to_owned()));
     }
+
+    fn runtime(&self) -> &ActiveReadConfiguration<'a> {
+        self.runtime
+            .as_ref()
+            .expect("CommandEditor runtime unavailable outside a read")
+    }
+
+    fn runtime_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+        self.runtime
+            .as_mut()
+            .expect("CommandEditor runtime unavailable outside a read")
+    }
+
+    /// Borrow the runtime keymap and variables for the active keymap.
+    pub fn bind_api(&mut self) -> BindApi<'_> {
+        self.runtime_mut().bind_api()
+    }
+
+    /// Borrow the runtime keymap and variables for `map` without selecting it.
+    pub fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.runtime_mut().bind_api_for_keymap(map)
+    }
+
+    /// Read-only runtime variables for the active read.
+    pub fn variables(&self) -> &Variables {
+        self.runtime().variables()
+    }
+
+    /// Mutable runtime variables for the active read.
+    pub fn variables_mut(&mut self) -> &mut Variables {
+        self.runtime_mut().variables_mut()
+    }
+
+    /// The application identity used by subsequent inputrc conditions.
+    pub fn application_name(&self) -> &str {
+        self.runtime().application_name()
+    }
+
+    /// Replace the application identity used by subsequent inputrc loads.
+    pub fn set_application_name(&mut self, name: impl Into<String>) {
+        self.runtime_mut().set_application_name(name);
+    }
+
+    /// Load inputrc text into the active read's keymap and variables.
+    pub fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
+        self.runtime_mut().load_inputrc_str(source)
+    }
+
+    /// Load an inputrc file into the active read's keymap and variables.
+    pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
+        self.runtime_mut().load_inputrc_file(path)
+    }
+
+    /// Select the active keymap for the rest of the current read.
+    pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
+        self.runtime_mut().select_keymap(map)
+    }
+
+    /// Install a per-editor redisplay replacement for the current read.
+    pub fn set_redisplay_callback(
+        &mut self,
+        callback: impl FnMut(RedisplayContext<'_>, RedisplayIo<'_>) -> io::Result<RedisplayFrame>
+        + Send
+        + 'static,
+    ) {
+        self.runtime_mut().set_redisplay_callback(callback);
+    }
+
+    /// Clear the per-editor redisplay replacement for the current read.
+    pub fn clear_redisplay_callback(&mut self) {
+        self.runtime_mut().clear_redisplay_callback();
+    }
+}
+
+impl ActiveReadConfiguration<'_> {
+    /// Borrow the active keymap and variables through the Readline binding API.
+    pub fn bind_api(&mut self) -> BindApi<'_> {
+        BindApi::with_history(
+            &mut *self.keymap,
+            &mut *self.variables,
+            &*self.config,
+            &mut *self.history,
+            &mut *self.persistent_match_index,
+        )
+    }
+
+    /// Borrow the bindings for `map` without selecting it.
+    pub fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.keymap.validate(map)?;
+        Ok(self.bind_api().with_target(map.clone()))
+    }
+
+    /// Read-only runtime variables for the active read.
+    pub fn variables(&self) -> &Variables {
+        self.variables
+    }
+
+    /// Mutable runtime variables for the active read.
+    pub fn variables_mut(&mut self) -> &mut Variables {
+        self.variables
+    }
+
+    /// The application identity used by subsequent inputrc conditions.
+    pub fn application_name(&self) -> &str {
+        &self.config.application_name
+    }
+
+    /// Replace the application identity used by subsequent inputrc loads.
+    pub fn set_application_name(&mut self, name: impl Into<String>) {
+        self.config.application_name = name.into();
+    }
+
+    /// Load inputrc text into the active read's keymap and variables.
+    pub fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
+        let diagnostics = InputrcParser::new()
+            .parse_str(source, self.config, self.keymap, self.variables)
+            .map_err(|e| {
+                crate::editor::ReadlineError::Inputrc(format!("line {}: {}", e.line, e.message))
+            })?;
+        *self.diagnostics = diagnostics;
+        *self.diagnostics_pending = !self.diagnostics.is_empty();
+        self.enforce_history_limit();
+        Ok(())
+    }
+
+    /// Load an inputrc file into the active read's keymap and variables.
+    pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
+        let diagnostics = InputrcParser::new()
+            .parse_file(path, self.config, self.keymap, self.variables)
+            .map_err(|e| {
+                crate::editor::ReadlineError::Inputrc(format!("line {}: {}", e.line, e.message))
+            })?;
+        *self.diagnostics = diagnostics;
+        *self.diagnostics_pending = !self.diagnostics.is_empty();
+        self.config.inputrc_path = InputrcPath::Path(path.to_path_buf());
+        self.enforce_history_limit();
+        Ok(())
+    }
+
+    /// Select the active keymap for the rest of the current read.
+    pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
+        self.keymap.validate(map)?;
+        self.keymap.set_current(map.clone());
+        Ok(())
+    }
+
+    /// Install a per-editor redisplay replacement for the current read.
+    pub fn set_redisplay_callback(
+        &mut self,
+        callback: impl FnMut(RedisplayContext<'_>, RedisplayIo<'_>) -> io::Result<RedisplayFrame>
+        + Send
+        + 'static,
+    ) {
+        *self.redisplay = Some(Mutex::new(Box::new(callback)));
+    }
+
+    /// Clear the per-editor redisplay replacement for the current read.
+    pub fn clear_redisplay_callback(&mut self) {
+        *self.redisplay = None;
+    }
+
+    fn enforce_history_limit(&mut self) {
+        let before = self.history.len();
+        self.history
+            .enforce_max_len_preserving_position(self.variables.history_size_limit());
+        let removed = before.saturating_sub(self.history.len());
+        if removed != 0 {
+            *self.persistent_match_index =
+                shifted_history_index(*self.persistent_match_index, removed);
+        }
+    }
 }
 
 /// Inputs and per-session state for a history expansion hook.
@@ -484,7 +688,7 @@ pub trait Hooks {
 
     /// Runs a bound application command or an application command invoked by name.
     /// The default queues no operations.
-    fn on_command(&mut self, _context: CommandContext<'_>, _editor: &mut CommandEditor) {}
+    fn on_command(&mut self, _context: CommandContext<'_>, _editor: &mut CommandEditor<'_>) {}
 
     /// Resumes the command that requested input with [`CommandEditor::request_key`].
     /// `key` is one raw byte before keymap dispatch, or `None` for EOF. That EOF
@@ -495,7 +699,7 @@ pub trait Hooks {
         &mut self,
         _context: CommandContext<'_>,
         _key: Option<u8>,
-        _editor: &mut CommandEditor,
+        _editor: &mut CommandEditor<'_>,
     ) {
     }
 

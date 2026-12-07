@@ -1,7 +1,9 @@
 use crate::bind::BindApi;
 use crate::buffer::LineBuffer;
 use crate::config::{Config, InputrcPath};
-use crate::hooks::{HighlightSpan, HistoryExpansionContext, Hooks, LineHint};
+use crate::hooks::{
+    ActiveReadConfiguration, HighlightSpan, HistoryExpansionContext, Hooks, LineHint,
+};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser, discover_inputrc_path};
 use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapError, KeyMapName, KeySequence};
 use crate::prompt::Prompt;
@@ -132,7 +134,7 @@ where
     // Accessed only through `get_mut`; these mutexes keep Send-only callbacks Sync.
     pub(crate) line_highlighter: Option<Mutex<Box<LineHighlighter>>>,
     pub(crate) line_hinter: Option<Mutex<Box<LineHinter<H>>>>,
-    pub(crate) redisplay_callback: Option<Mutex<Box<RedisplayCallback<T>>>>,
+    pub(crate) redisplay_callback: Option<Mutex<Box<RedisplayCallback>>>,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
@@ -327,10 +329,7 @@ where
     /// [`Self::clear_redisplay_callback`].
     pub fn set_redisplay_callback(
         &mut self,
-        callback: impl FnMut(
-            RedisplayContext<'_>,
-            RedisplayIo<'_, T>,
-        ) -> std::io::Result<RedisplayFrame>
+        callback: impl FnMut(RedisplayContext<'_>, RedisplayIo<'_>) -> std::io::Result<RedisplayFrame>
         + Send
         + 'static,
     ) {
@@ -524,7 +523,7 @@ where
     /// Print the pending inputrc diagnostics, like GNU Readline's startup
     /// messages, and keep them available through
     /// [`Self::inputrc_diagnostics`].
-    fn report_inputrc_diagnostics(
+    pub(crate) fn report_inputrc_diagnostics(
         &mut self,
         mut state: Option<&mut EditorState>,
     ) -> Result<bool, ReadlineError> {
@@ -967,11 +966,24 @@ where
         Ok(())
     }
 
+    pub(crate) fn active_read_configuration(&mut self) -> ActiveReadConfiguration<'_> {
+        ActiveReadConfiguration {
+            keymap: &mut self.keymap,
+            variables: &mut self.variables,
+            history: &mut self.history,
+            persistent_match_index: &mut self.last_non_incremental_search_match_index,
+            config: &mut self.config,
+            redisplay: &mut self.redisplay_callback,
+            diagnostics: &mut self.inputrc_diagnostics,
+            diagnostics_pending: &mut self.inputrc_report_pending,
+        }
+    }
+
     /// Apply the current `history-size` to history that already exists.
     ///
     /// `History` keeps its own cursor and pending edit behavior. The editor's
     /// references to entries follow the survivors of a front trim instead.
-    fn enforce_history_size_limit(&mut self, state: Option<&mut EditorState>) {
+    pub(crate) fn enforce_history_size_limit(&mut self, state: Option<&mut EditorState>) {
         let before = self.history.len();
         self.history
             .enforce_max_len_preserving_position(self.variables.history_size_limit());

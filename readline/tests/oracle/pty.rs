@@ -38,6 +38,30 @@ pub(super) fn run_bash_readline_with_bindings(keys: &[u8], bindings: &str) -> St
     run_bash_readline_with_bindings_and_history(keys, bindings, &[])
 }
 
+pub(super) fn run_bash_readline_with_setup(keys: &[u8], setup: &str) -> String {
+    let mut command = CommandBuilder::new("bash");
+    isolate_startup_inputrc(&mut command);
+    command.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        &format!(
+            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {setup}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+        ),
+    ]);
+    run_pty_with_size(
+        command,
+        keys,
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+    )
+}
+
 /// Runs the GNU host's interrupt case, retrying a host hang.
 ///
 /// GNU Readline re-raises the interrupt for the shell, and the shell's

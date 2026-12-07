@@ -1,4 +1,5 @@
 use super::{Editor, EditorOutcome, EditorState, Hooks, Prompt, ReadlineError, ReadlineResult};
+use crate::ActiveReadConfiguration;
 use crate::Edit;
 use crate::EditingMode;
 use crate::KeyMapName;
@@ -659,6 +660,37 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         read.cleanup.editor.render_session_frame(&mut read.state)?;
         self.active = Some(read);
         Ok(())
+    }
+
+    /// Apply runtime configuration changes to this active read and redraw it.
+    ///
+    /// This does not expose the full editor or terminal. The closure can change
+    /// bindings, variables, inputrc, the application name, active keymap, and
+    /// redisplay callback; history-size changes preserve the current history
+    /// selection. Pending input and the edit line remain intact. Any inputrc
+    /// diagnostics are reported before the redraw. An I/O error ends the read.
+    ///
+    /// The closure's return value is returned unchanged inside the outer
+    /// `Result`, which reports an ended session or terminal error.
+    pub fn with_configuration<R>(
+        &mut self,
+        configure: impl FnOnce(&mut ActiveReadConfiguration<'_>) -> R,
+    ) -> Result<R, ReadlineError> {
+        let mut read = self.take_active()?;
+        let history_before = (
+            read.cleanup.editor.history.len(),
+            read.cleanup.editor.variables.history_size_limit(),
+        );
+        let result = {
+            let mut configuration = read.cleanup.editor.active_read_configuration();
+            configure(&mut configuration)
+        };
+        read.cleanup
+            .editor
+            .finish_active_configuration(&mut read.state, history_before)?;
+        read.cleanup.editor.render(&mut read.state)?;
+        self.active = Some(read);
+        Ok(result)
     }
 
     /// Replace the prompt for this active read and redraw it through the editor.

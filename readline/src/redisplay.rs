@@ -89,12 +89,12 @@ impl RedisplayFrame {
 /// This exposes only the write, clear, cursor, and flush operations needed to
 /// render. It deliberately withholds `read_event` and the raw-mode lifecycle,
 /// which stay owned by the editor.
-pub struct RedisplayIo<'a, T: TerminalIo + ?Sized> {
-    terminal: &'a mut T,
+pub struct RedisplayIo<'a> {
+    terminal: &'a mut dyn TerminalIo,
 }
 
-impl<'a, T: TerminalIo + ?Sized> RedisplayIo<'a, T> {
-    pub(crate) fn new(terminal: &'a mut T) -> Self {
+impl<'a> RedisplayIo<'a> {
+    pub(crate) fn new(terminal: &'a mut dyn TerminalIo) -> Self {
         Self { terminal }
     }
 
@@ -143,5 +143,5 @@ impl<'a, T: TerminalIo + ?Sized> RedisplayIo<'a, T> {
 ///
 /// Stored behind a mutex like the line highlighter so `Send`-only closures
 /// keep [`crate::Editor`] `Send` and `Sync`.
-pub(crate) type RedisplayCallback<T> = dyn for<'a, 'b> FnMut(RedisplayContext<'a>, RedisplayIo<'b, T>) -> io::Result<RedisplayFrame>
+pub(crate) type RedisplayCallback = dyn for<'a, 'b> FnMut(RedisplayContext<'a>, RedisplayIo<'b>) -> io::Result<RedisplayFrame>
     + Send;

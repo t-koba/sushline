@@ -82,6 +82,63 @@ fn assert_restore_cleared_current_frame(output: &str) {
 }
 
 #[test]
+fn active_session_configuration_updates_bindings_and_variables() {
+    let mut editor = editor(24);
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+
+    read.with_configuration(|configuration| {
+        configuration
+            .bind_api()
+            .apply_line(r#""\C-a": end-of-line"#)
+            .unwrap();
+        configuration
+            .variables_mut()
+            .insert("completion-ignore-case".into(), "on".into());
+    })
+    .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"ab\x01c\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abc".to_vec()))
+    );
+    drop(read);
+    assert_eq!(
+        editor
+            .variables()
+            .get("completion-ignore-case")
+            .map(String::as_str),
+        Some("on")
+    );
+}
+
+#[test]
+fn active_session_history_limit_change_preserves_the_current_entry() {
+    let mut editor = editor(24);
+    for entry in ["one", "two", "three", "four"] {
+        editor.history_mut().push(entry);
+    }
+    editor.history_mut().reset_cursor();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut ()).unwrap();
+
+    assert_eq!(read.feed(bytes(b"\x10"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.feed(bytes(b"\x10"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"three");
+    read.with_configuration(|configuration| {
+        configuration
+            .variables_mut()
+            .insert("history-size".into(), "2".into());
+    })
+    .unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"three");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"three".to_vec()))
+    );
+    drop(read);
+    assert_eq!(editor.history().len(), 2);
+}
+
+#[test]
 fn screen_size_override_and_terminal_resize_update_active_read_geometry() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 8;

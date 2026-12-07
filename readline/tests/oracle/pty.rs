@@ -1413,7 +1413,7 @@ pub(super) fn run_sushline_harness_with_raw_history_bytes_and_env(
     for (name, value) in env {
         command.env(name, value);
     }
-    run_pty(command, keys)
+    run_pty_until(command, keys, "SUSHLINE_ACCEPTED_HEX:")
 }
 
 pub(super) fn run_sushline_harness_with_size(

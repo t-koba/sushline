@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# First measurement of raw History timestamp bytes with a non-UTF-8 record.
-# Records only; asserts no GNU behavior.
+# Records raw timestamp bytes and comment-marker behavior from pinned GNU History.
+# Assertions are limited to the probe guards; no expected GNU behavior is assumed.
 set -euo pipefail
 report=/tmp/history_timestamp_bytes.out
 rm -f -- "$report"
@@ -79,13 +79,15 @@ static int dump_file(const char *operation, const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3)
+    if (argc != 5)
         return 2;
     printf("header_version=0x%04x runtime_version=0x%04x\n",
            RL_READLINE_VERSION, rl_readline_version);
     if (RL_READLINE_VERSION != 0x0803 || rl_readline_version != 0x0803)
         return 2;
     using_history();
+    printf("history_comment_char_default=0x%02x\n",
+           (unsigned char)history_comment_char);
     int read_status = read_history(argv[1]);
     printf("operation=read_history status=%d ", read_status);
     int failed = report_entries("read_history_report");
@@ -101,6 +103,22 @@ int main(int argc, char **argv) {
     int reread_status = read_history(argv[2]);
     printf("operation=read_history_reread status=%d ", reread_status);
     failed = report_entries("read_history_reread_report");
+    if (failed)
+        return failed;
+    clear_history();
+
+    history_comment_char = '!';
+    printf("history_comment_char_nondefault=0x%02x\n",
+           (unsigned char)history_comment_char);
+    int bang_status = read_history(argv[3]);
+    printf("operation=read_history_nondefault_marker_bang status=%d ", bang_status);
+    failed = report_entries("read_history_nondefault_marker_bang_report");
+    if (failed)
+        return failed;
+    clear_history();
+    int hash_status = read_history(argv[4]);
+    printf("operation=read_history_nondefault_marker_hash status=%d ", hash_status);
+    failed = report_entries("read_history_nondefault_marker_hash_report");
     if (failed)
         return failed;
     clear_history();
@@ -123,13 +141,22 @@ fi
   printf 'readline_configuration=configure-accepted-v1 --prefix=<pinned-cache> %s\n' \
     "${READLINE_ORACLE_CONFIGURE_FLAGS:-}"
   printf 'pinned_libraries=validated\n'
-  # Timestamp record carries a trailing non-UTF-8 byte; the command that the
-  # record stamps follows it. Both files below are reported only as hex.
+  # The timestamp record carries a non-UTF-8 byte; input fixtures are reported
+  # only as hex so the measurement preserves their exact contents.
   printf '#1700000000\xff\nplain-entry\n' > "$work/fixture"
   printf 'input_bytes=%s input_hex=' "$(wc -c < "$work/fixture")"
   od -An -v -tx1 "$work/fixture" | tr -d ' \n'
   printf '\n'
-  LC_ALL=C timeout 5 "$work/probe" "$work/fixture" "$work/written"
+  printf '!1700000000\nbang-entry\n' > "$work/marker-bang"
+  printf '#1700000000\nhash-entry\n' > "$work/marker-hash"
+  printf 'marker_bang_input_bytes=%s marker_bang_input_hex=' "$(wc -c < "$work/marker-bang")"
+  od -An -v -tx1 "$work/marker-bang" | tr -d ' \n'
+  printf '\n'
+  printf 'marker_hash_input_bytes=%s marker_hash_input_hex=' "$(wc -c < "$work/marker-hash")"
+  od -An -v -tx1 "$work/marker-hash" | tr -d ' \n'
+  printf '\n'
+  LC_ALL=C timeout 5 "$work/probe" "$work/fixture" "$work/written" \
+    "$work/marker-bang" "$work/marker-hash"
   printf 'written_bytes=%s written_hex=' "$(wc -c < "$work/written")"
   od -An -v -tx1 "$work/written" | tr -d ' \n'
   printf '\n'

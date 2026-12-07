@@ -79,7 +79,7 @@ static int dump_file(const char *operation, const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 6 && argc != 5)
+    if (argc != 7 && argc != 6 && argc != 5)
         return 2;
     printf("header_version=0x%04x runtime_version=0x%04x\n",
            RL_READLINE_VERSION, rl_readline_version);
@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
         int failed = report_entries("read_history_isolated_report");
         return failed;
     }
-    if (argc == 6 && strcmp(argv[1], "--write-timestamps-test") == 0) {
+    if (argc == 7 && strcmp(argv[1], "--write-timestamps-test") == 0) {
         int setting;
         if (strcmp(argv[2], "0") == 0)
             setting = 0;
@@ -136,47 +136,42 @@ int main(int argc, char **argv) {
             setting = 1;
         else
             return 2;
-        history_write_timestamps = setting;
-        printf("history_comment_char_selected=0x%02x\n",
-               (unsigned char)history_comment_char);
-        printf("operation=read_history_write_isolated fixture=%s history_write_timestamps=%d ",
-               argv[3], setting);
-        int status = read_history(argv[4]);
-        printf("status=%d ", status);
-        int failed = report_entries("read_history_write_isolated_report");
-        if (failed)
-            return failed;
-        int write_status = write_history(argv[5]);
-        printf("operation=write_history_write_isolated timestamps=%d status=%d\n",
-               setting, write_status);
-        failed = dump_file("operation=write_history_write_isolated_output", argv[5]);
-        return failed;
-    }
-    if (argc == 6 && strcmp(argv[1], "--write-bang-timestamps-test") == 0) {
-        int setting;
-        if (strcmp(argv[2], "0") == 0)
-            setting = 0;
-        else if (strcmp(argv[2], "1") == 0)
-            setting = 1;
-        else
+        const char *read_operation;
+        const char *report_operation;
+        const char *write_operation;
+        const char *dump_operation;
+        if (strcmp(argv[3], "default") == 0) {
+            history_comment_char = 0;
+            read_operation = "read_history_write_isolated";
+            report_operation = "read_history_write_isolated_report";
+            write_operation = "write_history_write_isolated";
+            dump_operation = "operation=write_history_write_isolated_output";
+        } else if (strcmp(argv[3], "bang") == 0) {
+            history_comment_char = '!';
+            read_operation = "read_history_write_bang_isolated";
+            report_operation = "read_history_write_bang_isolated_report";
+            write_operation = "write_history_write_bang_isolated";
+            dump_operation = "operation=write_history_write_bang_isolated_output";
+        } else
             return 2;
-        history_comment_char = '!';
         history_write_timestamps = setting;
         printf("history_comment_char_selected=0x%02x\n",
                (unsigned char)history_comment_char);
-        printf("operation=read_history_write_bang_isolated fixture=%s history_write_timestamps=%d ",
-               argv[3], setting);
-        int status = read_history(argv[4]);
+        printf("operation=%s fixture=%s history_write_timestamps=%d ",
+               read_operation, argv[4], setting);
+        int status = read_history(argv[5]);
         printf("status=%d ", status);
-        int failed = report_entries("read_history_write_bang_isolated_report");
+        int failed = report_entries(report_operation);
         if (failed)
             return failed;
-        int write_status = write_history(argv[5]);
-        printf("operation=write_history_write_bang_isolated timestamps=%d status=%d\n",
-               setting, write_status);
-        failed = dump_file("operation=write_history_write_bang_isolated_output", argv[5]);
+        int write_status = write_history(argv[6]);
+        printf("operation=%s timestamps=%d status=%d\n",
+               write_operation, setting, write_status);
+        failed = dump_file(dump_operation, argv[6]);
         return failed;
     }
+    if (argc != 6)
+        return 2;
     int read_status = read_history(argv[1]);
     printf("operation=read_history status=%d ", read_status);
     int failed = report_entries("read_history_report");
@@ -280,18 +275,19 @@ fi
     LC_ALL=C timeout 5 "$work/probe" --hash-lead-read-test "$mode" hash-lead \
       "$work/marker-hash-later"
   done
-  # Each invocation starts a new process with the default comment char,
+  # Each invocation starts a new process with the default marker mode,
   # isolating the write-time timestamp setting.
   for setting in 0 1; do
-    LC_ALL=C timeout 5 "$work/probe" --write-timestamps-test "$setting" plain-control \
+    LC_ALL=C timeout 5 "$work/probe" --write-timestamps-test "$setting" default plain-control \
       "$work/plain-control" "$work/written-write-${setting}-plain-control"
-    LC_ALL=C timeout 5 "$work/probe" --write-timestamps-test "$setting" hash-lead \
+    LC_ALL=C timeout 5 "$work/probe" --write-timestamps-test "$setting" default hash-lead \
       "$work/marker-hash-later" "$work/written-write-${setting}-hash-lead"
   done
-  # Each invocation starts a new process with history_comment_char='!',
-  # isolating the write-time timestamp setting for the exact bang-later fixture.
+  # Each invocation starts a new process with the bang marker mode
+  # (history_comment_char='!'), isolating the write-time timestamp setting
+  # for the exact bang-later fixture.
   for setting in 0 1; do
-    LC_ALL=C timeout 5 "$work/probe" --write-bang-timestamps-test "$setting" marker-later \
+    LC_ALL=C timeout 5 "$work/probe" --write-timestamps-test "$setting" bang marker-later \
       "$work/marker-later" "$work/written-write-bang-${setting}-marker-later"
   done
 } 2>&1 | tee "$report"

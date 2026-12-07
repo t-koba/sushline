@@ -321,7 +321,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_macro_display_hook` | `Hooks::display_keyboard_macro` supplies optional text for the named macro-display command; the editor owns output. | [hooks](readline/tests/hooks.rs) |
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
-| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Temporary prompt-area messages on `CommandEditor` and `ReadLineSession` (not GNU echo-area rendering); owned `SavedPrompt` save/restore on `ReadLineSession` | [editing](readline/tests/editing.rs), [sessions](readline/tests/session.rs) |
+| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | `CommandEditor` and `ReadLineSession` temporary messages retain the edit buffer and restore the current prompt when cleared, matching the measured p6 message/forced-update/clear flow without promising byte-identical terminal output or every GNU echo-area layout; owned `SavedPrompt` save/restore on `ReadLineSession` | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
 | `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned grouped edits and read-only `UndoRecord` views | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | Complete an active read from the host | `ReadLineSession::accept_line` immediately accepts the current bytes without keymap dispatch or consuming queued input/events; this is a Rust host operation, not a binding to `rl_done` | [sessions](readline/tests/session.rs) |
 | `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
@@ -558,11 +558,16 @@ commands, `CommandEditor::set_message` and `clear_message` queue a transient
 prompt-display message and its removal. Host-driven sessions expose the same
 operations immediately, plus `save_prompt` and `restore_prompt` using an owned
 `SavedPrompt` value rather than a process-global prompt stack. The transient
-message occupies Sushline's prompt display area and preserves the edit buffer;
-this does not claim GNU's terminal echo-area layout. Active history-search
-feedback takes display precedence while the message remains stored and reappears
-when search ends. Restoring the prompt leaves the message visible until it is
-cleared; `CommandEditor::message` and
+message occupies Sushline's prompt display area and preserves the edit buffer.
+The guarded Readline 8.3-p6 PTY probe records the `rl_message` output, an empty
+`rl_redisplay` stage in that callback fixture, forced-update bytes containing
+the marker and existing `ab`, clear/update bytes restoring `prompt> ab`, and
+continued input accepted as `abcd`. The editor-owned API matches that measured
+message/clear and line-preservation flow; its terminal bytes are not a byte-for-
+byte GNU rendering, and the probe does not establish every echo-area layout.
+Active history-search feedback takes display precedence while the message remains
+stored and reappears when search ends. Restoring the prompt leaves the message
+visible until it is cleared; `CommandEditor::message` and
 `ReadLineSession::write_message` remain permanent text posts below the line.
 
 `Editor::create_keymap` and `Editor::copy_keymap` register editor-local maps

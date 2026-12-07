@@ -3016,6 +3016,30 @@ fn saved_prompt_and_temporary_message_restore_without_changing_the_line() {
 }
 
 #[test]
+fn temporary_message_clear_restores_prompt_and_preserves_continued_input() {
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("prompt> "), &mut ())
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"ab"), &mut ()).unwrap(), Poll::Pending);
+    read.set_message("P6_ECHO_AREA_MARKER").unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"ab");
+    assert!(output.lock().unwrap().ends_with("P6_ECHO_AREA_MARKERab"));
+
+    read.clear_message().unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"ab");
+    assert!(output.lock().unwrap().ends_with("prompt> ab"));
+    assert_eq!(
+        read.feed(bytes(b"cd\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abcd".to_vec()))
+    );
+    drop(read);
+    assert!(output.lock().unwrap().ends_with("prompt> abcd\r\n"));
+}
+
+#[test]
 fn host_message_redraws_the_line_without_changing_the_edit_or_history() {
     let mut editor = editor(24);
     editor.history_mut().push("previous");

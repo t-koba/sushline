@@ -189,6 +189,26 @@ def measure(probe, expected_library, env):
         prompt_terminal + control_terminal + no_redisplay_terminal + redisplay_terminal
         + forced_update_terminal + clear_terminal + final_terminal
     )
+    expected_stages = (
+        ("prompt", prompt_terminal, b"prompt> "),
+        ("forced-redisplay control", control_terminal, b"abprompt> ab"),
+        (
+            "message without redisplay",
+            no_redisplay_terminal,
+            b"\r\x1b[11@P6_ECHO_AREA_MARKER\x1b[C\x1b[C",
+        ),
+        ("message with rl_redisplay", redisplay_terminal, b""),
+        ("message with forced update", forced_update_terminal, b"P6_ECHO_AREA_MARKERab"),
+        (
+            "message clearing",
+            clear_terminal,
+            b"\r\x1b[11Pprompt> \x1b[C\x1b[Cprompt> ab",
+        ),
+        ("continued input", final_terminal, b"cd\r\n"),
+    )
+    for stage, actual, expected in expected_stages:
+        require(actual == expected, f"Unexpected {stage} bytes: {actual!r}")
+    require(accepted_bytes == b"abcd", f"Unexpected accepted line: {accepted_bytes!r}")
     print(f"prompt_terminal_bytes={prompt_terminal!r}")
     print(f"control_terminal_bytes={control_terminal!r}")
     print(f"no_redisplay_terminal_bytes={no_redisplay_terminal!r}")

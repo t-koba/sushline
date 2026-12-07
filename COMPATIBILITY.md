@@ -633,12 +633,16 @@ and rebase buffered bracketed paste at the edited point.
 `CommandContext::undo_list` and `ReadLineSnapshot::undo_list` borrow committed
 `UndoRecord`s, oldest first and next to undo last. Each describes a raw-byte
 start offset, bytes restored and removed, and an optional restored point.
-Pending coalesced edits may be absent. Unlike GNU's mutable undo-list API,
-Sushline does not allow applications to mutate the list, inject arbitrary
-records, or supply custom undo callbacks. Undo still uses the effective
-editing mode and configured bell policy. Grouped edits on recalled history
-retain their undo boundary when recalled again, with normal vi point clamping.
-See [application-command](readline/tests/command_keys.rs) and
+Pending coalesced edits may be absent. GNU Readline 8.3-p6's pinned public
+header defines four `undo_code` data kinds (`UNDO_DELETE`, `UNDO_INSERT`,
+`UNDO_BEGIN`, `UNDO_END`) and an `rl_add_undo` signature carrying offsets and
+text; it exposes no `UNDO_CODE` callback variant. Sushline keeps its undo list
+editor-owned rather than exposing raw record mutation, while application
+commands can produce equivalent undoable text changes with `insert_text`,
+`apply_edit`, and `apply_edit_group`. Undo still uses the effective editing
+mode and configured bell policy. Grouped edits on recalled history retain
+their undo boundary when recalled again, with normal vi point clamping. See
+[application-command](readline/tests/command_keys.rs) and
 [session](readline/tests/session.rs) tests.
 
 `Hooks::display_completion_matches` can replace the built-in match-list

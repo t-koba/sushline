@@ -13,13 +13,14 @@ and the exact accepted line bytes (``accepted_hex``) as hex:
 * a multi-record application undo group, then one undo step,
 * an application record mixed above editor-generated undo state from ``abc``.
 
-The script asserts only provenance (installed ``8.3-p6`` source marker, the
-pinned headers/library, the loaded shared-library path, and the ``8.3``
-runtime), valid output structure (stage order, ``records`` counts matching
-the following ``record`` lines, well-formed fields), and exact captured bytes
-within each report (every ``*_hex`` decodes to its paired ``*_length`` under
-a byte bound). It does not assert assumed GNU compatibility results until a
-verified p6 run exists. Raw output and accepted bytes are printed as evidence.
+The script verifies the installed ``8.3-p6`` header's public ``undo_code``
+enum, ``UNDO_LIST`` fields, and ``rl_add_undo`` data signature: the enum has
+only ``UNDO_DELETE``, ``UNDO_INSERT``, ``UNDO_BEGIN``, and ``UNDO_END``, with no
+``UNDO_CODE`` callback variant. It then checks runtime/library provenance and
+valid output structure (stage order, record counts, and well-formed fields),
+and records the exact line/result/accepted bytes with bounded paired hex and
+lengths. It does not invent callback behavior for a public type the p6 header
+does not declare. Raw output and accepted bytes are printed as evidence.
 """
 
 import errno
@@ -40,6 +41,7 @@ OUTPUT_LIMIT = 8192
 MAX_RECORDS = 64
 MAX_TEXT_BYTES = 256
 MAX_LINE_BYTES = 256
+UNDO_CODE_NAMES = ("UNDO_DELETE", "UNDO_INSERT", "UNDO_BEGIN", "UNDO_END")
 
 DELETE_TRIGGER = b"\x1d"
 INSERT_TRIGGER = b"\x1e"
@@ -47,7 +49,7 @@ GROUP_TRIGGER = b"\x0f"
 EDITOR_TRIGGER = b"abc\x14"
 
 RECORD_PATTERN = re.compile(
-    rb"record=(0|[1-9][0-9]*):what=(DELETE|INSERT|BEGIN|END|UNKNOWN)"
+    rb"record=(0|[1-9][0-9]*):what=(DELETE|INSERT|BEGIN|END)"
     rb":start=-?[0-9]+:end=-?[0-9]+:text_hex=([0-9a-f]*):text_length=(0|[1-9][0-9]*)"
 )
 HEX_PATTERN = re.compile(rb"[0-9a-f]*")
@@ -56,6 +58,55 @@ HEX_PATTERN = re.compile(rb"[0-9a-f]*")
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
+
+
+def validate_public_undo_header(source):
+    """Check the p6 header's record enum, layout, and append signature."""
+    enum = re.search(r"\benum\s+undo_code\s*\{([^}]*)\}\s*;", source, re.S)
+    require(enum is not None, "Missing public enum undo_code")
+    names = tuple(
+        field.strip().split("=", 1)[0].strip()
+        for field in enum.group(1).split(",")
+        if field.strip()
+    )
+    require(
+        names == UNDO_CODE_NAMES,
+        f"Unexpected public undo record kinds: {names!r}",
+    )
+
+    undo_list = re.search(
+        r"\btypedef\s+struct\s+undo_list\s*\{(.*?)\}\s*UNDO_LIST\s*;",
+        source,
+        re.S,
+    )
+    require(undo_list is not None, "Missing public UNDO_LIST definition")
+    fields = re.sub(r"/\*.*?\*/|//[^\n]*", "", undo_list.group(1), flags=re.S)
+    declarations = tuple(
+        " ".join(field.split())
+        for field in fields.split(";")
+        if field.strip()
+    )
+    expected_fields = (
+        "struct undo_list *next",
+        "int start, end",
+        "char *text",
+        "enum undo_code what",
+    )
+    require(
+        declarations == expected_fields,
+        f"Unexpected public UNDO_LIST fields: {declarations!r}",
+    )
+
+    signature = re.search(
+        r"\b(?:extern\s+)?void\s+rl_add_undo\s*"
+        r"(?:PARAMS\s*\(\s*)?\(?\s*"
+        r"enum\s+undo_code\s*,\s*int\s*,\s*int\s*,\s*char\s*\*\s*"
+        r"\)?\s*\)?\s*;",
+        source,
+        re.S,
+    )
+    require(signature is not None, "Unexpected public rl_add_undo signature")
+    return names
 
 
 def has_complete_line(data, target, prefix=False):
@@ -205,6 +256,31 @@ def validate_report(report, expected_library):
 def self_test_parsers():
     import tempfile as temp
 
+    public_header = """enum undo_code { UNDO_DELETE, UNDO_INSERT, UNDO_BEGIN, UNDO_END };
+typedef struct undo_list {
+  struct undo_list *next;
+  int start, end;
+  char *text;
+  enum undo_code what;
+} UNDO_LIST;
+extern void rl_add_undo (enum undo_code, int, int, char *);
+"""
+    require(
+        validate_public_undo_header(public_header) == UNDO_CODE_NAMES,
+        "Pinned public undo header parser regression",
+    )
+    for bad_header in (
+        public_header.replace("UNDO_END }", "UNDO_END, UNDO_CODE }"),
+        public_header.replace("char *text;", "void (*callback)(void);"),
+        public_header.replace("enum undo_code, int, int, char *", "enum undo_code, int, int, void (*)(void)"),
+    ):
+        try:
+            validate_public_undo_header(bad_header)
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit("Public undo header parser accepted an unsupported callback shape")
+
     require(
         not has_complete_line(b"\naccepted_length=", b"accepted_length=", prefix=True),
         "An unterminated stage marker must not complete a read",
@@ -295,6 +371,7 @@ def self_test_parsers():
         for bad_record in (
             b"record=0:what=DELETE:start=1:end=2:text_hex=58",
             b"record=0:what=REMOVE:start=1:end=2:text_hex=:text_length=0",
+            b"record=0:what=UNKNOWN:start=1:end=2:text_hex=:text_length=0",
             b"record=x:what=DELETE:start=1:end=2:text_hex=:text_length=0",
             b"record=0:what=DELETE:start=1:end=2:text_hex=zz:text_length=1",
         ):
@@ -465,6 +542,9 @@ def main():
         (prefix / "build-source").read_text(encoding="ascii").partition(" ")[0] == "8.3-p6",
         "The pinned Readline build-source marker must identify 8.3-p6",
     )
+    undo_codes = validate_public_undo_header(header.read_text(encoding="ascii"))
+    print("readline_public_undo_codes=" + ",".join(undo_codes))
+    print("readline_public_undo_callback_variant=absent")
     with tempfile.TemporaryDirectory() as scratch:
         probe = Path(scratch) / "probe"
         inputrc = Path(scratch) / "inputrc"

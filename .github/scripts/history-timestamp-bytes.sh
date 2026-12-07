@@ -79,7 +79,7 @@ static int dump_file(const char *operation, const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 6)
+    if (argc != 6 && argc != 5)
         return 2;
     printf("header_version=0x%04x runtime_version=0x%04x\n",
            RL_READLINE_VERSION, rl_readline_version);
@@ -88,6 +88,27 @@ int main(int argc, char **argv) {
     using_history();
     printf("history_comment_char_default=0x%02x\n",
            (unsigned char)history_comment_char);
+    if (argc == 5) {
+        if (strcmp(argv[1], "--read-test") != 0)
+            return 2;
+        int setting;
+        if (strcmp(argv[2], "0") == 0)
+            setting = 0;
+        else if (strcmp(argv[2], "1") == 0)
+            setting = 1;
+        else
+            return 2;
+        history_comment_char = '!';
+        history_write_timestamps = setting;
+        printf("history_comment_char_nondefault=0x%02x\n",
+               (unsigned char)history_comment_char);
+        printf("operation=read_history_isolated fixture=%s history_write_timestamps=%d ",
+               argv[3], setting);
+        int status = read_history(argv[4]);
+        printf("status=%d ", status);
+        int failed = report_entries("read_history_isolated_report");
+        return failed;
+    }
     int read_status = read_history(argv[1]);
     printf("operation=read_history status=%d ", read_status);
     int failed = report_entries("read_history_report");
@@ -157,6 +178,7 @@ fi
   printf '!1700000000\nbang-entry\n' > "$work/marker-bang"
   printf '#1700000000\nhash-entry\n' > "$work/marker-hash"
   printf 'plain-first\n!1700000000\nbang-later\n' > "$work/marker-later"
+  printf 'plain-first\n' > "$work/plain-control"
   printf 'marker_bang_input_bytes=%s marker_bang_input_hex=' "$(wc -c < "$work/marker-bang")"
   od -An -v -tx1 "$work/marker-bang" | tr -d ' \n'
   printf '\n'
@@ -166,9 +188,19 @@ fi
   printf 'marker_later_input_bytes=%s marker_later_input_hex=' "$(wc -c < "$work/marker-later")"
   od -An -v -tx1 "$work/marker-later" | tr -d ' \n'
   printf '\n'
+  printf 'plain_control_input_bytes=%s plain_control_input_hex=' "$(wc -c < "$work/plain-control")"
+  od -An -v -tx1 "$work/plain-control" | tr -d ' \n'
+  printf '\n'
   LC_ALL=C timeout 5 "$work/probe" "$work/fixture" "$work/written" \
     "$work/marker-bang" "$work/marker-hash" "$work/marker-later"
   printf 'written_bytes=%s written_hex=' "$(wc -c < "$work/written")"
   od -An -v -tx1 "$work/written" | tr -d ' \n'
   printf '\n'
+  # Each invocation starts a new process, isolating the read-time setting.
+  for setting in 0 1; do
+    LC_ALL=C timeout 5 "$work/probe" --read-test "$setting" marker-later \
+      "$work/marker-later"
+    LC_ALL=C timeout 5 "$work/probe" --read-test "$setting" plain-control \
+      "$work/plain-control"
+  done
 } 2>&1 | tee "$report"

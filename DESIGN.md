@@ -610,17 +610,20 @@ mode: the first line after a timestamp record carries that timestamp, the lines
 after it carry none, and blank lines carry no entry. `HistoryMultiline::Joined`
 makes the lines that follow a timestamp record one entry, which is GNU's mode 1
 for a file in GNU's timestamp format. In the pinned GNU 8.3 timestamped
-joined-range fixture, selecting only the blank physical command line returns an
-untimestamped empty entry in both Sushline and GNU for `(1,1)` and `(1,2)`. Both
-Sushline and GNU select timestamped format from the first physical line.
-Sushline uses `#` by default; `HistoryReadOptions::timestamp_marker` selects a
-nonzero marker, with `None` and `Some(0)` retaining `#`. In the guarded GNU
-8.3-p6 direct-History fixture, setting `history_comment_char` to `!` made `!`
-records metadata and a `#` record command text. This is a fixture-scoped claim,
-not a general GNU compatibility guarantee. The writer emits a record before an
+joined-range fixture, selecting only the blank physical command line returns
+an untimestamped empty entry in both
+Sushline and GNU for `(1,1)` and `(1,2)`. With the default `#` marker, both
+select timestamped format from the first physical line. In guarded GNU 8.3-p6
+direct-History fixtures, setting `history_comment_char` to `!` made `!` records
+metadata and a `#` record command text; a later `!` record was also metadata
+after a plain first command line. Sushline recognizes explicitly selected
+non-default markers throughout the file, while retaining first-line selection
+for default `#`. These are fixture-scoped claims, not a general GNU
+compatibility guarantee. The writer emits a record before an
 entry that carries one, so a timestamp-enabled write can begin with a command
-line and hold a record later; on reread that later record is command text, not
-metadata.
+line and hold a record later. With the default `#` marker, a later `#` record in
+that plain-first file is command text; an explicitly selected non-default
+marker can recognize later records as described above.
 `read_file`/`load_file` and their range variants take the default; the
 `read_file_with_multiline`, `load_file_with_multiline`,
 `read_file_range_with_multiline` and `load_file_range_with_multiline` entry

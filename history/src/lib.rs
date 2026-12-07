@@ -189,11 +189,12 @@ pub enum HistoryDirection {
 pub enum HistoryMultiline {
     /// Each physical line is an entry of its own. This is GNU's default:
     /// `history_multiline_entries` is 0 unless the caller changes it. A
-    /// leading selected-marker-plus-digits line selects timestamped-file
-    /// format; the default marker is `#`. The selected marker comes from
-    /// [`HistoryReadOptions::timestamp_marker`]. In a file whose first
-    /// physical line is a command, later marker-looking lines are command text,
-    /// matching the pinned GNU 8.3 full-file fixture.
+    /// With the default `#` marker, a leading marker-plus-digits line selects
+    /// timestamped-file format; later `#` lines delimit entries only in that
+    /// format. An explicitly selected non-default marker is recognized
+    /// throughout the file, including after an initial command, matching the
+    /// guarded GNU 8.3-p6 `!` fixture. The selected marker comes from
+    /// [`HistoryReadOptions::timestamp_marker`].
     #[default]
     PerLine,
     /// The physical lines that follow a timestamp record make one entry,
@@ -249,7 +250,9 @@ pub struct HistoryReadOptions {
     /// How embedded NUL bytes are handled before interpreting each line.
     pub nul_policy: HistoryNulPolicy,
     /// Marker used to recognize timestamp records. `None` and `Some(0)` use
-    /// the default `#`; a nonzero byte selects a different marker.
+    /// the default `#`, whose timestamped-file format is selected by the first
+    /// physical line. A different nonzero marker is recognized throughout the
+    /// file, including after an initial command line.
     pub timestamp_marker: Option<u8>,
     /// How equal/reversed range bounds select lines. Ignored by full-file APIs.
     pub range_policy: HistoryRangePolicy,
@@ -609,9 +612,10 @@ impl History {
     ///
     /// The value is the timestamp record's bytes. The default reader recognizes
     /// `#`-plus-digits, while [`HistoryReadOptions::timestamp_marker`] selects
-    /// another marker for reads. Timestamped writes preserve those bytes; the
-    /// reader interprets them as metadata only when the file's first physical
-    /// line selects timestamped format with the matching marker.
+    /// another marker for reads. Timestamped writes preserve those bytes. The
+    /// default `#` marker requires the first physical line to select timestamped
+    /// format; explicitly selected non-default markers are recognized throughout
+    /// the file.
     pub fn add_time(&mut self, timestamp: impl Into<String>) -> bool {
         self.add_time_bytes(timestamp.into().into_bytes())
     }

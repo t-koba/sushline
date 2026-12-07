@@ -2236,6 +2236,73 @@ fn history_files_preserve_non_utf8_bytes() {
 }
 
 #[test]
+fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    let custom = HistoryReadOptions {
+        timestamp_marker: Some(b'!'),
+        ..Default::default()
+    };
+    fs::write(&path, b"plain-first\n!1700000000\nbang-later\n").unwrap();
+
+    let full = History::read_file_with_options(&path, custom).unwrap();
+    assert_eq!(full.entries().len(), 2);
+    assert_eq!(full.entries()[0].line_bytes, b"plain-first");
+    // The guarded GNU fixture reports a dynamic timestamp for this unmarked
+    // command; Sushline keeps its existing no-timestamp behavior here.
+    assert_eq!(full.entries()[0].timestamp, None);
+    assert_eq!(full.entries()[1].line_bytes, b"bang-later");
+    assert_eq!(
+        full.entries()[1].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+
+    let range = History::read_file_range_with_options(&path, 1, None, custom).unwrap();
+    assert_eq!(range.entries().len(), 1);
+    assert_eq!(range.entries()[0].line_bytes, b"bang-later");
+    assert_eq!(
+        range.entries()[0].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+    let mut capped = History::new();
+    capped
+        .load_file_with_options(&path, Some(1), custom)
+        .unwrap();
+    assert_eq!(capped.entries(), &full.entries()[1..]);
+    let mut capped_range = History::new();
+    capped_range
+        .load_file_range_with_options(&path, 1, None, Some(1), custom)
+        .unwrap();
+    assert_eq!(capped_range.entries(), &full.entries()[1..]);
+
+    let joined = HistoryReadOptions {
+        multiline: HistoryMultiline::Joined,
+        ..custom
+    };
+    let joined_full = History::read_file_with_options(&path, joined).unwrap();
+    assert_eq!(joined_full.entries().len(), 2);
+    assert_eq!(joined_full.entries()[0].line_bytes, b"plain-first");
+    assert_eq!(joined_full.entries()[1].line_bytes, b"bang-later");
+    assert_eq!(
+        joined_full.entries()[1].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+
+    fs::write(&path, b"plain-first\n#1700000000\nhash-later\n").unwrap();
+    let default = History::read_file_with_options(&path, HistoryReadOptions::default()).unwrap();
+    assert_eq!(default.entries().len(), 3);
+    assert_eq!(default.entries()[0].line_bytes, b"plain-first");
+    assert_eq!(default.entries()[1].line_bytes, b"#1700000000");
+    assert_eq!(default.entries()[2].line_bytes, b"hash-later");
+    assert!(
+        default
+            .entries()
+            .iter()
+            .all(|entry| entry.timestamp.is_none())
+    );
+}
+
+#[test]
 fn history_files_preserve_embedded_nul_bytes() {
     // The pinned GNU History 8.3 direct-library fixtures truncate each tested
     // command at its first NUL, skip a leading-NUL command, and read later

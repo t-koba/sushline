@@ -94,11 +94,13 @@ impl History {
     ///
     /// The policy decides how the file's physical lines are grouped into
     /// entries; the default groups one entry per physical line, which is
-    /// GNU's default `history_multiline_entries` mode. The file's first
-    /// physical line selects its format: later lines beginning with the
-    /// selected marker and a digit are timestamp records only when the file
-    /// begins with such a record; otherwise they are command text. The default
-    /// marker is `#`; see [`HistoryReadOptions::timestamp_marker`].
+    /// GNU's default `history_multiline_entries` mode. With the default `#`
+    /// marker, the first physical line selects timestamped-file format and
+    /// later `#` records delimit entries only in that format. An explicitly
+    /// selected non-default marker is recognized throughout the file, including
+    /// after an initial command line, matching the guarded GNU 8.3-p6 `!`
+    /// fixture. The options-taking readers accept this setting; see
+    /// [`HistoryReadOptions::timestamp_marker`].
     pub fn read_file_with_multiline(
         path: impl AsRef<Path>,
         multiline: HistoryMultiline,
@@ -1038,14 +1040,19 @@ fn scan_history_lines(
         {
             line.truncate(index);
         }
-        // GNU chooses the format from its first physical line. Invalid UTF-8
-        // in timestamp metadata must not turn a delimiter into command text.
+        // The default `#` marker selects timestamped format from the first
+        // physical line. The guarded p6 `!` fixture recognizes an explicitly
+        // selected non-default marker later in a plain-first file as well.
+        // Invalid UTF-8 in timestamp metadata must not turn a delimiter into
+        // command text.
         let timestamp_record = is_timestamp_record(&line, timestamp_marker);
         if first_line {
             timestamped_file = timestamp_record;
             first_line = false;
         }
-        let keep_scanning = if timestamped_file && timestamp_record {
+        let marker_is_timestamp = timestamp_record
+            && (timestamp_marker != super::DEFAULT_TIMESTAMP_MARKER || timestamped_file);
+        let keep_scanning = if marker_is_timestamp {
             visit(HistoryLine::Timestamp(line.clone()))
         } else {
             visit(HistoryLine::Command(&mut line))

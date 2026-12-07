@@ -172,6 +172,30 @@ impl DisplayLine {
         self.prompt_bytes = 0;
     }
 
+    /// Replace the visible prompt cells on the final row while retaining its
+    /// hidden terminal controls, then append another prompt line.
+    pub(crate) fn replace_prompt_text(&mut self, replacement: Self) {
+        self.units.retain(|unit| unit.hidden);
+        for unit in &mut self.units {
+            unit.width = 0;
+            unit.bytes = 0;
+        }
+        self.width = 0;
+        self.point = 0;
+        self.point_bytes = 0;
+        self.prompt_bytes = 0;
+        self.append(replacement);
+    }
+
+    /// The prompt bytes represented by this display line.
+    pub(crate) fn rendered_text(&self) -> String {
+        let mut text = self.prefix.clone();
+        for unit in &self.units {
+            text.push_str(&unit.text);
+        }
+        text
+    }
+
     pub(crate) fn append(&mut self, other: Self) {
         if !other.prefix.is_empty() {
             self.finish_prompt_line(&other.prefix);

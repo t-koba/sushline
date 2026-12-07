@@ -3077,6 +3077,36 @@ fn temporary_message_on_multiline_prompt_preserves_banner_and_restores_input() {
 }
 
 #[test]
+fn temporary_message_keeps_multiline_prompt_terminal_resets() {
+    for horizontal in [false, true] {
+        let mut editor = editor(24);
+        if horizontal {
+            editor
+                .load_inputrc_str("set horizontal-scroll-mode on")
+                .unwrap();
+        }
+        let output = editor.terminal_mut().capture_output();
+        let prompt = Prompt::new("\x01\x1b[31m\x02BANNER\r\n\x01\x1b[0m\x02prompt> ");
+        let mut read = editor.start_read_line(prompt, &mut ()).unwrap();
+        assert_eq!(read.feed(bytes(b"ab"), &mut ()).unwrap(), Poll::Pending);
+
+        read.set_message("working").unwrap();
+        let visible = output.lock().unwrap().clone();
+        assert!(
+            visible.contains("\x1b[31mBANNER\r\n\x1b[0mworkingab"),
+            "horizontal={horizontal}, output={visible:?}"
+        );
+
+        read.clear_message().unwrap();
+        assert!(output.lock().unwrap().ends_with("\x1b[0mprompt> ab"));
+        assert_eq!(
+            read.feed(bytes(b"cd\r"), &mut ()).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"abcd".to_vec()))
+        );
+    }
+}
+
+#[test]
 fn temporary_message_clear_restores_prompt_and_preserves_continued_input() {
     let mut editor = editor(24);
     let output = editor.terminal_mut().capture_output();

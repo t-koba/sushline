@@ -206,6 +206,17 @@ where
             let width = visible_width(&indicator);
             return (indicator, width);
         }
+        if let Some(message) = state.display.message.as_ref() {
+            // Replace only visible prompt text on the current row. Retaining
+            // hidden terminal controls prevents earlier-line styling from
+            // leaking when its reset is in the replaced prompt segment.
+            let width = message.width();
+            let mut prompt = self.prompt_line(state);
+            prompt.replace_prompt_text(message.horizontal_line());
+            let prompt = prompt.rendered_text();
+            let width = self.prompt_geometry_width(state, &prompt, width);
+            return (prompt, width);
+        }
         let mode = self.mode_prompt();
         let decorations = self.prompt_decorations(state);
         let prefix_width = mode.width() + last_line_width(&decorations);
@@ -214,18 +225,6 @@ where
             mode.visible(),
             crate::buffer::escape_raw_marker(state.prompt.visible())
         );
-        if let Some(message) = state.display.message.as_ref() {
-            // A transient message replaces only the prompt on the current
-            // input row. Keep earlier prompt rows (such as a banner) in place.
-            let width = message.width();
-            let message = crate::buffer::escape_raw_marker(message.visible());
-            let prompt = match prompt.rfind('\n') {
-                Some(newline) => format!("{}{message}", &prompt[..=newline]),
-                None => message,
-            };
-            let width = self.prompt_geometry_width(state, &prompt, width);
-            return (prompt, width);
-        }
         let prompt_width = self.prompt_geometry_width(
             state,
             &prompt,
@@ -248,6 +247,15 @@ where
         decorations
     }
 
+    fn prompt_line(&self, state: &EditorState) -> horizontal::DisplayLine {
+        // Parse the raw mode Prompt separately, just like the normal Prompt:
+        // marker-stripped output loses the hidden spans' cell annotations.
+        let mut line = self.mode_prompt().horizontal_line();
+        line.push_prompt_text(&self.prompt_decorations(state));
+        line.append(state.prompt.horizontal_line());
+        line
+    }
+
     fn horizontal_prompt(&self, state: &EditorState) -> horizontal::DisplayLine {
         if let Some((prompt, _)) = active_search_prompt(state) {
             return horizontal_search_prompt_line(&prompt);
@@ -258,14 +266,10 @@ where
             line.push_prompt_text(&indicator);
             return line;
         }
+        let mut line = self.prompt_line(state);
         if let Some(message) = state.display.message.as_ref() {
-            return message.horizontal_line();
+            line.replace_prompt_text(message.horizontal_line());
         }
-        // Parse the raw mode Prompt separately, just like the normal Prompt:
-        // marker-stripped output loses the hidden spans' cell annotations.
-        let mut line = self.mode_prompt().horizontal_line();
-        line.push_prompt_text(&self.prompt_decorations(state));
-        line.append(state.prompt.horizontal_line());
         line
     }
 

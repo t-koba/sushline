@@ -2334,6 +2334,83 @@ fn history_files_preserve_embedded_nul_bytes() {
 }
 
 #[test]
+fn timestamp_marker_option_applies_to_full_range_and_capped_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    let custom = HistoryReadOptions {
+        timestamp_marker: Some(b'!'),
+        ..Default::default()
+    };
+    let assert_custom = |history: &History| {
+        assert_eq!(history.entries().len(), 1);
+        assert_eq!(history.entries()[0].line_bytes, b"bang-entry");
+        assert_eq!(
+            history.entries()[0].timestamp.as_deref(),
+            Some(b"!1700000000" as &[u8])
+        );
+    };
+
+    fs::write(&path, b"!1700000000\nbang-entry\n").unwrap();
+    let full = History::read_file_with_options(&path, custom).unwrap();
+    assert_custom(&full);
+    assert_eq!(full.entries()[0].timestamp_seconds(), None);
+    assert_eq!(full.entries()[0].gnu_timestamp_seconds(b'!'), 1_700_000_000);
+    let range = History::read_file_range_with_options(&path, 0, None, custom).unwrap();
+    assert_custom(&range);
+    let mut capped = History::new();
+    capped
+        .load_file_with_options(&path, Some(1), custom)
+        .unwrap();
+    assert_custom(&capped);
+    let mut capped_range = History::new();
+    capped_range
+        .load_file_range_with_options(&path, 0, None, Some(1), custom)
+        .unwrap();
+    assert_custom(&capped_range);
+
+    fs::write(&path, b"!1700000000\nbang-one\nbang-two\n").unwrap();
+    let joined = HistoryReadOptions {
+        multiline: HistoryMultiline::Joined,
+        timestamp_marker: Some(b'!'),
+        ..Default::default()
+    };
+    let mut joined_capped = History::new();
+    joined_capped
+        .load_file_with_options(&path, Some(1), joined)
+        .unwrap();
+    assert_eq!(joined_capped.entries().len(), 1);
+    assert_eq!(joined_capped.entries()[0].line_bytes, b"bang-one\nbang-two");
+    assert_eq!(
+        joined_capped.entries()[0].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+
+    fs::write(&path, b"#1700000000\nhash-entry\n").unwrap();
+    let default = History::read_file_with_options(&path, HistoryReadOptions::default()).unwrap();
+    assert_eq!(default.entries().len(), 1);
+    assert_eq!(default.entries()[0].line_bytes, b"hash-entry");
+    assert_eq!(
+        default.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+    let zero_marker = History::read_file_with_options(
+        &path,
+        HistoryReadOptions {
+            timestamp_marker: Some(0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(zero_marker.entries(), default.entries());
+    let mismatched = History::read_file_with_options(&path, custom).unwrap();
+    assert_eq!(mismatched.entries().len(), 2);
+    assert_eq!(mismatched.entries()[0].line_bytes, b"#1700000000");
+    assert_eq!(mismatched.entries()[0].timestamp, None);
+    assert_eq!(mismatched.entries()[1].line_bytes, b"hash-entry");
+    assert_eq!(mismatched.entries()[1].timestamp, None);
+}
+
+#[test]
 fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");

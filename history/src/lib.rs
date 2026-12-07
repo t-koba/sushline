@@ -11,8 +11,8 @@ pub use backend::HistoryBackend;
 use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
-/// The marker that begins a timestamp record.
-const TIMESTAMP_MARKER: u8 = b'#';
+/// Default marker for history timestamp records.
+const DEFAULT_TIMESTAMP_MARKER: u8 = b'#';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// HistoryEntry.
@@ -64,16 +64,18 @@ impl HistoryEntry {
             .map(|bytes| String::from_utf8_lossy(bytes))
     }
 
-    /// The seconds the entry's timestamp record carries.
+    /// The seconds the entry's timestamp record carries when it uses the
+    /// default `#` marker.
     ///
-    /// The record's bytes are the `#`-plus-digits form the reader recognizes,
-    /// and the seconds are the number that follows the `#`, read the way
-    /// the C library's number conversion reads it: the whitespace that
+    /// The record's bytes are the default `#`-plus-digits form the reader
+    /// recognizes, and the seconds are the number that follows the marker, parsed
+    /// with the C library's number conversion: the whitespace that
     /// conversion skips, an optional sign, then a decimal prefix. Missing
     /// digits or a value outside `i64` yields `None`. Parsing operates over
     /// the raw ASCII bytes before the first NUL with the existing
     /// C `strtol`-prefix rules, so invalid UTF-8 after the digit prefix does
-    /// not change the value.
+    /// not change the value. For entries read with a non-default marker, use
+    /// [`Self::gnu_timestamp_seconds`] with that marker.
     ///
     /// GNU's function reports the absence of a time as zero, so there a
     /// record whose time is the epoch cannot be told from a record without
@@ -86,7 +88,7 @@ impl HistoryEntry {
     /// comment character before calling `strtol`.
     pub fn timestamp_seconds(&self) -> Option<i64> {
         let bytes = self.gnu_timestamp_bytes()?;
-        let digits = bytes.strip_prefix(&[TIMESTAMP_MARKER])?;
+        let digits = bytes.strip_prefix(&[DEFAULT_TIMESTAMP_MARKER])?;
         parse_seconds(digits)
     }
 
@@ -187,8 +189,9 @@ pub enum HistoryDirection {
 pub enum HistoryMultiline {
     /// Each physical line is an entry of its own. This is GNU's default:
     /// `history_multiline_entries` is 0 unless the caller changes it. A
-    /// leading `#`-plus-digits line selects timestamped-file format; later
-    /// marker lines in that format delimit records. In a file whose first
+    /// leading selected-marker-plus-digits line selects timestamped-file
+    /// format; the default marker is `#`. The selected marker comes from
+    /// [`HistoryReadOptions::timestamp_marker`]. In a file whose first
     /// physical line is a command, later marker-looking lines are command text,
     /// matching the pinned GNU 8.3 full-file fixture.
     #[default]
@@ -235,15 +238,19 @@ pub enum HistoryRangePolicy {
     GnuReadline83,
 }
 
-/// Read-side history-file policies. Defaults preserve NUL bytes and group one
-/// entry per physical line, with GNU Readline 8.3 patch-level-6 range
-/// selection. These options do not affect file writing.
+/// Read-side history-file policies. Defaults preserve NUL bytes, use the
+/// `#` timestamp marker, group one entry per physical line, and use the GNU
+/// Readline 8.3 patch-level-6 range selection. These options do not affect
+/// file writing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HistoryReadOptions {
     /// How physical command lines are grouped into entries.
     pub multiline: HistoryMultiline,
     /// How embedded NUL bytes are handled before interpreting each line.
     pub nul_policy: HistoryNulPolicy,
+    /// Marker used to recognize timestamp records. `None` and `Some(0)` use
+    /// the default `#`; a nonzero byte selects a different marker.
+    pub timestamp_marker: Option<u8>,
     /// How equal/reversed range bounds select lines. Ignored by full-file APIs.
     pub range_policy: HistoryRangePolicy,
 }
@@ -600,9 +607,11 @@ impl History {
 
     /// Add time.
     ///
-    /// The value is the timestamp record's bytes, the `#`-plus-digits form the
-    /// reader recognizes and GNU writes, so a history written with
-    /// timestamps is a history the reader reads back with its timestamps.
+    /// The value is the timestamp record's bytes. The default reader recognizes
+    /// `#`-plus-digits, while [`HistoryReadOptions::timestamp_marker`] selects
+    /// another marker for reads. Timestamped writes preserve those bytes; the
+    /// reader interprets them as metadata only when the file's first physical
+    /// line selects timestamped format with the matching marker.
     pub fn add_time(&mut self, timestamp: impl Into<String>) -> bool {
         self.add_time_bytes(timestamp.into().into_bytes())
     }

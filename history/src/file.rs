@@ -95,9 +95,10 @@ impl History {
     /// The policy decides how the file's physical lines are grouped into
     /// entries; the default groups one entry per physical line, which is
     /// GNU's default `history_multiline_entries` mode. The file's first
-    /// physical line selects its format: later `#`-plus-digits lines are
-    /// timestamp records only when the file begins with such a record;
-    /// otherwise they are command text, as in GNU History.
+    /// physical line selects its format: later lines beginning with the
+    /// selected marker and a digit are timestamp records only when the file
+    /// begins with such a record; otherwise they are command text. The default
+    /// marker is `#`; see [`HistoryReadOptions::timestamp_marker`].
     pub fn read_file_with_multiline(
         path: impl AsRef<Path>,
         multiline: HistoryMultiline,
@@ -115,7 +116,8 @@ impl History {
     ///
     /// Format selection follows [`Self::read_file_with_multiline`], after the
     /// NUL policy is applied to each completed physical line. The range policy
-    /// is ignored for full-file reads and loads.
+    /// is ignored for full-file reads and loads; `timestamp_marker` controls
+    /// which record prefix is recognized.
     pub fn read_file_with_options(
         path: impl AsRef<Path>,
         options: HistoryReadOptions,
@@ -243,11 +245,14 @@ impl History {
         let file = fs::File::open(path)?;
         let records = match (options.multiline, max_entries) {
             (HistoryMultiline::PerLine, Some(limit)) => {
-                read_history_suffix(file, limit, options.nul_policy)?
+                read_history_suffix(file, limit, options.nul_policy, options.timestamp_marker)?
             }
-            (HistoryMultiline::Joined, Some(limit)) => {
-                read_history_joined_suffix(file, limit, options.nul_policy)?
-            }
+            (HistoryMultiline::Joined, Some(limit)) => read_history_joined_suffix(
+                file,
+                limit,
+                options.nul_policy,
+                options.timestamp_marker,
+            )?,
             _ => read_history_records(file, options)?,
         };
         self.import_records(records, max_entries);
@@ -744,7 +749,14 @@ fn read_history_range_records(
     let limit = to
         .filter(|to| gnu_edge || *to >= from)
         .map(|_| from.saturating_add(count));
-    let blocks = read_history_blocks(file, from, limit, options.nul_policy, gnu_edge)?;
+    let blocks = read_history_blocks(
+        file,
+        from,
+        limit,
+        options.nul_policy,
+        options.timestamp_marker,
+        gnu_edge,
+    )?;
     Ok(group_history_blocks(
         &blocks,
         options.multiline,
@@ -936,8 +948,8 @@ fn unique_tmp_path(base: &Path, nonce: u64) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn is_timestamp_record(line: &[u8]) -> bool {
-    line.len() >= 2 && line[0] == super::TIMESTAMP_MARKER && line[1].is_ascii_digit()
+fn is_timestamp_record(line: &[u8], marker: u8) -> bool {
+    line.len() >= 2 && line[0] == marker && line[1].is_ascii_digit()
 }
 
 fn write_entry(
@@ -957,7 +969,14 @@ fn read_history_records(
     file: fs::File,
     options: HistoryReadOptions,
 ) -> io::Result<Vec<HistoryFileRecord>> {
-    let blocks = read_history_blocks(file, 0, None, options.nul_policy, false)?;
+    let blocks = read_history_blocks(
+        file,
+        0,
+        None,
+        options.nul_policy,
+        options.timestamp_marker,
+        false,
+    )?;
     Ok(group_history_blocks(&blocks, options.multiline, None))
 }
 
@@ -983,6 +1002,7 @@ enum HistoryLine<'a> {
 fn scan_history_lines(
     file: fs::File,
     nul_policy: HistoryNulPolicy,
+    timestamp_marker: Option<u8>,
     mut visit: impl FnMut(HistoryLine<'_>) -> bool,
 ) -> io::Result<()> {
     // Match GNU read_history_range rejecting non-regular descriptors after
@@ -998,6 +1018,9 @@ fn scan_history_lines(
     let mut line = Vec::new();
     let mut first_line = true;
     let mut timestamped_file = false;
+    let timestamp_marker = timestamp_marker
+        .filter(|&marker| marker != 0)
+        .unwrap_or(super::DEFAULT_TIMESTAMP_MARKER);
     loop {
         #[cfg(test)]
         tests::check_read_error()?;
@@ -1017,7 +1040,7 @@ fn scan_history_lines(
         }
         // GNU chooses the format from its first physical line. Invalid UTF-8
         // in timestamp metadata must not turn a delimiter into command text.
-        let timestamp_record = is_timestamp_record(&line);
+        let timestamp_record = is_timestamp_record(&line, timestamp_marker);
         if first_line {
             timestamped_file = timestamp_record;
             first_line = false;
@@ -1040,11 +1063,12 @@ fn read_history_blocks(
     command_start: usize,
     command_limit: Option<usize>,
     nul_policy: HistoryNulPolicy,
+    timestamp_marker: Option<u8>,
     stop_at_start_timestamp: bool,
 ) -> io::Result<Vec<HistoryBlock>> {
     let mut blocks: Vec<HistoryBlock> = Vec::new();
     let mut command_lines = 0usize;
-    scan_history_lines(file, nul_policy, |line| {
+    scan_history_lines(file, nul_policy, timestamp_marker, |line| {
         let line = match line {
             HistoryLine::Timestamp(timestamp) => {
                 // In the pinned GNU edge fixtures, a delimiter at FROM ends
@@ -1096,10 +1120,11 @@ fn read_history_suffix(
     file: fs::File,
     limit: usize,
     nul_policy: HistoryNulPolicy,
+    timestamp_marker: Option<u8>,
 ) -> io::Result<Vec<HistoryFileRecord>> {
     let mut suffix = VecDeque::new();
     let mut pending_timestamp = None;
-    scan_history_lines(file, nul_policy, |line| {
+    scan_history_lines(file, nul_policy, timestamp_marker, |line| {
         match line {
             HistoryLine::Timestamp(timestamp) => pending_timestamp = Some(timestamp),
             HistoryLine::Command(line) if !line.is_empty() => {
@@ -1118,13 +1143,14 @@ fn read_history_joined_suffix(
     file: fs::File,
     limit: usize,
     nul_policy: HistoryNulPolicy,
+    timestamp_marker: Option<u8>,
 ) -> io::Result<Vec<HistoryFileRecord>> {
     let mut suffix = VecDeque::new();
     let mut joined = Vec::new();
     let mut timestamp = None;
     // Byte length alone cannot distinguish one plain blank line from no lines.
     let mut started = false;
-    scan_history_lines(file, nul_policy, |line| {
+    scan_history_lines(file, nul_policy, timestamp_marker, |line| {
         // Still validate and scan to EOF, but retain no payload for a zero cap.
         if limit == 0 {
             return true;

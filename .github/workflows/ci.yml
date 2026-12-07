@@ -1466,6 +1466,19 @@ jobs:
               "gnu_entries": gnu_lines,
           }, separators=(",", ":")))
           PYCOMPARE
+      - name: Measure pinned History tokenize and argument fixtures
+        run: bash .github/scripts/history-tokenize.sh primary
+      - name: Compare pinned History tokenize report with Rust word selection
+        run: |
+          set -euo pipefail
+          # The word-selection report carries the pinned library's measured
+          # tokenize and argument answers; the Rust differential compares the
+          # library APIs with those measured bytes at runtime. History word
+          # handling only, not shell parsing or glob expansion.
+          SUSHLINE_HISTORY_TOKENIZE_REPORT=/tmp/history_tokenize_primary.out \
+            cargo test -p sushline-history --test history \
+            pinned_history_tokenize_and_arg_extract_match_measured_c_library \
+            -- --exact --nocapture
       - name: Measure the pinned release's history timestamp rule
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: |

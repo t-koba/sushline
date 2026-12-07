@@ -612,21 +612,26 @@ makes the lines that follow a timestamp record one entry, which is GNU's mode 1
 for a file in GNU's timestamp format. In the pinned GNU 8.3 timestamped
 joined-range fixture, selecting only the blank physical command line returns
 an untimestamped empty entry in both
-Sushline and GNU for `(1,1)` and `(1,2)`. With the default `#` marker, both
-select timestamped format from the first physical line. In guarded GNU 8.3-p6
-direct-History fixtures, setting `history_comment_char` to `!` made `!` records
-metadata and a `#` record command text; a later `!` record was also metadata
-after a plain first command line. Sushline recognizes explicitly selected
-non-default markers throughout the file, while retaining first-line selection
-for default `#`. The options-based readers assign a generated
-`<marker><current Unix seconds>` timestamp to entries without an explicit
-record for such a marker, matching the guarded `!` fixture for a plain-only
-file and `plain-first\n!1700000000\nbang-later\n`. These are fixture-scoped
-claims, not a general GNU compatibility guarantee. The writer emits a record
-before an entry that carries one, so a timestamp-enabled write can begin with
-a command line and hold a record later. With the default `#` marker, a later
-`#` record in that plain-first file is command text; an explicitly selected
-non-default marker can recognize later records as described above.
+Sushline and GNU for `(1,1)` and `(1,2)`. With implicit/default `#`, a
+first-line timestamp selects timestamped format in both.
+
+Guarded GNU 8.3-p6 direct-History fixtures show that explicitly selecting `!`
+recognizes `!` records as metadata and leaves `#` records as command text,
+including a later `!` record after a plain-first command. A separate
+`plain-first\n#1700000000\nhash-later\n` fixture distinguishes the implicit
+zero marker from explicit `#`: zero leaves the `#` line as a third command
+with empty timestamps, while explicit `#` yields two entries, a generated
+`#<seconds>` timestamp on `plain-first`, and the literal `#1700000000`
+timestamp on `hash-later`. Sushline's options readers retain first-line format
+selection for implicit `None`/`Some(0)` and recognize explicitly selected
+nonzero markers, including `#`, throughout the file. They generate
+`<marker><current Unix seconds>` for entries without an explicit timestamp
+record when the marker is explicit, matching the guarded `!` and `#` cases.
+These are fixture-scoped observations, not a general GNU compatibility
+guarantee. Writers emit a record before an entry that carries one, so a
+timestamp-enabled write can begin with a command line and hold a timestamp
+record later. With the implicit/default marker that later `#` is command text;
+explicitly selecting `#` recognizes it as timestamp metadata.
 `read_file`/`load_file` and their range variants take the default; the
 `read_file_with_multiline`, `load_file_with_multiline`,
 `read_file_range_with_multiline` and `load_file_range_with_multiline` entry

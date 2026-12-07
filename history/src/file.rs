@@ -94,12 +94,14 @@ impl History {
     ///
     /// The policy decides how the file's physical lines are grouped into
     /// entries; the default groups one entry per physical line, which is
-    /// GNU's default `history_multiline_entries` mode. With the default `#`
-    /// marker, the first physical line selects timestamped-file format and
-    /// later `#` records delimit entries only in that format. An explicitly
-    /// selected non-default marker is recognized throughout the file, including
-    /// after an initial command line, matching the guarded GNU 8.3-p6 `!`
-    /// fixture. The options-taking readers then assign a generated
+    /// GNU's default `history_multiline_entries` mode. With the implicit `#`
+    /// marker (`None`/`Some(0)`), the first physical line selects
+    /// timestamped-file format and later `#` records delimit entries only in
+    /// that format. An explicitly selected marker (`Some(b'#')` or another
+    /// nonzero marker) is recognized throughout the file, including after an
+    /// initial command line, matching the guarded GNU 8.3-p6 `!` and explicit-`#`
+    /// fixtures for `plain-first\n<marker>1700000000\n<later>\n`. The
+    /// options-taking readers then assign a generated
     /// `<marker><current Unix seconds>` timestamp to entries without an
     /// explicit record; see [`HistoryReadOptions::timestamp_marker`].
     pub fn read_file_with_multiline(
@@ -121,8 +123,9 @@ impl History {
     /// NUL policy is applied to each completed physical line. The range policy
     /// is ignored for full-file reads and loads; `timestamp_marker` controls
     /// which record prefix is recognized and, for an explicitly selected
-    /// non-default marker, which generated `<marker><current Unix seconds>`
-    /// timestamps fill entries without an explicit record.
+    /// marker (`Some(b'#')` or another nonzero marker), which generated
+    /// `<marker><current Unix seconds>` timestamps fill entries without an
+    /// explicit record.
     pub fn read_file_with_options(
         path: impl AsRef<Path>,
         options: HistoryReadOptions,
@@ -955,13 +958,14 @@ fn is_timestamp_record(line: &[u8], marker: u8) -> bool {
     line.len() >= 2 && line[0] == marker && line[1].is_ascii_digit()
 }
 
-/// The explicitly selected non-default timestamp marker that enables generated
-/// timestamps, or `None` for the default `#` behavior. `None`, `Some(0)` and
-/// explicit `Some(b'#')` all keep the existing no-timestamp result for command
-/// lines without an explicit record.
-fn explicit_custom_marker(timestamp_marker: Option<u8>) -> Option<u8> {
+/// The explicitly selected timestamp marker that enables generated
+/// timestamps, or `None` for the implicit default `#` behavior. `None` and
+/// `Some(0)` keep the existing no-timestamp result for command lines without
+/// an explicit record; any other `Some(marker)` (including explicit
+/// `Some(b'#')`) generates `<marker><current Unix seconds>` records.
+fn explicit_timestamp_marker(timestamp_marker: Option<u8>) -> Option<u8> {
     match timestamp_marker {
-        Some(marker) if marker != 0 && marker != super::DEFAULT_TIMESTAMP_MARKER => Some(marker),
+        Some(marker) if marker != 0 => Some(marker),
         _ => None,
     }
 }
@@ -981,11 +985,11 @@ fn generated_timestamp_record(marker: u8, now: u64) -> Vec<u8> {
 }
 
 /// Assign a generated `<marker><current Unix seconds>` record to every entry
-/// without an explicit timestamp when a non-default marker was explicitly
-/// selected. Default `#`, `None`/`Some(0)` and explicit `Some(b'#')` keep
+/// without an explicit timestamp when a marker was explicitly selected
+/// (`Some(b'#')` or another nonzero marker). Implicit `None`/`Some(0)` keeps
 /// `None`.
 fn fill_missing_timestamps(records: &mut [HistoryFileRecord], timestamp_marker: Option<u8>) {
-    let Some(marker) = explicit_custom_marker(timestamp_marker) else {
+    let Some(marker) = explicit_timestamp_marker(timestamp_marker) else {
         return;
     };
     if !records.iter().any(|(_, timestamp)| timestamp.is_none()) {
@@ -1067,6 +1071,7 @@ fn scan_history_lines(
     let mut line = Vec::new();
     let mut first_line = true;
     let mut timestamped_file = false;
+    let explicit_marker = timestamp_marker.is_some_and(|marker| marker != 0);
     let timestamp_marker = timestamp_marker
         .filter(|&marker| marker != 0)
         .unwrap_or(super::DEFAULT_TIMESTAMP_MARKER);
@@ -1087,18 +1092,17 @@ fn scan_history_lines(
         {
             line.truncate(index);
         }
-        // The default `#` marker selects timestamped format from the first
-        // physical line. The guarded p6 `!` fixture recognizes an explicitly
-        // selected non-default marker later in a plain-first file as well.
-        // Invalid UTF-8 in timestamp metadata must not turn a delimiter into
-        // command text.
+        // The implicit `#` marker (`None`/`Some(0)`) selects timestamped
+        // format from the first physical line. The guarded p6 `!` and
+        // explicit-`#` fixtures recognize an explicitly selected marker later
+        // in a plain-first file as well. Invalid UTF-8 in timestamp metadata
+        // must not turn a delimiter into command text.
         let timestamp_record = is_timestamp_record(&line, timestamp_marker);
         if first_line {
             timestamped_file = timestamp_record;
             first_line = false;
         }
-        let marker_is_timestamp = timestamp_record
-            && (timestamp_marker != super::DEFAULT_TIMESTAMP_MARKER || timestamped_file);
+        let marker_is_timestamp = timestamp_record && (explicit_marker || timestamped_file);
         let keep_scanning = if marker_is_timestamp {
             visit(HistoryLine::Timestamp(line.clone()))
         } else {

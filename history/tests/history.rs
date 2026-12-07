@@ -2464,25 +2464,137 @@ fn custom_marker_assigns_generated_timestamps_to_plain_commands() {
         after,
     );
 
-    // Explicit `Some(b'#')` keeps the default no-timestamp result and the
-    // default read leaves plain commands untimestamped.
+    // Explicit `Some(b'#')` also generates `<marker><current Unix seconds>`
+    // timestamps for plain commands without an explicit record; the implicit
+    // default read leaves them untimestamped.
     let explicit_hash = HistoryReadOptions {
         timestamp_marker: Some(b'#'),
         ..Default::default()
     };
+    let before = current_unix_seconds_for_marker_tests();
     let hashed = History::read_file_with_options(&path, explicit_hash).unwrap();
-    assert!(
-        hashed
-            .entries()
-            .iter()
-            .all(|entry| entry.timestamp.is_none())
-    );
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(hashed.entries().len(), 2);
+    assert_eq!(hashed.entries()[0].line_bytes, b"plain-one");
+    assert_eq!(hashed.entries()[1].line_bytes, b"plain-two");
+    for entry in hashed.entries() {
+        assert_generated_marker_timestamp(entry.timestamp.as_deref(), b'#', before, after);
+    }
     let default = History::read_file(&path).unwrap();
     assert!(
         default
             .entries()
             .iter()
             .all(|entry| entry.timestamp.is_none())
+    );
+}
+
+#[test]
+fn explicit_hash_marker_recognizes_records_after_a_plain_first_line() {
+    // Guarded GNU History 8.3 patch-level-6 observation for the exact
+    // `plain-first\n#1700000000\nhash-later\n` fixture: with
+    // `history_comment_char` left at zero the file reads as three commands
+    // (`plain-first`, `#1700000000`, `hash-later`) with empty timestamp
+    // strings, while explicitly setting it to `#` reads as two entries
+    // (`plain-first` with a generated `#<decimal-seconds>` timestamp and
+    // `hash-later` with the literal `#1700000000` record). The implicit
+    // `None`/`Some(0)` readers keep the three-command result; the explicit
+    // `Some(b'#')` readers below exercise full, ranged, and capped option
+    // reads.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    fs::write(&path, b"plain-first\n#1700000000\nhash-later\n").unwrap();
+
+    for options in [
+        HistoryReadOptions::default(),
+        HistoryReadOptions {
+            timestamp_marker: Some(0),
+            ..Default::default()
+        },
+    ] {
+        let control = History::read_file_with_options(&path, options).unwrap();
+        assert_eq!(control.entries().len(), 3);
+        assert_eq!(control.entries()[0].line_bytes, b"plain-first");
+        assert_eq!(control.entries()[1].line_bytes, b"#1700000000");
+        assert_eq!(control.entries()[2].line_bytes, b"hash-later");
+        assert!(
+            control
+                .entries()
+                .iter()
+                .all(|entry| entry.timestamp.is_none())
+        );
+    }
+
+    let explicit_hash = HistoryReadOptions {
+        timestamp_marker: Some(b'#'),
+        ..Default::default()
+    };
+    let before = current_unix_seconds_for_marker_tests();
+    let full = History::read_file_with_options(&path, explicit_hash).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(full.entries().len(), 2);
+    assert_eq!(full.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(full.entries()[0].timestamp.as_deref(), b'#', before, after);
+    assert_eq!(full.entries()[1].line_bytes, b"hash-later");
+    assert_eq!(
+        full.entries()[1].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+
+    let before = current_unix_seconds_for_marker_tests();
+    let range_first =
+        History::read_file_range_with_options(&path, 0, Some(1), explicit_hash).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(range_first.entries().len(), 1);
+    assert_eq!(range_first.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(
+        range_first.entries()[0].timestamp.as_deref(),
+        b'#',
+        before,
+        after,
+    );
+
+    let range_second =
+        History::read_file_range_with_options(&path, 1, None, explicit_hash).unwrap();
+    assert_eq!(range_second.entries().len(), 1);
+    assert_eq!(range_second.entries()[0].line_bytes, b"hash-later");
+    assert_eq!(
+        range_second.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+
+    let before = current_unix_seconds_for_marker_tests();
+    let mut capped = History::new();
+    capped
+        .load_file_with_options(&path, Some(2), explicit_hash)
+        .unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(capped.entries().len(), 2);
+    assert_eq!(capped.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(
+        capped.entries()[0].timestamp.as_deref(),
+        b'#',
+        before,
+        after,
+    );
+    assert_eq!(
+        capped.entries()[1].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+
+    let before = current_unix_seconds_for_marker_tests();
+    let mut capped_first = History::new();
+    capped_first
+        .load_file_range_with_options(&path, 0, Some(1), Some(1), explicit_hash)
+        .unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(capped_first.entries().len(), 1);
+    assert_eq!(capped_first.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(
+        capped_first.entries()[0].timestamp.as_deref(),
+        b'#',
+        before,
+        after,
     );
 }
 
@@ -2673,8 +2785,9 @@ fn timestamp_marker_option_applies_to_full_range_and_capped_loads() {
         before,
         after,
     );
-    // Explicit `Some(b'#')` keeps the default no-timestamp result, as does
-    // `None`/`Some(0)`; only a non-default marker generates timestamps.
+    // Explicit `Some(b'#')` keeps the explicit `#1700000000` record here;
+    // unmarked commands under an explicitly selected marker instead carry a
+    // generated timestamp (see the explicit-`#` plain-first fixture test).
     let explicit_hash = History::read_file_with_options(
         &path,
         HistoryReadOptions {

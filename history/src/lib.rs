@@ -188,14 +188,17 @@ pub enum HistoryDirection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryMultiline {
     /// Each physical line is an entry of its own. This is GNU's default:
-    /// `history_multiline_entries` is 0 unless the caller changes it. A
-    /// With the default `#` marker, a leading marker-plus-digits line selects
-    /// timestamped-file format; later `#` lines delimit entries only in that
-    /// format. An explicitly selected non-default marker is recognized
+    /// `history_multiline_entries` is 0 unless the caller changes it. With the
+    /// implicit `#` marker (`None`/`Some(0)`), a leading
+    /// marker-plus-digits line selects timestamped-file format; later `#`
+    /// lines delimit entries only in that format. An explicitly selected
+    /// marker (`Some(b'#')` or another nonzero marker) is recognized
     /// throughout the file, including after an initial command, matching the
-    /// guarded GNU 8.3-p6 `!` fixture. Entries without an explicit record then
-    /// carry a generated `<marker><current Unix seconds>` timestamp. The
-    /// selected marker comes from [`HistoryReadOptions::timestamp_marker`].
+    /// guarded GNU 8.3-p6 `!` and explicit-`#` fixtures for
+    /// `plain-first\n<marker>1700000000\n<later>\n`. Entries without an
+    /// explicit record then carry a generated `<marker><current Unix seconds>`
+    /// timestamp. The selected marker comes from
+    /// [`HistoryReadOptions::timestamp_marker`].
     #[default]
     PerLine,
     /// The physical lines that follow a timestamp record make one entry,
@@ -251,15 +254,18 @@ pub struct HistoryReadOptions {
     /// How embedded NUL bytes are handled before interpreting each line.
     pub nul_policy: HistoryNulPolicy,
     /// Marker used to recognize timestamp records. `None` and `Some(0)` use
-    /// the default `#`, whose timestamped-file format is selected by the first
-    /// physical line. A different nonzero marker is recognized throughout the
-    /// file, including after an initial command line. When such a non-default
-    /// marker is explicitly selected, the options-based file readers assign a
-    /// generated `<marker><current Unix seconds>` byte timestamp to command
-    /// entries with no explicit record, matching the guarded GNU 8.3-p6 `!`
-    /// fixture for a plain-only file and `plain-first\n!1700000000\nbang-later\n`.
-    /// Explicit records are preserved; explicit `Some(b'#')` keeps the default
-    /// no-timestamp result for unmarked commands.
+    /// the implicit default `#`, whose timestamped-file format is selected by
+    /// the first physical line. An explicitly selected marker (`Some(b'#')`
+    /// or another nonzero marker) is recognized throughout the file, including
+    /// after an initial command line. When such a marker is explicitly
+    /// selected, the options-based file readers assign a generated
+    /// `<marker><current Unix seconds>` byte timestamp to command entries with
+    /// no explicit record, matching the guarded GNU 8.3-p6 `!` fixture for a
+    /// plain-only file and `plain-first\n!1700000000\nbang-later\n`, and the
+    /// guarded GNU 8.3-p6 explicit-`#` fixture for
+    /// `plain-first\n#1700000000\nhash-later\n` (implicit `None`/`Some(0)`
+    /// keeps three untimestamped commands there). Explicit records are
+    /// preserved.
     pub timestamp_marker: Option<u8>,
     /// How equal/reversed range bounds select lines. Ignored by full-file APIs.
     pub range_policy: HistoryRangePolicy,
@@ -620,8 +626,9 @@ impl History {
     /// The value is the timestamp record's bytes. The default reader recognizes
     /// `#`-plus-digits, while [`HistoryReadOptions::timestamp_marker`] selects
     /// another marker for reads. Timestamped writes preserve those bytes. The
-    /// default `#` marker requires the first physical line to select timestamped
-    /// format; explicitly selected non-default markers are recognized throughout
+    /// implicit `#` marker (`None`/`Some(0)`) requires the first physical line
+    /// to select timestamped format; explicitly selected markers
+    /// (`Some(b'#')` or another nonzero marker) are recognized throughout
     /// the file.
     pub fn add_time(&mut self, timestamp: impl Into<String>) -> bool {
         self.add_time_bytes(timestamp.into().into_bytes())

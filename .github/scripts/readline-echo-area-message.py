@@ -192,6 +192,22 @@ def measure(probe, expected_library, env, *, multiline=False):
     )
     accepted_bytes = bytes.fromhex(accepted_hex.decode("ascii"))
     if multiline:
+        expected_stages = (
+            ("multiline prompt", prompt_terminal, b"BANNER\r\r\nprompt> "),
+            (
+                "multiline message",
+                message_terminal,
+                b"ab\r\x1b[11@P6_ECHO_AREA_MARKER\x1b[C\x1b[C",
+            ),
+            (
+                "multiline clear",
+                clear_terminal,
+                b"\r\x1b[11Pprompt> \x1b[C\x1b[CBANNER\r\r\nprompt> ab",
+            ),
+            ("continued multiline input", final_terminal, b"cd\r\n"),
+        )
+        for stage, actual, expected in expected_stages:
+            require(actual == expected, f"Unexpected {stage} bytes: {actual!r}")
         terminal = prompt_terminal + message_terminal + clear_terminal + final_terminal
         require(accepted_bytes == b"abcd", f"Unexpected multiline accepted line: {accepted_bytes!r}")
         print(f"multiline_prompt_terminal_bytes={prompt_terminal!r}")

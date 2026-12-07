@@ -323,7 +323,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_macro_display_hook` | `Hooks::display_keyboard_macro` supplies optional text for the named macro-display command; the editor owns output. | [hooks](readline/tests/hooks.rs) |
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
-| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Sushline's per-editor `set_message`/`clear_message` methods preserve the edit buffer and restore the current prompt in focused session tests. The separate p6 PTY capture records GNU callback output; it does not prove rendered placement or full echo-area equivalence. `ReadLineSession` prompt save/restore uses an owned `SavedPrompt`. | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
+| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Sushline's per-editor `set_message`/`clear_message` methods preserve the edit buffer and restore the prompt. For the measured two-line prompt, the screen model compares the active p6 message row/cursor with Sushline; p6's captured clear redraw leaves a duplicate banner/prompt row in that model, while Sushline restores a clean prompt. This is bounded evidence, not general echo-area equivalence. `ReadLineSession` prompt save/restore uses an owned `SavedPrompt`. | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
 | `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned grouped edits and read-only `UndoRecord` views | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | Complete an active read from the host | `ReadLineSession::accept_line` immediately accepts the current bytes without keymap dispatch or consuming queued input/events; this is a Rust host operation, not a binding to `rl_done` | [sessions](readline/tests/session.rs) |
 | `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
@@ -567,12 +567,19 @@ no-redisplay `rl_message` emits
 a forced update emits `b'P6_ECHO_AREA_MARKERab'`; and `rl_clear_message` plus
 forced update emits
 `b'\r\x1b[11Pprompt> \x1b[C\x1b[Cprompt> ab'`. Continued `cd` input is
-accepted as `b'abcd'` (`61626364`). These are GNU observations, not a
-comparison with Sushline terminal bytes or proof of where a terminal renders
-the marker. Separate Sushline session tests verify that `set_message` preserves
-the edit buffer, `clear_message` restores the prompt, and further input is
-accepted. The below-line message methods remain distinct; no byte-identical or
-all-layout equivalence is claimed.
+accepted as `b'abcd'` (`61626364`). A separate multi-line prompt capture records
+`b'BANNER\r\r\nprompt> '` initially, then
+`b'ab\r\x1b[11@P6_ECHO_AREA_MARKER\x1b[C\x1b[C'` for the message,
+`b'\r\x1b[11Pprompt> \x1b[C\x1b[CBANNER\r\r\nprompt> ab'` when cleared,
+and accepts the same `b'abcd'`. The repository's terminal-screen model renders
+the active-message capture as `BANNER` above `P6_ECHO_AREA_MARKERab`, with the
+same row and cursor as Sushline. Applying the same model to p6's clear bytes
+leaves `prompt> abBANNER` on the old row and draws another `prompt> ab` below;
+Sushline instead clears the marker and restores the prompt below the banner.
+This bounded rendering is a model of captured PTY bytes, not a device
+observation or a claim of general terminal equivalence. The below-line message
+methods remain distinct; no byte-identical or all-layout equivalence is
+claimed.
 Active history-search feedback takes display precedence while the message remains
 stored and reappears when search ends. Restoring the prompt leaves the message
 visible until it is cleared; `CommandEditor::message` and

@@ -1,4 +1,7 @@
 mod common;
+#[allow(dead_code)]
+#[path = "oracle/screen.rs"]
+mod screen;
 
 use common::MemoryTerminal;
 use readline::{
@@ -3013,6 +3016,64 @@ fn saved_prompt_and_temporary_message_restore_without_changing_the_line() {
         assert!(output.ends_with("> abc\r\n"));
         assert!(!output.ends_with("temporary> abc\r\n"));
     }
+}
+
+#[test]
+fn temporary_message_on_multiline_prompt_preserves_banner_and_restores_input() {
+    let mut editor = editor(24);
+    editor.terminal_mut().trace_screen_ops = true;
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("BANNER\r\nprompt> "), &mut ())
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"ab"), &mut ()).unwrap(), Poll::Pending);
+
+    let render = |output: &str| {
+        let mut screen = screen::Screen::new(24, 80);
+        screen.feed(output.as_bytes());
+        screen
+    };
+    let initial = output.lock().unwrap().clone();
+    let initial = render(&initial);
+    let mut p6 = screen::Screen::new(24, 80);
+    p6.feed(b"BANNER\r\r\nprompt> ab");
+    assert_eq!(initial.rows_text(), p6.rows_text());
+    assert_eq!(initial.cursor(), p6.cursor());
+
+    read.set_message("P6_ECHO_AREA_MARKER").unwrap();
+    let message = output.lock().unwrap().clone();
+    let message = render(&message);
+    p6.feed(b"\r\x1b[11@P6_ECHO_AREA_MARKER\x1b[C\x1b[C");
+    assert_eq!(message.rows_text(), p6.rows_text());
+    assert_eq!(message.cursor(), p6.cursor());
+    assert_eq!(message.rows_text()[0], "BANNER");
+    assert_eq!(message.rows_text()[1], "P6_ECHO_AREA_MARKERab");
+
+    read.clear_message().unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"ab");
+    let cleared = output.lock().unwrap().clone();
+    let cleared = render(&cleared);
+    // The measured p6 clear bytes redraw the banner after the prompt on the
+    // old row, then print another prompt on the next row. Keep the screen
+    // capture visible here rather than claiming that redraw is equivalent.
+    p6.feed(b"\r\x1b[11Pprompt> \x1b[C\x1b[CBANNER\r\r\nprompt> ab");
+    assert_eq!(p6.rows_text()[0], "BANNER");
+    assert_eq!(p6.rows_text()[1], "prompt> abBANNER");
+    assert_eq!(p6.rows_text()[2], "prompt> ab");
+    assert_eq!(p6.cursor(), (2, 10));
+    assert_eq!(cleared.rows_text()[0], "BANNER");
+    assert_eq!(cleared.rows_text()[1], "prompt> ab");
+    assert_eq!(cleared.cursor(), (1, 10));
+    assert!(!cleared.shows("P6_ECHO_AREA_MARKER"));
+
+    assert_eq!(
+        read.feed(bytes(b"cd\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abcd".to_vec()))
+    );
+    let accepted = output.lock().unwrap().clone();
+    let accepted = render(&accepted);
+    assert_eq!(accepted.rows_text()[0], "BANNER");
+    assert!(accepted.shows("prompt> abcd"));
 }
 
 #[test]

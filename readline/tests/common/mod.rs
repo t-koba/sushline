@@ -32,6 +32,7 @@ pub struct MemoryTerminal {
     pub cleared_lines: usize,
     pub below_content: bool,
     pub trace_cursor_ops: bool,
+    pub trace_screen_ops: bool,
     pub track_screen_rows: bool,
     utf8_byte_io: bool,
     pub screen_row: u16,
@@ -88,6 +89,7 @@ impl MemoryTerminal {
             cleared_lines: 0,
             below_content: false,
             trace_cursor_ops: false,
+            trace_screen_ops: false,
             track_screen_rows: false,
             utf8_byte_io: false,
             screen_row: 0,
@@ -175,12 +177,15 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn clear_after_cursor(&mut self) -> io::Result<()> {
+        if self.trace_screen_ops {
+            self.write_output("\x1b[K");
+        }
         self.cleared_lines += 1;
         Ok(())
     }
 
     fn clear_to_screen_end(&mut self) -> io::Result<()> {
-        if self.trace_cursor_ops {
+        if self.trace_cursor_ops || self.trace_screen_ops {
             self.write_output("\x1b[J");
         }
         self.cleared_screen += 1;
@@ -197,6 +202,13 @@ impl TerminalIo for MemoryTerminal {
 
     fn move_to_column(&mut self, column: u16) -> io::Result<()> {
         self.moved_columns.push(column);
+        if self.trace_screen_ops {
+            if column == 0 {
+                self.write_output("\r");
+            } else {
+                self.write_output(&format!("\x1b[{}G", column + 1));
+            }
+        }
         Ok(())
     }
 
@@ -211,7 +223,7 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn move_up(&mut self, rows: u16) -> io::Result<()> {
-        if self.trace_cursor_ops {
+        if self.trace_cursor_ops || self.trace_screen_ops {
             self.write_output(&format!("\x1b[{rows}A"));
         }
         self.moved_up.push(rows);
@@ -222,7 +234,7 @@ impl TerminalIo for MemoryTerminal {
     }
 
     fn move_down(&mut self, rows: u16) -> io::Result<()> {
-        if self.trace_cursor_ops {
+        if self.trace_cursor_ops || self.trace_screen_ops {
             self.write_output(&format!("\x1b[{rows}B"));
         }
         self.moved_down.push(rows);

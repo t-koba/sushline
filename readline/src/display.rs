@@ -206,11 +206,6 @@ where
             let width = visible_width(&indicator);
             return (indicator, width);
         }
-        if let Some(message) = state.display.message.as_ref() {
-            let prompt = crate::buffer::escape_raw_marker(message.visible());
-            let width = self.prompt_geometry_width(state, &prompt, message.width());
-            return (prompt, width);
-        }
         let mode = self.mode_prompt();
         let decorations = self.prompt_decorations(state);
         let prefix_width = mode.width() + last_line_width(&decorations);
@@ -219,6 +214,18 @@ where
             mode.visible(),
             crate::buffer::escape_raw_marker(state.prompt.visible())
         );
+        if let Some(message) = state.display.message.as_ref() {
+            // A transient message replaces only the prompt on the current
+            // input row. Keep earlier prompt rows (such as a banner) in place.
+            let width = message.width();
+            let message = crate::buffer::escape_raw_marker(message.visible());
+            let prompt = match prompt.rfind('\n') {
+                Some(newline) => format!("{}{message}", &prompt[..=newline]),
+                None => message,
+            };
+            let width = self.prompt_geometry_width(state, &prompt, width);
+            return (prompt, width);
+        }
         let prompt_width = self.prompt_geometry_width(
             state,
             &prompt,

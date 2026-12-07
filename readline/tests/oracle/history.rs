@@ -1778,6 +1778,46 @@ fn search_ignore_case_matches_measured_utf8_single_scalar_pairs() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn raw_invalid_history_searches_match_pinned_readline_fixture_bytes() {
+    if !c_utf8_locale_available() {
+        return;
+    }
+
+    // These accepted bytes match the direct Readline 8.3-p6 raw-history
+    // fixtures. Keep the invalid byte in the history seed instead of passing
+    // it through a UTF-8 string representation.
+    let locale_env = [("LC_ALL", "C.UTF-8")];
+    for (name, history, keys, inputrc, accepted_hex) in [
+        (
+            "incremental",
+            &b"pre\xffALPHA"[..],
+            &b"\x12alpha\n\n"[..],
+            "set search-ignore-case on",
+            "707265ff414c504841",
+        ),
+        (
+            "prefix",
+            &b"ALPHA\xfftail"[..],
+            &b"alpha\x0f\n"[..],
+            "set search-ignore-case on\n\"\\C-o\": history-search-backward",
+            "414c504841ff7461696c",
+        ),
+    ] {
+        let output = run_sushline_harness_with_raw_history_bytes_and_env(
+            keys,
+            inputrc,
+            history,
+            &locale_env,
+        );
+        assert!(
+            output.contains(&format!("SUSHLINE_ACCEPTED_HEX:{accepted_hex}")),
+            "{name}: expected accepted bytes {accepted_hex}, got {output}"
+        );
+    }
+}
+
 #[test]
 fn history_reverse_incremental_search_matches_pinned_c_locale_meta_input_fixture() {
     let inputrc = "set search-ignore-case on";

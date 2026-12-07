@@ -239,8 +239,13 @@ live backends, while the built-in `History` remains the default and canonical
 implementation. The trait exposes borrowed resident entries, cursor/draft
 restoration, event lookup, byte search, and undo metadata; file persistence
 remains host-owned and outside the contract. This is a Sushline embedding
-extension, not a GNU C storage API. The `History` API also provides timestamp
-metadata and stifling (an entry cap). Its explicit case-insensitive byte-search
+extension, not a GNU C storage API. The pinned Readline 8.3-p6 [invalid-byte
+incremental](.github/scripts/readline-invalid-history-search.expected) and
+[prefix-search](.github/scripts/readline-invalid-history-prefix-search.expected)
+fixtures assert that the invalid history byte survives in the accepted line;
+these ASCII-query cases do not establish Unicode folding. The `History` API
+also provides timestamp metadata and stifling (an entry cap). Its explicit
+case-insensitive byte-search
 helper folds ASCII only; it is separate from the editor's `search-ignore-case`
 setting. Public tests: [backend contract](history/tests/backend.rs) and
 [editor integration](readline/tests/history.rs).

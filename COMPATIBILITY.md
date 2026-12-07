@@ -299,9 +299,8 @@ Reference: [GNU Readline 8.3 manual](https://tiswww.case.edu/php/chet/readline/r
 Chapter 2, “Programming with GNU Readline.” This map groups its functions,
 variables, callbacks, and terminal services by application task; it is not a
 symbol-for-symbol C interface. “Supported” means the Rust surface exists and is
-exercised by public Rust tests. Differences in ownership, callback timing, and
-terminal policy are boundaries, not hidden claims of parity. Public exports are
-listed in [`readline/src/lib.rs`](readline/src/lib.rs).
+exercised by public Rust tests. Public exports are listed in
+[`readline/src/lib.rs`](readline/src/lib.rs).
 
 ### Application-interface crosswalk
 
@@ -315,7 +314,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_already_prompted` | Rust-only pre-displayed-prompt mode via `Editor::read_line_already_prompted`, `Editor::start_read_line_already_prompted`, and `SuspendedReadLine::start_nested_read_line_already_prompted`: the host renders the supplied `Prompt` first, then Sushline skips the initial prompt-only render while owning later redisplay; there is no process-global flag. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) |
 | `rl_line_buffer`, `rl_point`, `rl_end`, `rl_mark`, `rl_insert_text`, `rl_delete_text`, `rl_replace_line` | ReadLineSnapshot exposes raw line bytes and byte point/mark; the byte end is `line.len()`. `ReadLineSession::apply_edit` and editor-owned command operations make changes without a mutable global buffer. | [sessions](readline/tests/session.rs), [command keys](readline/tests/command_keys.rs) |
 | `rl_add_defun`, `rl_bind_key`, `rl_bind_keyseq` | `BindApi::bind_application_command` binds a key to an application-command name; `Hooks::on_command` handles that name and queues editor-owned operations. | [bind](readline/tests/bind.rs), [application commands](readline/tests/command_keys.rs) |
-| `rl_variable_bind`, `rl_variable_value` | `Variables`, `Editor::variables_mut`, and `BindApi` configure or inspect the supported per-editor variable set; unsupported names are diagnosed. | [variables](readline/tests/variables.rs), [bind](readline/tests/bind.rs) |
+| `rl_variable_bind`, `rl_variable_value` | `Variables` and `Editor::variables_mut` expose per-editor values; `BindApi` and inputrc apply named settings, diagnosing unknown names and values that GNU validates and rejects. | [variables](readline/tests/variables.rs), [bind](readline/tests/bind.rs), [guarded bind oracle](readline/tests/bind_golden.rs) |
 | `rl_erase_empty_line` | The per-editor `erase-empty-line` variable defaults to `off` and is not set through inputrc; it affects only normal empty-line `accept-line`, clearing the visible display without changing returned bytes or empty-line history policy. | [session](readline/tests/session.rs) |
 | `rl_callback_handler_install`, `rl_callback_read_char`, `rl_callback_handler_remove`, `rl_callback_sigcleanup` | `ReadLineSession` provides host-fed `feed`/`poll` and editor-owned terminal cleanup; the host schedules events, with no separate C callback handler or cleanup call. | [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs), [host-driven session](README.md#host-driven-line-sessions) |
 | `rl_attempted_completion_function`, `rl_completion_entry_function`, `rl_completion_display_matches_hook` | `Hooks` completion providers, `CompletionOptions`, the display-only match-list override, and the editor-owned finalized-candidate picker supply application policy while the editor applies configured sorting and duplicate-handling options and owns replacement, quoting, and terminal output. The picker sees the resulting finalized candidates and inserts through the normal path; the display hook only replaces list text. | [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs) |
@@ -441,12 +440,18 @@ from the active keymap, which identifies vi insert versus command state. Public 
 [inputrc and binding](readline/tests/bind.rs), [session](readline/tests/session.rs),
 and [editing](readline/tests/editing.rs).
 
-The variable set is the set Sushline implements, not a complete mirror of
-GNU's variables. Unknown or unsupported inputrc variables are diagnosed rather
-than silently treated as implemented. `Editor::variables` exposes configured
-values, not a numeric copy of GNU's `rl_readline_state` bitmask. The typed
-snapshot exposes application-meaningful states between input events; terminal,
-signal-handler, and synchronous dispatch bookkeeping remains editor-owned.
+`Variables` exposes per-editor values; unknown inputrc names and invalid
+GNU-validated values are diagnosed rather than silently treated as supported.
+The guarded p6 [bind oracle](readline/tests/bind_golden.rs) compares default
+`bind -v` and `bind -V` output except for the two active-region color-variable
+lines. Separate same-`TERM` comparisons check those reusable color lines and
+terminal-dependent defaults. These checks establish reported names and the
+compared defaults; selected setting behaviors have their own public tests. The
+Sushline-only `sushline-vi-registers` variable is an opt-in extension.
+`Editor::variables` exposes configured values, not a numeric copy of GNU's
+`rl_readline_state` bitmask. The typed snapshot exposes application-meaningful
+states between input events; terminal, signal-handler, and synchronous
+dispatch bookkeeping remains editor-owned.
 `Editor::queue_input(&[u8])` appends raw bytes to that editor's pending input
 between reads. A later read consumes them after already-buffered input and before
 requesting more terminal input. Queueing does no terminal I/O, and an empty
@@ -607,10 +612,13 @@ for a raw-byte key sequence, and `key_sequences_for_function` returns the sorted
 raw sequences for a named function in the selected map. Both work with built-in
 views and
 editor-local custom maps; formatted `print` output remains available for
-Readline-style diagnostics and inputrc text. Public tests: [binding]
-(readline/tests/bind.rs), [custom keymaps](readline/tests/custom_keymaps.rs),
-[application commands](readline/tests/editing.rs), and [hooks]
-(readline/tests/hooks.rs).
+Readline-style diagnostics and inputrc text. `BindQuery::ListFunctionNames`
+reports the GNU Readline 8.3-p6 `bind -l` names; the guarded p6
+[bind oracle](readline/tests/bind_golden.rs) compares the complete list.
+That comparison establishes the names available through this query, separate
+from command behavior. Public tests: [binding](readline/tests/bind.rs),
+[custom keymaps](readline/tests/custom_keymaps.rs), [application commands]
+(readline/tests/editing.rs), and [hooks](readline/tests/hooks.rs).
 
 ### Application behavior and status output (§2.2; §2.4.10–2.4.11)
 

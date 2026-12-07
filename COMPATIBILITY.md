@@ -184,7 +184,8 @@ For one additional Linux fixture with basename byte `0xff`, a direct C-driver
 probe verifies the loaded GNU Readline 8.3 library and compares its records
 with Sushline without a Bash host. Both produce identical byte-escaped export
 blocks: `b'3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n'`; both accept
-`probe ./mat`. This does not establish general display of non-UTF-8 names.
+`probe ./mat`. The fixture verifies raw exported bytes and accepted input for
+that one filename; it does not measure terminal-cell rendering.
 
 A separate paired direct C-driver fixture sets `LC_ALL` to `C` and `C.UTF-8`
 and checks caret-escaped records for LF (`^J`), TAB (`^I`), CR (`^M`), ESC
@@ -225,10 +226,9 @@ accepted line.
 When these generators instead supply `./match-file` twice, both editors in `C`
 and `C.UTF-8` export the same block as with a single `./match-file` candidate:
 `b'1\n./mat\n6:11\n./match-file\n'`, with no separate prefix row. Both accept
-`probe ./mat`. These fixtures do not establish general Unicode or display
-parity. Filename quoting, tilde expansion, and display beyond measured cases
-depend on the application, platform, or locale; comparisons cover selected
-cases only.
+`probe ./mat`. The cases above compare common-prefix bytes, candidate
+records, and accepted bytes for the listed names under `C` and `C.UTF-8`;
+they do not measure filename quoting, tilde expansion, or display-cell width.
 
 ### History expansion and storage
 
@@ -267,8 +267,8 @@ uses a 24-column terminal and an ordinary prompt whose literal TAB advances
 to an in-range eight-column stop before later prompt text wraps at the margin;
 after moving the cursor to the start of input, it compares rendered rows and
 cursor position and verifies the accepted byte against the pinned Bash/Readline
-8.3 patch-level-6 host. This one fixed tab-stop case does not imply general TAB
-or terminal parity. The built-in terminal sends diagnostics to stderr.
+8.3 patch-level-6 host. It covers only that fixed in-range tab stop and wrapped
+prompt. The built-in terminal sends diagnostics to stderr.
 
 A guarded Readline 8.3-p6 fixture ([driver](.github/scripts/readline-meta-key-mode.py))
 pins one meta-key-mode runtime observation on the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l`
@@ -289,10 +289,9 @@ rely on terminal/backend filtering or confirmation, not bracketed paste alone.
 
 `Prompt::new` recognizes Readline's invisible markers, not shell prompt escapes;
 `PromptEscapes::Shell` opts into escape decoding, not shell expansion. The
-native Windows backend requires a console with VT output support. Windows
-checks establish selected native behavior, not GNU terminal parity. Other
-targets can supply a custom backend; the built-in backend does not perform
-live terminal I/O there.
+native Windows backend requires a console with VT output support; its
+tests cover selected native behavior. Other targets can supply a custom
+backend; the built-in backend does not perform live terminal I/O there.
 
 ## Embedding API map
 
@@ -323,7 +322,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_macro_display_hook` | `Hooks::display_keyboard_macro` supplies optional text for the named macro-display command; the editor owns output. | [hooks](readline/tests/hooks.rs) |
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
-| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Sushline's per-editor `set_message`/`clear_message` methods preserve the edit buffer and restore the prompt. For the measured two-line prompt, the screen model compares the active p6 message row/cursor with Sushline; p6's captured clear redraw leaves a duplicate banner/prompt row in that model, while Sushline restores a clean prompt. This is bounded evidence, not general echo-area equivalence. `ReadLineSession` prompt save/restore uses an owned `SavedPrompt`. | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
+| `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Sushline's per-editor `set_message`/`clear_message` methods preserve the edit buffer and restore the prompt. For the measured two-line prompt, the screen model compares the active p6 message row/cursor with Sushline; p6's captured clear redraw leaves a duplicate banner/prompt row in that model, while Sushline restores a clean prompt. This one screen-model case is not a device observation and does not cover other prompt layouts. `ReadLineSession` prompt save/restore uses an owned `SavedPrompt`. | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
 | `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned `apply_edit`/`apply_edit_group` operations and read-only `UndoRecord` views; no raw-record injection or mutation API. The guarded p6 standalone `UNDO_DELETE`/`UNDO_INSERT` cases measure record data and undo results, not a callback. | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-undo-records.py) |
 | Complete an active read from the host | `ReadLineSession::accept_line` immediately accepts the current bytes without keymap dispatch or consuming queued input/events; this is a Rust host operation, not a binding to `rl_done` | [sessions](readline/tests/session.rs) |
 | `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
@@ -576,10 +575,9 @@ the active-message capture as `BANNER` above `P6_ECHO_AREA_MARKERab`, with the
 same row and cursor as Sushline. Applying the same model to p6's clear bytes
 leaves `prompt> abBANNER` on the old row and draws another `prompt> ab` below;
 Sushline instead clears the marker and restores the prompt below the banner.
-This bounded rendering is a model of captured PTY bytes, not a device
-observation or a claim of general terminal equivalence. The below-line message
-methods remain distinct; no byte-identical or all-layout equivalence is
-claimed.
+This is a screen model of captured PTY bytes, not a device observation, and
+covers only this two-line prompt/message sequence. The below-line message
+methods remain distinct from the transient prompt display.
 Active history-search feedback takes display precedence while the message remains
 stored and reappears when search ends. Restoring the prompt leaves the message
 visible until it is cleared; `CommandEditor::message` and
@@ -657,11 +655,11 @@ saved text, producing `aXb` at point 2, and accepts `aXb`. It registers
 `INSERT` at `[1, 2)` on a prepared `aXb` line; undo removes the inserted byte,
 producing `ab` at point 1, and accepts `ab`. Both record lists are empty after
 undo. These measurements establish record data and edit results, not a callback
-or a mutation API for Sushline. Sushline keeps its undo list editor-owned rather
-exposing raw record mutation, while application commands can produce undoable
-text changes with `insert_text`, `apply_edit`, and `apply_edit_group`. Undo still
-uses the effective editing mode and configured bell policy. Grouped edits on
-recalled history retain their undo boundary when recalled again, with normal vi
+or a mutation API for Sushline. Sushline keeps its undo list editor-owned
+rather than exposing raw record mutation, while application commands can
+produce undoable text changes with `insert_text`, `apply_edit`, and
+`apply_edit_group`. Undo still uses the effective editing mode and configured
+bell policy. Grouped edits on recalled history retain their undo boundary when recalled again, with normal vi
 point clamping. See [application-command](readline/tests/command_keys.rs) and
 [session](readline/tests/session.rs) tests.
 
@@ -769,8 +767,7 @@ application-specific terminal behavior
 without exposing terminal writes to editing hooks. A session is not a `Future`:
 the host schedules polling and input, there is no GNU callback-timing guarantee,
 and an I/O error ends the read with terminal cleanup. Windows behavior is
-covered by the selected native terminal checks, not by a claim of GNU terminal
-parity.
+covered by the selected native terminal checks.
 
 ### Completion customization (§2.6)
 

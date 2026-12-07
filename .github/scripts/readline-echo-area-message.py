@@ -5,8 +5,10 @@ The guarded Readline 8.3-p6 probe checks that forced line redisplay exposes
 already typed bytes on the PTY, then compares ``rl_message`` with no
 redisplay, ``rl_redisplay()``, and ``rl_forced_update_display()``. It clears
 with ``rl_clear_message()`` and forced redisplay before accepting more input.
-The probe records raw terminal and accepted line-buffer bytes without
-assuming marker placement or terminal-clearing semantics.
+A separate guarded run uses a two-line ``BANNER``/``prompt>`` prompt, stages
+``rl_message`` and ``rl_clear_message`` around already-typed input, and records
+raw terminal and accepted line-buffer bytes. The capture does not assume marker
+placement or terminal-clearing semantics.
 """
 
 import errno
@@ -34,7 +36,7 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def measure(probe, expected_library, env):
+def measure(probe, expected_library, env, *, multiline=False):
     master, slave = pty.openpty()
     try:
         try:
@@ -44,7 +46,8 @@ def measure(probe, expected_library, env):
         with (
             selectors.DefaultSelector() as streams,
             subprocess.Popen(
-                [probe], stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
+                [probe, "--multiline"] if multiline else [probe],
+                stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
             ) as child,
         ):
             os.close(slave)
@@ -102,51 +105,50 @@ def measure(probe, expected_library, env):
                         f"Excess output during {stage}",
                     )
 
-                def feed(data, stage):
-                    require(os.write(master, data) == len(data), f"Incomplete PTY input during {stage}")
+                def feed(data, stage_name):
+                    require(os.write(master, data) == len(data), f"Incomplete PTY input during {stage_name}")
+
+                def capture_stage(data, callback_marker, stage_name):
+                    start = len(output)
+                    feed(data, stage_name)
+                    wait_until(lambda: callback_marker in report, f"{stage_name} callback")
+                    drain_quiet(stage_name)
+                    return bytes(output[start:])
 
                 wait_until(lambda: b"prompt> " in output, "initial prompt")
                 prompt_terminal = bytes(output)
 
-                control_start = len(output)
-                feed(b"ab^", "forced ordinary redisplay control")
-                wait_until(
-                    lambda: b"probe_control_redisplay_called=1\n" in report,
-                    "redisplay control callback",
-                )
-                drain_quiet("ordinary redisplay control")
-                control_terminal = bytes(output[control_start:])
-                require(b"ab" in control_terminal, "Forced ordinary redisplay did not expose the edited bytes")
-
-                no_redisplay_start = len(output)
-                feed(b"!", "show message without redisplay")
-                wait_until(lambda: b"probe_show_called=1\n" in report, "show callback")
-                drain_quiet("message without redisplay")
-                no_redisplay_terminal = bytes(output[no_redisplay_start:])
-
-                redisplay_start = len(output)
-                feed(b"@", "show message with rl_redisplay")
-                wait_until(lambda: b"probe_redisplay_called=1\n" in report, "rl_redisplay callback")
-                drain_quiet("message with rl_redisplay")
-                redisplay_terminal = bytes(output[redisplay_start:])
-
-                forced_update_start = len(output)
-                feed(b"$", "show message with forced update")
-                wait_until(
-                    lambda: b"probe_forced_update_called=1\n" in report,
-                    "forced-update callback",
-                )
-                drain_quiet("message with forced update")
-                forced_update_terminal = bytes(output[forced_update_start:])
-
-                clear_start = len(output)
-                feed(b"~", "clear message")
-                wait_until(lambda: b"probe_clear_called=1\n" in report, "clear callback")
-                drain_quiet("message clearing")
-                clear_terminal = bytes(output[clear_start:])
+                if multiline:
+                    require(b"BANNER" in prompt_terminal, "Multiline prompt banner was not emitted")
+                    message_terminal = capture_stage(
+                        b"ab!", b"probe_show_called=1\n", "multiline echo-area message",
+                    )
+                    clear_terminal = capture_stage(
+                        b"~", b"probe_clear_called=1\n", "clear multiline message",
+                    )
+                else:
+                    control_terminal = capture_stage(
+                        b"ab^", b"probe_control_redisplay_called=1\n", "forced ordinary redisplay control",
+                    )
+                    require(
+                        b"ab" in control_terminal,
+                        "Forced ordinary redisplay did not expose the edited bytes",
+                    )
+                    no_redisplay_terminal = capture_stage(
+                        b"!", b"probe_show_called=1\n", "message without redisplay",
+                    )
+                    redisplay_terminal = capture_stage(
+                        b"@", b"probe_redisplay_called=1\n", "message with rl_redisplay",
+                    )
+                    forced_update_terminal = capture_stage(
+                        b"$", b"probe_forced_update_called=1\n", "message with forced update",
+                    )
+                    clear_terminal = capture_stage(
+                        b"~", b"probe_clear_called=1\n", "message clearing",
+                    )
 
                 accepted_start = len(output)
-                feed(b"cd\r", "continued input")
+                feed(b"cd\r", "continued multiline input" if multiline else "continued input")
                 wait_until(lambda: b"\naccepted=" in report, "line acceptance")
                 require(child.wait(timeout=STAGE_TIMEOUT) == 0, "Readline probe failed")
                 drain_quiet("final redisplay")
@@ -172,11 +174,15 @@ def measure(probe, expected_library, env):
         and Path(os.fsdecode(loaded)).resolve(strict=True) == expected_library,
         "The probe did not load the pinned Readline shared library",
     )
-    require(b"probe_control_redisplay_called=1" in lines, "The redisplay control callback was not recorded")
-    require(b"probe_show_called=1" in lines, "The show-message callback was not recorded")
-    require(b"probe_redisplay_called=1" in lines, "The rl_redisplay callback was not recorded")
-    require(b"probe_forced_update_called=1" in lines, "The forced-update callback was not recorded")
-    require(b"probe_clear_called=1" in lines, "The clear-message callback was not recorded")
+    if multiline:
+        require(b"probe_show_called=1" in lines, "The multiline show-message callback was not recorded")
+        require(b"probe_clear_called=1" in lines, "The multiline clear-message callback was not recorded")
+    else:
+        require(b"probe_control_redisplay_called=1" in lines, "The redisplay control callback was not recorded")
+        require(b"probe_show_called=1" in lines, "The show-message callback was not recorded")
+        require(b"probe_redisplay_called=1" in lines, "The rl_redisplay callback was not recorded")
+        require(b"probe_forced_update_called=1" in lines, "The forced-update callback was not recorded")
+        require(b"probe_clear_called=1" in lines, "The clear-message callback was not recorded")
     accepted = next((line for line in lines if line.startswith(b"accepted=")), None)
     require(accepted is not None, f"Missing accepted report: {bytes(report)!r}")
     accepted_hex = accepted.partition(b"=")[2]
@@ -185,6 +191,19 @@ def measure(probe, expected_library, env):
         f"Malformed accepted report: {accepted!r}",
     )
     accepted_bytes = bytes.fromhex(accepted_hex.decode("ascii"))
+    if multiline:
+        terminal = prompt_terminal + message_terminal + clear_terminal + final_terminal
+        require(accepted_bytes == b"abcd", f"Unexpected multiline accepted line: {accepted_bytes!r}")
+        print(f"multiline_prompt_terminal_bytes={prompt_terminal!r}")
+        print(f"multiline_message_terminal_bytes={message_terminal!r}")
+        print(f"multiline_clear_terminal_bytes={clear_terminal!r}")
+        print(f"multiline_continued_terminal_bytes={final_terminal!r}")
+        print(f"multiline_terminal_bytes={terminal!r}")
+        print(f"multiline_terminal_hex={terminal.hex()}")
+        print(f"multiline_accepted_hex={accepted_hex.decode('ascii')}")
+        print(f"multiline_accepted_bytes={accepted_bytes!r}")
+        return terminal, accepted_bytes
+
     terminal = (
         prompt_terminal + control_terminal + no_redisplay_terminal + redisplay_terminal
         + forced_update_terminal + clear_terminal + final_terminal
@@ -266,9 +285,17 @@ def main():
             timeout=15,
             env=env,
         )
-        terminal, accepted = measure(probe, library.resolve(strict=True), env)
-    print("Readline 8.3-p6: pinned linkage verified; staged echo-area observation recorded")
+        expected_library = library.resolve(strict=True)
+        terminal, accepted = measure(probe, expected_library, env)
+        multiline_terminal, multiline_accepted = measure(
+            probe, expected_library, env, multiline=True,
+        )
+    print("Readline 8.3-p6: pinned linkage verified; staged echo-area observations recorded")
     print(f"echo-area observation: accepted={accepted!r} terminal_bytes={len(terminal)}")
+    print(
+        f"multiline echo-area observation: accepted={multiline_accepted!r} "
+        f"terminal_bytes={len(multiline_terminal)}"
+    )
 
 
 if __name__ == "__main__":

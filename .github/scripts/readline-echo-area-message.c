@@ -3,6 +3,7 @@
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <readline/readline.h>
 
 #if RL_READLINE_VERSION != 0x0803
@@ -64,7 +65,13 @@ static int hide_marker(int count, int key) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    int multiline = argc == 2 && strcmp(argv[1], "--multiline") == 0;
+    if (argc > 2 || (argc == 2 && !multiline)) {
+        fputs("Usage: probe [--multiline]\n", stderr);
+        return EXIT_FAILURE;
+    }
+
     Dl_info library;
     if (rl_readline_version != RL_READLINE_VERSION ||
         !dladdr((void *)readline, &library)) {
@@ -101,7 +108,7 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    char *line = readline("prompt> ");
+    char *line = readline(multiline ? "BANNER\r\nprompt> " : "prompt> ");
     if (!line) return EXIT_FAILURE;
     fputs("accepted=", stderr);
     report_bytes(line);

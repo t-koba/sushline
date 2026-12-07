@@ -121,8 +121,9 @@ int main(int argc, char **argv) {
         history_write_timestamps = setting;
         printf("history_comment_char_nondefault=0x%02x\n",
                (unsigned char)history_comment_char);
-        printf("operation=read_history_isolated fixture=%s history_write_timestamps=%d ",
-               argv[3], setting);
+        printf("history_multiline_entries=%d\n", history_multiline_entries);
+        printf("operation=read_history_isolated fixture=%s history_write_timestamps=%d history_multiline_entries=%d ",
+               argv[3], setting, history_multiline_entries);
         int status = read_history(argv[4]);
         printf("status=%d ", status);
         int failed = report_entries("read_history_isolated_report");
@@ -269,6 +270,10 @@ fi
       "$work/marker-later"
     LC_ALL=C timeout 5 "$work/probe" --read-test "$setting" plain-control \
       "$work/plain-control"
+    # This exact mismatched-marker fixture gets its own fresh process so the
+    # earlier reads/writes cannot carry history state into the observation.
+    LC_ALL=C timeout 5 "$work/probe" --read-test "$setting" mismatched-marker-hash \
+      "$work/marker-hash"
   done
   # Each invocation starts a new process, isolating the comment-char setting.
   for mode in default hash; do

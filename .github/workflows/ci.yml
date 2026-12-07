@@ -71,6 +71,8 @@ jobs:
         run: python3 .github/scripts/readline-crlf-set-value.py --self-test
       - name: Check workflow action pins and oracle event routing
         run: python3 .github/scripts/check-action-pins.py --self-test
+      - name: Test bounded cleanup for Readline oracle probes
+        run: python3 .github/scripts/readline-probe-timeout-test.py
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-default-features

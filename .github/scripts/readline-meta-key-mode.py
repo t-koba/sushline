@@ -13,13 +13,15 @@ linked against the pinned headers/library and then with the local
 settings. Keypad and bracketed paste stay off in every inputrc to isolate
 this behavior.
 
-Only the pinned runtime/library/source identity, the exact accepted-line
-bytes (``probe`` / ``70726f6265`` / length 5), and the exact GNU terminal
-transcript ``b'META> probe\r\n'`` (``4d4554413e2070726f62650d0a``) are
-asserted for default, explicit-on, and explicit-off. This is a bounded
-runtime observation on the validated entry (``km``, ``smm=\\E[?1034h``,
-``rmm=\\E[?1034l``); it is not source-level proof and covers no other
-terminal or setting. Raw output/accepted bytes are still printed as evidence.
+The pinned runtime/library/source identity, exact accepted-line bytes
+(``probe`` / ``70726f6265`` / length 5), and exact GNU terminal transcript
+(``META> probe\r\n`` / ``4d4554413e2070726f62650d0a``) are asserted for default,
+explicit-on, and explicit-off. For Sushline, the fixture asserts only that the
+validated entry's exact ``smm=\\E[?1034h`` and ``rmm=\\E[?1034l`` bytes are
+absent; unrelated redraw bytes are not compared. This is a bounded runtime
+observation on the validated entry (``km``, ``smm``, ``rmm``), not source-level
+proof and covers no other terminal or setting. Raw output/accepted bytes are
+still printed as evidence.
 """
 
 import errno
@@ -46,6 +48,7 @@ EXPECTED_ACCEPTED = b"probe"
 EXPECTED_ACCEPTED_HEX = EXPECTED_ACCEPTED.hex().encode("ascii")
 EXPECTED_TERMINAL = b"META> probe\r\n"
 EXPECTED_TERMINAL_HEX = "4d4554413e2070726f62650d0a"
+META_MODE_SEQUENCES = (b"\x1b[?1034h", b"\x1b[?1034l")
 PROMPT = b"META> "
 
 CASES = ("default", "explicit-on", "explicit-off")
@@ -115,6 +118,17 @@ def check_gnu_terminal(terminal, case):
     return bytes(terminal)
 
 
+def check_sushline_terminal(terminal, case):
+    """Reject the exact advertised meta-mode sequences from Sushline output."""
+    terminal = bytes(terminal)
+    for sequence in META_MODE_SEQUENCES:
+        require(
+            sequence not in terminal,
+            f"Unexpected Sushline meta-mode sequence [{case}]: {sequence!r} in {terminal!r}",
+        )
+    return terminal
+
+
 def parse_harness_accepted(terminal):
     """Return the accepted bytes from a harness PTY transcript."""
     marker = b"SUSHLINE_ACCEPTED:"
@@ -141,6 +155,14 @@ def self_test_parsers():
     )
     for case in CASES:
         check_gnu_terminal(EXPECTED_TERMINAL, case)
+        check_sushline_terminal(b"META> probe\r\n", case)
+    for sequence in META_MODE_SEQUENCES:
+        try:
+            check_sushline_terminal(b"META> probe\r\n" + sequence, "self-test")
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f"Sushline terminal check accepted forbidden sequence: {sequence!r}")
     for case, setting in (("default", None), ("explicit-on", "on"), ("explicit-off", "off")):
         text = inputrc_text(case)
         require("set enable-bracketed-paste off\n" in text, f"Missing bracketed-paste isolation: {case}")
@@ -352,6 +374,7 @@ def run(harness):
             harness_terminal, harness_report = drive_once(
                 [harness], harness_env, f"Sushline [{case}]", False
             )
+            check_sushline_terminal(harness_terminal, case)
             harness_accepted = parse_harness_accepted(harness_terminal)
             require(
                 harness_accepted == EXPECTED_ACCEPTED,

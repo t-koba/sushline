@@ -941,9 +941,10 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
 ## Non-goals and evidence
 
 Sushline does not provide the C API or ABI, process-global GNU library state,
-Bash syntax or builtins, or a shell runtime. Aliases, variables, jobs, exact
-shell parsing and expansion, external editing, and `bind -x` execution belong
-to the embedder, through `Hooks` where applicable.
+Bash syntax or builtins, or a shell runtime. Shell aliases and variables,
+jobs, exact shell parsing and expansion, external editing, and `bind -x`
+execution belong to the embedding application; `Hooks` cover only the
+integration points the library exposes.
 
 - [Readline PTY oracle modules](readline/tests/oracle/) contain paired runtime
   comparisons for editing, inputrc, completion, history, and display. They are

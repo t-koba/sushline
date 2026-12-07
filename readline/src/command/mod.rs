@@ -380,6 +380,16 @@ where
                 }
                 CommandOperation::ApplyEdit(edit) => apply_edit(state, edit),
                 CommandOperation::ApplyEditGroup(edits) => apply_edit_group(state, edits),
+                CommandOperation::RegisterUndoEdit {
+                    start,
+                    removed,
+                    restored,
+                } => {
+                    // Invalid registrations are ignored with no line, point,
+                    // or undo change; validation runs here so earlier queued
+                    // edits are observed.
+                    state.register_undo_edit(start, &removed, &restored);
+                }
                 CommandOperation::Undo => undo_edits(self, state, 1)?,
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();

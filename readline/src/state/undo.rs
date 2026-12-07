@@ -389,6 +389,42 @@ impl EditorState {
             });
         }
     }
+
+    /// Queue one validated, editor-owned inverse edit without touching the
+    /// line or point. Undo replaces `removed` at `start` with `restored`.
+    /// Returns false and changes nothing when the range is out of bounds,
+    /// `removed` mismatches the line, or both slices are empty.
+    pub(crate) fn register_undo_edit(
+        &mut self,
+        start: usize,
+        removed: &[u8],
+        restored: &[u8],
+    ) -> bool {
+        if removed.is_empty() && restored.is_empty() {
+            return false;
+        }
+        let line = self.buffer.as_bytes();
+        let Some(end) = start.checked_add(removed.len()) else {
+            return false;
+        };
+        if start > line.len() || end > line.len() {
+            return false;
+        }
+        if &line[start..end] != removed {
+            return false;
+        }
+        self.commit_pending_undo();
+        self.undo.undo_stack.push(UndoRecord {
+            start,
+            deleted: restored.to_vec(),
+            inserted: removed.to_vec(),
+            undo_point: None,
+        });
+        // A later vi put or insert run must not coalesce across this boundary.
+        self.clear_vi_put_undo();
+        self.undo.last_undo_was_insert = false;
+        true
+    }
 }
 
 impl UndoRecord {

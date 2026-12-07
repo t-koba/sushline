@@ -4279,3 +4279,189 @@ fn restore_state_render_failure_ends_session_and_restores_terminal() {
     drop(read);
     assert_eq!(editor.terminal().restores, 1);
 }
+
+#[test]
+fn session_register_undo_edit_restores_deleted_text_like_p6() {
+    let mut editor = editor(24);
+    editor.history_mut().push("ab");
+    editor.history_mut().reset_cursor();
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"\x10"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"ab");
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+    assert_eq!(read.feed(bytes(b"\x02"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        (
+            read.snapshot().unwrap().line,
+            read.snapshot().unwrap().point
+        ),
+        (&b"ab"[..], 1)
+    );
+
+    let before_len = output.lock().unwrap().len();
+    assert!(read.register_undo_edit(1, b"", b"X").unwrap());
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (&b"ab"[..], 1));
+    assert_eq!(snapshot.undo_list.len(), 1);
+    let [record] = snapshot.undo_list else {
+        panic!("expected one registered undo record");
+    };
+    assert_eq!(record.start(), 1);
+    assert_eq!(record.restored_bytes(), b"X");
+    assert_eq!(record.removed_bytes(), b"");
+    assert_eq!(output.lock().unwrap().len(), before_len);
+
+    assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (&b"aXb"[..], 2));
+    assert!(snapshot.undo_list.is_empty());
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"aXb".to_vec()))
+    );
+}
+
+#[test]
+fn session_register_undo_edit_removes_inserted_text_like_p6() {
+    let mut editor = editor(24);
+    editor.history_mut().push("aXb");
+    editor.history_mut().reset_cursor();
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.feed(bytes(b"\x10"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"aXb");
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+    assert_eq!(
+        read.feed(bytes(b"\x02\x02"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        (
+            read.snapshot().unwrap().line,
+            read.snapshot().unwrap().point
+        ),
+        (&b"aXb"[..], 1)
+    );
+
+    let before_len = output.lock().unwrap().len();
+    assert!(read.register_undo_edit(1, b"X", b"").unwrap());
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (&b"aXb"[..], 1));
+    assert_eq!(snapshot.undo_list.len(), 1);
+    let [record] = snapshot.undo_list else {
+        panic!("expected one registered undo record");
+    };
+    assert_eq!(record.start(), 1);
+    assert_eq!(record.restored_bytes(), b"");
+    assert_eq!(record.removed_bytes(), b"X");
+    assert_eq!(output.lock().unwrap().len(), before_len);
+
+    assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (&b"ab"[..], 1));
+    assert!(snapshot.undo_list.is_empty());
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
+    );
+}
+
+#[test]
+fn session_register_undo_edit_rejects_invalid_ranges_without_changing_undo() {
+    let mut editor = editor(24);
+    editor.history_mut().push("ab");
+    editor.history_mut().reset_cursor();
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x10\x02"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        (
+            read.snapshot().unwrap().line,
+            read.snapshot().unwrap().point
+        ),
+        (&b"ab"[..], 1)
+    );
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+
+    let before_len = output.lock().unwrap().len();
+    for (start, removed, restored) in [
+        (5usize, b"".as_slice(), b"X".as_slice()),
+        (1usize, b"bX".as_slice(), b"Y".as_slice()),
+        (1usize, b"X".as_slice(), b"Y".as_slice()),
+        (1usize, b"".as_slice(), b"".as_slice()),
+    ] {
+        assert!(!read.register_undo_edit(start, removed, restored).unwrap());
+        let snapshot = read.snapshot().unwrap();
+        assert_eq!((snapshot.line, snapshot.point), (&b"ab"[..], 1));
+        assert!(snapshot.undo_list.is_empty());
+        assert_eq!(output.lock().unwrap().len(), before_len);
+    }
+
+    assert!(read.register_undo_edit(1, b"", b"X").unwrap());
+    assert_eq!(read.snapshot().unwrap().undo_list.len(), 1);
+    assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"aXb");
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+}
+
+#[test]
+fn command_register_undo_edit_validates_queued_edits_in_order() {
+    struct Order;
+    impl Hooks for Order {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "ask");
+            assert_eq!(ctx.line, b"ab");
+            editor.apply_edit(Edit {
+                line: Some(b"aZb".to_vec()),
+                ..Edit::default()
+            });
+            // Valid against the queued `aZb`; against the `ab` seen in the
+            // context the `Z` match would fail.
+            editor.register_undo_edit(1, b"Z", b"X");
+            // Invalid even against the queued line; must be ignored.
+            editor.register_undo_edit(9, b"", b"Y");
+        }
+    }
+
+    let mut editor = editor(24);
+    editor.history_mut().push("ab");
+    editor.history_mut().reset_cursor();
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "ask")
+        .unwrap();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut Order).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x10"), &mut Order).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"ab");
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut Order).unwrap(),
+        Poll::Pending
+    );
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!(snapshot.line, b"aZb");
+    assert_eq!(snapshot.undo_list.len(), 2);
+
+    assert_eq!(
+        read.feed(bytes(b"\x1f"), &mut Order).unwrap(),
+        Poll::Pending
+    );
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (&b"aXb"[..], 2));
+    assert_eq!(snapshot.undo_list.len(), 1);
+
+    assert_eq!(
+        read.feed(bytes(b"\x1f"), &mut Order).unwrap(),
+        Poll::Pending
+    );
+    let snapshot = read.snapshot().unwrap();
+    assert_eq!((snapshot.line, snapshot.point), (&b"ab"[..], 1));
+    assert!(snapshot.undo_list.is_empty());
+}

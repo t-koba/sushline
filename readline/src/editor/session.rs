@@ -773,6 +773,28 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         Ok(())
     }
 
+    /// Register one validated, editor-owned inverse edit for the next undo.
+    ///
+    /// `removed` must match the current line at `start`; the call validates
+    /// immediately, leaves the line, point, and terminal output unchanged,
+    /// commits pending undo, and appends one undo boundary on success. The
+    /// next undo replaces the matched `removed` bytes with `restored` using
+    /// the existing point behavior and consumes exactly one record. Returns
+    /// `Ok(true)` on success and `Ok(false)` when the range is out of
+    /// bounds, `removed` mismatches the line, or both slices are empty;
+    /// rejection changes no undo state. Calls after the read ends fail.
+    pub fn register_undo_edit(
+        &mut self,
+        start: usize,
+        removed: &[u8],
+        restored: &[u8],
+    ) -> Result<bool, ReadlineError> {
+        let mut read = self.take_active()?;
+        let registered = read.state.register_undo_edit(start, removed, restored);
+        self.active = Some(read);
+        Ok(registered)
+    }
+
     /// Set the dimensions used by this active read and subsequent reads.
     /// This changes editor layout only; it does not resize the host terminal.
     /// Zero dimensions are normalized independently to editor defaults.

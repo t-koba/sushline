@@ -323,7 +323,7 @@ listed in [`readline/src/lib.rs`](readline/src/lib.rs).
 | `rl_clear_visible_line`, `rl_on_new_line`, `rl_forced_update_display`, `rl_crlf` | Queued `CommandEditor` operations or immediate `ReadLineSession` redisplay controls | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_set_screen_size`, `rl_resize_terminal` | `Editor` layout controls for later reads and active-session resize/redraw methods | [sessions](readline/tests/session.rs) |
 | `rl_message`, `rl_clear_message`, `rl_save_prompt`, `rl_restore_prompt` | Sushline's per-editor `set_message`/`clear_message` methods preserve the edit buffer and restore the prompt. For the measured two-line prompt, the screen model compares the active p6 message row/cursor with Sushline; p6's captured clear redraw leaves a duplicate banner/prompt row in that model, while Sushline restores a clean prompt. This one screen-model case is not a device observation and does not cover other prompt layouts. `ReadLineSession` prompt save/restore uses an owned `SavedPrompt`. | [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-echo-area-message.py) |
-| `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned `apply_edit`/`apply_edit_group` operations and read-only `UndoRecord` views; no raw-record injection or mutation API. The guarded p6 standalone `UNDO_DELETE`/`UNDO_INSERT` cases measure record data and undo results, not a callback. | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-undo-records.py) |
+| `rl_add_undo`, `rl_begin_undo_group`, `rl_end_undo_group`, undo inspection | Editor-owned `apply_edit`/`apply_edit_group` operations, a validated application-owned inverse edit via `CommandEditor::register_undo_edit`/`ReadLineSession::register_undo_edit`, and read-only `UndoRecord` views; no raw-record injection or mutation API. The guarded p6 standalone `UNDO_DELETE`/`UNDO_INSERT` cases measure record data and undo results, not a callback. | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs), [guarded p6 probe](.github/scripts/readline-undo-records.py) |
 | Complete an active read from the host | `ReadLineSession::accept_line` immediately accepts the current bytes without keymap dispatch or consuming queued input/events; this is a Rust host operation, not a binding to `rl_done` | [sessions](readline/tests/session.rs) |
 | `rl_stuff_char`, `rl_pending_input` | Queue raw bytes with `Editor::queue_input` between reads or `CommandEditor::queue_input` in a command hook | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) |
 | `rl_read_key` | `CommandEditor::request_key` suspends later operations until `Hooks::on_command_key` receives one raw byte or EOF; this is a continuation, not a synchronous read | [application commands](readline/tests/command_keys.rs) |
@@ -654,13 +654,17 @@ text; it exposes no `UNDO_CODE` callback variant. A guarded p6 probe registers
 saved text, producing `aXb` at point 2, and accepts `aXb`. It registers
 `INSERT` at `[1, 2)` on a prepared `aXb` line; undo removes the inserted byte,
 producing `ab` at point 1, and accepts `ab`. Both record lists are empty after
-undo. These measurements establish record data and edit results, not a callback
-or a mutation API for Sushline. Sushline keeps its undo list editor-owned
-rather than exposing raw record mutation, while application commands can
-produce undoable text changes with `insert_text`, `apply_edit`, and
-`apply_edit_group`. Undo still uses the effective editing mode and configured
-bell policy. Grouped edits on recalled history retain their undo boundary when recalled again, with normal vi
-point clamping. See [application-command](readline/tests/command_keys.rs) and
+undo. These measurements establish record data and edit results; they do not imply
+a need for public raw-record mutation. Sushline keeps its undo list
+editor-owned, while application commands can produce undoable text changes
+with `insert_text`, `apply_edit`, and `apply_edit_group`. A validated
+application-owned inverse edit (`CommandEditor::register_undo_edit` queued
+with runtime validation, or `ReadLineSession::register_undo_edit` validated
+immediately) adds one undo boundary without changing line or point at
+registration or exposing the stack. Undo still uses the effective editing
+mode and configured bell policy. Grouped edits on recalled history retain
+their undo boundary when recalled again, with normal vi point clamping. See
+[application-command](readline/tests/command_keys.rs) and
 [session](readline/tests/session.rs) tests.
 
 `Hooks::display_completion_matches` can replace the built-in match-list

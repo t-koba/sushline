@@ -154,6 +154,11 @@ pub(crate) enum CommandOperation {
     RequestKey,
     ApplyEdit(Edit),
     ApplyEditGroup(Vec<Edit>),
+    RegisterUndoEdit {
+        start: usize,
+        removed: Vec<u8>,
+        restored: Vec<u8>,
+    },
     Undo,
     InvokeApplicationCommand(String),
 }
@@ -293,6 +298,25 @@ impl CommandEditor {
     /// expose or mutate the undo stack directly.
     pub fn undo(&mut self) {
         self.operations.push(CommandOperation::Undo);
+    }
+
+    /// Queue one validated, editor-owned inverse edit at this point in the
+    /// operation sequence.
+    ///
+    /// The editor validates `removed` against the line when this operation
+    /// runs, so earlier queued edits are observed. A valid registration
+    /// leaves the line, point, and terminal output unchanged, commits
+    /// pending undo, and appends one undo boundary; the next undo replaces
+    /// the matched `removed` bytes at `start` with `restored`. An invalid
+    /// registration (out-of-range bounds, `removed` mismatch, or both
+    /// slices empty) is ignored with no line, point, or undo change. This
+    /// keeps the undo list editor-owned without exposing raw records.
+    pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
+        self.operations.push(CommandOperation::RegisterUndoEdit {
+            start,
+            removed: removed.to_vec(),
+            restored: restored.to_vec(),
+        });
     }
 
     /// Invoke another application command by name at this point in the operation

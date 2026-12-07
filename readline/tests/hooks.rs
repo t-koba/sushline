@@ -4,10 +4,10 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CompletionCandidate, CompletionContext, CompletionOptions, CompletionRequest,
-    CompletionResponse, CompletionType, Config, Edit, Editor, History, HistoryExpansion,
-    HistoryExpansionContext, Hooks, LineExpansionContext, Prompt, QuoteContext, ReadlineResult,
-    SpellCorrectionContext, TerminalEvent,
+    CommandContext, CommandEditor, CompletionCandidate, CompletionContext, CompletionOptions,
+    CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor, History,
+    HistoryExpansion, HistoryExpansionContext, Hooks, LineExpansionContext, Prompt, QuoteContext,
+    ReadlineResult, SpellCorrectionContext, TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -79,7 +79,7 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
             })
         }
 
-        fn pre_input(&mut self) -> Option<Edit> {
+        fn pre_input(&mut self, _bind: &mut readline::BindApi<'_>) -> Option<Edit> {
             self.pre_input_calls += 1;
             None
         }
@@ -148,7 +148,7 @@ fn pre_input_hook_initializes_line_before_first_key() {
     }
 
     impl Hooks for PrefillHook {
-        fn pre_input(&mut self) -> Option<Edit> {
+        fn pre_input(&mut self, _bind: &mut readline::BindApi<'_>) -> Option<Edit> {
             self.calls += 1;
             Some(Edit {
                 line: Some(b"base".to_vec()),
@@ -176,6 +176,41 @@ fn pre_input_hook_initializes_line_before_first_key() {
         "pre_input no longer runs after the initial prompt: {:?}",
         editor.terminal().out
     );
+}
+
+#[test]
+fn pre_input_can_bind_key_before_first_dispatch() {
+    struct BindCtrlA {
+        calls: usize,
+    }
+
+    impl Hooks for BindCtrlA {
+        fn pre_input(&mut self, bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+            self.calls += 1;
+            bind.bind_application_command(r#""\C-a""#, "insert-qq")
+                .unwrap();
+            None
+        }
+
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "insert-qq");
+            editor.insert_text(b"QQ");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x01ab\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = BindCtrlA { calls: 0 };
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"QQab".to_vec())
+    );
+    assert_eq!(hooks.calls, 1);
 }
 
 #[test]

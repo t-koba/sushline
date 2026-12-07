@@ -716,9 +716,12 @@ pub trait Hooks {
     /// Initializes the line after its prompt is shown and before input is read.
     ///
     /// Called once for each new read, before pending keyboard-macro replay or
-    /// terminal input. Returning an [`Edit`] applies one editor-owned undo
-    /// group and redisplays the line. `None` preserves the initial line.
-    fn pre_input(&mut self) -> Option<Edit> {
+    /// terminal input. The hook can adjust bindings and inputrc variables through `bind`
+    /// only; it receives neither the full editor, terminal access, nor line
+    /// state. Configuration updates apply before pending macro replay and
+    /// terminal input dispatch. Returning an [`Edit`] applies one editor-owned undo group
+    /// and redisplays the line. `None` preserves the initial line.
+    fn pre_input(&mut self, _bind: &mut BindApi<'_>) -> Option<Edit> {
         None
     }
 

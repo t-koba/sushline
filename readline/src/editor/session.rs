@@ -327,7 +327,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     }
 
     /// Enter raw mode, run [`Hooks::pre_prompt`], draw the prompt, then run
-    /// [`Hooks::pre_input`] once. Use
+    /// [`Hooks::pre_input`] once with binding configuration. Use
     /// [`Editor::start_read_line_already_prompted`] when the caller has already
     /// displayed the prompt.
     ///
@@ -455,7 +455,14 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         {
             editor.render(&mut state)?;
         }
-        if let Some(edit) = hooks.pre_input() {
+        let history_before = (editor.history.len(), editor.variables.history_size_limit());
+        let pre_input_edit = {
+            let mut configuration = editor.active_read_configuration();
+            let mut bind = configuration.bind_api();
+            hooks.pre_input(&mut bind)
+        };
+        editor.finish_active_configuration(&mut state, history_before)?;
+        if let Some(edit) = pre_input_edit {
             crate::command::apply_edit(&mut state, edit);
             editor.render(&mut state)?;
         }

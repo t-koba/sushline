@@ -209,9 +209,13 @@ programmable result requests `bashdefault`.
 prompt is rendered. Returning an `Edit` updates the raw line, point, and mark
 through the editor-owned path; the first render shows that state without first
 displaying an empty line. `pre_input` remains a separate hook after the initial
-prompt and before pending macro replay or terminal input. Its `Edit` is one
-undoable editor change and the editor redisplays it. Both hooks default to
-`None`; neither receives terminal I/O through the hook API.
+prompt and before pending macro replay or terminal input. It takes
+`&mut BindApi` so binding and inputrc-variable updates apply before pending
+macro replay and terminal input dispatch, reconciled through the active-read
+configuration path; it may also return an `Edit`, which is one undoable editor
+change that the editor redisplays.
+Both hooks default to `None`; neither receives terminal I/O through the hook
+API, and `pre_input` cannot replace the active prompt.
 
 `filter_completion_candidates` receives the original request context and the
 combined candidate vector, including built-in filename matches. It runs once

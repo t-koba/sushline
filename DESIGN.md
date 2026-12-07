@@ -617,13 +617,15 @@ metadata.
 `read_file`/`load_file` and their range variants take the default; the
 `read_file_with_multiline`, `load_file_with_multiline`,
 `read_file_range_with_multiline` and `load_file_range_with_multiline` entry
-points take the grouping policy. The options-taking range read/load APIs also
-accept `HistoryReadOptions::range_policy`: `Sushline` preserves equal-position
-and reversed-through-EOF defaults; opt-in `GnuReadline83` selects the pinned
-GNU Readline 8.3 edge behavior described by the public `HistoryRangePolicy`
-rustdoc and exercised by the range-policy matrix in `history/tests/history.rs`.
-Forward ranges and explicit `None` suffixes are unchanged. Full-file imports
-ignore this option.
+points take the grouping policy. The default range policy is the pinned GNU
+Readline 8.3 patch-level-6 edge behavior described by the public
+`HistoryRangePolicy` rustdoc and exercised by the range-policy matrix in
+`history/tests/history.rs`: equal/reversed bounds select at most one command
+position, stopping at a timestamp boundary at FROM. The options-taking range
+read/load APIs also accept `HistoryReadOptions::range_policy` with
+`HistoryRangePolicy::Sushline` to keep the previous equal-position and
+reversed-through-EOF selection. Forward ranges and explicit `None` suffixes
+are unchanged. Full-file imports ignore this option.
 The editor can add accepted lines automatically when configured, but long-term
 save timing remains controlled by the embedder.
 

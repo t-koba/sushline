@@ -131,15 +131,19 @@ impl History {
     /// The file is read with the default `HistoryMultiline` grouping. FROM/TO
     /// bounds count physical command lines, including blank lines that carry
     /// no entry; timestamp records are metadata and do not count. This
-    /// counting is pinned against GNU History 8.3 for the tested FROM<TO cases
-    /// (see the paired range fixtures in `history/tests/history.rs`).
+    /// counting is pinned against GNU History 8.3 patch level 6 for the
+    /// tested FROM<TO cases (see the paired range fixtures in
+    /// `history/tests/history.rs`).
     ///
-    /// FROM below TO makes TO exclusive. Equal and reversed-bound results are
-    /// Sushline product rules: equal bounds select the physical position at
-    /// FROM, which may be blank and produce no entry; TO below FROM retains
-    /// remaining entries through EOF. This read does not change the file; pass
-    /// `None` for an explicit suffix. The paired edge fixtures are in
-    /// `history/tests/history.rs`.
+    /// FROM below TO makes TO exclusive. Equal and reversed bounds follow the
+    /// pinned GNU History 8.3 patch-level-6 edge fixtures: they select at most
+    /// one command position, stopping at a timestamp boundary at FROM, which
+    /// may be blank and produce no entry. Forward ranges and explicit suffixes
+    /// (`None`) are unchanged. Select `HistoryRangePolicy::Sushline` explicitly
+    /// to keep the previous Sushline rule (equal bounds select the physical
+    /// position at FROM; TO below FROM retains entries through EOF). This read
+    /// does not change the file; pass `None` for an explicit suffix. The paired
+    /// edge fixtures are in `history/tests/history.rs`.
     pub fn read_file_range(
         path: impl AsRef<Path>,
         from: usize,
@@ -173,8 +177,10 @@ impl History {
 
     /// Read a range with explicit grouping, NUL and range-selection policies.
     ///
-    /// Bounds and grouping default to [`Self::read_file_range_with_multiline`];
-    /// `options.range_policy` can opt into the pinned GNU 8.3 edge selection.
+    /// Bounds and grouping follow [`Self::read_file_range`]; the default
+    /// `HistoryRangePolicy::GnuReadline83` matches the pinned GNU 8.3
+    /// patch-level-6 edge fixtures, while `HistoryRangePolicy::Sushline`
+    /// keeps the previous equal-position and reversed-through-EOF selection.
     /// Lines made blank by NUL truncation still count toward the bounds.
     pub fn read_file_range_with_options(
         path: impl AsRef<Path>,
@@ -251,7 +257,8 @@ impl History {
     /// Load file range.
     ///
     /// Uses the default grouping and bound semantics of
-    /// [`Self::read_file_range`]. This imports selected entries into `self`;
+    /// [`Self::read_file_range`], including the pinned GNU 8.3 patch-level-6
+    /// edge selection by default. This imports selected entries into `self`;
     /// `max_entries` is applied after grouping.
     pub fn load_file_range(
         &mut self,
@@ -297,7 +304,9 @@ impl History {
 
     /// Load a range with explicit grouping, NUL and range policies, retaining at most
     /// `max_entries` entries after import. Bounds and grouping follow
-    /// [`Self::read_file_range_with_options`]; the cap applies after grouping.
+    /// [`Self::read_file_range_with_options`], including the GNU 8.3
+    /// patch-level-6 edge default and the explicit `HistoryRangePolicy::Sushline`
+    /// opt-out; the cap applies after grouping.
     pub fn load_file_range_with_options(
         &mut self,
         path: impl AsRef<Path>,

@@ -204,21 +204,22 @@ pub enum HistoryNulPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryRangePolicy {
     /// Equal bounds select one physical command position; reversed bounds
-    /// select through EOF. This is Sushline's existing default.
-    #[default]
+    /// select through EOF. This is Sushline's previous default; select it
+    /// explicitly to keep that behavior.
     Sushline,
-    /// Match the pinned GNU Readline 8.3 range-edge fixtures: equal/reversed
-    /// bounds select at most one command position, stopping at a timestamp
-    /// boundary at FROM. Forward ranges and explicit suffixes (`None`) are
-    /// unchanged. This is not a general GNU compatibility guarantee; the
-    /// timestamped, plain-file, and blank-line matrix is in
-    /// `history/tests/history.rs`.
+    /// Match the pinned GNU Readline 8.3 patch-level-6 range-edge fixtures:
+    /// equal/reversed bounds select at most one command position, stopping at
+    /// a timestamp boundary at FROM. Forward ranges and explicit suffixes
+    /// (`None`) are unchanged. This is the default. This is not a general GNU
+    /// compatibility guarantee; the timestamped, plain-file, and blank-line
+    /// matrix is in `history/tests/history.rs`.
+    #[default]
     GnuReadline83,
 }
 
 /// Read-side history-file policies. Defaults preserve NUL bytes and group one
-/// entry per physical line, with Sushline range selection. These options do not
-/// affect file writing.
+/// entry per physical line, with GNU Readline 8.3 patch-level-6 range
+/// selection. These options do not affect file writing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HistoryReadOptions {
     /// How physical command lines are grouped into entries.

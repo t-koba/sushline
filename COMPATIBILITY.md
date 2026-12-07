@@ -255,7 +255,12 @@ embedder for application policy, including alias expansion.
 History files support full and ranged imports, writes, appends, truncation, and
 optional timestamp output. Multiline grouping and import details are explicit
 policies; the [History tests](history/tests/) compare selected behaviors with
-GNU.
+GNU. Ranged reads and loads default to the pinned GNU Readline 8.3
+patch-level-6 edge selection for the tested timestamped, plain-file, and
+blank-line matrix; the previous Sushline equal-position and
+reversed-through-EOF selection remains available as explicit
+`HistoryRangePolicy::Sushline`. Forward ranges, explicit suffixes, grouping,
+and full-file imports are unchanged.
 
 ### Terminal integration
 
@@ -955,8 +960,9 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
   Sushline appends to the same opened file are serialized across threads and
   processes. This coordinates Sushline append calls, not unrelated writers.
   Appends are not crash-atomic or durable and do not call fsync. Multiline,
-  range, and NUL-handling policies are configurable; see the History API and
-  tests for details. A present
+  range, and NUL-handling policies are configurable; ranged imports default to
+  the pinned GNU 8.3 patch-level-6 edge matrix with an explicit Sushline
+  opt-out (see the History API and tests for details). A present
   `HOME` takes precedence; when it is missing on Windows, default history
   paths use `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH`. If no source is
   available, the path can be relative; GNU equivalence is not claimed for

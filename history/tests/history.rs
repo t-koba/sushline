@@ -3370,7 +3370,16 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
         vec!["two".to_string(), "three".to_string()]
     );
 
-    let reversed_range = History::read_file_range(&path, 1, Some(0)).unwrap();
+    let reversed_range = History::read_file_range_with_options(
+        &path,
+        1,
+        Some(0),
+        HistoryReadOptions {
+            range_policy: HistoryRangePolicy::Sushline,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(
         reversed_range
             .entries()
@@ -3583,8 +3592,21 @@ fn suffix_timestamped_ranges_preserve_carriers_and_grouping() {
                     (HistoryMultiline::PerLine, per_line),
                     (HistoryMultiline::Joined, joined),
                 ] {
-                    let history =
-                        History::read_file_range_with_multiline(&path, from, to, mode).unwrap();
+                    let history = if to.is_none() {
+                        History::read_file_range_with_multiline(&path, from, to, mode).unwrap()
+                    } else {
+                        History::read_file_range_with_options(
+                            &path,
+                            from,
+                            to,
+                            HistoryReadOptions {
+                                multiline: mode,
+                                range_policy: HistoryRangePolicy::Sushline,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap()
+                    };
                     let actual: Vec<_> = history
                         .entries()
                         .iter()
@@ -3619,8 +3641,21 @@ fn suffix_plain_ranges_preserve_blanks_and_timestamp_text() {
                 (HistoryMultiline::PerLine, per_line.clone()),
                 (HistoryMultiline::Joined, joined.clone()),
             ] {
-                let history =
-                    History::read_file_range_with_multiline(&path, from, to, mode).unwrap();
+                let history = if to.is_none() {
+                    History::read_file_range_with_multiline(&path, from, to, mode).unwrap()
+                } else {
+                    History::read_file_range_with_options(
+                        &path,
+                        from,
+                        to,
+                        HistoryReadOptions {
+                            multiline: mode,
+                            range_policy: HistoryRangePolicy::Sushline,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                };
                 let actual: Vec<_> = history
                     .entries()
                     .iter()
@@ -3637,16 +3672,16 @@ fn suffix_plain_ranges_preserve_blanks_and_timestamp_text() {
 }
 
 #[test]
-fn range_policy_matches_the_pinned_gnu_readline_8_3_matrix() {
+fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
     // Exact entry projections asserted by the history range probe in ci.yml,
     // not measurements against an arbitrary installed GNU version.
     use HistoryMultiline::{Joined, PerLine};
     use HistoryRangePolicy::{GnuReadline83, Sushline};
-    assert_eq!(HistoryReadOptions::default().range_policy, Sushline);
+    assert_eq!(HistoryReadOptions::default().range_policy, GnuReadline83);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
-    let check = |multiline, from, to, current: &[&str], gnu: &[&str]| {
-        for (range_policy, expected) in [(Sushline, current), (GnuReadline83, gnu)] {
+    let check = |multiline, from, to, sushline: &[&str], gnu: &[&str]| {
+        for (range_policy, expected) in [(Sushline, sushline), (GnuReadline83, gnu)] {
             let options = HistoryReadOptions {
                 multiline,
                 range_policy,
@@ -3660,11 +3695,15 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_matrix() {
                 expected,
                 "{label}"
             );
-            if range_policy == Sushline {
+            if range_policy == GnuReadline83 {
                 let convenience =
                     History::read_file_range_with_multiline(&path, from, Some(to), multiline)
                         .unwrap();
                 assert_eq!(read.entries(), convenience.entries(), "{label}");
+                if multiline == PerLine {
+                    let simple = History::read_file_range(&path, from, Some(to)).unwrap();
+                    assert_eq!(read.entries(), simple.entries(), "{label}");
+                }
             }
             for cap in [None, Some(1)] {
                 let mut loaded = History::new();
@@ -3673,6 +3712,18 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_matrix() {
                     .unwrap();
                 let start = read.len().saturating_sub(cap.unwrap_or(usize::MAX));
                 assert_eq!(loaded.entries(), &read.entries()[start..], "{label}");
+                if range_policy == GnuReadline83 {
+                    let mut convenience = History::new();
+                    convenience
+                        .load_file_range_with_multiline(&path, from, Some(to), cap, multiline)
+                        .unwrap();
+                    assert_eq!(loaded.entries(), convenience.entries(), "{label}");
+                    if multiline == PerLine {
+                        let mut simple = History::new();
+                        simple.load_file_range(&path, from, Some(to), cap).unwrap();
+                        assert_eq!(loaded.entries(), simple.entries(), "{label}");
+                    }
+                }
             }
         }
     };
@@ -3752,15 +3803,21 @@ fn range_policy_does_not_change_full_file_imports_or_explicit_suffixes() {
     ] {
         fs::write(&path, contents).unwrap();
         for multiline in [HistoryMultiline::PerLine, HistoryMultiline::Joined] {
-            let current = HistoryReadOptions {
+            let sushline = HistoryReadOptions {
                 multiline,
+                range_policy: HistoryRangePolicy::Sushline,
                 ..Default::default()
             };
             let gnu = HistoryReadOptions {
+                multiline,
                 range_policy: HistoryRangePolicy::GnuReadline83,
-                ..current
+                ..Default::default()
             };
-            let full = History::read_file_with_options(&path, current).unwrap();
+            assert_eq!(
+                HistoryReadOptions::default().range_policy,
+                HistoryRangePolicy::GnuReadline83
+            );
+            let full = History::read_file_with_options(&path, sushline).unwrap();
             assert_eq!(
                 History::read_file_with_options(&path, gnu)
                     .unwrap()
@@ -3772,16 +3829,19 @@ fn range_policy_does_not_change_full_file_imports_or_explicit_suffixes() {
                 expected.push("existing");
                 let mut loaded = expected.clone();
                 expected
-                    .load_file_with_options(&path, cap, current)
+                    .load_file_with_options(&path, cap, sushline)
                     .unwrap();
                 loaded.load_file_with_options(&path, cap, gnu).unwrap();
                 assert_eq!(loaded.entries(), expected.entries());
             }
             for from in [0, 1, 2, 5] {
                 let expected =
-                    History::read_file_range_with_options(&path, from, None, current).unwrap();
+                    History::read_file_range_with_options(&path, from, None, sushline).unwrap();
                 let read = History::read_file_range_with_options(&path, from, None, gnu).unwrap();
                 assert_eq!(read.entries(), expected.entries());
+                let convenience =
+                    History::read_file_range_with_multiline(&path, from, None, multiline).unwrap();
+                assert_eq!(convenience.entries(), expected.entries());
             }
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
@@ -3933,7 +3993,7 @@ fn timestamped_joined_ranges_do_not_create_entries_for_multiple_blanks() {
 }
 
 #[test]
-fn range_edges_at_blank_physical_lines_keep_the_current_rule() {
+fn explicit_sushline_range_edges_at_blank_physical_lines() {
     let dir = tempfile::tempdir().unwrap();
     let fixtures = [
         (
@@ -3949,12 +4009,20 @@ fn range_edges_at_blank_physical_lines_keep_the_current_rule() {
         let path = dir.path().join(name);
         fs::write(&path, contents).unwrap();
         let lines = |from, to| {
-            History::read_file_range(&path, from, Some(to))
-                .unwrap()
-                .entries()
-                .iter()
-                .map(|entry| entry.line().into_owned())
-                .collect::<Vec<_>>()
+            History::read_file_range_with_options(
+                &path,
+                from,
+                Some(to),
+                HistoryReadOptions {
+                    range_policy: HistoryRangePolicy::Sushline,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|entry| entry.line().into_owned())
+            .collect::<Vec<_>>()
         };
 
         assert!(lines(1, 1).is_empty(), "{name}: equal blank-line bound");
@@ -4007,8 +4075,8 @@ fn plain_range_bounds_count_blank_lines_in_both_modes() {
 }
 
 #[test]
-fn the_bounds_at_or_below_from_are_the_products_own_rule() {
-    // Pinned GNU History 8.3 returns no entries for these tested timestamped
+fn explicit_sushline_policy_keeps_equal_and_reversed_range_rules() {
+    // Pinned GNU Readline 8.3-p6 returns no entries for these tested timestamped
     // equal/reversed bounds, but returns the FROM line for the tested plain
     // file bounds. Sushline retains its product rule: equal bounds select the
     // command line at FROM and a TO below FROM leaves the range open to EOF.
@@ -4024,14 +4092,25 @@ fn the_bounds_at_or_below_from_are_the_products_own_rule() {
             .collect()
     };
 
-    // Equal bounds select the command line at FROM.
-    let equal = History::read_file_range(&path, 0, Some(0)).unwrap();
+    // Equal bounds select the command line at FROM under explicit Sushline
+    // selection.
+    let sushline = HistoryReadOptions {
+        range_policy: HistoryRangePolicy::Sushline,
+        ..Default::default()
+    };
+    let sushline_joined = HistoryReadOptions {
+        multiline: HistoryMultiline::Joined,
+        range_policy: HistoryRangePolicy::Sushline,
+        ..Default::default()
+    };
+    let equal = History::read_file_range_with_options(&path, 0, Some(0), sushline).unwrap();
     assert_eq!(lines(&equal), vec!["A0".to_string()]);
-    let equal = History::read_file_range(&path, 2, Some(2)).unwrap();
+    let equal = History::read_file_range_with_options(&path, 2, Some(2), sushline).unwrap();
     assert_eq!(lines(&equal), vec!["B0".to_string()]);
 
-    // A TO below FROM leaves the range open to the end of the file.
-    let reversed = History::read_file_range(&path, 2, Some(1)).unwrap();
+    // A TO below FROM leaves the range open to the end of the file under
+    // explicit Sushline selection.
+    let reversed = History::read_file_range_with_options(&path, 2, Some(1), sushline).unwrap();
     assert_eq!(
         lines(&reversed),
         vec!["B0".to_string(), "B1".to_string(), "B2".to_string()]
@@ -4039,25 +4118,23 @@ fn the_bounds_at_or_below_from_are_the_products_own_rule() {
 
     // The joined grouping applies to the selected lines, so a range that
     // starts inside a block selects the rest of that block alone.
-    let joined =
-        History::read_file_range_with_multiline(&path, 3, Some(3), HistoryMultiline::Joined)
-            .unwrap();
+    let joined = History::read_file_range_with_options(&path, 3, Some(3), sushline_joined).unwrap();
     assert_eq!(lines(&joined), vec!["B1".to_string()]);
 
     // Without timestamp records, equal bounds select FROM. The pinned GNU
     // fixture returns only C2 for reversed (2,1); Sushline retains C2 and C3.
     fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
-    let equal = History::read_file_range(&path, 0, Some(0)).unwrap();
+    let equal = History::read_file_range_with_options(&path, 0, Some(0), sushline).unwrap();
     assert_eq!(lines(&equal), vec!["C0".to_string()]);
-    let equal = History::read_file_range(&path, 2, Some(2)).unwrap();
+    let equal = History::read_file_range_with_options(&path, 2, Some(2), sushline).unwrap();
     assert_eq!(lines(&equal), vec!["C2".to_string()]);
-    let reversed = History::read_file_range(&path, 2, Some(1)).unwrap();
+    let reversed = History::read_file_range_with_options(&path, 2, Some(1), sushline).unwrap();
     assert_eq!(lines(&reversed), vec!["C2".to_string(), "C3".to_string()]);
 }
 
 #[test]
 fn ranges_beyond_eof_match_the_pinned_gnu_fixtures() {
-    // The pinned GNU History 8.3 out-of-file fixtures record these bounds;
+    // The pinned GNU Readline 8.3-p6 out-of-file fixtures record these bounds;
     // FROM beyond EOF is empty, while TO beyond EOF selects the remaining
     // command lines, for both timestamped and plain files.
     let dir = tempfile::tempdir().unwrap();
@@ -4117,9 +4194,14 @@ fn range_bounds_count_physical_command_lines() {
         vec![(Some("#1700000001"), "next".to_string())]
     );
 
-    // Equal bounds select the command line at FROM, and a TO below FROM
-    // leaves the range open to the end of the file.
-    let equal = History::read_file_range(&path, 2, Some(2)).unwrap();
+    // Equal bounds select the command line at FROM under explicit Sushline
+    // selection, and a TO below FROM leaves the range open to the end of the
+    // file.
+    let sushline = HistoryReadOptions {
+        range_policy: HistoryRangePolicy::Sushline,
+        ..Default::default()
+    };
+    let equal = History::read_file_range_with_options(&path, 2, Some(2), sushline).unwrap();
     assert_eq!(
         equal
             .entries()
@@ -4129,7 +4211,7 @@ fn range_bounds_count_physical_command_lines() {
         vec![(None, "line two".to_string())]
     );
 
-    let reversed = History::read_file_range(&path, 2, Some(1)).unwrap();
+    let reversed = History::read_file_range_with_options(&path, 2, Some(1), sushline).unwrap();
     assert_eq!(
         reversed
             .entries()
@@ -7715,7 +7797,7 @@ fn history_expansion_answers_match_the_measured_c_library() {
 }
 
 #[test]
-fn joined_range_edges_at_blank_physical_lines_keep_current_rule() {
+fn explicit_sushline_joined_range_edges_at_blank_physical_lines() {
     let dir = tempfile::tempdir().unwrap();
     let fixtures = [
         (
@@ -7730,12 +7812,21 @@ fn joined_range_edges_at_blank_physical_lines_keep_current_rule() {
         let path = dir.path().join(name);
         fs::write(&path, contents).unwrap();
         let lines = |from, to| {
-            History::read_file_range_with_multiline(&path, from, Some(to), HistoryMultiline::Joined)
-                .unwrap()
-                .entries()
-                .iter()
-                .map(|entry| entry.line().into_owned())
-                .collect::<Vec<_>>()
+            History::read_file_range_with_options(
+                &path,
+                from,
+                Some(to),
+                HistoryReadOptions {
+                    multiline: HistoryMultiline::Joined,
+                    range_policy: HistoryRangePolicy::Sushline,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|entry| entry.line().into_owned())
+            .collect::<Vec<_>>()
         };
 
         let blank = vec![""];

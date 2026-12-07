@@ -89,6 +89,25 @@ int main(int argc, char **argv) {
     printf("history_comment_char_default=0x%02x\n",
            (unsigned char)history_comment_char);
     if (argc == 5) {
+        if (strcmp(argv[1], "--hash-lead-read-test") == 0) {
+            int use_hash;
+            if (strcmp(argv[2], "default") == 0)
+                use_hash = 0;
+            else if (strcmp(argv[2], "hash") == 0)
+                use_hash = 1;
+            else
+                return 2;
+            if (use_hash)
+                history_comment_char = '#';
+            printf("history_comment_char_selected=0x%02x\n",
+                   (unsigned char)history_comment_char);
+            printf("operation=read_history_hash_lead_isolated fixture=%s history_comment_char_selected=0x%02x ",
+                   argv[3], (unsigned char)history_comment_char);
+            int status = read_history(argv[4]);
+            printf("status=%d ", status);
+            int failed = report_entries("read_history_hash_lead_isolated_report");
+            return failed;
+        }
         if (strcmp(argv[1], "--read-test") != 0)
             return 2;
         int setting;
@@ -178,6 +197,7 @@ fi
   printf '!1700000000\nbang-entry\n' > "$work/marker-bang"
   printf '#1700000000\nhash-entry\n' > "$work/marker-hash"
   printf 'plain-first\n!1700000000\nbang-later\n' > "$work/marker-later"
+  printf 'plain-first\n#1700000000\nhash-later\n' > "$work/marker-hash-later"
   printf 'plain-first\n' > "$work/plain-control"
   printf 'marker_bang_input_bytes=%s marker_bang_input_hex=' "$(wc -c < "$work/marker-bang")"
   od -An -v -tx1 "$work/marker-bang" | tr -d ' \n'
@@ -187,6 +207,9 @@ fi
   printf '\n'
   printf 'marker_later_input_bytes=%s marker_later_input_hex=' "$(wc -c < "$work/marker-later")"
   od -An -v -tx1 "$work/marker-later" | tr -d ' \n'
+  printf '\n'
+  printf 'marker_hash_later_input_bytes=%s marker_hash_later_input_hex=' "$(wc -c < "$work/marker-hash-later")"
+  od -An -v -tx1 "$work/marker-hash-later" | tr -d ' \n'
   printf '\n'
   printf 'plain_control_input_bytes=%s plain_control_input_hex=' "$(wc -c < "$work/plain-control")"
   od -An -v -tx1 "$work/plain-control" | tr -d ' \n'
@@ -202,5 +225,10 @@ fi
       "$work/marker-later"
     LC_ALL=C timeout 5 "$work/probe" --read-test "$setting" plain-control \
       "$work/plain-control"
+  done
+  # Each invocation starts a new process, isolating the comment-char setting.
+  for mode in default hash; do
+    LC_ALL=C timeout 5 "$work/probe" --hash-lead-read-test "$mode" hash-lead \
+      "$work/marker-hash-later"
   done
 } 2>&1 | tee "$report"

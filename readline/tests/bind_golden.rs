@@ -572,27 +572,65 @@ fn comparable_variable_output_without_colors(output: &str) -> String {
 }
 
 fn selected_variable_lines(output: &str, names: &[&str]) -> Vec<String> {
-    names
-        .iter()
-        .filter_map(|name| {
-            output
-                .lines()
-                .find(|line| line.starts_with(&format!("set {name} ")))
-                .map(ToString::to_string)
+    let mut selected = output
+        .lines()
+        .filter(|line| {
+            names
+                .iter()
+                .any(|name| line.starts_with(&format!("set {name} ")))
         })
-        .collect()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    selected.sort();
+    selected
 }
 
 fn selected_variable_descriptions(output: &str, names: &[&str]) -> Vec<String> {
-    names
-        .iter()
-        .filter_map(|name| {
-            output
-                .lines()
-                .find(|line| line.starts_with(&format!("{name} is set to `")))
-                .map(ToString::to_string)
+    let mut selected = output
+        .lines()
+        .filter(|line| {
+            names
+                .iter()
+                .any(|name| line.starts_with(&format!("{name} is set to `")))
         })
-        .collect()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    selected.sort();
+    selected
+}
+
+#[test]
+fn color_variable_helpers_keep_duplicate_lines() {
+    let names = ["active-region-start-color", "active-region-end-color"];
+    let reusable = concat!(
+        "set active-region-start-color red\n",
+        "set active-region-start-color blue\n",
+        "set active-region-end-color white\n",
+    );
+    assert_eq!(
+        selected_variable_lines(reusable, &names),
+        vec![
+            "set active-region-end-color white",
+            "set active-region-start-color blue",
+            "set active-region-start-color red",
+        ]
+    );
+    assert!(selected_variable_lines("unrelated output\n", &names).is_empty());
+
+    let descriptive = concat!(
+        "active-region-start-color is set to `red'\n",
+        "active-region-start-color is set to `blue'\n",
+        "active-region-end-color is set to `white'\n",
+    );
+    assert_eq!(
+        selected_variable_descriptions(descriptive, &names),
+        vec![
+            "active-region-end-color is set to `white'",
+            "active-region-start-color is set to `blue'",
+            "active-region-start-color is set to `red'",
+        ]
+    );
+    assert!(selected_variable_descriptions("unrelated output\n", &names).is_empty());
 }
 
 fn shell_single_quote(value: &str) -> String {

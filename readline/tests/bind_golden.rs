@@ -139,7 +139,16 @@ fn bind_variable_output_matches_gnu_readline_oracle() {
     assert_eq!(
         selected_variable_lines(&bind.print(BindQuery::PrintVariablesReusable), &color_names),
         selected_variable_lines(&reusable, &color_names),
-        "compare terminfo-backed colors under the same inherited TERM"
+        "compare reusable terminfo-backed colors under the same inherited TERM"
+    );
+    let rust_descriptions =
+        selected_variable_descriptions(&bind.print(BindQuery::PrintVariables), &color_names);
+    let gnu_descriptions = selected_variable_descriptions(&descriptive, &color_names);
+    assert_eq!(rust_descriptions.len(), color_names.len());
+    assert_eq!(gnu_descriptions.len(), color_names.len());
+    assert_eq!(
+        rust_descriptions, gnu_descriptions,
+        "compare descriptive terminfo-backed colors under the same inherited TERM"
     );
 }
 
@@ -573,6 +582,18 @@ fn selected_variable_lines(output: &str, names: &[&str]) -> Vec<String> {
             output
                 .lines()
                 .find(|line| line.starts_with(&format!("set {name} ")))
+                .map(ToString::to_string)
+        })
+        .collect()
+}
+
+fn selected_variable_descriptions(output: &str, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .filter_map(|name| {
+            output
+                .lines()
+                .find(|line| line.starts_with(&format!("{name} is set to `")))
                 .map(ToString::to_string)
         })
         .collect()

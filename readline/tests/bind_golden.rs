@@ -142,8 +142,8 @@ fn bind_variable_output_matches_gnu_readline_oracle() {
         "compare reusable terminfo-backed colors under the same inherited TERM"
     );
     assert_eq!(
-        selected_variable_descriptions(&bind.print(BindQuery::PrintVariables), &color_names),
-        selected_variable_descriptions(&descriptive, &color_names),
+        selected_variable_lines(&bind.print(BindQuery::PrintVariables), &color_names),
+        selected_variable_lines(&descriptive, &color_names),
         "compare descriptive terminfo-backed colors under the same inherited TERM"
     );
 }
@@ -558,15 +558,17 @@ impl TerminalIo for DummyTerminal {
     }
 }
 
+fn is_selected_variable_line(line: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| {
+        line.starts_with(&format!("set {name} ")) || line.starts_with(&format!("{name} is set to "))
+    })
+}
+
 fn comparable_variable_output_without_colors(output: &str) -> String {
+    let color_names = ["active-region-start-color", "active-region-end-color"];
     output
         .lines()
-        .filter(|line| {
-            !line.starts_with("set active-region-start-color ")
-                && !line.starts_with("set active-region-end-color ")
-                && !line.starts_with("active-region-start-color is set to ")
-                && !line.starts_with("active-region-end-color is set to ")
-        })
+        .filter(|line| !is_selected_variable_line(line, &color_names))
         .map(|line| format!("{line}\n"))
         .collect()
 }
@@ -574,25 +576,7 @@ fn comparable_variable_output_without_colors(output: &str) -> String {
 fn selected_variable_lines(output: &str, names: &[&str]) -> Vec<String> {
     let mut selected = output
         .lines()
-        .filter(|line| {
-            names
-                .iter()
-                .any(|name| line.starts_with(&format!("set {name} ")))
-        })
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-    selected.sort();
-    selected
-}
-
-fn selected_variable_descriptions(output: &str, names: &[&str]) -> Vec<String> {
-    let mut selected = output
-        .lines()
-        .filter(|line| {
-            names
-                .iter()
-                .any(|name| line.starts_with(&format!("{name} is set to `")))
-        })
+        .filter(|line| is_selected_variable_line(line, names))
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     selected.sort();
@@ -600,7 +584,7 @@ fn selected_variable_descriptions(output: &str, names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn color_variable_helpers_keep_duplicate_lines() {
+fn color_variable_output_partition_keeps_malformed_duplicates() {
     let names = ["active-region-start-color", "active-region-end-color"];
     let reusable = concat!(
         "set active-region-start-color red\n",
@@ -621,16 +605,30 @@ fn color_variable_helpers_keep_duplicate_lines() {
         "active-region-start-color is set to `red'\n",
         "active-region-start-color is set to `blue'\n",
         "active-region-end-color is set to `white'\n",
+        "active-region-start-color is set to blue\n",
+        "active-region-start-color is set to blue\n",
     );
+    let selected = selected_variable_lines(descriptive, &names);
     assert_eq!(
-        selected_variable_descriptions(descriptive, &names),
+        selected,
         vec![
             "active-region-end-color is set to `white'",
             "active-region-start-color is set to `blue'",
             "active-region-start-color is set to `red'",
+            "active-region-start-color is set to blue",
+            "active-region-start-color is set to blue",
         ]
     );
-    assert!(selected_variable_descriptions("unrelated output\n", &names).is_empty());
+    assert_ne!(
+        selected_variable_lines("active-region-start-color is set to `red'\n", &names),
+        selected_variable_lines(
+            "active-region-start-color is set to `red'\nactive-region-start-color is set to blue\n",
+            &names
+        ),
+        "one-sided malformed descriptive output must not be discarded"
+    );
+    assert_eq!(comparable_variable_output_without_colors(descriptive), "");
+    assert!(selected_variable_lines("unrelated output\n", &names).is_empty());
 }
 
 fn shell_single_quote(value: &str) -> String {

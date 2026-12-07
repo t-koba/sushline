@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# First measurement of raw History timestamp bytes with a non-UTF-8 record.
+# Records only; asserts no GNU behavior.
+set -euo pipefail
+report=/tmp/history_timestamp_bytes.out
+rm -f -- "$report"
+readline="$HOME/.cache/sushline/readline-oracle"
+configure_flags=(--prefix="$readline" "${READLINE_ORACLE_CONFIGURE_FLAGS:-}")
+source_identity="8.3-p6 fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc 21f0a03106dbe697337cd25c70eb0edbaa2bdb6d595b45f83285cdd35bac84de e27364396ba9f6debf7cbaaf1a669e2b2854241ae07f7eca74ca8a8ba0c97472 72dee13601ce38f6746eb15239999a7c56f8e1ff5eb1ec8153a1f213e4acdb29 1f189c4566aa35950964647b9ec3be1a821e42b86048129c63eb7f9d4d2f5a74 5481adbe161c9f6ba972c74db9e18c7aa351d3df3035cc4a673a1aa06247d1c6 4ebd261a608287796e171af0ea9af5a1e3122e46672accda2484b6698c47c1a4"
+if [ "${READLINE_ORACLE_VERSION:-}" != 8.3 ] || \
+  [ "${READLINE_ORACLE_PATCHLEVEL:-}" != 6 ] || \
+  [ "${READLINE_ORACLE_SHA256:-}" != fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc ] || \
+  [ ! -f "$readline/lib/libreadline.so" ] || \
+  [ ! -f "$readline/lib/libhistory.so" ] || \
+  [ "$(cat "$readline/build-source" 2>/dev/null)" != "$source_identity" ] || \
+  [ "$(cat "$readline/build-configuration" 2>/dev/null)" != "configure-accepted-v1 ${configure_flags[*]}" ]; then
+  echo 'history timestamp bytes probe requires the exact pinned Readline cache' >&2; exit 1
+fi
+work=$(mktemp -d /tmp/sushline-history-timestamp-bytes-XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+cat > "$work/probe.c" <<'PROBE'
+#include <stdio.h>
+#include <string.h>
+#include <readline/readline.h>
+#include <readline/history.h>
+
+static void print_field(const char *label, const char *s) {
+    if (s == NULL) {
+        printf(" %s_present=0 %s_bytes=0 %s_hex=(null)", label, label, label);
+        return;
+    }
+    printf(" %s_present=1 %s_bytes=%zu %s_hex=", label, label, strlen(s), label);
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        printf("%02x", (unsigned int)*p);
+}
+
+static int report_entries(const char *operation) {
+    HIST_ENTRY **entries = history_list();
+    printf("%s entries=%d\n", operation, history_length);
+    for (int i = 0; i < history_length; i++) {
+        if (!entries || !entries[i])
+            return 3;
+        printf("entry[%d]", i);
+        print_field("line", entries[i]->line);
+        print_field("timestamp", entries[i]->timestamp);
+        putchar('\n');
+    }
+    if (entries && entries[history_length] != NULL)
+        return 3;
+    return 0;
+}
+
+static int dump_file(const char *operation, const char *path) {
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        printf("%s available=0\n", operation);
+        return 0;
+    }
+    printf("%s bytes=", operation);
+    unsigned char buffer[4096];
+    size_t total = 0, count;
+    char hex[8192];
+    size_t hex_len = 0;
+    while ((count = fread(buffer, 1, sizeof(buffer), file)) > 0) {
+        total += count;
+        for (size_t i = 0; i < count; i++) {
+            if (hex_len + 2 >= sizeof(hex))
+                return 3;
+            hex_len += (size_t)snprintf(hex + hex_len, sizeof(hex) - hex_len,
+                                        "%02x", (unsigned int)buffer[i]);
+        }
+    }
+    int read_error = ferror(file);
+    int close_error = fclose(file);
+    if (read_error || close_error != 0)
+        return 3;
+    printf("%zu hex=%s\n", total, hex_len ? hex : "");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3)
+        return 2;
+    printf("header_version=0x%04x runtime_version=0x%04x\n",
+           RL_READLINE_VERSION, rl_readline_version);
+    if (RL_READLINE_VERSION != 0x0803 || rl_readline_version != 0x0803)
+        return 2;
+    using_history();
+    int read_status = read_history(argv[1]);
+    printf("operation=read_history status=%d ", read_status);
+    int failed = report_entries("read_history_report");
+    if (failed)
+        return failed;
+    history_write_timestamps = 1;
+    int write_status = write_history(argv[2]);
+    printf("operation=write_history timestamps=1 status=%d\n", write_status);
+    failed = dump_file("operation=write_history_output", argv[2]);
+    if (failed)
+        return failed;
+    clear_history();
+    int reread_status = read_history(argv[2]);
+    printf("operation=read_history_reread status=%d ", reread_status);
+    failed = report_entries("read_history_reread_report");
+    if (failed)
+        return failed;
+    clear_history();
+    return 0;
+}
+PROBE
+cc -Wall -Wextra -Werror -o "$work/probe" "$work/probe.c" \
+  -I"$readline/include" -L"$readline/lib" -Wl,--no-as-needed \
+  -Wl,--disable-new-dtags -Wl,-rpath,"$readline/lib" -lhistory -lreadline
+loader_report=$(env -u SHELLOPTS ldd "$work/probe")
+loaded=$(printf '%s\n' "$loader_report" | grep -E 'lib(readline|history)' || true)
+if [ -z "$loaded" ] || printf '%s\n' "$loaded" | grep -v -F "=> $readline/lib/" || \
+  ! printf '%s\n' "$loaded" | grep -q libreadline || \
+  ! printf '%s\n' "$loaded" | grep -q libhistory; then
+  echo 'history timestamp bytes probe did not load both pinned libraries' >&2; exit 1
+fi
+{
+  printf 'readline_release=%s source_sha256=%s\n' "$READLINE_ORACLE_VERSION" "$READLINE_ORACLE_SHA256"
+  printf 'readline_patchlevel=%s\n' "$READLINE_ORACLE_PATCHLEVEL"
+  printf 'readline_configuration=configure-accepted-v1 --prefix=<pinned-cache> %s\n' \
+    "${READLINE_ORACLE_CONFIGURE_FLAGS:-}"
+  printf 'pinned_libraries=validated\n'
+  # Timestamp record carries a trailing non-UTF-8 byte; the command that the
+  # record stamps follows it. Both files below are reported only as hex.
+  printf '#1700000000\xff\nplain-entry\n' > "$work/fixture"
+  printf 'input_bytes=%s input_hex=' "$(wc -c < "$work/fixture")"
+  od -An -v -tx1 "$work/fixture" | tr -d ' \n'
+  printf '\n'
+  LC_ALL=C timeout 5 "$work/probe" "$work/fixture" "$work/written"
+  printf 'written_bytes=%s written_hex=' "$(wc -c < "$work/written")"
+  od -An -v -tx1 "$work/written" | tr -d ' \n'
+  printf '\n'
+} 2>&1 | tee "$report"

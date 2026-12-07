@@ -4445,6 +4445,16 @@ jobs:
           path: /tmp/history_home_unset.out
           if-no-files-found: error
           retention-days: 14
+      - name: Measure raw History timestamp bytes with a non-UTF-8 record
+        run: bash .github/scripts/history-timestamp-bytes.sh
+      - name: Upload History timestamp bytes measurement
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-timestamp-bytes
+          path: /tmp/history_timestamp_bytes.out
+          if-no-files-found: error
+          retention-days: 14
       - name: Report the exact CRLF set-value fixture and LF control
         run: python3 .github/scripts/readline-crlf-set-value.py
       - name: Upload sanitized CRLF set-value evidence

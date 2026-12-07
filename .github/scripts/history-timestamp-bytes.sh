@@ -79,7 +79,7 @@ static int dump_file(const char *operation, const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5)
+    if (argc != 6)
         return 2;
     printf("header_version=0x%04x runtime_version=0x%04x\n",
            RL_READLINE_VERSION, rl_readline_version);
@@ -122,6 +122,13 @@ int main(int argc, char **argv) {
     if (failed)
         return failed;
     clear_history();
+    int later_status = read_history(argv[5]);
+    printf("operation=read_history_nondefault_marker_after_command status=%d ",
+           later_status);
+    failed = report_entries("read_history_nondefault_marker_after_command_report");
+    if (failed)
+        return failed;
+    clear_history();
     return 0;
 }
 PROBE
@@ -149,14 +156,18 @@ fi
   printf '\n'
   printf '!1700000000\nbang-entry\n' > "$work/marker-bang"
   printf '#1700000000\nhash-entry\n' > "$work/marker-hash"
+  printf 'plain-first\n!1700000000\nbang-later\n' > "$work/marker-later"
   printf 'marker_bang_input_bytes=%s marker_bang_input_hex=' "$(wc -c < "$work/marker-bang")"
   od -An -v -tx1 "$work/marker-bang" | tr -d ' \n'
   printf '\n'
   printf 'marker_hash_input_bytes=%s marker_hash_input_hex=' "$(wc -c < "$work/marker-hash")"
   od -An -v -tx1 "$work/marker-hash" | tr -d ' \n'
   printf '\n'
+  printf 'marker_later_input_bytes=%s marker_later_input_hex=' "$(wc -c < "$work/marker-later")"
+  od -An -v -tx1 "$work/marker-later" | tr -d ' \n'
+  printf '\n'
   LC_ALL=C timeout 5 "$work/probe" "$work/fixture" "$work/written" \
-    "$work/marker-bang" "$work/marker-hash"
+    "$work/marker-bang" "$work/marker-hash" "$work/marker-later"
   printf 'written_bytes=%s written_hex=' "$(wc -c < "$work/written")"
   od -An -v -tx1 "$work/written" | tr -d ' \n'
   printf '\n'

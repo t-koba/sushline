@@ -16196,6 +16196,47 @@ fn search_prompt_does_not_duplicate_genuine_raw_byte_marker() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn sushline_search_matches_pinned_invalid_history_byte_fixtures() {
+    if !c_utf8_locale_available() {
+        return;
+    }
+
+    // The pinned Readline 8.3-p6 direct probes preserve these raw history
+    // entries through incremental and prefix search.
+    type InvalidHistoryCase<'a> = (&'a str, &'a [u8], &'a str, &'a [u8], &'a str);
+    let cases: &[InvalidHistoryCase<'_>] = &[
+        (
+            "incremental",
+            b"\x12alpha\n\n",
+            "set search-ignore-case on",
+            b"pre\xffALPHA\n",
+            "707265ff414c504841",
+        ),
+        (
+            "prefix",
+            b"alpha\x0f\n",
+            "set search-ignore-case on\n\"\\C-o\": history-search-backward",
+            b"ALPHA\xfftail\n",
+            "414c504841ff7461696c",
+        ),
+    ];
+    for (mode, keys, inputrc, history, accepted_hex) in cases {
+        let output = run_sushline_harness_with_raw_history_bytes_and_env(
+            keys,
+            inputrc,
+            history,
+            &[("LC_ALL", "C.UTF-8")],
+        );
+        let expected = format!("SUSHLINE_ACCEPTED_HEX:{accepted_hex}");
+        assert!(
+            output.lines().any(|line| line == expected),
+            "{mode} accepted bytes must match the pinned fixture: {output:?}"
+        );
+    }
+}
+
 #[test]
 fn incremental_search_preserves_quoted_invalid_bytes() {
     let keys = b"\x12\x16\xff\r\r";

@@ -7,6 +7,8 @@ use portable_pty::{
 };
 use std::fs;
 use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
@@ -1367,6 +1369,27 @@ pub(super) fn run_sushline_harness_with_inputrc_and_history_and_env(
         },
         env,
     )
+}
+
+#[cfg(unix)]
+pub(super) fn run_sushline_harness_with_raw_history_bytes_and_env(
+    keys: &[u8],
+    inputrc: &str,
+    history: &[u8],
+    env: &[(&str, &str)],
+) -> String {
+    let mut command = sushline_harness_command();
+    command.env("SUSHLINE_INPUTRC", inputrc);
+    command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    command.env(
+        "SUSHLINE_HISTORY",
+        std::ffi::OsString::from_vec(history.to_vec()),
+    );
+    command.env("SUSHLINE_ACCEPTED_HEX", "1");
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    run_pty(command, keys)
 }
 
 pub(super) fn run_sushline_harness_with_size(

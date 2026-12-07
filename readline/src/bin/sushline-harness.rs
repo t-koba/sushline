@@ -481,13 +481,17 @@ fn write_history_projection<T: TerminalIo>(line: &Editor<T>) -> bool {
 fn main() -> ExitCode {
     let prompt = std::env::var("SUSHLINE_PROMPT").unwrap_or_default();
     let mut history = History::new();
-    if let Ok(lines) = std::env::var("SUSHLINE_HISTORY") {
-        for entry in lines.split('\n').filter(|entry| !entry.is_empty()) {
-            history.push(entry);
+    if let Some(lines) = std::env::var_os("SUSHLINE_HISTORY") {
+        for entry in lines
+            .as_encoded_bytes()
+            .split(|byte| *byte == b'\n')
+            .filter(|entry| !entry.is_empty())
+        {
+            history.push_bytes(entry.to_vec());
         }
     }
-    // The harness models a shell prompt after history initialization; raw
-    // pushes preserve their measured cursor, so position this fixture at end.
+    // The harness models a shell prompt after history initialization; position
+    // the raw-byte seed at the end before starting the read.
     history.reset_cursor();
 
     let mut hooks = HarnessApplication;

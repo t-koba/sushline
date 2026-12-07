@@ -143,6 +143,57 @@ static int cmd_insert(int count, int key) {
     return 0;
 }
 
+static int cmd_standalone_delete(int count, int key) {
+    (void)count;
+    (void)key;
+    rl_replace_line("", 1);
+    rl_replace_line("ab", 1);
+    if (rl_end != 2) {
+        fputs("standalone delete setup did not produce ab\n", stderr);
+        return 1;
+    }
+    rl_point = 1;
+    char *deleted = strdup("X");
+    if (!deleted)
+        return 1;
+    rl_add_undo(UNDO_DELETE, 1, 2, deleted);
+    if (dump_list("standalone-delete-created") || dump_result())
+        return 1;
+    fprintf(stderr, "point=%d\n", rl_point);
+    int undo_result = rl_do_undo();
+    fprintf(stderr, "undo_result=%d\n", undo_result);
+    if (dump_list("standalone-delete-undone") || dump_result())
+        return 1;
+    fprintf(stderr, "point=%d\n", rl_point);
+    fputs("complete=standalone-delete\n", stderr);
+    fflush(stderr);
+    return 0;
+}
+
+static int cmd_standalone_insert(int count, int key) {
+    (void)count;
+    (void)key;
+    rl_replace_line("", 1);
+    rl_replace_line("aXb", 1);
+    if (rl_end != 3) {
+        fputs("standalone insert setup did not produce aXb\n", stderr);
+        return 1;
+    }
+    rl_point = 2;
+    rl_add_undo(UNDO_INSERT, 1, 2, NULL);
+    if (dump_list("standalone-insert-created") || dump_result())
+        return 1;
+    fprintf(stderr, "point=%d\n", rl_point);
+    int undo_result = rl_do_undo();
+    fprintf(stderr, "undo_result=%d\n", undo_result);
+    if (dump_list("standalone-insert-undone") || dump_result())
+        return 1;
+    fprintf(stderr, "point=%d\n", rl_point);
+    fputs("complete=standalone-insert\n", stderr);
+    fflush(stderr);
+    return 0;
+}
+
 static int cmd_group(int count, int key) {
     (void)count;
     (void)key;
@@ -232,6 +283,14 @@ int main(void) {
         fputs("Could not bind the insert probe\n", stderr);
         return EXIT_FAILURE;
     }
+    if (rl_bind_keyseq("\\C-x\\C-]", cmd_standalone_delete)) {
+        fputs("Could not bind the standalone delete probe\n", stderr);
+        return EXIT_FAILURE;
+    }
+    if (rl_bind_keyseq("\\C-x\\C-^", cmd_standalone_insert)) {
+        fputs("Could not bind the standalone insert probe\n", stderr);
+        return EXIT_FAILURE;
+    }
     if (rl_bind_keyseq("\\C-o", cmd_group)) {
         fputs("Could not bind the group probe\n", stderr);
         return EXIT_FAILURE;
@@ -241,7 +300,7 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 6; ++i) {
         char *line = readline("UNDO> ");
         if (!line)
             return EXIT_FAILURE;

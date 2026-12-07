@@ -3,13 +3,16 @@
 
 The fixture runs only against the pinned Readline 8.3 patch-level-6 oracle
 build. It compiles a small C probe against the pinned headers and shared
-library, drives four bounded PTY reads, and records the raw undo-list order
+library, drives six bounded PTY reads, and records the raw undo-list order
 using only the public ``UNDO_LIST`` fields (``what``, ``start``, ``end``,
 ``text``). Each read reports the exact resulting line bytes (``result_hex``)
 and the exact accepted line bytes (``accepted_hex``) as hex:
 
 * an application-created ``UNDO_DELETE`` record, then one undo step,
 * an application-created ``UNDO_INSERT`` record, then one undo step,
+* standalone ``UNDO_DELETE``/``UNDO_INSERT`` records on explicitly prepared
+  lines, without a corresponding edit command, including line and point states
+  before and after undo,
 * a multi-record application undo group, then one undo step,
 * an application record mixed above editor-generated undo state from ``abc``.
 
@@ -45,6 +48,8 @@ UNDO_CODE_NAMES = ("UNDO_DELETE", "UNDO_INSERT", "UNDO_BEGIN", "UNDO_END")
 
 DELETE_TRIGGER = b"\x1d"
 INSERT_TRIGGER = b"\x1e"
+STANDALONE_DELETE_TRIGGER = b"\x18\x1d"
+STANDALONE_INSERT_TRIGGER = b"\x18\x1e"
 GROUP_TRIGGER = b"\x0f"
 EDITOR_TRIGGER = b"abc\x14"
 
@@ -217,6 +222,16 @@ def validate_report(report, expected_library):
         require(len(decoded) <= MAX_LINE_BYTES, f"Unbounded result line during {stage}")
         return decoded
 
+    def take_point(stage, line):
+        point_text = take(b"point=")
+        require(
+            re.fullmatch(rb"(0|[1-9][0-9]*)", point_text) is not None,
+            f"Malformed point during {stage}: {point_text!r}",
+        )
+        point = int(point_text.decode("ascii"))
+        require(point <= len(line), f"Point outside result line during {stage}: {point}")
+        return point
+
     def take_accepted(stage):
         accepted_hex = take(b"accepted_hex=")
         accepted_length = take(b"accepted_length=")
@@ -225,9 +240,10 @@ def validate_report(report, expected_library):
         return decoded
 
     results = {}
+    points = {}
     accepted = {}
     undo_returns = {}
-    for name in ("delete", "insert", "group"):
+    for name in ("delete", "insert"):
         take_exact(f"stage={name}-created".encode("ascii"))
         take_records(f"{name}-created")
         results[f"{name}_created"] = take_result(f"{name}-created")
@@ -237,6 +253,33 @@ def validate_report(report, expected_library):
         results[f"{name}_undone"] = take_result(f"{name}-undone")
         take_exact(f"complete={name}".encode("ascii"))
         accepted[name] = take_accepted(name)
+    for name in ("standalone-delete", "standalone-insert"):
+        key = name.replace("-", "_")
+        take_exact(f"stage={name}-created".encode("ascii"))
+        take_records(f"{name}-created")
+        results[f"{key}_created"] = take_result(f"{name}-created")
+        points[f"{name}-created"] = take_point(f"{name}-created", results[f"{key}_created"])
+        undo_returns[name] = take_undo_result(name)
+        take_exact(f"stage={name}-undone".encode("ascii"))
+        take_records(f"{name}-undone")
+        results[f"{key}_undone"] = take_result(f"{name}-undone")
+        points[f"{name}-undone"] = take_point(f"{name}-undone", results[f"{key}_undone"])
+        take_exact(f"complete={name}".encode("ascii"))
+        accepted[name] = take_accepted(name)
+        require(
+            accepted[name] == results[f"{key}_undone"],
+            f"Accepted line differs from the standalone undo result for {name}",
+        )
+    name = "group"
+    take_exact(b"stage=group-created")
+    take_records("group-created")
+    results["group_created"] = take_result("group-created")
+    undo_returns[name] = take_undo_result(name)
+    take_exact(b"stage=group-undone")
+    take_records("group-undone")
+    results["group_undone"] = take_result("group-undone")
+    take_exact(b"complete=group")
+    accepted[name] = take_accepted(name)
     take_exact(b"stage=editor-generated")
     take_records("editor-generated")
     results["editor_initial"] = take_result("editor-generated")
@@ -250,7 +293,7 @@ def validate_report(report, expected_library):
     take_exact(b"complete=editor")
     accepted["editor"] = take_accepted("editor")
     require(index == len(lines) - 1, f"Trailing report lines: {lines[index:]!r}")
-    return results, accepted, undo_returns
+    return results, points, accepted, undo_returns
 
 
 def self_test_parsers():
@@ -320,6 +363,20 @@ extern void rl_add_undo (enum undo_code, int, int, char *);
             "stage=insert-undone\nrecords=0\n"
             "result_hex=6162\nresult_length=2\ncomplete=insert\n"
             "accepted_hex=6162\naccepted_length=2\n"
+            "stage=standalone-delete-created\nrecords=1\n"
+            "record=0:what=DELETE:start=1:end=2:text_hex=58:text_length=1\n"
+            "result_hex=6162\nresult_length=2\npoint=1\nundo_result=1\n"
+            "stage=standalone-delete-undone\nrecords=0\n"
+            "result_hex=615862\nresult_length=3\npoint=2\n"
+            "complete=standalone-delete\n"
+            "accepted_hex=615862\naccepted_length=3\n"
+            "stage=standalone-insert-created\nrecords=1\n"
+            "record=0:what=INSERT:start=1:end=2:text_hex=:text_length=0\n"
+            "result_hex=615862\nresult_length=3\npoint=2\nundo_result=1\n"
+            "stage=standalone-insert-undone\nrecords=0\n"
+            "result_hex=6162\nresult_length=2\npoint=1\n"
+            "complete=standalone-insert\n"
+            "accepted_hex=6162\naccepted_length=2\n"
             "stage=group-created\nrecords=4\n"
             "record=0:what=END:start=0:end=0:text_hex=:text_length=0\n"
             "record=1:what=INSERT:start=3:end=4:text_hex=:text_length=0\n"
@@ -342,13 +399,21 @@ extern void rl_add_undo (enum undo_code, int, int, char *);
             "complete=editor\n"
             "accepted_hex=616263\naccepted_length=3\n"
         ).encode("ascii")
-        results, accepted_lines, undo_returns = validate_report(report, expected)
+        results, points, accepted_lines, undo_returns = validate_report(report, expected)
         require(results["delete_undone"] == b"aXb", "Self-test delete result regression")
         require(results["editor_initial"] == b"abc", "Self-test editor initial line regression")
         require(results["editor_undone"] == b"abc", "Self-test editor interaction regression")
         require(undo_returns["editor"] == 1, "Self-test editor undo result regression")
         require(accepted_lines["editor"] == b"abc", "Self-test editor accepted regression")
         require(results["insert_undone"] == b"ab", "Self-test insert result regression")
+        require(results["standalone_delete_created"] == b"ab", "Self-test standalone delete setup regression")
+        require(results["standalone_delete_undone"] == b"aXb", "Self-test standalone delete undo regression")
+        require(points["standalone-delete-created"] == 1, "Self-test standalone delete initial point regression")
+        require(points["standalone-delete-undone"] == 2, "Self-test standalone delete undo point regression")
+        require(results["standalone_insert_created"] == b"aXb", "Self-test standalone insert setup regression")
+        require(results["standalone_insert_undone"] == b"ab", "Self-test standalone insert undo regression")
+        require(points["standalone-insert-created"] == 2, "Self-test standalone insert initial point regression")
+        require(points["standalone-insert-undone"] == 1, "Self-test standalone insert undo point regression")
         # Malformed reports must be rejected without asserting values.
         for bad in (
             report.replace(b"readline_release=8.3", b"readline_release=8.2"),
@@ -439,6 +504,8 @@ def measure(probe, expected_library, env):
             triggers = (
                 (DELETE_TRIGGER, "delete"),
                 (INSERT_TRIGGER, "insert"),
+                (STANDALONE_DELETE_TRIGGER, "standalone-delete"),
+                (STANDALONE_INSERT_TRIGGER, "standalone-insert"),
                 (GROUP_TRIGGER, "group"),
                 (EDITOR_TRIGGER, "editor"),
             )
@@ -460,8 +527,8 @@ def measure(probe, expected_library, env):
                 child.kill()
 
     require(len(bytes(output)) <= OUTPUT_LIMIT, "Unbounded PTY output")
-    results, accepted_lines, undo_returns = validate_report(bytes(report), expected_library)
-    return bytes(report), results, accepted_lines, undo_returns
+    results, points, accepted_lines, undo_returns = validate_report(bytes(report), expected_library)
+    return bytes(report), results, points, accepted_lines, undo_returns
 
 
 def self_test_pty_driver(report, expected_library):
@@ -470,6 +537,8 @@ def self_test_pty_driver(report, expected_library):
     stage_specs = (
         ("delete", DELETE_TRIGGER),
         ("insert", INSERT_TRIGGER),
+        ("standalone-delete", STANDALONE_DELETE_TRIGGER),
+        ("standalone-insert", STANDALONE_INSERT_TRIGGER),
         ("group", GROUP_TRIGGER),
         ("editor", EDITOR_TRIGGER),
     )
@@ -511,13 +580,14 @@ for trigger, command, accepted in stages:
 """
     probe.write_text(source, encoding="ascii")
     probe.chmod(0o700)
-    report_bytes, results, accepted_lines, undo_returns = measure(
+    report_bytes, results, points, accepted_lines, undo_returns = measure(
         probe, expected_library, {"PATH": os.defpath, "LC_ALL": "C", "TERM": "dumb"}
     )
     require(report_bytes == report, "PTY driver changed the synthetic report")
     require(results["delete_undone"] == b"aXb", "PTY driver missed delete completion")
     require(accepted_lines["editor"] == b"abc", "PTY driver missed editor acceptance")
     require(undo_returns["editor"] == 1, "PTY driver missed the numeric undo result")
+    require(points["standalone-delete-created"] == 1, "PTY driver missed the standalone delete point")
 
 
 def main():
@@ -561,7 +631,7 @@ def main():
             timeout=15,
             env=env,
         )
-        report, results, accepted_lines, undo_returns = measure(
+        report, results, points, accepted_lines, undo_returns = measure(
             probe, library.resolve(strict=True), env
         )
     print("Readline 8.3-p6: pinned linkage verified; undo record order recorded")
@@ -571,6 +641,15 @@ def main():
             print(f"undo [{name} {phase}]: line_hex={line.hex()} line_length={len(line)}")
         print(f"undo [{name}]: rl_do_undo={undo_returns[name]}")
         print(f"undo [{name}]: accepted_hex={accepted_lines[name].hex()} accepted_length={len(accepted_lines[name])}")
+    for name in ("standalone-delete", "standalone-insert"):
+        key = name.replace("-", "_")
+        for phase in ("created", "undone"):
+            line = results[f"{key}_{phase}"]
+            point = points[f"{name}-{phase}"]
+            print(f"undo [{name} {phase}]: line_hex={line.hex()} line_length={len(line)} point={point}")
+        print(f"undo [{name}]: rl_do_undo={undo_returns[name]}")
+        line = accepted_lines[name]
+        print(f"undo [{name}]: accepted_hex={line.hex()} accepted_length={len(line)}")
     for name in ("editor_initial", "editor_created", "editor_undone"):
         line = results[name]
         print(f"undo [{name}]: line_hex={line.hex()} line_length={len(line)}")

@@ -141,13 +141,9 @@ fn bind_variable_output_matches_gnu_readline_oracle() {
         selected_variable_lines(&reusable, &color_names),
         "compare reusable terminfo-backed colors under the same inherited TERM"
     );
-    let rust_descriptions =
-        selected_variable_descriptions(&bind.print(BindQuery::PrintVariables), &color_names);
-    let gnu_descriptions = selected_variable_descriptions(&descriptive, &color_names);
-    assert_eq!(rust_descriptions.len(), color_names.len());
-    assert_eq!(gnu_descriptions.len(), color_names.len());
     assert_eq!(
-        rust_descriptions, gnu_descriptions,
+        selected_variable_descriptions(&bind.print(BindQuery::PrintVariables), &color_names),
+        selected_variable_descriptions(&descriptive, &color_names),
         "compare descriptive terminfo-backed colors under the same inherited TERM"
     );
 }

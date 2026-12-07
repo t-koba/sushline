@@ -444,9 +444,12 @@ and [editing](readline/tests/editing.rs).
 GNU-validated values are diagnosed rather than silently treated as supported.
 The guarded p6 [bind oracle](readline/tests/bind_golden.rs) compares default
 `bind -v` and `bind -V` output except for the two active-region color-variable
-lines. Separate same-`TERM` comparisons check those reusable color lines and
-terminal-dependent defaults. These checks establish reported names and the
-compared defaults; selected setting behaviors have their own public tests. The
+lines. Separate comparisons under the same inherited `TERM` check those
+variables in both reusable (`bind -v`) and descriptive (`bind -V`) output, as
+well as terminal-dependent defaults. The selected color lines are compared
+without requiring a fixed count, so differing presence or values still fail.
+These checks establish reported names and the compared defaults; selected
+setting behaviors have their own public tests. The
 Sushline-only `sushline-vi-registers` variable is an opt-in extension.
 `Editor::variables` exposes configured values, not a numeric copy of GNU's
 `rl_readline_state` bitmask. The typed snapshot exposes application-meaningful

@@ -58,6 +58,14 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def has_complete_line(data, target, prefix=False):
+    completed_lines = bytes(data).split(b"\n")[:-1]
+    return any(
+        line.startswith(target) if prefix else line == target
+        for line in completed_lines
+    )
+
+
 def check_hex_pair(hex_bytes, length_bytes, context):
     require(
         HEX_PATTERN.fullmatch(hex_bytes) is not None,
@@ -197,6 +205,27 @@ def validate_report(report, expected_library):
 def self_test_parsers():
     import tempfile as temp
 
+    require(
+        not has_complete_line(b"\naccepted_length=", b"accepted_length=", prefix=True),
+        "An unterminated stage marker must not complete a read",
+    )
+    require(
+        not has_complete_line(b"\naccepted_length=3", b"accepted_length=", prefix=True),
+        "An unterminated numeric stage marker must not complete a read",
+    )
+    require(
+        has_complete_line(b"\naccepted_length=3\n", b"accepted_length=", prefix=True),
+        "A complete numeric stage marker must complete a read",
+    )
+    require(
+        has_complete_line(b"\ncomplete=delete\n", b"complete=delete"),
+        "An exact completion marker must complete a read",
+    )
+    require(
+        not has_complete_line(b"\ncomplete=delete-extra\n", b"complete=delete"),
+        "An exact completion marker must reject a longer line",
+    )
+
     with temp.TemporaryDirectory() as scratch:
         fake = Path(scratch) / "libreadline.so"
         fake.write_bytes(b"fake")
@@ -283,6 +312,7 @@ def self_test_parsers():
             raise SystemExit("Self-test accepted inconsistent hex pair")
         require(check_hex_pair(b"", b"0", "self-test") == b"", "Empty hex pair regression")
         require(check_hex_pair(b"616263", b"3", "self-test") == b"abc", "Hex pair regression")
+        self_test_pty_driver(report, expected)
 
 
 def measure(probe, expected_library, env):
@@ -303,7 +333,7 @@ def measure(probe, expected_library, env):
             streams.register(master, selectors.EVENT_READ, output)
             streams.register(child.stderr, selectors.EVENT_READ, report)
 
-            def read_stage(stage, target=None):
+            def read_stage(stage, target=None, target_prefix=False):
                 # Only a complete record arriving in this stage can advance it.
                 start = len(report)
                 deadline = time.monotonic() + STAGE_TIMEOUT
@@ -323,7 +353,9 @@ def measure(probe, expected_library, env):
                             streams.unregister(key.fileobj)
                         key.data.extend(chunk)
                         require(len(key.data) <= OUTPUT_LIMIT, f"Excess output during {stage}")
-                    if target is not None and b"\n" + target + b"\n" in report[max(0, start - 1):]:
+                    if target is not None and has_complete_line(
+                        report[max(0, start - 1):], target, prefix=target_prefix
+                    ):
                         return
                 require(target is None, f"Probe closed its output before {stage}")
 
@@ -343,7 +375,7 @@ def measure(probe, expected_library, env):
                     os.write(master, b"\r") == 1,
                     f"Incomplete PTY input during accepting {stage}",
                 )
-                read_stage(f"accepting {stage}", b"accepted_length=")
+                read_stage(f"accepting {stage}", b"accepted_length=", target_prefix=True)
             read_stage("probe exit")
             require(child.wait(timeout=STAGE_TIMEOUT) == 0, "Readline probe failed")
         finally:
@@ -355,7 +387,64 @@ def measure(probe, expected_library, env):
     return bytes(report), results, accepted_lines, undo_returns
 
 
+def self_test_pty_driver(report, expected_library):
+    lines = bytes(report).splitlines(keepends=True)
+    header = b"".join(lines[:2])
+    stage_specs = (
+        ("delete", DELETE_TRIGGER),
+        ("insert", INSERT_TRIGGER),
+        ("group", GROUP_TRIGGER),
+        ("editor", EDITOR_TRIGGER),
+    )
+    stages = []
+    index = 2
+    for name, trigger in stage_specs:
+        complete = f"complete={name}".encode("ascii") + b"\n"
+        complete_index = lines.index(complete, index)
+        command = b"".join(lines[index:complete_index + 1])
+        accepted = b"".join(lines[complete_index + 1:complete_index + 3])
+        require(
+            accepted.startswith(b"accepted_hex=")
+            and accepted.splitlines()[-1].startswith(b"accepted_length="),
+            f"Malformed synthetic accepted block for {name}",
+        )
+        stages.append((trigger, command, accepted))
+        index = complete_index + 3
+    require(index == len(lines), "Synthetic PTY report has trailing lines")
+
+    probe = expected_library.parent / "fake-readline-undo-probe"
+    source = f"""#!{sys.executable}
+import os
+os.write(2, {header!r})
+stages = {stages!r}
+def read_exact(expected):
+    data = bytearray()
+    while len(data) < len(expected):
+        part = os.read(0, len(expected) - len(data))
+        if not part:
+            raise SystemExit("truncated PTY input")
+        data.extend(part)
+    if bytes(data) != expected:
+        raise SystemExit("unexpected PTY input")
+for trigger, command, accepted in stages:
+    read_exact(trigger)
+    os.write(2, command)
+    read_exact(b"\\r")
+    os.write(2, accepted)
+"""
+    probe.write_text(source, encoding="ascii")
+    probe.chmod(0o700)
+    report_bytes, results, accepted_lines, undo_returns = measure(
+        probe, expected_library, {"PATH": os.defpath, "LC_ALL": "C", "TERM": "dumb"}
+    )
+    require(report_bytes == report, "PTY driver changed the synthetic report")
+    require(results["delete_undone"] == b"aXb", "PTY driver missed delete completion")
+    require(accepted_lines["editor"] == b"abc", "PTY driver missed editor acceptance")
+    require(undo_returns["editor"] == 1, "PTY driver missed the numeric undo result")
+
+
 def main():
+    self_test_parsers()
     require(
         os.environ.get("READLINE_ORACLE_VERSION") == "8.3"
         and os.environ.get("READLINE_ORACLE_PATCHLEVEL") == "6",
@@ -414,7 +503,7 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--self-test"]:
             self_test_parsers()
-            print("undo-records self-test: parsers verified")
+            print("undo-records self-test: parser and PTY driver verified")
         else:
             if sys.argv[1:]:
                 raise SystemExit(f"Usage: {sys.argv[0]} [--self-test]")

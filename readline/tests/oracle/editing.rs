@@ -335,6 +335,17 @@ fn bash_echo_control_characters_measures_interrupt_echo() {
             bash.contains("^C"),
             sushline.contains("^C")
         );
+        let expect_caret = setting == "on";
+        assert_eq!(
+            bash.contains("^C"),
+            expect_caret,
+            "Bash echo-control-characters {setting}: {bash:?}"
+        );
+        assert_eq!(
+            sushline.contains("^C"),
+            expect_caret,
+            "Sushline echo-control-characters {setting}: {sushline:?}"
+        );
     }
 }
 

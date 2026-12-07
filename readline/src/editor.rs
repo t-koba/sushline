@@ -653,13 +653,20 @@ where
         // A replacement owns prompt rendering, so never reprint the built-in
         // prompt here; clear the custom frame and echo the interrupt instead.
         // The continuing read redraws through the callback afterwards.
+        // Only the visible `^C` follows `echo-control-characters`: clearing,
+        // prompt restoration, and the terminating newline stay unchanged.
+        let interrupt_echo = if self.flag(BoolVariable::EchoControlCharacters) {
+            "^C\r\n"
+        } else {
+            "\r\n"
+        };
         if self.has_redisplay_callback() {
             if state.display.rendered_cursor_row > 0 {
                 self.terminal.move_up(state.display.rendered_cursor_row)?;
             }
             self.terminal.move_to_column(0)?;
             self.terminal.clear_to_screen_end()?;
-            self.terminal.write("^C\r\n")?;
+            self.terminal.write(interrupt_echo)?;
             self.terminal.flush()?;
             Self::reset_display_frame(state);
             return Ok(());
@@ -672,7 +679,7 @@ where
         let (prompt, _) = self.effective_prompt(state);
         self.terminal
             .write_bytes(&crate::buffer::rendered_string_to_bytes(&prompt))?;
-        self.terminal.write("^C\r\n")?;
+        self.terminal.write(interrupt_echo)?;
         self.terminal.flush()?;
         Self::reset_display_frame(state);
         Ok(())

@@ -715,6 +715,12 @@ receives the signal number from a `TerminalEvent::Signal` or a
 terminal-output hook and cannot suppress cleanup, change `SigintPolicy`, or
 prevent redelivery.
 
+Interrupt display follows `echo-control-characters` (default `on`): Sushline
+emits the visible `^C` only when the setting is `on`, while line cleanup,
+prompt restoration, and the terminating newline are unchanged. Quoted-inserted
+controls still render caret-visible independent of that setting. The paired
+PTY oracle guards the `on`/`off` `^C` presence with the accepted `ok` command.
+
 `TerminalIo::size` reports geometry and `TerminalEvent::Resize` carries backend
 sizes. `Editor::set_screen_size` overrides layout dimensions for future reads,
 including completion lists and already-displayed-prompt handoffs;

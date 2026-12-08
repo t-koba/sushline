@@ -841,6 +841,61 @@ def run(harness):
                 f"{filename_sgr_style(sushline_output, name)!r}"
             )
 
+        setgid_links = root / "ln-target-setgid-mode"
+        setgid_links.mkdir()
+        setgid_targets = {
+            "target-plain-exec": 0o755,
+            "target-setgid-exec": 0o2755,
+            "target-both-exec": 0o6755,
+        }
+        for target_name, mode in setgid_targets.items():
+            target = setgid_links / target_name
+            target.touch()
+            target.chmod(mode)
+            require(
+                stat.S_IMODE(target.stat().st_mode) == mode,
+                f"setgid target {target_name} does not carry mode {mode:04o}",
+            )
+        setgid_links_by_name = {
+            "match-plain-exec-target": "target-plain-exec",
+            "match-setgid-target": "target-setgid-exec",
+            "match-both-target": "target-both-exec",
+        }
+        for name, target in setgid_links_by_name.items():
+            (setgid_links / name).symlink_to(target)
+        setgid_names = tuple(setgid_links_by_name)
+        setgid_colors = "ln=target:ex=35:sg=31:su=33"
+        setgid_env = {**color_env, "LS_COLORS": setgid_colors}
+        label = "GNU Readline (colored stats; ln=target setgid target modes)"
+        output = gnu_output(
+            measure(label, probe, setgid_links, setgid_env), expected_library
+        )
+        setgid_styles = {
+            name: filename_sgr_style(output, name) for name in setgid_names
+        }
+        for name, style in setgid_styles.items():
+            print(f"{label}: {name} SGR={style!r}")
+            require_link_target_style(output, name, style, label)
+        check_gnu_colored_listing(
+            output, setgid_names, "@", label, setgid_colors,
+            expected_styles=setgid_styles,
+        )
+
+        sushline_label = "Sushline (colored stats; ln=target setgid target modes)"
+        sushline_output = measure(
+            sushline_label, harness, setgid_links, setgid_env
+        )
+        check_sushline_colored_listing(
+            sushline_output, setgid_names, "@", sushline_label,
+            expected_styles=setgid_styles,
+        )
+        for name, style in setgid_styles.items():
+            require_link_target_style(sushline_output, name, style, sushline_label)
+            print(
+                f"{sushline_label}: {name} SGR="
+                f"{filename_sgr_style(sushline_output, name)!r}"
+            )
+
         block_links = root / "block-device-link-colors"
         block_links.mkdir()
         (block_links / "match-block-link").symlink_to(block_node)

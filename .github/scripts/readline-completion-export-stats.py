@@ -670,6 +670,30 @@ def run(harness):
         ):
             (setuid_links / name).symlink_to(target)
 
+        setgid_links = root / "ln-target-setgid-mode"
+        setgid_links.mkdir()
+        setgid_targets = {
+            "target-plain-exec": 0o755,
+            "target-setgid-exec": 0o2755,
+            "target-both-exec": 0o6755,
+        }
+        for target_name, mode in setgid_targets.items():
+            target = setgid_links / target_name
+            target.touch()
+            target.chmod(mode)
+            require(
+                stat.S_IMODE(target.stat().st_mode) == mode,
+                f"setgid target {target_name} does not carry mode {mode:04o}",
+            )
+        setgid_links_by_name = {
+            "match-plain-exec-target": "target-plain-exec",
+            "match-setgid-target": "target-setgid-exec",
+            "match-both-target": "target-both-exec",
+        }
+        for name, target in setgid_links_by_name.items():
+            (setgid_links / name).symlink_to(target)
+        setgid_names = tuple(setgid_links_by_name)
+
         # Measure target modes and fallback maps against pinned GNU before
         # running paired Sushline assertions; record every GNU SGR in the log.
         sticky_names = ("match-sticky-target", "match-plain-dir-target")
@@ -715,6 +739,48 @@ def run(harness):
                 "ln=target:ex=35:su=00",
                 setuid_links,
                 ("match-setuid-target", "match-plain-exec-target"),
+            ),
+            (
+                "setgid executable target, sg and su absent",
+                "ln=target:ex=35",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "setgid executable target, sg and su empty",
+                "ln=target:ex=35:sg=:su=",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "setgid executable target, sg and su reset zero",
+                "ln=target:ex=35:sg=0:su=00",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "setgid executable target, sg active and su absent",
+                "ln=target:ex=35:sg=31",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "setgid executable target, sg active and su empty",
+                "ln=target:ex=35:sg=31:su=",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "setgid executable target, sg active and su reset zero",
+                "ln=target:ex=35:sg=31:su=0",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "setgid executable target, sg reset zero and su active",
+                "ln=target:ex=35:sg=0:su=33",
+                setgid_links,
+                setgid_names,
             ),
             (
                 "sticky directory target, tw absent",
@@ -842,29 +908,6 @@ def run(harness):
                 f"{filename_sgr_style(sushline_output, name)!r}"
             )
 
-        setgid_links = root / "ln-target-setgid-mode"
-        setgid_links.mkdir()
-        setgid_targets = {
-            "target-plain-exec": 0o755,
-            "target-setgid-exec": 0o2755,
-            "target-both-exec": 0o6755,
-        }
-        for target_name, mode in setgid_targets.items():
-            target = setgid_links / target_name
-            target.touch()
-            target.chmod(mode)
-            require(
-                stat.S_IMODE(target.stat().st_mode) == mode,
-                f"setgid target {target_name} does not carry mode {mode:04o}",
-            )
-        setgid_links_by_name = {
-            "match-plain-exec-target": "target-plain-exec",
-            "match-setgid-target": "target-setgid-exec",
-            "match-both-target": "target-both-exec",
-        }
-        for name, target in setgid_links_by_name.items():
-            (setgid_links / name).symlink_to(target)
-        setgid_names = tuple(setgid_links_by_name)
         setgid_colors = "ln=target:ex=35:sg=31:su=33"
         setgid_env = {**color_env, "LS_COLORS": setgid_colors}
         label = "GNU Readline (colored stats; ln=target setgid target modes)"

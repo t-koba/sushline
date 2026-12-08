@@ -703,6 +703,29 @@ fn filesystem_setuid_color_code(colors: &str, setgid: bool) -> String {
     }
 }
 
+fn filesystem_target_class_style_is_active(style: &str) -> bool {
+    !style.is_empty() && !ls_color_is_reset(style) && style != "target"
+}
+
+fn filesystem_symlink_target_mode_color_code(colors: &str, mode: u32) -> Option<String> {
+    let executable = || ls_color_type_code(colors, "ex").unwrap_or_else(|| "01;32".to_string());
+    let setgid = || match ls_color_type_code(colors, "sg") {
+        Some(style) if filesystem_target_class_style_is_active(&style) => style,
+        Some(_) => executable(),
+        None => "30;43".to_string(),
+    };
+
+    match mode {
+        0o2755 => Some(setgid()),
+        0o6755 => Some(match ls_color_type_code(colors, "su") {
+            Some(style) if filesystem_target_class_style_is_active(&style) => style,
+            Some(_) => setgid(),
+            None => "37;41".to_string(),
+        }),
+        _ => None,
+    }
+}
+
 fn sticky_directory_fallback_color_code(colors: &str) -> Option<String> {
     match ls_color_type_code(colors, "ow") {
         Some(ow) if !ow.is_empty() => Some(ow),
@@ -838,30 +861,17 @@ pub(super) fn filename_ls_color_code(
         return Some("01;33".to_string());
     }
     if kind == "ln" && color.as_deref() == Some("target") {
-        let (mut target_kind, target_mode) = match metadata {
+        let (target_kind, target_mode) = match metadata {
             Some(FilenameMetadata::Annotated(CompletionFileKind::SymlinkWithTarget { target })) => {
                 (target.color_class(), None)
             }
             Some(FilenameMetadata::Annotated(_)) => return None,
             _ => filesystem_symlink_target_color_class(path?)?,
         };
-        // Only explicit `sg` and `su` target styles were measured for modes
-        // 02755 and 06755. Until their fallback maps are measured, preserve
-        // the prior executable-target path when a special style is inactive.
-        if target_kind == "sg"
-            && !ls_color_type_code(colors, "sg").is_some_and(|style| {
-                !style.is_empty() && !ls_color_is_reset(&style) && style != "target"
-            })
+        if let Some(color) =
+            target_mode.and_then(|mode| filesystem_symlink_target_mode_color_code(colors, mode))
         {
-            target_kind = "ex";
-        }
-        if target_kind == "su"
-            && target_mode == Some(0o6755)
-            && !ls_color_type_code(colors, "su").is_some_and(|style| {
-                !style.is_empty() && !ls_color_is_reset(&style) && style != "target"
-            })
-        {
-            target_kind = "ex";
+            return Some(color);
         }
         // The pinned fixture measures visible-name suffix precedence for
         // links to regular files; leave missing and other target classes on
@@ -1100,9 +1110,8 @@ fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 fn ls_color_is_reset(value: &str) -> bool {
-    // Measured GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
-    // `mh` and `su` special-class paths; other values and classes keep
-    // their configured style.
+    // Pinned GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
+    // measured `mh`/`su` paths and special-mode target fallback maps.
     matches!(value, "0" | "00")
 }
 
@@ -2109,11 +2118,8 @@ mod tests {
                 "{name}"
             );
         }
-        for (name, expected) in [
-            ("match-exec", "35"),
-            ("match-setgid-exec", "31"),
-            ("match-both-exec", "33"),
-        ] {
+        let target_names = ["match-exec", "match-setgid-exec", "match-both-exec"];
+        for (name, expected) in target_names.iter().zip(["35", "31", "33"]) {
             let replacement =
                 os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
             assert_eq!(
@@ -2128,21 +2134,32 @@ mod tests {
                 "{name} keeps the symlink marker"
             );
         }
-        // These fallback maps are not yet measured against GNU. Keep the
-        // previously observed executable-target style until they are.
-        for (name, spec) in [
-            ("match-setgid-exec", "ln=target:ex=35"),
-            ("match-setgid-exec", "ln=target:ex=35:sg="),
-            ("match-both-exec", "ln=target:ex=35"),
-            ("match-both-exec", "ln=target:ex=35:su="),
-        ] {
-            let replacement =
-                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                Some("35"),
-                "{name} preserves the prior executable-target fallback for {spec:?}"
-            );
+        let target_fallback_cases: [(&str, [&str; 3]); 9] = [
+            ("ln=target:ex=35", ["35", "30;43", "37;41"]),
+            ("ln=target:ex=35:sg=:su=", ["35", "35", "35"]),
+            ("ln=target:ex=35:sg=0:su=00", ["35", "35", "35"]),
+            ("ln=target:ex=35:su=", ["35", "30;43", "30;43"]),
+            ("ln=target:ex=35:su=00", ["35", "30;43", "30;43"]),
+            ("ln=target:ex=35:sg=31", ["35", "31", "37;41"]),
+            ("ln=target:ex=35:sg=31:su=", ["35", "31", "31"]),
+            ("ln=target:ex=35:sg=31:su=0", ["35", "31", "31"]),
+            ("ln=target:ex=35:sg=0:su=33", ["35", "35", "33"]),
+        ];
+        for (spec, expected) in target_fallback_cases {
+            for (name, want) in target_names.iter().zip(expected) {
+                let replacement =
+                    os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(want),
+                    "{name} with target fallback map {spec:?}"
+                );
+                assert_eq!(
+                    filename_visible_stats_marker(b"mat", &replacement, None, &mut ()),
+                    Some('@'),
+                    "{name} keeps the symlink marker with {spec:?}"
+                );
+            }
         }
         if Path::new("/dev/null")
             .symlink_metadata()

@@ -759,6 +759,18 @@ def run(harness):
                 setgid_names,
             ),
             (
+                "setgid executable target, su empty and sg absent",
+                "ln=target:ex=35:su=",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "setgid executable target, su reset double zero and sg absent",
+                "ln=target:ex=35:su=00",
+                setgid_links,
+                setgid_names,
+            ),
+            (
                 "setgid executable target, sg active and su absent",
                 "ln=target:ex=35:sg=31",
                 setgid_links,

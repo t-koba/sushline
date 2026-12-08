@@ -1348,6 +1348,17 @@ def run(harness):
             measure_hardlink_case(
                 root / case_name, None, colors, "", None, names=suffix_names,
             )
+        # Record reset-valued special classes without assuming p6's fallback.
+        for reset in ("0", "00"):
+            measure_hardlink_case(
+                root / f"hardlink-mh-reset-{reset}", None,
+                f"fi=34:mh={reset}:*.txt=32", "", None, names=suffix_names,
+            )
+            measure_hardlink_case(
+                root / f"setuid-su-reset-{reset}", 0o4755,
+                f"ex=35:su={reset}", "*", None,
+                names=("match-su", "match-su-single"),
+            )
         for mode in (0o4755, 0o2755, 0o6755):
             measure_hardlink_case(
                 root / f"hardlink-special-executable-{mode:o}", mode,

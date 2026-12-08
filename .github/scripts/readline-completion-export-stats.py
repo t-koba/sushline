@@ -704,6 +704,18 @@ def run(harness):
                 sticky_links,
                 sticky_names,
             ),
+            (
+                "sticky directory target, empty tw and ow fall to st",
+                "ln=target:di=36:tw=:ow=:st=35",
+                sticky_links,
+                sticky_names,
+            ),
+            (
+                "sticky directory target, empty tw, ow, and st fall to di",
+                "ln=target:di=36:tw=:ow=:st=",
+                sticky_links,
+                sticky_names,
+            ),
         )
         measured_mode_targets = []
         for case, color_spec, links, names in mode_target_cases:

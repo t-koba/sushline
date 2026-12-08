@@ -68,16 +68,33 @@ fn hook_sigint_takes_same_interrupt_path_as_terminal_signal() {
     assert!(line.terminal.out.contains("> ^C\r\n"));
 }
 
-#[cfg(unix)]
-struct SignalResizeHook {
+struct SignalEventHook {
     signals: Vec<i32>,
 }
 
-#[cfg(unix)]
-impl Hooks for SignalResizeHook {
+impl Hooks for SignalEventHook {
     fn signal_event_hook(&mut self, signal: i32) {
         self.signals.push(signal);
     }
+}
+
+#[test]
+fn terminal_sigint_does_not_invoke_signal_event_hook() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Signal(libc::SIGINT)]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = SignalEventHook {
+        signals: Vec::new(),
+    };
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Interrupted
+    );
+    assert!(line.terminal.out.contains("> ^C\r\n"));
+    assert!(
+        hooks.signals.is_empty(),
+        "SIGINT follows its interrupt path without a signal-event notification"
+    );
 }
 
 #[cfg(unix)]
@@ -100,7 +117,7 @@ fn signal_origin_resize_invokes_signal_event_hook_once() {
         TerminalEvent::Bytes(b"hi\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = SignalResizeHook {
+    let mut hooks = SignalEventHook {
         signals: Vec::new(),
     };
     let result = line
@@ -128,7 +145,7 @@ fn ordinary_resize_does_not_invoke_signal_event_hook() {
         TerminalEvent::Bytes(b"hi\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = SignalResizeHook {
+    let mut hooks = SignalEventHook {
         signals: Vec::new(),
     };
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
@@ -146,7 +163,7 @@ fn session_signal_resize_notifies_once_while_ordinary_resize_does_not() {
     // resize notifies once, an ordinary resize never does, and neither ends
     // the read.
     let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    let mut hooks = SignalResizeHook {
+    let mut hooks = SignalEventHook {
         signals: Vec::new(),
     };
     let mut session = line.start_read_line(Prompt::new("> "), &mut hooks).unwrap();

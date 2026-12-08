@@ -719,11 +719,12 @@ pub trait Hooks {
     /// expirations. This notification cannot alter the editor's handling or result.
     fn timeout_event_hook(&mut self, _kind: TimeoutEvent) {}
 
-    /// Observes a terminal signal event or a signal from [`Self::check_signals`]
-    /// before the editor handles it. For a caught `SIGWINCH`, the built-in Unix
-    /// backend reports [`crate::TerminalEvent::SignalResize`] after chaining the
-    /// saved OS action; the editor calls this hook once while handling that event,
-    /// before applying the new dimensions. This is a notification, not a
+    /// Observes a [`crate::TerminalEvent::Signal`] or a signal returned by
+    /// [`Self::check_signals`] before handling, except that `SIGINT` follows the
+    /// interrupt path without invoking this hook. For a caught `SIGWINCH`, the
+    /// built-in Unix backend reports [`crate::TerminalEvent::SignalResize`] after
+    /// chaining the saved OS action; the editor calls this hook once before
+    /// applying the new dimensions. This is a notification, not a
     /// terminal-output hook; it cannot change [`crate::SigintPolicy`], cleanup, or
     /// redelivery. An ordinary [`crate::TerminalEvent::Resize`] (including host-fed
     /// resizes and Windows console resizes) never invokes this hook.

@@ -1513,7 +1513,12 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 apply_terminal_resize(editor, state, size)?;
             }
             TerminalEvent::Signal(signal) => {
-                hooks.signal_event_hook(signal);
+                // The pinned Readline 8.3-p6 probe recorded zero calls during
+                // its bounded five-idle-tick SIGINT observation; SIGINT follows
+                // the interrupt path without this notification.
+                if signal != libc::SIGINT {
+                    hooks.signal_event_hook(signal);
+                }
                 state.completion.display = None;
                 if let Some(result) = editor.handle_terminal_signal(state, signal)? {
                     editor.save_persistent_state(state);

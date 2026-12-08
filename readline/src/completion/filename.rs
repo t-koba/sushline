@@ -633,7 +633,7 @@ pub(super) fn filename_ls_color_code(
         None => Some(Cow::Owned(completion_replacement_path(word, replacement)?)),
     };
     let path = path.as_deref();
-    let mut kind = match metadata {
+    let kind = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => kind.color_class()?,
         _ => {
             let path = path?;
@@ -655,17 +655,30 @@ pub(super) fn filename_ls_color_code(
             }
         }
     };
-    if matches!(kind, "tw" | "ow" | "st")
-        && let Some(color) = ls_color_type_code(colors, kind)
-    {
-        // An explicitly present special-class value (even empty) overrides
-        // the directory fallback.
-        return Some(color);
-    }
     if matches!(kind, "tw" | "ow" | "st") {
-        // An absent special-class key preserves prior directory behavior via
-        // the established `di` lookup below (pattern path plus `01;34`).
-        kind = "di";
+        let name = filename_display_name(replacement);
+        if let Some(color) = ls_color_type_code(colors, kind) {
+            if !color.is_empty() {
+                return Some(color);
+            }
+            // An explicitly empty special class selects the ordinary
+            // directory style, including its normal pattern precedence.
+            return ls_color_code_from_spec(&name, path, "di", colors)
+                .or_else(|| Some("01;34".to_string()));
+        }
+        // GNU Readline keeps its built-in special-directory styles when the
+        // corresponding LS_COLORS entry is absent, even if `di` is overridden.
+        return ls_color_code_from_spec(&name, path, kind, colors).or_else(|| {
+            Some(
+                match kind {
+                    "tw" => "30;42",
+                    "ow" => "34;42",
+                    "st" => "37;44",
+                    _ => unreachable!(),
+                }
+                .to_string(),
+            )
+        });
     }
     if kind == "di"
         && let Some(color) =
@@ -2058,10 +2071,8 @@ mod tests {
     fn filesystem_directories_fall_back_to_di_without_special_class() {
         use std::os::unix::fs::PermissionsExt;
 
-        // When the specific tw/ow/st key is absent, prior directory behavior
-        // is preserved via the established `di` lookup (pattern path) and
-        // default `01;34`. An explicitly empty special-class value still
-        // overrides that fallback.
+        // GNU Readline keeps its built-in tw/ow/st styles when those keys
+        // are absent; explicit-empty special keys instead fall back to di.
         let dir = tempfile::tempdir().expect("temp dir");
         let fixtures = [
             ("match-plain", 0o755),
@@ -2082,9 +2093,9 @@ mod tests {
             assert_eq!(actual, mode, "{name} lost its mode");
         }
         let cases: [(&str, [&str; 4]); 3] = [
-            ("di=36", ["36", "36", "36", "36"]),
-            ("", ["01;34", "01;34", "01;34", "01;34"]),
-            ("di=36:tw=:ow=:st=", ["36", "", "", ""]),
+            ("di=36", ["36", "30;42", "34;42", "37;44"]),
+            ("", ["01;34", "30;42", "34;42", "37;44"]),
+            ("di=36:tw=:ow=:st=", ["36", "36", "36", "36"]),
         ];
         for (spec, expected) in cases {
             for ((name, _), want) in fixtures.iter().zip(expected.iter()) {

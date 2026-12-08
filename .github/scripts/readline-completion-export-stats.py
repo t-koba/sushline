@@ -933,13 +933,34 @@ def run(harness):
         )
 
         # Bounded fallback probes: special classes absent, explicitly empty,
-        # and empty overall. Measurement only: verify listing rows, slash
-        # markers, and the accepted line while recording per-name SGR spans
-        # without asserting fallback styles.
-        for probe_colors, probe_suffix in (
-            ("di=36", "special classes absent"),
-            ("di=36:tw=:ow=:st=", "special classes explicitly empty"),
-            ("", "empty overall"),
+        # and empty overall. Assert listing rows, slash markers, accepted
+        # input, and each measured SGR span for both implementations.
+        for probe_colors, probe_suffix, probe_styles in (
+            (
+                "di=36",
+                "special classes absent",
+                {
+                    "match-plain": "36",
+                    "match-tw": "30;42",
+                    "match-ow": "34;42",
+                    "match-st": "37;44",
+                },
+            ),
+            (
+                "di=36:tw=:ow=:st=",
+                "special classes explicitly empty",
+                {name: "36" for name in sticky_names},
+            ),
+            (
+                "",
+                "empty overall",
+                {
+                    "match-plain": "01;34",
+                    "match-tw": "30;42",
+                    "match-ow": "34;42",
+                    "match-st": "37;44",
+                },
+            ),
         ):
             gnu_probe_label = (
                 f"GNU Readline (colored stats; sticky directory {probe_suffix})"
@@ -954,7 +975,12 @@ def run(harness):
                 expected_library,
             )
             check_gnu_colored_listing(
-                gnu_probe_stdout, sticky_names, "/", gnu_probe_label, probe_colors
+                gnu_probe_stdout,
+                sticky_names,
+                "/",
+                gnu_probe_label,
+                probe_colors,
+                expected_styles=probe_styles,
             )
             for name in sticky_names:
                 print(
@@ -971,7 +997,11 @@ def run(harness):
                 {**color_env, "LS_COLORS": probe_colors},
             )
             check_sushline_colored_listing(
-                sushline_probe_stdout, sticky_names, "/", sushline_probe_label
+                sushline_probe_stdout,
+                sticky_names,
+                "/",
+                sushline_probe_label,
+                expected_styles=probe_styles,
             )
             for name in sticky_names:
                 print(

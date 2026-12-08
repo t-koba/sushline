@@ -274,6 +274,8 @@ where
         }
         let CommandKeyRequest { command, frames } =
             state.input.command_key.take().expect("pending key request");
+        let defer_byte_count_auto_accept =
+            std::mem::take(&mut state.input.defer_byte_count_auto_accept);
         let context = self.command_context(state, &command, None, &[]);
         let history_before = (self.history.len(), self.variables.history_size_limit());
         let mut editor = CommandEditor {
@@ -287,6 +289,7 @@ where
         let invocation_key = std::mem::take(&mut editor.invocation_key);
         drop(editor);
         self.finish_active_configuration(state, history_before)?;
+        state.input.defer_byte_count_auto_accept = defer_byte_count_auto_accept;
         let editor = CommandEditor {
             operations,
             invocation_key,
@@ -366,6 +369,8 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         let mut posted_message = false;
         let mut accept = false;
+        let mut defer_byte_count_auto_accept =
+            std::mem::take(&mut state.input.defer_byte_count_auto_accept);
         while let Some(frame) = frames.last_mut() {
             let Some(operation) = frame.operations.next() else {
                 frames.pop();
@@ -405,6 +410,7 @@ where
                 }
                 CommandOperation::SetExactByteCountLimit(limit) => {
                     state.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
+                    defer_byte_count_auto_accept = true;
                 }
                 CommandOperation::ClearVisibleLine => self.erase_rendered_line(state)?,
                 CommandOperation::OnNewLine => Self::reset_display_frame(state),
@@ -474,16 +480,18 @@ where
             state.display.has_rendered_frame = false;
         }
         state.after_non_kill_command();
+        if state.input.command_key.is_some() || state.input.command_completion.is_some() {
+            state.input.defer_byte_count_auto_accept = defer_byte_count_auto_accept;
+        }
         if accept {
             // Accepted input skips the normal post-command redisplay.
             self.render(state)?;
             Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
-        } else if state.byte_count_reached() {
-            // A hook update to the per-read cutoff is checked after the queued
-            // operations finish, so a lowered limit already reached accepts
-            // here with the batch tail left for the next read. This preserves
-            // the existing threshold and batch-tail behavior for both limit
-            // kinds.
+        } else if state.byte_count_auto_accept_reached() {
+            // A hook update to the per-read cutoff is checked after its queued
+            // operations finish, including any suspended key or completion
+            // continuation, so a lowered limit accepts here with the batch
+            // tail left for the next read.
             Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
         } else {
             Ok(EditorOutcome::Continue)

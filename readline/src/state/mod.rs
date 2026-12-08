@@ -176,6 +176,10 @@ impl EditorState {
             .is_some_and(|limit| self.buffer.as_bytes().len() >= limit.count())
     }
 
+    pub(crate) fn byte_count_auto_accept_reached(&self) -> bool {
+        self.byte_count_reached() && !self.input.defer_byte_count_auto_accept
+    }
+
     pub(crate) fn byte_count_is_bytewise(&self) -> bool {
         self.byte_count_limit
             .is_some_and(ByteCountLimit::is_bytewise)
@@ -322,6 +326,9 @@ impl EditorState {
     pub(crate) fn cancel_pending_command(&mut self) {
         self.input.pending_key.clear();
         self.input.command_completion = None;
+        if self.input.command_key.is_none() {
+            self.input.defer_byte_count_auto_accept = false;
+        }
         self.input.pending_char_bytes.clear();
         self.input.prefix_meta_command_len = 0;
         self.input.quoted_insert = false;

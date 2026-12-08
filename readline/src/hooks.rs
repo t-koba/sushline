@@ -307,7 +307,8 @@ impl<'a> CommandEditor<'a> {
     /// behavior: default multibyte self-inserts dispatch one byte at a time so
     /// the count can stop inside a character, matching the
     /// `*_with_exact_byte_count` start-of-read APIs. The new limit is checked
-    /// after the queued operations finish; a lowered limit already reached by
+    /// after the queued operations finish, including requested-key or paged
+    /// completion continuations; a lowered limit already reached by
     /// the current line is observed before new host input is consumed. This
     /// does not change `*_with_byte_count` threshold semantics for reads that
     /// never update the limit.

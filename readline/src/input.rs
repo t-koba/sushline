@@ -230,7 +230,7 @@ where
         let mut rest = bytes;
         let mut drawn = false;
         while !rest.is_empty() {
-            if state.byte_count_reached() {
+            if state.byte_count_auto_accept_reached() {
                 return Ok((
                     EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()),
                     rest.to_vec(),
@@ -389,7 +389,7 @@ where
                 return Ok((outcome, rest.to_vec(), drawn));
             }
         }
-        let outcome = if state.byte_count_reached() {
+        let outcome = if state.byte_count_auto_accept_reached() {
             EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
         } else {
             EditorOutcome::Continue
@@ -437,7 +437,7 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         let mut rest = bytes;
         while !rest.is_empty() {
-            if state.byte_count_reached() {
+            if state.byte_count_auto_accept_reached() {
                 self.pending_macro_replay
                     .append(&mut state.input.key_dispatch_remainder);
                 self.pending_macro_replay.extend_from_slice(rest);
@@ -446,12 +446,13 @@ where
             let (byte, tail) = rest.split_at(1);
             rest = tail;
             let outcome = self.handle_bytes(state, byte, hooks)?;
-            let outcome =
-                if matches!(outcome, EditorOutcome::Continue) && state.byte_count_reached() {
-                    EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
-                } else {
-                    outcome
-                };
+            let outcome = if matches!(outcome, EditorOutcome::Continue)
+                && state.byte_count_auto_accept_reached()
+            {
+                EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+            } else {
+                outcome
+            };
             if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
                 // An aborted/overflowed expansion discards its active suffix.
                 if !matches!(
@@ -465,7 +466,7 @@ where
                 return Ok(outcome);
             }
         }
-        if state.byte_count_reached() {
+        if state.byte_count_auto_accept_reached() {
             Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
         } else {
             Ok(EditorOutcome::Continue)

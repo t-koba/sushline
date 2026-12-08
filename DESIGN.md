@@ -182,9 +182,12 @@ count can stop inside a character). The active cutoff can be set or replaced
 mid-read with the same bytewise semantics: a blocking hook queues the narrow
 `CommandEditor::set_exact_byte_count_limit` operation in order with other hook
 operations, and the editor checks the new limit after the queued operations
-finish; an active host session calls `ReadLineSession::set_exact_byte_count_limit`
+finish, including operations suspended for a requested key or paged completion;
+an active host session calls `ReadLineSession::set_exact_byte_count_limit`
 directly, and a lowered limit already reached is observed before new host input
-is consumed, keeping a supplied event for the next read. A lowered limit accepts
+is consumed, keeping a supplied event for the next read unless a command-hook
+cutoff update has suspended operations; that chain resumes before cutoff
+acceptance. A lowered limit accepts
 the current line with the batch tail left for the next read, while a raised
 limit lets the read continue; threshold reads that never update the limit keep
 their existing behavior. The only measured mid-read cutoff behavior is the

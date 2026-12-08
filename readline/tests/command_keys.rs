@@ -9,6 +9,7 @@ use readline::{
     History, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult, SavedPrompt, SigintPolicy,
     TerminalEvent, TerminalSize, UndoRecord,
 };
+use std::num::NonZeroUsize;
 use std::task::Poll;
 use std::time::Instant;
 
@@ -319,6 +320,49 @@ fn blocking_command_input_runs_after_the_batch_and_before_the_terminal() {
     assert_eq!(
         editor.read_line(Prompt::new(""), &mut Inject).unwrap(),
         ReadlineResult::Line(b"terminal".to_vec())
+    );
+}
+
+#[test]
+fn blocking_cutoff_update_waits_for_requested_key_continuation() {
+    struct Ask {
+        received_key: Option<u8>,
+    }
+    impl Hooks for Ask {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(context.line, b"ab");
+            editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+            editor.request_key();
+            editor.insert_text(b"z");
+        }
+
+        fn on_command_key(
+            &mut self,
+            context: CommandContext<'_>,
+            key: Option<u8>,
+            _: &mut CommandEditor,
+        ) {
+            assert_eq!(context.line, b"ab");
+            self.received_key = key;
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"ab\x0f!tail\r")]));
+    let mut hooks = Ask { received_key: None };
+    assert_eq!(
+        editor
+            .read_line_with_exact_byte_count(
+                Prompt::new(""),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+            .unwrap(),
+        ReadlineResult::Line(b"abz".to_vec())
+    );
+    assert_eq!(hooks.received_key, Some(b'!'));
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"tail".to_vec())
     );
 }
 
@@ -823,6 +867,7 @@ fn completion_response(names: &[&str]) -> CompletionResponse {
 struct ListCompletions {
     names: &'static [&'static str],
     custom_display: bool,
+    cutoff: Option<NonZeroUsize>,
     types: Vec<CompletionType>,
     display_calls: usize,
 }
@@ -833,6 +878,9 @@ impl Hooks for ListCompletions {
         assert_eq!(context.line, b"a");
         assert_eq!(context.point, 1);
         assert_eq!(context.key, b"\x0f");
+        if let Some(cutoff) = self.cutoff {
+            editor.set_exact_byte_count_limit(cutoff);
+        }
         editor.list_completions();
         editor.insert_text(b"!");
     }
@@ -869,6 +917,7 @@ fn application_command_lists_default_candidates_before_later_operations() {
         let mut hooks = ListCompletions {
             names: &["alphanumeric", "application"],
             custom_display: false,
+            cutoff: None,
             types: Vec::new(),
             display_calls: 0,
         };
@@ -899,6 +948,7 @@ fn application_command_uses_custom_completion_display_in_a_session() {
     let mut hooks = ListCompletions {
         names: &["alpha", "apricot"],
         custom_display: true,
+        cutoff: None,
         types: Vec::new(),
         display_calls: 0,
     };
@@ -922,6 +972,42 @@ fn application_command_uses_custom_completion_display_in_a_session() {
 }
 
 #[test]
+fn lowered_cutoff_waits_for_paged_completion_operations() {
+    let mut terminal = MemoryTerminal::with_events(vec![]);
+    terminal.reject_reads = true;
+    terminal.columns = 8;
+    terminal.rows = 2;
+    let mut editor = editor(terminal);
+    editor.load_inputrc_str("set page-completions on").unwrap();
+    let mut hooks = ListCompletions {
+        names: &["alpha", "bravo", "charlie"],
+        custom_display: false,
+        cutoff: Some(NonZeroUsize::new(1).unwrap()),
+        types: Vec::new(),
+        display_calls: 0,
+    };
+    let mut read = editor
+        .start_read_line_with_exact_byte_count(
+            Prompt::new(""),
+            NonZeroUsize::new(4).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    assert_eq!(
+        read.feed(bytes(b" "), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
+    );
+}
+
+#[test]
 fn paged_application_completion_list_resumes_remaining_operations_afterward() {
     let mut terminal = MemoryTerminal::with_events(vec![]);
     terminal.reject_reads = true;
@@ -933,6 +1019,7 @@ fn paged_application_completion_list_resumes_remaining_operations_afterward() {
     let mut hooks = ListCompletions {
         names: &["alpha", "bravo", "charlie"],
         custom_display: false,
+        cutoff: None,
         types: Vec::new(),
         display_calls: 0,
     };
@@ -967,6 +1054,7 @@ fn application_completion_listing_propagates_terminal_write_errors() {
     let mut hooks = ListCompletions {
         names: &["alpha"],
         custom_display: false,
+        cutoff: None,
         types: Vec::new(),
         display_calls: 0,
     };
@@ -993,6 +1081,7 @@ fn host_edit_cancels_a_command_chain_paused_by_completion_paging() {
     let mut hooks = ListCompletions {
         names: &["alpha", "bravo", "charlie"],
         custom_display: false,
+        cutoff: None,
         types: Vec::new(),
         display_calls: 0,
     };

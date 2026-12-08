@@ -2693,7 +2693,7 @@ fn zero_idle_hook_interval_is_invalid_and_restores_terminal() {
 }
 
 #[test]
-fn signal_notifications_preserve_sigint_policy() {
+fn sigint_skips_signal_notification_without_changing_policy() {
     let mut editor = editor(24);
     let mut hooks = Notifications::default();
     editor.set_sigint_policy(SigintPolicy::Continue);
@@ -2705,7 +2705,7 @@ fn signal_notifications_preserve_sigint_policy() {
             .unwrap(),
         Poll::Pending
     );
-    assert_eq!(hooks.signals, [libc::SIGINT]);
+    assert!(hooks.signals.is_empty());
     assert_eq!(
         read.feed(bytes(b"continue\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"continue".to_vec()))
@@ -2721,7 +2721,7 @@ fn signal_notifications_preserve_sigint_policy() {
         read.poll(&mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Interrupted)
     );
-    assert_eq!(hooks.signals, [libc::SIGINT, libc::SIGINT]);
+    assert!(hooks.signals.is_empty());
 }
 
 #[test]

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -197,6 +198,23 @@ def run(harness):
 
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
+        block_device = root / "block-device"
+        block_device.mkdir()
+        block_node = block_device / "match-block"
+        # Create only an inert 0:0 node; completion uses metadata and never opens it.
+        # pinned Ubuntu oracle job already uses sudo for setup.
+        subprocess.run(
+            ["sudo", "-n", "mknod", str(block_node), "b", "0", "0"],
+            check=True,
+            timeout=5,
+        )
+        block_info = block_node.stat()
+        require(
+            stat.S_ISBLK(block_info.st_mode)
+            and os.major(block_info.st_rdev) == 0
+            and os.minor(block_info.st_rdev) == 0,
+            "The temporary completion candidate is not the inert 0:0 block device",
+        )
         probe = root / "probe"
         subprocess.run(
             [
@@ -738,6 +756,34 @@ def run(harness):
                 expected_unstyled=("match-file", unmarked_candidate),
                 expected_styles=target_styles,
                 expected_unmarked=(unmarked_candidate,),
+            )
+
+        for colors, style, label_suffix in (
+            ("bd=32", "32", "explicit class"),
+            ("", "01;33", "default class"),
+            ("bd=", "", "explicitly empty class"),
+        ):
+            block_env = {**color_env, "LS_COLORS": colors}
+            label = f"GNU Readline (block-device stats; {label_suffix})"
+            output = gnu_output(
+                measure(label, probe, block_device, block_env), expected_library
+            )
+            check_gnu_colored_listing(
+                output,
+                ("match-block",),
+                "#",
+                label,
+                colors,
+                expected_styles={"match-block": style},
+            )
+            sushline_label = f"Sushline (block-device stats; {label_suffix})"
+            sushline_output = measure(sushline_label, harness, block_device, block_env)
+            check_sushline_colored_listing(
+                sushline_output,
+                ("match-block",),
+                "#",
+                sushline_label,
+                expected_styles={"match-block": style},
             )
 
         if matrix_errors:

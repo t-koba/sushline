@@ -871,9 +871,9 @@ pub(super) fn filename_ls_color_code(
         if let Some(color) =
             target_mode.and_then(|mode| filesystem_symlink_target_mode_color_code(colors, mode))
         {
-            // Match filesystem executable-target handling: an empty `ex`
-            // fallback has no SGR prefix, and `target` is a sentinel, not a code.
-            return (!color.is_empty() && color != "target").then_some(color);
+            // An empty `ex` fallback has no SGR prefix; GNU emits other
+            // configured values verbatim, including the literal `target`.
+            return (!color.is_empty()).then_some(color);
         }
         // The pinned fixture measures visible-name suffix precedence for
         // links to regular files; leave missing and other target classes on
@@ -906,7 +906,9 @@ pub(super) fn filename_ls_color_code(
             return (color != "target").then_some(color);
         }
         let color = ls_color_type_code(colors, target_kind);
-        if color.as_deref() == Some("target") {
+        if color.as_deref() == Some("target")
+            && (target_kind != "ex" || matches!(metadata, Some(FilenameMetadata::Annotated(_))))
+        {
             return None;
         }
         if target_kind == "ex"
@@ -2163,17 +2165,34 @@ mod tests {
                 );
             }
         }
-        for spec in ["ln=target:ex=:sg=:su=", "ln=target:ex=target:sg=:su="] {
+        for (spec, expected) in [
+            ("ln=target:ex=:sg=:su=", None),
+            ("ln=target:ex=target:sg=:su=", Some("target")),
+        ] {
             for name in target_names {
                 let replacement =
                     os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
                 assert_eq!(
                     filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                    None,
-                    "{name} keeps filesystem executable-target empty/sentinel handling for {spec:?}"
+                    expected,
+                    "{name} with filesystem executable-target fallback {spec:?}"
                 );
             }
         }
+        let annotated = FilenameMetadata::Annotated(CompletionFileKind::SymlinkWithTarget {
+            target: SymlinkTargetKind::Executable,
+        });
+        assert_eq!(
+            filename_ls_color_code(
+                b"mat",
+                b"match-annotated-exec",
+                Some(&annotated),
+                "ln=target:ex=target",
+            )
+            .as_deref(),
+            None,
+            "portable annotated target retains the non-filesystem sentinel behavior"
+        );
         if Path::new("/dev/null")
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.file_type().is_char_device())

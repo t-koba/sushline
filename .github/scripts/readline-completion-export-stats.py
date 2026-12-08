@@ -1154,10 +1154,9 @@ def run(harness):
                     f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
                 )
 
-        # Bounded measurement-only Linux `ca` fixture: ordinary executable
-        # control plus a capability-carrying executable candidate. Requires a
-        # valid v2 security.capability xattr; skip with a clear reason when the
-        # host cannot create/read it rather than substituting another fixture.
+        # Bounded Linux `ca` fixture: p6 keeps the executable `ex` style
+        # even for a capability-carrying file. Requires a valid v2
+        # security.capability xattr; skip clearly if it cannot be verified.
         capability_case = root / "capability-colors"
         capability_case.mkdir()
         capability_control = capability_case / "match-plain"
@@ -1215,6 +1214,7 @@ def run(harness):
             )
             ca_colors = "fi=34:ex=32:ca=33"
             ca_names = (capability_control.name, capability_candidate.name)
+            ca_styles = {name: "32" for name in ca_names}
             gnu_label = "GNU Readline (colored stats; capability classes)"
             gnu_stdout = gnu_output(
                 measure(
@@ -1224,7 +1224,8 @@ def run(harness):
                 expected_library,
             )
             check_gnu_colored_listing(
-                gnu_stdout, ca_names, "*", gnu_label, ca_colors
+                gnu_stdout, ca_names, "*", gnu_label, ca_colors,
+                expected_styles=ca_styles,
             )
             for name in ca_names:
                 print(
@@ -1237,7 +1238,8 @@ def run(harness):
                 {**color_env, "LS_COLORS": ca_colors},
             )
             check_sushline_colored_listing(
-                sushline_stdout, ca_names, "*", sushline_label
+                sushline_stdout, ca_names, "*", sushline_label,
+                expected_styles=ca_styles,
             )
             for name in ca_names:
                 print(

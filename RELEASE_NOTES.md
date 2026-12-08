@@ -16,3 +16,6 @@ Filename completion now colors Unix filesystem directories with `tw`/`ow`/`st`/`
 Filename completion now uses the measured `su` and `sg` `LS_COLORS` classes for Unix files with setuid and setgid bits; `su` takes precedence when both bits are set, and the executable `*` marker stays outside the color span.
 Filename completion now matches the measured GNU Readline 8.3-p6 `su`/`sg` fallbacks: absent entries keep `37;41`/`30;43` even with `LS_COLORS='ex=32'`, explicit-empty entries use `ex`, and empty `LS_COLORS` uses `01;32` for plain executables with the same built-in specials.
 Filename completion now colors hard-linked regular files with `mh` ahead of the tested `*.txt` suffix style, falls back to `fi` when `mh` is empty, keeps suffix coloring for single-link files, and preserves executable `su`/`sg`/`ex` colors with `*` outside the color span.
+
+
+Colored completion now documents the measured GNU Readline 8.3-p6 behavior for a Linux capability-carrying executable: it keeps its `ex` style instead of the configured `ca` style.

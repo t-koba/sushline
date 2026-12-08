@@ -1342,6 +1342,11 @@ def run(harness):
             measure_hardlink_case(
                 root / case_name, None, colors, "", None, names=suffix_names,
             )
+        for mode in (0o4755, 0o2755, 0o6755):
+            measure_hardlink_case(
+                root / f"hardlink-special-executable-{mode:o}", mode,
+                "fi=34:mh=31:ex=32:su=33:sg=35", "*", None,
+            )
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

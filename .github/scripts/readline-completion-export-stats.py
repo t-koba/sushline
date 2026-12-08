@@ -1040,6 +1040,11 @@ def run(harness):
                     "match-st": "37;44",
                 },
             ),
+            (
+                "di=36:tw=:st=35",
+                "empty tw with ow absent and st configured",
+                None,
+            ),
         ):
             gnu_probe_label = (
                 f"GNU Readline (colored stats; sticky directory {probe_suffix})"

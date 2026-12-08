@@ -785,6 +785,7 @@ def run(harness):
         }
         directory_suffix_names = ("match-dir.txt",)
         directory_suffix_unmarked = ("match-file.txt",)
+        directory_suffix_styles = {"match-dir.txt": "36", "match-file.txt": "32"}
         label = "GNU Readline (colored stats; directory suffix precedence)"
         output = gnu_output(
             measure(label, probe, directory_suffix_case, directory_suffix_env),
@@ -792,6 +793,7 @@ def run(harness):
         )
         check_gnu_colored_listing(
             output, directory_suffix_names, "/", label, directory_suffix_colors,
+            expected_styles=directory_suffix_styles,
             expected_unmarked=directory_suffix_unmarked,
         )
         for name in directory_suffix_names + directory_suffix_unmarked:
@@ -802,6 +804,7 @@ def run(harness):
         )
         check_sushline_colored_listing(
             sushline_output, directory_suffix_names, "/", sushline_label,
+            expected_styles=directory_suffix_styles,
             expected_unmarked=directory_suffix_unmarked,
         )
         for name in directory_suffix_names + directory_suffix_unmarked:

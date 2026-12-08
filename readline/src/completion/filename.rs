@@ -735,6 +735,16 @@ pub(super) fn filename_ls_color_code(
             )
         });
     }
+    if kind == "di" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
+        // Measured GNU Readline 8.3 p6: a configured `di` class wins over
+        // `*suffix` for a plain filesystem directory. Absent or explicitly
+        // empty `di` keeps the existing suffix-first behavior below.
+        if let Some(di) = ls_color_type_code(colors, "di")
+            && !di.is_empty()
+        {
+            return Some(di);
+        }
+    }
     if kind == "di"
         && let Some(color) =
             ls_color_code_from_spec(&filename_display_name(replacement), path, kind, colors)

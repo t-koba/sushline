@@ -610,6 +610,32 @@ def run(harness):
             expected_styles=styles,
         )
 
+        block_links = root / "block-device-link-colors"
+        block_links.mkdir()
+        (block_links / "match-block-link").symlink_to(block_node)
+        block_link_env = {**color_env, "LS_COLORS": "ln=target:bd=32"}
+        block_link_names = ("match-block-link",)
+        block_link_styles = {"match-block-link": "32"}
+        label = "GNU Readline (colored stats; ln=target block device)"
+        output = gnu_output(measure(label, probe, block_links, block_link_env), expected_library)
+        check_gnu_colored_listing(
+            output,
+            block_link_names,
+            "@",
+            label,
+            block_link_env["LS_COLORS"],
+            expected_styles=block_link_styles,
+        )
+        sushline_label = "Sushline (colored stats; ln=target block device)"
+        sushline_output = measure(sushline_label, harness, block_links, block_link_env)
+        check_sushline_colored_listing(
+            sushline_output,
+            block_link_names,
+            "@",
+            sushline_label,
+            expected_styles=block_link_styles,
+        )
+
         directories = root / "escaped-class-color"
         directories.mkdir()
         names = ("match-one", "match-two")

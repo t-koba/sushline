@@ -109,17 +109,22 @@ for a directory target, `ex` for an executable regular file, `fi` for a
 non-executable regular file, `or` for a missing target of an existing link, and
 `pi`, `so`, and `cd` for FIFO, socket, and character-device targets. Sushline's
 filesystem and portable classifications cover those measured classes; it
-leaves unclassified or unreadable targets uncolored, and block-device targets
-are not measured here. For the regular-file targets in the fixture,
+leaves unclassified or unreadable targets uncolored. For the regular-file
+targets in the fixture,
 `ln=target:*.txt=32:fi=31` applies suffix style from the visible link name:
 `match-both-suffixes.txt` (target
 `target.txt`) and `match-link-suffix.txt` (target `target.bin`) use `32`,
 while `match-target-suffix` (visible link without `.txt`, target `target.txt`)
 and `match-class` use `fi=31`; the unmarked regular-file control also uses
 `31`. A suffix only on the target does not recolor the link. This precedence
-is measured only for this fixture and `*.txt`/`fi` combination. With
-`LS_COLORS=ln=target`, the fixture measures defaults for directory (`01;34`),
-executable (`01;32`), FIFO (`33`), and character-device (`01;33`) targets.
+is measured only for this fixture and `*.txt`/`fi` combination. A paired Linux
+[block-device symlink fixture](.github/scripts/readline-completion-export-stats.py)
+uses `LS_COLORS='ln=target:bd=32'`; GNU Readline 8.3 p6 and Sushline both color
+the link with the target's `bd` class, keep `@` outside the color span, and accept
+`probe ./mat`. This measures one symlink to the synthetic 0:0 device with this
+explicit class only. With `LS_COLORS=ln=target`, the fixture measures defaults
+for directory (`01;34`), executable (`01;32`), FIFO (`33`), and character-device
+(`01;33`) targets.
 For explicit-empty rules in that filesystem fixture, `di=`, `pi=`, and `cd=`
 produce the empty SGR prefix (`\x1b[m`), while `ex=` on an executable target
 produces no SGR prefix; each filename still has the trailing reset (`\x1b[0m`).
@@ -159,7 +164,7 @@ fixture](.github/scripts/readline-completion-export-stats.py) creates one inert
 p6 and Sushline both emit `#` outside the color span and accept `probe ./mat`
 for explicit `bd=32`, an absent class (default `01;33`), and explicit `bd=`
 (empty SGR). This measures one synthetic device and these three class cases;
-it does not measure other device numbers or block-device symlink targets.
+it does not measure other device numbers or block-device symlink target classes.
 
 Pinned Linux Readline 8.3 filename fixtures report `/` on ordinary directory
 records in both measured flag families: `visible-stats on` with

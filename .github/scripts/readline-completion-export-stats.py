@@ -1900,6 +1900,110 @@ def run(harness):
                 "fi=34:mh=31:ex=32:su=33:sg=35", "*", None,
             )
 
+        # Measurement-only ow/st directory-suffix audit: mode-0777 and
+        # mode-1700 directories carrying a `.txt` suffix against a regular-file
+        # control. Directory SGRs are observations only and are never compared
+        # across implementations; only the accepted line, exact candidate
+        # names, slash placement, and the file control's `32` style are required.
+        ow_st_suffix_case = root / "ow-st-directory-suffix"
+        ow_st_suffix_case.mkdir()
+        for name, mode in (("match-ow.txt", 0o777), ("match-st.txt", 0o1700)):
+            (ow_st_suffix_case / name).mkdir()
+            (ow_st_suffix_case / name).chmod(mode)
+        ow_st_suffix_file = ow_st_suffix_case / "match-file.txt"
+        ow_st_suffix_file.touch()
+        ow_st_suffix_file.chmod(0o644)
+        for name, mode in (
+            ("match-ow.txt", 0o777),
+            ("match-st.txt", 0o1700),
+            ("match-file.txt", 0o644),
+        ):
+            require(
+                stat.S_IMODE((ow_st_suffix_case / name).stat().st_mode) == mode,
+                f"ow/st suffix fixture {name} does not carry mode {mode:04o}",
+            )
+        inputrc.write_text(
+            'set enable-bracketed-paste off\n'
+            'set visible-stats on\n'
+            'set colored-stats on\n'
+            'set mark-directories off\n'
+            'set mark-symlinked-directories off\n'
+            '"\\C-o": possible-completions\n',
+            encoding="ascii",
+        )
+        ow_st_suffix_dirs = ("match-ow.txt", "match-st.txt")
+        ow_st_suffix_files = ("match-file.txt",)
+        ow_st_suffix_styles = {"match-file.txt": "32"}
+        for suffix_colors in (
+            "di=36:ow=33:st=35:*.txt=32",
+            "*.txt=32",
+            "di=36:ow=:st=:*.txt=32",
+            "di=36:tw=:ow=:st=:*.txt=32",
+        ):
+            gnu_suffix_label = (
+                "GNU Readline (colored stats; ow/st directory suffix "
+                f"{suffix_colors})"
+            )
+            gnu_suffix_raw = measure(
+                gnu_suffix_label, probe, ow_st_suffix_case,
+                {**color_env, "LS_COLORS": suffix_colors},
+            )
+            gnu_suffix_stdout = gnu_output(gnu_suffix_raw, expected_library)
+            check_gnu_colored_listing(
+                gnu_suffix_stdout, ow_st_suffix_dirs, "/", gnu_suffix_label,
+                suffix_colors, expected_styles=ow_st_suffix_styles,
+                expected_unmarked=ow_st_suffix_files,
+            )
+            for name in ow_st_suffix_dirs + ow_st_suffix_files:
+                gnu_sgr = filename_sgr_style(gnu_suffix_stdout, name)
+                gnu_slash = filename_marker_follows_reset(
+                    gnu_suffix_stdout, name, "/"
+                )
+                print(
+                    f"{gnu_suffix_label}: {name} SGR={gnu_sgr!r} "
+                    f"slash_follows_reset={gnu_slash!r}"
+                )
+                require(
+                    gnu_slash == (name in ow_st_suffix_dirs),
+                    f"{gnu_suffix_label}: unexpected slash placement for {name}",
+                )
+                if name in ow_st_suffix_files:
+                    require(
+                        gnu_sgr == "32",
+                        f"{gnu_suffix_label}: {name} SGR {gnu_sgr!r} did not match '32'",
+                    )
+            sushline_suffix_label = (
+                "Sushline (colored stats; ow/st directory suffix "
+                f"{suffix_colors})"
+            )
+            sushline_suffix_stdout = measure(
+                sushline_suffix_label, harness, ow_st_suffix_case,
+                {**color_env, "LS_COLORS": suffix_colors},
+            )
+            check_sushline_colored_listing(
+                sushline_suffix_stdout, ow_st_suffix_dirs, "/",
+                sushline_suffix_label, expected_styles=ow_st_suffix_styles,
+                expected_unmarked=ow_st_suffix_files,
+            )
+            for name in ow_st_suffix_dirs + ow_st_suffix_files:
+                sushline_sgr = filename_sgr_style(sushline_suffix_stdout, name)
+                sushline_slash = filename_marker_follows_reset(
+                    sushline_suffix_stdout, name, "/"
+                )
+                print(
+                    f"{sushline_suffix_label}: {name} SGR={sushline_sgr!r} "
+                    f"slash_follows_reset={sushline_slash!r}"
+                )
+                require(
+                    sushline_slash == (name in ow_st_suffix_dirs),
+                    f"{sushline_suffix_label}: unexpected slash placement for {name}",
+                )
+                if name in ow_st_suffix_files:
+                    require(
+                        sushline_sgr == "32",
+                        f"{sushline_suffix_label}: {name} SGR {sushline_sgr!r} did not match '32'",
+                    )
+
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))
 

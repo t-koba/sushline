@@ -1186,6 +1186,7 @@ def run(harness):
                     "match-both": "31",
                 },
             ),
+            ("ex=32:su=", "empty su without sg", None),
         ):
             gnu_label = f"GNU Readline (mode-class fallback; {fallback_label})"
             gnu_stdout = gnu_output(

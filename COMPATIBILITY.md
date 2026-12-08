@@ -163,8 +163,9 @@ fixture](.github/scripts/readline-completion-export-stats.py) creates one inert
 0:0 node that completion only stats. With `visible-stats on`, GNU Readline 8.3
 p6 and Sushline both emit `#` outside the color span and accept `probe ./mat`
 for explicit `bd=32`, an absent class (default `01;33`), and explicit `bd=`
-(empty SGR). This measures one synthetic device and these three class cases;
-it does not measure other device numbers or block-device symlink target classes.
+(empty SGR). This measures one synthetic device and these three direct-target
+class cases; it does not measure other device numbers. The separate
+`ln=target:bd=32` symlink fixture above covers one block-device target.
 
 Pinned Linux Readline 8.3 filename fixtures report `/` on ordinary directory
 records in both measured flag families: `visible-stats on` with

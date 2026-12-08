@@ -199,6 +199,9 @@ impl SymlinkTargetKind {
                     if file_type.is_char_device() {
                         return Some(Self::CharacterDevice);
                     }
+                    if file_type.is_block_device() {
+                        return Some(Self::BlockDevice);
+                    }
                 }
                 None
             }
@@ -215,6 +218,7 @@ impl SymlinkTargetKind {
             Self::Fifo => "pi",
             Self::Socket => "so",
             Self::CharacterDevice => "cd",
+            Self::BlockDevice => "bd",
             Self::Missing => "or",
         }
     }
@@ -1673,7 +1677,8 @@ mod tests {
         assert_eq!(color(RegularFile, "*item=37:fi=34").as_deref(), Some("34"));
     }
 
-    const LINK_TARGET_COLORS: &str = "ln=target:fi=31:ex=32:di=34:or=35:mi=36:pi=37:so=38:cd=39";
+    const LINK_TARGET_COLORS: &str =
+        "ln=target:fi=31:ex=32:di=34:or=35:mi=36:pi=37:so=38:cd=39:bd=40";
 
     #[test]
     fn annotated_symlink_target_colors_keep_link_markers() {
@@ -1698,6 +1703,12 @@ mod tests {
                     target: CharacterDevice,
                 },
                 Some("39"),
+            ),
+            (
+                SymlinkWithTarget {
+                    target: BlockDevice,
+                },
+                Some("40"),
             ),
             (Symlink { to_directory: true }, None),
             (

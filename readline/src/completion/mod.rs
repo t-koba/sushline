@@ -209,6 +209,8 @@ pub enum SymlinkTargetKind {
     Socket,
     /// Character device.
     CharacterDevice,
+    /// Block device.
+    BlockDevice,
     /// Missing target of an existing symbolic link.
     Missing,
 }

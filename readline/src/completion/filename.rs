@@ -633,7 +633,7 @@ pub(super) fn filename_ls_color_code(
         None => Some(Cow::Owned(completion_replacement_path(word, replacement)?)),
     };
     let path = path.as_deref();
-    let kind = match metadata {
+    let mut kind = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => kind.color_class()?,
         _ => {
             let path = path?;
@@ -655,16 +655,23 @@ pub(super) fn filename_ls_color_code(
             }
         }
     };
+    if matches!(kind, "tw" | "ow" | "st")
+        && let Some(color) = ls_color_type_code(colors, kind)
+    {
+        // An explicitly present special-class value (even empty) overrides
+        // the directory fallback.
+        return Some(color);
+    }
+    if matches!(kind, "tw" | "ow" | "st") {
+        // An absent special-class key preserves prior directory behavior via
+        // the established `di` lookup below (pattern path plus `01;34`).
+        kind = "di";
+    }
     if kind == "di"
         && let Some(color) =
             ls_color_code_from_spec(&filename_display_name(replacement), path, kind, colors)
     {
         // Preserve existing `di` directory-name pattern behavior.
-        return Some(color);
-    }
-    if matches!(kind, "tw" | "ow" | "st")
-        && let Some(color) = ls_color_type_code(colors, kind)
-    {
         return Some(color);
     }
     if kind == "fi"
@@ -2045,6 +2052,61 @@ mod tests {
             Some("34"),
             "annotated directory with LS_COLORS={spec:?}"
         );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_directories_fall_back_to_di_without_special_class() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // When the specific tw/ow/st key is absent, prior directory behavior
+        // is preserved via the established `di` lookup (pattern path) and
+        // default `01;34`. An explicitly empty special-class value still
+        // overrides that fallback.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let fixtures = [
+            ("match-plain", 0o755),
+            ("match-tw", 0o1777),
+            ("match-ow", 0o0777),
+            ("match-st", 0o1700),
+        ];
+        for (name, mode) in fixtures {
+            let path = dir.path().join(name);
+            fs::create_dir(&path).expect("mkdir sticky fallback fixture");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+                .expect("chmod sticky fallback fixture");
+            let actual = fs::metadata(&path)
+                .expect("stat sticky fallback fixture")
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(actual, mode, "{name} lost its mode");
+        }
+        let cases: [(&str, [&str; 4]); 3] = [
+            ("di=36", ["36", "36", "36", "36"]),
+            ("", ["01;34", "01;34", "01;34", "01;34"]),
+            ("di=36:tw=:ow=:st=", ["36", "", "", ""]),
+        ];
+        for (spec, expected) in cases {
+            for ((name, _), want) in fixtures.iter().zip(expected.iter()) {
+                let path = dir.path().join(name);
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(*want),
+                    "{name} with LS_COLORS={spec:?}"
+                );
+                let metadata = FilenameMetadata::Filesystem {
+                    path: path.clone(),
+                    kind: CompletionFileKind::Directory,
+                    alias: false,
+                };
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                    Some(*want),
+                    "cached {name} with LS_COLORS={spec:?}"
+                );
+            }
+        }
     }
 
     #[test]

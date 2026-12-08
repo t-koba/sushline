@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Measure pre-input-hook binding with pinned GNU Readline 8.3-p6.
 
-Outcome-neutral probe: the C fixture installs ``rl_pre_input_hook`` before
-the first ``readline()`` call and the hook attempts to bind Ctrl-A (0x01) to
-a marker command that inserts ``QQ``. Ctrl-A is beginning-of-line under the
-default emacs map, a safe no-op on an empty line, so the driver's first key
-is harmless whether or not the hook's binding took effect before first
-dispatch. The driver then types ``ab`` and accepts, and records whatever the
-run produced. A ``QQab`` accepted line with a command marker shows the
-binding took effect before first dispatch; an ``ab`` line without one shows
-it did not. Missing hook/bind/command markers are recorded as null/false,
-never as a timeout or failure. Only probe setup/linkage/identity errors,
-PTY timeouts, child failures, or missing version/acceptance data fail.
+Line-outcome-neutral probe: the C fixture installs ``rl_pre_input_hook`` before
+the first ``readline()`` call. The hook attempts to bind Ctrl-A (0x01) to a
+marker command that inserts ``QQ`` and calls ``rl_set_prompt`` with a new
+prompt. Ctrl-A is beginning-of-line under the default emacs map, a safe no-op
+on an empty line, so the driver's first key is harmless whether or not the
+hook's binding took effect before first dispatch. The driver captures terminal
+bytes after the hook and before input, then types ``ab`` and accepts, recording
+whether the new prompt appeared before the first key or on the first redisplay.
+A ``QQab`` accepted line
+with a command marker shows the binding took effect before first dispatch.
+Missing hook/bind/command/prompt-set markers are recorded as null/false, never
+as a timeout or failure. Only probe setup/linkage/identity errors, PTY
+timeouts, child failures, or missing version/acceptance data fail.
 """
 
 import errno
@@ -146,8 +148,16 @@ def measure(probe, expected_library, env):
             def feed(data, stage):
                 require(os.write(master, data) == len(data), f"Incomplete PTY input during {stage}")
 
-            wait_until(lambda: b"hook> " in terminal, "initial prompt")
+            wait_until(
+                lambda: b"hook> " in terminal or b"pre-input> " in terminal,
+                "initial prompt",
+            )
             initial_prompt = bytes(terminal)
+            prompt_update_start = len(terminal)
+            # The hook is called before input. Capture any redisplay caused by
+            # its rl_set_prompt call without waiting on optional hook markers.
+            drain_quiet("pre-input prompt update")
+            pre_input_prompt_stage = bytes(terminal[prompt_update_start:])
             hook_start = len(terminal)
             # Safe no-op first key under the normal map (beginning-of-line on
             # an empty line). Do not wait for any hook/bind/command marker:
@@ -204,9 +214,18 @@ def measure(probe, expected_library, env):
     command_called = b"command_called=1" in lines
     command_key = read_optional_marker(report_bytes, "command_key", rb"[0-9]+")
     command_insert_hex = read_optional_hex(report_bytes, "command_insert_hex")
+    prompt_set_result = read_optional_marker(report_bytes, "prompt_set_result", rb"-?[0-9]+")
+    prompt_after_set_hex = read_optional_hex(report_bytes, "prompt_after_set_hex")
 
     return {
         "initial_prompt_hex": initial_prompt.hex(),
+        "pre_input_prompt_stage_hex": pre_input_prompt_stage.hex(),
+        "prompt_set_result": prompt_set_result,
+        "prompt_after_set_hex": prompt_after_set_hex,
+        "prompt_visible_before_first_key": (
+            b"pre-input> " in initial_prompt + pre_input_prompt_stage
+        ),
+        "prompt_redrawn_after_first_key": b"pre-input> " in hook_stage,
         "bound_key_hex": b"\x01".hex(),
         "hook_stage_hex": hook_stage.hex(),
         "hook_calls": hook_calls,
@@ -218,7 +237,9 @@ def measure(probe, expected_library, env):
         "command_insert_hex": command_insert_hex,
         "continued_input_hex": b"ab\r".hex(),
         "continued_stage_hex": continued_stage.hex(),
-        "terminal_hex": (initial_prompt + hook_stage + continued_stage).hex(),
+        "terminal_hex": (
+            initial_prompt + pre_input_prompt_stage + hook_stage + continued_stage
+        ).hex(),
         "accepted_hex": read_marker(report_bytes, "accepted_hex"),
         "header_version": header_line.partition(b"=")[2].decode("ascii"),
         "runtime_version": runtime_line.partition(b"=")[2].decode("ascii"),

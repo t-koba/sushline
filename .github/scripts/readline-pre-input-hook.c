@@ -1,16 +1,17 @@
-/* Outcome-neutral pre-input-hook probe for pinned GNU Readline 8.3.
+/* Line-outcome-neutral pre-input-hook probe for pinned GNU Readline 8.3.
  *
  * The probe installs rl_pre_input_hook before the first readline() call.
- * The hook attempts to bind Ctrl-A (0x01) to marker_command. Ctrl-A is
- * beginning-of-line under the default emacs map, a safe no-op on an empty
- * line, so a first keystroke of Ctrl-A is harmless when the binding has not
+ * The hook attempts to bind Ctrl-A (0x01) to marker_command and changes the
+ * active prompt with rl_set_prompt. Ctrl-A is beginning-of-line under the
+ * default emacs map, a safe no-op on an empty line, so a first keystroke of
+ * Ctrl-A is harmless when the binding has not
  * taken effect before first dispatch. When the binding has taken effect,
  * the same keystroke dispatches marker_command, which inserts "QQ".
  *
- * The C probe itself never fails on a missing hook, bind, or command
- * outcome: it always reports library identity and versions, optionally
- * reports hook/bind/command markers when they occur, and always reports
- * the accepted line. The Python driver treats hook/bind/command markers
+ * The C probe itself never fails on a missing hook, bind, command, or
+ * prompt-set outcome: it always reports library identity and versions,
+ * optionally reports hook/bind/command/prompt markers when they occur, and
+ * always reports the accepted line. The Python driver treats those markers
  * as optional evidence and fails only on setup, linkage, identity, PTY,
  * child, or required version/acceptance capture problems.
  */
@@ -55,6 +56,10 @@ static int pre_input(void) {
     int bound = rl_bind_key(0x01, marker_command);
     fprintf(stderr, "bind_result=%d\n", bound);
     fflush(stderr);
+    int prompt_result = rl_set_prompt("pre-input> ");
+    fprintf(stderr, "prompt_set_result=%d\n", prompt_result);
+    fflush(stderr);
+    report_hex("prompt_after_set_hex", rl_prompt);
     return 0;
 }
 

@@ -1725,7 +1725,7 @@ mod tests {
             assert_eq!(color("ln=36").as_deref(), Some("36"), "{kind:?}");
             assert_eq!(
                 color(
-                    "ln=target:di=target:ex=target:fi=target:or=target:pi=target:so=target:cd=target"
+                    "ln=target:di=target:ex=target:fi=target:or=target:pi=target:so=target:cd=target:bd=target"
                 ),
                 None
             );

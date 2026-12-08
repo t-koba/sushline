@@ -1397,7 +1397,7 @@ def run(harness):
             measure_hardlink_case(
                 root / f"setuid-su-reset-{reset}", 0o4755,
                 f"ex=35:su={reset}", "*", None,
-                names=("match-su", "match-su-single"),
+                names=("match-setuid-hard", "match-setuid-single"),
             )
         for mode in (0o4755, 0o2755, 0o6755):
             measure_hardlink_case(

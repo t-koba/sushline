@@ -13011,10 +13011,12 @@ fn bash_readline_and_sushline_measure_multihardlink_colors() {
                     1,
                     "expected exactly one {colored:?} for {implementation}, {case}: {output:?}"
                 );
-                assert!(
-                    !output.contains(&format!("\x1b[{other_style}m{name}\x1b[0m")),
-                    "unexpected SGR for {name} in {implementation}, {case}: {output:?}"
-                );
+                if style != other_style {
+                    assert!(
+                        !output.contains(&format!("\x1b[{other_style}m{name}\x1b[0m")),
+                        "unexpected SGR for {name} in {implementation}, {case}: {output:?}"
+                    );
+                }
                 assert!(
                     !output.contains(&format!("\x1b[m{name}\x1b[0m")),
                     "empty SGR for {name} in {implementation}, {case}: {output:?}"

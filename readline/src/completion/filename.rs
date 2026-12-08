@@ -715,6 +715,26 @@ pub(super) fn filename_ls_color_code(
     {
         return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
     }
+    if matches!(kind, "su" | "sg") {
+        if let Some(color) = ls_color_type_code(colors, kind) {
+            if !color.is_empty() {
+                return Some(color);
+            }
+            // An explicitly empty setuid/setgid class selects the ordinary
+            // executable style.
+            return ls_color_type_code(colors, "ex").or_else(|| Some("01;32".to_string()));
+        }
+        // GNU Readline keeps its built-in setuid/setgid styles when the
+        // corresponding LS_COLORS entry is absent, even if `ex` is overridden.
+        return Some(
+            match kind {
+                "su" => "37;41",
+                "sg" => "30;43",
+                _ => unreachable!(),
+            }
+            .to_string(),
+        );
+    }
     let color = ls_color_type_code(colors, kind);
     if matches!(kind, "cd" | "bd") && color.is_none() {
         return Some("01;33".to_string());
@@ -2062,6 +2082,62 @@ mod tests {
                 Some(expected),
                 "{name}"
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn executable_files_fall_back_without_setuid_setgid_class() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Measured GNU Readline 8.3 p6 fallbacks for the same four
+        // executable modes: absent `su`/`sg` keeps `37;41`/`30;43`,
+        // explicit-empty `su`/`sg` uses `ex`, and empty LS_COLORS uses
+        // `01;32` for plain executables with the same built-in specials.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let fixtures = [
+            ("match-plain", 0o755),
+            ("match-setuid", 0o4755),
+            ("match-setgid", 0o2755),
+            ("match-both", 0o6755),
+        ];
+        for (name, mode) in fixtures {
+            let path = dir.path().join(name);
+            fs::write(&path, b"").expect("write fallback fixture");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+                .expect("chmod fallback fixture");
+            let actual = fs::metadata(&path)
+                .expect("stat fallback fixture")
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(actual, mode, "{name} lost its mode");
+        }
+        let cases: [(&str, [&str; 4]); 3] = [
+            ("ex=32", ["32", "37;41", "30;43", "37;41"]),
+            ("ex=32:su=:sg=", ["32", "32", "32", "32"]),
+            ("", ["01;32", "37;41", "30;43", "37;41"]),
+        ];
+        for (spec, expected) in cases {
+            for ((name, _), want) in fixtures.iter().zip(expected.iter()) {
+                let path = dir.path().join(name);
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(*want),
+                    "{name} with LS_COLORS={spec:?}"
+                );
+                let metadata = FilenameMetadata::Filesystem {
+                    path: path.clone(),
+                    kind: CompletionFileKind::Executable,
+                    alias: false,
+                };
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                    Some(*want),
+                    "cached {name} with LS_COLORS={spec:?}"
+                );
+            }
         }
     }
 

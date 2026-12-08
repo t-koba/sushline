@@ -1079,12 +1079,42 @@ def run(harness):
                 f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
             )
 
-        # Measure absent and explicitly empty `su`/`sg` entries separately from
-        # their explicit-class probe; an empty overall map is another fallback.
-        for fallback_colors, fallback_label in (
-            ("ex=32", "su/sg classes absent"),
-            ("ex=32:su=:sg=", "su/sg classes empty"),
-            ("", "empty LS_COLORS"),
+        # Paired fallback probes: absent `su`/`sg` keeps built-in styles,
+        # explicitly empty `su`/`sg` uses `ex`, and an empty map uses the
+        # executable default with the same built-in specials. Assert listing
+        # candidates, `*` markers, the accepted line, and each measured SGR
+        # span on both implementations.
+        for fallback_colors, fallback_label, fallback_styles in (
+            (
+                "ex=32",
+                "su/sg classes absent",
+                {
+                    "match-plain": "32",
+                    "match-setuid": "37;41",
+                    "match-setgid": "30;43",
+                    "match-both": "37;41",
+                },
+            ),
+            (
+                "ex=32:su=:sg=",
+                "su/sg classes empty",
+                {
+                    "match-plain": "32",
+                    "match-setuid": "32",
+                    "match-setgid": "32",
+                    "match-both": "32",
+                },
+            ),
+            (
+                "",
+                "empty LS_COLORS",
+                {
+                    "match-plain": "01;32",
+                    "match-setuid": "37;41",
+                    "match-setgid": "30;43",
+                    "match-both": "37;41",
+                },
+            ),
         ):
             gnu_label = f"GNU Readline (mode-class fallback; {fallback_label})"
             gnu_stdout = gnu_output(
@@ -1095,7 +1125,12 @@ def run(harness):
                 expected_library,
             )
             check_gnu_colored_listing(
-                gnu_stdout, mode_names, "*", gnu_label, fallback_colors
+                gnu_stdout,
+                mode_names,
+                "*",
+                gnu_label,
+                fallback_colors,
+                expected_styles=fallback_styles,
             )
             sushline_label = f"Sushline (mode-class fallback; {fallback_label})"
             sushline_stdout = measure(
@@ -1103,7 +1138,11 @@ def run(harness):
                 {**color_env, "LS_COLORS": fallback_colors},
             )
             check_sushline_colored_listing(
-                sushline_stdout, mode_names, "*", sushline_label
+                sushline_stdout,
+                mode_names,
+                "*",
+                sushline_label,
+                expected_styles=fallback_styles,
             )
             for name in mode_names:
                 print(

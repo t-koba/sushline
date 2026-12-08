@@ -1170,6 +1170,75 @@ def run(harness):
                     f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
                 )
 
+        # Measure the pinned `mh` (multiple hard links) class independently for
+        # regular and executable files. Keep the second link outside the candidate
+        # prefix, and record each implementation's exact listing style.
+        hardlink_inputrc = (
+            'set enable-bracketed-paste off\n'
+            'set visible-stats on\n'
+            'set colored-stats on\n'
+            'set mark-directories off\n'
+            'set mark-symlinked-directories off\n'
+            '"\\C-o": possible-completions\n'
+        )
+        inputrc.write_text(hardlink_inputrc, encoding="ascii")
+
+        def measure_hardlink_case(case, mode, colors, marker):
+            case.mkdir()
+            hard = case / "match-hard"
+            single = case / "match-single"
+            hard.touch()
+            single.touch()
+            if mode is not None:
+                hard.chmod(mode)
+                single.chmod(mode)
+            anchor = case / "anchor-hard"
+            os.link(hard, anchor)
+            hard_info = hard.stat()
+            single_info = single.stat()
+            require(
+                hard_info.st_nlink == 2 and single_info.st_nlink == 1,
+                f"{case.name}: hard-link fixture counts are {hard_info.st_nlink} and {single_info.st_nlink}",
+            )
+            if mode is not None:
+                require(
+                    stat.S_IMODE(hard_info.st_mode) == mode
+                    and stat.S_IMODE(single_info.st_mode) == mode,
+                    f"{case.name}: executable fixture modes do not match {mode:o}",
+                )
+            names = ("match-hard", "match-single")
+            label = f"GNU Readline (colored stats; {case.name})"
+            gnu_stdout = gnu_output(
+                measure(label, probe, case, {**color_env, "LS_COLORS": colors}),
+                expected_library,
+            )
+            check_gnu_colored_listing(
+                gnu_stdout, names, marker, label, colors
+            )
+            sushline_label = f"Sushline (colored stats; {case.name})"
+            sushline_stdout = measure(
+                sushline_label, harness, case,
+                {**color_env, "LS_COLORS": colors},
+            )
+            check_sushline_colored_listing(
+                sushline_stdout, names, marker, sushline_label
+            )
+            for name in names:
+                print(
+                    f"{label}: {name} SGR={filename_sgr_style(gnu_stdout, name)!r}"
+                )
+                print(
+                    f"{sushline_label}: {name} "
+                    f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
+                )
+
+        measure_hardlink_case(
+            root / "hardlink-regular-colors", None, "fi=34:mh=31", ""
+        )
+        measure_hardlink_case(
+            root / "hardlink-executable-colors", 0o755, "ex=32:mh=31", "*"
+        )
+
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))
 

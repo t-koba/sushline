@@ -725,14 +725,13 @@ pub(super) fn filename_ls_color_code(
     {
         #[cfg(unix)]
         if filesystem_is_multihardlink(path) {
-            // Keep the regular-file suffix precedence for hard links, then
-            // use `mh` only when it is explicitly present. Without `mh` the
-            // row falls back to the ordinary regular-file handling below.
-            let path_bytes = path.as_os_str().as_encoded_bytes();
-            if let Some(suffix) = ls_color_suffix_code(colors, path_bytes) {
-                return Some(suffix);
-            }
-            if let Some(multihardlink) = ls_color_type_code(colors, "mh") {
+            // Measured GNU Readline 8.3 p6: a present non-empty `mh` wins
+            // over `*suffix` for multi-link regular files, while an
+            // explicitly empty `mh` falls back to the ordinary
+            // regular-file handling below (suffix, then `fi`).
+            if let Some(multihardlink) = ls_color_type_code(colors, "mh")
+                && !multihardlink.is_empty()
+            {
                 return Some(multihardlink);
             }
         }
@@ -2166,43 +2165,53 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn hardlinked_regular_files_use_mh_class() {
-        // Measured GNU Readline 8.3 p6 with `LS_COLORS='fi=34:mh=31'`: a
-        // regular file with two links uses `mh`, a single-link file uses
-        // `fi`. Other hard-link class fallbacks are not measured here.
+    fn hardlinked_regular_files_use_measured_mh_fallback_and_precedence() {
+        // Pinned GNU Readline 8.3 p6: present `mh` wins for a two-link
+        // regular file; absent or empty `mh` falls back to `fi`; a single
+        // link keeps its `*.txt` suffix style.
         let dir = tempfile::tempdir().expect("temp dir");
-        let hard = dir.path().join("match-hard");
-        let single = dir.path().join("match-single");
+        let hard = dir.path().join("match-hard.txt");
+        let single = dir.path().join("match-single.txt");
         fs::write(&hard, b"").expect("write hard-link fixture");
         fs::write(&single, b"").expect("write single-link fixture");
-        fs::hard_link(&hard, dir.path().join("anchor-hard")).expect("link fixture");
+        fs::hard_link(&hard, dir.path().join("anchor-hard.txt")).expect("link fixture");
         use std::os::unix::fs::MetadataExt;
         assert_eq!(hard.metadata().expect("stat hard").nlink(), 2);
         assert_eq!(single.metadata().expect("stat single").nlink(), 1);
-        let spec = "fi=34:mh=31";
-        for (name, expected) in [("match-hard", "31"), ("match-single", "34")] {
-            let path = dir.path().join(name);
-            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                Some(expected),
-                "{name} with LS_COLORS={spec:?}"
-            );
-            let metadata = FilenameMetadata::Filesystem {
-                path: path.clone(),
-                kind: CompletionFileKind::RegularFile,
-                alias: false,
-            };
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                Some(expected),
-                "cached {name} with LS_COLORS={spec:?}"
-            );
-            assert_eq!(
-                filename_visible_stats_marker(b"mat", &replacement, Some(&metadata), &mut ()),
-                None,
-                "{name} keeps no visible-stats marker"
-            );
+
+        let cases = [
+            ("fi=34:mh=31", ["31", "34"]),
+            ("fi=34", ["34", "34"]),
+            ("fi=34:mh=", ["34", "34"]),
+            ("fi=34:mh=31:*.txt=32", ["31", "32"]),
+        ];
+        for (spec, expected) in cases {
+            for ((name, path), want) in [("match-hard.txt", &hard), ("match-single.txt", &single)]
+                .into_iter()
+                .zip(expected)
+            {
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(want),
+                    "{name} with LS_COLORS={spec:?}"
+                );
+                let metadata = FilenameMetadata::Filesystem {
+                    path: path.clone(),
+                    kind: CompletionFileKind::RegularFile,
+                    alias: false,
+                };
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                    Some(want),
+                    "cached {name} with LS_COLORS={spec:?}"
+                );
+                assert_eq!(
+                    filename_visible_stats_marker(b"mat", &replacement, Some(&metadata), &mut ()),
+                    None,
+                    "{name} keeps no visible-stats marker"
+                );
+            }
         }
     }
 

@@ -12955,3 +12955,81 @@ fn bash_readline_and_sushline_measure_sticky_directory_colors() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_measure_multihardlink_colors() {
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Multi-hard-link colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    // Pinned GNU Readline 8.3 p6 source SHA-256
+    // fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hard = dir.path().join("match-hard.txt");
+    let single = dir.path().join("match-single.txt");
+    fs::write(&hard, b"").expect("write hard-link fixture");
+    fs::write(&single, b"").expect("write single-link fixture");
+    fs::hard_link(&hard, dir.path().join("anchor-hard.txt")).expect("link fixture");
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(hard.metadata().expect("stat hard").nlink(), 2);
+    assert_eq!(single.metadata().expect("stat single").nlink(), 1);
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let expected_rows = vec![vec![
+        "match-hard.txt".to_owned(),
+        "match-single.txt".to_owned(),
+    ]];
+    let cases = [
+        ("mh absent", "fi=34", ["34", "34"]),
+        ("mh empty", "fi=34:mh=", ["34", "34"]),
+        ("mh over suffix", "fi=34:mh=31:*.txt=32", ["31", "32"]),
+    ];
+    let inputrc = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999\nset colored-stats on";
+
+    for (case, colors, expected_styles) in cases {
+        let env = [("LS_COLORS", colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        for (implementation, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                visible_completion_listing_tokens(output, &listing_prompt, 80),
+                expected_rows,
+                "complete multi-hard-link listing for {implementation}, {case}: {output:?}"
+            );
+            for (name, style, other_style) in [
+                ("match-hard.txt", expected_styles[0], expected_styles[1]),
+                ("match-single.txt", expected_styles[1], expected_styles[0]),
+            ] {
+                let colored = format!("\x1b[{style}m{name}\x1b[0m");
+                assert_eq!(
+                    output.matches(&colored).count(),
+                    1,
+                    "expected exactly one {colored:?} for {implementation}, {case}: {output:?}"
+                );
+                assert!(
+                    !output.contains(&format!("\x1b[{other_style}m{name}\x1b[0m")),
+                    "unexpected SGR for {name} in {implementation}, {case}: {output:?}"
+                );
+                assert!(
+                    !output.contains(&format!("\x1b[m{name}\x1b[0m")),
+                    "empty SGR for {name} in {implementation}, {case}: {output:?}"
+                );
+            }
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected_line.as_str()),
+                "accepted line for {implementation}, {case}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "accepted line differs for {case}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+}

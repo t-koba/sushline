@@ -868,6 +868,55 @@ def run(harness):
                 expected_styles={"match-block": style},
             )
 
+        sticky = root / "sticky-directory-colors"
+        sticky.mkdir()
+        sticky_fixtures = (
+            ("match-plain", 0o755),
+            ("match-tw", 0o1777),
+            ("match-ow", 0o0777),
+            ("match-st", 0o1700),
+        )
+        for name, mode in sticky_fixtures:
+            (sticky / name).mkdir()
+            (sticky / name).chmod(mode)
+        for name, mode in sticky_fixtures:
+            require(
+                stat.S_IMODE((sticky / name).stat().st_mode) == mode,
+                f"sticky fixture {name} does not carry mode {mode:o}",
+            )
+        # Distinct styles per directory class: plain directories, sticky and
+        # other-writable, other-writable without sticky, and sticky without
+        # other-writable. Measurement only: record each class selection without
+        # asserting which style either implementation picks.
+        sticky_colors = "di=34:tw=32:ow=33:st=35"
+        inputrc.write_text(
+            'set enable-bracketed-paste off\n'
+            'set visible-stats on\n'
+            'set colored-stats on\n'
+            'set mark-directories off\n'
+            'set mark-symlinked-directories off\n'
+            '"\\C-o": possible-completions\n',
+            encoding="ascii",
+        )
+        sticky_names = tuple(name for name, _ in sticky_fixtures)
+        gnu_label = "GNU Readline (colored stats; sticky directory classes)"
+        gnu_stdout = gnu_output(
+            measure(
+                gnu_label, probe, sticky, {**color_env, "LS_COLORS": sticky_colors}
+            ),
+            expected_library,
+        )
+        check_gnu_colored_listing(gnu_stdout, sticky_names, "/", gnu_label, sticky_colors)
+        for name in sticky_names:
+            print(f"{gnu_label}: {name} SGR={filename_sgr_style(gnu_stdout, name)!r}")
+        sushline_label = "Sushline (colored stats; sticky directory classes)"
+        sushline_stdout = measure(
+            sushline_label, harness, sticky, {**color_env, "LS_COLORS": sticky_colors}
+        )
+        check_sushline_colored_listing(sushline_stdout, sticky_names, "/", sushline_label)
+        for name in sticky_names:
+            print(f"{sushline_label}: {name} SGR={filename_sgr_style(sushline_stdout, name)!r}")
+
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))
 

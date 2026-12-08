@@ -12874,3 +12874,93 @@ fn bash_and_sushline_pin_file_style_color_with_prefix_display_abbreviation() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_measure_sticky_directory_colors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Sticky/other-writable directory colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixtures = [
+        ("match-plain", 0o755),
+        ("match-tw", 0o1777),
+        ("match-ow", 0o0777),
+        ("match-st", 0o1700),
+    ];
+    for (name, mode) in fixtures {
+        let path = dir.path().join(name);
+        fs::create_dir(&path).expect("mkdir sticky fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod sticky fixture");
+        let actual = fs::metadata(&path)
+            .expect("stat sticky fixture")
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(actual, mode, "sticky fixture {name} lost its mode");
+    }
+
+    /// The SGR parameters wrapping `name`, without assuming a class selection.
+    fn measured_sgr(output: &str, name: &str) -> Option<String> {
+        let needle = format!("m{name}\x1b[0m");
+        let mut from = 0;
+        while let Some(found) = output[from..].find(&needle) {
+            let absolute = from + found;
+            if let Some(escape) = output[..absolute].rfind("\x1b[") {
+                let params = &output[escape + 2..absolute];
+                if !params.contains('\x1b')
+                    && !params.is_empty()
+                    && params.chars().all(|cell| {
+                        cell.is_ascii_digit() || cell == ';' || cell == ':' || cell == '?'
+                    })
+                {
+                    return Some(params.to_owned());
+                }
+            }
+            from = absolute + 1;
+        }
+        None
+    }
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999\nset colored-stats on";
+    // Distinct styles per directory class: plain, sticky and other-writable,
+    // other-writable without sticky, and sticky without other-writable.
+    let env = [("LS_COLORS", "di=34:tw=32:ow=33:st=35")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    // Measurement only: the fixture rows and the accepted line must be
+    // present, but the test records each class selection without asserting it.
+    let expected_rows = vec![vec![
+        "match-ow/".to_owned(),
+        "match-plain/".to_owned(),
+        "match-st/".to_owned(),
+        "match-tw/".to_owned(),
+    ]];
+    for (implementation, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_rows,
+            "complete sticky-directory listing for {implementation}: {output:?}"
+        );
+        assert_eq!(
+            accepted_line(output).as_deref(),
+            Some(expected_line.as_str()),
+            "accepted line for {implementation}: {output:?}"
+        );
+        eprintln!("sticky-directory {implementation} listing bytes: {output:?}");
+        for (name, _) in fixtures {
+            eprintln!(
+                "sticky-directory {implementation} {name} SGR: {:?}",
+                measured_sgr(output, name)
+            );
+        }
+    }
+}

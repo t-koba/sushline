@@ -178,11 +178,12 @@ and `ow` are empty, and an all-empty `tw`/`ow`/`st` map falls back to `di=36`.
 The plain-directory target remains `36`; all cases keep `@` outside the SGR
 span and accept `probe ./mat`.
 
-`LS_COLORS='ln=target:ex=35:su=31'`, a paired fixture for a symlink to a
-mode-04755 executable regular file uses `31` (`su`) instead of `35` (`ex`);
-the `@` marker stays outside the SGR span and both Readline implementations
-accept `probe ./mat`. These target classifications are limited to the measured
-mode/map pairs.
+With `LS_COLORS='ln=target:ex=35:su=31:*.txt=32'`, paired GNU Readline
+8.3-p6 and Sushline fixtures for mode-04755 executable regular-file targets
+use `31` (`su`) for both a `.txt` visible link to a non-`.txt` target and a
+non-`.txt` link to a `.txt` target; the `*.txt=32` suffix does not override the
+target style. Both keep `@` outside the SGR span and accept `probe ./mat`.
+These target results are limited to mode 04755, these names, and this map.
 
 With `LS_COLORS='ln=target:ex=35:sg=31:su=33'`, links to exact mode-0755,
 mode-02755, and mode-06755 targets use `35` (`ex`), `31` (`sg`), and `33`

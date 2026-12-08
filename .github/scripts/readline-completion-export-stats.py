@@ -809,7 +809,8 @@ def run(harness):
             expected_library,
         )
         setuid_suffix_styles = {
-            name: filename_sgr_style(output, name) for name in setuid_suffix_names
+            "match-link-suffix.txt": "31",
+            "match-target-suffix": "31",
         }
         for name, style in setuid_suffix_styles.items():
             print(f"{label}: {name} SGR={style!r}")

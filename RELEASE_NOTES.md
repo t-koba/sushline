@@ -1,3 +1,4 @@
+With `colored-stats on` and `LS_COLORS='ln=target:ex=35'`, symlinks to mode-04755 executable targets now retain the target's built-in `su=37;41` style; empty or reset-valued `su` falls back to `ex=35`.
 With `colored-stats on` and `LS_COLORS='ln=target:ex=35:su=31'`, filename completion now uses `su=31` for symlinks to mode-04755 executable targets instead of `ex=35`, keeping the `@` marker outside the color span.
 For symlinks to mode-01777 directory targets, filename completion now follows the measured `ln=target` fallback: absent `tw` uses `30;42`, empty `tw` uses configured `ow` or built-in `34;42`, empty `tw`/`ow` uses configured `st`, and an all-empty `tw`/`ow`/`st` map falls back to `di`.
 With `colored-stats on` and `LS_COLORS='ln=target:di=36:tw=32'`, filename completion now colors symlinks to mode-01777 directory targets with `tw=32` instead of `di=36`, keeping the `@` marker outside the color span.

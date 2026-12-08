@@ -687,6 +687,36 @@ def run(harness):
                 ("match-setuid-target", "match-plain-exec-target"),
             ),
             (
+                "setuid executable target, su absent",
+                "ln=target",
+                setuid_links,
+                ("match-setuid-target", "match-plain-exec-target"),
+            ),
+            (
+                "setuid executable target, su absent with ex override",
+                "ln=target:ex=35",
+                setuid_links,
+                ("match-setuid-target", "match-plain-exec-target"),
+            ),
+            (
+                "setuid executable target, su empty",
+                "ln=target:ex=35:su=",
+                setuid_links,
+                ("match-setuid-target", "match-plain-exec-target"),
+            ),
+            (
+                "setuid executable target, su reset zero",
+                "ln=target:ex=35:su=0",
+                setuid_links,
+                ("match-setuid-target", "match-plain-exec-target"),
+            ),
+            (
+                "setuid executable target, su reset double zero",
+                "ln=target:ex=35:su=00",
+                setuid_links,
+                ("match-setuid-target", "match-plain-exec-target"),
+            ),
+            (
                 "sticky directory target, tw absent",
                 "ln=target:di=36",
                 sticky_links,

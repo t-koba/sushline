@@ -672,6 +672,23 @@ fn filesystem_directory_color_class(metadata: &fs::Metadata) -> &'static str {
     }
 }
 
+fn filesystem_setuid_color_code(colors: &str, setgid: bool) -> String {
+    match ls_color_type_code(colors, "su") {
+        Some(su) if !su.is_empty() && !ls_color_is_reset(&su) => su,
+        Some(_) => {
+            if setgid {
+                match ls_color_type_code(colors, "sg") {
+                    Some(sg) if !sg.is_empty() => return sg,
+                    None => return "30;43".to_string(),
+                    Some(_) => {}
+                }
+            }
+            ls_color_type_code(colors, "ex").unwrap_or_else(|| "01;32".to_string())
+        }
+        None => "37;41".to_string(),
+    }
+}
+
 fn sticky_directory_fallback_color_code(colors: &str) -> Option<String> {
     match ls_color_type_code(colors, "ow") {
         Some(ow) if !ow.is_empty() => Some(ow),
@@ -783,40 +800,23 @@ pub(super) fn filename_ls_color_code(
         }
         return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
     }
-    if matches!(kind, "su" | "sg") {
-        if let Some(color) = ls_color_type_code(colors, kind) {
-            // Measured GNU Readline 8.3 p6: exact reset `su` values `0`/`00`
-            // fall back to `ex` like an empty entry; other classes
-            // (including `sg`) keep reset values verbatim.
-            if !color.is_empty() && !(kind == "su" && ls_color_is_reset(&color)) {
+    if kind == "su" {
+        // Keep setuid fallback behavior shared between direct files and
+        // mode-aware symlink targets; only direct files can carry setgid here.
+        #[cfg(unix)]
+        let setgid = path.is_some_and(filesystem_has_setgid_bit);
+        #[cfg(not(unix))]
+        let setgid = false;
+        return Some(filesystem_setuid_color_code(colors, setgid));
+    }
+    if kind == "sg" {
+        if let Some(color) = ls_color_type_code(colors, "sg") {
+            if !color.is_empty() {
                 return Some(color);
             }
-            // With both mode bits set, pinned GNU Readline falls from an
-            // empty `su` entry to `sg` before `ex`: a configured entry wins,
-            // an absent entry keeps its built-in style, and only an
-            // explicitly empty entry falls through to `ex`.
-            #[cfg(unix)]
-            if kind == "su" && path.is_some_and(filesystem_has_setgid_bit) {
-                match ls_color_type_code(colors, "sg") {
-                    Some(sg) if !sg.is_empty() => return Some(sg),
-                    None => return Some("30;43".to_string()),
-                    Some(_) => {}
-                }
-            }
-            // Otherwise an explicitly empty setuid/setgid class selects the
-            // ordinary executable style.
             return ls_color_type_code(colors, "ex").or_else(|| Some("01;32".to_string()));
         }
-        // GNU Readline keeps its built-in setuid/setgid styles when the
-        // corresponding LS_COLORS entry is absent, even if `ex` is overridden.
-        return Some(
-            match kind {
-                "su" => "37;41",
-                "sg" => "30;43",
-                _ => unreachable!(),
-            }
-            .to_string(),
-        );
+        return Some("30;43".to_string());
     }
     let color = ls_color_type_code(colors, kind);
     if matches!(kind, "cd" | "bd") && color.is_none() {
@@ -855,6 +855,10 @@ pub(super) fn filename_ls_color_code(
                 }
                 None => return Some("30;42".to_string()),
             }
+        }
+        if target_kind == "su" {
+            let color = filesystem_setuid_color_code(colors, false);
+            return (color != "target").then_some(color);
         }
         let color = ls_color_type_code(colors, target_kind);
         if color.as_deref() == Some("target") {
@@ -2028,6 +2032,19 @@ mod tests {
             Some("31"),
             "mode-04755 executable target uses its measured `su` class"
         );
+        for (spec, expected) in [
+            ("ln=target", Some("37;41")),
+            ("ln=target:ex=35", Some("37;41")),
+            ("ln=target:ex=35:su=", Some("35")),
+            ("ln=target:ex=35:su=0", Some("35")),
+            ("ln=target:ex=35:su=00", Some("35")),
+        ] {
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                expected,
+                "mode-04755 executable target with LS_COLORS={spec:?}"
+            );
+        }
         for (target, name, expected) in [
             (Some("dir"), "match-dir", Some("34")),
             (Some("exec"), "match-exec", Some("32")),

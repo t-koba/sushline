@@ -978,6 +978,61 @@ def run(harness):
                     f"SGR={filename_sgr_style(sushline_probe_stdout, name)!r}"
                 )
 
+        mode_case = root / "mode-class-colors"
+        mode_case.mkdir()
+        mode_fixtures = (
+            ("match-plain", 0o755),
+            ("match-setuid", 0o4755),
+            ("match-setgid", 0o2755),
+            ("match-both", 0o6755),
+        )
+        for name, mode in mode_fixtures:
+            (mode_case / name).touch()
+            (mode_case / name).chmod(mode)
+        for name, mode in mode_fixtures:
+            require(
+                stat.S_IMODE((mode_case / name).stat().st_mode) == mode,
+                f"mode fixture {name} does not carry mode {mode:o}",
+            )
+        inputrc.write_text(
+            'set enable-bracketed-paste off\n'
+            'set visible-stats on\n'
+            'set colored-stats on\n'
+            'set mark-directories off\n'
+            'set mark-symlinked-directories off\n'
+            '"\\C-o": possible-completions\n',
+            encoding="ascii",
+        )
+        mode_colors = "fi=34:ex=32:su=33:sg=35"
+        mode_names = tuple(name for name, _ in mode_fixtures)
+        gnu_label = "GNU Readline (colored stats; mode classes)"
+        gnu_stdout = gnu_output(
+            measure(
+                gnu_label, probe, mode_case, {**color_env, "LS_COLORS": mode_colors}
+            ),
+            expected_library,
+        )
+        check_gnu_colored_listing(
+            gnu_stdout, mode_names, "", gnu_label, mode_colors
+        )
+        for name in mode_names:
+            print(
+                f"{gnu_label}: {name} "
+                f"SGR={filename_sgr_style(gnu_stdout, name)!r}"
+            )
+        sushline_label = "Sushline (colored stats; mode classes)"
+        sushline_stdout = measure(
+            sushline_label, harness, mode_case, {**color_env, "LS_COLORS": mode_colors}
+        )
+        check_sushline_colored_listing(
+            sushline_stdout, mode_names, "", sushline_label
+        )
+        for name in mode_names:
+            print(
+                f"{sushline_label}: {name} "
+                f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
+            )
+
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))
 

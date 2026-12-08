@@ -590,6 +590,31 @@ fn metadata_is_executable(metadata: &fs::Metadata) -> bool {
     }
 }
 
+fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = metadata.permissions().mode();
+        if mode & 0o4000 != 0 {
+            "su"
+        } else if mode & 0o2000 != 0 {
+            "sg"
+        } else if metadata_is_executable(metadata) {
+            "ex"
+        } else {
+            "fi"
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if metadata_is_executable(metadata) {
+            "ex"
+        } else {
+            "fi"
+        }
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn os_str_to_completion_bytes(value: &std::ffi::OsStr) -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
@@ -646,10 +671,8 @@ pub(super) fn filename_ls_color_code(
                 filesystem_directory_color_class(&metadata)
             } else if file_type.is_symlink() {
                 "ln"
-            } else if file_type.is_file() && filename_is_executable(&metadata) {
-                "ex"
             } else if file_type.is_file() {
-                "fi"
+                filesystem_file_color_class(&metadata)
             } else {
                 CompletionFileKind::from_special_file_type(file_type).color_class()?
             }
@@ -2008,6 +2031,38 @@ mod tests {
             filename_ls_color_code(b"/dev/nul", b"/dev/null", None, "bd=35:cd=36").as_deref(),
             Some("36")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn executable_files_use_measured_setuid_and_setgid_classes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let spec = "fi=34:ex=32:su=33:sg=35";
+        for (name, mode, expected) in [
+            ("match-plain", 0o755, "32"),
+            ("match-setuid", 0o4755, "33"),
+            ("match-setgid", 0o2755, "35"),
+            ("match-both", 0o6755, "33"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"").expect("write executable fixture");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+                .expect("chmod executable fixture");
+            let actual = fs::metadata(&path)
+                .expect("stat executable fixture")
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(actual, mode, "{name} lost its mode");
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some(expected),
+                "{name}"
+            );
+        }
     }
 
     #[cfg(unix)]

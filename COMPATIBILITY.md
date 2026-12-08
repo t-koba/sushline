@@ -153,9 +153,13 @@ markers, and pins the accepted line. Character and block devices use `01;33`
 when their class is absent; an explicitly empty class keeps an empty SGR value.
 The paired Unix `/dev/null` fixture checks `%` outside the color span, explicit
 and explicitly empty `cd` values, and the default color with empty or absent
-`LS_COLORS`, without changing the accepted line. Block-device styling and
-markers are covered by portable annotation tests, not by a block-device oracle
-fixture.
+`LS_COLORS`, without changing the accepted line. A paired [Linux block-device
+fixture](.github/scripts/readline-completion-export-stats.py) creates one inert
+0:0 node that completion only stats. With `visible-stats on`, GNU Readline 8.3
+p6 and Sushline both emit `#` outside the color span and accept `probe ./mat`
+for explicit `bd=32`, an absent class (default `01;33`), and explicit `bd=`
+(empty SGR). This measures one synthetic device and these three class cases;
+it does not measure other device numbers or block-device symlink targets.
 
 Pinned Linux Readline 8.3 filename fixtures report `/` on ordinary directory
 records in both measured flag families: `visible-stats on` with

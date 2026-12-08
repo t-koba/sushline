@@ -1154,11 +1154,9 @@ def run(harness):
                 f"SGR={filename_sgr_style(sushline_output, name)!r}"
             )
 
-        # Paired sticky-suffix measurement beside the plain 0755/0644 baseline.
-        # New matrix rows assert candidates/markers/accepted line via the existing
-        # helpers but deliberately assert no style or GNU/Sushline equality yet;
-        # raw outputs, observed SGRs, and slash placement are printed for pinned
-        # p6 inspection before assertions or code changes.
+        # Paired p6 suffix-precedence matrix for plain/sticky directories and a
+        # regular-file control; each implementation is checked against the pinned
+        # GNU SGR styles, directory markers, and accepted line.
         sticky_suffix_match = directory_suffix_case / "match-sticky.txt"
         sticky_suffix_match.mkdir()
         sticky_suffix_match.chmod(0o1777)
@@ -1168,12 +1166,29 @@ def run(harness):
         )
         sticky_suffix_dirs = ("match-dir.txt", "match-sticky.txt")
         sticky_suffix_files = ("match-file.txt",)
-        for suffix_colors in (
-            "di=36:*.txt=32",
-            "*.txt=32",
-            "di=:*.txt=32",
-            "di=36:tw=:ow=:st=:*.txt=32",
-        ):
+        suffix_styles = {
+            "di=36:*.txt=32": {
+                "match-dir.txt": "36",
+                "match-sticky.txt": "30;42",
+                "match-file.txt": "32",
+            },
+            "*.txt=32": {
+                "match-dir.txt": "01;34",
+                "match-sticky.txt": "30;42",
+                "match-file.txt": "32",
+            },
+            "di=:*.txt=32": {
+                "match-dir.txt": "",
+                "match-sticky.txt": "30;42",
+                "match-file.txt": "32",
+            },
+            "di=36:tw=:ow=:st=:*.txt=32": {
+                "match-dir.txt": "36",
+                "match-sticky.txt": "36",
+                "match-file.txt": "32",
+            },
+        }
+        for suffix_colors, expected_styles in suffix_styles.items():
             gnu_suffix_label = (
                 "GNU Readline (colored stats; directory suffix sticky "
                 f"{suffix_colors})"
@@ -1187,11 +1202,16 @@ def run(harness):
             )
             check_gnu_colored_listing(
                 gnu_suffix_stdout, sticky_suffix_dirs, "/", gnu_suffix_label,
-                suffix_colors, expected_unmarked=sticky_suffix_files,
+                suffix_colors, expected_styles=expected_styles,
+                expected_unmarked=sticky_suffix_files,
             )
             for name in sticky_suffix_dirs + sticky_suffix_files:
                 gnu_sgr = filename_sgr_style(gnu_suffix_stdout, name)
                 gnu_slash = filename_marker_follows_reset(gnu_suffix_stdout, name, "/")
+                require(
+                    gnu_slash == (name in sticky_suffix_dirs),
+                    f"{gnu_suffix_label}: unexpected slash placement for {name}",
+                )
                 print(
                     f"{gnu_suffix_label}: {name} SGR={gnu_sgr!r} "
                     f"slash_follows_reset={gnu_slash!r}"
@@ -1206,12 +1226,17 @@ def run(harness):
             )
             check_sushline_colored_listing(
                 sushline_suffix_stdout, sticky_suffix_dirs, "/",
-                sushline_suffix_label, expected_unmarked=sticky_suffix_files,
+                sushline_suffix_label, expected_styles=expected_styles,
+                expected_unmarked=sticky_suffix_files,
             )
             for name in sticky_suffix_dirs + sticky_suffix_files:
                 sushline_sgr = filename_sgr_style(sushline_suffix_stdout, name)
                 sushline_slash = filename_marker_follows_reset(
                     sushline_suffix_stdout, name, "/"
+                )
+                require(
+                    sushline_slash == (name in sticky_suffix_dirs),
+                    f"{sushline_suffix_label}: unexpected slash placement for {name}",
                 )
                 print(
                     f"{sushline_suffix_label}: {name} SGR={sushline_sgr!r} "

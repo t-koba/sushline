@@ -777,23 +777,29 @@ pub(super) fn filename_ls_color_code(
                 return Some(color);
             }
             // Pinned GNU Readline 8.3 p6 falls from an empty `tw` entry
-            // through `ow` then `st` before `di`.
-            if kind == "tw"
-                && let Some(color) = sticky_directory_fallback_color_code(colors)
-            {
-                return Some(color);
+            // through `ow` then `st` before using the ordinary `di` class.
+            if kind == "tw" {
+                if let Some(color) = sticky_directory_fallback_color_code(colors) {
+                    return Some(color);
+                }
+                return Some(
+                    ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()),
+                );
             }
-            // Otherwise an explicitly empty special class selects the
-            // ordinary directory style, including its existing patterns.
+            // Other special-directory empty-class suffix behavior is outside
+            // the measured mode-01777 matrix.
             return ls_color_code_from_spec(&name, path, "di", colors)
                 .or_else(|| Some("01;34".to_string()));
         }
-        // GNU Readline keeps built-in special-directory styles when the
-        // corresponding LS_COLORS entry is absent, even if `di` is overridden.
+        // Pinned GNU Readline 8.3 p6 uses built-in `tw` before the measured
+        // `*.txt` suffix when the special class is absent.
+        if kind == "tw" {
+            return Some("30;42".to_string());
+        }
+        // `ow` and `st` suffix precedence is not established by this fixture.
         return ls_color_code_from_spec(&name, path, kind, colors).or_else(|| {
             Some(
                 match kind {
-                    "tw" => "30;42",
                     "ow" => "34;42",
                     "st" => "37;44",
                     _ => unreachable!(),
@@ -803,20 +809,16 @@ pub(super) fn filename_ls_color_code(
         });
     }
     if kind == "di" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
-        // Measured GNU Readline 8.3 p6: a configured `di` class wins over
-        // `*suffix` for a plain filesystem directory. Absent or explicitly
-        // empty `di` keeps the existing suffix-first behavior below.
-        if let Some(di) = ls_color_type_code(colors, "di")
-            && !di.is_empty()
-        {
-            return Some(di);
-        }
+        // Pinned GNU Readline 8.3 p6 selects a filesystem directory's `di`
+        // class before the measured `*.txt` suffix: explicit empty stays
+        // empty, and an absent class uses the built-in directory style.
+        return Some(ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()));
     }
     if kind == "di"
         && let Some(color) =
             ls_color_code_from_spec(&filename_display_name(replacement), path, kind, colors)
     {
-        // Preserve existing `di` directory-name pattern behavior.
+        // Portable annotations retain their existing pattern-based color path.
         return Some(color);
     }
     if kind == "fi"
@@ -1800,6 +1802,70 @@ mod tests {
                 Some(expected),
                 "{name}"
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_directory_classes_precede_measured_suffix_colors() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let plain = dir.path().join("match-dir.txt");
+        let sticky = dir.path().join("match-sticky.txt");
+        let file = dir.path().join("match-file.txt");
+        fs::create_dir(&plain).expect("mkdir plain directory fixture");
+        fs::create_dir(&sticky).expect("mkdir sticky directory fixture");
+        fs::write(&file, b"").expect("write regular-file fixture");
+        fs::set_permissions(&plain, fs::Permissions::from_mode(0o755))
+            .expect("chmod plain directory fixture");
+        fs::set_permissions(&sticky, fs::Permissions::from_mode(0o1777))
+            .expect("chmod sticky directory fixture");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644))
+            .expect("chmod regular-file fixture");
+        for (path, mode) in [(&plain, 0o755), (&sticky, 0o1777)] {
+            assert_eq!(
+                fs::metadata(path)
+                    .expect("stat directory fixture")
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode,
+                "{} lost its mode",
+                path.display()
+            );
+        }
+
+        let fixtures = [
+            ("match-dir.txt", &plain, CompletionFileKind::Directory),
+            ("match-sticky.txt", &sticky, CompletionFileKind::Directory),
+            ("match-file.txt", &file, CompletionFileKind::RegularFile),
+        ];
+        let cases: [(&str, [&str; 3]); 4] = [
+            ("di=36:*.txt=32", ["36", "30;42", "32"]),
+            ("*.txt=32", ["01;34", "30;42", "32"]),
+            ("di=:*.txt=32", ["", "30;42", "32"]),
+            ("di=36:tw=:ow=:st=:*.txt=32", ["36", "36", "32"]),
+        ];
+        for (spec, expected) in cases {
+            for ((name, path, kind), want) in fixtures.iter().zip(expected) {
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(want),
+                    "{name} with LS_COLORS={spec:?}"
+                );
+                let metadata = FilenameMetadata::Filesystem {
+                    path: path.to_path_buf(),
+                    kind: *kind,
+                    alias: false,
+                };
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                    Some(want),
+                    "cached {name} with LS_COLORS={spec:?}"
+                );
+            }
         }
     }
 

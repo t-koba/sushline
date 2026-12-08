@@ -176,6 +176,21 @@ editor's clock determines which deadlines have expired. In the blocking driver,
 `keyseq-timeout` also paces signal checks, which do not notify key-sequence
 expiry when no prefix is pending.
 
+The per-read raw-byte cutoff starts with `*_with_byte_count` (complete-dispatch
+threshold) or `*_with_exact_byte_count` (bytewise default self-inserts, so the
+count can stop inside a character). The active cutoff can be set or replaced
+mid-read with the same bytewise semantics: a blocking hook queues the narrow
+`CommandEditor::set_exact_byte_count_limit` operation in order with other hook
+operations, and the editor checks the new limit after the queued operations
+finish; an active host session calls `ReadLineSession::set_exact_byte_count_limit`
+directly, and a lowered limit already reached is observed before new host input
+is consumed, keeping a supplied event for the next read. A lowered limit accepts
+the current line with the batch tail left for the next read, while a raised
+limit lets the read continue; threshold reads that never update the limit keep
+their existing behavior. The only measured mid-read cutoff behavior is the
+pinned 8.3-p6 change 2→4 from a bound command accepting `61626364` (`abcd`)
+with terminal capture only `cutoff> `.
+
 Blocking reads and sessions share an event dispatch path. It calls
 `Hooks::input_available_hook` immediately before dispatch of each nonempty
 `TerminalEvent::Bytes` event, including host-fed and queued input. Empty byte

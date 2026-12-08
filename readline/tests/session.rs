@@ -1041,6 +1041,158 @@ fn blocking_bytewise_byte_count_accepts_partial_utf8_and_keeps_batch_tail() {
 }
 
 #[test]
+fn blocking_hook_raises_exact_cutoff_two_to_four_and_accepts_abcd() {
+    struct Raise;
+    impl Hooks for Raise {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "raise");
+            editor.set_exact_byte_count_limit(NonZeroUsize::new(4).unwrap());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"a\x0fbcde\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "raise")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line_with_exact_byte_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(2).unwrap(),
+                &mut Raise,
+            )
+            .unwrap(),
+        ReadlineResult::Line(b"abcd".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut Raise).unwrap(),
+        ReadlineResult::Line(b"e".to_vec())
+    );
+}
+
+#[test]
+fn blocking_hook_lowers_exact_cutoff_and_accepts_before_batch_tail() {
+    struct Lower;
+    impl Hooks for Lower {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "lower");
+            editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"ab\x0fcd\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "lower")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line_with_exact_byte_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(4).unwrap(),
+                &mut Lower,
+            )
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut Lower).unwrap(),
+        ReadlineResult::Line(b"cd".to_vec())
+    );
+}
+
+#[test]
+fn host_session_raises_exact_cutoff_two_to_four_and_accepts_abcd() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line_with_exact_byte_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(2).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"a"), &mut hooks).unwrap(), Poll::Pending);
+    read.set_exact_byte_count_limit(NonZeroUsize::new(4).unwrap())
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"bcde"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abcd".to_vec()))
+    );
+    drop(read);
+
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(next.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        next.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"e".to_vec()))
+    );
+}
+
+#[test]
+fn host_session_lowered_exact_cutoff_accepts_before_new_input() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line_with_exact_byte_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(4).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
+    read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+        .unwrap();
+    assert_eq!(
+        read.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
+    );
+    drop(read);
+
+    // A lowered limit observed before consuming host input keeps a supplied
+    // event for the next read.
+    let mut read = editor
+        .start_read_line_with_exact_byte_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(4).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
+    read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"cd\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
+    );
+    drop(read);
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"cd".to_vec()))
+    );
+}
+
+#[test]
 fn blocking_byte_count_read_renders_the_accepted_line() {
     let terminal = MemoryTerminal::with_events(vec![bytes(b"ab")]);
     let config = Config {

@@ -16,6 +16,7 @@ use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
     expand_history_with_status_with_state,
 };
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Mutex;
 use std::{fmt, io, time::Duration};
@@ -196,6 +197,7 @@ pub(crate) enum CommandOperation {
     },
     Undo,
     SetPrompt(Prompt),
+    SetExactByteCountLimit(NonZeroUsize),
     InvokeApplicationCommand(String),
 }
 
@@ -297,6 +299,21 @@ impl<'a> CommandEditor<'a> {
     pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
         self.operations
             .push(CommandOperation::SetPrompt(prompt.into_prompt()));
+    }
+
+    /// Set or replace the active per-read raw-byte cutoff with bytewise semantics.
+    ///
+    /// The editor applies this in operation order with the existing `Bytewise`
+    /// behavior: default multibyte self-inserts dispatch one byte at a time so
+    /// the count can stop inside a character, matching the
+    /// `*_with_exact_byte_count` start-of-read APIs. The new limit is checked
+    /// after the queued operations finish; a lowered limit already reached by
+    /// the current line is observed before new host input is consumed. This
+    /// does not change `*_with_byte_count` threshold semantics for reads that
+    /// never update the limit.
+    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
+        self.operations
+            .push(CommandOperation::SetExactByteCountLimit(byte_count));
     }
 
     /// Write CRLF and start a fresh editor display frame.

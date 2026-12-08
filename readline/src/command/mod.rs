@@ -403,6 +403,9 @@ where
                     state.prompt = prompt;
                     self.render(state)?;
                 }
+                CommandOperation::SetExactByteCountLimit(limit) => {
+                    state.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
+                }
                 CommandOperation::ClearVisibleLine => self.erase_rendered_line(state)?,
                 CommandOperation::OnNewLine => Self::reset_display_frame(state),
                 CommandOperation::ForceDisplayUpdate => self.render(state)?,
@@ -474,6 +477,13 @@ where
         if accept {
             // Accepted input skips the normal post-command redisplay.
             self.render(state)?;
+            Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
+        } else if state.byte_count_reached() {
+            // A hook update to the per-read cutoff is checked after the queued
+            // operations finish, so a lowered limit already reached accepts
+            // here with the batch tail left for the next read. This preserves
+            // the existing threshold and batch-tail behavior for both limit
+            // kinds.
             Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
         } else {
             Ok(EditorOutcome::Continue)

@@ -10,7 +10,7 @@ import tempfile
 
 
 OUTER_TIMEOUT = 5
-DRIVERS = ("readline-set-prompt.py", "readline-pre-input-hook.py", "readline-save-restore-prompt.py")
+DRIVERS = ("readline-set-prompt.py", "readline-pre-input-hook.py", "readline-save-restore-prompt.py", "readline-num-chars-to-read-change.py")
 RUN_MEASURE = r'''
 import importlib.util
 import os
@@ -25,7 +25,8 @@ module.STAGE_TIMEOUT = 0.5
 try:
     module.measure(str(probe), Path("/unused-library"), os.environ.copy())
 except SystemExit as error:
-    if str(error) != "Timed out during initial prompt":
+    expected_timeout = getattr(module, "TIMEOUT_MESSAGE", "Timed out during initial prompt")
+    if str(error) != expected_timeout:
         raise
 else:
     raise SystemExit("the stalled probe did not time out")

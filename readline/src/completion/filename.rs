@@ -871,7 +871,9 @@ pub(super) fn filename_ls_color_code(
         if let Some(color) =
             target_mode.and_then(|mode| filesystem_symlink_target_mode_color_code(colors, mode))
         {
-            return Some(color);
+            // Match filesystem executable-target handling: an empty `ex`
+            // fallback has no SGR prefix, and `target` is a sentinel, not a code.
+            return (!color.is_empty() && color != "target").then_some(color);
         }
         // The pinned fixture measures visible-name suffix precedence for
         // links to regular files; leave missing and other target classes on
@@ -2158,6 +2160,17 @@ mod tests {
                     filename_visible_stats_marker(b"mat", &replacement, None, &mut ()),
                     Some('@'),
                     "{name} keeps the symlink marker with {spec:?}"
+                );
+            }
+        }
+        for spec in ["ln=target:ex=:sg=:su=", "ln=target:ex=target:sg=:su="] {
+            for name in target_names {
+                let replacement =
+                    os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    None,
+                    "{name} keeps filesystem executable-target empty/sentinel handling for {spec:?}"
                 );
             }
         }

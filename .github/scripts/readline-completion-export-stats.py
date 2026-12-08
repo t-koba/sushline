@@ -61,7 +61,7 @@ def gnu_records(stdout, expected_library):
 
 def require_filename_style(listing, name, style, label):
     if style is None:
-        sgr_prefix = rb"\x1b\[[0-?]*m" + re.escape(name.encode())
+        sgr_prefix = rb"\x1b\[(?:target|[0-?]*)m" + re.escape(name.encode())
         require(
             not re.search(sgr_prefix, listing),
             f"{label}: {name} unexpectedly had an SGR prefix",
@@ -77,7 +77,7 @@ def require_filename_style(listing, name, style, label):
 
 def filename_sgr_style(output, name):
     for spelling in (name.encode(), b"./" + name.encode()):
-        match = re.search(rb"\x1b\[([0-?]*)m" + re.escape(spelling), output)
+        match = re.search(rb"\x1b\[(target|[0-?]*)m" + re.escape(spelling), output)
         if match is not None:
             return match.group(1).decode("ascii")
     return None
@@ -791,6 +791,18 @@ def run(harness):
             (
                 "setgid executable target, sg reset zero and su active",
                 "ln=target:ex=35:sg=0:su=33",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "special executable target fallback, empty ex",
+                "ln=target:ex=:sg=:su=",
+                setgid_links,
+                setgid_names,
+            ),
+            (
+                "special executable target fallback, target ex sentinel",
+                "ln=target:ex=target:sg=:su=",
                 setgid_links,
                 setgid_names,
             ),

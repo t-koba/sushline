@@ -685,7 +685,7 @@ pub(super) fn filename_ls_color_code(
             "di" => Some("01;34".to_string()),
             "ex" => Some("01;32".to_string()),
             "pi" => Some("33".to_string()),
-            "cd" => Some("01;33".to_string()),
+            "cd" | "bd" => Some("01;33".to_string()),
             _ => None,
         });
     }
@@ -1748,9 +1748,9 @@ mod tests {
     }
 
     #[test]
-    fn annotated_directory_target_uses_the_measured_default_directory_color() {
+    fn annotated_symlink_targets_use_measured_default_colors() {
         use CompletionFileKind::SymlinkWithTarget;
-        use SymlinkTargetKind::{Directory, RegularFile};
+        use SymlinkTargetKind::{BlockDevice, Directory, RegularFile};
 
         let name = b"virtual-link";
         let color = |kind, spec| {
@@ -1762,6 +1762,17 @@ mod tests {
         assert_eq!(color(directory, "ln=target").as_deref(), Some("01;34"));
         assert_eq!(color(directory, "ln=target:di=").as_deref(), Some(""));
         assert_eq!(color(directory, "ln=target:di=34").as_deref(), Some("34"));
+
+        let block_device = SymlinkWithTarget {
+            target: BlockDevice,
+        };
+        assert_eq!(color(block_device, "ln=target").as_deref(), Some("01;33"));
+        assert_eq!(color(block_device, "ln=target:bd=").as_deref(), Some(""));
+        assert_eq!(
+            color(block_device, "ln=target:bd=32").as_deref(),
+            Some("32")
+        );
+
         assert_eq!(
             color(
                 SymlinkWithTarget {

@@ -1,3 +1,4 @@
+Filename completion now applies the measured default `01;33` `bd` color to block-device symlink targets with `ln=target`, keeping the `@` marker outside the color span.
 The built-in Unix terminal now delivers caught SIGWINCH to `Hooks::signal_event_hook` with its resize; ordinary host and Windows resize notifications remain non-signal events.
 Default history reads can select a no-file policy when no home directory is configured, while preserving the current-directory fallback.
 Blocking-read command hooks and active host-driven sessions can now change bindings, variables, inputrc, application name, active keymap, and redisplay; subsequent dispatches and redraws use those changes.

@@ -123,8 +123,9 @@ uses `LS_COLORS='ln=target:bd=32'`; GNU Readline 8.3 p6 and Sushline both color
 the link with the target's `bd` class, keep `@` outside the color span, and accept
 `probe ./mat`. This measures one symlink to the synthetic 0:0 device with this
 explicit class only. With `LS_COLORS=ln=target`, the fixture measures defaults
-for directory (`01;34`), executable (`01;32`), FIFO (`33`), and character-device
-(`01;33`) targets.
+for directory (`01;34`), executable (`01;32`), FIFO (`33`), and character- and
+block-device (`01;33`) targets. The block-device link keeps its `@` marker outside
+the color span and accepts `probe ./mat` with both explicit and default `bd` styles.
 For explicit-empty rules in that filesystem fixture, `di=`, `pi=`, and `cd=`
 produce the empty SGR prefix (`\x1b[m`), while `ex=` on an executable target
 produces no SGR prefix; each filename still has the trailing reset (`\x1b[0m`).

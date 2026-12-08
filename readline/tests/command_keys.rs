@@ -1008,6 +1008,48 @@ fn lowered_cutoff_waits_for_paged_completion_operations() {
 }
 
 #[test]
+fn host_lowered_cutoff_waits_for_paged_completion_operations() {
+    let mut terminal = MemoryTerminal::with_events(vec![]);
+    terminal.reject_reads = true;
+    terminal.columns = 8;
+    terminal.rows = 2;
+    let mut editor = editor(terminal);
+    editor.load_inputrc_str("set page-completions on").unwrap();
+    let mut hooks = ListCompletions {
+        names: &["alpha", "bravo", "charlie"],
+        custom_display: false,
+        cutoff: None,
+        types: Vec::new(),
+        display_calls: 0,
+    };
+    let mut read = editor
+        .start_read_line_with_exact_byte_count(
+            Prompt::new(""),
+            NonZeroUsize::new(4).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    read.set_exact_byte_count_limit(NonZeroUsize::new(1).unwrap())
+        .unwrap();
+    // The host lowered the cutoff while paged completion suspends the command;
+    // acceptance must wait for the pager and the queued insert.
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    assert_eq!(
+        read.feed(bytes(b" "), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
+    );
+}
+
+#[test]
 fn paged_application_completion_list_resumes_remaining_operations_afterward() {
     let mut terminal = MemoryTerminal::with_events(vec![]);
     terminal.reject_reads = true;

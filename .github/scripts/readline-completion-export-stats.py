@@ -770,6 +770,46 @@ def run(harness):
             expected_unmarked=(unmarked_candidate,),
         )
 
+        # Measure directory-class versus suffix precedence without assuming p6's style.
+        directory_suffix_case = root / "directory-suffix-precedence"
+        directory_suffix_case.mkdir()
+        directory_match = directory_suffix_case / "match-dir.txt"
+        directory_match.mkdir()
+        directory_match.chmod(0o755)
+        file_match = directory_suffix_case / "match-file.txt"
+        file_match.touch()
+        file_match.chmod(0o644)
+        directory_suffix_colors = "di=36:*.txt=32"
+        directory_suffix_env = {
+            **color_env, "LS_COLORS": directory_suffix_colors,
+        }
+        directory_suffix_names = ("match-dir.txt",)
+        directory_suffix_unmarked = ("match-file.txt",)
+        label = "GNU Readline (colored stats; directory suffix precedence)"
+        output = gnu_output(
+            measure(label, probe, directory_suffix_case, directory_suffix_env),
+            expected_library,
+        )
+        check_gnu_colored_listing(
+            output, directory_suffix_names, "/", label, directory_suffix_colors,
+            expected_unmarked=directory_suffix_unmarked,
+        )
+        for name in directory_suffix_names + directory_suffix_unmarked:
+            print(f"{label}: {name} SGR={filename_sgr_style(output, name)!r}")
+        sushline_label = "Sushline (colored stats; directory suffix precedence)"
+        sushline_output = measure(
+            sushline_label, harness, directory_suffix_case, directory_suffix_env,
+        )
+        check_sushline_colored_listing(
+            sushline_output, directory_suffix_names, "/", sushline_label,
+            expected_unmarked=directory_suffix_unmarked,
+        )
+        for name in directory_suffix_names + directory_suffix_unmarked:
+            print(
+                f"{sushline_label}: {name} "
+                f"SGR={filename_sgr_style(sushline_output, name)!r}"
+            )
+
         default_links = root / "ln-target-default-classes"
         default_links.mkdir()
         (default_links / "target-dir").mkdir()

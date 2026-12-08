@@ -1258,10 +1258,13 @@ def run(harness):
         )
         inputrc.write_text(hardlink_inputrc, encoding="ascii")
 
-        def measure_hardlink_case(case, mode, colors, marker, expected_styles):
+        def measure_hardlink_case(
+            case, mode, colors, marker, expected_styles,
+            names=("match-hard", "match-single"),
+        ):
             case.mkdir()
-            hard = case / "match-hard"
-            single = case / "match-single"
+            hard = case / names[0]
+            single = case / names[1]
             hard.touch()
             single.touch()
             if mode is not None:
@@ -1281,7 +1284,6 @@ def run(harness):
                     and stat.S_IMODE(single_info.st_mode) == mode,
                     f"{case.name}: executable fixture modes do not match {mode:o}",
                 )
-            names = ("match-hard", "match-single")
             label = f"GNU Readline (colored stats; {case.name})"
             gnu_stdout = gnu_output(
                 measure(label, probe, case, {**color_env, "LS_COLORS": colors}),
@@ -1291,12 +1293,14 @@ def run(harness):
                 gnu_stdout, names, marker, label, colors,
                 expected_styles=expected_styles,
             )
-            for name, style in expected_styles.items():
+            for name in names:
                 observed = filename_sgr_style(gnu_stdout, name)
-                require(
-                    observed == style,
-                    f"{label}: {name} SGR {observed!r} did not match {style!r}",
-                )
+                if expected_styles is not None and name in expected_styles:
+                    style = expected_styles[name]
+                    require(
+                        observed == style,
+                        f"{label}: {name} SGR {observed!r} did not match {style!r}",
+                    )
                 print(f"{label}: {name} SGR={observed!r}")
             sushline_label = f"Sushline (colored stats; {case.name})"
             sushline_stdout = measure(
@@ -1307,12 +1311,14 @@ def run(harness):
                 sushline_stdout, names, marker, sushline_label,
                 expected_styles=expected_styles,
             )
-            for name, style in expected_styles.items():
+            for name in names:
                 observed = filename_sgr_style(sushline_stdout, name)
-                require(
-                    observed == style,
-                    f"{sushline_label}: {name} SGR {observed!r} did not match {style!r}",
-                )
+                if expected_styles is not None and name in expected_styles:
+                    style = expected_styles[name]
+                    require(
+                        observed == style,
+                        f"{sushline_label}: {name} SGR {observed!r} did not match {style!r}",
+                    )
                 print(f"{sushline_label}: {name} SGR={observed!r}")
 
         # Pinned GNU Readline 8.3 p6 `mh` matrix: a hard-linked regular file
@@ -1327,6 +1333,15 @@ def run(harness):
             root / "hardlink-executable-colors", 0o755, "ex=32:mh=31", "*",
             {"match-hard": "32", "match-single": "32"},
         )
+        suffix_names = ("match-hard.txt", "match-single.txt")
+        for case_name, colors in (
+            ("hardlink-mh-absent", "fi=34"),
+            ("hardlink-mh-empty", "fi=34:mh="),
+            ("hardlink-suffix-precedence", "fi=34:mh=31:*.txt=32"),
+        ):
+            measure_hardlink_case(
+                root / case_name, None, colors, "", None, names=suffix_names,
+            )
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

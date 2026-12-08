@@ -68,6 +68,124 @@ fn hook_sigint_takes_same_interrupt_path_as_terminal_signal() {
     assert!(line.terminal.out.contains("> ^C\r\n"));
 }
 
+#[cfg(unix)]
+struct SignalResizeHook {
+    signals: Vec<i32>,
+}
+
+#[cfg(unix)]
+impl Hooks for SignalResizeHook {
+    fn signal_event_hook(&mut self, signal: i32) {
+        self.signals.push(signal);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn signal_origin_resize_invokes_signal_event_hook_once() {
+    // A signal-origin resize notifies once before applying its dimensions. The
+    // pinned Readline 8.3-p6 probe recorded one hook call for one controlled
+    // SIGWINCH; the read continues after the resize.
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::SignalResize {
+            signal: libc::SIGWINCH,
+            size: TerminalSize {
+                columns: 40,
+                rows: 10,
+            },
+        },
+        TerminalEvent::Bytes(b"hi\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = SignalResizeHook {
+        signals: Vec::new(),
+    };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"hi".to_vec()));
+    assert_eq!(hooks.signals, vec![libc::SIGWINCH]);
+    assert!(
+        !line.terminal.out.is_empty(),
+        "the signal-origin resize must still redraw"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ordinary_resize_does_not_invoke_signal_event_hook() {
+    // Ordinary host-supplied resizes (and Windows console resizes, which also
+    // report `Resize`) must never invoke signal hooks.
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Resize(TerminalSize {
+            columns: 40,
+            rows: 10,
+        }),
+        TerminalEvent::Bytes(b"hi\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = SignalResizeHook {
+        signals: Vec::new(),
+    };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"hi".to_vec()));
+    assert!(
+        hooks.signals.is_empty(),
+        "ordinary resizes must not invoke signal hooks"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn session_signal_resize_notifies_once_while_ordinary_resize_does_not() {
+    // Host-driven sessions share the blocking-read dispatch: a signal-origin
+    // resize notifies once, an ordinary resize never does, and neither ends
+    // the read.
+    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    let mut hooks = SignalResizeHook {
+        signals: Vec::new(),
+    };
+    let mut session = line.start_read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(
+        session
+            .feed(
+                TerminalEvent::SignalResize {
+                    signal: libc::SIGWINCH,
+                    size: TerminalSize {
+                        columns: 40,
+                        rows: 10,
+                    },
+                },
+                &mut hooks,
+            )
+            .unwrap(),
+        std::task::Poll::Pending
+    );
+    assert_eq!(hooks.signals, vec![libc::SIGWINCH]);
+    assert_eq!(
+        session
+            .feed(
+                TerminalEvent::Resize(TerminalSize {
+                    columns: 50,
+                    rows: 12,
+                }),
+                &mut hooks,
+            )
+            .unwrap(),
+        std::task::Poll::Pending
+    );
+    assert_eq!(
+        hooks.signals,
+        vec![libc::SIGWINCH],
+        "ordinary resizes must not invoke signal hooks"
+    );
+    assert_eq!(
+        session
+            .feed(TerminalEvent::Bytes(b"hi\r".to_vec()), &mut hooks)
+            .unwrap(),
+        std::task::Poll::Ready(ReadlineResult::Line(b"hi".to_vec()))
+    );
+    assert_eq!(hooks.signals, vec![libc::SIGWINCH]);
+}
+
 #[test]
 fn blocking_timeout_preserves_an_event_returned_after_expiration() {
     let start = Instant::now();

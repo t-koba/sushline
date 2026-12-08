@@ -273,10 +273,14 @@ A host can just `poll` when the timer is due; feeding an early
 `TerminalEvent::Timeout` can't expire a prefix.
 
 `Hooks::signal_event_hook` receives the signal number from a terminal signal
-event or from `Hooks::check_signals` before the editor handles it. The signal
-and timeout hooks are notifications, not overrides of results, `SigintPolicy`,
-or terminal cleanup and redelivery. These hooks do not grant terminal output
-access; the editor still owns redisplay and terminal modes.
+event or from `Hooks::check_signals` before the editor handles it. For a caught
+`SIGWINCH`, the built-in Unix backend reports a signal-origin resize
+(`TerminalEvent::SignalResize`) after chaining the saved OS action; the editor
+invokes the hook once before applying the new dimensions. An ordinary
+`TerminalEvent::Resize` never invokes signal hooks. The signal and timeout hooks
+are notifications, not overrides of results, `SigintPolicy`, or terminal
+cleanup and redelivery. These hooks do not grant terminal output access; the
+editor still owns redisplay and terminal modes.
 
 ### Host-owned actions from key bindings
 

@@ -575,7 +575,10 @@ mod terminal_signal_options {
                 assert_eq!(
                     terminal.read_event(Some(Duration::ZERO)).unwrap(),
                     if catch_sigwinch && !ignore {
-                        TerminalEvent::Resize(terminal.size().unwrap())
+                        TerminalEvent::SignalResize {
+                            signal: libc::SIGWINCH,
+                            size: terminal.size().unwrap(),
+                        }
                     } else {
                         TerminalEvent::Timeout
                     }
@@ -671,10 +674,13 @@ mod terminal_signal_options {
         assert_eq!(unsafe { libc::raise(libc::SIGWINCH) }, 0);
         assert_eq!(
             terminal.read_event(Some(Duration::ZERO)).unwrap(),
-            TerminalEvent::Resize(TerminalSize {
-                columns: RESIZE_TEST_COLUMNS,
-                rows: RESIZE_TEST_ROWS,
-            })
+            TerminalEvent::SignalResize {
+                signal: libc::SIGWINCH,
+                size: TerminalSize {
+                    columns: RESIZE_TEST_COLUMNS,
+                    rows: RESIZE_TEST_ROWS,
+                },
+            }
         );
         terminal.restore_mode().unwrap();
     }
@@ -750,7 +756,10 @@ mod terminal_signal_options {
         assert_eq!(unsafe { libc::raise(libc::SIGWINCH) }, 0);
         assert!(matches!(
             terminal.read_event(Some(Duration::ZERO)).unwrap(),
-            TerminalEvent::Resize(_)
+            TerminalEvent::SignalResize {
+                signal: libc::SIGWINCH,
+                ..
+            }
         ));
 
         assert_eq!(WINCH_SIGINFO_CALLS.load(Ordering::SeqCst), 1);

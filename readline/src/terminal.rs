@@ -52,9 +52,28 @@ pub enum TerminalEvent {
     /// End of the input stream. An empty `Bytes` event is not EOF.
     Eof,
     /// A resize notification carrying the backend's current raw dimensions.
+    ///
+    /// This is an ordinary resize: it never invokes [`crate::Hooks::signal_event_hook`].
+    /// Hosts feed this for ordinary resizes.
     Resize(TerminalSize),
+    /// A resize caused by a caught process signal, carrying the signal number
+    /// and the backend's current raw dimensions.
+    ///
+    /// The built-in Unix backend reports caught `SIGWINCH` this way instead of
+    /// [`TerminalEvent::Resize`], so the editor can invoke
+    /// [`crate::Hooks::signal_event_hook`] before applying the resize. Other
+    /// backends may use this variant when they have observed the signal that
+    /// caused the resize. Ordinary resizes, including Windows console buffer-size
+    /// notifications, use [`TerminalEvent::Resize`].
+    SignalResize {
+        /// Caught signal number (the built-in Unix backend reports `SIGWINCH`).
+        signal: i32,
+        /// Backend dimensions at the time the signal was observed.
+        size: TerminalSize,
+    },
     /// A process signal represented by its platform signal number. The built-in
-    /// Unix backend reports caught signals this way.
+    /// Unix backend reports caught signals this way, except `SIGWINCH`, which
+    /// includes resize dimensions in [`TerminalEvent::SignalResize`].
     Signal(i32),
     /// The requested finite wait expired without another event. This prompts
     /// the editor to check its timers; it does not itself expire a deadline.
@@ -1155,7 +1174,10 @@ fn pending_signal_event() -> Option<TerminalEvent> {
 
 #[cfg(unix)]
 fn current_resize_event() -> io::Result<TerminalEvent> {
-    query_terminal_size().map(TerminalEvent::Resize)
+    query_terminal_size().map(|size| TerminalEvent::SignalResize {
+        signal: libc::SIGWINCH,
+        size,
+    })
 }
 
 #[cfg(unix)]
@@ -1280,10 +1302,13 @@ mod tests {
         SIGWINCH_RECEIVED.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
             read_error_event(std::io::Error::from_raw_os_error(libc::EINTR)).unwrap(),
-            TerminalEvent::Resize(TerminalSize {
-                columns: RESIZE_COLUMNS,
-                rows: RESIZE_ROWS,
-            })
+            TerminalEvent::SignalResize {
+                signal: libc::SIGWINCH,
+                size: TerminalSize {
+                    columns: RESIZE_COLUMNS,
+                    rows: RESIZE_ROWS,
+                },
+            }
         );
         assert_eq!(
             read_error_event(std::io::Error::from_raw_os_error(libc::EINTR)).unwrap(),

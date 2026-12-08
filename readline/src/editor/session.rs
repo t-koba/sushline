@@ -1290,6 +1290,16 @@ impl<T: TerminalIo, H: HistoryBackend> Drop for ReadCleanup<'_, T, H> {
     }
 }
 
+fn apply_terminal_resize<T: TerminalIo, H: HistoryBackend>(
+    editor: &mut Editor<T, H>,
+    state: &mut EditorState,
+    size: TerminalSize,
+) -> Result<(), ReadlineError> {
+    editor.screen_size_override = None;
+    state.display.last_terminal_size = Some(size);
+    Ok(editor.render(state)?)
+}
+
 fn earlier_timeout(first: Option<Duration>, second: Option<Duration>) -> Option<Duration> {
     match (first, second) {
         (Some(first), Some(second)) => Some(first.min(second)),
@@ -1493,10 +1503,14 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         };
         match event {
             TerminalEvent::Wakeup | TerminalEvent::Timeout => {}
-            TerminalEvent::Resize(size) => {
-                editor.screen_size_override = None;
-                state.display.last_terminal_size = Some(size);
-                editor.render(state)?;
+            TerminalEvent::Resize(size) => apply_terminal_resize(editor, state, size)?,
+            TerminalEvent::SignalResize { signal, size } => {
+                // The pinned 8.3-p6 probe recorded one hook call for one controlled
+                // SIGWINCH. The built-in backend has already chained the saved OS
+                // action; notify here before applying the resize, without re-raising
+                // the signal or invoking the saved handler a second time.
+                hooks.signal_event_hook(signal);
+                apply_terminal_resize(editor, state, size)?;
             }
             TerminalEvent::Signal(signal) => {
                 hooks.signal_event_hook(signal);

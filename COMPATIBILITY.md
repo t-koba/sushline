@@ -793,9 +793,19 @@ with editor-owned session cleanup; there is no separate `rl_callback_sigcleanup`
 `next_timeout` reports the nearest of those deadlines and the idle tick. An
 idle tick or signal polling wait is not a timeout notification, and a terminal
 timeout event is advisory until an editor deadline is due.
-`Hooks::signal_event_hook` is the counterpart to `rl_signal_event_hook`: it
-receives the signal number from a `TerminalEvent::Signal` or a
-`Hooks::check_signals` report before existing signal handling. It is not a
+`Hooks::signal_event_hook` is Sushline's counterpart to `rl_signal_event_hook`.
+For `TerminalEvent::Signal` and `Hooks::check_signals`, it receives the signal
+number before the editor's signal handling. The built-in Unix backend reports a
+caught `SIGWINCH` as `TerminalEvent::SignalResize` after chaining the saved OS
+action in signal context; while handling that event, the editor invokes the
+hook once before applying the new dimensions. A guarded direct-library probe
+against Readline 8.3 patch level 6 source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` recorded
+one `rl_signal_event_hook(SIGWINCH)` call for one controlled signal using the
+exact-cache realpath. The saved `SIGWINCH` action remains chained once with its
+explicit mask, `SIG_IGN` is preserved, and the resize is not re-raised. An
+ordinary `TerminalEvent::Resize` — including host-fed resizes and Windows
+console buffer-size notifications — never invokes signal hooks. It is not a
 terminal-output hook and cannot suppress cleanup, change `SigintPolicy`, or
 prevent redelivery.
 
@@ -805,16 +815,18 @@ prompt restoration, and the terminating newline are unchanged. Quoted-inserted
 controls still render caret-visible independent of that setting. The paired
 PTY oracle guards the `on`/`off` `^C` presence with the accepted `ok` command.
 
-`TerminalIo::size` reports geometry and `TerminalEvent::Resize` carries backend
-sizes. `Editor::set_screen_size` overrides layout dimensions for future reads,
+`TerminalIo::size` reports geometry, `TerminalEvent::Resize` carries ordinary
+backend sizes, and `TerminalEvent::SignalResize` carries a resize the built-in
+Unix backend observed via a caught `SIGWINCH` (signal number plus dimensions).
+`Editor::set_screen_size` overrides layout dimensions for future reads,
 including completion lists and already-displayed-prompt handoffs;
 `ReadLineSession::set_screen_size` changes and redraws an active read, while
 `ReadLineSession::resize_terminal` re-queries the backend, clears the override,
 and redraws. During completion confirmation or paging, either active-read API
 redraws the pending prompt without consuming its answer or resetting the
 remaining page position; paired regressions exercise both APIs in both modes in
-[session](readline/tests/session.rs). A backend resize event also replaces the
-override. These methods
+[session](readline/tests/session.rs). A backend resize event (ordinary or
+signal-origin) also replaces the override. These methods
 control editor layout, not physical terminal dimensions; zero rows and columns
 are normalized independently. `Editor::resize_terminal` clears an override and
 returns the usable backend dimensions for the next read. The editor owns

@@ -1013,7 +1013,7 @@ def run(harness):
             expected_library,
         )
         check_gnu_colored_listing(
-            gnu_stdout, mode_names, "", gnu_label, mode_colors
+            gnu_stdout, mode_names, "*", gnu_label, mode_colors
         )
         for name in mode_names:
             print(
@@ -1025,7 +1025,7 @@ def run(harness):
             sushline_label, harness, mode_case, {**color_env, "LS_COLORS": mode_colors}
         )
         check_sushline_colored_listing(
-            sushline_stdout, mode_names, "", sushline_label
+            sushline_stdout, mode_names, "*", sushline_label
         )
         for name in mode_names:
             print(

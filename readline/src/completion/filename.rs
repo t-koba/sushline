@@ -616,6 +616,16 @@ fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
 }
 
 #[cfg(unix)]
+fn filesystem_is_multihardlink(path: &std::path::Path) -> bool {
+    // Measured `mh` scope is regular files with more than one hard link.
+    // Executables keep `su`/`sg`/`ex` precedence via their own class, so
+    // this helper only gates the `fi` branch and never infers other modes.
+    use std::os::unix::fs::MetadataExt;
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.nlink() > 1)
+}
+
+#[cfg(unix)]
 pub(crate) fn os_str_to_completion_bytes(value: &std::ffi::OsStr) -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
     Some(value.as_bytes().to_vec())
@@ -713,6 +723,19 @@ pub(super) fn filename_ls_color_code(
     if kind == "fi"
         && let Some(path) = path
     {
+        #[cfg(unix)]
+        if filesystem_is_multihardlink(path) {
+            // Keep the regular-file suffix precedence for hard links, then
+            // use `mh` only when it is explicitly present. Without `mh` the
+            // row falls back to the ordinary regular-file handling below.
+            let path_bytes = path.as_os_str().as_encoded_bytes();
+            if let Some(suffix) = ls_color_suffix_code(colors, path_bytes) {
+                return Some(suffix);
+            }
+            if let Some(multihardlink) = ls_color_type_code(colors, "mh") {
+                return Some(multihardlink);
+            }
+        }
         return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
     }
     if matches!(kind, "su" | "sg") {
@@ -2138,6 +2161,92 @@ mod tests {
                     "cached {name} with LS_COLORS={spec:?}"
                 );
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_regular_files_use_mh_class() {
+        // Measured GNU Readline 8.3 p6 with `LS_COLORS='fi=34:mh=31'`: a
+        // regular file with two links uses `mh`, a single-link file uses
+        // `fi`. Other hard-link class fallbacks are not measured here.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let hard = dir.path().join("match-hard");
+        let single = dir.path().join("match-single");
+        fs::write(&hard, b"").expect("write hard-link fixture");
+        fs::write(&single, b"").expect("write single-link fixture");
+        fs::hard_link(&hard, dir.path().join("anchor-hard")).expect("link fixture");
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(hard.metadata().expect("stat hard").nlink(), 2);
+        assert_eq!(single.metadata().expect("stat single").nlink(), 1);
+        let spec = "fi=34:mh=31";
+        for (name, expected) in [("match-hard", "31"), ("match-single", "34")] {
+            let path = dir.path().join(name);
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some(expected),
+                "{name} with LS_COLORS={spec:?}"
+            );
+            let metadata = FilenameMetadata::Filesystem {
+                path: path.clone(),
+                kind: CompletionFileKind::RegularFile,
+                alias: false,
+            };
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                Some(expected),
+                "cached {name} with LS_COLORS={spec:?}"
+            );
+            assert_eq!(
+                filename_visible_stats_marker(b"mat", &replacement, Some(&metadata), &mut ()),
+                None,
+                "{name} keeps no visible-stats marker"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_executable_files_keep_ex_class() {
+        // Measured GNU Readline 8.3 p6 with `LS_COLORS='ex=32:mh=31'`: both
+        // hard-linked and single-link executables stay `ex` with `*`.
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let hard = dir.path().join("match-hard");
+        let single = dir.path().join("match-single");
+        fs::write(&hard, b"").expect("write hard-link fixture");
+        fs::write(&single, b"").expect("write single-link fixture");
+        fs::hard_link(&hard, dir.path().join("anchor-hard")).expect("link fixture");
+        for path in [&hard, &single] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+                .expect("chmod executable fixture");
+        }
+        let spec = "ex=32:mh=31";
+        for name in ["match-hard", "match-single"] {
+            let path = dir.path().join(name);
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some("32"),
+                "{name} with LS_COLORS={spec:?}"
+            );
+            let metadata = FilenameMetadata::Filesystem {
+                path: path.clone(),
+                kind: CompletionFileKind::Executable,
+                alias: false,
+            };
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                Some("32"),
+                "cached {name} with LS_COLORS={spec:?}"
+            );
+            assert_eq!(
+                filename_visible_stats_marker(b"mat", &replacement, Some(&metadata), &mut ()),
+                Some('*'),
+                "{name} keeps the executable marker"
+            );
         }
     }
 

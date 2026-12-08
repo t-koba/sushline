@@ -1258,7 +1258,7 @@ def run(harness):
         )
         inputrc.write_text(hardlink_inputrc, encoding="ascii")
 
-        def measure_hardlink_case(case, mode, colors, marker):
+        def measure_hardlink_case(case, mode, colors, marker, expected_styles):
             case.mkdir()
             hard = case / "match-hard"
             single = case / "match-single"
@@ -1288,30 +1288,44 @@ def run(harness):
                 expected_library,
             )
             check_gnu_colored_listing(
-                gnu_stdout, names, marker, label, colors
+                gnu_stdout, names, marker, label, colors,
+                expected_styles=expected_styles,
             )
+            for name, style in expected_styles.items():
+                observed = filename_sgr_style(gnu_stdout, name)
+                require(
+                    observed == style,
+                    f"{label}: {name} SGR {observed!r} did not match {style!r}",
+                )
+                print(f"{label}: {name} SGR={observed!r}")
             sushline_label = f"Sushline (colored stats; {case.name})"
             sushline_stdout = measure(
                 sushline_label, harness, case,
                 {**color_env, "LS_COLORS": colors},
             )
             check_sushline_colored_listing(
-                sushline_stdout, names, marker, sushline_label
+                sushline_stdout, names, marker, sushline_label,
+                expected_styles=expected_styles,
             )
-            for name in names:
-                print(
-                    f"{label}: {name} SGR={filename_sgr_style(gnu_stdout, name)!r}"
+            for name, style in expected_styles.items():
+                observed = filename_sgr_style(sushline_stdout, name)
+                require(
+                    observed == style,
+                    f"{sushline_label}: {name} SGR {observed!r} did not match {style!r}",
                 )
-                print(
-                    f"{sushline_label}: {name} "
-                    f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
-                )
+                print(f"{sushline_label}: {name} SGR={observed!r}")
 
+        # Pinned GNU Readline 8.3 p6 `mh` matrix: a hard-linked regular file
+        # uses `mh` while a single-link regular file uses `fi`; executables
+        # keep `ex` with `*` markers even when hard-linked. Both listings keep
+        # markers outside the SGR span and accept `probe ./mat`.
         measure_hardlink_case(
-            root / "hardlink-regular-colors", None, "fi=34:mh=31", ""
+            root / "hardlink-regular-colors", None, "fi=34:mh=31", "",
+            {"match-hard": "31", "match-single": "34"},
         )
         measure_hardlink_case(
-            root / "hardlink-executable-colors", 0o755, "ex=32:mh=31", "*"
+            root / "hardlink-executable-colors", 0o755, "ex=32:mh=31", "*",
+            {"match-hard": "32", "match-single": "32"},
         )
 
         if matrix_errors:

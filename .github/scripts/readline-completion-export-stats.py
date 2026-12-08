@@ -1954,70 +1954,85 @@ def run(harness):
                 "match-file.txt": "32",
             },
         }
-        for suffix_colors, expected_styles in ow_st_suffix_styles.items():
-            gnu_suffix_label = (
-                "GNU Readline (colored stats; ow/st directory suffix "
-                f"{suffix_colors})"
+        def measure_ow_st_color_case(colors, label_prefix, expected_styles=None):
+            gnu_label = f"GNU Readline (colored stats; {label_prefix} {colors})"
+            gnu_stdout = gnu_output(
+                measure(
+                    gnu_label, probe, ow_st_suffix_case,
+                    {**color_env, "LS_COLORS": colors},
+                ),
+                expected_library,
             )
-            gnu_suffix_raw = measure(
-                gnu_suffix_label, probe, ow_st_suffix_case,
-                {**color_env, "LS_COLORS": suffix_colors},
-            )
-            gnu_suffix_stdout = gnu_output(gnu_suffix_raw, expected_library)
             check_gnu_colored_listing(
-                gnu_suffix_stdout, ow_st_suffix_dirs, "/", gnu_suffix_label,
-                suffix_colors, expected_styles=expected_styles,
+                gnu_stdout, ow_st_suffix_dirs, "/", gnu_label, colors,
+                expected_styles=expected_styles,
                 expected_unmarked=ow_st_suffix_files,
             )
+            gnu_styles = {}
             for name in ow_st_suffix_dirs + ow_st_suffix_files:
-                gnu_sgr = filename_sgr_style(gnu_suffix_stdout, name)
-                gnu_slash = filename_marker_follows_reset(
-                    gnu_suffix_stdout, name, "/"
-                )
-                print(
-                    f"{gnu_suffix_label}: {name} SGR={gnu_sgr!r} "
-                    f"slash_follows_reset={gnu_slash!r}"
-                )
+                style = filename_sgr_style(gnu_stdout, name)
+                slash = filename_marker_follows_reset(gnu_stdout, name, "/")
                 require(
-                    gnu_slash == (name in ow_st_suffix_dirs),
-                    f"{gnu_suffix_label}: unexpected slash placement for {name}",
+                    slash == (name in ow_st_suffix_dirs),
+                    f"{gnu_label}: unexpected slash placement for {name}",
                 )
                 if name in ow_st_suffix_files:
                     require(
-                        gnu_sgr == "32",
-                        f"{gnu_suffix_label}: {name} SGR {gnu_sgr!r} did not match '32'",
+                        style == "32",
+                        f"{gnu_label}: {name} SGR {style!r} did not match '32'",
                     )
-            sushline_suffix_label = (
-                "Sushline (colored stats; ow/st directory suffix "
-                f"{suffix_colors})"
-            )
-            sushline_suffix_stdout = measure(
-                sushline_suffix_label, harness, ow_st_suffix_case,
-                {**color_env, "LS_COLORS": suffix_colors},
+                gnu_styles[name] = style
+                print(
+                    f"{gnu_label}: {name} SGR={style!r} "
+                    f"slash_follows_reset={slash!r}"
+                )
+
+            sushline_label = f"Sushline (colored stats; {label_prefix} {colors})"
+            sushline_stdout = measure(
+                sushline_label, harness, ow_st_suffix_case,
+                {**color_env, "LS_COLORS": colors},
             )
             check_sushline_colored_listing(
-                sushline_suffix_stdout, ow_st_suffix_dirs, "/",
-                sushline_suffix_label, expected_styles=expected_styles,
+                sushline_stdout, ow_st_suffix_dirs, "/", sushline_label,
+                expected_styles=gnu_styles,
                 expected_unmarked=ow_st_suffix_files,
             )
             for name in ow_st_suffix_dirs + ow_st_suffix_files:
-                sushline_sgr = filename_sgr_style(sushline_suffix_stdout, name)
-                sushline_slash = filename_marker_follows_reset(
-                    sushline_suffix_stdout, name, "/"
-                )
-                print(
-                    f"{sushline_suffix_label}: {name} SGR={sushline_sgr!r} "
-                    f"slash_follows_reset={sushline_slash!r}"
+                style = filename_sgr_style(sushline_stdout, name)
+                slash = filename_marker_follows_reset(sushline_stdout, name, "/")
+                require(
+                    style == gnu_styles[name],
+                    f"{sushline_label}: {name} SGR {style!r} differs from GNU {gnu_styles[name]!r}",
                 )
                 require(
-                    sushline_slash == (name in ow_st_suffix_dirs),
-                    f"{sushline_suffix_label}: unexpected slash placement for {name}",
+                    slash == (name in ow_st_suffix_dirs),
+                    f"{sushline_label}: unexpected slash placement for {name}",
                 )
                 if name in ow_st_suffix_files:
                     require(
-                        sushline_sgr == "32",
-                        f"{sushline_suffix_label}: {name} SGR {sushline_sgr!r} did not match '32'",
+                        style == "32",
+                        f"{sushline_label}: {name} SGR {style!r} did not match '32'",
                     )
+                print(
+                    f"{sushline_label}: {name} SGR={style!r} "
+                    f"slash_follows_reset={slash!r}"
+                )
+
+        for colors, expected_styles in ow_st_suffix_styles.items():
+            measure_ow_st_color_case(
+                colors, "ow/st directory suffix", expected_styles=expected_styles
+            )
+
+        # Derive reset-valued class styles from pinned GNU rather than assuming
+        # whether p6 treats them as active or falls back to another class.
+        reset_ow_st_colors = (
+            "di=36:ow=0:st=35:*.txt=32",
+            "di=36:ow=33:st=00:*.txt=32",
+            "di=36:ow=0:st=00:*.txt=32",
+            "*.txt=32:ow=0:st=00",
+        )
+        for colors in reset_ow_st_colors:
+            measure_ow_st_color_case(colors, "ow/st reset values")
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

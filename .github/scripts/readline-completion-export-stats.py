@@ -973,7 +973,7 @@ def run(harness):
         )
 
         # Bounded fallback probes cover absent, explicitly empty, and empty
-        # overall maps; mixed maps assert their pinned GNU class fallbacks.
+        # overall maps; mixed maps record or assert their pinned class fallbacks.
         for probe_colors, probe_suffix, probe_styles in (
             (
                 "di=36",
@@ -1020,6 +1020,8 @@ def run(harness):
                     "match-st": "35",
                 },
             ),
+            ("di=36:tw=", "empty tw without ow or st", None),
+            ("di=36:tw=:ow=", "empty tw and ow without st", None),
         ):
             gnu_probe_label = (
                 f"GNU Readline (colored stats; sticky directory {probe_suffix})"

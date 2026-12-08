@@ -86,6 +86,9 @@ fn signal_origin_resize_invokes_signal_event_hook_once() {
     // A signal-origin resize notifies once before applying its dimensions. The
     // pinned Readline 8.3-p6 probe recorded one hook call for one controlled
     // SIGWINCH; the read continues after the resize.
+    // MemoryTerminal starts at 80 columns, so the plain 45-column prompt fits
+    // on one row before the resize and wraps to two rows at 40 columns; the
+    // redraw must move the cursor up one row.
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::SignalResize {
             signal: libc::SIGWINCH,
@@ -100,12 +103,15 @@ fn signal_origin_resize_invokes_signal_event_hook_once() {
     let mut hooks = SignalResizeHook {
         signals: Vec::new(),
     };
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    let result = line
+        .read_line(Prompt::new("x".repeat(45)), &mut hooks)
+        .unwrap();
     assert_eq!(result, ReadlineResult::Line(b"hi".to_vec()));
     assert_eq!(hooks.signals, vec![libc::SIGWINCH]);
     assert!(
-        !line.terminal.out.is_empty(),
-        "the signal-origin resize must still redraw"
+        line.terminal.moved_up.contains(&1),
+        "the 45-column prompt wrapping at 40 columns must move up one row: {:?}",
+        line.terminal.moved_up
     );
 }
 

@@ -601,6 +601,26 @@ pub(crate) fn os_str_to_completion_bytes(value: &std::ffi::OsStr) -> Option<Vec<
     value.to_str().map(|value| value.as_bytes().to_vec())
 }
 
+fn filesystem_directory_color_class(metadata: &fs::Metadata) -> &'static str {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = metadata.permissions().mode();
+        if mode & 0o1000 != 0 {
+            if mode & 0o0002 != 0 { "tw" } else { "st" }
+        } else if mode & 0o0002 != 0 {
+            "ow"
+        } else {
+            "di"
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        "di"
+    }
+}
+
 pub(super) fn filename_ls_color_code(
     word: &[u8],
     replacement: &[u8],
@@ -620,8 +640,10 @@ pub(super) fn filename_ls_color_code(
             let metadata = path.symlink_metadata().ok()?;
             let file_type = metadata.file_type();
             // Filesystem coloring keeps its own platform policy for executables.
+            // Unix filesystem directories use sticky/other-writable mode bits
+            // (tw/st/ow/di); other platforms and portable annotations stay di.
             if file_type.is_dir() {
-                "di"
+                filesystem_directory_color_class(&metadata)
             } else if file_type.is_symlink() {
                 "ln"
             } else if file_type.is_file() && filename_is_executable(&metadata) {
@@ -637,8 +659,12 @@ pub(super) fn filename_ls_color_code(
         && let Some(color) =
             ls_color_code_from_spec(&filename_display_name(replacement), path, kind, colors)
     {
-        // Preserve the existing directory-name pattern behavior. This is not
-        // extended to other candidate kinds by the measured type-code change.
+        // Preserve existing `di` directory-name pattern behavior.
+        return Some(color);
+    }
+    if matches!(kind, "tw" | "ow" | "st")
+        && let Some(color) = ls_color_type_code(colors, kind)
+    {
         return Some(color);
     }
     if kind == "fi"
@@ -1961,6 +1987,63 @@ mod tests {
         assert_eq!(
             filename_ls_color_code(b"/dev/nul", b"/dev/null", None, "bd=35:cd=36").as_deref(),
             Some("36")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_directories_use_measured_sticky_classes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Measured GNU Readline 8.3 p6 matrix with
+        // LS_COLORS='di=34:tw=32:ow=33:st=35': 0755 is di, 1777 is tw,
+        // 0777 is ow, and 1700 is st.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let spec = "di=34:tw=32:ow=33:st=35";
+        for (name, mode, expected) in [
+            ("match-plain", 0o755, "34"),
+            ("match-tw", 0o1777, "32"),
+            ("match-ow", 0o0777, "33"),
+            ("match-st", 0o1700, "35"),
+        ] {
+            let path = dir.path().join(name);
+            fs::create_dir(&path).expect("mkdir sticky fixture");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+                .expect("chmod sticky fixture");
+            let actual = fs::metadata(&path)
+                .expect("stat sticky fixture")
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(actual, mode, "{name} lost its mode");
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some(expected),
+                "{name} with LS_COLORS={spec:?}"
+            );
+            let metadata = FilenameMetadata::Filesystem {
+                path: path.clone(),
+                kind: CompletionFileKind::Directory,
+                alias: false,
+            };
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                Some(expected),
+                "cached {name} with LS_COLORS={spec:?}"
+            );
+        }
+        // Portable annotations stay di even when tw/ow/st are defined.
+        let candidate = CompletionCandidate::with_file_kind(
+            b"virtual-dir".to_vec(),
+            None,
+            CompletionFileKind::Directory,
+        );
+        assert_eq!(
+            filename_ls_color_code(b"vi", b"virtual-dir", candidate.filename_metadata(), spec)
+                .as_deref(),
+            Some("34"),
+            "annotated directory with LS_COLORS={spec:?}"
         );
     }
 

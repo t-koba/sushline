@@ -168,6 +168,8 @@ for explicit `bd=32`, an absent class (default `01;33`), and explicit `bd=`
 class cases; it does not measure other device numbers. The separate
 `ln=target:bd=32` symlink fixture above covers one block-device target.
 
+With `LS_COLORS='di=34:tw=32:ow=33:st=35'`, a paired [Linux fixture](.github/scripts/readline-completion-export-stats.py) with four Unix filesystem directories checks `34` (`di`) for mode `0755`, `32` (`tw`) for `1777`, `33` (`ow`) for `0777`, and `35` (`st`) for `1700`; both listings keep `/` outside the SGR span and accept `probe ./mat`. Only Unix filesystem directories use these mode-bit classes (`tw` when sticky and other-writable, else `ow` when other-writable, else `st` when sticky, else `di`); non-Unix filesystem directories and portable `CompletionFileKind::Directory` annotations stay `di`. This does not change symlink-target colors, `*suffix` precedence, or the existing `di` directory-pattern path. Evidence covers only these four modes with this explicit color map.
+
 Pinned Linux Readline 8.3 filename fixtures report `/` on ordinary directory
 records in both measured flag families: `visible-stats on` with
 `mark-directories off`, and `visible-stats off` with `mark-directories on`. In

@@ -12905,39 +12905,21 @@ fn bash_readline_and_sushline_measure_sticky_directory_colors() {
         assert_eq!(actual, mode, "sticky fixture {name} lost its mode");
     }
 
-    /// The SGR parameters wrapping `name`, without assuming a class selection.
-    fn measured_sgr(output: &str, name: &str) -> Option<String> {
-        let needle = format!("m{name}\x1b[0m");
-        let mut from = 0;
-        while let Some(found) = output[from..].find(&needle) {
-            let absolute = from + found;
-            if let Some(escape) = output[..absolute].rfind("\x1b[") {
-                let params = &output[escape + 2..absolute];
-                if !params.contains('\x1b')
-                    && !params.is_empty()
-                    && params.chars().all(|cell| {
-                        cell.is_ascii_digit() || cell == ';' || cell == ':' || cell == '?'
-                    })
-                {
-                    return Some(params.to_owned());
-                }
-            }
-            from = absolute + 1;
-        }
-        None
-    }
-
     let typed = format!("{}/match-\x0f\r", dir.path().display());
     let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
     let expected_line = format!("{}/match-", dir.path().display());
     let inputrc = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999\nset colored-stats on";
-    // Distinct styles per directory class: plain, sticky and other-writable,
-    // other-writable without sticky, and sticky without other-writable.
+    // Measured GNU Readline 8.3 p6 matrix: 0755 is di, 1777 is tw,
+    // 0777 is ow, and 1700 is st. The slash stays outside the color span.
     let env = [("LS_COLORS", "di=34:tw=32:ow=33:st=35")];
+    let expected_styles = [
+        ("match-plain", "34"),
+        ("match-tw", "32"),
+        ("match-ow", "33"),
+        ("match-st", "35"),
+    ];
     let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
     let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
-    // Measurement only: the fixture rows and the accepted line must be
-    // present, but the test records each class selection without asserting it.
     let expected_rows = vec![vec![
         "match-ow/".to_owned(),
         "match-plain/".to_owned(),
@@ -12950,17 +12932,26 @@ fn bash_readline_and_sushline_measure_sticky_directory_colors() {
             expected_rows,
             "complete sticky-directory listing for {implementation}: {output:?}"
         );
+        for (name, style) in expected_styles {
+            let colored = format!("\x1b[{style}m{name}\x1b[0m");
+            let start = output
+                .find(&colored)
+                .unwrap_or_else(|| panic!("missing {colored:?} for {implementation}: {output:?}"));
+            let after = &output[start + colored.len()..];
+            let after_clear = after.strip_prefix("\x1b[K").unwrap_or(after);
+            assert!(
+                after_clear.starts_with('/'),
+                "directory slash must follow the filename reset, outside SGR text ({implementation}): {output:?}"
+            );
+            assert!(
+                !output.contains(&format!("\x1b[{style}m{name}/\x1b[0m")),
+                "directory slash must not be colored ({implementation}): {output:?}"
+            );
+        }
         assert_eq!(
             accepted_line(output).as_deref(),
             Some(expected_line.as_str()),
             "accepted line for {implementation}: {output:?}"
         );
-        eprintln!("sticky-directory {implementation} listing bytes: {output:?}");
-        for (name, _) in fixtures {
-            eprintln!(
-                "sticky-directory {implementation} {name} SGR: {:?}",
-                measured_sgr(output, name)
-            );
-        }
     }
 }

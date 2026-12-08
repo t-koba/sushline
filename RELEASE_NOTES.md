@@ -12,3 +12,4 @@ Blocking-read command hooks and active host sessions can set or replace the acti
 `Hooks::signal_event_hook` no longer fires for `TerminalEvent::Signal(SIGINT)`; other signal notifications, including caught `SIGWINCH` resizes, remain, and interrupt handling is unchanged.
 The compatibility guide records GNU Readline 8.3-p6 block-device completion behavior for one inert 0:0 candidate, including its `#` marker and `bd` colors.
 With `colored-stats on` and `LS_COLORS='ln=target:bd=32'`, filename completion now colors a symlink to a block device with its target `bd` style while keeping the `@` marker outside the color span.
+Filename completion now colors Unix filesystem directories with `tw`/`ow`/`st`/`di` from sticky and other-writable mode bits, matching the measured GNU Readline 8.3-p6 `di=34:tw=32:ow=33:st=35` styles while keeping `/` outside the color span.

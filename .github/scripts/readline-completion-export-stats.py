@@ -884,11 +884,16 @@ def run(harness):
                 stat.S_IMODE((sticky / name).stat().st_mode) == mode,
                 f"sticky fixture {name} does not carry mode {mode:o}",
             )
-        # Distinct styles per directory class: plain directories, sticky and
-        # other-writable, other-writable without sticky, and sticky without
-        # other-writable. Measurement only: record each class selection without
-        # asserting which style either implementation picks.
+        # Measured GNU Readline 8.3 p6 matrix: 0755 is di, 1777 is tw,
+        # 0777 is ow, and 1700 is st. Both listings keep `/` outside the
+        # color span and accept `probe ./mat`.
         sticky_colors = "di=34:tw=32:ow=33:st=35"
+        sticky_styles = {
+            "match-plain": "34",
+            "match-tw": "32",
+            "match-ow": "33",
+            "match-st": "35",
+        }
         inputrc.write_text(
             'set enable-bracketed-paste off\n'
             'set visible-stats on\n'
@@ -906,16 +911,72 @@ def run(harness):
             ),
             expected_library,
         )
-        check_gnu_colored_listing(gnu_stdout, sticky_names, "/", gnu_label, sticky_colors)
-        for name in sticky_names:
-            print(f"{gnu_label}: {name} SGR={filename_sgr_style(gnu_stdout, name)!r}")
+        check_gnu_colored_listing(
+            gnu_stdout,
+            sticky_names,
+            "/",
+            gnu_label,
+            sticky_colors,
+            expected_styles=sticky_styles,
+        )
         sushline_label = "Sushline (colored stats; sticky directory classes)"
         sushline_stdout = measure(
             sushline_label, harness, sticky, {**color_env, "LS_COLORS": sticky_colors}
         )
-        check_sushline_colored_listing(sushline_stdout, sticky_names, "/", sushline_label)
-        for name in sticky_names:
-            print(f"{sushline_label}: {name} SGR={filename_sgr_style(sushline_stdout, name)!r}")
+        check_sushline_colored_listing(
+            sushline_stdout,
+            sticky_names,
+            "/",
+            sushline_label,
+            expected_styles=sticky_styles,
+        )
+
+        # Bounded fallback probes: special classes absent, explicitly empty,
+        # and empty overall. Measurement only: verify listing rows, slash
+        # markers, and the accepted line while recording per-name SGR spans
+        # without asserting fallback styles.
+        for probe_colors, probe_suffix in (
+            ("di=36", "special classes absent"),
+            ("di=36:tw=:ow=:st=", "special classes explicitly empty"),
+            ("", "empty overall"),
+        ):
+            gnu_probe_label = (
+                f"GNU Readline (colored stats; sticky directory {probe_suffix})"
+            )
+            gnu_probe_stdout = gnu_output(
+                measure(
+                    gnu_probe_label,
+                    probe,
+                    sticky,
+                    {**color_env, "LS_COLORS": probe_colors},
+                ),
+                expected_library,
+            )
+            check_gnu_colored_listing(
+                gnu_probe_stdout, sticky_names, "/", gnu_probe_label, probe_colors
+            )
+            for name in sticky_names:
+                print(
+                    f"{gnu_probe_label}: {name} "
+                    f"SGR={filename_sgr_style(gnu_probe_stdout, name)!r}"
+                )
+            sushline_probe_label = (
+                f"Sushline (colored stats; sticky directory {probe_suffix})"
+            )
+            sushline_probe_stdout = measure(
+                sushline_probe_label,
+                harness,
+                sticky,
+                {**color_env, "LS_COLORS": probe_colors},
+            )
+            check_sushline_colored_listing(
+                sushline_probe_stdout, sticky_names, "/", sushline_probe_label
+            )
+            for name in sticky_names:
+                print(
+                    f"{sushline_probe_label}: {name} "
+                    f"SGR={filename_sgr_style(sushline_probe_stdout, name)!r}"
+                )
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

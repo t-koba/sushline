@@ -642,6 +642,79 @@ def run(harness):
             expected_styles=styles,
         )
 
+        mode_target_links = root / "ln-target-special-modes"
+        mode_target_links.mkdir()
+        sticky_target = mode_target_links / "target-sticky-dir"
+        sticky_target.mkdir()
+        sticky_target.chmod(0o1777)
+        plain_dir_target = mode_target_links / "target-plain-dir"
+        plain_dir_target.mkdir()
+        plain_dir_target.chmod(0o755)
+        setuid_target = mode_target_links / "target-setuid-exec"
+        setuid_target.touch()
+        setuid_target.chmod(0o4755)
+        plain_exec_target = mode_target_links / "target-plain-exec"
+        plain_exec_target.touch()
+        plain_exec_target.chmod(0o755)
+        for name, target in (
+            ("match-sticky-target", "target-sticky-dir"),
+            ("match-plain-dir-target", "target-plain-dir"),
+            ("match-setuid-target", "target-setuid-exec"),
+            ("match-plain-exec-target", "target-plain-exec"),
+        ):
+            (mode_target_links / name).symlink_to(target)
+
+        # Measure whether ln=target preserves special target mode classes.
+        # The GNU SGR is the oracle for the paired Sushline assertion; exact
+        # pinned values are recorded in the job log before compatibility claims
+        # or implementation changes are made.
+        for case, color_spec, names in (
+            (
+                "sticky directory target",
+                "ln=target:di=36:tw=32",
+                ("match-sticky-target", "match-plain-dir-target"),
+            ),
+            (
+                "setuid executable target",
+                "ln=target:ex=35:su=31",
+                ("match-setuid-target", "match-plain-exec-target"),
+            ),
+        ):
+            mode_target_env = {**color_env, "LS_COLORS": color_spec}
+            label = f"GNU Readline (colored stats; ln=target {case})"
+            output = gnu_output(
+                measure(label, probe, mode_target_links, mode_target_env),
+                expected_library,
+            )
+            styles = {name: filename_sgr_style(output, name) for name in names}
+            for name, style in styles.items():
+                print(f"{label}: {name} target SGR={style!r}")
+            check_gnu_colored_listing(
+                output,
+                names,
+                "@",
+                label,
+                color_spec,
+                expected_styles=styles,
+            )
+
+            sushline_label = f"Sushline (colored stats; ln=target {case})"
+            sushline_output = measure(
+                sushline_label, harness, mode_target_links, mode_target_env,
+            )
+            check_sushline_colored_listing(
+                sushline_output,
+                names,
+                "@",
+                sushline_label,
+                expected_styles=styles,
+            )
+            for name in names:
+                print(
+                    f"{sushline_label}: {name} "
+                    f"target SGR={filename_sgr_style(sushline_output, name)!r}"
+                )
+
         block_links = root / "block-device-link-colors"
         block_links.mkdir()
         (block_links / "match-block-link").symlink_to(block_node)

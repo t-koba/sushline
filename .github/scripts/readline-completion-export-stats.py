@@ -670,20 +670,39 @@ def run(harness):
         ):
             (setuid_links / name).symlink_to(target)
 
-        # Measure both target modes against pinned GNU before running paired
-        # Sushline assertions; exact GNU SGRs are recorded in the job log.
+        # Measure target modes and fallback maps against pinned GNU before
+        # running paired Sushline assertions; record every GNU SGR in the log.
+        sticky_names = ("match-sticky-target", "match-plain-dir-target")
         mode_target_cases = (
             (
                 "sticky directory target",
                 "ln=target:di=36:tw=32",
                 sticky_links,
-                ("match-sticky-target", "match-plain-dir-target"),
+                sticky_names,
             ),
             (
                 "setuid executable target",
                 "ln=target:ex=35:su=31",
                 setuid_links,
                 ("match-setuid-target", "match-plain-exec-target"),
+            ),
+            (
+                "sticky directory target, tw absent",
+                "ln=target:di=36",
+                sticky_links,
+                sticky_names,
+            ),
+            (
+                "sticky directory target, tw empty",
+                "ln=target:di=36:tw=",
+                sticky_links,
+                sticky_names,
+            ),
+            (
+                "sticky directory target, empty tw falls to ow",
+                "ln=target:di=36:tw=:ow=33",
+                sticky_links,
+                sticky_names,
             ),
         )
         measured_mode_targets = []

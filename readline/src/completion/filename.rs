@@ -657,6 +657,18 @@ fn filesystem_directory_color_class(metadata: &fs::Metadata) -> &'static str {
     }
 }
 
+fn sticky_directory_fallback_color_code(colors: &str) -> Option<String> {
+    match ls_color_type_code(colors, "ow") {
+        Some(ow) if !ow.is_empty() => Some(ow),
+        None => Some("34;42".to_string()),
+        Some(_) => match ls_color_type_code(colors, "st") {
+            Some(st) if !st.is_empty() => Some(st),
+            None => Some("37;44".to_string()),
+            Some(_) => None,
+        },
+    }
+}
+
 pub(super) fn filename_ls_color_code(
     word: &[u8],
     replacement: &[u8],
@@ -696,26 +708,18 @@ pub(super) fn filename_ls_color_code(
                 return Some(color);
             }
             // Pinned GNU Readline 8.3 p6 falls from an empty `tw` entry
-            // through `ow` then `st` before `di`: a configured entry wins,
-            // an absent entry keeps its built-in style, and only an
-            // explicitly empty entry falls through.
-            if kind == "tw" {
-                match ls_color_type_code(colors, "ow") {
-                    Some(ow) if !ow.is_empty() => return Some(ow),
-                    None => return Some("34;42".to_string()),
-                    Some(_) => match ls_color_type_code(colors, "st") {
-                        Some(st) if !st.is_empty() => return Some(st),
-                        None => return Some("37;44".to_string()),
-                        Some(_) => {}
-                    },
-                }
+            // through `ow` then `st` before `di`.
+            if kind == "tw"
+                && let Some(color) = sticky_directory_fallback_color_code(colors)
+            {
+                return Some(color);
             }
             // Otherwise an explicitly empty special class selects the
-            // ordinary directory style, including its pattern precedence.
+            // ordinary directory style, including its existing patterns.
             return ls_color_code_from_spec(&name, path, "di", colors)
                 .or_else(|| Some("01;34".to_string()));
         }
-        // GNU Readline keeps its built-in special-directory styles when the
+        // GNU Readline keeps built-in special-directory styles when the
         // corresponding LS_COLORS entry is absent, even if `di` is overridden.
         return ls_color_code_from_spec(&name, path, kind, colors).or_else(|| {
             Some(
@@ -818,6 +822,24 @@ pub(super) fn filename_ls_color_code(
             && let Some(suffix) = ls_color_suffix_code(colors, replacement)
         {
             return Some(suffix);
+        }
+        if target_kind == "tw" {
+            match ls_color_type_code(colors, "tw") {
+                Some(color) if !color.is_empty() => {
+                    return (color != "target").then_some(color);
+                }
+                Some(_) => {
+                    if let Some(color) = sticky_directory_fallback_color_code(colors) {
+                        return Some(color);
+                    }
+                    let color = ls_color_type_code(colors, "di");
+                    if color.as_deref() == Some("target") {
+                        return None;
+                    }
+                    return color.or_else(|| Some("01;34".to_string()));
+                }
+                None => return Some("30;42".to_string()),
+            }
         }
         let color = ls_color_type_code(colors, target_kind);
         if color.as_deref() == Some("target") {

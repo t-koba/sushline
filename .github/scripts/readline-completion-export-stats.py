@@ -932,9 +932,9 @@ def run(harness):
             expected_styles=sticky_styles,
         )
 
-        # Bounded fallback probes: special classes absent, explicitly empty,
-        # and empty overall. Assert listing rows, slash markers, accepted
-        # input, and each measured SGR span for both implementations.
+        # Bounded fallback probes cover absent, explicitly empty, and empty
+        # overall maps. Mixed maps record pinned GNU/Sushline colors without
+        # presuming the expected fallback; assert their styles after review.
         for probe_colors, probe_suffix, probe_styles in (
             (
                 "di=36",
@@ -961,6 +961,8 @@ def run(harness):
                     "match-st": "37;44",
                 },
             ),
+            ("di=36:tw=:ow=33:st=35", "mixed tw-empty", None),
+            ("di=36:tw=:ow=:st=35", "mixed tw-ow-empty", None),
         ):
             gnu_probe_label = (
                 f"GNU Readline (colored stats; sticky directory {probe_suffix})"
@@ -1115,6 +1117,7 @@ def run(harness):
                     "match-both": "37;41",
                 },
             ),
+            ("ex=32:su=:sg=31", "mixed su-empty", None),
         ):
             gnu_label = f"GNU Readline (mode-class fallback; {fallback_label})"
             gnu_stdout = gnu_output(

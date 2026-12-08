@@ -1900,11 +1900,10 @@ def run(harness):
                 "fi=34:mh=31:ex=32:su=33:sg=35", "*", None,
             )
 
-        # Measurement-only ow/st directory-suffix audit: mode-0777 and
-        # mode-1700 directories carrying a `.txt` suffix against a regular-file
-        # control. Directory SGRs are observations only and are never compared
-        # across implementations; only the accepted line, exact candidate
-        # names, slash placement, and the file control's `32` style are required.
+        # Measured ow/st directory-suffix precedence: mode-0777 and mode-1700
+        # directories carrying a `.txt` suffix against a regular-file control.
+        # Each map asserts the pinned GNU SGR styles, slash placement, exact
+        # candidates, and the accepted line on both implementations.
         ow_st_suffix_case = root / "ow-st-directory-suffix"
         ow_st_suffix_case.mkdir()
         for name, mode in (("match-ow.txt", 0o777), ("match-st.txt", 0o1700)):
@@ -1933,13 +1932,29 @@ def run(harness):
         )
         ow_st_suffix_dirs = ("match-ow.txt", "match-st.txt")
         ow_st_suffix_files = ("match-file.txt",)
-        ow_st_suffix_styles = {"match-file.txt": "32"}
-        for suffix_colors in (
-            "di=36:ow=33:st=35:*.txt=32",
-            "*.txt=32",
-            "di=36:ow=:st=:*.txt=32",
-            "di=36:tw=:ow=:st=:*.txt=32",
-        ):
+        ow_st_suffix_styles = {
+            "di=36:ow=33:st=35:*.txt=32": {
+                "match-ow.txt": "33",
+                "match-st.txt": "35",
+                "match-file.txt": "32",
+            },
+            "*.txt=32": {
+                "match-ow.txt": "34;42",
+                "match-st.txt": "37;44",
+                "match-file.txt": "32",
+            },
+            "di=36:ow=:st=:*.txt=32": {
+                "match-ow.txt": "36",
+                "match-st.txt": "36",
+                "match-file.txt": "32",
+            },
+            "di=36:tw=:ow=:st=:*.txt=32": {
+                "match-ow.txt": "36",
+                "match-st.txt": "36",
+                "match-file.txt": "32",
+            },
+        }
+        for suffix_colors, expected_styles in ow_st_suffix_styles.items():
             gnu_suffix_label = (
                 "GNU Readline (colored stats; ow/st directory suffix "
                 f"{suffix_colors})"
@@ -1951,7 +1966,7 @@ def run(harness):
             gnu_suffix_stdout = gnu_output(gnu_suffix_raw, expected_library)
             check_gnu_colored_listing(
                 gnu_suffix_stdout, ow_st_suffix_dirs, "/", gnu_suffix_label,
-                suffix_colors, expected_styles=ow_st_suffix_styles,
+                suffix_colors, expected_styles=expected_styles,
                 expected_unmarked=ow_st_suffix_files,
             )
             for name in ow_st_suffix_dirs + ow_st_suffix_files:
@@ -1982,7 +1997,7 @@ def run(harness):
             )
             check_sushline_colored_listing(
                 sushline_suffix_stdout, ow_st_suffix_dirs, "/",
-                sushline_suffix_label, expected_styles=ow_st_suffix_styles,
+                sushline_suffix_label, expected_styles=expected_styles,
                 expected_unmarked=ow_st_suffix_files,
             )
             for name in ow_st_suffix_dirs + ow_st_suffix_files:

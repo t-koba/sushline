@@ -771,7 +771,6 @@ pub(super) fn filename_ls_color_code(
         }
     };
     if matches!(kind, "tw" | "ow" | "st") {
-        let name = filename_display_name(replacement);
         if let Some(color) = ls_color_type_code(colors, kind) {
             if !color.is_empty() {
                 return Some(color);
@@ -786,27 +785,29 @@ pub(super) fn filename_ls_color_code(
                     ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()),
                 );
             }
-            // Other special-directory empty-class suffix behavior is outside
-            // the measured mode-01777 matrix.
-            return ls_color_code_from_spec(&name, path, "di", colors)
+            // Measured GNU Readline 8.3 p6 `ow`/`st` empty entries fall back
+            // to configured `di` before the matching `*.txt` suffix. Keep the
+            // previous suffix path when `di` is absent, which is unmeasured.
+            let name = filename_display_name(replacement);
+            return ls_color_type_code(colors, "di")
+                .or_else(|| ls_color_code_from_spec(&name, path, "di", colors))
                 .or_else(|| Some("01;34".to_string()));
         }
-        // Pinned GNU Readline 8.3 p6 uses built-in `tw` before the measured
-        // `*.txt` suffix when the special class is absent.
+        // Pinned GNU Readline 8.3 p6 uses the built-in special-directory
+        // styles before the measured `*.txt` suffix when the class is absent.
         if kind == "tw" {
             return Some("30;42".to_string());
         }
-        // `ow` and `st` suffix precedence is not established by this fixture.
-        return ls_color_code_from_spec(&name, path, kind, colors).or_else(|| {
-            Some(
-                match kind {
-                    "ow" => "34;42",
-                    "st" => "37;44",
-                    _ => unreachable!(),
-                }
-                .to_string(),
-            )
-        });
+        // Measured `ow`/`st` absent entries use their built-in styles rather
+        // than a matching suffix.
+        return Some(
+            match kind {
+                "ow" => "34;42",
+                "st" => "37;44",
+                _ => unreachable!(),
+            }
+            .to_string(),
+        );
     }
     if kind == "di" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
         // Pinned GNU Readline 8.3 p6 selects a filesystem directory's `di`
@@ -1813,17 +1814,30 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let plain = dir.path().join("match-dir.txt");
         let sticky = dir.path().join("match-sticky.txt");
+        let other_writable = dir.path().join("match-ow.txt");
+        let sticky_only = dir.path().join("match-st.txt");
         let file = dir.path().join("match-file.txt");
         fs::create_dir(&plain).expect("mkdir plain directory fixture");
         fs::create_dir(&sticky).expect("mkdir sticky directory fixture");
+        fs::create_dir(&other_writable).expect("mkdir other-writable directory fixture");
+        fs::create_dir(&sticky_only).expect("mkdir sticky-only directory fixture");
         fs::write(&file, b"").expect("write regular-file fixture");
         fs::set_permissions(&plain, fs::Permissions::from_mode(0o755))
             .expect("chmod plain directory fixture");
         fs::set_permissions(&sticky, fs::Permissions::from_mode(0o1777))
             .expect("chmod sticky directory fixture");
+        fs::set_permissions(&other_writable, fs::Permissions::from_mode(0o777))
+            .expect("chmod other-writable directory fixture");
+        fs::set_permissions(&sticky_only, fs::Permissions::from_mode(0o1700))
+            .expect("chmod sticky-only directory fixture");
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644))
             .expect("chmod regular-file fixture");
-        for (path, mode) in [(&plain, 0o755), (&sticky, 0o1777)] {
+        for (path, mode) in [
+            (&plain, 0o755),
+            (&sticky, 0o1777),
+            (&other_writable, 0o777),
+            (&sticky_only, 0o1700),
+        ] {
             assert_eq!(
                 fs::metadata(path)
                     .expect("stat directory fixture")
@@ -1839,13 +1853,22 @@ mod tests {
         let fixtures = [
             ("match-dir.txt", &plain, CompletionFileKind::Directory),
             ("match-sticky.txt", &sticky, CompletionFileKind::Directory),
+            (
+                "match-ow.txt",
+                &other_writable,
+                CompletionFileKind::Directory,
+            ),
+            ("match-st.txt", &sticky_only, CompletionFileKind::Directory),
             ("match-file.txt", &file, CompletionFileKind::RegularFile),
         ];
-        let cases: [(&str, [&str; 3]); 4] = [
-            ("di=36:*.txt=32", ["36", "30;42", "32"]),
-            ("*.txt=32", ["01;34", "30;42", "32"]),
-            ("di=:*.txt=32", ["", "30;42", "32"]),
-            ("di=36:tw=:ow=:st=:*.txt=32", ["36", "36", "32"]),
+        let cases: [(&str, [&str; 5]); 4] = [
+            (
+                "di=36:ow=33:st=35:*.txt=32",
+                ["36", "30;42", "33", "35", "32"],
+            ),
+            ("*.txt=32", ["01;34", "30;42", "34;42", "37;44", "32"]),
+            ("di=36:ow=:st=:*.txt=32", ["36", "30;42", "36", "36", "32"]),
+            ("di=36:tw=:ow=:st=:*.txt=32", ["36", "36", "36", "36", "32"]),
         ];
         for (spec, expected) in cases {
             for ((name, path, kind), want) in fixtures.iter().zip(expected) {

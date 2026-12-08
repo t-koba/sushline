@@ -179,7 +179,14 @@ For direct filesystem directory suffix precedence, a paired [Linux fixture](.git
 - `di=:*.txt=32`: the plain directory has an explicitly empty SGR style, the sticky directory uses built-in `30;42`, and the file uses `32`.
 - `di=36:tw=:ow=:st=:*.txt=32`: both directories use `36` from `di`, and the file uses `32`.
 
-For each map, directory `/` markers follow the reset and both implementations accept `probe ./mat`. This establishes only the listed `.txt` cases; other suffix patterns and directory modes are not measured. Portable annotations retain their separate color policy.
+A second paired [Linux fixture](.github/scripts/readline-completion-export-stats.py) compares a mode-`0777` `match-ow.txt`, mode-`1700` `match-st.txt`, and regular-file `match-file.txt` (mode `0644`) under four `LS_COLORS` maps containing `*.txt=32`. GNU Readline 8.3 p6 and Sushline agree:
+
+- `di=36:ow=33:st=35:*.txt=32`: the `ow` directory uses `33`, the `st` directory uses `35`, and the file uses suffix style `32`.
+- `*.txt=32`: the `ow` directory uses built-in `34;42`, the `st` directory uses built-in `37;44`, and the file uses `32`.
+- `di=36:ow=:st=:*.txt=32`: both `ow` and `st` directories use `36` from `di`, and the file uses `32`.
+- `di=36:tw=:ow=:st=:*.txt=32`: both `ow` and `st` directories use `36` from `di`, and the file uses `32`.
+
+For every listed case, directory `/` markers follow the reset and both implementations accept `probe ./mat`. Explicit nonempty `ow`/`st` styles keep precedence over the suffix; an absent `ow`/`st` entry uses its built-in `34;42`/`37;44` style rather than the suffix, and an explicitly empty `ow`/`st` entry uses the configured `di` style before the suffix. This establishes only the listed `.txt` maps and directory modes; other suffix patterns and modes are not measured. Portable annotations retain their separate color policy.
 
 A separate `ln=target` case with a mode-01777 directory target and `LS_COLORS='ln=target:di=36:tw=32'` uses `32` (`tw`) for the symlink and `36` (`di`) for the plain-directory target on GNU Readline 8.3 p6 and Sushline; the link keeps `@` outside the SGR span and both accept `probe ./mat`. This target-mode comparison is limited to the stated mode and map; other directory-target modes and target suffix precedence are not established.
 

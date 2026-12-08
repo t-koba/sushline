@@ -170,46 +170,40 @@ impl CompletionFileKind {
     }
 }
 
-impl SymlinkTargetKind {
-    // Called only after symlink_metadata has confirmed that the link exists.
-    fn read_target(path: &Path) -> Option<Self> {
-        match fs::metadata(path) {
-            Ok(metadata) => {
-                if metadata.is_dir() {
-                    return Some(Self::Directory);
-                }
-                if metadata.is_file() {
-                    return Some(if filename_is_executable(&metadata) {
-                        Self::Executable
-                    } else {
-                        Self::RegularFile
-                    });
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::FileTypeExt;
-
-                    let file_type = metadata.file_type();
-                    if file_type.is_fifo() {
-                        return Some(Self::Fifo);
-                    }
-                    if file_type.is_socket() {
-                        return Some(Self::Socket);
-                    }
-                    if file_type.is_char_device() {
-                        return Some(Self::CharacterDevice);
-                    }
-                    if file_type.is_block_device() {
-                        return Some(Self::BlockDevice);
-                    }
-                }
-                None
+fn filesystem_symlink_target_color_class(path: &Path) -> Option<&'static str> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => {
+            // The pinned target fixture establishes mode 01777 only; keep
+            // every other target-directory mode on `di` until measured.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                Some(if metadata.permissions().mode() & 0o7777 == 0o1777 {
+                    "tw"
+                } else {
+                    "di"
+                })
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => Some(Self::Missing),
-            _ => None,
+            #[cfg(not(unix))]
+            {
+                let _ = metadata;
+                Some("di")
+            }
         }
+        Ok(metadata) if metadata.is_file() => Some(if filename_is_executable(&metadata) {
+            "ex"
+        } else {
+            "fi"
+        }),
+        Ok(metadata) => {
+            CompletionFileKind::from_special_file_type(metadata.file_type()).color_class()
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Some("or"),
+        _ => None,
     }
+}
 
+impl SymlinkTargetKind {
     fn color_class(self) -> &'static str {
         match self {
             Self::Directory => "di",
@@ -810,14 +804,13 @@ pub(super) fn filename_ls_color_code(
         return Some("01;33".to_string());
     }
     if kind == "ln" && color.as_deref() == Some("target") {
-        let target = match metadata {
+        let target_kind = match metadata {
             Some(FilenameMetadata::Annotated(CompletionFileKind::SymlinkWithTarget { target })) => {
-                *target
+                target.color_class()
             }
             Some(FilenameMetadata::Annotated(_)) => return None,
-            _ => SymlinkTargetKind::read_target(path?)?,
+            _ => filesystem_symlink_target_color_class(path?)?,
         };
-        let target_kind = target.color_class();
         // The pinned fixture measures visible-name suffix precedence for
         // links to regular files; leave missing and other target classes on
         // their existing target-class path.
@@ -1972,6 +1965,24 @@ mod tests {
         // mode is a valid permission mask; the FIFO is removed with the tempdir.
         assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
         let _socket = UnixListener::bind(dir.path().join("socket")).unwrap();
+        let sticky_dir = dir.path().join("sticky-dir");
+        fs::create_dir(&sticky_dir).unwrap();
+        fs::set_permissions(&sticky_dir, fs::Permissions::from_mode(0o1777)).unwrap();
+        symlink("dir", dir.path().join("match-plain-dir")).unwrap();
+        symlink("sticky-dir", dir.path().join("match-sticky-dir")).unwrap();
+        for (name, expected) in [
+            ("match-plain-dir", Some("36")),
+            ("match-sticky-dir", Some("32")),
+        ] {
+            let replacement =
+                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, "ln=target:di=36:tw=32",)
+                    .as_deref(),
+                expected,
+                "{name} with mode-aware target colors"
+            );
+        }
         for (target, name, expected) in [
             (Some("dir"), "match-dir", Some("34")),
             (Some("exec"), "match-exec", Some("32")),

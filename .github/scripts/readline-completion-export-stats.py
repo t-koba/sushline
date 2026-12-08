@@ -670,11 +670,9 @@ def run(harness):
         ):
             (setuid_links / name).symlink_to(target)
 
-        # Measure whether ln=target preserves special target mode classes.
-        # The GNU SGR is the oracle for the paired Sushline assertion; exact
-        # pinned values are recorded in the job log before compatibility claims
-        # or implementation changes are made.
-        for case, color_spec, links, names in (
+        # Measure both target modes against pinned GNU before running paired
+        # Sushline assertions; exact GNU SGRs are recorded in the job log.
+        mode_target_cases = (
             (
                 "sticky directory target",
                 "ln=target:di=36:tw=32",
@@ -687,7 +685,9 @@ def run(harness):
                 setuid_links,
                 ("match-setuid-target", "match-plain-exec-target"),
             ),
-        ):
+        )
+        measured_mode_targets = []
+        for case, color_spec, links, names in mode_target_cases:
             mode_target_env = {**color_env, "LS_COLORS": color_spec}
             label = f"GNU Readline (colored stats; ln=target {case})"
             output = gnu_output(
@@ -705,11 +705,11 @@ def run(harness):
                 color_spec,
                 expected_styles=styles,
             )
+            measured_mode_targets.append((case, mode_target_env, links, names, styles))
 
+        for case, mode_target_env, links, names, styles in measured_mode_targets:
             sushline_label = f"Sushline (colored stats; ln=target {case})"
-            sushline_output = measure(
-                sushline_label, harness, links, mode_target_env,
-            )
+            sushline_output = measure(sushline_label, harness, links, mode_target_env)
             check_sushline_colored_listing(
                 sushline_output,
                 names,

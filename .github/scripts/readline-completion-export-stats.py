@@ -83,6 +83,23 @@ def filename_sgr_style(output, name):
     return None
 
 
+def filename_marker_follows_reset(output, name, marker):
+    name_bytes = name.encode()
+    name_start = output.find(name_bytes)
+    if name_start < 0:
+        return False
+    reset_start = output.find(b"\x1b[0m", name_start + len(name_bytes))
+    if reset_start < 0:
+        return False
+    row_end = output.find(b"\n", reset_start)
+    if row_end < 0:
+        row_end = len(output)
+    following = re.sub(
+        rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output[reset_start + 4:row_end]
+    )
+    return following.lstrip(b" \t").startswith(marker.encode())
+
+
 def require_link_target_style(output, name, style, label):
     observed = filename_sgr_style(output, name)
     require(
@@ -1136,6 +1153,70 @@ def run(harness):
                 f"{sushline_label}: {name} "
                 f"SGR={filename_sgr_style(sushline_output, name)!r}"
             )
+
+        # Paired sticky-suffix measurement beside the plain 0755/0644 baseline.
+        # New matrix rows assert candidates/markers/accepted line via the existing
+        # helpers but deliberately assert no style or GNU/Sushline equality yet;
+        # raw outputs, observed SGRs, and slash placement are printed for pinned
+        # p6 inspection before assertions or code changes.
+        sticky_suffix_match = directory_suffix_case / "match-sticky.txt"
+        sticky_suffix_match.mkdir()
+        sticky_suffix_match.chmod(0o1777)
+        require(
+            stat.S_IMODE(sticky_suffix_match.stat().st_mode) == 0o1777,
+            "sticky suffix fixture match-sticky.txt does not carry mode 01777",
+        )
+        sticky_suffix_dirs = ("match-dir.txt", "match-sticky.txt")
+        sticky_suffix_files = ("match-file.txt",)
+        for suffix_colors in (
+            "di=36:*.txt=32",
+            "*.txt=32",
+            "di=:*.txt=32",
+            "di=36:tw=:ow=:st=:*.txt=32",
+        ):
+            gnu_suffix_label = (
+                "GNU Readline (colored stats; directory suffix sticky "
+                f"{suffix_colors})"
+            )
+            gnu_suffix_stdout = gnu_output(
+                measure(
+                    gnu_suffix_label, probe, directory_suffix_case,
+                    {**color_env, "LS_COLORS": suffix_colors},
+                ),
+                expected_library,
+            )
+            check_gnu_colored_listing(
+                gnu_suffix_stdout, sticky_suffix_dirs, "/", gnu_suffix_label,
+                suffix_colors, expected_unmarked=sticky_suffix_files,
+            )
+            for name in sticky_suffix_dirs + sticky_suffix_files:
+                gnu_sgr = filename_sgr_style(gnu_suffix_stdout, name)
+                gnu_slash = filename_marker_follows_reset(gnu_suffix_stdout, name, "/")
+                print(
+                    f"{gnu_suffix_label}: {name} SGR={gnu_sgr!r} "
+                    f"slash_follows_reset={gnu_slash!r}"
+                )
+            sushline_suffix_label = (
+                "Sushline (colored stats; directory suffix sticky "
+                f"{suffix_colors})"
+            )
+            sushline_suffix_stdout = measure(
+                sushline_suffix_label, harness, directory_suffix_case,
+                {**color_env, "LS_COLORS": suffix_colors},
+            )
+            check_sushline_colored_listing(
+                sushline_suffix_stdout, sticky_suffix_dirs, "/",
+                sushline_suffix_label, expected_unmarked=sticky_suffix_files,
+            )
+            for name in sticky_suffix_dirs + sticky_suffix_files:
+                sushline_sgr = filename_sgr_style(sushline_suffix_stdout, name)
+                sushline_slash = filename_marker_follows_reset(
+                    sushline_suffix_stdout, name, "/"
+                )
+                print(
+                    f"{sushline_suffix_label}: {name} SGR={sushline_sgr!r} "
+                    f"slash_follows_reset={sushline_slash!r}"
+                )
 
         default_links = root / "ln-target-default-classes"
         default_links.mkdir()

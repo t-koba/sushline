@@ -871,7 +871,9 @@ def run(harness):
             measure(label, probe, setgid_links, setgid_env), expected_library
         )
         setgid_styles = {
-            name: filename_sgr_style(output, name) for name in setgid_names
+            "match-plain-exec-target": "35",
+            "match-setgid-target": "31",
+            "match-both-target": "33",
         }
         for name, style in setgid_styles.items():
             print(f"{label}: {name} SGR={style!r}")

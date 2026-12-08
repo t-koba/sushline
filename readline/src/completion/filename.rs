@@ -170,24 +170,36 @@ impl CompletionFileKind {
     }
 }
 
-fn filesystem_symlink_target_file_color_class(metadata: &fs::Metadata) -> &'static str {
-    // The pinned target fixture establishes mode 04755 only; keep every
-    // other target-file mode on the existing executable/regular-file path.
+fn filesystem_symlink_target_file_color_class(
+    metadata: &fs::Metadata,
+) -> (&'static str, Option<u32>) {
+    // Keep special target modes to the exact classes measured with pinned GNU.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o7777 == 0o4755 {
-            return "su";
-        }
+        let mode = metadata.permissions().mode() & 0o7777;
+        let class = match mode {
+            0o4755 | 0o6755 => "su",
+            0o2755 => "sg",
+            _ if filename_is_executable(metadata) => "ex",
+            _ => "fi",
+        };
+        (class, Some(mode))
     }
-    if filename_is_executable(metadata) {
-        "ex"
-    } else {
-        "fi"
+    #[cfg(not(unix))]
+    {
+        (
+            if filename_is_executable(metadata) {
+                "ex"
+            } else {
+                "fi"
+            },
+            None,
+        )
     }
 }
 
-fn filesystem_symlink_target_color_class(path: &Path) -> Option<&'static str> {
+fn filesystem_symlink_target_color_class(path: &Path) -> Option<(&'static str, Option<u32>)> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => {
             // The pinned target fixture establishes mode 01777 only; keep
@@ -195,25 +207,27 @@ fn filesystem_symlink_target_color_class(path: &Path) -> Option<&'static str> {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                Some(if metadata.permissions().mode() & 0o7777 == 0o1777 {
-                    "tw"
-                } else {
-                    "di"
-                })
+                Some((
+                    if metadata.permissions().mode() & 0o7777 == 0o1777 {
+                        "tw"
+                    } else {
+                        "di"
+                    },
+                    None,
+                ))
             }
             #[cfg(not(unix))]
             {
-                let _ = metadata;
-                Some("di")
+                Some(("di", None))
             }
         }
         Ok(metadata) if metadata.is_file() => {
             Some(filesystem_symlink_target_file_color_class(&metadata))
         }
-        Ok(metadata) => {
-            CompletionFileKind::from_special_file_type(metadata.file_type()).color_class()
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => Some("or"),
+        Ok(metadata) => CompletionFileKind::from_special_file_type(metadata.file_type())
+            .color_class()
+            .map(|class| (class, None)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(("or", None)),
         _ => None,
     }
 }
@@ -801,8 +815,9 @@ pub(super) fn filename_ls_color_code(
         return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
     }
     if kind == "su" {
-        // Keep setuid fallback behavior shared between direct files and
-        // mode-aware symlink targets; only direct files can carry setgid here.
+        // Direct files use their own setgid bit for an empty `su` fallback.
+        // The measured mode-06755 link target establishes explicit `su`
+        // styling only; its empty/absent fallback remains unmeasured.
         #[cfg(unix)]
         let setgid = path.is_some_and(filesystem_has_setgid_bit);
         #[cfg(not(unix))]
@@ -823,13 +838,31 @@ pub(super) fn filename_ls_color_code(
         return Some("01;33".to_string());
     }
     if kind == "ln" && color.as_deref() == Some("target") {
-        let target_kind = match metadata {
+        let (mut target_kind, target_mode) = match metadata {
             Some(FilenameMetadata::Annotated(CompletionFileKind::SymlinkWithTarget { target })) => {
-                target.color_class()
+                (target.color_class(), None)
             }
             Some(FilenameMetadata::Annotated(_)) => return None,
             _ => filesystem_symlink_target_color_class(path?)?,
         };
+        // Only explicit `sg` and `su` target styles were measured for modes
+        // 02755 and 06755. Until their fallback maps are measured, preserve
+        // the prior executable-target path when a special style is inactive.
+        if target_kind == "sg"
+            && !ls_color_type_code(colors, "sg").is_some_and(|style| {
+                !style.is_empty() && !ls_color_is_reset(&style) && style != "target"
+            })
+        {
+            target_kind = "ex";
+        }
+        if target_kind == "su"
+            && target_mode == Some(0o6755)
+            && !ls_color_type_code(colors, "su").is_some_and(|style| {
+                !style.is_empty() && !ls_color_is_reset(&style) && style != "target"
+            })
+        {
+            target_kind = "ex";
+        }
         // The pinned fixture measures visible-name suffix precedence for
         // links to regular files; leave missing and other target classes on
         // their existing target-class path.
@@ -1995,10 +2028,18 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("temp dir");
         fs::create_dir(dir.path().join("dir")).unwrap();
-        for (name, mode) in [("file", 0o644), ("exec", 0o755), ("setuid-exec", 0o4755)] {
+        for (name, mode) in [
+            ("file", 0o644),
+            ("exec", 0o755),
+            ("setuid-exec", 0o4755),
+            ("setgid-exec", 0o2755),
+            ("both-exec", 0o6755),
+        ] {
             let path = dir.path().join(name);
             fs::write(&path, b"").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            let actual = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(actual, mode, "{name} lost its mode");
         }
         let fifo = dir.path().join("fifo");
         let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
@@ -2012,6 +2053,8 @@ mod tests {
         symlink("dir", dir.path().join("match-plain-dir")).unwrap();
         symlink("sticky-dir", dir.path().join("match-sticky-dir")).unwrap();
         symlink("setuid-exec", dir.path().join("match-setuid-exec")).unwrap();
+        symlink("setgid-exec", dir.path().join("match-setgid-exec")).unwrap();
+        symlink("both-exec", dir.path().join("match-both-exec")).unwrap();
         for (name, expected) in [
             ("match-plain-dir", Some("36")),
             ("match-sticky-dir", Some("32")),
@@ -2064,6 +2107,41 @@ mod tests {
                 filename_ls_color_code(b"mat", &replacement, None, LINK_TARGET_COLORS).as_deref(),
                 expected,
                 "{name}"
+            );
+        }
+        for (name, expected) in [
+            ("match-exec", "35"),
+            ("match-setgid-exec", "31"),
+            ("match-both-exec", "33"),
+        ] {
+            let replacement =
+                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, "ln=target:ex=35:sg=31:su=33",)
+                    .as_deref(),
+                Some(expected),
+                "{name} with measured executable-target classes"
+            );
+            assert_eq!(
+                filename_visible_stats_marker(b"mat", &replacement, None, &mut ()),
+                Some('@'),
+                "{name} keeps the symlink marker"
+            );
+        }
+        // These fallback maps are not yet measured against GNU. Keep the
+        // previously observed executable-target style until they are.
+        for (name, spec) in [
+            ("match-setgid-exec", "ln=target:ex=35"),
+            ("match-setgid-exec", "ln=target:ex=35:sg="),
+            ("match-both-exec", "ln=target:ex=35"),
+            ("match-both-exec", "ln=target:ex=35:su="),
+        ] {
+            let replacement =
+                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some("35"),
+                "{name} preserves the prior executable-target fallback for {spec:?}"
             );
         }
         if Path::new("/dev/null")

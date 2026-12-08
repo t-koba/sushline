@@ -1079,6 +1079,42 @@ def run(harness):
                 f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
             )
 
+        # Measure absent and explicitly empty `su`/`sg` entries separately from
+        # their explicit-class probe; an empty overall map is another fallback.
+        for fallback_colors, fallback_label in (
+            ("ex=32", "su/sg classes absent"),
+            ("ex=32:su=:sg=", "su/sg classes empty"),
+            ("", "empty LS_COLORS"),
+        ):
+            gnu_label = f"GNU Readline (mode-class fallback; {fallback_label})"
+            gnu_stdout = gnu_output(
+                measure(
+                    gnu_label, probe, mode_case,
+                    {**color_env, "LS_COLORS": fallback_colors},
+                ),
+                expected_library,
+            )
+            check_gnu_colored_listing(
+                gnu_stdout, mode_names, "*", gnu_label, fallback_colors
+            )
+            sushline_label = f"Sushline (mode-class fallback; {fallback_label})"
+            sushline_stdout = measure(
+                sushline_label, harness, mode_case,
+                {**color_env, "LS_COLORS": fallback_colors},
+            )
+            check_sushline_colored_listing(
+                sushline_stdout, mode_names, "*", sushline_label
+            )
+            for name in mode_names:
+                print(
+                    f"{gnu_label}: {name} "
+                    f"SGR={filename_sgr_style(gnu_stdout, name)!r}"
+                )
+                print(
+                    f"{sushline_label}: {name} "
+                    f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
+                )
+
         # Bounded measurement-only Linux `ca` fixture: ordinary executable
         # control plus a capability-carrying executable candidate. Requires a
         # valid v2 security.capability xattr; skip with a clear reason when the

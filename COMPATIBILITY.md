@@ -189,11 +189,25 @@ With `LS_COLORS='ln=target:ex=35:sg=31:su=33'`, links to exact mode-0755,
 mode-02755, and mode-06755 targets use `35` (`ex`), `31` (`sg`), and `33`
 (`su`) respectively; `su` wins when both bits are set. The setgid and
 combined-mode target listings also keep `@` outside the SGR span and accept
-`probe ./mat`. These target classifications are limited to the measured
-mode/map pairs; target fallback maps for setgid and combined-mode targets are
-not established.
+`probe ./mat`. A paired Linux fallback matrix with GNU Readline 8.3 p6 and
+Sushline checks mode-0755, mode-02755, mode-04755, and mode-06755 executable
+targets: with `LS_COLORS='ln=target:ex=35'`, they use `35`, `30;43`, `37;41`,
+and `37;41`, respectively. Both
+`LS_COLORS='ln=target:ex=35:sg=:su='` and
+`LS_COLORS='ln=target:ex=35:sg=0:su=00'` fall through to `ex=35` when both
+special classes are inactive. `LS_COLORS='ln=target:ex=35:su='` keeps the
+built-in `30;43` `sg` style on mode-02755 and mode-06755 targets. With
+`LS_COLORS='ln=target:ex=35:sg=31:su='`, both targets use `31`; if `su` is
+absent instead, a mode-06755 target keeps built-in `37;41` `su`, while the
+mode-02755 target uses `sg=31`. With
+`LS_COLORS='ln=target:ex=:sg=:su='`, the filesystem targets have no SGR
+prefix; with `LS_COLORS='ln=target:ex=target:sg=:su='`, GNU and Sushline emit
+the literal `\x1b[targetm` prefix. The `@` marker follows the filename's
+style/reset bytes, and both implementations accept `probe ./mat` for the
+measured maps. These target results are limited to the measured mode/map
+pairs.
 
-With `LS_COLORS='fi=34:ex=32:su=33:sg=35'`, a paired Linux fixture checks executable files at modes `0755`, `04755`, `02755`, and `06755`: GNU Readline 8.3-p6 and Sushline use `32` for `0755`, `33` (`su`) for `04755` and `06755`, and `35` (`sg`) for `02755`. The `*` marker remains outside the color span, and both accept `probe ./mat`; when both bits are set, `su` takes precedence. A paired fallback probe with the same four modes finds that `LS_COLORS='ex=32'` uses `32` for `0755`, `37;41` for `04755` and `06755`, and `30;43` for `02755`; `LS_COLORS='ex=32:su=:sg='` uses `32` for all four; and empty `LS_COLORS` uses `01;32` for `0755`, `37;41` for `04755` and `06755`, and `30;43` for `02755`. With the mixed map `LS_COLORS='ex=32:su=:sg=31'`, `04755` uses `ex=32`, `02755` and `06755` use `sg=31`, and plain `0755` uses `ex=32`: an empty `su` reaches `sg` for the measured file carrying both mode bits; `LS_COLORS='ex=32:su='` uses `30;43` (built-in `sg`) for the measured `06755` file, so an empty `su` with absent `sg` falls through to the built-in `sg` only when both bits are set, while `ex=32:su=:sg=` keeps `32` for that file. Both listings keep `*` outside the SGR span and accept `probe ./mat`; absent `su`/`sg` keeps the built-in styles even when `ex` is overridden, while an all-empty `su`/`sg` map uses `ex`. With `LS_COLORS='ex=35:su=0'` and `LS_COLORS='ex=35:su=00'`, both pinned GNU Readline 8.3-p6 and Sushline use `35` (`ex`) for mode-`04755` `match-setuid-hard` and `match-setuid-single`; exact `su` values `0`/`00` are inactive like an empty entry, while explicit empty, positive `su` values and all other classes (including `sg`) are unchanged. These direct-file results are limited to the measured executable modes, maps, and fallback settings; non-executable mode bits and symlink-target fallback maps are not established.
+With `LS_COLORS='fi=34:ex=32:su=33:sg=35'`, a paired Linux fixture checks executable files at modes `0755`, `04755`, `02755`, and `06755`: GNU Readline 8.3-p6 and Sushline use `32` for `0755`, `33` (`su`) for `04755` and `06755`, and `35` (`sg`) for `02755`. The `*` marker remains outside the color span, and both accept `probe ./mat`; when both bits are set, `su` takes precedence. A paired fallback probe with the same four modes finds that `LS_COLORS='ex=32'` uses `32` for `0755`, `37;41` for `04755` and `06755`, and `30;43` for `02755`; `LS_COLORS='ex=32:su=:sg='` uses `32` for all four; and empty `LS_COLORS` uses `01;32` for `0755`, `37;41` for `04755` and `06755`, and `30;43` for `02755`. With the mixed map `LS_COLORS='ex=32:su=:sg=31'`, `04755` uses `ex=32`, `02755` and `06755` use `sg=31`, and plain `0755` uses `ex=32`: an empty `su` reaches `sg` for the measured file carrying both mode bits; `LS_COLORS='ex=32:su='` uses `30;43` (built-in `sg`) for the measured `06755` file, so an empty `su` with absent `sg` falls through to the built-in `sg` only when both bits are set, while `ex=32:su=:sg=` keeps `32` for that file. Both listings keep `*` outside the SGR span and accept `probe ./mat`; absent `su`/`sg` keeps the built-in styles even when `ex` is overridden, while an all-empty `su`/`sg` map uses `ex`. With `LS_COLORS='ex=35:su=0'` and `LS_COLORS='ex=35:su=00'`, both pinned GNU Readline 8.3-p6 and Sushline use `35` (`ex`) for mode-`04755` `match-setuid-hard` and `match-setuid-single`; exact `su` values `0`/`00` are inactive like an empty entry, while explicit empty, positive `su` values and all other classes (including `sg`) are unchanged. These direct-file results are limited to the measured executable modes, maps, and fallback settings; non-executable mode bits and other symlink-target fallback mode/map pairs are not established.
 
 For a Linux fixture with a valid v2 `security.capability` xattr, GNU Readline 8.3 p6 and Sushline style both mode-755 `match-ca` and ordinary `match-plain` as `32` (`ex`) with `LS_COLORS='fi=34:ex=32:ca=33'`; `ca=33` does not override `ex`. Both keep `*` outside the SGR span and accept `probe ./mat`. This measures only these executable files and this xattr/map.
 

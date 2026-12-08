@@ -784,6 +784,63 @@ def run(harness):
                     f"target SGR={filename_sgr_style(sushline_output, name)!r}"
                 )
 
+        setuid_suffix_links = root / "ln-target-setuid-suffix"
+        setuid_suffix_links.mkdir()
+        for target_name in ("target-setuid.bin", "target-setuid.txt"):
+            target = setuid_suffix_links / target_name
+            target.touch()
+            target.chmod(0o4755)
+            require(
+                stat.S_IMODE(target.stat().st_mode) == 0o4755,
+                f"setuid suffix target {target_name} does not carry mode 04755",
+            )
+        setuid_suffix_targets = {
+            "match-link-suffix.txt": "target-setuid.bin",
+            "match-target-suffix": "target-setuid.txt",
+        }
+        for name, target in setuid_suffix_targets.items():
+            (setuid_suffix_links / name).symlink_to(target)
+        setuid_suffix_names = tuple(setuid_suffix_targets)
+        setuid_suffix_colors = "ln=target:ex=35:su=31:*.txt=32"
+        setuid_suffix_env = {**color_env, "LS_COLORS": setuid_suffix_colors}
+        label = "GNU Readline (colored stats; ln=target setuid suffix precedence)"
+        output = gnu_output(
+            measure(label, probe, setuid_suffix_links, setuid_suffix_env),
+            expected_library,
+        )
+        setuid_suffix_styles = {
+            name: filename_sgr_style(output, name) for name in setuid_suffix_names
+        }
+        for name, style in setuid_suffix_styles.items():
+            print(f"{label}: {name} SGR={style!r}")
+            require_link_target_style(output, name, style, label)
+        check_gnu_colored_listing(
+            output,
+            setuid_suffix_names,
+            "@",
+            label,
+            setuid_suffix_colors,
+            expected_styles=setuid_suffix_styles,
+        )
+
+        sushline_label = "Sushline (colored stats; ln=target setuid suffix precedence)"
+        sushline_output = measure(
+            sushline_label, harness, setuid_suffix_links, setuid_suffix_env
+        )
+        check_sushline_colored_listing(
+            sushline_output,
+            setuid_suffix_names,
+            "@",
+            sushline_label,
+            expected_styles=setuid_suffix_styles,
+        )
+        for name, style in setuid_suffix_styles.items():
+            require_link_target_style(sushline_output, name, style, sushline_label)
+            print(
+                f"{sushline_label}: {name} SGR="
+                f"{filename_sgr_style(sushline_output, name)!r}"
+            )
+
         block_links = root / "block-device-link-colors"
         block_links.mkdir()
         (block_links / "match-block-link").symlink_to(block_node)

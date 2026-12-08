@@ -10,7 +10,7 @@ import tempfile
 
 
 OUTER_TIMEOUT = 5
-DRIVERS = ("readline-set-prompt.py", "readline-pre-input-hook.py", "readline-save-restore-prompt.py", "readline-num-chars-to-read-change.py")
+DRIVERS = ("readline-set-prompt.py", "readline-pre-input-hook.py", "readline-save-restore-prompt.py", "readline-num-chars-to-read-change.py", "readline-signal-event-hook.py")
 RUN_MEASURE = r'''
 import importlib.util
 import os

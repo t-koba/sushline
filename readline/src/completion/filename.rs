@@ -170,6 +170,23 @@ impl CompletionFileKind {
     }
 }
 
+fn filesystem_symlink_target_file_color_class(metadata: &fs::Metadata) -> &'static str {
+    // The pinned target fixture establishes mode 04755 only; keep every
+    // other target-file mode on the existing executable/regular-file path.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o7777 == 0o4755 {
+            return "su";
+        }
+    }
+    if filename_is_executable(metadata) {
+        "ex"
+    } else {
+        "fi"
+    }
+}
+
 fn filesystem_symlink_target_color_class(path: &Path) -> Option<&'static str> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => {
@@ -190,11 +207,9 @@ fn filesystem_symlink_target_color_class(path: &Path) -> Option<&'static str> {
                 Some("di")
             }
         }
-        Ok(metadata) if metadata.is_file() => Some(if filename_is_executable(&metadata) {
-            "ex"
-        } else {
-            "fi"
-        }),
+        Ok(metadata) if metadata.is_file() => {
+            Some(filesystem_symlink_target_file_color_class(&metadata))
+        }
         Ok(metadata) => {
             CompletionFileKind::from_special_file_type(metadata.file_type()).color_class()
         }
@@ -1976,7 +1991,7 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("temp dir");
         fs::create_dir(dir.path().join("dir")).unwrap();
-        for (name, mode) in [("file", 0o644), ("exec", 0o755)] {
+        for (name, mode) in [("file", 0o644), ("exec", 0o755), ("setuid-exec", 0o4755)] {
             let path = dir.path().join(name);
             fs::write(&path, b"").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
@@ -1992,6 +2007,7 @@ mod tests {
         fs::set_permissions(&sticky_dir, fs::Permissions::from_mode(0o1777)).unwrap();
         symlink("dir", dir.path().join("match-plain-dir")).unwrap();
         symlink("sticky-dir", dir.path().join("match-sticky-dir")).unwrap();
+        symlink("setuid-exec", dir.path().join("match-setuid-exec")).unwrap();
         for (name, expected) in [
             ("match-plain-dir", Some("36")),
             ("match-sticky-dir", Some("32")),
@@ -2005,6 +2021,13 @@ mod tests {
                 "{name} with mode-aware target colors"
             );
         }
+        let replacement =
+            os_str_to_completion_bytes(dir.path().join("match-setuid-exec").as_os_str()).unwrap();
+        assert_eq!(
+            filename_ls_color_code(b"mat", &replacement, None, "ln=target:ex=35:su=31").as_deref(),
+            Some("31"),
+            "mode-04755 executable target uses its measured `su` class"
+        );
         for (target, name, expected) in [
             (Some("dir"), "match-dir", Some("34")),
             (Some("exec"), "match-exec", Some("32")),

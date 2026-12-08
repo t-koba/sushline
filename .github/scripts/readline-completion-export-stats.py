@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1032,6 +1033,97 @@ def run(harness):
                 f"{sushline_label}: {name} "
                 f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
             )
+
+        # Bounded measurement-only Linux `ca` fixture: ordinary executable
+        # control plus a capability-carrying executable candidate. Requires a
+        # valid v2 security.capability xattr; skip with a clear reason when the
+        # host cannot create/read it rather than substituting another fixture.
+        capability_case = root / "capability-colors"
+        capability_case.mkdir()
+        capability_control = capability_case / "match-plain"
+        capability_candidate = capability_case / "match-ca"
+        for path in (capability_control, capability_candidate):
+            path.touch()
+            path.chmod(0o755)
+        capability_bytes = struct.pack("<IIIII", 0x02000001, 1, 0, 0, 0)
+        capability_ready = False
+        capability_skip = ""
+        if sys.platform != "linux" or not hasattr(os, "setxattr"):
+            capability_skip = (
+                f"platform {sys.platform} lacks Linux security.capability support"
+            )
+        else:
+            try:
+                subprocess.run(
+                    [
+                        "sudo", "-n", "python3", "-c",
+                        "import os,sys; os.setxattr(sys.argv[1], "
+                        "'security.capability', bytes.fromhex(sys.argv[2]))",
+                        str(capability_candidate), capability_bytes.hex(),
+                    ],
+                    check=True, timeout=5, capture_output=True,
+                )
+                observed = os.getxattr(capability_candidate, "security.capability")
+                require(
+                    observed == capability_bytes,
+                    f"capability fixture did not read back valid v2 bytes {observed!r}",
+                )
+                for path in (capability_control, capability_candidate):
+                    require(
+                        stat.S_IMODE(path.stat().st_mode) == 0o755,
+                        f"capability fixture {path.name} does not carry mode 755",
+                    )
+                capability_ready = True
+            except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                detail = (
+                    error.stderr.decode("utf-8", "replace").strip()
+                    if isinstance(error, subprocess.CalledProcessError) and error.stderr
+                    else str(error)
+                )
+                capability_skip = f"cannot create/read security.capability xattr: {detail}"
+        if not capability_ready:
+            print(f"capability ca fixture: SKIP ({capability_skip})")
+        else:
+            inputrc.write_text(
+                'set enable-bracketed-paste off\n'
+                'set visible-stats on\n'
+                'set colored-stats on\n'
+                'set mark-directories off\n'
+                'set mark-symlinked-directories off\n'
+                '"\\C-o": possible-completions\n',
+                encoding="ascii",
+            )
+            ca_colors = "fi=34:ex=32:ca=33"
+            ca_names = (capability_control.name, capability_candidate.name)
+            gnu_label = "GNU Readline (colored stats; capability classes)"
+            gnu_stdout = gnu_output(
+                measure(
+                    gnu_label, probe, capability_case,
+                    {**color_env, "LS_COLORS": ca_colors},
+                ),
+                expected_library,
+            )
+            check_gnu_colored_listing(
+                gnu_stdout, ca_names, "*", gnu_label, ca_colors
+            )
+            for name in ca_names:
+                print(
+                    f"{gnu_label}: {name} "
+                    f"SGR={filename_sgr_style(gnu_stdout, name)!r}"
+                )
+            sushline_label = "Sushline (colored stats; capability classes)"
+            sushline_stdout = measure(
+                sushline_label, harness, capability_case,
+                {**color_env, "LS_COLORS": ca_colors},
+            )
+            check_sushline_colored_listing(
+                sushline_stdout, ca_names, "*", sushline_label
+            )
+            for name in ca_names:
+                print(
+                    f"{sushline_label}: {name} "
+                    f"SGR={filename_sgr_style(sushline_stdout, name)!r}"
+                )
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

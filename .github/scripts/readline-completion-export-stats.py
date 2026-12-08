@@ -74,6 +74,37 @@ def require_filename_style(listing, name, style, label):
     require(sequence in listing, f"{label}: {name} did not use measured style {style!r}")
 
 
+def filename_sgr_style(output, name):
+    for spelling in (name.encode(), b"./" + name.encode()):
+        match = re.search(rb"\x1b\[([0-?]*)m" + re.escape(spelling), output)
+        if match is not None:
+            return match.group(1).decode("ascii")
+    return None
+
+
+def require_link_target_style(output, name, style, label):
+    observed = filename_sgr_style(output, name)
+    require(
+        observed == style,
+        f"{label}: target SGR {observed!r} did not match {style!r}",
+    )
+    spellings = (name.encode(), b"./" + name.encode())
+    if style is None:
+        require(
+            any(spelling + b"@" in output for spelling in spellings),
+            f"{label}: unstyled link marker left the label",
+        )
+    else:
+        sequences = (
+            f"\x1b[{style}m".encode() + spelling + b"\x1b[0m"
+            for spelling in spellings
+        )
+        require(
+            any(sequence in output for sequence in sequences),
+            f"{label}: {name} did not use measured style {style!r} before its marker",
+        )
+
+
 def check_gnu_colored_listing(
     output, names, marker, label, colors, expected_styles=None, expected_unstyled=(),
     expected_unmarked=(),
@@ -635,6 +666,31 @@ def run(harness):
             sushline_label,
             expected_styles=block_link_styles,
         )
+
+        for case, color_spec in (
+            ("default block-device target color", "ln=target"),
+            ("empty block-device target color", "ln=target:bd="),
+        ):
+            env = {**color_env, "LS_COLORS": color_spec}
+            gnu_label = f"GNU Readline ({case})"
+            gnu_stdout = gnu_output(
+                measure(gnu_label, probe, block_links, env), expected_library
+            )
+            style = filename_sgr_style(gnu_stdout, block_link_names[0])
+            print(f"{gnu_label}: measured target SGR={style!r}")
+            check_gnu_colored_listing(
+                gnu_stdout, block_link_names, "@", gnu_label, color_spec
+            )
+            require_link_target_style(gnu_stdout, block_link_names[0], style, gnu_label)
+
+            sushline_label = f"Sushline ({case})"
+            sushline_stdout = measure(sushline_label, harness, block_links, env)
+            check_sushline_colored_listing(
+                sushline_stdout, block_link_names, "@", sushline_label
+            )
+            require_link_target_style(
+                sushline_stdout, block_link_names[0], style, sushline_label
+            )
 
         directories = root / "escaped-class-color"
         directories.mkdir()

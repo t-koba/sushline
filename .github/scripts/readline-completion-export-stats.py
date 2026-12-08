@@ -1020,8 +1020,26 @@ def run(harness):
                     "match-st": "35",
                 },
             ),
-            ("di=36:tw=", "empty tw without ow or st", None),
-            ("di=36:tw=:ow=", "empty tw and ow without st", None),
+            (
+                "di=36:tw=",
+                "empty tw without ow or st",
+                {
+                    "match-plain": "36",
+                    "match-tw": "34;42",
+                    "match-ow": "34;42",
+                    "match-st": "37;44",
+                },
+            ),
+            (
+                "di=36:tw=:ow=",
+                "empty tw and ow without st",
+                {
+                    "match-plain": "36",
+                    "match-tw": "37;44",
+                    "match-ow": "36",
+                    "match-st": "37;44",
+                },
+            ),
         ):
             gnu_probe_label = (
                 f"GNU Readline (colored stats; sticky directory {probe_suffix})"
@@ -1186,7 +1204,13 @@ def run(harness):
                     "match-both": "31",
                 },
             ),
-            ("ex=32:su=", "empty su without sg", None),
+            (
+                "ex=32:su=",
+                "empty su without sg",
+                {
+                    "match-both": "30;43",
+                },
+            ),
         ):
             gnu_label = f"GNU Readline (mode-class fallback; {fallback_label})"
             gnu_stdout = gnu_output(

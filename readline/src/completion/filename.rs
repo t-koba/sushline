@@ -702,17 +702,18 @@ pub(super) fn filename_ls_color_code(
                 return Some(color);
             }
             // Pinned GNU Readline 8.3 p6 falls from an empty `tw` entry
-            // through the configured `ow` and then `st` entries before `di`.
-            if kind == "tw"
-                && let Some(ow) = ls_color_type_code(colors, "ow")
-            {
-                if !ow.is_empty() {
-                    return Some(ow);
-                }
-                if let Some(st) = ls_color_type_code(colors, "st")
-                    && !st.is_empty()
-                {
-                    return Some(st);
+            // through `ow` then `st` before `di`: a configured entry wins,
+            // an absent entry keeps its built-in style, and only an
+            // explicitly empty entry falls through.
+            if kind == "tw" {
+                match ls_color_type_code(colors, "ow") {
+                    Some(ow) if !ow.is_empty() => return Some(ow),
+                    None => return Some("34;42".to_string()),
+                    Some(_) => match ls_color_type_code(colors, "st") {
+                        Some(st) if !st.is_empty() => return Some(st),
+                        None => return Some("37;44".to_string()),
+                        Some(_) => {}
+                    },
                 }
             }
             // Otherwise an explicitly empty special class selects the
@@ -764,14 +765,16 @@ pub(super) fn filename_ls_color_code(
                 return Some(color);
             }
             // With both mode bits set, pinned GNU Readline falls from an
-            // empty `su` entry to a non-empty `sg` entry before `ex`.
+            // empty `su` entry to `sg` before `ex`: a configured entry wins,
+            // an absent entry keeps its built-in style, and only an
+            // explicitly empty entry falls through to `ex`.
             #[cfg(unix)]
-            if kind == "su"
-                && let Some(sg) = ls_color_type_code(colors, "sg")
-                && !sg.is_empty()
-                && path.is_some_and(filesystem_has_setgid_bit)
-            {
-                return Some(sg);
+            if kind == "su" && path.is_some_and(filesystem_has_setgid_bit) {
+                match ls_color_type_code(colors, "sg") {
+                    Some(sg) if !sg.is_empty() => return Some(sg),
+                    None => return Some("30;43".to_string()),
+                    Some(_) => {}
+                }
             }
             // Otherwise an explicitly empty setuid/setgid class selects the
             // ordinary executable style.
@@ -2241,26 +2244,33 @@ mod tests {
                 mode
             );
         }
-        let spec = "ex=32:su=:sg=31";
-        for (path, expected) in [(&setuid, "32"), (&both, "31")] {
-            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                Some(expected),
-                "{} with LS_COLORS={spec:?}",
-                path.display()
-            );
-            let metadata = FilenameMetadata::Filesystem {
-                path: path.clone(),
-                kind: CompletionFileKind::Executable,
-                alias: false,
-            };
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                Some(expected),
-                "cached {} with LS_COLORS={spec:?}",
-                path.display()
-            );
+        // Pinned GNU Readline falls from an empty `su` to non-empty `sg`,
+        // then to built-in `sg` if absent; an explicitly empty `sg` falls to `ex`.
+        for (spec, setuid_expected, both_expected) in [
+            ("ex=32:su=:sg=31", "32", "31"),
+            ("ex=32:su=", "32", "30;43"),
+            ("ex=32:su=:sg=", "32", "32"),
+        ] {
+            for (path, expected) in [(&setuid, setuid_expected), (&both, both_expected)] {
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(expected),
+                    "{} with LS_COLORS={spec:?}",
+                    path.display()
+                );
+                let metadata = FilenameMetadata::Filesystem {
+                    path: path.clone(),
+                    kind: CompletionFileKind::Executable,
+                    alias: false,
+                };
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                    Some(expected),
+                    "cached {} with LS_COLORS={spec:?}",
+                    path.display()
+                );
+            }
         }
     }
 
@@ -2418,11 +2428,11 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn filesystem_directories_fall_back_to_di_without_special_class() {
+    fn filesystem_directories_follow_measured_fallbacks() {
         use std::os::unix::fs::PermissionsExt;
 
-        // GNU Readline keeps its built-in tw/ow/st styles when those keys
-        // are absent; explicit-empty special keys instead fall back to di.
+        // GNU Readline keeps built-in special-class styles for absent keys;
+        // explicitly empty keys fall through, reaching di when all are empty.
         let dir = tempfile::tempdir().expect("temp dir");
         let fixtures = [
             ("match-plain", 0o755),
@@ -2442,10 +2452,12 @@ mod tests {
                 & 0o7777;
             assert_eq!(actual, mode, "{name} lost its mode");
         }
-        let cases: [(&str, [&str; 4]); 3] = [
+        let cases: [(&str, [&str; 4]); 5] = [
             ("di=36", ["36", "30;42", "34;42", "37;44"]),
             ("", ["01;34", "30;42", "34;42", "37;44"]),
             ("di=36:tw=:ow=:st=", ["36", "36", "36", "36"]),
+            ("di=36:tw=", ["36", "34;42", "34;42", "37;44"]),
+            ("di=36:tw=:ow=", ["36", "37;44", "36", "37;44"]),
         ];
         for (spec, expected) in cases {
             for ((name, _), want) in fixtures.iter().zip(expected.iter()) {

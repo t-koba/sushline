@@ -973,8 +973,7 @@ def run(harness):
         )
 
         # Bounded fallback probes cover absent, explicitly empty, and empty
-        # overall maps. Mixed maps record pinned GNU/Sushline colors without
-        # presuming the expected fallback; assert their styles after review.
+        # overall maps; mixed maps assert their pinned GNU class fallbacks.
         for probe_colors, probe_suffix, probe_styles in (
             (
                 "di=36",
@@ -1001,8 +1000,26 @@ def run(harness):
                     "match-st": "37;44",
                 },
             ),
-            ("di=36:tw=:ow=33:st=35", "mixed tw-empty", None),
-            ("di=36:tw=:ow=:st=35", "mixed tw-ow-empty", None),
+            (
+                "di=36:tw=:ow=33:st=35",
+                "mixed tw-empty",
+                {
+                    "match-plain": "36",
+                    "match-tw": "33",
+                    "match-ow": "33",
+                    "match-st": "35",
+                },
+            ),
+            (
+                "di=36:tw=:ow=:st=35",
+                "mixed tw-ow-empty",
+                {
+                    "match-plain": "36",
+                    "match-tw": "35",
+                    "match-ow": "36",
+                    "match-st": "35",
+                },
+            ),
         ):
             gnu_probe_label = (
                 f"GNU Readline (colored stats; sticky directory {probe_suffix})"
@@ -1157,7 +1174,16 @@ def run(harness):
                     "match-both": "37;41",
                 },
             ),
-            ("ex=32:su=:sg=31", "mixed su-empty", None),
+            (
+                "ex=32:su=:sg=31",
+                "mixed su-empty",
+                {
+                    "match-plain": "32",
+                    "match-setuid": "32",
+                    "match-setgid": "31",
+                    "match-both": "31",
+                },
+            ),
         ):
             gnu_label = f"GNU Readline (mode-class fallback; {fallback_label})"
             gnu_stdout = gnu_output(

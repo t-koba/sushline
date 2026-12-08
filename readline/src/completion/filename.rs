@@ -626,6 +626,13 @@ fn filesystem_is_multihardlink(path: &std::path::Path) -> bool {
 }
 
 #[cfg(unix)]
+fn filesystem_has_setgid_bit(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o2000 != 0)
+}
+
+#[cfg(unix)]
 pub(crate) fn os_str_to_completion_bytes(value: &std::ffi::OsStr) -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
     Some(value.as_bytes().to_vec())
@@ -694,8 +701,22 @@ pub(super) fn filename_ls_color_code(
             if !color.is_empty() {
                 return Some(color);
             }
-            // An explicitly empty special class selects the ordinary
-            // directory style, including its normal pattern precedence.
+            // Pinned GNU Readline 8.3 p6 falls from an empty `tw` entry
+            // through the configured `ow` and then `st` entries before `di`.
+            if kind == "tw"
+                && let Some(ow) = ls_color_type_code(colors, "ow")
+            {
+                if !ow.is_empty() {
+                    return Some(ow);
+                }
+                if let Some(st) = ls_color_type_code(colors, "st")
+                    && !st.is_empty()
+                {
+                    return Some(st);
+                }
+            }
+            // Otherwise an explicitly empty special class selects the
+            // ordinary directory style, including its pattern precedence.
             return ls_color_code_from_spec(&name, path, "di", colors)
                 .or_else(|| Some("01;34".to_string()));
         }
@@ -742,8 +763,18 @@ pub(super) fn filename_ls_color_code(
             if !color.is_empty() {
                 return Some(color);
             }
-            // An explicitly empty setuid/setgid class selects the ordinary
-            // executable style.
+            // With both mode bits set, pinned GNU Readline falls from an
+            // empty `su` entry to a non-empty `sg` entry before `ex`.
+            #[cfg(unix)]
+            if kind == "su"
+                && let Some(sg) = ls_color_type_code(colors, "sg")
+                && !sg.is_empty()
+                && path.is_some_and(filesystem_has_setgid_bit)
+            {
+                return Some(sg);
+            }
+            // Otherwise an explicitly empty setuid/setgid class selects the
+            // ordinary executable style.
             return ls_color_type_code(colors, "ex").or_else(|| Some("01;32".to_string()));
         }
         // GNU Readline keeps its built-in setuid/setgid styles when the
@@ -2160,6 +2191,76 @@ mod tests {
                     "cached {name} with LS_COLORS={spec:?}"
                 );
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn empty_special_mode_colors_fall_through_on_measured_maps() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let sticky = dir.path().join("match-tw");
+        fs::create_dir(&sticky).expect("mkdir sticky fixture");
+        fs::set_permissions(&sticky, fs::Permissions::from_mode(0o1777))
+            .expect("chmod sticky fixture");
+        for (spec, expected) in [
+            ("di=36:tw=:ow=33:st=35", "33"),
+            ("di=36:tw=:ow=:st=35", "35"),
+        ] {
+            let replacement = os_str_to_completion_bytes(sticky.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some(expected),
+                "sticky directory with LS_COLORS={spec:?}"
+            );
+            let metadata = FilenameMetadata::Filesystem {
+                path: sticky.clone(),
+                kind: CompletionFileKind::Directory,
+                alias: false,
+            };
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                Some(expected),
+                "cached sticky directory with LS_COLORS={spec:?}"
+            );
+        }
+
+        let setuid = dir.path().join("match-setuid");
+        let both = dir.path().join("match-both");
+        for (path, mode) in [(&setuid, 0o4755), (&both, 0o6755)] {
+            fs::write(path, b"").expect("write executable fixture");
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                .expect("chmod executable fixture");
+            assert_eq!(
+                fs::metadata(path)
+                    .expect("stat executable fixture")
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode
+            );
+        }
+        let spec = "ex=32:su=:sg=31";
+        for (path, expected) in [(&setuid, "32"), (&both, "31")] {
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some(expected),
+                "{} with LS_COLORS={spec:?}",
+                path.display()
+            );
+            let metadata = FilenameMetadata::Filesystem {
+                path: path.clone(),
+                kind: CompletionFileKind::Executable,
+                alias: false,
+            };
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                Some(expected),
+                "cached {} with LS_COLORS={spec:?}",
+                path.display()
+            );
         }
     }
 

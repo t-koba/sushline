@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Measure rl_signal_event_hook for a controlled SIGWINCH on pinned Readline 8.3-p6.
+"""Measure rl_signal_event_hook for controlled SIGWINCH and SIGINT on pinned Readline 8.3-p6.
 
-First pinned measurement only: run readline() on a bounded PTY, send one
-SIGWINCH while the read is active, and record whether the library invokes the
-installed rl_signal_event_hook. The C probe keeps signal-safe state in
-volatile sig_atomic_t counters and emits all formatted output from normal
-event-loop context (rl_event_hook) or after readline() returns.
+Each signal runs in its own bounded PTY child process so prior handler state
+cannot leak: the C probe tests exactly one signal per process (argv selects
+SIGWINCH or SIGINT), installs a safe custom handler for that signal before
+readline(), and records whether the library invokes the installed
+rl_signal_event_hook. The C probe keeps signal-safe state in volatile
+sig_atomic_t counters and emits all formatted output from normal event-loop
+context (rl_event_hook) or after readline() returns.
 
 The driver asserts only probe identity, completion, and pinned library
-loading. Callback counts and signal numbers are recorded observations, not
-assertions, until the pinned measurement has been inspected. No redisplay,
-terminal-resize, Bash, or public-C-ABI claim is made here.
+loading. Observed callback counts and delivered signal numbers are recorded
+observations, not assertions; the requested signal identity is checked. No
+redisplay, terminal-resize, Bash, or public-C-ABI claim is made here.
 """
 
 import errno
@@ -33,6 +35,7 @@ STAGE_TIMEOUT = 10
 OUTPUT_LIMIT = 8192
 DRAIN_QUIET_SECONDS = 0.1
 DRAIN_MAX_SECONDS = 1
+SIGNALS_UNDER_TEST = ("SIGWINCH", "SIGINT")
 
 
 def require(condition, message):
@@ -76,13 +79,15 @@ def optional_hex(report, name):
     return value.decode("ascii")
 
 
-def measure(probe, expected_library, env):
+def measure(probe, expected_library, env, signal_name="SIGWINCH"):
+    require(signal_name in SIGNALS_UNDER_TEST, f"Unknown signal under test: {signal_name!r}")
+    signum = getattr(signal, signal_name)
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         with selectors.DefaultSelector() as streams:
             child = subprocess.Popen(
-                [probe], stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
+                [probe, signal_name], stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
             )
             os.close(slave)
             slave = -1
@@ -138,9 +143,9 @@ def measure(probe, expected_library, env):
                     f"Excess output during {stage}",
                 )
 
-            wait_until(lambda: b"ready=1\n" in report, "initial prompt")
+            wait_until(lambda: b"ready=1\n" in report and b"signal> " in terminal, "initial prompt")
             require(b"signal> " in terminal, "The signal-event probe did not display its prompt")
-            os.kill(child.pid, signal.SIGWINCH)
+            os.kill(child.pid, signum)
             signal_sent = True
             wait_until(lambda: b"observed=1\n" in report, "signal observation")
             wait_until(lambda: b"done\n" in report, "line completion")
@@ -174,15 +179,23 @@ def measure(probe, expected_library, env):
     require(runtime == b"0x0803", "The probe did not use Readline 8.3 runtime")
     release = one_marker(report_bytes, "readline_release")
     require(release == b"8.3", "The probe did not report the pinned Readline release")
+    tested = one_marker(report_bytes, "tested_signal")
+    require(tested == signal_name.encode("ascii"), "The probe did not test the requested signal")
+    tested_number = optional_decimal(report_bytes, "tested_signal_number")
+    require(tested_number == int(signum), "The probe tested a different signal number")
     require(b"ready=1" in lines, "The probe did not reach its event loop")
-    require(b"observed=1" in lines, "The probe did not observe the controlled SIGWINCH")
+    require(b"observed=1" in lines, f"The probe did not observe the controlled {signal_name}")
     require(b"done" in lines, "The probe did not complete its read")
 
     # Observations only: no callback-count or signal-number semantics asserted.
     return {
+        "signal_name": signal_name,
+        "signal_number_sent": int(signum),
         "signal_sent": signal_sent,
         "terminal_hex": bytes(terminal).hex(),
         "prompt_visible": b"signal> " in bytes(terminal),
+        "tested_signal": tested.decode("ascii"),
+        "tested_signal_number": tested_number,
         "observed_signal_count": optional_decimal(report_bytes, "observed_signal_count"),
         "observed_signal_number": optional_decimal(report_bytes, "observed_signal_number"),
         "observed_hook_count": optional_decimal(report_bytes, "observed_hook_count"),
@@ -192,6 +205,7 @@ def measure(probe, expected_library, env):
         "final_hook_count": optional_decimal(report_bytes, "hook_count"),
         "final_hook_signal": optional_decimal(report_bytes, "hook_signal"),
         "result_hex": optional_hex(report_bytes, "result_hex"),
+        "result_null": b"result_null=1" in lines,
         "header_version": header.decode("ascii"),
         "runtime_version": runtime.decode("ascii"),
         "loaded_library_path_check": "exact-cache-realpath",
@@ -245,7 +259,10 @@ def main():
             timeout=15,
             env=env,
         )
-        result = measure(probe, library.resolve(strict=True), env)
+        # Separate bounded PTY children so prior handler state cannot leak.
+        winch = measure(probe, library.resolve(strict=True), env, "SIGWINCH")
+        sigint = measure(probe, library.resolve(strict=True), env, "SIGINT")
+        result = {"SIGWINCH": winch, "SIGINT": sigint}
 
     result.update({
         "readline_release": "8.3",

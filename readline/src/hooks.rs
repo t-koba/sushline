@@ -781,6 +781,21 @@ pub trait Hooks {
         None
     }
 
+    /// Replaces the active prompt after `pre_input` configuration is finalized.
+    ///
+    /// Called once for each new read, after `pre_input` binding and
+    /// inputrc-variable updates have been reconciled and before pending
+    /// keyboard-macro replay or terminal input dispatch. Returning `Some`
+    /// stores the replacement as the active read prompt without forcing an
+    /// immediate redraw: when `pre_input` also returns an `Edit`, the existing
+    /// redisplay uses the replacement, otherwise the replacement becomes
+    /// visible on the next normal redraw (typically the first key). `None`
+    /// keeps the initial prompt. This hook receives no editor, terminal, or
+    /// line state.
+    fn pre_input_prompt(&mut self) -> Option<Prompt> {
+        None
+    }
+
     /// Performs application-owned whole-line expansion for commands such as
     /// `shell-expand-line`.
     ///

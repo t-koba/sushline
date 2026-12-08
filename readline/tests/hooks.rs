@@ -214,6 +214,77 @@ fn pre_input_can_bind_key_before_first_dispatch() {
 }
 
 #[test]
+fn pre_input_prompt_appears_on_next_redisplay() {
+    use std::task::Poll;
+
+    struct ReplacePrompt {
+        pre_input_calls: usize,
+        pre_input_prompt_calls: usize,
+    }
+
+    impl Hooks for ReplacePrompt {
+        fn pre_input(&mut self, bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+            self.pre_input_calls += 1;
+            bind.bind_application_command(r#""\C-a""#, "insert-qq")
+                .unwrap();
+            None
+        }
+
+        fn pre_input_prompt(&mut self) -> Option<Prompt> {
+            self.pre_input_prompt_calls += 1;
+            Some(Prompt::new("pre-input> "))
+        }
+
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "insert-qq");
+            editor.insert_text(b"QQ");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = ReplacePrompt {
+        pre_input_calls: 0,
+        pre_input_prompt_calls: 0,
+    };
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("hook> "), &mut hooks)
+        .unwrap();
+    assert_eq!(hooks.pre_input_calls, 1);
+    assert_eq!(hooks.pre_input_prompt_calls, 1);
+    {
+        let initial = output.lock().unwrap().clone();
+        assert_eq!(initial, "hook> ");
+        assert!(
+            !initial.contains("pre-input> "),
+            "replacement must not redraw before input: {initial:?}"
+        );
+    }
+    assert_eq!(
+        read.feed(TerminalEvent::Bytes(b"\x01".to_vec()), &mut hooks)
+            .unwrap(),
+        Poll::Pending
+    );
+    {
+        let redrawn = output.lock().unwrap().clone();
+        assert!(
+            redrawn.contains("pre-input> "),
+            "replacement appears on redisplay after the first key: {redrawn:?}"
+        );
+    }
+    assert_eq!(
+        read.feed(TerminalEvent::Bytes(b"ab\r".to_vec()), &mut hooks)
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"QQab".to_vec()))
+    );
+}
+
+#[test]
 fn default_history_expansion_is_builtin_and_hooks_can_pass_through() {
     let result = line_with_history(
         vec![

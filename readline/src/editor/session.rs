@@ -462,6 +462,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             hooks.pre_input(&mut bind)
         };
         editor.finish_active_configuration(&mut state, history_before)?;
+        if let Some(replacement) = hooks.pre_input_prompt() {
+            state.prompt = replacement;
+        }
         if let Some(edit) = pre_input_edit {
             crate::command::apply_edit(&mut state, edit);
             editor.render(&mut state)?;

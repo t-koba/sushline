@@ -1449,15 +1449,19 @@ def run(harness):
             measure_hardlink_case(
                 root / case_name, None, colors, "", None, names=suffix_names,
             )
-        # Record reset-valued special classes without assuming p6's fallback.
+        # Measured GNU Readline 8.3 p6 treats exact reset `mh`/`su`
+        # values `0`/`00` as inactive: suffix/`fi` and `ex` win.
         for reset in ("0", "00"):
             measure_hardlink_case(
                 root / f"hardlink-mh-reset-{reset}", None,
-                f"fi=34:mh={reset}:*.txt=32", "", None, names=suffix_names,
+                f"fi=34:mh={reset}:*.txt=32", "",
+                {"match-hard.txt": "32", "match-single.txt": "32"},
+                names=suffix_names,
             )
             measure_hardlink_case(
                 root / f"setuid-su-reset-{reset}", 0o4755,
-                f"ex=35:su={reset}", "*", None,
+                f"ex=35:su={reset}", "*",
+                {"match-setuid-hard": "35", "match-setuid-single": "35"},
                 names=("match-setuid-hard", "match-setuid-single"),
             )
         for mode in (0o4755, 0o2755, 0o6755):

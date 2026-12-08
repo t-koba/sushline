@@ -1,3 +1,4 @@
+Filename completion now treats reset-valued `mh=0`/`00` and `su=0`/`00` as inactive, matching measured GNU Readline 8.3-p6 `32` (`*.txt`) for hard-linked `*.txt` files and `35` (`ex`) for mode-`04755` files while keeping `sg` and other styles unchanged.
 Filename completion now colors a `*.txt` filesystem directory with its configured `di` style instead of the suffix style, matching measured GNU Readline 8.3-p6 `di=36` over `*.txt=32` while keeping ordinary-file suffix colors.
 Filename completion now applies the measured default `01;33` `bd` color to block-device symlink targets with `ln=target`, keeping the `@` marker outside the color span.
 The built-in Unix terminal now delivers caught SIGWINCH to `Hooks::signal_event_hook` with its resize; ordinary host and Windows resize notifications remain non-signal events.

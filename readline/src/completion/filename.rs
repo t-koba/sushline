@@ -759,10 +759,11 @@ pub(super) fn filename_ls_color_code(
         if filesystem_is_multihardlink(path) {
             // Measured GNU Readline 8.3 p6: a present non-empty `mh` wins
             // over `*suffix` for multi-link regular files, while an
-            // explicitly empty `mh` falls back to the ordinary
-            // regular-file handling below (suffix, then `fi`).
+            // explicitly empty or reset-valued (`0`/`00`) `mh` falls back
+            // to the ordinary regular-file handling below (suffix, then `fi`).
             if let Some(multihardlink) = ls_color_type_code(colors, "mh")
                 && !multihardlink.is_empty()
+                && !ls_color_is_reset(&multihardlink)
             {
                 return Some(multihardlink);
             }
@@ -771,7 +772,10 @@ pub(super) fn filename_ls_color_code(
     }
     if matches!(kind, "su" | "sg") {
         if let Some(color) = ls_color_type_code(colors, kind) {
-            if !color.is_empty() {
+            // Measured GNU Readline 8.3 p6: exact reset `su` values `0`/`00`
+            // fall back to `ex` like an empty entry; other classes
+            // (including `sg`) keep reset values verbatim.
+            if !color.is_empty() && !(kind == "su" && ls_color_is_reset(&color)) {
                 return Some(color);
             }
             // With both mode bits set, pinned GNU Readline falls from an
@@ -1026,6 +1030,13 @@ fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
             }
         }
     })
+}
+
+fn ls_color_is_reset(value: &str) -> bool {
+    // Measured GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
+    // `mh` and `su` special-class paths; other values and classes keep
+    // their configured style.
+    matches!(value, "0" | "00")
 }
 
 fn ls_color_type_code(colors: &str, kind: &str) -> Option<String> {

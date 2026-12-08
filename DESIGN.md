@@ -185,9 +185,10 @@ operations, and the editor checks the new limit after the queued operations
 finish, including operations suspended for a requested key or paged completion;
 an active host session calls `ReadLineSession::set_exact_byte_count_limit`
 directly, and a lowered limit already reached is observed before new host input
-is consumed, keeping a supplied event for the next read unless a command-hook
-cutoff update has suspended operations; that chain resumes before cutoff
-acceptance. A lowered limit accepts
+is consumed, keeping a supplied event for the next read when no command
+operations are suspended; a host change while a requested key or paged
+completion is suspended defers acceptance until that continuation and its
+queued operations finish. A lowered limit accepts
 the current line with the batch tail left for the next read, while a raised
 limit lets the read continue; threshold reads that never update the limit keep
 their existing behavior. The only measured mid-read cutoff behavior is the

@@ -1193,6 +1193,68 @@ fn host_session_lowered_exact_cutoff_accepts_before_new_input() {
 }
 
 #[test]
+fn host_session_lowered_cutoff_waits_for_requested_key_continuation() {
+    struct Ask {
+        received_key: Option<u8>,
+    }
+    impl Hooks for Ask {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(context.line, b"ab");
+            editor.request_key();
+            editor.insert_text(b"z");
+        }
+
+        fn on_command_key(
+            &mut self,
+            context: CommandContext<'_>,
+            key: Option<u8>,
+            _: &mut CommandEditor,
+        ) {
+            assert_eq!(context.line, b"ab");
+            self.received_key = key;
+        }
+    }
+
+    let mut editor = editor(24);
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "ask")
+        .unwrap();
+    let mut hooks = Ask { received_key: None };
+    let mut read = editor
+        .start_read_line_with_exact_byte_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(4).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"ab\x0f"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+        .unwrap();
+    // The lowered cutoff must not accept before the requested-key
+    // continuation and its queued insert run.
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"!tail\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abz".to_vec()))
+    );
+    assert_eq!(hooks.received_key, Some(b'!'));
+    drop(read);
+
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"tail".to_vec()))
+    );
+}
+
+#[test]
 fn blocking_byte_count_read_renders_the_accepted_line() {
     let terminal = MemoryTerminal::with_events(vec![bytes(b"ab")]);
     let config = Config {

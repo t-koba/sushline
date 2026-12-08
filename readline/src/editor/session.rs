@@ -1024,12 +1024,14 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// [`crate::CommandEditor::set_exact_byte_count_limit`]: it sets the same
     /// `Bytewise` limit used by `start_read_line_with_exact_byte_count`, so
     /// default multibyte self-inserts dispatch one byte at a time and the count
-    /// can stop inside a character. When no command-hook operations are
+    /// can stop inside a character. If no application-command operations are
     /// suspended, a lowered limit already reached by the current line is
-    /// observed before new host input is consumed: the next `poll` or `feed`
-    /// checks the cutoff before dispatching queued or supplied events, keeping a
-    /// supplied event for the next read. A suspended cutoff-update operation
-    /// chain resumes first. This does not change
+    /// checked before new host input: the next `poll` or `feed` checks the
+    /// cutoff before dispatching queued or supplied events, keeping a supplied
+    /// event for the next read. If a command is suspended on a requested key or
+    /// paged completion, a host update defers automatic acceptance until that
+    /// continuation and its queued operations finish; the new cutoff is checked
+    /// afterward. This does not change
     /// `*_with_byte_count` threshold semantics for reads that never update the
     /// limit.
     pub fn set_exact_byte_count_limit(
@@ -1038,6 +1040,9 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     ) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
         read.state.byte_count_limit = Some(ByteCountLimit::Bytewise(byte_count));
+        if read.state.input.command_key.is_some() || read.state.input.command_completion.is_some() {
+            read.state.input.defer_byte_count_auto_accept = true;
+        }
         self.active = Some(read);
         Ok(())
     }

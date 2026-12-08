@@ -1343,6 +1343,7 @@ def run(harness):
             ("hardlink-mh-absent", "fi=34"),
             ("hardlink-mh-empty", "fi=34:mh="),
             ("hardlink-suffix-precedence", "fi=34:mh=31:*.txt=32"),
+            ("hardlink-mh-empty-suffix-measurement", "fi=34:mh=:*.txt=32"),
         ):
             measure_hardlink_case(
                 root / case_name, None, colors, "", None, names=suffix_names,

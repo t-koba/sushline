@@ -846,13 +846,34 @@ where
         &self,
         ignore_case: bool,
     ) -> Option<crate::locale::LocaleLowercase> {
-        if ignore_case && self.variables.utf8_locale() {
-            self.variables
-                .lc_ctype()
-                .and_then(crate::locale::LocaleLowercase::new)
-        } else {
-            None
+        if !ignore_case || !self.variables.utf8_locale() {
+            return None;
         }
+        if let Some(name) = self.variables.lc_ctype() {
+            // Explicit locale names, including C/non-UTF-8, stay on the
+            // existing fallback path with validation; never bypassed.
+            return crate::locale::LocaleLowercase::new(name);
+        }
+        // Targets without POSIX/Windows NLS use a dependency-free
+        // Unicode-default mapper only for UTF-8 backends with no effective
+        // locale value; POSIX/Windows keep existing behavior (None here).
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "dragonfly",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "windows"
+        )))]
+        {
+            if self.terminal.uses_utf8_io() {
+                return crate::locale::LocaleLowercase::unicode_default();
+            }
+        }
+        None
     }
 
     fn histchars(&self) -> HistoryChars {

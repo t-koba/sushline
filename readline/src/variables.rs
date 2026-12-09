@@ -383,6 +383,26 @@ impl Variables {
         self.lc_ctype = Some(value.to_owned());
         self.utf8_locale = locale_is_utf8(value);
     }
+
+    /// Clear the effective locale value without touching UTF-8 semantics, so
+    /// tests can simulate an environment with no `LC_ALL`/`LC_CTYPE`/`LANG`.
+    #[cfg(all(
+        test,
+        not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "dragonfly",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "windows"
+        ))
+    ))]
+    pub(crate) fn clear_lc_ctype_for_test(&mut self) {
+        self.lc_ctype = None;
+    }
 }
 
 // Only input-meta owns storage and a typed flag. meta-flag is another public

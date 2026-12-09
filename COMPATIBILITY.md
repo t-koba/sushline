@@ -384,9 +384,15 @@ buffer, accepted only when the output decodes to exactly one scalar);
 expansions and errors keep the original character, with linguistically
 appropriate casing where supported. This is not full Unicode case folding or
 normalization, and Windows NLS mappings are not assumed to equal POSIX for
-all scalars; `C` remains ASCII-only. Other targets without POSIX or Windows
-NLS APIs also use ASCII-only byte folding for this setting, so non-ASCII
-case-insensitive search is not established there. Public tests:
+all scalars; `C` remains ASCII-only. On other targets without POSIX or Windows
+NLS APIs, an explicit locale name (including `C` or any non-UTF-8 value)
+keeps ASCII-only byte folding; only when a custom `TerminalIo` explicitly
+reports UTF-8 and there is no effective locale value (`LC_ALL`/`LC_CTYPE`/`LANG`)
+does `search-ignore-case` use a dependency-free Unicode-default lowercase that
+maps a scalar only when `char::to_lowercase` yields exactly one scalar of the
+same UTF-8 width (so `Ä`/`ä` match while Kelvin-sign/`k`, `ẞ`/`ß`, and `İ`
+expansion do not gain matches), with invalid UTF-8 retaining ASCII fallback.
+This is one-to-one matching, not full case folding. Public tests:
 [backend contract](history/tests/backend.rs) and
 [editor integration](readline/tests/history.rs); pinned editor comparisons are
 in [oracle history tests](readline/tests/oracle/history.rs).

@@ -157,9 +157,11 @@ fn normalize_windows_locale_name(name: &str) -> Option<Vec<u16>> {
     valid.then_some(wide)
 }
 
-// Targets without POSIX locale_t/towlower_l or Windows NLS retain the
-// existing byte-folding path; this is intentionally a narrow fallback, not a
-// Unicode casefold claim.
+// Targets without POSIX locale_t/towlower_l or Windows NLS keep explicit
+// locale names on the existing byte-folding path and use a dependency-free
+// Unicode-default lowercase only when selected via `unicode_default` (the
+// editor selects it only for UTF-8 backends with no effective locale value).
+// This is intentionally a narrow fallback, not a Unicode casefold claim.
 #[cfg(not(any(
     target_os = "linux",
     target_os = "android",
@@ -189,8 +191,42 @@ impl LocaleLowercase {
         None
     }
 
+    /// Dependency-free Unicode-default mapper for UTF-8 backends with no
+    /// effective locale value. Explicit locale names must keep using `new`
+    /// (which retains byte fallback here) so validation is never bypassed.
+    pub(crate) fn unicode_default() -> Option<Self> {
+        Some(Self)
+    }
+
     pub(crate) fn lowercase(&self, character: char) -> char {
-        character
+        unicode_default_lowercase(character)
+    }
+}
+
+/// Dependency-free Unicode-default lowercase for targets without POSIX or
+/// Windows NLS. Because `locale_streqn_at` budgets bytes from the query,
+/// lower a scalar only when `char::to_lowercase` yields exactly one scalar
+/// whose UTF-8 width equals the input scalar's width; otherwise preserve the
+/// original character so comparator boundaries do not change.
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    ))
+))]
+pub(crate) fn unicode_default_lowercase(character: char) -> char {
+    let mut mapped = character.to_lowercase();
+    match (mapped.next(), mapped.next()) {
+        (Some(lower), None) if lower.len_utf8() == character.len_utf8() => lower,
+        _ => character,
     }
 }
 
@@ -256,5 +292,80 @@ mod tests {
     fn posix_utf8_tag_normalizes_to_bcp47() {
         let locale = LocaleLowercase::new("en_US.UTF-8").expect("en-US is available on Windows");
         assert_eq!(locale.lowercase('Ä'), 'ä');
+    }
+}
+
+#[cfg(test)]
+mod unicode_default_tests {
+    use super::unicode_default_lowercase;
+
+    #[test]
+    fn unicode_default_maps_a_umlaut_same_width() {
+        assert_eq!(unicode_default_lowercase('\u{00C4}'), '\u{00E4}');
+        assert_eq!(unicode_default_lowercase('\u{00E4}'), '\u{00E4}');
+        assert_eq!(unicode_default_lowercase('A'), 'a');
+    }
+
+    #[test]
+    fn unicode_default_preserves_width_changing_pairs() {
+        // Kelvin sign (U+212A, three bytes) lowercases to 'k' (one byte).
+        assert_eq!(unicode_default_lowercase('\u{212A}'), '\u{212A}');
+        // Capital sharp S (U+1E9E, three bytes) lowercases to ß (two bytes).
+        assert_eq!(unicode_default_lowercase('\u{1E9E}'), '\u{1E9E}');
+        assert_eq!(unicode_default_lowercase('\u{00DF}'), '\u{00DF}');
+    }
+
+    #[test]
+    fn unicode_default_preserves_expanding_dotted_capital_i() {
+        // İ (U+0130) expands on lowercase and must stay unchanged.
+        assert_eq!(unicode_default_lowercase('\u{0130}'), '\u{0130}');
+        assert_eq!(unicode_default_lowercase('I'), 'i');
+        assert_eq!(unicode_default_lowercase('i'), 'i');
+    }
+}
+
+#[cfg(all(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    ))
+))]
+mod fallback_tests {
+    use super::LocaleLowercase;
+
+    #[test]
+    fn explicit_locale_names_keep_byte_fallback() {
+        for name in [
+            "C",
+            "POSIX",
+            "C.UTF-8",
+            "C.utf8",
+            "en_US.UTF-8",
+            "",
+            "sushline-audit-locale-does-not-exist",
+        ] {
+            assert!(
+                LocaleLowercase::new(name).is_none(),
+                "locale {name:?} must keep ASCII-only fallback"
+            );
+        }
+    }
+
+    #[test]
+    fn unicode_default_lowercases_a_umlaut_without_width_changes() {
+        let locale = LocaleLowercase::unicode_default().expect("unicode default is available");
+        assert_eq!(locale.lowercase('\u{00C4}'), '\u{00E4}');
+        assert_eq!(locale.lowercase('\u{00E4}'), '\u{00E4}');
+        assert_eq!(locale.lowercase('\u{212A}'), '\u{212A}');
+        assert_eq!(locale.lowercase('\u{1E9E}'), '\u{1E9E}');
+        assert_eq!(locale.lowercase('\u{0130}'), '\u{0130}');
     }
 }

@@ -869,6 +869,68 @@ fn history_size_bind_set_trim_during_navigation_resets_position_and_edit() {
     );
 }
 
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "windows"
+)))]
+#[test]
+fn fallback_search_locale_gate_requires_utf8_backend_without_effective_locale() {
+    // UTF-8 backend with no effective locale value selects the
+    // dependency-free Unicode-default mapper.
+    let mut utf8_no_locale = Editor::new_without_inputrc(
+        Config::default(),
+        MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),
+        History::new(),
+    );
+    utf8_no_locale.variables.clear_lc_ctype_for_test();
+    utf8_no_locale.variables.use_utf8_io_defaults();
+    assert!(utf8_no_locale.variables.lc_ctype().is_none());
+    assert!(utf8_no_locale.variables.utf8_locale());
+    assert!(utf8_no_locale.search_locale_lowercase(true).is_some());
+    assert!(utf8_no_locale.search_locale_lowercase(false).is_none());
+
+    // A non-UTF-8 backend with no effective locale keeps byte fallback.
+    let mut byte_no_locale = Editor::new_without_inputrc(
+        Config::default(),
+        MemoryTerminal::with_events(vec![]),
+        History::new(),
+    );
+    byte_no_locale.variables.clear_lc_ctype_for_test();
+    assert!(byte_no_locale.variables.lc_ctype().is_none());
+    assert!(!byte_no_locale.variables.utf8_locale());
+    assert!(byte_no_locale.search_locale_lowercase(true).is_none());
+
+    // Explicit locale names, including C/non-UTF-8, stay on the existing
+    // fallback path even with a UTF-8 backend; validation is never bypassed.
+    let mut explicit_c = Editor::new_without_inputrc(
+        Config::default(),
+        MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),
+        History::new(),
+    );
+    explicit_c.variables.set_lc_ctype_for_test("C");
+    explicit_c.variables.use_utf8_io_defaults();
+    assert_eq!(explicit_c.variables.lc_ctype(), Some("C"));
+    assert!(explicit_c.variables.utf8_locale());
+    assert!(explicit_c.search_locale_lowercase(true).is_none());
+
+    let mut explicit_utf8 = Editor::new_without_inputrc(
+        Config::default(),
+        MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),
+        History::new(),
+    );
+    explicit_utf8.variables.set_lc_ctype_for_test("en_US.UTF-8");
+    explicit_utf8.variables.use_utf8_io_defaults();
+    assert_eq!(explicit_utf8.variables.lc_ctype(), Some("en_US.UTF-8"));
+    assert!(explicit_utf8.search_locale_lowercase(true).is_none());
+}
+
 #[test]
 fn history_size_bind_set_uses_the_inputrc_value_normalization() {
     let mut history = History::new();

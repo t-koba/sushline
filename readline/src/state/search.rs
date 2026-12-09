@@ -1675,6 +1675,145 @@ mod tests {
         }
     }
 
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    )))]
+    #[test]
+    fn fallback_unicode_default_matches_a_umlaut() {
+        let locale = LocaleLowercase::unicode_default().expect("unicode default is available");
+        assert_eq!(
+            search_bytes_offset(
+                "\u{00C4}".as_bytes(),
+                "\u{00E4}".as_bytes(),
+                true,
+                Some(&locale),
+                false
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            search_bytes_offset(
+                "\u{00E4}".as_bytes(),
+                "\u{00C4}".as_bytes(),
+                true,
+                Some(&locale),
+                false
+            ),
+            Some(0)
+        );
+    }
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    )))]
+    #[test]
+    fn fallback_unicode_default_preserves_width_changing_pairs() {
+        let locale = LocaleLowercase::unicode_default().expect("unicode default is available");
+        // Kelvin sign (U+212A) must not match 'k': widths differ (3 vs 1).
+        assert_eq!(
+            search_bytes_offset("\u{212A}".as_bytes(), b"k", true, Some(&locale), false),
+            None
+        );
+        assert_eq!(
+            search_bytes_offset(b"k", "\u{212A}".as_bytes(), true, Some(&locale), false),
+            None
+        );
+        // Capital sharp S (U+1E9E) must not match 'ß' (U+00DF): widths differ (3 vs 2).
+        assert_eq!(
+            search_bytes_offset(
+                "\u{1E9E}".as_bytes(),
+                "\u{00DF}".as_bytes(),
+                true,
+                Some(&locale),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            search_bytes_offset(
+                "\u{00DF}".as_bytes(),
+                "\u{1E9E}".as_bytes(),
+                true,
+                Some(&locale),
+                false
+            ),
+            None
+        );
+    }
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    )))]
+    #[test]
+    fn fallback_unicode_default_preserves_expanding_dotted_capital_i() {
+        let locale = LocaleLowercase::unicode_default().expect("unicode default is available");
+        // \u{0130} expands on lowercase, so it must not match 'i'.
+        assert_eq!(
+            search_bytes_offset("\u{0130}".as_bytes(), b"i", true, Some(&locale), false),
+            None
+        );
+        assert_eq!(
+            search_bytes_offset(b"i", "\u{0130}".as_bytes(), true, Some(&locale), false),
+            None
+        );
+    }
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    )))]
+    #[test]
+    fn fallback_unicode_default_keeps_invalid_bytes_on_byte_fallback() {
+        let locale = LocaleLowercase::unicode_default().expect("unicode default is available");
+        assert_eq!(
+            search_bytes_offset(b"\xff ALPHA", b"\xff alpha", true, Some(&locale), false),
+            Some(0)
+        );
+        let invalid_haystack = [0xff, b' ', 0xc3, 0x84];
+        let invalid_needle = [0xff, b' ', 0xc3, 0xa4];
+        assert_eq!(
+            search_bytes_offset(
+                &invalid_haystack,
+                &invalid_needle,
+                true,
+                Some(&locale),
+                false
+            ),
+            None
+        );
+    }
+
     #[test]
     fn match_offsets_from_end_keeps_overlapping_and_multibyte_occurrences() {
         let no_locale = None;

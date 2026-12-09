@@ -1,18 +1,20 @@
-/* Active-map selection probe for pinned GNU Readline 8.3.
+/* Active-map selection and lifetime probe for pinned GNU Readline 8.3.
  *
  * The probe builds two independent keymaps with distinct `a` (0x61)
  * bindings, starts the read in the first map, and installs
- * rl_pre_input_hook before the first readline() call. The hook calls
- * rl_set_keymap to select the second map, so the first `a` keystroke
- * dispatches the second map's command, which inserts "BB". The first
- * map's command would insert "AA", so the accepted line distinguishes
- * which map dispatched the first byte. Both maps rebind CR/LF to
+ * rl_pre_input_hook before the first readline() call. On its first call
+ * the hook selects the second map with rl_set_keymap; later calls leave
+ * the current map alone. The first `a` keystroke therefore dispatches the
+ * second map's command, which inserts "BB"; the first map's command would
+ * insert "AA". A second readline() call then checks the selected map's
+ * lifetime: GNU Readline keeps it current in emacs mode, so the second
+ * `a` also dispatches the second map. Both maps rebind CR/LF to
  * rl_newline so acceptance does not depend on inherited bindings.
  *
- * The C probe reports library identity and versions, the hook call, the
- * set-keymap selection, and the dispatching command, and always reports
- * the accepted line. The Python driver requires the second map's
- * dispatch and acceptance.
+ * The C probe reports library identity and versions, every hook call, the
+ * set-keymap selection, the dispatching commands, and both accepted lines.
+ * The Python driver requires the second map's dispatch and acceptance on
+ * both reads.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -64,10 +66,10 @@ static int second_command(int count, int key) {
 static int pre_input(void) {
     ++pre_input_calls;
     fprintf(stderr, "hook_called=%u\n", pre_input_calls);
-    fflush(stderr);
-    rl_set_keymap(second_map);
-    fputs("set_keymap_called=1\n", stderr);
-    fflush(stderr);
+    if (pre_input_calls == 1) {
+        rl_set_keymap(second_map);
+        fputs("set_keymap_called=1\n", stderr);
+    }
     fprintf(stderr, "selected_is_second=%d\n", rl_get_keymap() == second_map);
     fflush(stderr);
     return 0;
@@ -115,10 +117,18 @@ int main(void) {
 
     char *line = readline("hook> ");
     if (!line) {
-        fputs("readline returned no accepted line\n", stderr);
+        fputs("readline returned no first accepted line\n", stderr);
         return EXIT_FAILURE;
     }
-    report_hex("accepted_hex", line);
+    report_hex("first_accepted_hex", line);
+    free(line);
+
+    line = readline("hook> ");
+    if (!line) {
+        fputs("readline returned no second accepted line\n", stderr);
+        return EXIT_FAILURE;
+    }
+    report_hex("second_accepted_hex", line);
     free(line);
     return EXIT_SUCCESS;
 }

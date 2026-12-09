@@ -476,7 +476,9 @@ impl<'a> CommandEditor<'a> {
     ///
     /// This is the `rl_set_keymap` outcome: it changes dispatch, unlike
     /// [`Self::bind_api_for_keymap`], which only borrows another map for
-    /// binding without selecting it.
+    /// binding without selecting it. In configured Emacs mode the selection
+    /// remains current for later reads, as in GNU Readline; vi mode starts
+    /// each read in the insertion map.
     pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
         self.runtime_mut().select_keymap(map)
     }
@@ -566,7 +568,9 @@ impl ActiveReadConfiguration<'_> {
     ///
     /// This is the `rl_set_keymap` outcome: it changes dispatch, unlike
     /// [`Self::bind_api_for_keymap`], which only borrows another map for
-    /// binding without selecting it.
+    /// binding without selecting it. In configured Emacs mode the selection
+    /// remains current for later reads, as in GNU Readline; vi mode starts
+    /// each read in the insertion map.
     pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
         self.keymap.validate(map)?;
         self.keymap.set_current(map.clone());
@@ -624,10 +628,12 @@ impl PrePromptEditor {
 /// [`Self::set_exact_byte_count_limit`] to set a per-read raw-byte cutoff,
 /// [`Self::bind_api`] for binding, keymap-target, and inputrc-variable
 /// configuration, and [`Self::select_keymap`] to select the active dispatch
-/// map for the current read (the `rl_set_keymap` outcome). Binding through
-/// [`Self::bind_api`] only changes where later bindings land and does not
-/// change dispatch; only [`Self::select_keymap`] changes which map handles
-/// the first key. The context exposes no terminal or editor internals.
+/// map (the `rl_set_keymap` outcome). In configured Emacs mode the selection
+/// remains current for later reads, as in GNU Readline; vi mode starts each
+/// read in the insertion map. Binding through [`Self::bind_api`] only changes
+/// where later bindings land and does not change dispatch; only
+/// [`Self::select_keymap`] changes which map handles the first key. The
+/// context exposes no terminal or editor internals.
 pub struct PreInputEditor<'a> {
     pub(crate) edits: Vec<Edit>,
     pub(crate) prompt: Option<Prompt>,
@@ -667,7 +673,9 @@ impl<'a> PreInputEditor<'a> {
     /// Select the active keymap for the rest of the current read.
     ///
     /// This is the `rl_set_keymap` outcome: it changes which map dispatches
-    /// the first key. It differs from keymap-targeted binding APIs, which
+    /// the first key. In configured Emacs mode the selection remains current
+    /// for later reads, as in GNU Readline; vi mode starts each read in the
+    /// insertion map. It differs from keymap-targeted binding APIs, which
     /// only choose where later bindings are written without changing
     /// dispatch.
     pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
@@ -869,7 +877,9 @@ pub trait Hooks {
     /// operations valid at this moment: [`PreInputEditor::bind_api`] configures
     /// bindings, keymap targets, and inputrc variables;
     /// [`PreInputEditor::select_keymap`] selects the active dispatch map
-    /// (the `rl_set_keymap` outcome, unlike keymap-targeted binding);
+    /// (the `rl_set_keymap` outcome, unlike keymap-targeted binding; in
+    /// Emacs mode it remains current for later reads, while vi mode starts
+    /// each read in the insertion map);
     /// [`PreInputEditor::set_exact_byte_count_limit`] sets the exact raw-byte
     /// cutoff for this read; [`PreInputEditor::apply_edit`] queues one
     /// editor-owned undo group; and [`PreInputEditor::set_prompt`] stores a

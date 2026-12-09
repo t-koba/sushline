@@ -792,7 +792,12 @@ where
     }
 
     fn reset_runtime_keymap_for_new_line(&mut self) {
-        self.keymap.set_current(self.read_keymap());
+        // GNU Readline starts each vi read in the insertion map, but keeps
+        // the active map from the previous read in emacs mode. A host-chosen
+        // default remains authoritative for every read.
+        if self.configured_editing_mode_is_vi() || self.default_keymap.is_some() {
+            self.keymap.set_current(self.read_keymap());
+        }
     }
 
     fn read_keymap(&self) -> KeyMapName {

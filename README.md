@@ -294,8 +294,9 @@ this hook runs.
 replay or terminal input. Its single `PreInputEditor` context combines the
 capabilities valid at that moment: `bind_api()` configures bindings, keymap
 targets, and inputrc variables, `select_keymap()` selects the active dispatch
-map for the current read (the `rl_set_keymap` outcome), `apply_edit()` queues
-an editor-owned line change, `set_exact_byte_count_limit()` sets an exact
+map (the `rl_set_keymap` outcome; in Emacs mode it stays current for later
+reads, while vi mode starts each read in the insertion map), `apply_edit()`
+queues an editor-owned line change, `set_exact_byte_count_limit()` sets an exact
 per-read raw-byte cutoff, and `set_prompt()` stores a deferred replacement.
 Binding through `bind_api()` only chooses where later bindings land, while
 `select_keymap()` changes which map handles the first key; keymap-targeted
@@ -392,9 +393,12 @@ configuration without receiving `&mut Editor` or terminal access. Use
 inputrc-style settings, `load_inputrc_str`/`load_inputrc_file` to apply inputrc,
 `variables`/`variables_mut` for direct per-editor values,
 `set_application_name` for later inputrc conditions, `select_keymap` for the
-current read (the `rl_set_keymap` outcome, unlike `bind_api_for_keymap`, which
-only borrows another map for binding without changing dispatch), and
-`set_redisplay_callback`/`clear_redisplay_callback` for the next editor redraw. The hook's configuration changes are synchronous; queued
+active dispatch map (the `rl_set_keymap` outcome; it stays current for later
+reads in Emacs mode, while vi mode starts each read in the insertion map;
+unlike `bind_api_for_keymap`, which only borrows another map for binding
+without changing dispatch), and
+`set_redisplay_callback`/`clear_redisplay_callback` for the next editor redraw.
+The hook's configuration changes are synchronous; queued
 line and output operations still run afterward in their documented order.
 Prefer `BindApi` and inputrc loading when Readline-style validation is needed;
 `variables_mut` is the lower-level storage API. Host-driven embedders can make

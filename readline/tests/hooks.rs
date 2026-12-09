@@ -36,6 +36,43 @@ fn line_with_history(
     line.read_line(Prompt::new("> "), hooks).unwrap()
 }
 
+struct SelectOnFirstRead {
+    target: KeyMapName,
+    calls: usize,
+}
+
+impl Hooks for SelectOnFirstRead {
+    fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        self.calls += 1;
+        if self.calls == 1 {
+            editor.select_keymap(&self.target).unwrap();
+        }
+    }
+
+    fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+        match context.command {
+            "first-marker" => editor.insert_text(b"FIRST"),
+            "second-marker" => editor.insert_text(b"SECOND"),
+            other => panic!("unexpected command {other}"),
+        }
+    }
+}
+
+fn marker_maps(editor: &mut Editor<MemoryTerminal>, base: &KeyMapName) -> KeyMapName {
+    editor
+        .bind_api_for_keymap(base)
+        .unwrap()
+        .bind_application_command(r#""a""#, "first-marker")
+        .unwrap();
+    let second = editor.copy_keymap(base, "second").unwrap();
+    editor
+        .bind_api_for_keymap(&second)
+        .unwrap()
+        .bind_application_command(r#""a""#, "second-marker")
+        .unwrap();
+    second
+}
+
 #[test]
 fn print_last_keyboard_macro_uses_application_display_hook() {
     struct MacroDisplayHook {
@@ -215,50 +252,60 @@ fn pre_input_can_bind_key_before_first_dispatch() {
 }
 
 #[test]
-fn pre_input_select_keymap_dispatches_first_key() {
-    struct SelectSecond {
-        target: KeyMapName,
-    }
-
-    impl Hooks for SelectSecond {
-        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
-            editor.select_keymap(&self.target).unwrap();
-        }
-
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
-            match context.command {
-                "first-marker" => editor.insert_text(b"FIRST"),
-                "second-marker" => editor.insert_text(b"SECOND"),
-                other => panic!("unexpected command {other}"),
-            }
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\r".to_vec())]);
+fn pre_input_select_keymap_persists_across_emacs_reads() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"a\r".to_vec()),
+        TerminalEvent::Bytes(b"a\r".to_vec()),
+    ]);
     let config = Config {
         inputrc_path: readline::InputrcPath::Disabled,
         ..Config::default()
     };
     let mut editor = Editor::new(config, terminal, History::new());
-    let first = editor.copy_keymap(&KeyMapName::Emacs, "first").unwrap();
-    let second = editor.copy_keymap(&KeyMapName::Emacs, "second").unwrap();
-    editor
-        .bind_api_for_keymap(&first)
-        .unwrap()
-        .bind_application_command(r#""a""#, "first-marker")
-        .unwrap();
-    editor
-        .bind_api_for_keymap(&second)
-        .unwrap()
-        .bind_application_command(r#""a""#, "second-marker")
-        .unwrap();
-    editor.select_keymap(&first).unwrap();
+    let second = marker_maps(&mut editor, &KeyMapName::EmacsStandard);
+    let mut hooks = SelectOnFirstRead {
+        target: second,
+        calls: 0,
+    };
 
-    let mut hooks = SelectSecond { target: second };
     assert_eq!(
         editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
         ReadlineResult::Line(b"SECOND".to_vec())
     );
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"SECOND".to_vec())
+    );
+    assert_eq!(hooks.calls, 2);
+}
+
+#[test]
+fn pre_input_select_keymap_resets_between_vi_reads() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"a\r".to_vec()),
+        TerminalEvent::Bytes(b"a\r".to_vec()),
+    ]);
+    let config = Config {
+        editing_mode: readline::EditingMode::Vi,
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let second = marker_maps(&mut editor, &KeyMapName::ViInsert);
+    let mut hooks = SelectOnFirstRead {
+        target: second,
+        calls: 0,
+    };
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"SECOND".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"FIRST".to_vec())
+    );
+    assert_eq!(hooks.calls, 2);
 }
 
 #[test]

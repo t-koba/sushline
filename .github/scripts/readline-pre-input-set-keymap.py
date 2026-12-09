@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Measure pre-input rl_set_keymap selection with pinned GNU Readline 8.3-p6.
+"""Measure pre-input rl_set_keymap selection and lifetime with pinned Readline 8.3-p6.
 
 Active-map probe: the C fixture builds two independent keymaps with distinct
 ``a`` (0x61) bindings, starts the read in the first map, and installs
 ``rl_pre_input_hook`` before the first ``readline()`` call. The hook calls
-``rl_set_keymap`` to select the second map, so the first ``a`` keystroke
-dispatches the second map's command, which inserts ``BB`` (hex ``4242``).
-The first map's command would insert ``AA`` (hex ``4141``), so the accepted
-line distinguishes which map dispatched the first byte.
+``rl_set_keymap`` to select the second map on its first call only, so the first
+``a`` keystroke dispatches the second map's command, which inserts ``BB`` (hex
+``4242``). The first map's command would insert ``AA`` (hex ``4141``). A second
+``readline()`` call then checks the selection's lifetime: GNU Readline keeps
+the current map in emacs mode, so the second ``a`` also dispatches the second
+map.
 
-The driver requires the hook call, the set-keymap selection, the second
-command's dispatch, and acceptance of ``4242``. Only probe setup/linkage/
-identity, PTY timeouts, child failures, or missing version/acceptance data
-fail outside those required markers.
+The driver requires two hook calls, one set-keymap selection, the second
+command's dispatch on both reads, and acceptance of ``4242`` on both lines.
+Only probe setup/linkage/identity, PTY timeouts, child failures, or missing
+version/acceptance data fail outside those required markers.
 """
 
 import errno
@@ -53,17 +55,19 @@ def read_marker(report, name):
     return value.decode("ascii")
 
 
-def read_optional_hex(report, name):
+def read_all_hex(report, name):
     prefix = name.encode("ascii") + b"="
-    line = next((line for line in report.splitlines() if line.startswith(prefix)), None)
-    if line is None:
-        return None
-    value = line[len(prefix):]
-    require(
-        len(value) % 2 == 0 and all(byte in b"0123456789abcdef" for byte in value),
-        f"Malformed {name}: {value!r}",
-    )
-    return value.decode("ascii")
+    values = []
+    for line in report.splitlines():
+        if not line.startswith(prefix):
+            continue
+        value = line[len(prefix):]
+        require(
+            len(value) % 2 == 0 and all(byte in b"0123456789abcdef" for byte in value),
+            f"Malformed {name}: {value!r}",
+        )
+        values.append(value.decode("ascii"))
+    return values
 
 
 def measure(probe, expected_library, env):
@@ -133,12 +137,22 @@ def measure(probe, expected_library, env):
 
             wait_until(lambda: b"hook> " in terminal, "initial prompt")
             initial_prompt = bytes(terminal)
-            input_start = len(terminal)
+
+            first_input_start = len(terminal)
             feed(b"a\r", "first key and acceptance")
-            wait_until(lambda: b"accepted_hex=" in report, "line acceptance")
+            wait_until(
+                lambda: b"first_accepted_hex=" in report
+                and terminal.count(b"hook> ") >= 2,
+                "second prompt",
+            )
+            first_input_stage = bytes(terminal[first_input_start:])
+
+            second_input_start = len(terminal)
+            feed(b"a\r", "second key and acceptance")
+            wait_until(lambda: b"second_accepted_hex=" in report, "second line acceptance")
             child.wait(timeout=STAGE_TIMEOUT)
             drain_quiet("final redisplay")
-            input_stage = bytes(terminal[input_start:])
+            second_input_stage = bytes(terminal[second_input_start:])
             require(child.returncode == 0, f"Readline probe failed with status {child.returncode}")
     finally:
         # Popen's context manager waits before cleanup can kill a stalled child.
@@ -173,8 +187,8 @@ def measure(probe, expected_library, env):
 
     hook_calls = [line for line in lines if line.startswith(b"hook_called=")]
     require(
-        hook_calls == [b"hook_called=1"],
-        "The pre-input hook did not run exactly once",
+        hook_calls == [b"hook_called=1", b"hook_called=2"],
+        "The pre-input hook did not run once per read",
     )
     set_keymap_calls = [line for line in lines if line.startswith(b"set_keymap_called=")]
     require(
@@ -183,36 +197,51 @@ def measure(probe, expected_library, env):
     )
     selected_maps = [line for line in lines if line.startswith(b"selected_is_second=")]
     require(
-        selected_maps == [b"selected_is_second=1"],
-        "rl_set_keymap did not select the second map",
+        selected_maps == [b"selected_is_second=1", b"selected_is_second=1"],
+        "The selected map did not remain current for the second read",
     )
     commands = [line for line in lines if line.startswith(b"command_called=")]
     require(
-        commands == [b"command_called=second"],
-        "The second map did not dispatch the first byte",
+        commands == [b"command_called=second", b"command_called=second"],
+        "The second map did not dispatch both first bytes",
     )
     command_key_lines = [line for line in lines if line.startswith(b"command_key=")]
-    require(len(command_key_lines) == 1, "The probe did not report exactly one command key")
-    command_key = int(command_key_lines[0].partition(b"=")[2])
-    require(command_key == 97, "The selected map did not dispatch the first `a` byte")
-    command_insert_hex = read_optional_hex(report_bytes, "command_insert_hex")
-    require(command_insert_hex == "4242", f"The second map did not insert BB: {command_insert_hex!r}")
-    accepted_hex = read_marker(report_bytes, "accepted_hex")
-    require(accepted_hex == "4242", f"The selected map did not dispatch the first byte: {accepted_hex!r}")
+    require(len(command_key_lines) == 2, "The probe did not report both command keys")
+    command_keys = [int(line.partition(b"=")[2]) for line in command_key_lines]
+    require(command_keys == [97, 97], "The selected map did not dispatch both `a` bytes")
+    command_insert_hexes = read_all_hex(report_bytes, "command_insert_hex")
+    require(
+        command_insert_hexes == ["4242", "4242"],
+        f"The second map did not insert BB on both reads: {command_insert_hexes!r}",
+    )
+    first_accepted_hex = read_marker(report_bytes, "first_accepted_hex")
+    second_accepted_hex = read_marker(report_bytes, "second_accepted_hex")
+    require(
+        first_accepted_hex == "4242",
+        f"The selected map did not dispatch the first byte: {first_accepted_hex!r}",
+    )
+    require(
+        second_accepted_hex == "4242",
+        f"The selected map did not remain current for the second read: {second_accepted_hex!r}",
+    )
 
     return {
         "initial_prompt_hex": initial_prompt.hex(),
         "dispatched_key_hex": b"a".hex(),
-        "hook_called": True,
+        "hook_calls": 2,
         "set_keymap_called": True,
-        "selected_is_second": True,
-        "command_called": "second",
-        "command_key": command_key,
-        "command_insert_hex": command_insert_hex,
-        "continued_input_hex": b"a\r".hex(),
-        "input_stage_hex": input_stage.hex(),
-        "terminal_hex": (initial_prompt + input_stage).hex(),
-        "accepted_hex": accepted_hex,
+        "selected_is_second": [True, True],
+        "command_called": ["second", "second"],
+        "command_keys": command_keys,
+        "command_insert_hexes": command_insert_hexes,
+        "continued_input_hex": b"a\ra\r".hex(),
+        "first_input_stage_hex": first_input_stage.hex(),
+        "second_input_stage_hex": second_input_stage.hex(),
+        "terminal_hex": (
+            initial_prompt + first_input_stage + second_input_stage
+        ).hex(),
+        "first_accepted_hex": first_accepted_hex,
+        "second_accepted_hex": second_accepted_hex,
         "header_version": header_line.partition(b"=")[2].decode("ascii"),
         "runtime_version": runtime_line.partition(b"=")[2].decode("ascii"),
         "loaded_library_path_check": "exact-cache-realpath",

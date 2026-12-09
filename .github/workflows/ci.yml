@@ -186,7 +186,7 @@ jobs:
           path: ${{ runner.temp }}/readline_pre_input_hook.json
           if-no-files-found: error
           retention-days: 14
-      - name: Measure pre-input set-keymap selection against the pinned release
+      - name: Measure pre-input set-keymap selection and lifetime against the pinned release
         run: python3 .github/scripts/readline-pre-input-set-keymap.py
       - name: Upload pre-input set-keymap measurement
         if: always()

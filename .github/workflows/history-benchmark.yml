@@ -1,0 +1,40 @@
+name: history-benchmark
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  READLINE_ORACLE_VERSION: "8.3"
+  READLINE_ORACLE_PATCHLEVEL: "6"
+  READLINE_ORACLE_SHA256: fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc
+  READLINE_ORACLE_CONFIGURE_FLAGS: "--with-shared-termcap-library"
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Cache the pinned Readline release
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sushline/readline-oracle
+          key: readline-${{ runner.os }}-${{ env.READLINE_ORACLE_VERSION }}-p${{ env.READLINE_ORACLE_PATCHLEVEL }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-configure-accepted-v1-${{ hashFiles('.github/scripts/install-readline-oracle.sh') }}
+      - name: Install the pinned Readline release
+        run: bash .github/scripts/install-readline-oracle.sh
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Run the history load benchmark
+        run: bash .github/scripts/history-benchmark.sh
+      - name: Upload the history benchmark report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-p${{ env.READLINE_ORACLE_PATCHLEVEL }}-history-benchmark
+          path: /tmp/history_benchmark.json
+          if-no-files-found: ignore
+          retention-days: 14

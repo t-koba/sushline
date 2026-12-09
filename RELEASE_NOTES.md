@@ -1,0 +1,1 @@
+`Hooks::pre_prompt` now receives `&mut PrePromptEditor` for initial edits; `Hooks::pre_input` now receives one `&mut PreInputEditor` for edits, deferred prompt replacement, binding/keymap and inputrc configuration, and an exact per-read byte cutoff. The separate `pre_input_prompt` method is removed without a compatibility shim; startup order and redraw behavior remain unchanged.

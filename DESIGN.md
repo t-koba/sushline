@@ -245,27 +245,26 @@ application-owned default path used when no compspec exists or when an empty
 programmable result requests `bashdefault`.
 
 `pre_prompt` runs after editor state is initialized but before the initial
-prompt is rendered. Returning an `Edit` updates the raw line, point, and mark
-through the editor-owned path; the first render shows that state without first
-displaying an empty line. `pre_input` remains a separate hook after the initial
-prompt and before pending macro replay or terminal input. It takes
-`&mut BindApi` so binding and inputrc-variable updates apply before pending
-macro replay and terminal input dispatch, reconciled through the active-read
-configuration path; it may also return an `Edit`, which is one undoable editor
-change that the editor redisplays.
-A separate defaulted `pre_input_prompt` returns an optional `Prompt` after that
-configuration is finalized and stores it in the active read without forcing an
-immediate redraw: an accompanying `pre_input` `Edit` redisplays with the
-replacement, otherwise the replacement appears on the next normal redraw
-(typically the first key). The measured GNU Readline 8.3 patchlevel 6
-replacement bytes with source SHA-256
+prompt is rendered. It receives `&mut PrePromptEditor`; calling `apply_edit`
+updates the raw line, point, and mark through the editor-owned path, and the
+first render shows that state without first displaying an empty line.
+`pre_input` remains a separate hook after the initial prompt and before pending
+macro replay or terminal input. It receives `&mut PreInputEditor`, which exposes `apply_edit`, deferred
+`set_prompt`, `set_exact_byte_count_limit`, and `bind_api()` for binding,
+keymap, and inputrc-variable setup before pending macro replay and terminal
+input dispatch, reconciled through the active-read configuration path; a
+queued `Edit` is one undoable editor change that the editor redisplays.
+`set_prompt` stores a replacement in the active read without forcing an
+immediate redraw: an accompanying edit redisplays with the replacement,
+otherwise the replacement appears on the next normal redraw (typically the
+first key). The measured GNU Readline 8.3 patchlevel 6 replacement bytes with
+source SHA-256
 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` are
 `initial_prompt_hex=686f6f6b3e20`, `prompt_visible_before_first_key=false`,
 `prompt_redrawn_after_first_key=true`, `accepted_hex=51516162`, and
 `terminal_hex=686f6f6b3e200d7072652d696e7075743e20515161620d0a`.
-All three hooks default to `None`; none receives editor, terminal, or
-line state through the hook API, and `pre_input` itself cannot replace the
-active prompt.
+Both hooks default to doing nothing; neither receives editor, terminal, or
+line state through the hook API beyond its context.
 
 `filter_completion_candidates` receives the original request context and the
 combined candidate vector, including built-in filename matches. It runs once

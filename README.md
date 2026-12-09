@@ -282,6 +282,32 @@ are notifications, not overrides of results, `SigintPolicy`, or terminal
 cleanup and redelivery. These hooks do not grant terminal output access; the
 editor still owns redisplay and terminal modes.
 
+### Startup and command hook contexts
+
+`Hooks::pre_prompt` runs once per read after editor state is initialized and
+before the initial prompt render. It receives a `PrePromptEditor`; call
+`apply_edit` to queue an initial line, point, or mark change for the first
+render. In already-prompted mode, the caller has displayed the prompt before
+this hook runs.
+
+`Hooks::pre_input` runs once after the prompt is shown and before pending macro
+replay or terminal input. Its single `PreInputEditor` context combines the
+capabilities valid at that moment: `bind_api()` configures bindings, keymap
+targets, and inputrc variables, `apply_edit()` queues an editor-owned line change,
+`set_exact_byte_count_limit()` sets an exact per-read raw-byte cutoff, and `set_prompt()`
+stores a deferred replacement. Configuration is finalized before replay and
+input. A queued edit triggers redisplay with the replacement prompt; without an
+edit, the replacement appears on the next normal redraw. Neither startup
+context exposes the terminal or editor internals.
+
+During command dispatch, `Hooks::on_command` and `Hooks::on_command_key` receive
+a read-only `CommandContext` and a `CommandEditor` for ordered editor-owned
+operations. Notification hooks run at their named event; completion providers
+run only while generating matching candidates; expansion and correction hooks
+run only when their corresponding editing command requests a transformation.
+Their focused contexts do not expose general editor or terminal access; the
+[compatibility map](COMPATIBILITY.md#application-interface-crosswalk) records GNU entry-point moments.
+
 ### Host-owned actions from key bindings
 
 Bind an application command to a key and let `Hooks::on_command` record the

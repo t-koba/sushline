@@ -9,7 +9,7 @@ use crate::inputrc::{InputrcDiagnostic, InputrcParser};
 use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
 use crate::prompt::{Prompt, SavedPrompt};
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
-use crate::state::{UndoRecord, shifted_history_index};
+use crate::state::{ByteCountLimit, UndoRecord, shifted_history_index};
 use crate::variables::Variables;
 use history::HistoryBackend;
 use history::expansion::{
@@ -592,6 +592,67 @@ impl ActiveReadConfiguration<'_> {
     }
 }
 
+/// Mutable startup context for [`Hooks::pre_prompt`].
+///
+/// The hook calls [`Self::apply_edit`] to queue initial line edits. The editor
+/// applies them through the editor-owned undo and mark path before the first
+/// render. The context exposes no terminal, editor internals, configuration,
+/// or prompt replacement.
+pub struct PrePromptEditor {
+    pub(crate) edits: Vec<Edit>,
+}
+
+impl PrePromptEditor {
+    /// Queue one initial [`Edit`] to set the line bytes, point, and/or mark.
+    pub fn apply_edit(&mut self, edit: Edit) {
+        self.edits.push(edit);
+    }
+}
+
+/// Mutable startup context for [`Hooks::pre_input`].
+///
+/// The hook calls [`Self::apply_edit`] to queue an initial line edit,
+/// [`Self::set_prompt`] to store a deferred prompt replacement,
+/// [`Self::set_exact_byte_count_limit`] to set a per-read raw-byte cutoff, and
+/// [`Self::bind_api`] for binding, keymap-target, and inputrc-variable
+/// configuration. The context exposes no terminal or editor internals.
+pub struct PreInputEditor<'a> {
+    pub(crate) edits: Vec<Edit>,
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) byte_count_limit: &'a mut Option<ByteCountLimit>,
+    pub(crate) runtime: ActiveReadConfiguration<'a>,
+}
+
+impl<'a> PreInputEditor<'a> {
+    /// Queue one [`Edit`] to apply as an editor-owned undo group after the
+    /// prompt is shown. The editor redisplays the line when at least one edit
+    /// was queued.
+    pub fn apply_edit(&mut self, edit: Edit) {
+        self.edits.push(edit);
+    }
+
+    /// Store a deferred prompt replacement without forcing an immediate
+    /// redraw. An accompanying edit redisplays with the replacement,
+    /// otherwise it appears on the next normal redraw.
+    pub fn set_prompt(&mut self, prompt: Prompt) {
+        self.prompt = Some(prompt);
+    }
+
+    /// Replace the current per-read cutoff with exact raw-byte semantics.
+    ///
+    /// This is equivalent to [`crate::Editor::read_line_with_exact_byte_count`] and
+    /// [`CommandEditor::set_exact_byte_count_limit`]. A line that already
+    /// reaches the cutoff is accepted before the editor reads new input.
+    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
+        *self.byte_count_limit = Some(ByteCountLimit::Bytewise(byte_count));
+    }
+
+    /// Borrow the runtime keymap and variables for the active keymap.
+    pub fn bind_api(&mut self) -> BindApi<'_> {
+        self.runtime.bind_api()
+    }
+}
+
 /// Inputs and per-session state for a history expansion hook.
 pub struct HistoryExpansionContext<'a> {
     /// Line.
@@ -684,8 +745,10 @@ pub enum TimeoutEvent {
 
 /// Application callbacks run synchronously by the editor.
 pub trait Hooks {
-    /// Checks for pending application signals. A reported signal goes through
-    /// [`Self::signal_event_hook`] and the normal signal handling path.
+    /// Checks for pending application signals while the active read is being
+    /// prepared, before the editor waits for terminal input or handles the next
+    /// event. A reported signal goes through [`Self::signal_event_hook`] and the
+    /// normal signal handling path.
     fn check_signals(&mut self) -> Option<i32> {
         None
     }
@@ -730,17 +793,20 @@ pub trait Hooks {
     /// resizes and Windows console resizes) never invokes this hook.
     fn signal_event_hook(&mut self, _signal: i32) {}
 
-    /// Returns the embedding application's version string.
+    /// Returns the embedding application's version string when the bound
+    /// `display-shell-version` command runs during command dispatch.
     fn version(&mut self) -> Option<String> {
         None
     }
 
-    /// Returns tty status text for display-oriented commands.
+    /// Returns tty status text when the bound `tty-status` command runs during
+    /// command dispatch.
     fn tty_status(&mut self) -> Option<String> {
         None
     }
 
-    /// Returns application-selected text for displaying a completed keyboard macro.
+    /// Returns application-selected text when the bound `print-last-kbd-macro`
+    /// command displays a completed keyboard macro during command dispatch.
     ///
     /// The editor writes the text below the current line and appends its normal
     /// newline. Returning `None` uses the inputrc-escaped macro representation.
@@ -768,42 +834,32 @@ pub trait Hooks {
     /// Initializes the line before the editor renders its initial prompt.
     ///
     /// Called once for each new read after editor state is initialized and
-    /// before the first prompt render. Returning an [`Edit`] applies it through
-    /// the editor-owned undo and mark path; the initial render shows that state.
-    /// This does not grant terminal access. `None` preserves the initial line.
-    fn pre_prompt(&mut self) -> Option<Edit> {
-        None
-    }
+    /// before the first prompt render. Call [`PrePromptEditor::apply_edit`] to
+    /// queue an [`Edit`]; the editor applies it through the editor-owned undo
+    /// and mark path and the initial render shows that state. This does not
+    /// grant terminal access. Doing nothing preserves the initial line.
+    fn pre_prompt(&mut self, _editor: &mut PrePromptEditor) {}
 
     /// Initializes the line after its prompt is shown and before input is read.
     ///
     /// Called once for each new read, before pending keyboard-macro replay or
-    /// terminal input. The hook can adjust bindings and inputrc variables through `bind`
-    /// only; it receives neither the full editor, terminal access, nor line
-    /// state. Configuration updates apply before pending macro replay and
-    /// terminal input dispatch. Returning an [`Edit`] applies one editor-owned undo group
-    /// and redisplays the line. `None` preserves the initial line.
-    fn pre_input(&mut self, _bind: &mut BindApi<'_>) -> Option<Edit> {
-        None
-    }
+    /// terminal input. The single [`PreInputEditor`] context exposes the
+    /// operations valid at this moment: [`PreInputEditor::bind_api`] configures
+    /// bindings, keymap targets, and inputrc variables;
+    /// [`PreInputEditor::set_exact_byte_count_limit`] sets the exact raw-byte
+    /// cutoff for this read; [`PreInputEditor::apply_edit`] queues one
+    /// editor-owned undo group; and [`PreInputEditor::set_prompt`] stores a
+    /// deferred prompt replacement. It exposes neither the full editor nor
+    /// terminal access or line-state inspection. Configuration updates apply
+    /// before pending macro replay and terminal input dispatch. A queued edit
+    /// redisplays the line; an accompanying edit redisplays with the replacement
+    /// prompt, otherwise the replacement becomes visible on the next normal
+    /// redraw (typically the first key). Doing nothing preserves the initial
+    /// line and prompt.
+    fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {}
 
-    /// Replaces the active prompt after `pre_input` configuration is finalized.
-    ///
-    /// Called once for each new read, after `pre_input` binding and
-    /// inputrc-variable updates have been reconciled and before pending
-    /// keyboard-macro replay or terminal input dispatch. Returning `Some`
-    /// stores the replacement as the active read prompt without forcing an
-    /// immediate redraw: when `pre_input` also returns an `Edit`, the existing
-    /// redisplay uses the replacement, otherwise the replacement becomes
-    /// visible on the next normal redraw (typically the first key). `None`
-    /// keeps the initial prompt. This hook receives no editor, terminal, or
-    /// line state.
-    fn pre_input_prompt(&mut self) -> Option<Prompt> {
-        None
-    }
-
-    /// Performs application-owned whole-line expansion for commands such as
-    /// `shell-expand-line`.
+    /// Performs application-owned whole-line expansion when `shell-expand-line`
+    /// reaches its expansion stage during command dispatch.
     ///
     /// Returning `None` means the embedding program has no expansion result;
     /// sushline must not invent application semantics on its behalf.
@@ -811,22 +867,29 @@ pub trait Hooks {
         None
     }
 
-    /// Expands aliases in a command line.
+    /// Expands aliases when `alias-expand-line` runs, or after successful
+    /// history expansion for `history-and-alias-expand-line`, during command
+    /// dispatch.
     fn expand_aliases(&mut self, _line: &[u8]) -> Option<Vec<u8>> {
         None
     }
 
-    /// Opens the current line in an external editor and returns replacement text.
+    /// Supplies replacement text when `edit-and-execute-command` or its vi
+    /// variant runs during command dispatch. The editor accepts the returned
+    /// line; opening or running an external editor remains application-owned.
     fn edit_and_execute(&mut self, _line: &[u8]) -> Option<Vec<u8>> {
         None
     }
 
-    /// Returns a corrected spelling for the word in context.
+    /// Returns a corrected spelling when `spell-correct-word` runs during
+    /// command dispatch, before the editor replaces the word at point.
     fn spell_correct(&mut self, _context: SpellCorrectionContext<'_>) -> Option<Vec<u8>> {
         None
     }
 
-    /// Expands history references in a line.
+    /// Expands history references when `history-expand-line`,
+    /// `history-and-alias-expand-line`, or `magic-space` runs during command
+    /// dispatch.
     fn expand_history(
         &mut self,
         context: HistoryExpansionContext<'_>,
@@ -1071,40 +1134,49 @@ pub trait Hooks {
         None
     }
 
-    /// Expands a glob pattern into candidate paths.
+    /// Supplies candidate paths for `GlobCompleteWord`, `GlobExpandWord`, or
+    /// `GlobListExpansions` requests during completion, before built-in glob
+    /// matching.
     fn glob_expand(&mut self, _pattern: &[u8]) -> Option<Vec<Vec<u8>>> {
         None
     }
 
-    /// Returns command names for completion.
+    /// Returns application command names when command-name completion builds
+    /// candidates for a new completion request.
     fn command_names(&mut self) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
     /// Returns embedder-owned command function names for completion in the
-    /// `execute-named-command` prompt. Submitting an exact match executes it
+    /// `execute-named-command` prompt and when the user submits that prompt to
+    /// resolve an application name. Submitting an exact match executes it
     /// through `Hooks::on_command`, like an application-command binding.
     /// Built-in names take precedence and unknown names still ring.
     fn named_command_names(&mut self) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
-    /// Returns user names for completion.
+    /// Returns user names when username completion builds candidates for a new
+    /// completion request.
     fn user_names(&mut self) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
-    /// Returns host names for completion.
+    /// Returns host names when hostname completion builds candidates for a new
+    /// completion request.
     fn host_names(&mut self) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
-    /// Returns variable names for completion.
+    /// Returns variable names when variable completion builds candidates for a
+    /// new completion request.
     fn variable_names(&mut self) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
-    /// Returns completion word-break bytes. `None` uses space, tab, and newline.
+    /// Returns completion word-break bytes while building a regular or
+    /// dynamic-history completion word, or the word for `spell-correct-word`.
+    /// `None` uses space, tab, and newline.
     fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
         None
     }
@@ -1182,13 +1254,15 @@ pub trait Hooks {
         false
     }
 
-    /// Returns editing word-break bytes.
+    /// Returns editing word-break bytes when an editing word command determines
+    /// the word around point; it does not affect completion boundaries.
     fn editing_word_breaks(&mut self) -> Option<Vec<u8>> {
         None
     }
 
-    /// Returns shell/application word byte ranges for commands that need to
-    /// edit by shell word boundaries.
+    /// Returns shell/application word byte ranges for shell-word editing
+    /// commands and, by default, history-word extraction and dynamic-history
+    /// completion.
     ///
     /// Ranges must be non-empty, sorted, non-overlapping, and within `line`.
     /// Invalid ranges are ignored and Sushline falls back to its built-in
@@ -1197,7 +1271,8 @@ pub trait Hooks {
         None
     }
 
-    /// Returns shell/application words for history-word commands.
+    /// Returns shell/application words when a history-word command, `yank-nth-arg`,
+    /// or dynamic-history completion extracts words from a history entry.
     ///
     /// The default derives words from `shell_word_spans` when the embedder
     /// provides byte ranges.

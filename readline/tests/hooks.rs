@@ -6,8 +6,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionContext, CompletionOptions,
     CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor, History,
-    HistoryExpansion, HistoryExpansionContext, Hooks, LineExpansionContext, Prompt, QuoteContext,
-    ReadlineResult, SpellCorrectionContext, TerminalEvent,
+    HistoryExpansion, HistoryExpansionContext, Hooks, LineExpansionContext, PreInputEditor,
+    PrePromptEditor, Prompt, QuoteContext, ReadlineResult, SpellCorrectionContext, TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -70,18 +70,17 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
     }
 
     impl Hooks for PrefillHook {
-        fn pre_prompt(&mut self) -> Option<Edit> {
+        fn pre_prompt(&mut self, editor: &mut PrePromptEditor) {
             self.before_prompt_calls += 1;
-            Some(Edit {
+            editor.apply_edit(Edit {
                 line: Some(b"base".to_vec()),
                 point: Some(2),
                 mark: Some(Some(4)),
-            })
+            });
         }
 
-        fn pre_input(&mut self, _bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+        fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {
             self.pre_input_calls += 1;
-            None
         }
     }
 
@@ -117,12 +116,12 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
 fn pre_prompt_edit_is_undoable() {
     struct PrefillHook;
     impl Hooks for PrefillHook {
-        fn pre_prompt(&mut self) -> Option<Edit> {
-            Some(Edit {
+        fn pre_prompt(&mut self, editor: &mut PrePromptEditor) {
+            editor.apply_edit(Edit {
                 line: Some(b"base".to_vec()),
                 point: Some(4),
                 mark: None,
-            })
+            });
         }
     }
 
@@ -148,13 +147,13 @@ fn pre_input_hook_initializes_line_before_first_key() {
     }
 
     impl Hooks for PrefillHook {
-        fn pre_input(&mut self, _bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
             self.calls += 1;
-            Some(Edit {
+            editor.apply_edit(Edit {
                 line: Some(b"base".to_vec()),
                 point: Some(2),
                 mark: None,
-            })
+            });
         }
     }
 
@@ -185,11 +184,12 @@ fn pre_input_can_bind_key_before_first_dispatch() {
     }
 
     impl Hooks for BindCtrlA {
-        fn pre_input(&mut self, bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
             self.calls += 1;
-            bind.bind_application_command(r#""\C-a""#, "insert-qq")
+            editor
+                .bind_api()
+                .bind_application_command(r#""\C-a""#, "insert-qq")
                 .unwrap();
-            None
         }
 
         fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
@@ -214,25 +214,78 @@ fn pre_input_can_bind_key_before_first_dispatch() {
 }
 
 #[test]
-fn pre_input_prompt_appears_on_next_redisplay() {
+fn pre_input_can_set_exact_byte_count_before_input() {
+    struct ExactCutoff;
+
+    impl Hooks for ExactCutoff {
+        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abcd".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut ExactCutoff)
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+}
+
+#[test]
+fn pre_input_cutoff_accepts_prefilled_line_before_reading_input() {
+    struct PrefilledCutoff;
+
+    impl Hooks for PrefilledCutoff {
+        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"already long".to_vec()),
+                point: Some(12),
+                mark: None,
+            });
+            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut PrefilledCutoff)
+            .unwrap(),
+        ReadlineResult::Line(b"already long".to_vec())
+    );
+}
+
+#[test]
+fn pre_input_deferred_prompt_appears_on_next_redisplay() {
     use std::task::Poll;
 
     struct ReplacePrompt {
         pre_input_calls: usize,
-        pre_input_prompt_calls: usize,
+        prompt_replacement_calls: usize,
     }
 
     impl Hooks for ReplacePrompt {
-        fn pre_input(&mut self, bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
             self.pre_input_calls += 1;
-            bind.bind_application_command(r#""\C-a""#, "insert-qq")
+            self.prompt_replacement_calls += 1;
+            editor
+                .bind_api()
+                .bind_application_command(r#""\C-a""#, "insert-qq")
                 .unwrap();
-            None
-        }
-
-        fn pre_input_prompt(&mut self) -> Option<Prompt> {
-            self.pre_input_prompt_calls += 1;
-            Some(Prompt::new("pre-input> "))
+            editor.set_prompt(Prompt::new("pre-input> "));
         }
 
         fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
@@ -249,14 +302,14 @@ fn pre_input_prompt_appears_on_next_redisplay() {
     let mut editor = Editor::new(config, terminal, History::new());
     let mut hooks = ReplacePrompt {
         pre_input_calls: 0,
-        pre_input_prompt_calls: 0,
+        prompt_replacement_calls: 0,
     };
     let output = editor.terminal_mut().capture_output();
     let mut read = editor
         .start_read_line(Prompt::new("hook> "), &mut hooks)
         .unwrap();
     assert_eq!(hooks.pre_input_calls, 1);
-    assert_eq!(hooks.pre_input_prompt_calls, 1);
+    assert_eq!(hooks.prompt_replacement_calls, 1);
     {
         let initial = output.lock().unwrap().clone();
         assert_eq!(initial, "hook> ");
@@ -281,6 +334,66 @@ fn pre_input_prompt_appears_on_next_redisplay() {
         read.feed(TerminalEvent::Bytes(b"ab\r".to_vec()), &mut hooks)
             .unwrap(),
         Poll::Ready(ReadlineResult::Line(b"QQab".to_vec()))
+    );
+}
+
+#[test]
+fn pre_input_single_context_binds_edits_and_replaces_prompt_together() {
+    use std::task::Poll;
+
+    struct CombinedInput {
+        calls: usize,
+    }
+
+    impl Hooks for CombinedInput {
+        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+            self.calls += 1;
+            editor
+                .bind_api()
+                .bind_application_command(r#""\C-a""#, "insert-qq")
+                .unwrap();
+            editor.apply_edit(Edit {
+                line: Some(b"base".to_vec()),
+                point: Some(4),
+                mark: None,
+            });
+            editor.set_prompt(Prompt::new("pre-input> "));
+        }
+
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "insert-qq");
+            editor.insert_text(b"QQ");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = CombinedInput { calls: 0 };
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("hook> "), &mut hooks)
+        .unwrap();
+    assert_eq!(hooks.calls, 1);
+    {
+        let initial = output.lock().unwrap().clone();
+        assert!(
+            initial.contains("pre-input> base"),
+            "edit with prompt replacement must redraw together: {initial:?}"
+        );
+    }
+    assert_eq!(
+        read.feed(TerminalEvent::Bytes(b"\x01".to_vec()), &mut hooks)
+            .unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.feed(TerminalEvent::Bytes(b"ab\r".to_vec()), &mut hooks)
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"baseQQab".to_vec()))
     );
 }
 

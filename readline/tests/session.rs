@@ -7,9 +7,9 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
     Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
-    LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode,
-    ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState, SigintPolicy,
-    TerminalEvent, TimeoutEvent, UndoRecord,
+    LineHint, PreInputEditor, PrePromptEditor, Prompt, ReadLineCompletionPrompt,
+    ReadLineRuntimeFlags, ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult,
+    SavedReadLineState, SigintPolicy, TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -1279,12 +1279,12 @@ fn blocking_byte_count_read_renders_the_accepted_line() {
 struct RawPrefill;
 
 impl Hooks for RawPrefill {
-    fn pre_input(&mut self, _bind: &mut readline::BindApi<'_>) -> Option<Edit> {
-        Some(Edit {
+    fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        editor.apply_edit(Edit {
             line: Some(vec![0xff, b'a']),
             point: Some(2),
             mark: Some(None),
-        })
+        });
     }
 }
 
@@ -1934,18 +1934,17 @@ fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
     struct StartupHooks(Vec<&'static str>);
 
     impl Hooks for StartupHooks {
-        fn pre_prompt(&mut self) -> Option<Edit> {
+        fn pre_prompt(&mut self, editor: &mut PrePromptEditor) {
             self.0.push("pre_prompt");
-            Some(Edit {
+            editor.apply_edit(Edit {
                 line: Some(b"ready".to_vec()),
                 point: Some(5),
                 mark: None,
-            })
+            });
         }
 
-        fn pre_input(&mut self, _bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+        fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {
             self.0.push("pre_input");
-            None
         }
     }
 
@@ -2623,9 +2622,8 @@ fn session_polls_idle_hooks_at_the_interval_sampled_after_startup() {
         ticks: usize,
     }
     impl Hooks for IdleHook {
-        fn pre_input(&mut self, _bind: &mut readline::BindApi<'_>) -> Option<Edit> {
+        fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {
             self.initialized = true;
-            None
         }
 
         fn event_hook_interval(&self) -> Option<Duration> {

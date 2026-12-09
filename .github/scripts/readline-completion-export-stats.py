@@ -1875,14 +1875,22 @@ def run(harness):
             {"match-hard": "32", "match-single": "32"},
         )
         suffix_names = ("match-hard.txt", "match-single.txt")
-        for case_name, colors in (
-            ("hardlink-mh-absent", "fi=34"),
-            ("hardlink-mh-empty", "fi=34:mh="),
-            ("hardlink-suffix-precedence", "fi=34:mh=31:*.txt=32"),
-            ("hardlink-mh-empty-suffix-measurement", "fi=34:mh=:*.txt=32"),
+        for case_name, colors, styles in (
+            ("hardlink-mh-absent", "fi=34", {
+                "match-hard.txt": "34", "match-single.txt": "34",
+            }),
+            ("hardlink-mh-empty", "fi=34:mh=", {
+                "match-hard.txt": "34", "match-single.txt": "34",
+            }),
+            ("hardlink-suffix-precedence", "fi=34:mh=31:*.txt=32", {
+                "match-hard.txt": "31", "match-single.txt": "32",
+            }),
+            ("hardlink-mh-empty-suffix-measurement", "fi=34:mh=:*.txt=32", {
+                "match-hard.txt": "32", "match-single.txt": "32",
+            }),
         ):
             measure_hardlink_case(
-                root / case_name, None, colors, "", None, names=suffix_names,
+                root / case_name, None, colors, "", styles, names=suffix_names,
             )
         # Measured GNU Readline 8.3 p6 treats exact reset `mh`/`su`
         # values `0`/`00` as inactive: suffix/`fi` and `ex` win.

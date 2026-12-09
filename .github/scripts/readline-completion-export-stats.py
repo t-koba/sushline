@@ -1954,8 +1954,9 @@ def run(harness):
                 "match-file.txt": "32",
             },
         }
-        def measure_ow_st_color_case(
-            colors, label_prefix, expected_styles=None, collect_mismatches=False
+        def measure_directory_color_case(
+            case, directory_names, file_names, colors, label_prefix,
+            expected_styles=None, collect_mismatches=False,
         ):
             def check_or_collect(check, *args, **kwargs):
                 try:
@@ -1976,26 +1977,26 @@ def run(harness):
             gnu_label = f"GNU Readline (colored stats; {label_prefix} {colors})"
             gnu_stdout = gnu_output(
                 measure(
-                    gnu_label, probe, ow_st_suffix_case,
+                    gnu_label, probe, case,
                     {**color_env, "LS_COLORS": colors},
                 ),
                 expected_library,
             )
             check_or_collect(
                 check_gnu_colored_listing,
-                gnu_stdout, ow_st_suffix_dirs, "/", gnu_label, colors,
+                gnu_stdout, directory_names, "/", gnu_label, colors,
                 expected_styles=expected_styles,
-                expected_unmarked=ow_st_suffix_files,
+                expected_unmarked=file_names,
             )
             gnu_styles = {}
-            for name in ow_st_suffix_dirs + ow_st_suffix_files:
+            for name in directory_names + file_names:
                 style = filename_sgr_style(gnu_stdout, name)
                 slash = filename_marker_follows_reset(gnu_stdout, name, "/")
                 require_or_collect(
-                    slash == (name in ow_st_suffix_dirs),
+                    slash == (name in directory_names),
                     f"{gnu_label}: unexpected slash placement for {name}",
                 )
-                if name in ow_st_suffix_files:
+                if name in file_names:
                     require_or_collect(
                         style == "32",
                         f"{gnu_label}: {name} SGR {style!r} did not match '32'",
@@ -2008,16 +2009,16 @@ def run(harness):
 
             sushline_label = f"Sushline (colored stats; {label_prefix} {colors})"
             sushline_stdout = measure(
-                sushline_label, harness, ow_st_suffix_case,
+                sushline_label, harness, case,
                 {**color_env, "LS_COLORS": colors},
             )
             check_or_collect(
                 check_sushline_colored_listing,
-                sushline_stdout, ow_st_suffix_dirs, "/", sushline_label,
+                sushline_stdout, directory_names, "/", sushline_label,
                 expected_styles=None if collect_mismatches else gnu_styles,
-                expected_unmarked=ow_st_suffix_files,
+                expected_unmarked=file_names,
             )
-            for name in ow_st_suffix_dirs + ow_st_suffix_files:
+            for name in directory_names + file_names:
                 style = filename_sgr_style(sushline_stdout, name)
                 slash = filename_marker_follows_reset(sushline_stdout, name, "/")
                 require_or_collect(
@@ -2025,10 +2026,10 @@ def run(harness):
                     f"{sushline_label}: {name} SGR {style!r} differs from GNU {gnu_styles[name]!r}",
                 )
                 require_or_collect(
-                    slash == (name in ow_st_suffix_dirs),
+                    slash == (name in directory_names),
                     f"{sushline_label}: unexpected slash placement for {name}",
                 )
-                if name in ow_st_suffix_files:
+                if name in file_names:
                     require_or_collect(
                         style == "32",
                         f"{sushline_label}: {name} SGR {style!r} did not match '32'",
@@ -2039,8 +2040,9 @@ def run(harness):
                 )
 
         for colors, expected_styles in ow_st_suffix_styles.items():
-            measure_ow_st_color_case(
-                colors, "ow/st directory suffix", expected_styles=expected_styles
+            measure_directory_color_case(
+                ow_st_suffix_case, ow_st_suffix_dirs, ow_st_suffix_files,
+                colors, "ow/st directory suffix", expected_styles=expected_styles,
             )
 
         # Derive reset-valued class styles from pinned GNU rather than assuming
@@ -2052,8 +2054,50 @@ def run(harness):
             "*.txt=32:ow=0:st=00",
         )
         for colors in reset_ow_st_colors:
-            measure_ow_st_color_case(
-                colors, "ow/st reset values", collect_mismatches=True
+            measure_directory_color_case(
+                ow_st_suffix_case, ow_st_suffix_dirs, ow_st_suffix_files,
+                colors, "ow/st reset values", collect_mismatches=True,
+            )
+
+        # Measured reset-valued `tw` directory fallback against a `.txt`
+        # suffix and a regular-file control. Derive the pinned GNU SGR styles
+        # rather than assuming whether p6 treats reset `tw` as active or falls
+        # back to another class; collect mismatches so a known ow/st
+        # difference cannot hide tw evidence.
+        tw_suffix_case = root / "tw-directory-suffix"
+        tw_suffix_case.mkdir()
+        for name, mode in (
+            ("match-tw.txt", 0o1777),
+            ("match-ow.txt", 0o777),
+            ("match-st.txt", 0o1700),
+        ):
+            (tw_suffix_case / name).mkdir()
+            (tw_suffix_case / name).chmod(mode)
+        tw_suffix_file = tw_suffix_case / "match-file.txt"
+        tw_suffix_file.touch()
+        tw_suffix_file.chmod(0o644)
+        for name, mode in (
+            ("match-tw.txt", 0o1777),
+            ("match-ow.txt", 0o777),
+            ("match-st.txt", 0o1700),
+            ("match-file.txt", 0o644),
+        ):
+            require(
+                stat.S_IMODE((tw_suffix_case / name).stat().st_mode) == mode,
+                f"tw suffix fixture {name} does not carry mode {mode:04o}",
+            )
+        tw_suffix_dirs = ("match-tw.txt", "match-ow.txt", "match-st.txt")
+        tw_suffix_files = ("match-file.txt",)
+        reset_tw_colors = (
+            "di=36:tw=0:ow=33:st=35:*.txt=32",
+            "di=36:tw=00:ow=:st=35:*.txt=32",
+            "di=36:tw=0:ow=00:st=00:*.txt=32",
+            "*.txt=32:tw=0:ow=00:st=00",
+        )
+        for colors in reset_tw_colors:
+            measure_directory_color_case(
+                tw_suffix_case, tw_suffix_dirs, tw_suffix_files,
+                colors, "tw reset values", collect_mismatches=True,
             )
 
         if matrix_errors:

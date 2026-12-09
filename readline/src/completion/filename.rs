@@ -3295,6 +3295,18 @@ mod tests {
             return;
         };
         assert_eq!(locale.lowercase('Ä'), 'ä');
+        assert!(completion_prefix_matches_utf8(
+            "ÄLPHA".as_bytes(),
+            "älp".as_bytes(),
+            false,
+            |character| locale.lowercase(character),
+        ));
+        if cfg!(target_os = "windows") {
+            // Windows NLS mappings beyond `Ä`/`ä` are not assumed to equal
+            // POSIX; `C` keeps ASCII-only fallback via `None`.
+            assert!(LocaleLowercase::new("C").is_none());
+            return;
+        }
         assert_eq!(locale.lowercase('K'), 'k');
         assert_eq!(locale.lowercase('Σ'), 'σ');
         assert_eq!(locale.lowercase('ς'), 'ς');
@@ -3313,12 +3325,6 @@ mod tests {
         assert!(!completion_prefix_matches_utf8(
             "Σigma".as_bytes(),
             "ς".as_bytes(),
-            false,
-            |character| locale.lowercase(character),
-        ));
-        assert!(completion_prefix_matches_utf8(
-            "ÄLPHA".as_bytes(),
-            "älp".as_bytes(),
             false,
             |character| locale.lowercase(character),
         ));

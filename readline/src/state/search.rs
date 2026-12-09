@@ -1316,12 +1316,14 @@ mod tests {
             assert_eq!(repeated_match_offset(&state, false, None), expected);
         }
 
-        let locale = utf8_locale().expect("C.UTF-8 locale");
-        for (line, query, offset, expected) in
-            [("iii", "İİ", 1, Some(0)), ("iiii", "İİ", 2, Some(1))]
-        {
-            let state = repeated_state(line, query, offset);
-            assert_eq!(repeated_match_offset(&state, true, Some(&locale)), expected);
+        if !cfg!(target_os = "windows") {
+            let locale = utf8_locale().expect("C.UTF-8 locale");
+            for (line, query, offset, expected) in
+                [("iii", "İİ", 1, Some(0)), ("iiii", "İİ", 2, Some(1))]
+            {
+                let state = repeated_state(line, query, offset);
+                assert_eq!(repeated_match_offset(&state, true, Some(&locale)), expected);
+            }
         }
     }
 
@@ -1516,8 +1518,17 @@ mod tests {
         let Some(locale) = utf8_locale() else {
             return;
         };
-        for (uppercase, lowercase) in [("Ä", "ä"), ("Σ", "σ"), ("K", "k"), ("İ", "i"), ("ẞ", "ß")]
-        {
+        // `Ä`/`ä` is the stable cross-platform pair; Windows NLS mappings
+        // beyond it are not assumed to equal POSIX.
+        assert_eq!(
+            search_bytes_offset("Ä".as_bytes(), "ä".as_bytes(), true, Some(&locale), false),
+            Some(0),
+            "Ä/ä"
+        );
+        if cfg!(target_os = "windows") {
+            return;
+        }
+        for (uppercase, lowercase) in [("Σ", "σ"), ("K", "k"), ("İ", "i"), ("ẞ", "ß")] {
             assert_eq!(
                 search_bytes_offset(
                     uppercase.as_bytes(),
@@ -1546,6 +1557,9 @@ mod tests {
 
     #[test]
     fn locale_search_returns_original_byte_offset_and_history_path_uses_it() {
+        #[cfg(target_os = "windows")]
+        let locale = utf8_locale().expect("Windows invariant UTF-8 locale");
+        #[cfg(not(target_os = "windows"))]
         let Some(locale) = utf8_locale() else {
             return;
         };

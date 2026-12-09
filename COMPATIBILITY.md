@@ -355,12 +355,24 @@ these ASCII-query cases do not establish Unicode folding. The `History` API
 also provides timestamp metadata and stifling (an entry cap). Its explicit
 case-insensitive byte-search
 helper folds ASCII only; it is separate from the editor's `search-ignore-case`
-setting. On targets with POSIX locale APIs, the editor uses the active UTF-8
-`LC_CTYPE` for one-to-one lowercase matching of valid UTF-8; this is not full
-Unicode case folding. Pinned GNU Readline 8.3-p6 `C.UTF-8` fixtures cover
+setting. The editor's UTF-8 locale mapper serves both case-insensitive search
+and filename completion. On targets with POSIX locale APIs, it uses the active
+UTF-8 `LC_CTYPE` for one-to-one lowercase matching of valid UTF-8; this is not
+full Unicode case folding. Pinned GNU Readline 8.3-p6 `C.UTF-8` fixtures cover
 `Ä`/`ä` search and show that `ß` does not match `ss` (or vice versa). Invalid
-UTF-8 inputs retain byte-oriented ASCII fallback. Targets without POSIX locale
-APIs also use ASCII-only byte folding for this setting, so non-ASCII
+UTF-8 inputs retain byte-oriented ASCII fallback. On Windows, the editor uses
+NLS `LCMapStringEx` with a validated locale name (`IsValidLocaleName`):
+`C.UTF-8`/`C.utf8` use the invariant locale, and POSIX UTF-8 tags such as
+`en_US.UTF-8` normalize to BCP-47 names without codeset or modifier;
+unsupported, non-UTF-8, or invalid names fall back to ASCII-only byte folding
+without changing process locale. Lowercasing is one-to-one only (one Rust
+scalar encoded as one or two UTF-16 units mapped through a fixed two-unit
+buffer, accepted only when the output decodes to exactly one scalar);
+expansions and errors keep the original character, with linguistically
+appropriate casing where supported. This is not full Unicode case folding or
+normalization, and Windows NLS mappings are not assumed to equal POSIX for
+all scalars; `C` remains ASCII-only. Other targets without POSIX or Windows
+NLS APIs also use ASCII-only byte folding for this setting, so non-ASCII
 case-insensitive search is not established there. Public tests:
 [backend contract](history/tests/backend.rs) and
 [editor integration](readline/tests/history.rs); pinned editor comparisons are

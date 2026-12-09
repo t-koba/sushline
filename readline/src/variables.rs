@@ -377,6 +377,12 @@ impl Variables {
     pub(crate) fn lc_ctype(&self) -> Option<&str> {
         self.lc_ctype.as_deref()
     }
+
+    #[cfg(test)]
+    pub(crate) fn set_lc_ctype_for_test(&mut self, value: &str) {
+        self.lc_ctype = Some(value.to_owned());
+        self.utf8_locale = locale_is_utf8(value);
+    }
 }
 
 // Only input-meta owns storage and a typed flag. meta-flag is another public
@@ -586,6 +592,11 @@ fn locale_name_is_available(name: &str) -> bool {
     true
 }
 
+#[cfg(target_os = "windows")]
+fn locale_name_is_available(name: &str) -> bool {
+    crate::locale::LocaleLowercase::new(name).is_some()
+}
+
 #[cfg(not(any(
     target_os = "linux",
     target_os = "android",
@@ -594,7 +605,8 @@ fn locale_name_is_available(name: &str) -> bool {
     target_os = "freebsd",
     target_os = "dragonfly",
     target_os = "netbsd",
-    target_os = "openbsd"
+    target_os = "openbsd",
+    target_os = "windows"
 )))]
 fn locale_name_is_available(_name: &str) -> bool {
     false

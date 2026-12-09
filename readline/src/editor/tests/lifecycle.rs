@@ -2359,6 +2359,10 @@ fn isearch_termination_keeps_the_repeated_occurrence_point() {
 /// the earlier rescan-based helper's unit test required.
 #[test]
 fn isearch_termination_uses_the_selected_folded_byte_offset() {
+    #[cfg(target_os = "windows")]
+    let _locale =
+        crate::locale::LocaleLowercase::new("C.UTF-8").expect("Windows invariant UTF-8 locale");
+    #[cfg(not(target_os = "windows"))]
     if crate::locale::LocaleLowercase::new("C.UTF-8").is_none() {
         return;
     }
@@ -2368,9 +2372,9 @@ fn isearch_termination_uses_the_selected_folded_byte_offset() {
         Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
     line.load_inputrc_str("set search-ignore-case on").unwrap();
     line.variables.use_utf8_io_defaults();
-    if line.variables.lc_ctype() != Some("C.UTF-8") {
-        return;
-    }
+    line.variables.set_lc_ctype_for_test("C.UTF-8");
+    assert_eq!(line.variables.lc_ctype(), Some("C.UTF-8"));
+    assert!(line.variables.utf8_locale());
     let mut state = EditorState::new(Prompt::new("> "), None);
     let keys = [b"\x12".as_slice(), "älp".as_bytes(), b"\n".as_slice()].concat();
     let (outcome, remainder, _) = line

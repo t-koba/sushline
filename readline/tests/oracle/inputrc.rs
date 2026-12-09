@@ -298,67 +298,86 @@ fn reported_inputrc_diagnostics(output: &str, path: &Path) -> Vec<(u32, String)>
 
 #[test]
 fn bash_readline_and_sushline_write_inputrc_diagnostics_to_standard_error() {
-    // GNU writes the inputrc diagnostics to standard error, so an embedder's
-    // standard output stays free of them.
+    // GNU writes inputrc diagnostics to stderr. Compare bytes verbatim for
+    // the CRLF enum case and verify the following binding still applies.
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
-    fs::write(&path, "set bell-style no-such-style\n").expect("write inputrc");
-    let keys = b"abc\r";
-
     let bash_stderr = dir.path().join("bash-stderr");
-    let mut bash = CommandBuilder::new("sh");
-    isolate_startup_inputrc(&mut bash);
-    bash.args([
-        "-c",
-        &format!(
-            "exec 2>{}; exec bash --noprofile --norc -i -c {}",
-            shell_single_quote(&bash_stderr.display().to_string()),
-            shell_single_quote(&format!(
-                "printf \"{READY_PROMPT}\"; IFS= read -r -e line; printf \"SUSHLINE_ACCEPTED:%s\\n\" \"$line\""
-            )),
-        ),
-    ]);
-    bash.env("INPUTRC", path.to_string_lossy().as_ref());
-    let bash_output = run_pty(bash, keys);
-    let bash_diagnostics = fs::read_to_string(&bash_stderr).unwrap_or_default();
-
     let sushline_stderr = dir.path().join("sushline-stderr");
-    let mut sushline = CommandBuilder::new("sh");
-    isolate_startup_inputrc(&mut sushline);
-    sushline.args([
-        "-c",
-        &format!(
-            "exec 2>{}; exec {}",
-            shell_single_quote(&sushline_stderr.display().to_string()),
-            shell_single_quote(env!("CARGO_BIN_EXE_sushline-harness")),
-        ),
-    ]);
-    sushline.env("SUSHLINE_INPUTRC_FILE", path.to_string_lossy().as_ref());
-    sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sushline.env("SUSHLINE_HISTORY", "");
-    let sushline_output = run_pty(sushline, keys);
-    let sushline_diagnostics = fs::read_to_string(&sushline_stderr).unwrap_or_default();
+    let keys = b"abc\x0fX\r";
 
-    let expected = format!(
-        "readline: {}: line 1: bell-style: could not set value to `no-such-style'",
-        path.display()
-    );
-    assert!(
-        bash_diagnostics.contains(&format!("{expected}\n")),
-        "bash stderr: {bash_diagnostics}"
-    );
-    assert!(
-        sushline_diagnostics.contains(&format!("{expected}\n")),
-        "sushline stderr: {sushline_diagnostics}"
-    );
-    assert!(
-        !bash_output.contains("readline:"),
-        "bash output: {bash_output}"
-    );
-    assert!(
-        !sushline_output.contains("readline:"),
-        "sushline output: {sushline_output}"
-    );
+    for line_ending in ["\n", "\r\n"] {
+        fs::write(
+            &path,
+            format!("set bell-style visible{line_ending}\"\\C-o\": beginning-of-line\n"),
+        )
+        .expect("write inputrc");
+
+        let mut bash = CommandBuilder::new("sh");
+        isolate_startup_inputrc(&mut bash);
+        bash.args([
+            "-c",
+            &format!(
+                "exec 2>{}; exec bash --noprofile --norc -i -c {}",
+                shell_single_quote(&bash_stderr.display().to_string()),
+                shell_single_quote(&format!(
+                    "printf \"{READY_PROMPT}\"; IFS= read -r -e line; printf \"SUSHLINE_ACCEPTED:%s\\n\" \"$line\""
+                )),
+            ),
+        ]);
+        bash.env("INPUTRC", path.to_string_lossy().as_ref());
+        let bash_output = run_pty(bash, keys);
+        let bash_diagnostics = fs::read(&bash_stderr).expect("read Bash diagnostics");
+
+        let mut sushline = CommandBuilder::new("sh");
+        isolate_startup_inputrc(&mut sushline);
+        sushline.args([
+            "-c",
+            &format!(
+                "exec 2>{}; exec {}",
+                shell_single_quote(&sushline_stderr.display().to_string()),
+                shell_single_quote(env!("CARGO_BIN_EXE_sushline-harness")),
+            ),
+        ]);
+        sushline.env("SUSHLINE_INPUTRC_FILE", path.to_string_lossy().as_ref());
+        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline_output = run_pty(sushline, keys);
+        let sushline_diagnostics = fs::read(&sushline_stderr).expect("read Sushline diagnostics");
+
+        let expected_diagnostics = if line_ending == "\n" {
+            Vec::new()
+        } else {
+            format!(
+                "readline: {}: line 1: bell-style: could not set value to `visible\r'\n",
+                path.display()
+            )
+            .into_bytes()
+        };
+        assert_eq!(bash_diagnostics, expected_diagnostics, "Bash stderr");
+        assert_eq!(
+            sushline_diagnostics, expected_diagnostics,
+            "Sushline stderr"
+        );
+        assert_eq!(
+            accepted_line(&bash_output).as_deref(),
+            Some("Xabc"),
+            "{bash_output}"
+        );
+        assert_eq!(
+            accepted_line(&sushline_output).as_deref(),
+            Some("Xabc"),
+            "{sushline_output}"
+        );
+        assert!(
+            !bash_output.contains("readline:"),
+            "bash output: {bash_output}"
+        );
+        assert!(
+            !sushline_output.contains("readline:"),
+            "sushline output: {sushline_output}"
+        );
+    }
 }
 
 #[test]

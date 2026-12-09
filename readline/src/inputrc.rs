@@ -893,11 +893,11 @@ fn is_single_quoted(value: &str) -> bool {
 }
 
 fn trim_set_value<'a>(name: &str, value: &'a str) -> &'a str {
-    // Preserve CR in the measured completion-ignore-case set-value fixture;
-    // do not extend this line-ending rule to unmeasured variables.
-    value.trim_matches(|c: char| {
-        c.is_whitespace() && !(c == '\r' && name.eq_ignore_ascii_case("completion-ignore-case"))
-    })
+    // GNU Readline keeps CR as part of boolean set values on CRLF inputrc lines.
+    let boolean = READLINE_BOOLEAN_VARIABLES
+        .iter()
+        .any(|variable| name.eq_ignore_ascii_case(variable));
+    value.trim_matches(|c: char| c.is_whitespace() && !(c == '\r' && boolean))
 }
 
 fn normalize_variable_value(name: &str, value: &str) -> Option<String> {

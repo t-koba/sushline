@@ -1158,6 +1158,7 @@ fn bash_readline_and_sushline_match_crlf_set_value_forms_and_lf_control() {
     // `$if` selects the `\C-o` macro in both editors. The CRLF line only
     // requires GNU and Sushline to agree with each other.
     let keys = b"abc\x0f\r";
+    let mut differences = Vec::new();
     for (label, variable, set_value, condition_value) in [
         ("boolean", "show-all-if-ambiguous", "on", "on"),
         ("enum", "bell-style", "visible", "visible"),
@@ -1189,11 +1190,17 @@ fn bash_readline_and_sushline_match_crlf_set_value_forms_and_lf_control() {
         };
         let gnu_selected = selected(&bash);
         let sushline_selected = selected(&sushline);
-        assert!(
-            gnu_selected == sushline_selected,
-            "{label} crlf differs: gnu_selected={gnu_selected}, sushline_selected={sushline_selected}"
-        );
+        if gnu_selected != sushline_selected {
+            differences.push(format!(
+                "{label}: gnu_selected={gnu_selected}, sushline_selected={sushline_selected}"
+            ));
+        }
     }
+    assert!(
+        differences.is_empty(),
+        "CRLF set-value categories differ: {}",
+        differences.join("; ")
+    );
 }
 
 #[test]

@@ -1,3 +1,4 @@
+A CRLF-terminated inputrc `set show-all-if-ambiguous on` line now matches pinned GNU Readline 8.3-p6 by leaving a following LF `$if show-all-if-ambiguous = on` inactive; LF behavior is unchanged.
 The line-editing library now compiles for WASI with a custom `TerminalIo`; the built-in live terminal remains unsupported there.
 On targets without POSIX locale APIs or Windows NLS, UTF-8 custom terminal backends now get same-width Unicode-default case matching for `search-ignore-case` when no effective locale is set; explicit locales, expanding mappings, and width-changing mappings keep the existing byte fallback.
 With `colored-stats on` and `LS_COLORS='ln=target:fi=34:ex=35:*.txt=32:su=:sg='`, symlinks to non-executable mode-04644, mode-02644, and mode-06644 targets now use the visible `*.txt` suffix style instead of `ex`; empty or reset-valued `su`/`sg` behaves the same, while active set-ID styles and `@` marker placement remain unchanged.

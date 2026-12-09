@@ -2013,7 +2013,11 @@ def run(harness):
                 ),
                 expected_library,
             )
-            placement_key = "slash_follows_reset" if marker == "/" else "at_follows_reset"
+            placement_key = {
+                "/": "slash_follows_reset",
+                "@": "at_follows_reset",
+                "*": "star_follows_reset",
+            }.get(marker, "marker_follows_reset")
             placement_desc = "slash" if marker == "/" else repr(marker)
             check_or_collect(
                 check_gnu_colored_listing,
@@ -2071,6 +2075,40 @@ def run(harness):
                     f"{sushline_label}: {name} SGR={style!r} "
                     f"{placement_key}={placed!r}"
                 )
+
+        # Measure direct executable mode classes with reset-valued `sg`/`su`
+        # and suffix/marker controls using the paired pinned oracle fixture.
+        mode_reset_case = root / "mode-class-reset-colors"
+        mode_reset_case.mkdir()
+        mode_reset_fixtures = (
+            ("match-plain.txt", 0o755),
+            ("match-setuid.txt", 0o4755),
+            ("match-setgid.txt", 0o2755),
+            ("match-both.txt", 0o6755),
+        )
+        for name, mode in mode_reset_fixtures:
+            (mode_reset_case / name).touch()
+            (mode_reset_case / name).chmod(mode)
+        (mode_reset_case / "match-file.txt").touch()
+        (mode_reset_case / "match-file.txt").chmod(0o644)
+        for name, mode in mode_reset_fixtures + (("match-file.txt", 0o644),):
+            require(
+                stat.S_IMODE((mode_reset_case / name).stat().st_mode) == mode,
+                f"mode reset fixture {name} does not carry mode {mode:04o}",
+            )
+        mode_reset_names = tuple(name for name, _ in mode_reset_fixtures)
+        mode_reset_files = ("match-file.txt",)
+        for colors, label in (
+            ("ex=35:sg=0:su=00:*.txt=32", "sg=0 su=00"),
+            ("ex=35:sg=00:su=00:*.txt=32", "sg=00 su=00"),
+            ("ex=35:sg=:su=:*.txt=32", "empty sg/su controls"),
+            ("ex=35:sg=31:su=33:*.txt=32", "active sg/su controls"),
+        ):
+            measure_directory_color_case(
+                mode_reset_case, mode_reset_names, mode_reset_files,
+                colors, f"direct executable mode reset {label}",
+                collect_mismatches=True, marker="*",
+            )
 
         for colors, expected_styles in ow_st_suffix_styles.items():
             measure_directory_color_case(

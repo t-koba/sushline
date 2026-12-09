@@ -627,7 +627,7 @@ impl History {
                 write_entry(guard.file_mut(), entry, write_timestamps)?;
             }
             if options.sync_data {
-                guard.file_mut().sync_data()?;
+                sync_append_file_data(guard.file_mut())?;
             }
             guard.close()
         }
@@ -638,7 +638,7 @@ impl History {
                 write_entry(&mut file, entry, write_timestamps)?;
             }
             if options.sync_data {
-                file.sync_data()?;
+                sync_append_file_data(&file)?;
             }
             close_file(file)
         }
@@ -965,6 +965,17 @@ fn write_in_place(
     write_tmp(&mut file)?;
     // Report close errors without requesting fsync or crash durability.
     close_file(file)
+}
+
+fn sync_append_file_data(file: &fs::File) -> io::Result<()> {
+    #[cfg(test)]
+    {
+        tests::SYNC_DATA_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if tests::FAIL_SYNC_DATA.with(|fail| fail.replace(false)) {
+            return Err(io::Error::other("injected sync_data error"));
+        }
+    }
+    file.sync_data()
 }
 
 // Consume ownership before closing: a failed close must never be retried, even
@@ -1509,6 +1520,8 @@ mod tests {
     // cannot interfere and injected failures never leak an open file handle.
     thread_local! {
         pub(super) static FAIL_CLOSE: Cell<bool> = const { Cell::new(false) };
+        pub(super) static FAIL_SYNC_DATA: Cell<bool> = const { Cell::new(false) };
+        pub(super) static SYNC_DATA_CALLS: Cell<usize> = const { Cell::new(0) };
         pub(super) static TMP_NONCE: Cell<Option<u64>> = const { Cell::new(None) };
         static FAIL_READ_AFTER_LINES: Cell<Option<usize>> = const { Cell::new(None) };
     }
@@ -1988,6 +2001,51 @@ mod tests {
             assert_eq!(remaining, Some(0));
             assert_eq!(result.unwrap().entries[0].line_bytes, b"carrier");
         }
+    }
+
+    #[test]
+    fn append_sync_data_is_requested_only_when_enabled_and_propagates_failure() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                SYNC_DATA_CALLS.with(|calls| calls.set(0));
+                FAIL_SYNC_DATA.with(|fail| fail.set(false));
+            }
+        }
+        SYNC_DATA_CALLS.with(|calls| calls.set(0));
+        FAIL_SYNC_DATA.with(|fail| fail.set(false));
+        let _reset = Reset;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let mut history = History::new();
+        history.push("alpha");
+        history.append_file(&path, 0).unwrap();
+        assert_eq!(SYNC_DATA_CALLS.with(Cell::get), 0);
+
+        let options = HistoryAppendOptions {
+            sync_data: true,
+            ..HistoryAppendOptions::default()
+        };
+        FAIL_SYNC_DATA.with(|fail| fail.set(true));
+        let error = history
+            .append_file_with_options(&path, 0, options)
+            .unwrap_err();
+        assert_eq!(error.to_string(), "injected sync_data error");
+        assert_eq!(SYNC_DATA_CALLS.with(Cell::get), 1);
+
+        #[cfg(any(unix, windows))]
+        {
+            let lock_probe = OpenOptions::new().write(true).open(&path).unwrap();
+            lock_probe
+                .try_lock()
+                .expect("sync error released append lock");
+            lock_probe.unlock().unwrap();
+        }
+
+        history.append_file_with_options(&path, 0, options).unwrap();
+        assert_eq!(SYNC_DATA_CALLS.with(Cell::get), 2);
+        assert_eq!(fs::read(&path).unwrap(), b"alpha\nalpha\nalpha\n");
     }
 
     fn with_close_error(operation: impl FnOnce() -> io::Result<()>) {

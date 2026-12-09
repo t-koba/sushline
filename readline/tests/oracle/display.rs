@@ -1466,3 +1466,96 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
         }
     }
 }
+
+/// Probe the Readline 8.3 SIGCONT screen-size refresh behavior.
+///
+/// SIGWINCH is ignored and verified while the read is active, so a resize
+/// during suspension cannot refresh dimensions through the ordinary resize
+/// path. SIGSTOP provides a deterministic suspension, and the first redraw
+/// after SIGCONT measures whether resume refreshes dimensions; both editors
+/// must preserve the accepted line and use
+/// the resulting screen layout and cursor expected from the resized PTY.
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_refresh_screen_geometry_after_sigcont() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+    use super::screen::Screen;
+    use portable_pty::{CommandBuilder, PtySize};
+
+    require_oracle_host();
+    assert!(
+        host_carries(MEASURED_RELEASE),
+        "SIGCONT fixture requires Readline 8.3"
+    );
+    let wide = PtySize {
+        rows: 8,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let narrow = PtySize { cols: 12, ..wide };
+    let partial = b"abcdefghijklmnop";
+    let mut position_keys = vec![0x01];
+    position_keys.extend([0x06; 13]);
+    position_keys.push(0x0c);
+    let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
+    let root = tempfile::tempdir().expect("SIGCONT PTY root");
+    let path = root.path().join("inputrc");
+    std::fs::write(&path, inputrc).expect("write SIGCONT inputrc");
+
+    let mut bash = CommandBuilder::new("bash");
+    bash.env("INPUTRC", path.to_str().expect("inputrc path"));
+    bash.env("HOME", root.path());
+    bash.env("HISTFILE", root.path().join("history"));
+    bash.env("LC_ALL", "C");
+    bash.env_remove("COLUMNS");
+    bash.env_remove("LINES");
+    bash.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        "trap '' WINCH; stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p 'P>' line; printf 'SUSHLINE_ACCEPTED:%s\n' \"$line\"",
+    ]);
+
+    let mut sushline = sushline_harness_command_ignoring_winch();
+    sushline.env("SUSHLINE_INPUTRC", inputrc);
+    sushline.env("SUSHLINE_PROMPT", "P>");
+    sushline.env("SUSHLINE_HISTORY", "");
+    sushline.env("HOME", root.path());
+    sushline.env("HISTFILE", root.path().join("history-sush"));
+    sushline.env("LC_ALL", "C");
+    sushline.env_remove("COLUMNS");
+    sushline.env_remove("LINES");
+
+    let (bash_frame, bash_output) =
+        run_pty_stop_cont_resize_checkpoint(bash, "P>", partial, wide, narrow, &position_keys);
+    let (sush_frame, sush_output) =
+        run_pty_stop_cont_resize_checkpoint(sushline, "P>", partial, wide, narrow, &position_keys);
+
+    for (editor, output) in [("Bash", &bash_output), ("Sushline", &sush_output)] {
+        assert_eq!(
+            accepted_line(output).as_deref(),
+            Some("abcdefghijklmnop"),
+            "{editor}: {output:?}"
+        );
+    }
+
+    for (editor, frame, output) in [
+        ("Bash", &bash_frame, &bash_output),
+        ("Sushline", &sush_frame, &sush_output),
+    ] {
+        let mut screen = Screen::new(usize::from(narrow.rows), usize::from(narrow.cols));
+        screen.feed(frame);
+        let rows = screen.rows_text();
+        assert!(rows.len() >= 2, "{editor}: {rows:?}");
+        assert_eq!(
+            &rows[..2],
+            &["P>abcdefghij".to_string(), "klmnop".to_string()],
+            "{editor}: {output:?}"
+        );
+        assert!(rows[2..].iter().all(String::is_empty), "{editor}: {rows:?}");
+        assert_eq!(screen.cursor(), (1, 3), "{editor}: {output:?}");
+    }
+}

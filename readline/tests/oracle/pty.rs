@@ -199,6 +199,10 @@ impl PtySession {
                             break PtyReaderEnd::ChannelDisconnected;
                         }
                     }
+                    // A stop/continue probe delivers SIGCHLD to the test
+                    // process while the child is stopped; retry the read
+                    // instead of ending the session on the interruption.
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                     Err(error) => break PtyReaderEnd::Error(error.kind()),
                 }
             };
@@ -3364,4 +3368,252 @@ fn pty_diagnostics_report_reader_end_and_child_status_without_ready_prompt() {
         Some(23),
         "{result:#?}"
     );
+}
+/// Builds the Sushline harness with SIGWINCH ignored from the start.
+///
+/// The wrapper traps WINCH to SIG_IGN before exec, so the harness inherits
+/// the ignored disposition and its SIGWINCH handler stays uninstalled (like
+/// GNU `rl_maybe_set_sighandler`). The caller sets the usual SUSHLINE_*
+/// environment on the returned command; it passes through exec.
+#[cfg(target_os = "linux")]
+pub(super) fn sushline_harness_command_ignoring_winch() -> CommandBuilder {
+    let harness = env!("CARGO_BIN_EXE_sushline-harness");
+    let mut command = CommandBuilder::new("bash");
+    isolate_startup_inputrc(&mut command);
+    let quoted = shell_single_quote(harness);
+    command.args(["-c", &format!("trap '' WINCH; exec {quoted}")]);
+    command
+}
+
+/// Whether the process ignores SIGWINCH (Linux `/proc` evidence).
+#[cfg(target_os = "linux")]
+fn winch_ignored(pid: u32) -> bool {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    for line in status.lines() {
+        if let Some(value) = line.strip_prefix("SigIgn:")
+            && let Ok(mask) = u64::from_str_radix(value.trim(), 16)
+        {
+            return mask & (1 << 27) != 0;
+        }
+    }
+    false
+}
+
+/// The single-letter state of a Linux process (`T` while stopped).
+#[cfg(target_os = "linux")]
+fn linux_process_state(pid: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let start = stat.rfind(')')?;
+    stat[start + 1..].split_whitespace().next()?.chars().next()
+}
+
+/// Whether the Linux process is stopped (`T`/`t`).
+#[cfg(target_os = "linux")]
+fn linux_process_stopped(pid: u32) -> bool {
+    matches!(linux_process_state(pid), Some('T' | 't'))
+}
+
+/// Stops the PTY child with SIGSTOP, resizes while SIGWINCH is ignored, continues
+/// it with SIGCONT, then captures a deterministic Ctrl-L redraw before accepting.
+///
+/// The resize happens while the child is stopped and SIGWINCH is ignored, so
+/// no resize event can be delivered; only an explicit resume-time refresh
+/// (a fresh `TIOCGWINSZ` query on the next redraw) would use the new size.
+/// The Ctrl-L/BEL/Enter sequence delimits the redraw frame causally without
+/// relying on output silence. The session is bounded by the shared hang
+/// bound and the child is killed on every path via `finish`.
+#[cfg(target_os = "linux")]
+pub(super) fn run_pty_stop_cont_resize_checkpoint(
+    mut command: CommandBuilder,
+    prompt: &str,
+    partial: &[u8],
+    initial: PtySize,
+    resized: PtySize,
+    before_resize_keys: &[u8],
+) -> (Vec<u8>, String) {
+    require_oracle_host();
+    let partial_text = std::str::from_utf8(partial).expect("resize input must be UTF-8");
+    assert!(
+        partial_text
+            .chars()
+            .all(|character| !character.is_control() && !character.is_whitespace()),
+        "resize input must contain non-control, non-whitespace characters"
+    );
+    assert!(!partial_text.is_empty() && !prompt.is_empty());
+    assert!(find_bytes(partial, prompt.as_bytes()).is_none());
+    assert!(
+        prompt.chars().count() + partial_text.chars().count()
+            <= usize::from(initial.cols) * usize::from(initial.rows),
+        "prompt and partial input must fit in the initial PTY viewport"
+    );
+    let accepted_marker = b"SUSHLINE_ACCEPTED:";
+    assert!(
+        find_bytes(prompt.as_bytes(), accepted_marker).is_none()
+            && find_bytes(partial, accepted_marker).is_none(),
+        "resize prompt/input must not contain the accepted-line marker"
+    );
+    assert!(
+        partial.len() >= 3
+            && partial[partial.len() - 3..]
+                .iter()
+                .all(u8::is_ascii_graphic),
+        "resize input must end in three ASCII graphic bytes for the rendered checkpoint"
+    );
+    let rendered_suffix = &partial[partial.len() - 3..];
+    assert!(
+        find_bytes(prompt.as_bytes(), rendered_suffix).is_none(),
+        "resize prompt must not contain the rendered-input suffix"
+    );
+    command.env("TERM", "xterm-256color");
+    command.cwd("/");
+    let mut session = PtySession::spawn(command, initial);
+    let deadline = Instant::now() + PTY_HANG_BOUND;
+    #[derive(Debug)]
+    enum Stage {
+        Prompt,
+        InitialInput,
+        PositionedInput,
+        Stopped,
+        FinalRedraw,
+        FinalBarrier,
+        Accepted,
+    }
+    let mut stage = Stage::Prompt;
+    let mut output = Vec::new();
+    let mut input_start = 0;
+    let input_suffix = unique_suffix(partial);
+    let mut positioned_start = 0;
+    let mut redraw_start = 0;
+    let mut final_barrier_start = 0;
+    let mut checkpoint = None;
+    while Instant::now() < deadline {
+        // Short polls keep the stop/resize/continue sequence moving while
+        // the child is stopped and produces no output; the outer deadline
+        // still bounds the session.
+        match session.read(Duration::from_millis(20)) {
+            PtyOutput::Chunk(chunk) => output.extend_from_slice(&chunk),
+            PtyOutput::Closed => break,
+            PtyOutput::Timeout => {}
+        }
+        match stage {
+            Stage::Prompt if find_bytes(&output, prompt.as_bytes()).is_some() => {
+                input_start = output.len();
+                session.write(partial);
+                stage = Stage::InitialInput;
+            }
+            Stage::InitialInput
+                if contains_bytes_ignoring_carriage_returns(
+                    &output[input_start..],
+                    input_suffix,
+                ) =>
+            {
+                if before_resize_keys.is_empty() {
+                    stage = Stage::Stopped;
+                } else {
+                    positioned_start = output.len();
+                    session.write(before_resize_keys);
+                    stage = Stage::PositionedInput;
+                }
+            }
+            Stage::PositionedInput
+                if contains_bytes_ignoring_carriage_returns(
+                    &output[positioned_start..],
+                    input_suffix,
+                ) =>
+            {
+                stage = Stage::Stopped;
+            }
+            Stage::Stopped => {
+                let pid = session.child.process_id().expect("PTY child PID");
+                assert!(
+                    winch_ignored(pid),
+                    "SIGWINCH must be ignored for the suspend/resize/continue probe: {output:?}"
+                );
+                assert_eq!(
+                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) },
+                    0,
+                    "stop the read process with SIGSTOP: {}",
+                    std::io::Error::last_os_error()
+                );
+                let stop_deadline = Instant::now() + Duration::from_secs(2);
+                while !linux_process_stopped(pid) && Instant::now() < stop_deadline {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                assert!(
+                    linux_process_stopped(pid),
+                    "read process did not stop for the resize: {output:?}"
+                );
+                session.master.resize(resized).expect("resize stopped PTY");
+                let quiet_until = Instant::now() + Duration::from_millis(100);
+                while Instant::now() < quiet_until {
+                    match session.read(quiet_until.saturating_duration_since(Instant::now())) {
+                        PtyOutput::Chunk(chunk) => output.extend_from_slice(&chunk),
+                        PtyOutput::Timeout | PtyOutput::Closed => break,
+                    }
+                }
+                assert_eq!(
+                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGCONT) },
+                    0,
+                    "continue the read process: {}",
+                    std::io::Error::last_os_error()
+                );
+                let cont_deadline = Instant::now() + Duration::from_secs(2);
+                while linux_process_stopped(pid) && Instant::now() < cont_deadline {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                assert!(
+                    !linux_process_stopped(pid),
+                    "read process did not continue after SIGCONT: {output:?}"
+                );
+                let still_until = Instant::now() + Duration::from_millis(100);
+                while Instant::now() < still_until {
+                    match session.read(still_until.saturating_duration_since(Instant::now())) {
+                        PtyOutput::Chunk(chunk) => output.extend_from_slice(&chunk),
+                        PtyOutput::Timeout | PtyOutput::Closed => break,
+                    }
+                }
+                redraw_start = output.len();
+                session.write(b"\x0c");
+                stage = Stage::FinalRedraw;
+            }
+            Stage::FinalRedraw
+                if resize_screen_contains_input_suffix(
+                    &output[redraw_start..],
+                    resized,
+                    rendered_suffix,
+                ) =>
+            {
+                final_barrier_start = output.len();
+                session.write(b"\x07");
+                stage = Stage::FinalBarrier;
+            }
+            Stage::FinalBarrier => {
+                if let Some(frame) = checkpoint_before_bell_raw(&mut output, final_barrier_start) {
+                    checkpoint = Some(frame[redraw_start..].to_vec());
+                    session.write(b"\r");
+                    stage = Stage::Accepted;
+                }
+            }
+            Stage::Accepted if stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:") => break,
+            _ => {}
+        }
+        if matches!(stage, Stage::Stopped) {
+            continue;
+        }
+        if matches!(stage, Stage::Accepted)
+            && stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:")
+        {
+            break;
+        }
+    }
+    session.finish();
+    assert!(
+        stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:"),
+        "suspend/continue PTY stopped at {stage:?}: {:?}",
+        lossy_output(&output)
+    );
+    (
+        checkpoint.expect("stop/continue accepted-line barrier"),
+        lossy_output(&output),
+    )
 }

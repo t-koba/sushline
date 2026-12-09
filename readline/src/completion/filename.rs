@@ -696,20 +696,56 @@ fn filesystem_target_class_style_is_active(style: &str) -> bool {
     !style.is_empty() && !ls_color_is_reset(style) && style != "target"
 }
 
-fn filesystem_symlink_target_mode_color_code(colors: &str, mode: u32) -> Option<String> {
-    let executable = || ls_color_type_code(colors, "ex").unwrap_or_else(|| "01;32".to_string());
-    let setgid = || match ls_color_type_code(colors, "sg") {
-        Some(style) if filesystem_target_class_style_is_active(&style) => style,
+enum SymlinkTargetModeColor {
+    Color(String),
+    RegularFileFallback,
+    ContinueWithClass,
+}
+
+fn filesystem_symlink_target_mode_color_code(
+    colors: &str,
+    mode: u32,
+) -> Option<SymlinkTargetModeColor> {
+    let executable = || {
+        SymlinkTargetModeColor::Color(
+            ls_color_type_code(colors, "ex").unwrap_or_else(|| "01;32".to_string()),
+        )
+    };
+    let inactive_setgid = || {
+        if mode & 0o111 == 0 {
+            SymlinkTargetModeColor::RegularFileFallback
+        } else {
+            executable()
+        }
+    };
+    let setgid = |regular_file_fallback| match ls_color_type_code(colors, "sg") {
+        Some(style) if filesystem_target_class_style_is_active(&style) => {
+            SymlinkTargetModeColor::Color(style)
+        }
+        Some(style) if style == "target" => executable(),
+        Some(_) if regular_file_fallback => inactive_setgid(),
         Some(_) => executable(),
-        None => "30;43".to_string(),
+        None => SymlinkTargetModeColor::Color("30;43".to_string()),
     };
 
     match mode & 0o6000 {
-        0o2000 => Some(setgid()),
+        0o2000 => Some(setgid(true)),
+        0o4000 => Some(match ls_color_type_code(colors, "su") {
+            Some(style) if filesystem_target_class_style_is_active(&style) => {
+                SymlinkTargetModeColor::Color(style)
+            }
+            Some(style) if style == "target" => SymlinkTargetModeColor::ContinueWithClass,
+            Some(_) if mode & 0o111 == 0 => SymlinkTargetModeColor::RegularFileFallback,
+            Some(_) => SymlinkTargetModeColor::ContinueWithClass,
+            None => SymlinkTargetModeColor::Color("37;41".to_string()),
+        }),
         0o6000 => Some(match ls_color_type_code(colors, "su") {
-            Some(style) if filesystem_target_class_style_is_active(&style) => style,
-            Some(_) => setgid(),
-            None => "37;41".to_string(),
+            Some(style) if filesystem_target_class_style_is_active(&style) => {
+                SymlinkTargetModeColor::Color(style)
+            }
+            Some(style) if style == "target" => setgid(false),
+            Some(_) => setgid(true),
+            None => SymlinkTargetModeColor::Color("37;41".to_string()),
         }),
         _ => None,
     }
@@ -892,19 +928,25 @@ pub(super) fn filename_ls_color_code(
         return Some("01;33".to_string());
     }
     if kind == "ln" && color.as_deref() == Some("target") {
-        let (target_kind, target_mode) = match metadata {
+        let (mut target_kind, target_mode) = match metadata {
             Some(FilenameMetadata::Annotated(CompletionFileKind::SymlinkWithTarget { target })) => {
                 (target.color_class(), None)
             }
             Some(FilenameMetadata::Annotated(_)) => return None,
             _ => filesystem_symlink_target_color_class(path?)?,
         };
-        if let Some(color) =
+        if let Some(mode_color) =
             target_mode.and_then(|mode| filesystem_symlink_target_mode_color_code(colors, mode))
         {
-            // An empty `ex` fallback has no SGR prefix; GNU emits other
-            // configured values verbatim, including the literal `target`.
-            return (!color.is_empty()).then_some(color);
+            match mode_color {
+                SymlinkTargetModeColor::Color(color) => {
+                    // An empty `ex` fallback has no SGR prefix; GNU emits other
+                    // configured values verbatim, including the literal `target`.
+                    return (!color.is_empty()).then_some(color);
+                }
+                SymlinkTargetModeColor::RegularFileFallback => target_kind = "fi",
+                SymlinkTargetModeColor::ContinueWithClass => {}
+            }
         }
         // The pinned fixture measures visible-name suffix precedence for
         // links to regular files; leave missing and other target classes on

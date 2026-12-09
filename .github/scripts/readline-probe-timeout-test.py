@@ -14,6 +14,7 @@ DRIVERS = (
     "readline-set-prompt.py",
     "readline-pre-input-hook.py",
     "readline-pre-input-set-keymap.py",
+    "readline-full-quoting.py",
     "readline-save-restore-prompt.py",
     "readline-num-chars-to-read-change.py",
     "readline-signal-event-hook.py",

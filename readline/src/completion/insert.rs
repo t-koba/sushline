@@ -740,14 +740,12 @@ where
         }) {
             return (quoted, true, Vec::new());
         }
-        let extra_escaped_bytes = if options.quote_filename
-            && options.filename_candidates
-            && (edit.quote.is_none() || edit.ansi_c_quote)
-        {
-            hooks.filename_quote_characters().unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let extra_escaped_bytes =
+            if options.quote_filename && (edit.quote.is_none() || edit.ansi_c_quote) {
+                hooks.filename_quote_characters().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
         let raw_start = edit
             .filename_segment
             .as_ref()

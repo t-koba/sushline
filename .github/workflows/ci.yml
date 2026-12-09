@@ -196,6 +196,16 @@ jobs:
           path: ${{ runner.temp }}/readline_pre_input_set_keymap.json
           if-no-files-found: error
           retention-days: 14
+      - name: Measure full quoting against the pinned release
+        run: python3 .github/scripts/readline-full-quoting.py
+      - name: Upload full quoting measurement
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-full-quoting-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_full_quoting.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Measure prompt save and restore against the pinned release
         run: python3 .github/scripts/readline-save-restore-prompt.py
       - name: Upload prompt save and restore measurement

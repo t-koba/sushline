@@ -368,7 +368,9 @@ pub struct CompletionOptions {
     /// unless `noquote` disables it.
     pub filenames: bool,
     /// Force filename-style quoting, overriding `noquote`. Extra bytes from
-    /// [`crate::Hooks::filename_quote_characters`] still apply only to filenames.
+    /// [`crate::Hooks::filename_quote_characters`] apply to unquoted and
+    /// ANSI-C candidates whenever quoting is desired, including non-filename
+    /// candidates.
     pub fullquote: bool,
     /// Disable default filename quoting unless `fullquote` is set.
     pub noquote: bool,

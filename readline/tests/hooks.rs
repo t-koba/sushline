@@ -1143,6 +1143,62 @@ fn fullquote_ansi_c_completion_reuses_existing_closer() {
 }
 
 #[test]
+fn fullquote_calls_quote_completion_for_non_filename_candidates() {
+    struct FullquoteHook {
+        fullquote: bool,
+        quote_calls: usize,
+        called: bool,
+    }
+
+    impl Hooks for FullquoteHook {
+        fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
+            Some(b"#".to_vec())
+        }
+
+        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+            if !context.quote_filename {
+                return None;
+            }
+            self.quote_calls += 1;
+            Some(b"Q".to_vec())
+        }
+
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            self.called = true;
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"a#b".to_vec())],
+                options: CompletionOptions {
+                    fullquote: self.fullquote,
+                    suppress_append: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    for (fullquote, expected, quote_calls) in
+        [(false, b"a#b".as_slice(), 0), (true, b"Q".as_slice(), 1)]
+    {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\t\r".to_vec())]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut hooks = FullquoteHook {
+            fullquote,
+            quote_calls: 0,
+            called: false,
+        };
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.to_vec()),
+            "fullquote={fullquote}"
+        );
+        assert!(hooks.called);
+        assert_eq!(hooks.quote_calls, quote_calls, "fullquote={fullquote}");
+    }
+}
+
+#[test]
 fn fullquote_ansi_c_completion_overrides_noquote() {
     struct FullquoteHook {
         noquote: bool,

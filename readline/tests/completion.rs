@@ -206,7 +206,7 @@ fn completion_retains_only_the_immediately_preceding_configured_break() {
 }
 
 #[test]
-fn filename_quote_bytes_extend_only_the_unquoted_filename_fallback() {
+fn filename_quote_bytes_extend_unquoted_completions_when_quoting_is_desired() {
     struct FilenameQuotes {
         extra: bool,
         options: CompletionOptions,
@@ -244,7 +244,8 @@ fn filename_quote_bytes_extend_only_the_unquoted_filename_fallback() {
         (b"a", true, true, false, false, false, b"\\#a\\:\\\xff\\ b"),
         (b"a", true, true, true, false, false, b"#a:\xff b"),
         (b"a", true, true, true, true, false, b"\\#a\\:\\\xff\\ b"),
-        (b"a", true, false, false, true, false, b"#a:\xff\\ b"),
+        (b"a", true, false, false, true, false, b"\\#a\\:\\\xff\\ b"),
+        (b"a", true, false, true, true, false, b"\\#a\\:\\\xff\\ b"),
         (b"a", true, true, false, false, true, b"custom\xff"),
         (b"'a", true, true, false, false, false, b"'#a:\xff b'"),
     ] {

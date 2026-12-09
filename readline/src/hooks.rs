@@ -1265,8 +1265,9 @@ pub trait Hooks {
 
     /// Returns additional bytes to backslash-escape when the built-in unquoted
     /// filename fallback escapes a candidate. `None` adds no bytes to the
-    /// normal shell escaping rules. Applies only to filename candidates when
-    /// filename quoting is enabled, not to quoted spellings or replacements
+    /// normal shell escaping rules. Applies whenever filename-style quoting is
+    /// desired, including [`CompletionOptions::fullquote`](crate::completion::CompletionOptions::fullquote)
+    /// for non-filename candidates, but not to quoted spellings or replacements
     /// supplied by [`Hooks::quote_completion`].
     fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
         None

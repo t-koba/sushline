@@ -523,8 +523,14 @@ impl History {
     /// Sushline append calls, not unrelated writers. On Windows the file is
     /// opened for write (not append) so the lock handle carries data access,
     /// then positioned at the end under the held lock. Appends are not
-    /// crash-atomic or durable and do not call fsync. Write and close errors
-    /// propagate.
+    /// crash-atomic; by default they do not request file synchronization.
+    /// When [`HistoryAppendOptions::sync_data`] is set,
+    /// [`std::fs::File::sync_data`] is called after writes and before the
+    /// lock is released (before close on targets without that lock); sync
+    /// errors propagate, file metadata may remain unsynchronized, and the
+    /// parent directory is not synced. This does not make a new path crash-
+    /// durable. Write errors propagate; on Unix and Windows, close errors are
+    /// reported after successful writes and any requested sync.
     /// See [`HistoryAppendOptions`] for the fixture-scoped GNU missing-path
     /// compatibility opt-out.
     pub fn append_file_with_options(
@@ -610,7 +616,8 @@ impl History {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         }
-        // Report close errors without requesting fsync or crash durability.
+        // Report close errors; file synchronization is only requested when
+        // `options.sync_data` is set.
         #[cfg(any(unix, windows))]
         {
             let mut guard = AppendGuard::acquire(file)?;
@@ -619,6 +626,9 @@ impl History {
             for entry in self.entries.iter().skip(from) {
                 write_entry(guard.file_mut(), entry, write_timestamps)?;
             }
+            if options.sync_data {
+                guard.file_mut().sync_data()?;
+            }
             guard.close()
         }
         #[cfg(not(any(unix, windows)))]
@@ -626,6 +636,9 @@ impl History {
             let mut file = file;
             for entry in self.entries.iter().skip(from) {
                 write_entry(&mut file, entry, write_timestamps)?;
+            }
+            if options.sync_data {
+                file.sync_data()?;
             }
             close_file(file)
         }

@@ -284,9 +284,10 @@ pub enum HistoryHomeUnsetPolicy {
     NoFile,
 }
 
-/// Missing-destination policy for history-file appends. Defaults to creating
-/// missing destinations. See [`History::append_file_with_options`] for locking
-/// and durability semantics.
+/// Missing-destination and sync policy for history-file appends. Defaults to
+/// creating missing destinations without requesting file synchronization.
+/// See [`History::append_file_with_options`] for locking and synchronization
+/// semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryAppendOptions {
     /// Create a missing destination, even when no entries are selected (default:
@@ -295,12 +296,20 @@ pub struct HistoryAppendOptions {
     /// only the pinned GNU History 8.3 missing-path count-0 and count-1 fixtures,
     /// not a general GNU compatibility guarantee.
     pub create_missing: bool,
+    /// Request [`std::fs::File::sync_data`] after writes and before the append
+    /// lock is released (before close on targets without that lock; default:
+    /// `false`). Platform semantics apply: file metadata may remain
+    /// unsynchronized, and the parent directory is not synchronized. This does
+    /// not make appends crash-atomic or guarantee that a new path survives a
+    /// crash.
+    pub sync_data: bool,
 }
 
 impl Default for HistoryAppendOptions {
     fn default() -> Self {
         Self {
             create_missing: true,
+            sync_data: false,
         }
     }
 }

@@ -1677,6 +1677,7 @@ fn append_file_missing_path_policy_with_or_without_entries() {
     assert!(HistoryAppendOptions::default().create_missing);
     let options = HistoryAppendOptions {
         create_missing: false,
+        sync_data: false,
     };
     for (from, expected) in [(0, &b"alpha\n"[..]), (1, &b""[..])] {
         let path = dir.path().join(format!("history-{from}"));
@@ -1707,11 +1708,37 @@ fn append_file_missing_path_policy_with_or_without_entries() {
 }
 
 #[test]
+fn append_file_sync_data_option_defaults_off_and_writes_through() {
+    assert!(!HistoryAppendOptions::default().sync_data);
+    let dir = tempfile::tempdir().unwrap();
+    let mut history = History::new();
+    history.push("alpha");
+    history.push("beta");
+    let default_path = dir.path().join("default");
+    history.append_file(&default_path, 0).unwrap();
+    assert_eq!(fs::read(&default_path).unwrap(), b"alpha\nbeta\n");
+    let synced_path = dir.path().join("synced");
+    let options = HistoryAppendOptions {
+        create_missing: true,
+        sync_data: true,
+    };
+    history
+        .append_file_with_options(&synced_path, 0, options)
+        .unwrap();
+    assert_eq!(fs::read(&synced_path).unwrap(), b"alpha\nbeta\n");
+    history
+        .append_file_with_timestamps_and_options(&synced_path, 1, false, options)
+        .unwrap();
+    assert_eq!(fs::read(&synced_path).unwrap(), b"alpha\nbeta\nbeta\n");
+}
+
+#[test]
 fn append_new_missing_path_failure_preserves_boundary_and_timestamp_selection() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     let options = HistoryAppendOptions {
         create_missing: false,
+        sync_data: false,
     };
     let mut history = History::new();
     history.push("alpha");
@@ -1757,6 +1784,7 @@ fn append_file_options_preserve_existing_wider_file_mode() {
             "existing-only",
             HistoryAppendOptions {
                 create_missing: false,
+                sync_data: false,
             },
         ),
     ] {

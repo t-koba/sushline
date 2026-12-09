@@ -1130,10 +1130,15 @@ existing single-quoted spelling for filenames with line feeds are unchanged.
   than reproducing GNU's update mechanism. On Unix and Windows, concurrent
   Sushline appends to the same opened file are serialized across threads and
   processes. This coordinates Sushline append calls, not unrelated writers.
-  Appends are not crash-atomic or durable and do not call fsync. Multiline,
-  range, and NUL-handling policies are configurable; ranged imports default to
-  the pinned GNU 8.3 patch-level-6 edge matrix with an explicit Sushline
-  opt-out (see the History API and tests for details). A present
+  Appends are not crash-atomic; by default they do not request file
+  synchronization. Setting `HistoryAppendOptions::sync_data` requests
+  `File::sync_data()` after writes and before the append lock is released
+  (before close on other targets). Platform semantics apply: file metadata may
+  remain unsynchronized, and the parent directory is not synchronized. The
+  request does not guarantee crash durability for a newly created path.
+  Multiline, range, and NUL-handling policies are configurable; ranged imports
+  default to the pinned GNU 8.3 patch-level-6 edge matrix, with an explicit
+  Sushline opt-out (see the History API and tests for details). A present
   `HOME` takes precedence; when it is missing on Windows, default history
   paths use `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH`. If no source is
   available, the path can be relative; GNU equivalence is not claimed for

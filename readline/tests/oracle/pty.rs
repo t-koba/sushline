@@ -3415,8 +3415,8 @@ fn linux_process_stopped(pid: u32) -> bool {
 
 /// Resizes the PTY while SIGWINCH is ignored, optionally stopping and
 /// continuing the child with SIGSTOP/SIGCONT, then captures a geometry-sensitive
-/// cursor movement before accepting. A paired no-signal control lets the pinned
-/// Bash oracle determine whether the external stop/continue changes geometry.
+/// cursor movement before accepting. Paired no-signal controls for each editor
+/// separate the external stop/continue path from ordinary resize/redraw handling.
 /// Ctrl-L redraws the line and Ctrl-A moves to the prompt; this cursor movement
 /// exposes editor geometry even though the physical terminal wraps printed bytes
 /// at its new width. BEL/Enter delimit the frame without relying on output

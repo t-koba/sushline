@@ -1467,17 +1467,18 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
     }
 }
 
-/// Compare the Readline 8.3-p6 cursor geometry after an external SIGSTOP/SIGCONT.
+/// Measure editor geometry after external SIGSTOP/SIGCONT against no-signal
+/// controls for pinned GNU Bash and Sushline.
 ///
-/// SIGWINCH is ignored and verified while the read is active, so resize cannot
-/// refresh dimensions through the ordinary signal path. A paired no-signal
-/// control and the pinned Bash result establish whether this external
-/// stop/continue changes editor geometry; the test does not presume a refresh.
-/// The terminal itself wraps printed text at its physical width, so a cursor
-/// movement—not visible line wrapping—makes editor geometry observable.
+/// SIGWINCH is ignored and verified while each read is active. The paired
+/// controls distinguish a stop/continue effect from each editor's ordinary
+/// resize/redraw handling; they also avoid presuming that exact compatibility
+/// requires retaining stale geometry. The terminal wraps printed text at its
+/// physical width, so cursor movement—not visible line wrapping—makes editor
+/// geometry observable.
 #[cfg(target_os = "linux")]
 #[test]
-fn bash_and_sushline_match_geometry_after_external_sigstop_sigcont() {
+fn bash_and_sushline_measure_geometry_after_external_sigstop_sigcont() {
     use super::host::require_oracle_host;
     use super::host_readline::{MEASURED_RELEASE, host_carries};
     use super::screen::Screen;
@@ -1554,11 +1555,21 @@ fn bash_and_sushline_match_geometry_after_external_sigstop_sigcont() {
         &position_keys,
         true,
     );
+    let (sush_control_frame, sush_control_output) = run_pty_resume_resize_checkpoint(
+        sushline(),
+        "P>",
+        partial,
+        wide,
+        narrow,
+        &position_keys,
+        false,
+    );
 
     for (editor, output) in [
         ("Bash after SIGCONT", &bash_output),
         ("Bash control", &bash_control_output),
         ("Sushline after SIGCONT", &sush_output),
+        ("Sushline control", &sush_control_output),
     ] {
         assert_eq!(
             accepted_line(output).as_deref(),
@@ -1575,6 +1586,7 @@ fn bash_and_sushline_match_geometry_after_external_sigstop_sigcont() {
     let bash_cursor = cursor(&bash_frame);
     let control_cursor = cursor(&bash_control_frame);
     let sushline_cursor = cursor(&sush_frame);
+    let sushline_control_cursor = cursor(&sush_control_frame);
     assert_eq!(
         control_cursor,
         (1, 2),
@@ -1585,7 +1597,12 @@ fn bash_and_sushline_match_geometry_after_external_sigstop_sigcont() {
         "external SIGSTOP/SIGCONT must match the pinned Bash no-signal control for this setup: {bash_output:?}"
     );
     assert_eq!(
-        sushline_cursor, bash_cursor,
-        "Sushline must match GNU Readline after SIGCONT: {sush_output:?}"
+        sushline_control_cursor,
+        (0, 2),
+        "Sushline redraw should use current PTY geometry even with SIGWINCH ignored: {sush_control_output:?}"
+    );
+    assert_eq!(
+        sushline_cursor, sushline_control_cursor,
+        "external SIGSTOP/SIGCONT should not change Sushline's ordinary redraw geometry: {sush_output:?}"
     );
 }

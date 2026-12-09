@@ -443,6 +443,18 @@ cursor position and verifies the accepted byte against the pinned Bash/Readline
 8.3 patch-level-6 host. It covers only that fixed in-range tab stop and wrapped
 prompt. The built-in terminal sends diagnostics to stderr.
 
+A [Linux PTY fixture](readline/tests/oracle/display.rs) ignores `SIGWINCH`,
+resizes while the editor is active, and measures cursor geometry with an
+editor-calculated move after an external `SIGSTOP`/`SIGCONT`. On the pinned Bash
+5.3 / Readline 8.3-p6 host (library source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`), Bash's
+no-signal and resumed controls both ended at `(1, 2)`, while Sushline's resumed
+redraw ended at `(0, 2)`. The fixture compares no-signal controls for both
+editors to distinguish ordinary redraw geometry from a stop/continue effect.
+This records only that bounded Linux PTY behavior, not shell-managed job
+control or other platforms; Sushline keeps its current-size redraw rather than
+being changed to reproduce GNU's stale cursor.
+
 A guarded Readline 8.3-p6 fixture ([driver](.github/scripts/readline-meta-key-mode.py))
 pins one meta-key-mode runtime observation on the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l`
 entry. With keypad/bracketed paste off, GNU Readline emits exactly

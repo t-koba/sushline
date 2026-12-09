@@ -738,8 +738,6 @@ fn symlink_target_di_fallback_color_code(colors: &str) -> Option<String> {
 fn directory_class_fallback_color_code(
     kind: &str,
     colors: &str,
-    replacement: &[u8],
-    path: Option<&Path>,
     is_target: bool,
 ) -> Option<String> {
     // Shared GNU Readline 8.3 p6 `tw`/`ow`/`st` fallback for direct
@@ -777,18 +775,15 @@ fn directory_class_fallback_color_code(
             }
             return Some(directory_di_or_builtin_color_code(colors));
         }
-        // Measured GNU Readline 8.3 p6 `ow`/`st` empty entries fall back
-        // to configured `di` before the matching `*.txt` suffix. Keep the
-        // previous suffix path when `di` is absent, which is unmeasured.
+        // Pinned GNU Readline 8.3 p6 `ow`/`st` empty entries fall back to
+        // `di` or the built-in directory style before matching suffixes,
+        // including when `di` is absent.
         // `ln=target` directory targets ignore the visible-name suffix and
         // fall straight to `di` or its built-in style.
         if is_target {
             return symlink_target_di_fallback_color_code(colors);
         }
-        let name = filename_display_name(replacement);
-        return ls_color_type_code(colors, "di")
-            .or_else(|| ls_color_code_from_spec(&name, path, "di", colors))
-            .or_else(|| Some("01;34".to_string()));
+        return Some(directory_di_or_builtin_color_code(colors));
     }
     // Pinned GNU Readline 8.3 p6 uses the built-in special-directory
     // styles before the measured `*.txt` suffix when the class is absent.
@@ -838,7 +833,7 @@ pub(super) fn filename_ls_color_code(
         }
     };
     if matches!(kind, "tw" | "ow" | "st") {
-        return directory_class_fallback_color_code(kind, colors, replacement, path, false);
+        return directory_class_fallback_color_code(kind, colors, false);
     }
     if kind == "di" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
         // Pinned GNU Readline 8.3 p6 selects a filesystem directory's `di`
@@ -918,13 +913,7 @@ pub(super) fn filename_ls_color_code(
             return Some(suffix);
         }
         if matches!(target_kind, "tw" | "ow" | "st") {
-            return directory_class_fallback_color_code(
-                target_kind,
-                colors,
-                replacement,
-                path,
-                true,
-            );
+            return directory_class_fallback_color_code(target_kind, colors, true);
         }
         if target_kind == "su" {
             let color = filesystem_setuid_color_code(colors, false);

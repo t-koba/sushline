@@ -2130,13 +2130,23 @@ def run(harness):
                 colors, "ow/st reset values", collect_mismatches=True,
             )
 
-        # Measure empty `ow`/`st` with no `di` before a matching suffix;
-        # collect pinned GNU/Sushline SGR differences before failing the matrix.
-        for colors in ("ow=:st=:*.txt=32",):
+        # Pinned GNU 8.3 p6 uses the built-in directory style when empty
+        # `ow`/`st` entries have no `di`, ahead of a matching suffix.
+        for colors, expected_styles in (
+            (
+                "ow=:st=:*.txt=32",
+                {
+                    "match-plain.txt": "01;34",
+                    "match-ow.txt": "01;34",
+                    "match-st.txt": "01;34",
+                    "match-file.txt": "32",
+                },
+            ),
+        ):
             measure_directory_color_case(
                 empty_ow_st_suffix_case, empty_ow_st_suffix_dirs,
                 empty_ow_st_suffix_files, colors,
-                "ow/st empty values without di", collect_mismatches=True,
+                "ow/st empty values without di", expected_styles=expected_styles,
             )
 
         # Measured reset-valued `tw` directory fallback against a `.txt`

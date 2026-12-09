@@ -172,6 +172,8 @@ With `LS_COLORS='di=34:tw=32:ow=33:st=35'`, a paired [Linux fixture](.github/scr
 
 A paired fallback probe finds that absent `tw`/`ow`/`st` entries keep GNU's built-in styles `30;42`, `34;42`, and `37;44` even with `LS_COLORS='di=36'`. With measured mixed maps, empty `tw` uses `ow=33`, then `st=35` when `ow` is also empty. `LS_COLORS='di=36:tw='` uses built-in `34;42` for mode `1777`, with `36` for `0755`, `34;42` for `0777`, and `37;44` for `1700`; `LS_COLORS='di=36:tw=:ow='` uses built-in `37;44` for `1777`, with `36` for `0755` and `0777` and `37;44` for `1700`. An all-empty `tw`/`ow`/`st` map falls back to `di=36`; empty `LS_COLORS` uses `01;34` for plain directories and the built-in special styles.
 
+For the measured reset-valued `ow=0` and `st=00` maps, GNU treats the class as inactive and selects configured `di`, or built-in `01;34` when `di` is absent, before matching `*.txt` suffix colors. Regular files retain suffix style `32`, and directory slashes remain outside the SGR span.
+
 For direct filesystem directory suffix precedence, a paired [Linux fixture](.github/scripts/readline-completion-export-stats.py) compares a mode-`0755` `match-dir.txt`, mode-`01777` `match-sticky.txt`, and regular-file `match-file.txt` under four `LS_COLORS` maps containing `*.txt=32`. GNU Readline 8.3 p6 and Sushline agree:
 
 - `di=36:*.txt=32`: the plain directory uses `36`, the sticky directory uses built-in `30;42` (`tw`), and the file uses suffix style `32`.

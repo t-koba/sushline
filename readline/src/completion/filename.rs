@@ -772,6 +772,13 @@ pub(super) fn filename_ls_color_code(
     };
     if matches!(kind, "tw" | "ow" | "st") {
         if let Some(color) = ls_color_type_code(colors, kind) {
+            if matches!(kind, "ow" | "st") && ls_color_is_reset(&color) {
+                // Pinned GNU treats reset-valued `ow`/`st` as inactive and
+                // falls straight to `di` or its built-in style, before suffixes.
+                return Some(
+                    ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()),
+                );
+            }
             if !color.is_empty() {
                 return Some(color);
             }
@@ -1118,7 +1125,8 @@ fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
 
 fn ls_color_is_reset(value: &str) -> bool {
     // Pinned GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
-    // measured `mh`/`su` paths and special-mode target fallback maps.
+    // measured `mh`/`su` paths, special-mode target fallbacks, and `ow`/`st`
+    // directory classes.
     matches!(value, "0" | "00")
 }
 
@@ -2577,6 +2585,68 @@ mod tests {
                 assert_eq!(
                     filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
                     Some(expected),
+                    "cached {} with LS_COLORS={spec:?}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_special_directory_colors_fall_back_to_di_or_builtin_before_suffix() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ow = dir.path().join("match-ow.txt");
+        let st = dir.path().join("match-st.txt");
+        let file = dir.path().join("match-file.txt");
+        fs::create_dir(&ow).expect("mkdir other-writable fixture");
+        fs::create_dir(&st).expect("mkdir sticky fixture");
+        fs::write(&file, b"").expect("write regular-file fixture");
+        for (path, mode) in [(&ow, 0o777), (&st, 0o1700), (&file, 0o644)] {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                .expect("chmod reset fixture");
+            assert_eq!(
+                fs::metadata(path)
+                    .expect("stat reset fixture")
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode,
+                "{} lost its mode",
+                path.display()
+            );
+        }
+
+        let fixtures = [
+            (ow.as_path(), CompletionFileKind::Directory),
+            (st.as_path(), CompletionFileKind::Directory),
+            (file.as_path(), CompletionFileKind::RegularFile),
+        ];
+        let cases: [(&str, [&str; 3]); 4] = [
+            ("di=36:ow=0:st=35:*.txt=32", ["36", "35", "32"]),
+            ("di=36:ow=33:st=00:*.txt=32", ["33", "36", "32"]),
+            ("di=36:ow=0:st=00:*.txt=32", ["36", "36", "32"]),
+            ("*.txt=32:ow=0:st=00", ["01;34", "01;34", "32"]),
+        ];
+        for (spec, expected) in cases {
+            for ((path, kind), expected) in fixtures.iter().zip(expected.iter()) {
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(*expected),
+                    "{} with LS_COLORS={spec:?}",
+                    path.display()
+                );
+                let metadata = FilenameMetadata::Filesystem {
+                    path: path.to_path_buf(),
+                    kind: *kind,
+                    alias: false,
+                };
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                    Some(*expected),
                     "cached {} with LS_COLORS={spec:?}",
                     path.display()
                 );

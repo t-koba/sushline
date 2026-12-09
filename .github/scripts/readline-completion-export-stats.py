@@ -1956,7 +1956,7 @@ def run(harness):
         }
         def measure_directory_color_case(
             case, directory_names, file_names, colors, label_prefix,
-            expected_styles=None, collect_mismatches=False,
+            expected_styles=None, collect_mismatches=False, marker="/",
         ):
             def check_or_collect(check, *args, **kwargs):
                 try:
@@ -1982,19 +1982,21 @@ def run(harness):
                 ),
                 expected_library,
             )
+            placement_key = "slash_follows_reset" if marker == "/" else "at_follows_reset"
+            placement_desc = "slash" if marker == "/" else repr(marker)
             check_or_collect(
                 check_gnu_colored_listing,
-                gnu_stdout, directory_names, "/", gnu_label, colors,
+                gnu_stdout, directory_names, marker, gnu_label, colors,
                 expected_styles=expected_styles,
                 expected_unmarked=file_names,
             )
             gnu_styles = {}
             for name in directory_names + file_names:
                 style = filename_sgr_style(gnu_stdout, name)
-                slash = filename_marker_follows_reset(gnu_stdout, name, "/")
+                placed = filename_marker_follows_reset(gnu_stdout, name, marker)
                 require_or_collect(
-                    slash == (name in directory_names),
-                    f"{gnu_label}: unexpected slash placement for {name}",
+                    placed == (name in directory_names),
+                    f"{gnu_label}: unexpected {placement_desc} placement for {name}",
                 )
                 if name in file_names:
                     require_or_collect(
@@ -2004,7 +2006,7 @@ def run(harness):
                 gnu_styles[name] = style
                 print(
                     f"{gnu_label}: {name} SGR={style!r} "
-                    f"slash_follows_reset={slash!r}"
+                    f"{placement_key}={placed!r}"
                 )
 
             sushline_label = f"Sushline (colored stats; {label_prefix} {colors})"
@@ -2014,20 +2016,20 @@ def run(harness):
             )
             check_or_collect(
                 check_sushline_colored_listing,
-                sushline_stdout, directory_names, "/", sushline_label,
+                sushline_stdout, directory_names, marker, sushline_label,
                 expected_styles=None if collect_mismatches else gnu_styles,
                 expected_unmarked=file_names,
             )
             for name in directory_names + file_names:
                 style = filename_sgr_style(sushline_stdout, name)
-                slash = filename_marker_follows_reset(sushline_stdout, name, "/")
+                placed = filename_marker_follows_reset(sushline_stdout, name, marker)
                 require_or_collect(
                     style == gnu_styles[name],
                     f"{sushline_label}: {name} SGR {style!r} differs from GNU {gnu_styles[name]!r}",
                 )
                 require_or_collect(
-                    slash == (name in directory_names),
-                    f"{sushline_label}: unexpected slash placement for {name}",
+                    placed == (name in directory_names),
+                    f"{sushline_label}: unexpected {placement_desc} placement for {name}",
                 )
                 if name in file_names:
                     require_or_collect(
@@ -2036,7 +2038,7 @@ def run(harness):
                     )
                 print(
                     f"{sushline_label}: {name} SGR={style!r} "
-                    f"slash_follows_reset={slash!r}"
+                    f"{placement_key}={placed!r}"
                 )
 
         for colors, expected_styles in ow_st_suffix_styles.items():
@@ -2098,6 +2100,49 @@ def run(harness):
             measure_directory_color_case(
                 tw_suffix_case, tw_suffix_dirs, tw_suffix_files,
                 colors, "tw reset values", collect_mismatches=True,
+            )
+
+        # Bounded ln=target oracle for reset-valued tw/ow/st directory targets
+        # behind visible `.txt` symlink names. Derive per-link styles from
+        # pinned GNU and collect mismatches so CI retains complete evidence.
+        ln_tw_suffix_case = root / "ln-target-tw-reset-suffix"
+        ln_tw_suffix_case.mkdir()
+        for name, mode in (
+            ("target-tw", 0o1777),
+            ("target-ow", 0o0777),
+            ("target-st", 0o1700),
+        ):
+            target = ln_tw_suffix_case / name
+            target.mkdir()
+            target.chmod(mode)
+        ln_tw_suffix_targets = {
+            "match-tw.txt": "target-tw",
+            "match-ow.txt": "target-ow",
+            "match-st.txt": "target-st",
+        }
+        for name, target in ln_tw_suffix_targets.items():
+            (ln_tw_suffix_case / name).symlink_to(target)
+        for name, mode in (
+            ("target-tw", 0o1777),
+            ("target-ow", 0o0777),
+            ("target-st", 0o1700),
+        ):
+            require(
+                stat.S_IMODE((ln_tw_suffix_case / name).stat().st_mode) == mode,
+                f"ln=target tw suffix fixture {name} does not carry mode {mode:04o}",
+            )
+        ln_tw_suffix_names = tuple(ln_tw_suffix_targets)
+        ln_tw_reset_colors = (
+            "ln=target:di=36:tw=0:ow=33:st=35:*.txt=32",
+            "ln=target:di=36:tw=00:ow=:st=35:*.txt=32",
+            "ln=target:di=36:tw=0:ow=00:st=00:*.txt=32",
+            "ln=target:*.txt=32:tw=0:ow=00:st=00",
+        )
+        for colors in ln_tw_reset_colors:
+            measure_directory_color_case(
+                ln_tw_suffix_case, ln_tw_suffix_names, (),
+                colors, "ln=target tw reset values", marker="@",
+                collect_mismatches=True,
             )
 
         if matrix_errors:

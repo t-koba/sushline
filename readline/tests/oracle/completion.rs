@@ -13035,3 +13035,180 @@ fn bash_readline_and_sushline_measure_multihardlink_colors() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_measure_inactive_setid_ln_target_colors() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Inactive set-ID ln=target colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, mode) in [
+        ("target-0644", 0o644),
+        ("target-04644", 0o4644),
+        ("target-02644", 0o2644),
+        ("target-06644", 0o6644),
+        ("target-0755", 0o755),
+        ("target-04755", 0o4755),
+        ("target-02755", 0o2755),
+        ("target-06755", 0o6755),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, b"").expect("write set-ID target");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod set-ID target");
+        let actual = fs::metadata(&path)
+            .expect("stat set-ID target")
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(actual, mode, "set-ID target {name} lost its mode");
+    }
+    fs::write(dir.path().join("match-regular.txt"), b"").expect("write control");
+    for (link, target) in [
+        ("match-plain-target.txt", "target-0644"),
+        ("match-suid-plain.txt", "target-04644"),
+        ("match-sgid-plain.txt", "target-02644"),
+        ("match-both-plain.txt", "target-06644"),
+        ("match-plain-exec.txt", "target-0755"),
+        ("match-suid-exec.txt", "target-04755"),
+        ("match-sgid-exec.txt", "target-02755"),
+        ("match-both-exec.txt", "target-06755"),
+    ] {
+        symlink(target, dir.path().join(link)).expect("link fixture");
+    }
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999\nset colored-stats on\nset visible-stats on";
+    // Pinned GNU Readline 8.3 p6 matrix for ln=target regular-file targets:
+    // active su/sg win for the matching set-ID bit (both bits use su);
+    // with empty or reset su/sg, non-executable set-ID links use the
+    // regular-file .txt suffix color like the control, while executable
+    // set-ID links fall back to ex.
+    let cases = [
+        (
+            "active su/sg",
+            "ln=target:fi=34:ex=35:*.txt=32:su=31:sg=33",
+            [
+                ("match-regular.txt", "32"),
+                ("match-plain-target.txt", "32"),
+                ("match-suid-plain.txt", "31"),
+                ("match-sgid-plain.txt", "33"),
+                ("match-both-plain.txt", "31"),
+                ("match-plain-exec.txt", "35"),
+                ("match-suid-exec.txt", "31"),
+                ("match-sgid-exec.txt", "33"),
+                ("match-both-exec.txt", "31"),
+            ],
+        ),
+        (
+            "empty su/sg",
+            "ln=target:fi=34:ex=35:*.txt=32:su=:sg=",
+            [
+                ("match-regular.txt", "32"),
+                ("match-plain-target.txt", "32"),
+                ("match-suid-plain.txt", "32"),
+                ("match-sgid-plain.txt", "32"),
+                ("match-both-plain.txt", "32"),
+                ("match-plain-exec.txt", "35"),
+                ("match-suid-exec.txt", "35"),
+                ("match-sgid-exec.txt", "35"),
+                ("match-both-exec.txt", "35"),
+            ],
+        ),
+        (
+            "reset su/sg",
+            "ln=target:fi=34:ex=35:*.txt=32:su=0:sg=00",
+            [
+                ("match-regular.txt", "32"),
+                ("match-plain-target.txt", "32"),
+                ("match-suid-plain.txt", "32"),
+                ("match-sgid-plain.txt", "32"),
+                ("match-both-plain.txt", "32"),
+                ("match-plain-exec.txt", "35"),
+                ("match-suid-exec.txt", "35"),
+                ("match-sgid-exec.txt", "35"),
+                ("match-both-exec.txt", "35"),
+            ],
+        ),
+    ];
+
+    for (case, colors, expected_styles) in cases {
+        let env = [("LS_COLORS", colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        let bash_rows = visible_completion_listing_tokens(&bash, &listing_prompt, 80);
+        let sushline_rows = visible_completion_listing_tokens(&sushline, &listing_prompt, 80);
+        assert_eq!(
+            sushline_rows, bash_rows,
+            "complete inactive set-ID listing parity for {case}: {bash:?} vs {sushline:?}"
+        );
+        let mut listed: Vec<String> = bash_rows.into_iter().flatten().collect();
+        listed.sort();
+        let mut expected_tokens: Vec<String> = expected_styles
+            .iter()
+            .map(|(name, _)| {
+                if *name == "match-regular.txt" {
+                    (*name).to_owned()
+                } else {
+                    format!("{name}@")
+                }
+            })
+            .collect();
+        expected_tokens.sort();
+        assert_eq!(
+            listed, expected_tokens,
+            "complete inactive set-ID listing for {case}: {bash:?}"
+        );
+        for (implementation, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            for (name, style) in expected_styles {
+                let colored = format!("\x1b[{style}m{name}\x1b[0m");
+                assert_eq!(
+                    output.matches(&colored).count(),
+                    1,
+                    "expected exactly one {colored:?} for {implementation}, {case}: {output:?}"
+                );
+                if name == "match-regular.txt" {
+                    assert!(
+                        !output.contains(&format!("{name}@")),
+                        "regular-file control must not carry a symlink marker ({implementation}, {case}): {output:?}"
+                    );
+                    continue;
+                }
+                let after = output
+                    .split_once(&colored)
+                    .unwrap_or_else(|| {
+                        panic!("missing {colored:?} for {implementation}, {case}: {output:?}")
+                    })
+                    .1;
+                assert!(
+                    after
+                        .strip_prefix("\x1b[K")
+                        .unwrap_or(after)
+                        .starts_with('@'),
+                    "the symlink marker must follow the reset, outside colored text ({implementation}, {case}): {output:?}"
+                );
+                assert!(
+                    !output.contains(&format!("\x1b[{style}m{name}@\x1b[0m")),
+                    "the symlink marker must not be colored ({implementation}, {case}): {output:?}"
+                );
+            }
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected_line.as_str()),
+                "accepted line for {implementation}, {case}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "accepted line differs for {case}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+}

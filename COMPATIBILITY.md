@@ -40,10 +40,11 @@ conditionals, includes, and reloads. Unknown variables and rejected values are
 reported without stopping later valid settings from applying. Inputrc is read
 as bytes. The pinned GNU Readline 8.3-p6 oracle (source SHA-256
 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`) shows
-that a CRLF-terminated
-`set show-all-if-ambiguous on` does not satisfy a following LF
-`$if show-all-if-ambiguous = on`, unlike the LF control; Sushline matches this
-boolean case. This narrow result does not imply general CRLF support.
+that in a bounded four-case matrix, CRLF `set show-all-if-ambiguous on` and
+`set bell-style visible` do not satisfy their following LF `$if` conditions,
+unlike their LF controls; Sushline matches these boolean and enum cases. The
+tested `history-size` numeric and `comment-begin` quoted cases also agree with
+GNU. This narrow matrix does not imply general CRLF support.
 
 ### Completion
 

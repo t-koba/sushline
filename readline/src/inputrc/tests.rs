@@ -1239,6 +1239,36 @@ fn crlf_boolean_set_values_do_not_select_lf_conditions() {
 }
 
 #[test]
+fn crlf_bell_style_enum_does_not_select_lf_condition() {
+    for (ending, selected) in [("\r\n", false), ("\n", true)] {
+        let inputrc = format!(
+            "set bell-style visible{ending}$if bell-style = visible\n\"\\C-o\": \"M\"\n$endif\n"
+        );
+        let config = Config::default();
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+
+        let expected_binding = if selected {
+            KeyBinding::Macro(b"M".to_vec())
+        } else {
+            KeyBinding::NamedCommand("operate-and-get-next".to_string())
+        };
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&expected_binding),
+            "{inputrc:?}"
+        );
+        assert_eq!(
+            variables["bell-style"],
+            if selected { "visible" } else { "audible" }
+        );
+    }
+}
+
+#[test]
 fn crlf_backward_char_binding_unbinds_unlike_lf() {
     for (inputrc, expected) in [
         ("\"\\C-o\": backward-char\r\n", None),

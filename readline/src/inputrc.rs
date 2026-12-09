@@ -893,11 +893,12 @@ fn is_single_quoted(value: &str) -> bool {
 }
 
 fn trim_set_value<'a>(name: &str, value: &'a str) -> &'a str {
-    // GNU Readline keeps CR as part of boolean set values on CRLF inputrc lines.
-    let boolean = READLINE_BOOLEAN_VARIABLES
+    // The pinned 8.3-p6 matrix keeps CR in boolean values and bell-style's enum.
+    let preserve_cr = READLINE_BOOLEAN_VARIABLES
         .iter()
-        .any(|variable| name.eq_ignore_ascii_case(variable));
-    value.trim_matches(|c: char| c.is_whitespace() && !(c == '\r' && boolean))
+        .any(|variable| name.eq_ignore_ascii_case(variable))
+        || name.eq_ignore_ascii_case("bell-style");
+    value.trim_matches(|c: char| c.is_whitespace() && !(c == '\r' && preserve_cr))
 }
 
 fn normalize_variable_value(name: &str, value: &str) -> Option<String> {

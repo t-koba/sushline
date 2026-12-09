@@ -711,6 +711,44 @@ def run(harness):
             (setgid_links / name).symlink_to(target)
         setgid_names = tuple(setgid_links_by_name)
 
+        setid_mode_links = root / "ln-target-setid-mode-bits"
+        setid_mode_links.mkdir()
+        setid_mode_targets = {
+            "target-plain-exec": 0o755,
+            "target-plain-restricted-exec": 0o750,
+            "target-plain-nonexec": 0o644,
+            "target-setuid-exec": 0o4755,
+            "target-setuid-restricted-exec": 0o4750,
+            "target-setuid-nonexec": 0o4644,
+            "target-setgid-exec": 0o2755,
+            "target-setgid-restricted-exec": 0o2750,
+            "target-both-exec": 0o6755,
+            "target-both-restricted-exec": 0o6750,
+        }
+        for target_name, mode in setid_mode_targets.items():
+            target = setid_mode_links / target_name
+            target.touch()
+            target.chmod(mode)
+            require(
+                stat.S_IMODE(target.stat().st_mode) == mode,
+                f"set-ID target {target_name} does not carry mode {mode:04o}",
+            )
+        setid_mode_links_by_name = {
+            "match-plain-exec-target": "target-plain-exec",
+            "match-plain-restricted-exec-target": "target-plain-restricted-exec",
+            "match-plain-nonexec-target": "target-plain-nonexec",
+            "match-setuid-exec-target": "target-setuid-exec",
+            "match-setuid-restricted-exec-target": "target-setuid-restricted-exec",
+            "match-setuid-nonexec-target": "target-setuid-nonexec",
+            "match-setgid-exec-target": "target-setgid-exec",
+            "match-setgid-restricted-exec-target": "target-setgid-restricted-exec",
+            "match-both-exec-target": "target-both-exec",
+            "match-both-restricted-exec-target": "target-both-restricted-exec",
+        }
+        for name, target in setid_mode_links_by_name.items():
+            (setid_mode_links / name).symlink_to(target)
+        setid_mode_names = tuple(setid_mode_links_by_name)
+
         # Measure target modes and fallback maps against pinned GNU before
         # running paired Sushline assertions; record every GNU SGR in the log.
         sticky_names = ("match-sticky-target", "match-plain-dir-target")
@@ -810,6 +848,12 @@ def run(harness):
                 "ln=target:ex=35:sg=0:su=33",
                 setgid_links,
                 setgid_names,
+            ),
+            (
+                "set-ID target mode-bit classification",
+                "ln=target:su=31:sg=33:ex=35:fi=34",
+                setid_mode_links,
+                setid_mode_names,
             ),
             (
                 "special executable target fallback, empty ex",

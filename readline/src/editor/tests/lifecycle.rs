@@ -2391,6 +2391,15 @@ fn isearch_termination_uses_the_selected_folded_byte_offset() {
     assert!(matches!(outcome, EditorOutcome::Continue));
     assert!(remainder.is_empty());
     assert_eq!(state.buffer.as_bytes(), "Ä x !ÄLPHA".as_bytes());
+
+    let (outcome, remainder, _) = line
+        .dispatch_input_bytes(&mut state, b"\r", &mut ())
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        EditorOutcome::Accepted(accepted) if accepted == "Ä x !ÄLPHA".as_bytes()
+    ));
+    assert!(remainder.is_empty());
 }
 
 /// A search can select an occurrence in a history entry whose live buffer was

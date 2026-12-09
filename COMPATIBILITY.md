@@ -355,8 +355,16 @@ these ASCII-query cases do not establish Unicode folding. The `History` API
 also provides timestamp metadata and stifling (an entry cap). Its explicit
 case-insensitive byte-search
 helper folds ASCII only; it is separate from the editor's `search-ignore-case`
-setting. Public tests: [backend contract](history/tests/backend.rs) and
-[editor integration](readline/tests/history.rs).
+setting. On targets with POSIX locale APIs, the editor uses the active UTF-8
+`LC_CTYPE` for one-to-one lowercase matching of valid UTF-8; this is not full
+Unicode case folding. Pinned GNU Readline 8.3-p6 `C.UTF-8` fixtures cover
+`Ä`/`ä` search and show that `ß` does not match `ss` (or vice versa). Invalid
+UTF-8 inputs retain byte-oriented ASCII fallback. Targets without POSIX locale
+APIs also use ASCII-only byte folding for this setting, so non-ASCII
+case-insensitive search is not established there. Public tests:
+[backend contract](history/tests/backend.rs) and
+[editor integration](readline/tests/history.rs); pinned editor comparisons are
+in [oracle history tests](readline/tests/oracle/history.rs).
 
 The history expander supports event and word designators, modifiers, quick
 substitution, and print-only results. `HistoryExpansionState` retains search and

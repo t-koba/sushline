@@ -1476,7 +1476,12 @@ def run(harness):
             (
                 "di=36:tw=:st=35",
                 "empty tw with ow absent and st configured",
-                None,
+                {
+                    "match-plain": "36",
+                    "match-tw": "34;42",
+                    "match-ow": "34;42",
+                    "match-st": "35",
+                },
             ),
         ):
             gnu_probe_label = (
@@ -1932,6 +1937,32 @@ def run(harness):
         )
         ow_st_suffix_dirs = ("match-ow.txt", "match-st.txt")
         ow_st_suffix_files = ("match-file.txt",)
+
+        # Separate plain-directory control for the no-`di` empty-class probe.
+        empty_ow_st_suffix_case = root / "ow-st-empty-without-di"
+        empty_ow_st_suffix_case.mkdir()
+        for name, mode in (
+            ("match-plain.txt", 0o755),
+            ("match-ow.txt", 0o777),
+            ("match-st.txt", 0o1700),
+        ):
+            (empty_ow_st_suffix_case / name).mkdir()
+            (empty_ow_st_suffix_case / name).chmod(mode)
+        (empty_ow_st_suffix_case / "match-file.txt").touch()
+        (empty_ow_st_suffix_case / "match-file.txt").chmod(0o644)
+        for name, mode in (
+            ("match-plain.txt", 0o755),
+            ("match-ow.txt", 0o777),
+            ("match-st.txt", 0o1700),
+            ("match-file.txt", 0o644),
+        ):
+            require(
+                stat.S_IMODE((empty_ow_st_suffix_case / name).stat().st_mode) == mode,
+                f"empty ow/st fixture {name} does not carry mode {mode:04o}",
+            )
+        empty_ow_st_suffix_dirs = ("match-plain.txt", "match-ow.txt", "match-st.txt")
+        empty_ow_st_suffix_files = ("match-file.txt",)
+
         ow_st_suffix_styles = {
             "di=36:ow=33:st=35:*.txt=32": {
                 "match-ow.txt": "33",
@@ -2059,6 +2090,15 @@ def run(harness):
             measure_directory_color_case(
                 ow_st_suffix_case, ow_st_suffix_dirs, ow_st_suffix_files,
                 colors, "ow/st reset values", collect_mismatches=True,
+            )
+
+        # Measure empty `ow`/`st` with no `di` before a matching suffix;
+        # collect pinned GNU/Sushline SGR differences before failing the matrix.
+        for colors in ("ow=:st=:*.txt=32",):
+            measure_directory_color_case(
+                empty_ow_st_suffix_case, empty_ow_st_suffix_dirs,
+                empty_ow_st_suffix_files, colors,
+                "ow/st empty values without di", collect_mismatches=True,
             )
 
         # Measured reset-valued `tw` directory fallback against a `.txt`

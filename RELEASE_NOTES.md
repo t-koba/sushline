@@ -30,3 +30,4 @@ Filename completion now colors hard-linked regular files with `mh` ahead of the 
 
 Colored completion now documents the measured GNU Readline 8.3-p6 behavior for a Linux capability-carrying executable: it keeps its `ex` style instead of the configured `ca` style.
 Filename completion now treats reset-valued Unix filesystem `ow`/`st` colors (`0`/`00`) as inactive, falling back to `di` or built-in `01;34` before suffix colors, matching the measured GNU Readline 8.3-p6 maps.
+With filename completion and `colored-stats on`, reset-valued `tw` directory colors now fall through to active `ow`, `st`, then `di` or built-in directory color before suffix styles, matching the measured GNU Readline 8.3-p6 maps.

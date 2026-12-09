@@ -174,6 +174,8 @@ A paired fallback probe finds that absent `tw`/`ow`/`st` entries keep GNU's buil
 
 For the measured reset-valued `ow=0` and `st=00` maps, GNU treats the class as inactive and selects configured `di`, or built-in `01;34` when `di` is absent, before matching `*.txt` suffix colors. Regular files retain suffix style `32`, and directory slashes remain outside the SGR span.
 
+The measured reset-valued `tw` maps likewise fall through: `tw=0` uses `ow=33`, `tw=00` with empty `ow` uses `st=35`, reset `ow`/`st` then use `di=36`, and with no `di` the directories use built-in `01;34` ahead of `*.txt=32`. The file remains `32`, the slash stays outside the SGR span, and both implementations accept `probe ./mat`.
+
 For direct filesystem directory suffix precedence, a paired [Linux fixture](.github/scripts/readline-completion-export-stats.py) compares a mode-`0755` `match-dir.txt`, mode-`01777` `match-sticky.txt`, and regular-file `match-file.txt` under four `LS_COLORS` maps containing `*.txt=32`. GNU Readline 8.3 p6 and Sushline agree:
 
 - `di=36:*.txt=32`: the plain directory uses `36`, the sticky directory uses built-in `30;42` (`tw`), and the file uses suffix style `32`.

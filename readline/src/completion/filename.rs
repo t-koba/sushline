@@ -728,10 +728,10 @@ fn filesystem_symlink_target_mode_color_code(colors: &str, mode: u32) -> Option<
 
 fn sticky_directory_fallback_color_code(colors: &str) -> Option<String> {
     match ls_color_type_code(colors, "ow") {
-        Some(ow) if !ow.is_empty() => Some(ow),
+        Some(ow) if !ow.is_empty() && !ls_color_is_reset(&ow) => Some(ow),
         None => Some("34;42".to_string()),
         Some(_) => match ls_color_type_code(colors, "st") {
-            Some(st) if !st.is_empty() => Some(st),
+            Some(st) if !st.is_empty() && !ls_color_is_reset(&st) => Some(st),
             None => Some("37;44".to_string()),
             Some(_) => None,
         },
@@ -772,18 +772,19 @@ pub(super) fn filename_ls_color_code(
     };
     if matches!(kind, "tw" | "ow" | "st") {
         if let Some(color) = ls_color_type_code(colors, kind) {
-            if matches!(kind, "ow" | "st") && ls_color_is_reset(&color) {
+            let reset = ls_color_is_reset(&color);
+            if matches!(kind, "ow" | "st") && reset {
                 // Pinned GNU treats reset-valued `ow`/`st` as inactive and
                 // falls straight to `di` or its built-in style, before suffixes.
                 return Some(
                     ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()),
                 );
             }
-            if !color.is_empty() {
+            if !color.is_empty() && !(kind == "tw" && reset) {
                 return Some(color);
             }
-            // Pinned GNU Readline 8.3 p6 falls from an empty `tw` entry
-            // through `ow` then `st` before using the ordinary `di` class.
+            // Pinned GNU Readline 8.3 p6 falls from an empty or reset-valued
+            // `tw` entry through `ow` then `st` before using ordinary `di`.
             if kind == "tw" {
                 if let Some(color) = sticky_directory_fallback_color_code(colors) {
                     return Some(color);
@@ -1125,8 +1126,7 @@ fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
 
 fn ls_color_is_reset(value: &str) -> bool {
     // Pinned GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
-    // measured `mh`/`su` paths, special-mode target fallbacks, and `ow`/`st`
-    // directory classes.
+    // measured `mh`/`su` paths, target fallbacks, and `tw`/`ow`/`st` classes.
     matches!(value, "0" | "00")
 }
 
@@ -2629,6 +2629,74 @@ mod tests {
             ("di=36:ow=33:st=00:*.txt=32", ["33", "36", "32"]),
             ("di=36:ow=0:st=00:*.txt=32", ["36", "36", "32"]),
             ("*.txt=32:ow=0:st=00", ["01;34", "01;34", "32"]),
+        ];
+        for (spec, expected) in cases {
+            for ((path, kind), expected) in fixtures.iter().zip(expected.iter()) {
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(*expected),
+                    "{} with LS_COLORS={spec:?}",
+                    path.display()
+                );
+                let metadata = FilenameMetadata::Filesystem {
+                    path: path.to_path_buf(),
+                    kind: *kind,
+                    alias: false,
+                };
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                    Some(*expected),
+                    "cached {} with LS_COLORS={spec:?}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_sticky_directory_colors_follow_measured_fallbacks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let tw = dir.path().join("match-tw.txt");
+        let ow = dir.path().join("match-ow.txt");
+        let st = dir.path().join("match-st.txt");
+        let file = dir.path().join("match-file.txt");
+        for path in [&tw, &ow, &st] {
+            fs::create_dir(path).expect("mkdir directory fixture");
+        }
+        fs::write(&file, b"").expect("write regular-file fixture");
+        for (path, mode) in [(&tw, 0o1777), (&ow, 0o777), (&st, 0o1700), (&file, 0o644)] {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                .expect("chmod directory-color fixture");
+            assert_eq!(
+                fs::metadata(path)
+                    .expect("stat directory-color fixture")
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode,
+                "{} lost its mode",
+                path.display()
+            );
+        }
+
+        let fixtures = [
+            (tw.as_path(), CompletionFileKind::Directory),
+            (ow.as_path(), CompletionFileKind::Directory),
+            (st.as_path(), CompletionFileKind::Directory),
+            (file.as_path(), CompletionFileKind::RegularFile),
+        ];
+        let cases: [(&str, [&str; 4]); 4] = [
+            ("di=36:tw=0:ow=33:st=35:*.txt=32", ["33", "33", "35", "32"]),
+            ("di=36:tw=00:ow=:st=35:*.txt=32", ["35", "36", "35", "32"]),
+            ("di=36:tw=0:ow=00:st=00:*.txt=32", ["36", "36", "36", "32"]),
+            (
+                "*.txt=32:tw=0:ow=00:st=00",
+                ["01;34", "01;34", "01;34", "32"],
+            ),
         ];
         for (spec, expected) in cases {
             for ((path, kind), expected) in fixtures.iter().zip(expected.iter()) {

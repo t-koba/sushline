@@ -3413,23 +3413,24 @@ fn linux_process_stopped(pid: u32) -> bool {
     matches!(linux_process_state(pid), Some('T' | 't'))
 }
 
-/// Stops the PTY child with SIGSTOP, resizes while SIGWINCH is ignored, continues
-/// it with SIGCONT, then captures a deterministic Ctrl-L redraw before accepting.
-///
-/// The resize happens while the child is stopped and SIGWINCH is ignored, so
-/// no resize event can be delivered; only an explicit resume-time refresh
-/// (a fresh `TIOCGWINSZ` query on the next redraw) would use the new size.
-/// The Ctrl-L/BEL/Enter sequence delimits the redraw frame causally without
-/// relying on output silence. The session is bounded by the shared hang
+/// Resizes the PTY while SIGWINCH is ignored, optionally stopping and
+/// continuing the child with SIGSTOP/SIGCONT, then captures a geometry-sensitive
+/// cursor movement before accepting. The no-signal control resizes the running
+/// child and must retain stale geometry; the resume case can refresh only by
+/// responding to SIGCONT. Ctrl-L redraws the line and Ctrl-A moves to the prompt.
+/// This cursor movement exposes stale editor geometry even though the physical
+/// terminal wraps printed bytes at its new width. BEL/Enter delimit the frame
+/// without relying on output silence. The session is bounded by the shared hang
 /// bound and the child is killed on every path via `finish`.
 #[cfg(target_os = "linux")]
-pub(super) fn run_pty_stop_cont_resize_checkpoint(
+pub(super) fn run_pty_resume_resize_checkpoint(
     mut command: CommandBuilder,
     prompt: &str,
     partial: &[u8],
     initial: PtySize,
     resized: PtySize,
     before_resize_keys: &[u8],
+    resume_with_sigcont: bool,
 ) -> (Vec<u8>, String) {
     require_oracle_host();
     let partial_text = std::str::from_utf8(partial).expect("resize input must be UTF-8");
@@ -3473,7 +3474,7 @@ pub(super) fn run_pty_stop_cont_resize_checkpoint(
         Prompt,
         InitialInput,
         PositionedInput,
-        Stopped,
+        Resize,
         FinalRedraw,
         FinalBarrier,
         Accepted,
@@ -3508,7 +3509,7 @@ pub(super) fn run_pty_stop_cont_resize_checkpoint(
                 ) =>
             {
                 if before_resize_keys.is_empty() {
-                    stage = Stage::Stopped;
+                    stage = Stage::Resize;
                 } else {
                     positioned_start = output.len();
                     session.write(before_resize_keys);
@@ -3521,29 +3522,31 @@ pub(super) fn run_pty_stop_cont_resize_checkpoint(
                     input_suffix,
                 ) =>
             {
-                stage = Stage::Stopped;
+                stage = Stage::Resize;
             }
-            Stage::Stopped => {
+            Stage::Resize => {
                 let pid = session.child.process_id().expect("PTY child PID");
                 assert!(
                     winch_ignored(pid),
-                    "SIGWINCH must be ignored for the suspend/resize/continue probe: {output:?}"
+                    "SIGWINCH must be ignored for the resize control: {output:?}"
                 );
-                assert_eq!(
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) },
-                    0,
-                    "stop the read process with SIGSTOP: {}",
-                    std::io::Error::last_os_error()
-                );
-                let stop_deadline = Instant::now() + Duration::from_secs(2);
-                while !linux_process_stopped(pid) && Instant::now() < stop_deadline {
-                    thread::sleep(Duration::from_millis(5));
+                if resume_with_sigcont {
+                    assert_eq!(
+                        unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) },
+                        0,
+                        "stop the read process with SIGSTOP: {}",
+                        std::io::Error::last_os_error()
+                    );
+                    let stop_deadline = Instant::now() + Duration::from_secs(2);
+                    while !linux_process_stopped(pid) && Instant::now() < stop_deadline {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    assert!(
+                        linux_process_stopped(pid),
+                        "read process did not stop for the resize: {output:?}"
+                    );
                 }
-                assert!(
-                    linux_process_stopped(pid),
-                    "read process did not stop for the resize: {output:?}"
-                );
-                session.master.resize(resized).expect("resize stopped PTY");
+                session.master.resize(resized).expect("resize PTY");
                 let quiet_until = Instant::now() + Duration::from_millis(100);
                 while Instant::now() < quiet_until {
                     match session.read(quiet_until.saturating_duration_since(Instant::now())) {
@@ -3551,29 +3554,34 @@ pub(super) fn run_pty_stop_cont_resize_checkpoint(
                         PtyOutput::Timeout | PtyOutput::Closed => break,
                     }
                 }
-                assert_eq!(
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGCONT) },
-                    0,
-                    "continue the read process: {}",
-                    std::io::Error::last_os_error()
-                );
-                let cont_deadline = Instant::now() + Duration::from_secs(2);
-                while linux_process_stopped(pid) && Instant::now() < cont_deadline {
-                    thread::sleep(Duration::from_millis(5));
-                }
-                assert!(
-                    !linux_process_stopped(pid),
-                    "read process did not continue after SIGCONT: {output:?}"
-                );
-                let still_until = Instant::now() + Duration::from_millis(100);
-                while Instant::now() < still_until {
-                    match session.read(still_until.saturating_duration_since(Instant::now())) {
-                        PtyOutput::Chunk(chunk) => output.extend_from_slice(&chunk),
-                        PtyOutput::Timeout | PtyOutput::Closed => break,
+                if resume_with_sigcont {
+                    assert_eq!(
+                        unsafe { libc::kill(pid as libc::pid_t, libc::SIGCONT) },
+                        0,
+                        "continue the read process: {}",
+                        std::io::Error::last_os_error()
+                    );
+                    let cont_deadline = Instant::now() + Duration::from_secs(2);
+                    while linux_process_stopped(pid) && Instant::now() < cont_deadline {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    assert!(
+                        !linux_process_stopped(pid),
+                        "read process did not continue after SIGCONT: {output:?}"
+                    );
+                    let still_until = Instant::now() + Duration::from_millis(100);
+                    while Instant::now() < still_until {
+                        match session.read(still_until.saturating_duration_since(Instant::now())) {
+                            PtyOutput::Chunk(chunk) => output.extend_from_slice(&chunk),
+                            PtyOutput::Timeout | PtyOutput::Closed => break,
+                        }
                     }
                 }
                 redraw_start = output.len();
-                session.write(b"\x0c");
+                // Redraw at the new physical size, then move to the beginning
+                // of the wrapped line. With stale internal geometry the cursor
+                // move cannot return to the prompt row.
+                session.write(b"\x0c\x01");
                 stage = Stage::FinalRedraw;
             }
             Stage::FinalRedraw
@@ -3597,9 +3605,6 @@ pub(super) fn run_pty_stop_cont_resize_checkpoint(
             Stage::Accepted if stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:") => break,
             _ => {}
         }
-        if matches!(stage, Stage::Stopped) {
-            continue;
-        }
         if matches!(stage, Stage::Accepted)
             && stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:")
         {
@@ -3609,11 +3614,11 @@ pub(super) fn run_pty_stop_cont_resize_checkpoint(
     session.finish();
     assert!(
         stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:"),
-        "suspend/continue PTY stopped at {stage:?}: {:?}",
+        "resize PTY stopped at {stage:?}: {:?}",
         lossy_output(&output)
     );
     (
-        checkpoint.expect("stop/continue accepted-line barrier"),
+        checkpoint.expect("resize accepted-line barrier"),
         lossy_output(&output),
     )
 }

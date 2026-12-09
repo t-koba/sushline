@@ -1472,9 +1472,9 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
 /// SIGWINCH is ignored and verified while the read is active, so a resize
 /// during suspension cannot refresh dimensions through the ordinary resize
 /// path. SIGSTOP provides a deterministic suspension, and the first redraw
-/// after SIGCONT measures whether resume refreshes dimensions; both editors
-/// must preserve the accepted line and use
-/// the resulting screen layout and cursor expected from the resized PTY.
+/// after SIGCONT is followed by a cursor-to-line-start command. The terminal
+/// itself wraps printed text at its physical width, so the cursor movement—not
+/// the visible line wrapping—must show that the editor refreshed its geometry.
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_refresh_screen_geometry_after_sigcont() {
@@ -1504,37 +1504,62 @@ fn bash_and_sushline_refresh_screen_geometry_after_sigcont() {
     let path = root.path().join("inputrc");
     std::fs::write(&path, inputrc).expect("write SIGCONT inputrc");
 
-    let mut bash = CommandBuilder::new("bash");
-    bash.env("INPUTRC", path.to_str().expect("inputrc path"));
-    bash.env("HOME", root.path());
-    bash.env("HISTFILE", root.path().join("history"));
-    bash.env("LC_ALL", "C");
-    bash.env_remove("COLUMNS");
-    bash.env_remove("LINES");
-    bash.args([
-        "--noprofile",
-        "--norc",
-        "-i",
-        "-c",
-        "trap '' WINCH; stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p 'P>' line; printf 'SUSHLINE_ACCEPTED:%s\n' \"$line\"",
-    ]);
-
-    let mut sushline = sushline_harness_command_ignoring_winch();
-    sushline.env("SUSHLINE_INPUTRC", inputrc);
-    sushline.env("SUSHLINE_PROMPT", "P>");
-    sushline.env("SUSHLINE_HISTORY", "");
-    sushline.env("HOME", root.path());
-    sushline.env("HISTFILE", root.path().join("history-sush"));
-    sushline.env("LC_ALL", "C");
-    sushline.env_remove("COLUMNS");
-    sushline.env_remove("LINES");
+    let bash = || {
+        let mut command = CommandBuilder::new("bash");
+        command.env("INPUTRC", path.to_str().expect("inputrc path"));
+        command.env("HOME", root.path());
+        command.env("HISTFILE", root.path().join("history"));
+        command.env("LC_ALL", "C");
+        command.env_remove("COLUMNS");
+        command.env_remove("LINES");
+        command.args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            "trap '' WINCH; stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p 'P>' line; printf 'SUSHLINE_ACCEPTED:%s\n' \"$line\"",
+        ]);
+        command
+    };
+    let sushline = || {
+        let mut command = sushline_harness_command_ignoring_winch();
+        command.env("SUSHLINE_INPUTRC", inputrc);
+        command.env("SUSHLINE_PROMPT", "P>");
+        command.env("SUSHLINE_HISTORY", "");
+        command.env("HOME", root.path());
+        command.env("HISTFILE", root.path().join("history-sush"));
+        command.env("LC_ALL", "C");
+        command.env_remove("COLUMNS");
+        command.env_remove("LINES");
+        command
+    };
 
     let (bash_frame, bash_output) =
-        run_pty_stop_cont_resize_checkpoint(bash, "P>", partial, wide, narrow, &position_keys);
-    let (sush_frame, sush_output) =
-        run_pty_stop_cont_resize_checkpoint(sushline, "P>", partial, wide, narrow, &position_keys);
+        run_pty_resume_resize_checkpoint(bash(), "P>", partial, wide, narrow, &position_keys, true);
+    let (bash_control_frame, bash_control_output) = run_pty_resume_resize_checkpoint(
+        bash(),
+        "P>",
+        partial,
+        wide,
+        narrow,
+        &position_keys,
+        false,
+    );
+    let (sush_frame, sush_output) = run_pty_resume_resize_checkpoint(
+        sushline(),
+        "P>",
+        partial,
+        wide,
+        narrow,
+        &position_keys,
+        true,
+    );
 
-    for (editor, output) in [("Bash", &bash_output), ("Sushline", &sush_output)] {
+    for (editor, output) in [
+        ("Bash after SIGCONT", &bash_output),
+        ("Bash control", &bash_control_output),
+        ("Sushline after SIGCONT", &sush_output),
+    ] {
         assert_eq!(
             accepted_line(output).as_deref(),
             Some("abcdefghijklmnop"),
@@ -1542,20 +1567,30 @@ fn bash_and_sushline_refresh_screen_geometry_after_sigcont() {
         );
     }
 
-    for (editor, frame, output) in [
-        ("Bash", &bash_frame, &bash_output),
-        ("Sushline", &sush_frame, &sush_output),
-    ] {
+    let cursor = |frame: &[u8]| {
         let mut screen = Screen::new(usize::from(narrow.rows), usize::from(narrow.cols));
         screen.feed(frame);
-        let rows = screen.rows_text();
-        assert!(rows.len() >= 2, "{editor}: {rows:?}");
-        assert_eq!(
-            &rows[..2],
-            &["P>abcdefghij".to_string(), "klmnop".to_string()],
-            "{editor}: {output:?}"
-        );
-        assert!(rows[2..].iter().all(String::is_empty), "{editor}: {rows:?}");
-        assert_eq!(screen.cursor(), (1, 3), "{editor}: {output:?}");
-    }
+        screen.cursor()
+    };
+    let bash_cursor = cursor(&bash_frame);
+    let control_cursor = cursor(&bash_control_frame);
+    let sushline_cursor = cursor(&sush_frame);
+    assert_eq!(
+        control_cursor,
+        (1, 2),
+        "without SIGCONT, ignored SIGWINCH must leave GNU Readline geometry stale: {bash_control_output:?}"
+    );
+    assert_eq!(
+        bash_cursor,
+        (0, 2),
+        "the SIGCONT path must move to the prompt row using refreshed geometry: {bash_output:?}"
+    );
+    assert_ne!(
+        bash_cursor, control_cursor,
+        "removing SIGSTOP/SIGCONT must change the geometry-sensitive cursor result"
+    );
+    assert_eq!(
+        sushline_cursor, bash_cursor,
+        "Sushline must match GNU Readline after SIGCONT: {sush_output:?}"
+    );
 }

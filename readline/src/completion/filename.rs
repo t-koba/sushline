@@ -173,16 +173,20 @@ impl CompletionFileKind {
 fn filesystem_symlink_target_file_color_class(
     metadata: &fs::Metadata,
 ) -> (&'static str, Option<u32>) {
-    // Keep special target modes to the exact classes measured with pinned GNU.
+    // Pinned GNU selects target set-ID classes before executable or regular
+    // file classes for the measured permission-bit variants.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = metadata.permissions().mode() & 0o7777;
-        let class = match mode {
-            0o4755 | 0o6755 => "su",
-            0o2755 => "sg",
-            _ if filename_is_executable(metadata) => "ex",
-            _ => "fi",
+        let class = if mode & 0o4000 != 0 {
+            "su"
+        } else if mode & 0o2000 != 0 {
+            "sg"
+        } else if filename_is_executable(metadata) {
+            "ex"
+        } else {
+            "fi"
         };
         (class, Some(mode))
     }
@@ -700,9 +704,9 @@ fn filesystem_symlink_target_mode_color_code(colors: &str, mode: u32) -> Option<
         None => "30;43".to_string(),
     };
 
-    match mode {
-        0o2755 => Some(setgid()),
-        0o6755 => Some(match ls_color_type_code(colors, "su") {
+    match mode & 0o6000 {
+        0o2000 => Some(setgid()),
+        0o6000 => Some(match ls_color_type_code(colors, "su") {
             Some(style) if filesystem_target_class_style_is_active(&style) => style,
             Some(_) => setgid(),
             None => "37;41".to_string(),

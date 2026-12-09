@@ -472,7 +472,7 @@ impl<'a> CommandEditor<'a> {
         self.runtime_mut().load_inputrc_file(path)
     }
 
-    /// Select the active keymap for the rest of the current read.
+    /// Select the active keymap for dispatch.
     ///
     /// This is the `rl_set_keymap` outcome: it changes dispatch, unlike
     /// [`Self::bind_api_for_keymap`], which only borrows another map for
@@ -564,7 +564,7 @@ impl ActiveReadConfiguration<'_> {
         Ok(())
     }
 
-    /// Select the active keymap for the rest of the current read.
+    /// Select the active keymap for dispatch.
     ///
     /// This is the `rl_set_keymap` outcome: it changes dispatch, unlike
     /// [`Self::bind_api_for_keymap`], which only borrows another map for
@@ -670,7 +670,7 @@ impl<'a> PreInputEditor<'a> {
         self.runtime.bind_api()
     }
 
-    /// Select the active keymap for the rest of the current read.
+    /// Select the active keymap for dispatch.
     ///
     /// This is the `rl_set_keymap` outcome: it changes which map dispatches
     /// the first key. In configured Emacs mode the selection remains current

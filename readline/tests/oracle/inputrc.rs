@@ -1145,6 +1145,58 @@ fn bash_readline_and_sushline_match_crlf_set_value_and_lf_control() {
 }
 
 #[test]
+fn bash_readline_and_sushline_match_crlf_set_value_forms_and_lf_control() {
+    super::host::require_oracle_host();
+    assert_eq!(
+        super::host_readline::host_readline_identity()
+            .expect("Readline identity")
+            .release,
+        super::host_readline::MEASURED_RELEASE
+    );
+    // Paired LF/CRLF `set` lines for one boolean, one enum, one numeric, and
+    // one quoted-string value. The LF line is the control: the downstream
+    // `$if` selects the `\C-o` macro in both editors. The CRLF line only
+    // requires GNU and Sushline to agree with each other.
+    let keys = b"abc\x0f\r";
+    for (label, variable, set_value, condition_value) in [
+        ("boolean", "show-all-if-ambiguous", "on", "on"),
+        ("enum", "bell-style", "visible", "visible"),
+        ("numeric", "history-size", "73", "73"),
+        ("quoted", "comment-begin", "\"##\"", "##"),
+    ] {
+        let control = format!(
+            "set {variable} {set_value}\n$if {variable} = {condition_value}\n\"\\C-o\": \"M\"\n$endif\n"
+        );
+        let bash = run_bash_readline_with_inputrc_file(keys, &control);
+        let sushline = run_sushline_harness_with_inputrc(keys, &control);
+        assert!(
+            accepted_line(&bash).as_deref() == Some("abcM"),
+            "{label} lf control selects binding in bash"
+        );
+        assert!(
+            accepted_line(&sushline).as_deref() == Some("abcM"),
+            "{label} lf control selects binding in sushline"
+        );
+        let crlf = format!(
+            "set {variable} {set_value}\r\n$if {variable} = {condition_value}\n\"\\C-o\": \"M\"\n$endif\n"
+        );
+        let bash = run_bash_readline_with_inputrc_file(keys, &crlf);
+        let sushline = run_sushline_harness_with_inputrc(keys, &crlf);
+        let selected = |output: &str| match accepted_line(output).as_deref() {
+            Some("abcM") => true,
+            Some("abc") => false,
+            _ => panic!("{label} crlf produced an unexpected accepted line"),
+        };
+        let gnu_selected = selected(&bash);
+        let sushline_selected = selected(&sushline);
+        assert!(
+            gnu_selected == sushline_selected,
+            "{label} crlf differs: gnu_selected={gnu_selected}, sushline_selected={sushline_selected}"
+        );
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_apply_same_version_mode_and_variable_conditions() {
     let inputrc = r#"
 $if version >= 8.0

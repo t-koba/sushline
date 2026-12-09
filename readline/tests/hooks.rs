@@ -6,8 +6,9 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionContext, CompletionOptions,
     CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor, History,
-    HistoryExpansion, HistoryExpansionContext, Hooks, LineExpansionContext, PreInputEditor,
-    PrePromptEditor, Prompt, QuoteContext, ReadlineResult, SpellCorrectionContext, TerminalEvent,
+    HistoryExpansion, HistoryExpansionContext, Hooks, KeyMapName, LineExpansionContext,
+    PreInputEditor, PrePromptEditor, Prompt, QuoteContext, ReadlineResult, SpellCorrectionContext,
+    TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -211,6 +212,53 @@ fn pre_input_can_bind_key_before_first_dispatch() {
         ReadlineResult::Line(b"QQab".to_vec())
     );
     assert_eq!(hooks.calls, 1);
+}
+
+#[test]
+fn pre_input_select_keymap_dispatches_first_key() {
+    struct SelectSecond {
+        target: KeyMapName,
+    }
+
+    impl Hooks for SelectSecond {
+        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+            editor.select_keymap(&self.target).unwrap();
+        }
+
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            match context.command {
+                "first-marker" => editor.insert_text(b"FIRST"),
+                "second-marker" => editor.insert_text(b"SECOND"),
+                other => panic!("unexpected command {other}"),
+            }
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let first = editor.copy_keymap(&KeyMapName::Emacs, "first").unwrap();
+    let second = editor.copy_keymap(&KeyMapName::Emacs, "second").unwrap();
+    editor
+        .bind_api_for_keymap(&first)
+        .unwrap()
+        .bind_application_command(r#""a""#, "first-marker")
+        .unwrap();
+    editor
+        .bind_api_for_keymap(&second)
+        .unwrap()
+        .bind_application_command(r#""a""#, "second-marker")
+        .unwrap();
+    editor.select_keymap(&first).unwrap();
+
+    let mut hooks = SelectSecond { target: second };
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"SECOND".to_vec())
+    );
 }
 
 #[test]

@@ -293,12 +293,16 @@ this hook runs.
 `Hooks::pre_input` runs once after the prompt is shown and before pending macro
 replay or terminal input. Its single `PreInputEditor` context combines the
 capabilities valid at that moment: `bind_api()` configures bindings, keymap
-targets, and inputrc variables, `apply_edit()` queues an editor-owned line change,
-`set_exact_byte_count_limit()` sets an exact per-read raw-byte cutoff, and `set_prompt()`
-stores a deferred replacement. Configuration is finalized before replay and
-input. A queued edit triggers redisplay with the replacement prompt; without an
-edit, the replacement appears on the next normal redraw. Neither startup
-context exposes the terminal or editor internals.
+targets, and inputrc variables, `select_keymap()` selects the active dispatch
+map for the current read (the `rl_set_keymap` outcome), `apply_edit()` queues
+an editor-owned line change, `set_exact_byte_count_limit()` sets an exact
+per-read raw-byte cutoff, and `set_prompt()` stores a deferred replacement.
+Binding through `bind_api()` only chooses where later bindings land, while
+`select_keymap()` changes which map handles the first key; keymap-targeted
+binding without selection never changes dispatch. Configuration is finalized
+before replay and input. A queued edit triggers redisplay with the replacement
+prompt; without an edit, the replacement appears on the next normal redraw.
+Neither startup context exposes the terminal or editor internals.
 
 During command dispatch, `Hooks::on_command` and `Hooks::on_command_key` receive
 a read-only `CommandContext` and a `CommandEditor` for ordered editor-owned
@@ -388,8 +392,9 @@ configuration without receiving `&mut Editor` or terminal access. Use
 inputrc-style settings, `load_inputrc_str`/`load_inputrc_file` to apply inputrc,
 `variables`/`variables_mut` for direct per-editor values,
 `set_application_name` for later inputrc conditions, `select_keymap` for the
-current read, and `set_redisplay_callback`/`clear_redisplay_callback` for the
-next editor redraw. The hook's configuration changes are synchronous; queued
+current read (the `rl_set_keymap` outcome, unlike `bind_api_for_keymap`, which
+only borrows another map for binding without changing dispatch), and
+`set_redisplay_callback`/`clear_redisplay_callback` for the next editor redraw. The hook's configuration changes are synchronous; queued
 line and output operations still run afterward in their documented order.
 Prefer `BindApi` and inputrc loading when Readline-style validation is needed;
 `variables_mut` is the lower-level storage API. Host-driven embedders can make

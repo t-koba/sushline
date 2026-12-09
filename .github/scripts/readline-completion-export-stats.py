@@ -2137,6 +2137,9 @@ def run(harness):
             "ln=target:di=36:tw=00:ow=:st=35:*.txt=32",
             "ln=target:di=36:tw=0:ow=00:st=00:*.txt=32",
             "ln=target:*.txt=32:tw=0:ow=00:st=00",
+            # Absent-class maps derive their styles from pinned GNU.
+            "ln=target:di=36:*.txt=32",
+            "ln=target:*.txt=32",
         )
         for colors in ln_tw_reset_colors:
             measure_directory_color_case(

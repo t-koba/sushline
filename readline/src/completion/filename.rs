@@ -202,24 +202,9 @@ fn filesystem_symlink_target_file_color_class(
 fn filesystem_symlink_target_color_class(path: &Path) -> Option<(&'static str, Option<u32>)> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => {
-            // The pinned target fixture establishes mode 01777 only; keep
-            // every other target-directory mode on `di` until measured.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                Some((
-                    if metadata.permissions().mode() & 0o7777 == 0o1777 {
-                        "tw"
-                    } else {
-                        "di"
-                    },
-                    None,
-                ))
-            }
-            #[cfg(not(unix))]
-            {
-                Some(("di", None))
-            }
+            // Classify symlink directory targets with the same mode logic
+            // as direct filesystem directories (tw/st/ow/di).
+            Some((filesystem_directory_color_class(&metadata), None))
         }
         Ok(metadata) if metadata.is_file() => {
             Some(filesystem_symlink_target_file_color_class(&metadata))
@@ -738,6 +723,88 @@ fn sticky_directory_fallback_color_code(colors: &str) -> Option<String> {
     }
 }
 
+fn directory_di_or_builtin_color_code(colors: &str) -> String {
+    ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string())
+}
+
+fn symlink_target_di_fallback_color_code(colors: &str) -> Option<String> {
+    match ls_color_type_code(colors, "di") {
+        Some(style) if style == "target" => None,
+        Some(style) => Some(style),
+        None => Some("01;34".to_string()),
+    }
+}
+
+fn directory_class_fallback_color_code(
+    kind: &str,
+    colors: &str,
+    replacement: &[u8],
+    path: Option<&Path>,
+    is_target: bool,
+) -> Option<String> {
+    // Shared GNU Readline 8.3 p6 `tw`/`ow`/`st` fallback for direct
+    // directories and `ln=target` directory targets. Direct styles are
+    // returned verbatim; target styles map the `target` sentinel to no SGR
+    // and ignore the visible-name suffix, matching the measured
+    // `ln=target` directory-target matrix.
+    if let Some(style) = ls_color_type_code(colors, kind) {
+        let reset = ls_color_is_reset(&style);
+        if matches!(kind, "ow" | "st") && reset {
+            // Pinned GNU treats reset-valued `ow`/`st` as inactive and
+            // falls straight to `di` or its built-in style, before suffixes.
+            if is_target {
+                return symlink_target_di_fallback_color_code(colors);
+            }
+            return Some(directory_di_or_builtin_color_code(colors));
+        }
+        if !style.is_empty() && !(kind == "tw" && reset) {
+            if is_target && style == "target" {
+                return None;
+            }
+            return Some(style);
+        }
+        // Pinned GNU Readline 8.3 p6 falls from an empty or reset-valued
+        // `tw` entry through `ow` then `st` before using ordinary `di`.
+        if kind == "tw" {
+            if let Some(fallback) = sticky_directory_fallback_color_code(colors) {
+                if is_target && fallback == "target" {
+                    return None;
+                }
+                return Some(fallback);
+            }
+            if is_target {
+                return symlink_target_di_fallback_color_code(colors);
+            }
+            return Some(directory_di_or_builtin_color_code(colors));
+        }
+        // Measured GNU Readline 8.3 p6 `ow`/`st` empty entries fall back
+        // to configured `di` before the matching `*.txt` suffix. Keep the
+        // previous suffix path when `di` is absent, which is unmeasured.
+        // `ln=target` directory targets ignore the visible-name suffix and
+        // fall straight to `di` or its built-in style.
+        if is_target {
+            return symlink_target_di_fallback_color_code(colors);
+        }
+        let name = filename_display_name(replacement);
+        return ls_color_type_code(colors, "di")
+            .or_else(|| ls_color_code_from_spec(&name, path, "di", colors))
+            .or_else(|| Some("01;34".to_string()));
+    }
+    // Pinned GNU Readline 8.3 p6 uses the built-in special-directory
+    // styles before the measured `*.txt` suffix when the class is absent.
+    // Measured `ow`/`st` absent entries use their built-in styles rather
+    // than a matching suffix.
+    Some(
+        match kind {
+            "tw" => "30;42",
+            "ow" => "34;42",
+            "st" => "37;44",
+            _ => unreachable!(),
+        }
+        .to_string(),
+    )
+}
+
 pub(super) fn filename_ls_color_code(
     word: &[u8],
     replacement: &[u8],
@@ -771,51 +838,7 @@ pub(super) fn filename_ls_color_code(
         }
     };
     if matches!(kind, "tw" | "ow" | "st") {
-        if let Some(color) = ls_color_type_code(colors, kind) {
-            let reset = ls_color_is_reset(&color);
-            if matches!(kind, "ow" | "st") && reset {
-                // Pinned GNU treats reset-valued `ow`/`st` as inactive and
-                // falls straight to `di` or its built-in style, before suffixes.
-                return Some(
-                    ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()),
-                );
-            }
-            if !color.is_empty() && !(kind == "tw" && reset) {
-                return Some(color);
-            }
-            // Pinned GNU Readline 8.3 p6 falls from an empty or reset-valued
-            // `tw` entry through `ow` then `st` before using ordinary `di`.
-            if kind == "tw" {
-                if let Some(color) = sticky_directory_fallback_color_code(colors) {
-                    return Some(color);
-                }
-                return Some(
-                    ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()),
-                );
-            }
-            // Measured GNU Readline 8.3 p6 `ow`/`st` empty entries fall back
-            // to configured `di` before the matching `*.txt` suffix. Keep the
-            // previous suffix path when `di` is absent, which is unmeasured.
-            let name = filename_display_name(replacement);
-            return ls_color_type_code(colors, "di")
-                .or_else(|| ls_color_code_from_spec(&name, path, "di", colors))
-                .or_else(|| Some("01;34".to_string()));
-        }
-        // Pinned GNU Readline 8.3 p6 uses the built-in special-directory
-        // styles before the measured `*.txt` suffix when the class is absent.
-        if kind == "tw" {
-            return Some("30;42".to_string());
-        }
-        // Measured `ow`/`st` absent entries use their built-in styles rather
-        // than a matching suffix.
-        return Some(
-            match kind {
-                "ow" => "34;42",
-                "st" => "37;44",
-                _ => unreachable!(),
-            }
-            .to_string(),
-        );
+        return directory_class_fallback_color_code(kind, colors, replacement, path, false);
     }
     if kind == "di" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
         // Pinned GNU Readline 8.3 p6 selects a filesystem directory's `di`
@@ -894,23 +917,14 @@ pub(super) fn filename_ls_color_code(
         {
             return Some(suffix);
         }
-        if target_kind == "tw" {
-            match ls_color_type_code(colors, "tw") {
-                Some(color) if !color.is_empty() => {
-                    return (color != "target").then_some(color);
-                }
-                Some(_) => {
-                    if let Some(color) = sticky_directory_fallback_color_code(colors) {
-                        return Some(color);
-                    }
-                    let color = ls_color_type_code(colors, "di");
-                    if color.as_deref() == Some("target") {
-                        return None;
-                    }
-                    return color.or_else(|| Some("01;34".to_string()));
-                }
-                None => return Some("30;42".to_string()),
-            }
+        if matches!(target_kind, "tw" | "ow" | "st") {
+            return directory_class_fallback_color_code(
+                target_kind,
+                colors,
+                replacement,
+                path,
+                true,
+            );
         }
         if target_kind == "su" {
             let color = filesystem_setuid_color_code(colors, false);
@@ -2717,6 +2731,81 @@ mod tests {
                     Some(*expected),
                     "cached {} with LS_COLORS={spec:?}",
                     path.display()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ln_target_directory_targets_follow_measured_tw_ow_st_fallbacks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        // Pinned GNU Readline 8.3 p6 `ln=target` matrix for visible `.txt`
+        // links to mode-01777/0777/1700 directories. Target modes reuse the
+        // direct directory classification (tw/ow/st); empty and reset
+        // entries fall through ow -> st -> di, mirroring direct directories.
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (name, mode) in [
+            ("target-tw", 0o1777),
+            ("target-ow", 0o0777),
+            ("target-st", 0o1700),
+        ] {
+            let target = dir.path().join(name);
+            fs::create_dir(&target).expect("mkdir link target");
+            fs::set_permissions(&target, fs::Permissions::from_mode(mode))
+                .expect("chmod link target");
+            assert_eq!(
+                fs::metadata(&target)
+                    .expect("stat link target")
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode,
+                "{name} lost its mode",
+            );
+        }
+        for (link, target) in [
+            ("match-tw.txt", "target-tw"),
+            ("match-ow.txt", "target-ow"),
+            ("match-st.txt", "target-st"),
+        ] {
+            symlink(target, dir.path().join(link)).expect("link fixture");
+        }
+        let cases: [(&str, [&str; 3]); 4] = [
+            (
+                "ln=target:di=36:tw=0:ow=33:st=35:*.txt=32",
+                ["33", "33", "35"],
+            ),
+            (
+                "ln=target:di=36:tw=00:ow=:st=35:*.txt=32",
+                ["35", "36", "35"],
+            ),
+            (
+                "ln=target:di=36:tw=0:ow=00:st=00:*.txt=32",
+                ["36", "36", "36"],
+            ),
+            (
+                "ln=target:*.txt=32:tw=0:ow=00:st=00",
+                ["01;34", "01;34", "01;34"],
+            ),
+        ];
+        for (spec, expected) in cases {
+            for (link, want) in ["match-tw.txt", "match-ow.txt", "match-st.txt"]
+                .iter()
+                .zip(expected.iter())
+            {
+                let replacement = os_str_to_completion_bytes(dir.path().join(link).as_os_str())
+                    .expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(*want),
+                    "{link} with LS_COLORS={spec:?}",
+                );
+                assert_eq!(
+                    filename_visible_stats_marker(b"mat", &replacement, None, &mut ()),
+                    Some('@'),
+                    "{link} keeps the symlink marker with {spec:?}",
                 );
             }
         }

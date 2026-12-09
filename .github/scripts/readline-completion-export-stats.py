@@ -898,6 +898,18 @@ def run(harness):
                 sticky_names,
             ),
         )
+        pinned_setid_target_styles = {
+            "match-plain-exec-target": "35",
+            "match-plain-restricted-exec-target": "35",
+            "match-plain-nonexec-target": "34",
+            "match-setuid-exec-target": "31",
+            "match-setuid-restricted-exec-target": "31",
+            "match-setuid-nonexec-target": "31",
+            "match-setgid-exec-target": "33",
+            "match-setgid-restricted-exec-target": "33",
+            "match-both-exec-target": "31",
+            "match-both-restricted-exec-target": "31",
+        }
         measured_mode_targets = []
         for case, color_spec, links, names in mode_target_cases:
             mode_target_env = {**color_env, "LS_COLORS": color_spec}
@@ -907,6 +919,12 @@ def run(harness):
                 expected_library,
             )
             styles = {name: filename_sgr_style(output, name) for name in names}
+            if case == "set-ID target mode-bit classification":
+                require(
+                    styles == pinned_setid_target_styles,
+                    f"{label}: GNU target SGRs {styles!r} differ from pinned p6 styles "
+                    f"{pinned_setid_target_styles!r}",
+                )
             for name, style in styles.items():
                 print(f"{label}: {name} target SGR={style!r}")
             check_gnu_colored_listing(

@@ -1954,7 +1954,25 @@ def run(harness):
                 "match-file.txt": "32",
             },
         }
-        def measure_ow_st_color_case(colors, label_prefix, expected_styles=None):
+        def measure_ow_st_color_case(
+            colors, label_prefix, expected_styles=None, collect_mismatches=False
+        ):
+            def check_or_collect(check, *args, **kwargs):
+                try:
+                    check(*args, **kwargs)
+                except SystemExit as error:
+                    if not collect_mismatches:
+                        raise
+                    matrix_errors.append(str(error))
+
+            def require_or_collect(condition, message):
+                if condition:
+                    return
+                if collect_mismatches:
+                    matrix_errors.append(message)
+                else:
+                    require(condition, message)
+
             gnu_label = f"GNU Readline (colored stats; {label_prefix} {colors})"
             gnu_stdout = gnu_output(
                 measure(
@@ -1963,7 +1981,8 @@ def run(harness):
                 ),
                 expected_library,
             )
-            check_gnu_colored_listing(
+            check_or_collect(
+                check_gnu_colored_listing,
                 gnu_stdout, ow_st_suffix_dirs, "/", gnu_label, colors,
                 expected_styles=expected_styles,
                 expected_unmarked=ow_st_suffix_files,
@@ -1972,12 +1991,12 @@ def run(harness):
             for name in ow_st_suffix_dirs + ow_st_suffix_files:
                 style = filename_sgr_style(gnu_stdout, name)
                 slash = filename_marker_follows_reset(gnu_stdout, name, "/")
-                require(
+                require_or_collect(
                     slash == (name in ow_st_suffix_dirs),
                     f"{gnu_label}: unexpected slash placement for {name}",
                 )
                 if name in ow_st_suffix_files:
-                    require(
+                    require_or_collect(
                         style == "32",
                         f"{gnu_label}: {name} SGR {style!r} did not match '32'",
                     )
@@ -1992,24 +2011,25 @@ def run(harness):
                 sushline_label, harness, ow_st_suffix_case,
                 {**color_env, "LS_COLORS": colors},
             )
-            check_sushline_colored_listing(
+            check_or_collect(
+                check_sushline_colored_listing,
                 sushline_stdout, ow_st_suffix_dirs, "/", sushline_label,
-                expected_styles=gnu_styles,
+                expected_styles=None if collect_mismatches else gnu_styles,
                 expected_unmarked=ow_st_suffix_files,
             )
             for name in ow_st_suffix_dirs + ow_st_suffix_files:
                 style = filename_sgr_style(sushline_stdout, name)
                 slash = filename_marker_follows_reset(sushline_stdout, name, "/")
-                require(
+                require_or_collect(
                     style == gnu_styles[name],
                     f"{sushline_label}: {name} SGR {style!r} differs from GNU {gnu_styles[name]!r}",
                 )
-                require(
+                require_or_collect(
                     slash == (name in ow_st_suffix_dirs),
                     f"{sushline_label}: unexpected slash placement for {name}",
                 )
                 if name in ow_st_suffix_files:
-                    require(
+                    require_or_collect(
                         style == "32",
                         f"{sushline_label}: {name} SGR {style!r} did not match '32'",
                     )
@@ -2032,7 +2052,9 @@ def run(harness):
             "*.txt=32:ow=0:st=00",
         )
         for colors in reset_ow_st_colors:
-            measure_ow_st_color_case(colors, "ow/st reset values")
+            measure_ow_st_color_case(
+                colors, "ow/st reset values", collect_mismatches=True
+            )
 
         if matrix_errors:
             raise SystemExit("\n".join(matrix_errors))

@@ -9,19 +9,21 @@ use std::io::Write as _;
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
-/// Linux peak resident set size in KiB, matching the GNU C probe's
-/// `getrusage(RUSAGE_SELF, ...).ru_maxrss` field.
+/// Linux peak resident set size in KiB from `/proc/self/status`'s `VmHWM`.
+/// Unlike `getrusage`'s `ru_maxrss`, `VmHWM` is reset for the exec'd image and
+/// does not inherit a large parent process's high-water mark.
 #[cfg(target_os = "linux")]
 fn peak_rss_kb() -> u64 {
-    // SAFETY: `getrusage` with `RUSAGE_SELF` writes a complete `rusage`
-    // struct to the caller-provided storage on success.
-    unsafe {
-        let mut usage: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
-            return 0;
-        }
-        u64::try_from(usage.ru_maxrss).unwrap_or(0)
-    }
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status.lines().find_map(|line| {
+                line.strip_prefix("VmHWM:")
+                    .and_then(|value| value.split_whitespace().next())
+                    .and_then(|value| value.parse::<u64>().ok())
+            })
+        })
+        .unwrap_or(0)
 }
 
 /// Non-Linux builds only need a valid compile for all-target checks; the

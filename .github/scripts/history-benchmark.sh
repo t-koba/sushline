@@ -11,10 +11,11 @@
 # collects five fresh-process load-only wall-time and peak-RSS samples per case
 # and implementation into a bounded machine-readable JSON report with raw
 # samples and medians. Each probe times only the load call itself with a
-# monotonic clock and reports Linux peak RSS via getrusage(RUSAGE_SELF);
-# process startup happens before the clock starts and the semantic dump runs
-# after it is stopped, so neither is included in the reported time. The Rust
-# dump streams entries without building one large string. The GNU probe selects
+# monotonic clock and reports Linux peak RSS from /proc/self/status VmHWM;
+# this is per exec'd process image, unlike getrusage ru_maxrss inherited from
+# a high-water parent. Startup happens before the clock and the semantic dump
+# after it, so neither is included in reported time. The Rust dump streams
+# entries without building one large string. The GNU probe selects
 # `#` for timestamped files to match Sushline default.
 set -euo pipefail
 ulimit -c 0
@@ -42,7 +43,6 @@ cat > "$work/gnu-probe.c" <<'PROBE'
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include <sys/resource.h>
 #include <readline/readline.h>
 #include <readline/history.h>
 
@@ -76,10 +76,25 @@ int main(int argc, char **argv) {
         fprintf(stderr, "read_history status=%d\n", status);
         return 1;
     }
-    struct rusage usage;
-    if (getrusage(RUSAGE_SELF, &usage) != 0)
+    FILE *status_file = fopen("/proc/self/status", "r");
+    if (!status_file) {
+        perror("open /proc/self/status");
         return 5;
-    long rss = (long)usage.ru_maxrss;
+    }
+    char status_line[256];
+    long rss = -1;
+    while (fgets(status_line, sizeof(status_line), status_file)) {
+        if (strncmp(status_line, "VmHWM:", 6) == 0) {
+            if (sscanf(status_line + 6, "%ld", &rss) != 1 || rss < 0)
+                rss = -1;
+            break;
+        }
+    }
+    fclose(status_file);
+    if (rss < 0) {
+        fprintf(stderr, "missing or invalid VmHWM in /proc/self/status\n");
+        return 5;
+    }
     int count = history_length;
     if (strcmp(argv[3], "time") == 0) {
         printf("entries=%d load_ns=%lld maxrss_kb=%ld\n", count, stop - start, rss);
@@ -343,7 +358,7 @@ payload = {
         "samples_per_case": samples,
         "timing": "in-process monotonic load-only wall time around "
                   "read_history/History::read_file; startup and dump excluded",
-        "memory": "Linux process peak RSS via getrusage(RUSAGE_SELF) after load, before dump",
+        "memory": "Linux process peak RSS from /proc/self/status VmHWM after load, before dump; VmHWM resets for the exec'd image instead of inheriting parent high-water RSS",
         "page_cache": "warm: semantic comparison reads each fixture before timing",
         "agreement": "all command and timestamp bytes compared via streaming files before timing",
     },

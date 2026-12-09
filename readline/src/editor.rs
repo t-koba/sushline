@@ -162,8 +162,8 @@ where
     editor_id: u64,
     /// Monotonic per-read generation; each `begin_read` increments it.
     read_seq: u64,
-    /// Test-only override selecting the portable Unicode-default mapper when
-    /// there is no effective locale value. Production keeps native behavior.
+    /// Test-only override of platform eligibility for the shared portable
+    /// search-mapper selector.
     #[cfg(test)]
     force_portable_search_lowercase: bool,
 }
@@ -865,28 +865,38 @@ where
             // existing fallback path with validation; never bypassed.
             return crate::locale::LocaleLowercase::new(name);
         }
-        // Test-only portable override for UTF-8 backends with no effective
-        // locale value. Explicit names above still use the native path.
-        #[cfg(test)]
-        if self.force_portable_search_lowercase && self.terminal.uses_utf8_io() {
-            return crate::locale::LocaleLowercase::unicode_default();
-        }
-        // Targets without POSIX/Windows NLS use a dependency-free
-        // Unicode-default mapper only for UTF-8 backends with no effective
-        // locale value; POSIX/Windows keep existing behavior (None here).
-        #[cfg(not(any(
-            target_os = "linux",
-            target_os = "android",
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "freebsd",
-            target_os = "dragonfly",
-            target_os = "netbsd",
-            target_os = "openbsd",
-            target_os = "windows"
-        )))]
+        #[cfg(any(
+            test,
+            not(any(
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "freebsd",
+                target_os = "dragonfly",
+                target_os = "netbsd",
+                target_os = "openbsd",
+                target_os = "windows"
+            ))
+        ))]
         {
-            if self.terminal.uses_utf8_io() {
+            let platform_requires_portable = !cfg!(any(
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "freebsd",
+                target_os = "dragonfly",
+                target_os = "netbsd",
+                target_os = "openbsd",
+                target_os = "windows"
+            ));
+            #[cfg(test)]
+            let platform_requires_portable =
+                platform_requires_portable || self.force_portable_search_lowercase;
+            // Tests vary only platform eligibility; this selector and the
+            // terminal UTF-8 check remain the production path.
+            if self.terminal.uses_utf8_io() && platform_requires_portable {
                 return crate::locale::LocaleLowercase::unicode_default();
             }
         }

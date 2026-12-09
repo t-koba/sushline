@@ -870,10 +870,10 @@ fn history_size_bind_set_trim_during_navigation_resets_position_and_edit() {
 }
 
 #[test]
-fn fallback_search_locale_gate_requires_utf8_backend_without_effective_locale() {
+fn portable_search_selector_requires_utf8_backend_without_explicit_locale() {
     // A UTF-8 backend with no effective locale selects the portable mapper.
-    // Native hosts force that branch for coverage; fallback targets exercise
-    // the production selection directly. Explicit names stay native/validated.
+    // Native hosts override only platform eligibility; both paths use the same
+    // production selector. Explicit names stay native/validated.
     let mut utf8_no_locale = Editor::new_without_inputrc(
         Config::default(),
         MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),

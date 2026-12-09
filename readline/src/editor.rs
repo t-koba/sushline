@@ -162,6 +162,10 @@ where
     editor_id: u64,
     /// Monotonic per-read generation; each `begin_read` increments it.
     read_seq: u64,
+    /// Test-only override selecting the portable Unicode-default mapper when
+    /// there is no effective locale value. Production keeps native behavior.
+    #[cfg(test)]
+    force_portable_search_lowercase: bool,
 }
 
 impl<T, H: HistoryBackend> Editor<T, H>
@@ -229,6 +233,8 @@ where
             pending_events: VecDeque::new(),
             editor_id: next_editor_id(),
             read_seq: 0,
+            #[cfg(test)]
+            force_portable_search_lowercase: false,
         }
     }
 
@@ -842,6 +848,11 @@ where
         self.variables.flag(variable)
     }
 
+    #[cfg(test)]
+    pub(crate) fn force_portable_search_lowercase_for_test(&mut self) {
+        self.force_portable_search_lowercase = true;
+    }
+
     pub(crate) fn search_locale_lowercase(
         &self,
         ignore_case: bool,
@@ -853,6 +864,12 @@ where
             // Explicit locale names, including C/non-UTF-8, stay on the
             // existing fallback path with validation; never bypassed.
             return crate::locale::LocaleLowercase::new(name);
+        }
+        // Test-only portable override for UTF-8 backends with no effective
+        // locale value. Explicit names above still use the native path.
+        #[cfg(test)]
+        if self.force_portable_search_lowercase && self.terminal.uses_utf8_io() {
+            return crate::locale::LocaleLowercase::unicode_default();
         }
         // Targets without POSIX/Windows NLS use a dependency-free
         // Unicode-default mapper only for UTF-8 backends with no effective

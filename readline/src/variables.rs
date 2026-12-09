@@ -386,20 +386,7 @@ impl Variables {
 
     /// Clear the effective locale value without touching UTF-8 semantics, so
     /// tests can simulate an environment with no `LC_ALL`/`LC_CTYPE`/`LANG`.
-    #[cfg(all(
-        test,
-        not(any(
-            target_os = "linux",
-            target_os = "android",
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "freebsd",
-            target_os = "dragonfly",
-            target_os = "netbsd",
-            target_os = "openbsd",
-            target_os = "windows"
-        ))
-    ))]
+    #[cfg(test)]
     pub(crate) fn clear_lc_ctype_for_test(&mut self) {
         self.lc_ctype = None;
     }

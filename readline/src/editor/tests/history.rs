@@ -869,21 +869,11 @@ fn history_size_bind_set_trim_during_navigation_resets_position_and_edit() {
     );
 }
 
-#[cfg(not(any(
-    target_os = "linux",
-    target_os = "android",
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "windows"
-)))]
 #[test]
 fn fallback_search_locale_gate_requires_utf8_backend_without_effective_locale() {
-    // UTF-8 backend with no effective locale value selects the
-    // dependency-free Unicode-default mapper.
+    // A UTF-8 backend with no effective locale selects the portable mapper.
+    // Native hosts force that branch for coverage; fallback targets exercise
+    // the production selection directly. Explicit names stay native/validated.
     let mut utf8_no_locale = Editor::new_without_inputrc(
         Config::default(),
         MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),
@@ -891,24 +881,43 @@ fn fallback_search_locale_gate_requires_utf8_backend_without_effective_locale() 
     );
     utf8_no_locale.variables.clear_lc_ctype_for_test();
     utf8_no_locale.variables.use_utf8_io_defaults();
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    ))]
+    utf8_no_locale.force_portable_search_lowercase_for_test();
     assert!(utf8_no_locale.variables.lc_ctype().is_none());
     assert!(utf8_no_locale.variables.utf8_locale());
-    assert!(utf8_no_locale.search_locale_lowercase(true).is_some());
+    let portable = utf8_no_locale
+        .search_locale_lowercase(true)
+        .expect("forced portable mapper");
+    assert_eq!(portable.lowercase('\u{00C4}'), '\u{00E4}');
     assert!(utf8_no_locale.search_locale_lowercase(false).is_none());
 
-    // A non-UTF-8 backend with no effective locale keeps byte fallback.
+    // A non-UTF-8 backend with no effective locale keeps byte fallback even
+    // when forced.
     let mut byte_no_locale = Editor::new_without_inputrc(
         Config::default(),
         MemoryTerminal::with_events(vec![]),
         History::new(),
     );
+    // Preserve non-UTF-8 semantics while clearing the locale name.
+    byte_no_locale.variables.set_lc_ctype_for_test("C");
     byte_no_locale.variables.clear_lc_ctype_for_test();
+    byte_no_locale.force_portable_search_lowercase_for_test();
     assert!(byte_no_locale.variables.lc_ctype().is_none());
     assert!(!byte_no_locale.variables.utf8_locale());
     assert!(byte_no_locale.search_locale_lowercase(true).is_none());
 
-    // Explicit locale names, including C/non-UTF-8, stay on the existing
-    // fallback path even with a UTF-8 backend; validation is never bypassed.
+    // Explicit locale names, including C, never select the portable mapper
+    // even when forced with a UTF-8 backend.
     let mut explicit_c = Editor::new_without_inputrc(
         Config::default(),
         MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),
@@ -916,19 +925,90 @@ fn fallback_search_locale_gate_requires_utf8_backend_without_effective_locale() 
     );
     explicit_c.variables.set_lc_ctype_for_test("C");
     explicit_c.variables.use_utf8_io_defaults();
+    explicit_c.force_portable_search_lowercase_for_test();
     assert_eq!(explicit_c.variables.lc_ctype(), Some("C"));
     assert!(explicit_c.variables.utf8_locale());
-    assert!(explicit_c.search_locale_lowercase(true).is_none());
+    match explicit_c.search_locale_lowercase(true) {
+        None => {}
+        Some(mapper) => assert_eq!(mapper.lowercase('\u{00C4}'), '\u{00C4}'),
+    }
 
-    let mut explicit_utf8 = Editor::new_without_inputrc(
-        Config::default(),
-        MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),
-        History::new(),
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "windows"
+    )))]
+    {
+        let mut explicit_utf8 = Editor::new_without_inputrc(
+            Config::default(),
+            MemoryTerminal::with_events(vec![]).with_utf8_byte_io(),
+            History::new(),
+        );
+        explicit_utf8.variables.set_lc_ctype_for_test("en_US.UTF-8");
+        explicit_utf8.variables.use_utf8_io_defaults();
+        assert_eq!(explicit_utf8.variables.lc_ctype(), Some("en_US.UTF-8"));
+        assert!(explicit_utf8.search_locale_lowercase(true).is_none());
+    }
+}
+
+#[test]
+fn forced_portable_history_search_matches_a_umlaut_case_insensitively() {
+    // Real editor prefix search on the forced portable/no-locale path
+    // accepts `ÄLPHA` for query `älp`.
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes("älp\x0f\r".as_bytes().to_vec())])
+            .with_utf8_byte_io();
+    let mut history = History::new();
+    history.push("ÄLPHA");
+    assert!(history.set_pos(history.len()));
+    let mut editor = Editor::new_without_inputrc(Config::default(), terminal, history);
+    editor.variables.clear_lc_ctype_for_test();
+    editor.variables.use_utf8_io_defaults();
+    editor.force_portable_search_lowercase_for_test();
+    editor
+        .load_inputrc_str("set search-ignore-case on\n\"\\C-o\": history-search-backward")
+        .unwrap();
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap(),
+        ReadlineResult::Line("ÄLPHA".as_bytes().to_vec())
     );
-    explicit_utf8.variables.set_lc_ctype_for_test("en_US.UTF-8");
-    explicit_utf8.variables.use_utf8_io_defaults();
-    assert_eq!(explicit_utf8.variables.lc_ctype(), Some("en_US.UTF-8"));
-    assert!(explicit_utf8.search_locale_lowercase(true).is_none());
+}
+
+#[test]
+fn explicit_c_history_search_keeps_byte_fallback_for_a_umlaut() {
+    // Explicit `C` never selects the portable mapper and does not accept the
+    // accented case-insensitive match.
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes("älp\x0f\r".as_bytes().to_vec())])
+            .with_utf8_byte_io();
+    let mut history = History::new();
+    history.push("ÄLPHA");
+    assert!(history.set_pos(history.len()));
+    let mut editor = Editor::new_without_inputrc(Config::default(), terminal, history);
+    editor.variables.set_lc_ctype_for_test("C");
+    editor.variables.use_utf8_io_defaults();
+    editor.force_portable_search_lowercase_for_test();
+    match editor.search_locale_lowercase(true) {
+        None => {}
+        Some(mapper) => assert_eq!(mapper.lowercase('\u{00C4}'), '\u{00C4}'),
+    }
+    editor
+        .load_inputrc_str("set search-ignore-case on\n\"\\C-o\": history-search-backward")
+        .unwrap();
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap(),
+        ReadlineResult::Line("älp".as_bytes().to_vec())
+    );
 }
 
 #[test]

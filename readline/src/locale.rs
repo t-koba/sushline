@@ -15,6 +15,8 @@
 ))]
 pub(crate) struct LocaleLowercase {
     locale: libc::locale_t,
+    #[cfg(test)]
+    unicode_default: bool,
 }
 
 #[cfg(any(
@@ -40,10 +42,30 @@ impl LocaleLowercase {
                 std::ptr::null_mut(),
             )
         };
-        (!locale.is_null()).then(|| Self { locale })
+        (!locale.is_null()).then(|| Self {
+            locale,
+            #[cfg(test)]
+            unicode_default: false,
+        })
+    }
+
+    /// Test-only Unicode-default mapper for UTF-8 backends with no effective
+    /// locale value. Explicit locale names must keep using `new` so native
+    /// validation is never bypassed.
+    #[cfg(test)]
+    pub(crate) fn unicode_default() -> Option<Self> {
+        Some(Self {
+            locale: std::ptr::null_mut(),
+            unicode_default: true,
+        })
     }
 
     pub(crate) fn lowercase(&self, character: char) -> char {
+        #[cfg(test)]
+        if self.unicode_default {
+            return unicode_default_lowercase(character);
+        }
+
         use std::os::raw::c_uint;
         unsafe extern "C" {
             fn towlower_l(character: c_uint, locale: libc::locale_t) -> c_uint;
@@ -65,6 +87,10 @@ impl LocaleLowercase {
 ))]
 impl Drop for LocaleLowercase {
     fn drop(&mut self) {
+        #[cfg(test)]
+        if self.unicode_default {
+            return;
+        }
         unsafe { libc::freelocale(self.locale) };
     }
 }
@@ -75,15 +101,37 @@ impl Drop for LocaleLowercase {
 #[cfg(target_os = "windows")]
 pub(crate) struct LocaleLowercase {
     locale: Vec<u16>,
+    #[cfg(test)]
+    unicode_default: bool,
 }
 
 #[cfg(target_os = "windows")]
 impl LocaleLowercase {
     pub(crate) fn new(locale_name: &str) -> Option<Self> {
-        normalize_windows_locale_name(locale_name).map(|locale| Self { locale })
+        normalize_windows_locale_name(locale_name).map(|locale| Self {
+            locale,
+            #[cfg(test)]
+            unicode_default: false,
+        })
+    }
+
+    /// Test-only Unicode-default mapper for UTF-8 backends with no effective
+    /// locale value. Explicit locale names must keep using `new` so native
+    /// validation is never bypassed.
+    #[cfg(test)]
+    pub(crate) fn unicode_default() -> Option<Self> {
+        Some(Self {
+            locale: Vec::new(),
+            unicode_default: true,
+        })
     }
 
     pub(crate) fn lowercase(&self, character: char) -> char {
+        #[cfg(test)]
+        if self.unicode_default {
+            return unicode_default_lowercase(character);
+        }
+
         use windows_sys::Win32::Globalization::{
             LCMAP_LINGUISTIC_CASING, LCMAP_LOWERCASE, LCMapStringEx,
         };

@@ -681,7 +681,7 @@ fn filesystem_setuid_color_code(colors: &str, setgid: bool) -> String {
         Some(_) => {
             if setgid {
                 match ls_color_type_code(colors, "sg") {
-                    Some(sg) if !sg.is_empty() => return sg,
+                    Some(sg) if !sg.is_empty() && !ls_color_is_reset(&sg) => return sg,
                     None => return "30;43".to_string(),
                     Some(_) => {}
                 }
@@ -871,9 +871,7 @@ pub(super) fn filename_ls_color_code(
         return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
     }
     if kind == "su" {
-        // Direct files use their own setgid bit for an empty `su` fallback.
-        // The measured mode-06755 link target establishes explicit `su`
-        // styling only; its empty/absent fallback remains unmeasured.
+        // Direct files use their own setgid bit when `su` is empty or reset.
         #[cfg(unix)]
         let setgid = path.is_some_and(filesystem_has_setgid_bit);
         #[cfg(not(unix))]
@@ -882,7 +880,7 @@ pub(super) fn filename_ls_color_code(
     }
     if kind == "sg" {
         if let Some(color) = ls_color_type_code(colors, "sg") {
-            if !color.is_empty() {
+            if !color.is_empty() && !ls_color_is_reset(&color) {
                 return Some(color);
             }
             return ls_color_type_code(colors, "ex").or_else(|| Some("01;32".to_string()));
@@ -1133,7 +1131,8 @@ fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
 
 fn ls_color_is_reset(value: &str) -> bool {
     // Pinned GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
-    // measured `mh`/`su` paths, target fallbacks, and `tw`/`ow`/`st` classes.
+    // measured `mh`/`su` paths, direct `sg` fallbacks, target fallbacks, and
+    // `tw`/`ow`/`st` classes.
     matches!(value, "0" | "00")
 }
 
@@ -2473,8 +2472,8 @@ mod tests {
 
         // Measured GNU Readline 8.3 p6 fallbacks for the same four
         // executable modes: absent `su`/`sg` keeps `37;41`/`30;43`,
-        // explicit-empty `su`/`sg` uses `ex`, and empty LS_COLORS uses
-        // `01;32` for plain executables with the same built-in specials.
+        // explicit-empty or reset-valued `su`/`sg` falls through to the next
+        // measured class, and empty LS_COLORS uses `01;32` for plain files.
         let dir = tempfile::tempdir().expect("temp dir");
         let fixtures = [
             ("match-plain", 0o755),
@@ -2494,9 +2493,11 @@ mod tests {
                 & 0o7777;
             assert_eq!(actual, mode, "{name} lost its mode");
         }
-        let cases: [(&str, [&str; 4]); 3] = [
+        let cases: [(&str, [&str; 4]); 5] = [
             ("ex=32", ["32", "37;41", "30;43", "37;41"]),
             ("ex=32:su=:sg=", ["32", "32", "32", "32"]),
+            ("ex=35:sg=0:su=00", ["35", "35", "35", "35"]),
+            ("ex=35:sg=00:su=00", ["35", "35", "35", "35"]),
             ("", ["01;32", "37;41", "30;43", "37;41"]),
         ];
         for (spec, expected) in cases {

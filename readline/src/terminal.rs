@@ -73,7 +73,10 @@ pub enum TerminalEvent {
     },
     /// A process signal represented by its platform signal number. The built-in
     /// Unix backend reports caught signals this way, except `SIGWINCH`, which
-    /// includes resize dimensions in [`TerminalEvent::SignalResize`].
+    /// includes resize dimensions in [`TerminalEvent::SignalResize`]. On
+    /// targets without Unix or Windows signal constants, the editor cannot
+    /// identify a `Signal` as SIGINT; use input byte `0x03` for the portable
+    /// SIGINT policy.
     Signal(i32),
     /// The requested finite wait expired without another event. This prompts
     /// the editor to check its timers; it does not itself expire a deadline.
@@ -81,6 +84,22 @@ pub enum TerminalEvent {
     /// The backend yielded so the editor can recheck external conditions
     /// without implying a timer expired.
     Wakeup,
+}
+
+/// Whether a platform signal number identifies SIGINT on this target.
+///
+/// Targets without Unix or Windows signal constants have no portable signal
+/// number to classify; Ctrl-C input bytes remain handled by the editor.
+pub(crate) const fn is_sigint_signal(signal: i32) -> bool {
+    #[cfg(any(unix, windows))]
+    {
+        signal == libc::SIGINT
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = signal;
+        false
+    }
 }
 
 /// How an editor handles SIGINT and unquoted Ctrl-C input bytes.

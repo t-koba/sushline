@@ -8,7 +8,7 @@ use crate::UndoRecord;
 use crate::completion::display::CompletionDisplay;
 use crate::prompt::SavedPrompt;
 use crate::state::ByteCountLimit;
-use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
+use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize, is_sigint_signal};
 use history::{History, HistoryBackend, HistoryCursorState};
 use std::collections::VecDeque;
 use std::io;
@@ -1516,7 +1516,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 // The pinned Readline 8.3-p6 probe recorded zero calls during
                 // its bounded five-idle-tick SIGINT observation; SIGINT follows
                 // the interrupt path without this notification.
-                if signal != libc::SIGINT {
+                if !is_sigint_signal(signal) {
                     hooks.signal_event_hook(signal);
                 }
                 state.completion.display = None;

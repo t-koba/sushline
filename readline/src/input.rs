@@ -37,7 +37,7 @@ where
         state: &mut EditorState,
         signal: i32,
     ) -> Result<Option<ReadlineResult>, ReadlineError> {
-        if signal == libc::SIGINT {
+        if crate::terminal::is_sigint_signal(signal) {
             self.terminal.restore_mode()?;
             #[cfg(unix)]
             self.terminal.reraise_caught_sigint()?;

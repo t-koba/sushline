@@ -273,33 +273,43 @@ fn bash_readline_and_sushline_report_the_same_set_value_diagnostics() {
     );
 }
 
+/// The raw `readline: <path>: line <n>:` records in an output stream.
+///
+/// An interactive Readline session may also write its redisplay to stderr, so
+/// callers must not treat the entire stream as a diagnostic.
+fn inputrc_diagnostic_bytes(output: &[u8], path: &Path) -> Vec<Vec<u8>> {
+    let prefix = format!("readline: {}: line ", path.display());
+    output
+        .split_inclusive(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            let start = line
+                .windows(prefix.len())
+                .position(|window| window == prefix.as_bytes())?;
+            Some(line[start..].to_vec())
+        })
+        .collect()
+}
+
 /// The `readline: <path>: line <n>: <variable>: <message>` diagnostics in an
 /// output stream, as (line, text) pairs.
 fn reported_inputrc_diagnostics(output: &str, path: &Path) -> Vec<(u32, String)> {
     let prefix = format!("readline: {}: line ", path.display());
-    let mut diagnostics = Vec::new();
-    for line in output.split('\n') {
-        let Some(rest) = line
-            .find(&prefix)
-            .map(|index| &line[index + prefix.len()..])
-        else {
-            continue;
-        };
-        let Some((number, rest)) = rest.split_once(':') else {
-            continue;
-        };
-        let Ok(number) = number.trim().parse::<u32>() else {
-            continue;
-        };
-        diagnostics.push((number, rest.trim().trim_end_matches('\r').to_string()));
-    }
-    diagnostics
+    inputrc_diagnostic_bytes(output.as_bytes(), path)
+        .into_iter()
+        .filter_map(|record| {
+            let record = String::from_utf8_lossy(&record);
+            let rest = record.strip_prefix(&prefix)?;
+            let (number, rest) = rest.split_once(':')?;
+            let number = number.trim().parse::<u32>().ok()?;
+            Some((number, rest.trim().trim_end_matches('\r').to_string()))
+        })
+        .collect()
 }
 
 #[test]
 fn bash_readline_and_sushline_write_inputrc_diagnostics_to_standard_error() {
-    // GNU writes inputrc diagnostics to stderr. Compare bytes verbatim for
-    // the CRLF enum case and verify the following binding still applies.
+    // Isolate diagnostic records from stderr's interactive redisplay, compare
+    // them verbatim, and verify the following binding still applies.
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     let bash_stderr = dir.path().join("bash-stderr");
@@ -327,7 +337,8 @@ fn bash_readline_and_sushline_write_inputrc_diagnostics_to_standard_error() {
         ]);
         bash.env("INPUTRC", path.to_string_lossy().as_ref());
         let bash_output = run_pty(bash, keys);
-        let bash_diagnostics = fs::read(&bash_stderr).expect("read Bash diagnostics");
+        let bash_stderr_bytes = fs::read(&bash_stderr).expect("read Bash stderr");
+        let bash_diagnostics = inputrc_diagnostic_bytes(&bash_stderr_bytes, &path);
 
         let mut sushline = CommandBuilder::new("sh");
         isolate_startup_inputrc(&mut sushline);
@@ -343,21 +354,24 @@ fn bash_readline_and_sushline_write_inputrc_diagnostics_to_standard_error() {
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
         sushline.env("SUSHLINE_HISTORY", "");
         let sushline_output = run_pty(sushline, keys);
-        let sushline_diagnostics = fs::read(&sushline_stderr).expect("read Sushline diagnostics");
+        let sushline_stderr_bytes = fs::read(&sushline_stderr).expect("read Sushline stderr");
+        let sushline_diagnostics = inputrc_diagnostic_bytes(&sushline_stderr_bytes, &path);
 
         let expected_diagnostics = if line_ending == "\n" {
             Vec::new()
         } else {
-            format!(
-                "readline: {}: line 1: bell-style: could not set value to `visible\r'\n",
-                path.display()
-            )
-            .into_bytes()
+            vec![
+                format!(
+                    "readline: {}: line 1: bell-style: could not set value to `visible\r'\n",
+                    path.display()
+                )
+                .into_bytes(),
+            ]
         };
-        assert_eq!(bash_diagnostics, expected_diagnostics, "Bash stderr");
+        assert_eq!(bash_diagnostics, expected_diagnostics, "Bash diagnostics");
         assert_eq!(
             sushline_diagnostics, expected_diagnostics,
-            "Sushline stderr"
+            "Sushline diagnostics"
         );
         assert_eq!(
             accepted_line(&bash_output).as_deref(),

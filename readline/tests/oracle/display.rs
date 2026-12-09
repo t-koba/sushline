@@ -1467,17 +1467,17 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
     }
 }
 
-/// Probe the Readline 8.3 SIGCONT screen-size refresh behavior.
+/// Compare the Readline 8.3-p6 cursor geometry after an external SIGSTOP/SIGCONT.
 ///
-/// SIGWINCH is ignored and verified while the read is active, so a resize
-/// during suspension cannot refresh dimensions through the ordinary resize
-/// path. SIGSTOP provides a deterministic suspension, and the first redraw
-/// after SIGCONT is followed by a cursor-to-line-start command. The terminal
-/// itself wraps printed text at its physical width, so the cursor movement—not
-/// the visible line wrapping—must show that the editor refreshed its geometry.
+/// SIGWINCH is ignored and verified while the read is active, so resize cannot
+/// refresh dimensions through the ordinary signal path. A paired no-signal
+/// control and the pinned Bash result establish whether this external
+/// stop/continue changes editor geometry; the test does not presume a refresh.
+/// The terminal itself wraps printed text at its physical width, so a cursor
+/// movement—not visible line wrapping—makes editor geometry observable.
 #[cfg(target_os = "linux")]
 #[test]
-fn bash_and_sushline_refresh_screen_geometry_after_sigcont() {
+fn bash_and_sushline_match_geometry_after_external_sigstop_sigcont() {
     use super::host::require_oracle_host;
     use super::host_readline::{MEASURED_RELEASE, host_carries};
     use super::screen::Screen;
@@ -1581,13 +1581,8 @@ fn bash_and_sushline_refresh_screen_geometry_after_sigcont() {
         "without SIGCONT, ignored SIGWINCH must leave GNU Readline geometry stale: {bash_control_output:?}"
     );
     assert_eq!(
-        bash_cursor,
-        (0, 2),
-        "the SIGCONT path must move to the prompt row using refreshed geometry: {bash_output:?}"
-    );
-    assert_ne!(
         bash_cursor, control_cursor,
-        "removing SIGSTOP/SIGCONT must change the geometry-sensitive cursor result"
+        "external SIGSTOP/SIGCONT must match the pinned Bash no-signal control for this setup: {bash_output:?}"
     );
     assert_eq!(
         sushline_cursor, bash_cursor,

@@ -3415,13 +3415,13 @@ fn linux_process_stopped(pid: u32) -> bool {
 
 /// Resizes the PTY while SIGWINCH is ignored, optionally stopping and
 /// continuing the child with SIGSTOP/SIGCONT, then captures a geometry-sensitive
-/// cursor movement before accepting. The no-signal control resizes the running
-/// child and must retain stale geometry; the resume case can refresh only by
-/// responding to SIGCONT. Ctrl-L redraws the line and Ctrl-A moves to the prompt.
-/// This cursor movement exposes stale editor geometry even though the physical
-/// terminal wraps printed bytes at its new width. BEL/Enter delimit the frame
-/// without relying on output silence. The session is bounded by the shared hang
-/// bound and the child is killed on every path via `finish`.
+/// cursor movement before accepting. A paired no-signal control lets the pinned
+/// Bash oracle determine whether the external stop/continue changes geometry.
+/// Ctrl-L redraws the line and Ctrl-A moves to the prompt; this cursor movement
+/// exposes editor geometry even though the physical terminal wraps printed bytes
+/// at its new width. BEL/Enter delimit the frame without relying on output
+/// silence. The session is bounded by the shared hang bound and the child is
+/// killed on every path via `finish`.
 #[cfg(target_os = "linux")]
 pub(super) fn run_pty_resume_resize_checkpoint(
     mut command: CommandBuilder,
@@ -3579,8 +3579,8 @@ pub(super) fn run_pty_resume_resize_checkpoint(
                 }
                 redraw_start = output.len();
                 // Redraw at the new physical size, then move to the beginning
-                // of the wrapped line. With stale internal geometry the cursor
-                // move cannot return to the prompt row.
+                // of the wrapped line. The cursor position reveals the editor's
+                // geometry independently of physical terminal wrapping.
                 session.write(b"\x0c\x01");
                 stage = Stage::FinalRedraw;
             }

@@ -192,7 +192,7 @@ A second paired [Linux fixture](.github/scripts/readline-completion-export-stats
 
 For every listed case, directory `/` markers follow the reset and both implementations accept `probe ./mat`. Explicit nonempty `ow`/`st` styles keep precedence over the suffix; an absent `ow`/`st` entry uses its built-in `34;42`/`37;44` style rather than the suffix, and an explicitly empty `ow`/`st` entry uses the configured `di` style before the suffix. This establishes only the listed `.txt` maps and directory modes; other suffix patterns and modes are not measured. Portable annotations retain their separate color policy.
 
-A separate `ln=target` case with a mode-01777 directory target and `LS_COLORS='ln=target:di=36:tw=32'` uses `32` (`tw`) for the symlink and `36` (`di`) for the plain-directory target on GNU Readline 8.3 p6 and Sushline; the link keeps `@` outside the SGR span and both accept `probe ./mat`. This target-mode comparison is limited to the stated mode and map; other directory-target modes and target suffix precedence are not established.
+A separate `ln=target` case with a mode-01777 directory target and `LS_COLORS='ln=target:di=36:tw=32'` uses `32` (`tw`) for the symlink and `36` (`di`) for the plain-directory target on GNU Readline 8.3 p6 and Sushline; the link keeps `@` outside the SGR span and both accept `probe ./mat`. That case establishes the plain-directory comparison for this mode and map; the reset matrix below measures mode-class targets separately.
 
 For a mode-01777 directory symlink target, paired GNU Readline 8.3-p6 and
 Sushline fixtures check the `ln=target` fallback maps: absent `tw` uses the
@@ -201,6 +201,22 @@ built-in `30;42`, empty `tw` with absent `ow` uses built-in `34;42`, configured
 and `ow` are empty, and an all-empty `tw`/`ow`/`st` map falls back to `di=36`.
 The plain-directory target remains `36`; all cases keep `@` outside the SGR
 span and accept `probe ./mat`.
+
+A paired [Linux fixture](.github/scripts/readline-completion-export-stats.py)
+extends `ln=target` directory-target coverage to mode-01777 (`tw`), mode-0777
+(`ow`), and mode-01700 (`st`) symlinks, with a regular `.txt` file. GNU Readline
+8.3-p6 and Sushline agree on these target SGRs:
+
+- `ln=target:di=36:tw=0:ow=33:st=35:*.txt=32`: `tw=33`, `ow=33`, `st=35`.
+- `ln=target:di=36:tw=00:ow=:st=35:*.txt=32`: `tw=35`, `ow=36`, `st=35`.
+- `ln=target:di=36:tw=0:ow=00:st=00:*.txt=32`: all three use `36` (`di`).
+- `ln=target:*.txt=32:tw=0:ow=00:st=00`: all three use built-in `01;34` (`di`).
+- `ln=target:di=36:*.txt=32` and `ln=target:*.txt=32`: absent `tw`/`ow`/`st`
+  use built-ins `30;42`/`34;42`/`37;44`, rather than `di` or the suffix style.
+
+The regular file remains `32`; every link keeps `@` outside its SGR span, and
+both implementations accept `probe ./mat`. These results cover only the listed
+modes, names, and maps.
 
 With `LS_COLORS='ln=target:ex=35:su=31:*.txt=32'`, paired GNU Readline
 8.3-p6 and Sushline fixtures for mode-04755 executable regular-file targets

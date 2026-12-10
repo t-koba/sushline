@@ -152,6 +152,11 @@ jobs:
           key: bash-${{ runner.os }}-${{ env.BASH_ORACLE_VERSION }}-${{ env.BASH_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_VERSION }}-p${{ env.READLINE_ORACLE_PATCHLEVEL }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-${{ env.BASH_ORACLE_READLINE }}-${{ hashFiles('.github/scripts/install-readline-oracle.sh') }}
       - name: Install the pinned Readline release
         run: bash .github/scripts/install-readline-oracle.sh
+      - name: Check pinned ranged History import with a leading NUL
+        run: |
+          bash .github/scripts/history-import-cursor.sh --range-nul
+          cargo test -p sushline-history --locked --lib \
+            file::tests::range_nul_truncation_counts_blank_physical_lines_in_bounds -- --exact
       - name: Measure num-chars-to-read against the pinned release
         run: python3 .github/scripts/readline-num-chars-to-read.py
       - name: Measure num-chars-to-read change from a bound command against the pinned release

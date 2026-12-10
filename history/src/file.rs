@@ -2071,6 +2071,27 @@ mod tests {
     }
 
     #[test]
+    fn range_nul_truncation_counts_blank_physical_lines_in_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        fs::write(&path, b"before\n\0hidden\nafter\nlast\n").unwrap();
+        let options = HistoryReadOptions {
+            nul_policy: HistoryNulPolicy::TruncateAtNul,
+            range_policy: HistoryRangePolicy::GnuReadline83,
+            ..HistoryReadOptions::default()
+        };
+        let history = History::read_file_range_with_options(&path, 1, Some(3), options).unwrap();
+        assert_eq!(
+            history
+                .entries()
+                .iter()
+                .map(|entry| entry.line())
+                .collect::<Vec<_>>(),
+            ["after"]
+        );
+    }
+
+    #[test]
     fn stifled_full_and_range_imports_match_pinned_read_history_event_bases() {
         fn assert_event_expansion(history: &History, event: usize, line: &str) {
             let expression = format!("!{event}");

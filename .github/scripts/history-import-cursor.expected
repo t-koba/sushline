@@ -8,3 +8,4 @@ full old pos3 cap1: status=0 pos=3 len=2 base=5 current=(null) list=file-gamma,f
 range old pos3 cap1: status=0 pos=3 len=2 base=4 current=(null) list=file-beta,file-gamma first_event=4:1:file-beta last_event=5:1:file-gamma
 full empty pos0 cap1: status=0 pos=0 len=2 base=3 current=file-gamma list=file-gamma,file-delta first_event=3:1:file-gamma last_event=4:1:file-delta
 range empty pos0 cap1: status=0 pos=0 len=2 base=2 current=file-beta list=file-beta,file-gamma first_event=2:1:file-beta last_event=3:1:file-gamma
+case=range-nul-leading range empty pos0 cap0: status=0 pos=0 len=1 base=1 current=after list=after

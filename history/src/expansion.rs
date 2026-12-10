@@ -253,7 +253,7 @@ pub fn expand_history_with_state(
 /// Expand history with status.
 ///
 /// Single-call expansion with no remembered substitution or search; see
-/// `expand_history` for the session-state variant.
+/// [`expand_history_with_status_with_state`] for the session-state variant.
 pub fn expand_history_with_status(
     line: &[u8],
     history: &dyn HistoryBackend,

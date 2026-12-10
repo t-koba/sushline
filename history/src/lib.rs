@@ -367,7 +367,8 @@ pub struct HistoryState {
     pub offset: usize,
     /// Length.
     pub length: usize,
-    /// Size.
+    /// Allocated entry slots (`entries.capacity()`), not the content-byte count from
+    /// [`History::total_bytes`].
     pub size: usize,
     /// Stifled.
     pub stifled: bool,

@@ -5,8 +5,8 @@
 # replica retain independent, byte-comparable reports without runner identity.
 set -euo pipefail
 ulimit -c 0
-if [ $# -ne 1 ]; then
-  echo "usage: readline-history-truncate.sh <primary|replica>" >&2
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  echo "usage: readline-history-truncate.sh <primary|replica> [no-lf-only]" >&2
   exit 2
 fi
 case "$1" in
@@ -18,11 +18,34 @@ case "$1" in
     exit 2
     ;;
 esac
-out="/tmp/history_truncate_${report}.out"
+mode="${2:-all}"
+case "$mode" in
+  all)
+    out="/tmp/history_truncate_${report}.out"
+    ;;
+  no-lf-only)
+    out="/tmp/history_truncate_${report}_no_lf.out"
+    ;;
+  *)
+    echo "mode must be all or no-lf-only" >&2
+    exit 2
+    ;;
+esac
 rm -f -- "$out"
 readline="$HOME/.cache/sushline/readline-oracle"
+pinned_sha256=fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc
 configure_flags=(--prefix="$readline" "$READLINE_ORACLE_CONFIGURE_FLAGS")
-if [ "$READLINE_ORACLE_VERSION" != 8.3 ] || \
+source_marker="$(cat "$readline/build-source" 2>/dev/null || true)"
+expected_source_prefix="$READLINE_ORACLE_VERSION-p$READLINE_ORACLE_PATCHLEVEL $READLINE_ORACLE_SHA256 "
+source_marker_matches=false
+case "$source_marker" in
+  "$expected_source_prefix"*) source_marker_matches=true ;;
+esac
+if [ "$source_marker_matches" != true ] || \
+  [ "$READLINE_ORACLE_VERSION" != 8.3 ] || \
+  [ "$READLINE_ORACLE_PATCHLEVEL" != 6 ] || \
+  [ "$READLINE_ORACLE_SHA256" != "$pinned_sha256" ] || \
+  [ "$READLINE_ORACLE_CONFIGURE_FLAGS" != --with-shared-termcap-library ] || \
   [ ! -f "$readline/lib/libreadline.so" ] || \
   [ ! -f "$readline/lib/libhistory.so" ] || \
   [ "$(cat "$readline/build-configuration" 2>/dev/null)" != "configure-accepted-v1 ${configure_flags[*]}" ]; then
@@ -81,7 +104,7 @@ if ! printf '%s\n' "$history_libraries" | grep -q 'libreadline' || \
   echo "history truncate probe did not load both pinned libraries" >&2
   exit 1
 fi
-python3 - "$work/probe" <<'PYPROBE' | tee "$out"
+python3 - "$work/probe" "$mode" <<'PYPROBE' | tee "$out"
 import os
 import re
 import resource
@@ -266,8 +289,11 @@ def run_trial(fixture, limit, trial):
 
 
 try:
+    if len(sys.argv) != 3 or sys.argv[2] not in ("all", "no-lf-only"):
+        raise ValueError()
+    fixtures = ("no_lf",) if sys.argv[2] == "no-lf-only" else tuple(FIXTURES)
     results = [run_trial(fixture, limit, trial)
-               for fixture in ("mode", "crlf_plain", "crlf_timestamped", "blank", "unterminated", "no_lf", "unterminated_forced", "timestamped", "timestamped_single", "timestamped_blank", "timestamped_dangling", "timestamped_consecutive", "timestamped_unterminated_command", "timestamped_unterminated_marker", "timestamped_range_bounds", "timestamped_post_append")
+               for fixture in fixtures
                for limit in LIMITS[fixture]
                for trial in (1, 2)]
     if not all(results):

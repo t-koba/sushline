@@ -2070,19 +2070,78 @@ mod tests {
     }
 
     #[test]
-    fn capped_load_matches_pinned_stifled_read_history_event_base() {
+    fn stifled_full_and_range_imports_match_pinned_read_history_event_bases() {
+        fn assert_import_result(
+            history: &History,
+            base: usize,
+            lines: &[&str],
+            position: usize,
+            current: Option<&str>,
+        ) {
+            assert_eq!(history.event_base(), Some(base));
+            assert_eq!(
+                history
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.line())
+                    .collect::<Vec<_>>(),
+                lines.to_vec()
+            );
+            assert_eq!(history.where_history(), position);
+            let current_line = history
+                .current_history()
+                .map(|entry| entry.line().into_owned());
+            assert_eq!(current_line.as_deref(), current);
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history");
         fs::write(&path, b"file-alpha\nfile-beta\nfile-gamma\nfile-delta\n").unwrap();
 
-        let mut history = History::new();
-        history.stifle(2);
-        history.load_file(&path, Some(2)).unwrap();
+        // Match the pinned oracle's active cap, not the separate per-load cap.
+        let mut full_empty = History::new();
+        full_empty.stifle(2);
+        full_empty.load_file(&path, None).unwrap();
+        assert_import_result(
+            &full_empty,
+            3,
+            &["file-gamma", "file-delta"],
+            0,
+            Some("file-gamma"),
+        );
 
-        assert_eq!(history.entries().len(), 2);
-        assert_eq!(history.entries()[0].line(), "file-gamma");
-        assert_eq!(history.entries()[1].line(), "file-delta");
-        assert_eq!(history.event_base(), Some(3));
+        let mut range_empty = History::new();
+        range_empty.stifle(2);
+        range_empty
+            .load_file_range(&path, 0, Some(3), None)
+            .unwrap();
+        assert_import_result(
+            &range_empty,
+            2,
+            &["file-beta", "file-gamma"],
+            0,
+            Some("file-beta"),
+        );
+
+        let mut full_existing = History::new();
+        for line in ["old-a", "old-b", "old-c"] {
+            full_existing.push(line);
+        }
+        assert!(full_existing.set_pos(3));
+        full_existing.stifle(2);
+        full_existing.load_file(&path, None).unwrap();
+        assert_import_result(&full_existing, 5, &["file-gamma", "file-delta"], 3, None);
+
+        let mut range_existing = History::new();
+        for line in ["old-a", "old-b", "old-c"] {
+            range_existing.push(line);
+        }
+        assert!(range_existing.set_pos(3));
+        range_existing.stifle(2);
+        range_existing
+            .load_file_range(&path, 0, Some(3), None)
+            .unwrap();
+        assert_import_result(&range_existing, 4, &["file-beta", "file-gamma"], 3, None);
     }
 
     #[test]

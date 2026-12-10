@@ -2070,6 +2070,22 @@ mod tests {
     }
 
     #[test]
+    fn capped_load_matches_pinned_stifled_read_history_event_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        fs::write(&path, b"file-alpha\nfile-beta\nfile-gamma\nfile-delta\n").unwrap();
+
+        let mut history = History::new();
+        history.stifle(2);
+        history.load_file(&path, Some(2)).unwrap();
+
+        assert_eq!(history.entries().len(), 2);
+        assert_eq!(history.entries()[0].line(), "file-gamma");
+        assert_eq!(history.entries()[1].line(), "file-delta");
+        assert_eq!(history.event_base(), Some(3));
+    }
+
+    #[test]
     fn capped_load_errors_do_not_mutate_history() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history");

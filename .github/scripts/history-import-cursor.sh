@@ -25,15 +25,16 @@ int main(int argc, char **argv) {
     /* GNU may retain an invalid offset: do not navigate or query it. */
     HIST_ENTRY *entry = pos >= 0 && pos < history_length ? current_history() : NULL;
     HIST_ENTRY **list = history_list();
-    printf("%s %s pos%d cap%d: status=%d pos=%d len=%d current=%s list=",
+    printf("%s %s pos%d cap%d: status=%d pos=%d len=%d base=%d current=%s list=",
            ranged ? "range" : "full", populated ? "old" : "empty",
-           position, stifled, status, pos, history_length, entry ? entry->line : "(null)");
+           position, stifled, status, pos, history_length, history_base,
+           entry ? entry->line : "(null)");
     for (int i = 0; i < history_length; i++) printf("%s%s", i ? "," : "", list[i]->line);
     putchar('\n');
     return status != 0;
 }
 PROBE
-printf 'file-alpha\nfile-beta\nfile-gamma\n' > /tmp/history_import_cursor.input
+printf 'file-alpha\nfile-beta\nfile-gamma\nfile-delta\n' > /tmp/history_import_cursor.input
 libraries=(-lreadline)
 if [ -e "$readline/lib/libhistory.so" ]; then libraries+=(-lhistory); fi
 cc -o /tmp/history_import_cursor /tmp/history_import_cursor.c \
@@ -47,7 +48,8 @@ if [ -z "$loaded" ] || printf '%s\n' "$loaded" | grep -v -F "$readline/lib/"; th
 fi
 : > /tmp/history_import_cursor.out
 for args in '0 0 0 0' '0 1 0 0' '0 1 2 0' '0 1 3 0' \
-            '1 1 1 0' '0 1 1 1' '0 1 3 1' '1 1 3 1'; do
+            '1 1 1 0' '0 1 1 1' '0 1 3 1' '1 1 3 1' \
+            '0 0 0 1' '1 0 0 1'; do
   # Each fixture starts a fresh process, including those with an invalid end.
   /tmp/history_import_cursor $args >> /tmp/history_import_cursor.out
 done

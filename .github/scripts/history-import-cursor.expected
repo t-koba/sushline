@@ -1,8 +1,10 @@
-full empty pos0 cap0: status=0 pos=0 len=3 current=file-alpha list=file-alpha,file-beta,file-gamma
-full old pos0 cap0: status=0 pos=0 len=6 current=old-a list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma
-full old pos2 cap0: status=0 pos=2 len=6 current=old-c list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma
-full old pos3 cap0: status=0 pos=3 len=6 current=file-alpha list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma
-range old pos1 cap0: status=0 pos=1 len=6 current=old-b list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma
-full old pos1 cap1: status=0 pos=1 len=2 current=file-gamma list=file-beta,file-gamma
-full old pos3 cap1: status=0 pos=3 len=2 current=(null) list=file-beta,file-gamma
-range old pos3 cap1: status=0 pos=3 len=2 current=(null) list=file-beta,file-gamma
+full empty pos0 cap0: status=0 pos=0 len=4 base=1 current=file-alpha list=file-alpha,file-beta,file-gamma,file-delta
+full old pos0 cap0: status=0 pos=0 len=7 base=1 current=old-a list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma,file-delta
+full old pos2 cap0: status=0 pos=2 len=7 base=1 current=old-c list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma,file-delta
+full old pos3 cap0: status=0 pos=3 len=7 base=1 current=file-alpha list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma,file-delta
+range old pos1 cap0: status=0 pos=1 len=6 base=1 current=old-b list=old-a,old-b,old-c,file-alpha,file-beta,file-gamma
+full old pos1 cap1: status=0 pos=1 len=2 base=5 current=file-delta list=file-gamma,file-delta
+full old pos3 cap1: status=0 pos=3 len=2 base=5 current=(null) list=file-gamma,file-delta
+range old pos3 cap1: status=0 pos=3 len=2 base=4 current=(null) list=file-beta,file-gamma
+full empty pos0 cap1: status=0 pos=0 len=2 base=3 current=file-gamma list=file-gamma,file-delta
+range empty pos0 cap1: status=0 pos=0 len=2 base=2 current=file-beta list=file-beta,file-gamma

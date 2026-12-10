@@ -4,3 +4,4 @@
 `Hooks::quote_completion`'s context now reports whether the completion has multiple matches, so application quoting functions can mirror GNU Readline's `MULT_MATCH` and `SINGLE_MATCH` handling.
 `History::history_search_prefix_bytes` and `History::history_search_pos_bytes` now accept arbitrary byte needles, including invalid UTF-8, for GNU `history_search_prefix` and `history_search_pos`-style lookups.
 History::replace_bytes now replaces raw line bytes and returns the previous entry; the UTF-8 replacement API shares the same metadata and cursor behavior.
+History file notes now identify the NUL-import default, numeric cursor preservation on in-place loads, and the measured symlink-target mode option.

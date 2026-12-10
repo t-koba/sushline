@@ -1579,10 +1579,10 @@ fn truncate_file_streams_across_buffers_with_exact_suffixes() {
         for limit in [0, 1, 2, 3, lf_count, lf_count + 1, usize::MAX] {
             // The original in-memory definition is the oracle, independent
             // of scan buffer sizes or the length of the unterminated tail.
-            let start = if lf_count <= limit {
-                0
-            } else if limit == 0 {
+            let start = if limit == 0 {
                 input.len()
+            } else if lf_count <= limit {
+                0
             } else {
                 input
                     .iter()

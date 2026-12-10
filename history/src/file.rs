@@ -91,9 +91,10 @@ fn read_default_file_from_environment(
     get: impl Fn(&str) -> Option<OsString>,
     windows: bool,
     policy: HistoryHomeUnsetPolicy,
+    options: HistoryReadOptions,
 ) -> io::Result<History> {
     match default_file_path_from_environment_with_home_unset_policy(get, windows, policy) {
-        Some(path) => History::read_file(path),
+        Some(path) => History::read_file_with_options(path, options),
         None => Ok(History::new()),
     }
 }
@@ -104,11 +105,12 @@ fn load_default_file_from_environment(
     windows: bool,
     policy: HistoryHomeUnsetPolicy,
     max_entries: Option<usize>,
+    options: HistoryReadOptions,
 ) -> io::Result<()> {
     if let Some(path) =
         default_file_path_from_environment_with_home_unset_policy(get, windows, policy)
     {
-        history.load_file(path, max_entries)?;
+        history.load_file_with_options(path, max_entries, options)?;
     }
     Ok(())
 }
@@ -122,8 +124,9 @@ impl History {
     /// the path is relative `./.history`. On Unix, non-UTF-8 `HOME` bytes are
     /// preserved. This path helper keeps the current-directory fallback; use
     /// [`Self::read_default_file_with_home_unset_policy`] or
-    /// [`Self::load_default_file_with_home_unset_policy`] to choose a read
-    /// policy when no home directory is configured.
+    /// [`Self::load_default_file_with_home_unset_policy`] to choose the
+    /// no-home policy, or their `*_with_options_and_home_unset_policy`
+    /// variants to combine it with parser options.
     pub fn default_file_path() -> PathBuf {
         default_file_path_from_environment(|name| std::env::var_os(name), cfg!(windows))
     }
@@ -141,7 +144,28 @@ impl History {
     pub fn read_default_file_with_home_unset_policy(
         policy: HistoryHomeUnsetPolicy,
     ) -> io::Result<Self> {
-        read_default_file_from_environment(|name| std::env::var_os(name), cfg!(windows), policy)
+        Self::read_default_file_with_options_and_home_unset_policy(
+            HistoryReadOptions::default(),
+            policy,
+        )
+    }
+
+    /// Read the default history file with explicit parser options and unset-home policy.
+    ///
+    /// This composes the default-file path resolution used by
+    /// [`Self::read_default_file_with_home_unset_policy`] with the parser used
+    /// by [`Self::read_file_with_options`]. A present but empty `HOME` still
+    /// selects `.history`; `NoFile` applies only when no home source is set.
+    pub fn read_default_file_with_options_and_home_unset_policy(
+        options: HistoryReadOptions,
+        policy: HistoryHomeUnsetPolicy,
+    ) -> io::Result<Self> {
+        read_default_file_from_environment(
+            |name| std::env::var_os(name),
+            cfg!(windows),
+            policy,
+            options,
+        )
     }
 
     /// Read file.
@@ -284,12 +308,32 @@ impl History {
         max_entries: Option<usize>,
         policy: HistoryHomeUnsetPolicy,
     ) -> io::Result<()> {
+        self.load_default_file_with_options_and_home_unset_policy(
+            max_entries,
+            HistoryReadOptions::default(),
+            policy,
+        )
+    }
+
+    /// Load the default history file with explicit parser options and unset-home policy.
+    ///
+    /// This composes default-file resolution with the parser used by
+    /// [`Self::load_file_with_options`]. `NoFile` leaves this history unchanged
+    /// without opening a path when no home source is set. A present but empty
+    /// `HOME` still selects `.history`.
+    pub fn load_default_file_with_options_and_home_unset_policy(
+        &mut self,
+        max_entries: Option<usize>,
+        options: HistoryReadOptions,
+        policy: HistoryHomeUnsetPolicy,
+    ) -> io::Result<()> {
         load_default_file_from_environment(
             self,
             |name| std::env::var_os(name),
             cfg!(windows),
             policy,
             max_entries,
+            options,
         )
     }
 
@@ -1580,16 +1624,67 @@ mod tests {
             |name| (name == "HOME").then(|| home.clone()),
             false,
             HistoryHomeUnsetPolicy::NoFile,
+            HistoryReadOptions::default(),
         )
         .unwrap();
         assert_eq!(loaded.entries()[0].line(), "home-entry");
     }
 
     #[test]
+    fn default_reads_combine_home_resolution_with_parser_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".history");
+        fs::write(&path, b"!1700000000\nalpha\0hidden\nbeta\n").unwrap();
+        let home = dir.path().as_os_str().to_os_string();
+        let options = HistoryReadOptions {
+            nul_policy: HistoryNulPolicy::TruncateAtNul,
+            timestamp_marker: Some(b'!'),
+            ..HistoryReadOptions::default()
+        };
+
+        let read = read_default_file_from_environment(
+            |name| (name == "HOME").then(|| home.clone()),
+            false,
+            HistoryHomeUnsetPolicy::NoFile,
+            options,
+        )
+        .unwrap();
+        let mut loaded = History::new();
+        load_default_file_from_environment(
+            &mut loaded,
+            |name| (name == "HOME").then(|| home.clone()),
+            false,
+            HistoryHomeUnsetPolicy::NoFile,
+            None,
+            options,
+        )
+        .unwrap();
+
+        for history in [&read, &loaded] {
+            assert_eq!(history.entries().len(), 2);
+            assert_eq!(history.entries()[0].line_bytes, b"alpha");
+            assert_eq!(
+                history.entries()[0].timestamp.as_deref(),
+                Some(b"!1700000000" as &[u8])
+            );
+            assert_eq!(history.entries()[1].line_bytes, b"beta");
+        }
+    }
+
+    #[test]
     fn default_read_no_file_policy_is_a_noop_without_home() {
-        let read =
-            read_default_file_from_environment(|_| None, false, HistoryHomeUnsetPolicy::NoFile)
-                .unwrap();
+        let options = HistoryReadOptions {
+            nul_policy: HistoryNulPolicy::TruncateAtNul,
+            timestamp_marker: Some(b'!'),
+            ..HistoryReadOptions::default()
+        };
+        let read = read_default_file_from_environment(
+            |_| None,
+            false,
+            HistoryHomeUnsetPolicy::NoFile,
+            options,
+        )
+        .unwrap();
         assert!(read.is_empty());
 
         let mut loaded = History::new();
@@ -1600,6 +1695,7 @@ mod tests {
             false,
             HistoryHomeUnsetPolicy::NoFile,
             None,
+            options,
         )
         .unwrap();
         assert_eq!(loaded.entries()[0].line(), "existing");

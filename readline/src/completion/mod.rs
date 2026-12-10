@@ -397,6 +397,11 @@ pub struct CompletionOptions {
     /// default). Independent of `suppress_append` and does not alter output
     /// supplied by [`crate::Hooks::quote_completion`].
     pub suppress_quote: bool,
+    /// Override `mark-symlinked-directories` for symlink-to-directory
+    /// insertion for this response (`None` keeps editor policy). An explicit
+    /// value affects only symlink-target directory insertion; `mark-directories`
+    /// remains the gate, and listing and `export-completions` keep editor policy.
+    pub mark_symlinked_directories: Option<bool>,
     /// Replacement prefix.
     pub replacement_prefix: Option<Vec<u8>>,
     /// Replacement suffix.

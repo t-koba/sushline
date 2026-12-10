@@ -11,3 +11,4 @@ Default History reads and loads can now combine HOME-unset handling with explici
 History exposes the absolute event-number base so callers can label resident entries after capped appends.
 Capped History file loads now preserve event bases and saved-cursor behavior as if all records were imported.
 The History compatibility crosswalk now records pinned GNU event-base results for capped imports and distinguishes them from applying a cap after loading.
+`CompletionOptions::mark_symlinked_directories` optionally overrides `mark-symlinked-directories` for one application response, so symlink-to-directory insertion can follow the callback with `mark-directories` as the gate; unset keeps editor policy and listing/export are unchanged.

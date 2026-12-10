@@ -121,6 +121,9 @@ pub(crate) fn merge_completion_options(
     target.dirnames |= source.dirnames;
     target.suppress_append |= source.suppress_append;
     target.suppress_quote |= source.suppress_quote;
+    target.mark_symlinked_directories = target
+        .mark_symlinked_directories
+        .or(source.mark_symlinked_directories);
     target.append_character = target.append_character.or(source.append_character);
     target.replacement_prefix = target
         .replacement_prefix
@@ -870,11 +873,21 @@ mod tests {
             CompletionOptions {
                 preserve_duplicates: true,
                 suppress_quote: true,
+                mark_symlinked_directories: Some(false),
                 ..CompletionOptions::default()
             },
         );
         assert!(options.preserve_duplicates);
         assert!(options.suppress_quote);
+        assert_eq!(options.mark_symlinked_directories, Some(false));
+        merge_completion_options(
+            &mut options,
+            CompletionOptions {
+                mark_symlinked_directories: Some(true),
+                ..CompletionOptions::default()
+            },
+        );
+        assert_eq!(options.mark_symlinked_directories, Some(false));
 
         let mut response = CompletionResponse {
             candidates: vec![

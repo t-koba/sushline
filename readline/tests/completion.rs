@@ -2711,6 +2711,106 @@ fn application_file_kinds_apply_filename_policies_to_nonexistent_paths() {
 }
 
 #[test]
+fn application_mark_symlinked_directories_override_controls_symlink_insertion() {
+    use CompletionFileKind::Symlink;
+
+    struct Override {
+        mark: Option<bool>,
+    }
+
+    impl Hooks for Override {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::with_file_kind(
+                    b"link".to_vec(),
+                    None,
+                    Symlink { to_directory: true },
+                )],
+                options: CompletionOptions {
+                    filenames: true,
+                    noquote: true,
+                    mark_symlinked_directories: self.mark,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+    }
+
+    // With mark-directories on, an explicit response override follows the
+    // callback rather than the inputrc value in both polarities, while unset
+    // keeps editor policy. The gate stays closed when mark-directories is off.
+    for (inputrc_link, mark, expected) in [
+        ("off", Some(true), b"link/".as_slice()),
+        ("on", Some(false), b"link".as_slice()),
+        ("off", None, b"link".as_slice()),
+        ("on", None, b"link/".as_slice()),
+    ] {
+        let mut hooks = Override { mark };
+        let (accepted, _) = run_application_filename_completion(
+            "complete",
+            &format!("set mark-directories on\nset mark-symlinked-directories {inputrc_link}"),
+            &mut hooks,
+        );
+        assert_eq!(
+            accepted,
+            ReadlineResult::Line(expected.to_vec()),
+            "inputrc={inputrc_link}, override={mark:?}",
+        );
+    }
+
+    // The override never opens the mark-directories gate, and it leaves
+    // listing and export on editor policy: with the editor marking symlinked
+    // directories but the response disabling them, insertion drops the slash
+    // while listing and export keep it.
+    let mut hooks = Override { mark: Some(true) };
+    let (accepted, _) = run_application_filename_completion(
+        "complete",
+        "set mark-directories off\nset mark-symlinked-directories on",
+        &mut hooks,
+    );
+    assert_eq!(accepted, ReadlineResult::Line(b"link".to_vec()));
+    let (accepted, output) = run_application_filename_completion(
+        "possible-completions",
+        "set mark-directories on\nset mark-symlinked-directories on",
+        &mut Override { mark: Some(false) },
+    );
+    assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+    assert!(output.contains("\r\nlink/\r\n"), "{output:?}");
+    let (accepted, output) = run_application_filename_completion(
+        "export-completions",
+        "set mark-directories on\nset mark-symlinked-directories on",
+        &mut Override { mark: Some(false) },
+    );
+    assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+    assert!(output.contains("\nlink/\n"), "{output:?}");
+
+    // A real directory keeps its slash when mark-directories is on, even with
+    // the symlink override disabled.
+    struct RealDir;
+    impl Hooks for RealDir {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::directory(b"real".to_vec(), None)],
+                options: CompletionOptions {
+                    filenames: true,
+                    noquote: true,
+                    mark_symlinked_directories: Some(false),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+    }
+    let (accepted, _) = run_application_filename_completion(
+        "complete",
+        "set mark-directories on\nset mark-symlinked-directories on",
+        &mut RealDir,
+    );
+    assert_eq!(accepted, ReadlineResult::Line(b"real/".to_vec()));
+}
+
+#[test]
 fn filename_stat_path_rewrite_changes_classification_not_the_candidate() {
     struct StatPath {
         candidate: CompletionCandidate,

@@ -953,10 +953,14 @@ where
     ) -> CompletionReplacement {
         let candidate = &response.candidates[selection.index];
         let filename_directory = if response.options.filenames {
+            let mut filename_options = self.filename_options();
+            if let Some(mark_symlinked_directories) = response.options.mark_symlinked_directories {
+                filename_options.mark_symlinked_directories = mark_symlinked_directories;
+            }
             filename_directory_completion(
                 edit.matching_word(),
                 candidate.replacement_bytes(),
-                &self.filename_options(),
+                &filename_options,
                 candidate.filename_metadata(),
                 hooks,
             )

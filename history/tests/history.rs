@@ -6866,6 +6866,38 @@ fn set_line_bytes_preserves_metadata_and_marks_only_changed_content() {
 }
 
 #[test]
+fn replace_bytes_preserves_raw_line_metadata_and_cursor() {
+    let mut history = History::new();
+    history.push_bytes(b"old \xff".to_vec());
+    assert!(history.add_time_bytes(b"#time \xfe".to_vec()));
+    let undo = vec![HistoryUndoEntry {
+        start: 1,
+        deleted: b"old".to_vec(),
+        inserted: b"new".to_vec(),
+        undo_point: None,
+    }];
+    assert!(history.set_undo_list(0, undo.clone()));
+    assert!(history.set_pos(0));
+
+    let previous = history.replace_bytes(0, b"x\xffy".to_vec()).unwrap();
+    assert_eq!(previous.line_bytes, b"old \xff");
+    assert_eq!(previous.timestamp.as_deref(), Some(b"#time \xfe" as &[u8]));
+    assert!(!previous.modified);
+    assert_eq!(previous.undo_list, undo);
+    assert_eq!(history.entries()[0].line_bytes, b"x\xffy");
+    assert_eq!(
+        history.entries()[0].timestamp.as_deref(),
+        Some(b"#time \xfe" as &[u8])
+    );
+    assert!(history.entries()[0].modified);
+    assert_eq!(history.undo_list(0), Some(undo.as_slice()));
+    assert_eq!(history.where_history(), 0);
+    assert_eq!(history.current_history().unwrap().line_bytes, b"x\xffy");
+    assert!(history.replace_bytes(1, b"missing".to_vec()).is_none());
+    assert_eq!(history.where_history(), 0);
+}
+
+#[test]
 fn replace_preserves_timestamps_undo_history_and_timestamped_serialization() {
     let mut history = History::new();
     history.push("old timed");

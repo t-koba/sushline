@@ -7,6 +7,10 @@ cat > /tmp/history_total_bytes.c <<'PROBE'
 #include <readline/readline.h>
 #include <readline/history.h>
 
+static void print_hex(const unsigned char *bytes) {
+    while (*bytes) printf("%02x", (unsigned int)*bytes++);
+}
+
 static void report(const char *label) {
     HIST_ENTRY **entries = history_list();
     printf("%s total=%d entries=%d", label, history_total_bytes(), history_length);
@@ -29,6 +33,18 @@ int main(void) {
     if (!old) return 3;
     printf("replace_old=%s\n", old->line); free_history_entry(old);
     report("replaced");
+    unsigned char invalid_replacement[] = {'x', 0xff, 'y', 0};
+    old = replace_history_entry(0, (const char *)invalid_replacement, NULL);
+    if (!old) return 5;
+    printf("replace_invalid_old_hex="); print_hex((const unsigned char *)old->line);
+    putchar('\n');
+    free_history_entry(old);
+    HIST_ENTRY **entries = history_list();
+    printf("replace_invalid_new_hex="); print_hex((const unsigned char *)entries[0]->line);
+    putchar('\n');
+    old = replace_history_entry(0, "changed", NULL);
+    if (!old) return 6;
+    free_history_entry(old);
     old = remove_history(1);
     if (!old) return 4;
     printf("remove_old=%s\n", old->line); free_history_entry(old);

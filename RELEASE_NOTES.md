@@ -3,3 +3,4 @@
 `CompletionOptions.fullquote` now applies `Hooks::filename_quote_characters` to non-filename candidates as GNU Readline's `rl_full_quoting_desired` does, so application quote bytes are honored whenever filename-style quoting is forced.
 `Hooks::quote_completion`'s context now reports whether the completion has multiple matches, so application quoting functions can mirror GNU Readline's `MULT_MATCH` and `SINGLE_MATCH` handling.
 `History::history_search_prefix_bytes` and `History::history_search_pos_bytes` now accept arbitrary byte needles, including invalid UTF-8, for GNU `history_search_prefix` and `history_search_pos`-style lookups.
+History::replace_bytes now replaces raw line bytes and returns the previous entry; the UTF-8 replacement API shares the same metadata and cursor behavior.

@@ -628,16 +628,25 @@ impl History {
         Some(removed)
     }
 
-    /// Replace an entry's line, preserving its timestamp and undo list and marking it modified.
+    /// Replace an entry's UTF-8 line, preserving its timestamp and undo list and marking it modified.
     pub fn replace(&mut self, index: usize, line: impl Into<String>) -> Option<HistoryEntry> {
+        self.entries.get(index)?;
+        self.replace_bytes(index, line.into().into_bytes())
+    }
+
+    /// Replace an entry's line with raw bytes, returning its previous value.
+    ///
+    /// The timestamp, undo list, and positioned cursor are preserved, and the
+    /// replacement is marked modified. Use this when a history line is not
+    /// valid UTF-8; [`Self::replace`] is the text convenience form.
+    pub fn replace_bytes(&mut self, index: usize, line: Vec<u8>) -> Option<HistoryEntry> {
         let entry = self.entries.get_mut(index)?;
-        let line = line.into();
         let timestamp = entry.timestamp.clone();
         let undo_list = entry.undo_list.clone();
         let previous = std::mem::replace(
             entry,
             HistoryEntry {
-                line_bytes: line.into_bytes(),
+                line_bytes: line,
                 timestamp,
                 modified: true,
                 undo_list,

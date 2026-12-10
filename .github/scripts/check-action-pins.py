@@ -207,8 +207,8 @@ def check_routes(text):
                         f"Missing reports must fail: {step.get('name')}")
         if name == "oracle":
             # Contract counts, not a second inventory of measurement step names.
-            require(sum(step.get("if") == REFRESH_IF for step in steps) == 55,
-                    "Expected 55 opt-in primary measurement/report steps")
+            require(sum(step.get("if") == REFRESH_IF for step in steps) == 54,
+                    "Expected 54 opt-in primary measurement/report steps")
             require(sum(step.get("if") == REFRESH_ALWAYS for step in steps) == 2,
                     "Primary collection and upload must run even after refresh failure")
             for title, condition in (
@@ -379,18 +379,18 @@ def route_self_test(text):
         ("    tags:\n      - '**'\n", "", "triggers"),
         ("        default: false", "        default: true", "triggers"),
         ("  oracle:\n", "  oracle:\n    if: " + REFRESH_IF + "\n", "job route"),
-        ("        if: " + REFRESH_IF + "\n", "", "55 opt-in"),
+        ("        if: " + REFRESH_IF + "\n", "", "54 opt-in"),
         ("        if: " + REFRESH_IF, "        if: ${{ inputs.refresh_upstream_measurements }}",
          "step route"),
         ("      - name: Run the oracle suite\n",
-         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "55 opt-in"),
+         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "54 opt-in"),
         ("      - name: Install the pinned Readline release\n",
          "      - name: Install the pinned Readline release\n        if: always()\n", "evidence route"),
         ("      - name: Measure the pinned release's full-file late timestamp rule\n",
          "      - name: Measure the pinned release's full-file late timestamp rule\n"
-         "        if: " + REFRESH_IF + "\n", "55 opt-in"),
+         "        if: " + REFRESH_IF + "\n", "54 opt-in"),
         ('if [ "' + REFRESH_IF + '" = true ]; then', 'if true; then', "raw-probe"),
-        ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "55 opt-in"),
+        ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "54 opt-in"),
         ("\n    if: " + REFRESH_IF + "\n", "\n", "job route"),
         ("    needs: oracle", "    needs: check", "job dependency"),
         ("        run: bash .github/scripts/history-search-offset.sh replica nul-query\n",

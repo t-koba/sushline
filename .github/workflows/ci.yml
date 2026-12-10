@@ -152,9 +152,9 @@ jobs:
           key: bash-${{ runner.os }}-${{ env.BASH_ORACLE_VERSION }}-${{ env.BASH_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_VERSION }}-p${{ env.READLINE_ORACLE_PATCHLEVEL }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-${{ env.BASH_ORACLE_READLINE }}-${{ hashFiles('.github/scripts/install-readline-oracle.sh') }}
       - name: Install the pinned Readline release
         run: bash .github/scripts/install-readline-oracle.sh
-      - name: Check pinned ranged History import with a leading NUL
+      - name: Check pinned History imports, stifled expansion, and ranged NUL
         run: |
-          bash .github/scripts/history-import-cursor.sh --range-nul
+          bash .github/scripts/history-import-cursor.sh
           cargo test -p sushline-history --locked --lib \
             file::tests::range_nul_truncation_counts_blank_physical_lines_in_bounds -- --exact
       - name: Measure no-LF History truncation against the pinned release
@@ -1658,9 +1658,6 @@ jobs:
       - name: Measure pinned History joined imports at EOF
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/history-joined-eof.sh primary
-      - name: Measure pinned history file-import cursors
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
-        run: bash .github/scripts/history-import-cursor.sh
       - name: Measure the pinned release's history positions and search arguments
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: |

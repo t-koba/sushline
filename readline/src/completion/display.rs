@@ -124,6 +124,7 @@ pub(crate) fn merge_completion_options(
     target.mark_symlinked_directories = target
         .mark_symlinked_directories
         .or(source.mark_symlinked_directories);
+    target.mark_directories = target.mark_directories.or(source.mark_directories);
     target.append_character = target.append_character.or(source.append_character);
     target.replacement_prefix = target
         .replacement_prefix
@@ -320,8 +321,8 @@ fn ls_color_named_code(name: &str) -> Option<String> {
 // Editor-backed completion display and paging.
 
 use crate::completion::filename::{
-    FilenameMetadata, cached_filename_directory_completion, filename_directory_completion,
-    filename_display_name, filename_ls_color_code, filename_visible_stats_marker,
+    FilenameMetadata, cached_filename_listing_marks_directory, filename_display_name,
+    filename_listing_marks_directory, filename_ls_color_code, filename_visible_stats_marker,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::state::EditorState;
@@ -658,30 +659,41 @@ where
                     });
                 let label_end = item.len();
                 let metadata = candidate.filename_metadata();
+                let ordinary_mark = response.options.mark_directories;
                 let directory_marked = filename_options.as_ref().is_some_and(|options| {
-                    if !options.mark_directories || item.contains("\x1b[") {
+                    if item.contains("\x1b[") {
+                        return false;
+                    }
+                    // Without an editor or response gate no row can be marked,
+                    // so skip the filesystem stat like the editor-only path.
+                    if !options.mark_directories && ordinary_mark != Some(true) {
                         return false;
                     }
                     // A rewritten basename (alias) never uses the cached kind:
                     // the trailing-slash check must stat the visible spelling
-                    // like insertion and visible-stats do.
+                    // like insertion and visible-stats do. The response
+                    // ordinary-directory override replaces the editor
+                    // `mark-directories` gate for ordinary directories only;
+                    // symlinks to directories keep editor policy.
                     if item.ends_with('/')
                         && !metadata.is_some_and(|metadata| metadata.is_basename_rewritten())
                     {
-                        metadata
-                            .and_then(|metadata| {
-                                cached_filename_directory_completion(metadata, options)
-                            })
-                            .is_some()
+                        metadata.is_some_and(|metadata| {
+                            cached_filename_listing_marks_directory(
+                                metadata,
+                                options,
+                                ordinary_mark,
+                            )
+                        })
                     } else {
-                        filename_directory_completion(
+                        filename_listing_marks_directory(
                             word,
                             candidate.replacement_bytes(),
                             options,
                             metadata,
                             hooks,
+                            ordinary_mark,
                         )
-                        .is_some()
                     }
                 });
                 if directory_marked && !item.ends_with('/') {
@@ -874,20 +886,24 @@ mod tests {
                 preserve_duplicates: true,
                 suppress_quote: true,
                 mark_symlinked_directories: Some(false),
+                mark_directories: Some(false),
                 ..CompletionOptions::default()
             },
         );
         assert!(options.preserve_duplicates);
         assert!(options.suppress_quote);
         assert_eq!(options.mark_symlinked_directories, Some(false));
+        assert_eq!(options.mark_directories, Some(false));
         merge_completion_options(
             &mut options,
             CompletionOptions {
                 mark_symlinked_directories: Some(true),
+                mark_directories: Some(true),
                 ..CompletionOptions::default()
             },
         );
         assert_eq!(options.mark_symlinked_directories, Some(false));
+        assert_eq!(options.mark_directories, Some(false));
 
         let mut response = CompletionResponse {
             candidates: vec![

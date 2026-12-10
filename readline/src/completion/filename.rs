@@ -162,11 +162,27 @@ impl CompletionFileKind {
         )
     }
 
-    fn directory(self, opts: &FilenameOptions) -> Option<DirectoryCompletion> {
-        self.is_directory().then_some(DirectoryCompletion {
-            append_slash: opts.mark_directories
-                && (self == Self::Directory || opts.mark_symlinked_directories),
-        })
+    fn directory(
+        self,
+        opts: &FilenameOptions,
+        ordinary_mark: Option<bool>,
+    ) -> Option<DirectoryCompletion> {
+        let append_slash = if self == Self::Directory {
+            ordinary_mark.unwrap_or(opts.mark_directories)
+        } else {
+            opts.mark_directories && opts.mark_symlinked_directories
+        };
+        self.is_directory()
+            .then_some(DirectoryCompletion { append_slash })
+    }
+
+    fn listing_marks_directory(self, opts: &FilenameOptions, ordinary_mark: Option<bool>) -> bool {
+        self.is_directory()
+            && if self == Self::Directory {
+                ordinary_mark.unwrap_or(opts.mark_directories)
+            } else {
+                opts.mark_directories
+            }
     }
 }
 
@@ -1254,6 +1270,7 @@ pub(super) fn filename_directory_completion(
     opts: &FilenameOptions,
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
+    ordinary_mark: Option<bool>,
 ) -> Option<DirectoryCompletion> {
     filename_stat_kind(
         word,
@@ -1263,17 +1280,37 @@ pub(super) fn filename_directory_completion(
         std::convert::identity,
         CompletionFileKind::read,
     )?
-    .directory(opts)
+    .directory(opts, ordinary_mark)
 }
 
-pub(super) fn cached_filename_directory_completion(
+pub(super) fn filename_listing_marks_directory(
+    word: &[u8],
+    replacement: &[u8],
+    opts: &FilenameOptions,
+    metadata: Option<&FilenameMetadata>,
+    hooks: &mut impl Hooks,
+    ordinary_mark: Option<bool>,
+) -> bool {
+    filename_stat_kind(
+        word,
+        replacement,
+        metadata,
+        hooks,
+        std::convert::identity,
+        CompletionFileKind::read,
+    )
+    .is_some_and(|kind| kind.listing_marks_directory(opts, ordinary_mark))
+}
+
+pub(super) fn cached_filename_listing_marks_directory(
     metadata: &FilenameMetadata,
     opts: &FilenameOptions,
-) -> Option<DirectoryCompletion> {
+    ordinary_mark: Option<bool>,
+) -> bool {
     let kind = match metadata {
         FilenameMetadata::Annotated(kind) | FilenameMetadata::Filesystem { kind, .. } => *kind,
     };
-    kind.directory(opts)
+    kind.listing_marks_directory(opts, ordinary_mark)
 }
 
 pub(crate) fn filename_visible_stats_marker(
@@ -3218,7 +3255,9 @@ mod tests {
         assert!(response.candidates[0].replacement_bytes() == expected);
         assert_eq!(response.candidates[0].display.as_deref(), Some("folder/"));
         assert!(response.options.nospace);
-        assert!(filename_directory_completion(&word, &expected, &opts, None, &mut ()).is_some());
+        assert!(
+            filename_directory_completion(&word, &expected, &opts, None, &mut (), None).is_some()
+        );
     }
 
     #[cfg(windows)]
@@ -3244,10 +3283,13 @@ mod tests {
                 dir.path().join("folder")
             );
             let marking =
-                filename_directory_completion(&word, replacement, &opts, None, &mut ()).unwrap();
+                filename_directory_completion(&word, replacement, &opts, None, &mut (), None)
+                    .unwrap();
             assert!(marking.append_slash);
         }
-        assert!(filename_directory_completion(&word, b"file.txt", &opts, None, &mut ()).is_none());
+        assert!(
+            filename_directory_completion(&word, b"file.txt", &opts, None, &mut (), None).is_none()
+        );
         assert_eq!(
             filename_display_name(&format!("{parent}\\folder\\").into_bytes()),
             "folder"
@@ -3272,6 +3314,7 @@ mod tests {
                 &opts,
                 response.candidates[0].filename_metadata(),
                 &mut (),
+                None,
             )
             .is_none()
         );
@@ -3281,7 +3324,7 @@ mod tests {
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
         assert_eq!(response.candidates[0].display.as_deref(), Some("folder"));
         let marking =
-            filename_directory_completion(&word, b"folder", &opts, None, &mut ()).unwrap();
+            filename_directory_completion(&word, b"folder", &opts, None, &mut (), None).unwrap();
         assert!(!marking.append_slash);
     }
 

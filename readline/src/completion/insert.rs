@@ -963,6 +963,7 @@ where
                 &filename_options,
                 candidate.filename_metadata(),
                 hooks,
+                response.options.mark_directories,
             )
         } else {
             None

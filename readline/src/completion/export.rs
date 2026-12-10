@@ -152,7 +152,7 @@ fn exported_candidate_bytes(
         Some('/') => append_exported_slash(&mut exported),
         Some(marker) => exported.push(marker as u8),
         None if options.mark_directories
-            && filename_directory_completion(word, candidate, options, metadata, hooks)
+            && filename_directory_completion(word, candidate, options, metadata, hooks, None)
                 .is_some() =>
         {
             append_exported_slash(&mut exported);

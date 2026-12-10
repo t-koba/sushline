@@ -402,6 +402,12 @@ pub struct CompletionOptions {
     /// value affects only symlink-target directory insertion; `mark-directories`
     /// remains the gate, and listing and `export-completions` keep editor policy.
     pub mark_symlinked_directories: Option<bool>,
+    /// Override `mark-directories` for ordinary directories for this response
+    /// (`None` keeps editor policy). An explicit value affects only
+    /// ordinary-directory insertion and listing; symlink-to-directory insertion
+    /// and listing keep editor policy with `mark-symlinked-directories`, and
+    /// `export-completions` keeps editor policy.
+    pub mark_directories: Option<bool>,
     /// Replacement prefix.
     pub replacement_prefix: Option<Vec<u8>>,
     /// Replacement suffix.

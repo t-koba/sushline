@@ -2811,6 +2811,156 @@ fn application_mark_symlinked_directories_override_controls_symlink_insertion() 
 }
 
 #[test]
+fn application_mark_directories_override_controls_ordinary_directory() {
+    struct Override {
+        mark: Option<bool>,
+        candidate: CompletionCandidate,
+    }
+
+    impl Hooks for Override {
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![self.candidate.clone()],
+                options: CompletionOptions {
+                    filenames: true,
+                    noquote: true,
+                    mark_directories: self.mark,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let dir_path = root.path().join("real-dir");
+    std::fs::create_dir(&dir_path).unwrap();
+    #[cfg(windows)]
+    let dir_bytes = dir_path.to_str().unwrap().replace('\\', "/").into_bytes();
+    #[cfg(not(windows))]
+    let dir_bytes = {
+        use std::os::unix::ffi::OsStrExt;
+        dir_path.as_os_str().as_bytes().to_vec()
+    };
+
+    // Insertion follows the response override in both polarities, while `None`
+    // keeps editor policy.
+    for (inputrc, mark, expected) in [
+        ("off", Some(true), "/"),
+        ("on", Some(false), ""),
+        ("off", None, ""),
+        ("on", None, "/"),
+    ] {
+        let mut hooks = Override {
+            mark,
+            candidate: CompletionCandidate::new(dir_bytes.clone(), None),
+        };
+        let (accepted, _) = run_application_filename_completion(
+            "complete",
+            &format!("set mark-directories {inputrc}"),
+            &mut hooks,
+        );
+        assert_eq!(
+            accepted,
+            ReadlineResult::Line([dir_bytes.as_slice(), expected.as_bytes()].concat()),
+            "insertion inputrc={inputrc}, override={mark:?}",
+        );
+    }
+
+    // Listing follows the same ordinary-directory override.
+    for (inputrc, mark, expected) in [
+        ("off", Some(true), "real-dir/"),
+        ("on", Some(false), "real-dir"),
+        ("off", None, "real-dir"),
+        ("on", None, "real-dir/"),
+    ] {
+        let mut hooks = Override {
+            mark,
+            candidate: CompletionCandidate::new(dir_bytes.clone(), None),
+        };
+        let (accepted, output) = run_application_filename_completion(
+            "possible-completions",
+            &format!("set mark-directories {inputrc}"),
+            &mut hooks,
+        );
+        assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+        assert!(
+            output.contains(&format!("\r\n{expected}\r\n")),
+            "listing inputrc={inputrc}, override={mark:?}: {output:?}",
+        );
+    }
+
+    // Export keeps editor policy regardless of the ordinary override.
+    for (inputrc, mark, expected_suffix) in [("off", Some(true), ""), ("on", Some(false), "/")] {
+        let mut hooks = Override {
+            mark,
+            candidate: CompletionCandidate::new(dir_bytes.clone(), None),
+        };
+        let (accepted, output) = run_application_filename_completion(
+            "export-completions",
+            &format!("set mark-directories {inputrc}"),
+            &mut hooks,
+        );
+        assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+        let expected = [dir_bytes.as_slice(), expected_suffix.as_bytes()].concat();
+        assert!(
+            output
+                .as_bytes()
+                .windows(expected.len())
+                .any(|window| window == expected),
+            "export inputrc={inputrc}, override={mark:?}: {output:?}",
+        );
+    }
+
+    // A symlink to a directory keeps editor policy with the symlink option
+    // regardless of the ordinary-directory override.
+    use CompletionFileKind::Symlink;
+    for (ordinary_mark, inputrc_link, expected) in
+        [(Some(true), "off", "link"), (Some(false), "on", "link/")]
+    {
+        let mut hooks = Override {
+            mark: ordinary_mark,
+            candidate: CompletionCandidate::with_file_kind(
+                b"link".to_vec(),
+                None,
+                Symlink { to_directory: true },
+            ),
+        };
+        // Insertion still honors `mark-symlinked-directories` with the editor
+        // `mark-directories` gate, ignoring the ordinary override.
+        let (accepted, _) = run_application_filename_completion(
+            "complete",
+            &format!("set mark-directories on\nset mark-symlinked-directories {inputrc_link}"),
+            &mut hooks,
+        );
+        assert_eq!(
+            accepted,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "symlink insertion ordinary={ordinary_mark:?}, link={inputrc_link}",
+        );
+        // Listing retains its editor `mark-directories` behavior and does not
+        // apply the ordinary-directory response override.
+        let (accepted, output) = run_application_filename_completion(
+            "possible-completions",
+            &format!("set mark-directories on\nset mark-symlinked-directories {inputrc_link}"),
+            &mut Override {
+                mark: ordinary_mark,
+                candidate: CompletionCandidate::with_file_kind(
+                    b"link".to_vec(),
+                    None,
+                    Symlink { to_directory: true },
+                ),
+            },
+        );
+        assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
+        assert!(
+            output.contains("\r\nlink/\r\n"),
+            "symlink listing ordinary={ordinary_mark:?}, link={inputrc_link}: {output:?}",
+        );
+    }
+}
+
+#[test]
 fn filename_stat_path_rewrite_changes_classification_not_the_candidate() {
     struct StatPath {
         candidate: CompletionCandidate,

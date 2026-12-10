@@ -2,3 +2,4 @@
 `Hooks::pre_input` can now select the dispatch keymap with `PreInputEditor::select_keymap`, so the chosen map handles the first input byte; in Emacs mode the selection stays current for later reads, while vi mode starts each read in the insertion map.
 `CompletionOptions.fullquote` now applies `Hooks::filename_quote_characters` to non-filename candidates as GNU Readline's `rl_full_quoting_desired` does, so application quote bytes are honored whenever filename-style quoting is forced.
 `Hooks::quote_completion`'s context now reports whether the completion has multiple matches, so application quoting functions can mirror GNU Readline's `MULT_MATCH` and `SINGLE_MATCH` handling.
+`History::history_search_prefix_bytes` and `History::history_search_pos_bytes` now accept arbitrary byte needles, including invalid UTF-8, for GNU `history_search_prefix` and `history_search_pos`-style lookups.

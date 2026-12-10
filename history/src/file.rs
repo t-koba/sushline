@@ -818,14 +818,14 @@ impl History {
 
     /// Truncate a file to a suffix selected by its physical LF bytes.
     ///
-    /// If the number of LF bytes is at most `max_len`, the exact bytes and
-    /// existing file mode are preserved. Otherwise, a rewrite uses mode
-    /// `0600` on Unix for history privacy.
-    /// A zero limit empties the file when a rewrite is needed; a file with no
-    /// LF bytes is preserved by the no-op rule above. A nonzero limit keeps
-    /// the bytes after the first (LF count - `max_len`) LF bytes, including
-    /// any unterminated tail. Timestamp records and blank lines count as
-    /// physical lines. The byte results match the tested GNU History 8.3 fixtures.
+    /// For a nonzero limit, if the number of LF bytes is at most `max_len`,
+    /// the exact bytes and existing file mode are preserved. Otherwise, a
+    /// rewrite uses mode `0600` on Unix for history privacy. A zero limit
+    /// empties every nonempty file, including one with no LF bytes; an already
+    /// empty file is preserved. A nonzero limit keeps the bytes after the first
+    /// (LF count - `max_len`) LF bytes, including any unterminated tail.
+    /// Timestamp records and blank lines count as physical lines. The byte
+    /// results match the tested GNU History 8.3 fixtures.
     ///
     /// Uses the default [`HistoryWriteOptions`] (100 attempts).
     pub fn truncate_file(path: impl AsRef<Path>, max_len: usize) -> io::Result<()> {
@@ -852,7 +852,7 @@ impl History {
         let mut source = fs::File::open(&dest)?;
         let max_len = max_len as u64;
         if max_len == 0 {
-            if find_truncate_start(&mut source, 1)?.is_none() {
+            if source.metadata()?.len() == 0 {
                 return Ok(());
             }
             return write_atomic(path, options, |_| Ok(()));

@@ -168,7 +168,7 @@ EXPECTED = {
     },
     "blank": {10: b"A\n\nB\n", 1: b"B\n"},
     "unterminated": {10: b"A\nB", 1: b"A\nB", 0: b""},
-    "no_lf": {0: b"unterminated", 1: b"unterminated"},
+    "no_lf": {0: b"", 1: b"unterminated"},
     "unterminated_forced": {1: b"B\nC", 2: b"A\nB\nC"},
     "timestamped": {
         10: b"#1700000000\nA0\nA1\n#1700000001\nB0\nB1\n",

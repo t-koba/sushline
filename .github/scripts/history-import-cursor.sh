@@ -9,6 +9,16 @@ cat > /tmp/history_import_cursor.c <<'PROBE'
 #include <readline/readline.h>
 #include <readline/history.h>
 
+static void print_expansion(const char *label, int event) {
+    char input[32];
+    snprintf(input, sizeof(input), "!%d", event);
+    char *output = NULL;
+    int status = history_expand(input, &output);
+    printf(" %s=%d:%d:%s", label, event, status,
+           output ? output : "(null)");
+    free(output);
+}
+
 int main(int argc, char **argv) {
     if (argc != 5 || rl_readline_version != 0x0803) return 2;
     int ranged = atoi(argv[1]), populated = atoi(argv[2]);
@@ -30,6 +40,10 @@ int main(int argc, char **argv) {
            position, stifled, status, pos, history_length, history_base,
            entry ? entry->line : "(null)");
     for (int i = 0; i < history_length; i++) printf("%s%s", i ? "," : "", list[i]->line);
+    if (stifled && history_length > 0) {
+        print_expansion("first_event", history_base);
+        print_expansion("last_event", history_base + history_length - 1);
+    }
     putchar('\n');
     return status != 0;
 }

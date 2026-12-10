@@ -1589,6 +1589,7 @@ fn history_tmp_path(path: &Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expansion::{HistoryChars, HistoryExpansionPolicy, expand_history};
     use std::cell::Cell;
 
     // Thread-local, one-shot failure after the actual close: parallel tests
@@ -2071,12 +2072,27 @@ mod tests {
 
     #[test]
     fn stifled_full_and_range_imports_match_pinned_read_history_event_bases() {
+        fn assert_event_expansion(history: &History, event: usize, line: &str) {
+            let expression = format!("!{event}");
+            let expanded = expand_history(
+                expression.as_bytes(),
+                history,
+                HistoryChars::parse("!^#"),
+                &HistoryExpansionPolicy::default(),
+                |_| false,
+            )
+            .unwrap();
+            assert_eq!(expanded, line.as_bytes());
+        }
+
         fn assert_import_result(
             history: &History,
             base: usize,
             lines: &[&str],
             position: usize,
             current: Option<&str>,
+            first_event_line: &str,
+            last_event_line: &str,
         ) {
             assert_eq!(history.event_base(), Some(base));
             assert_eq!(
@@ -2092,6 +2108,8 @@ mod tests {
                 .current_history()
                 .map(|entry| entry.line().into_owned());
             assert_eq!(current_line.as_deref(), current);
+            assert_event_expansion(history, base, first_event_line);
+            assert_event_expansion(history, base + lines.len() - 1, last_event_line);
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -2108,6 +2126,8 @@ mod tests {
             &["file-gamma", "file-delta"],
             0,
             Some("file-gamma"),
+            "file-gamma",
+            "file-delta",
         );
 
         let mut range_empty = History::new();
@@ -2121,6 +2141,8 @@ mod tests {
             &["file-beta", "file-gamma"],
             0,
             Some("file-beta"),
+            "file-beta",
+            "file-gamma",
         );
 
         let mut full_existing = History::new();
@@ -2130,7 +2152,15 @@ mod tests {
         assert!(full_existing.set_pos(3));
         full_existing.stifle(2);
         full_existing.load_file(&path, None).unwrap();
-        assert_import_result(&full_existing, 5, &["file-gamma", "file-delta"], 3, None);
+        assert_import_result(
+            &full_existing,
+            5,
+            &["file-gamma", "file-delta"],
+            3,
+            None,
+            "file-gamma",
+            "file-delta",
+        );
 
         let mut range_existing = History::new();
         for line in ["old-a", "old-b", "old-c"] {
@@ -2141,7 +2171,15 @@ mod tests {
         range_existing
             .load_file_range(&path, 0, Some(3), None)
             .unwrap();
-        assert_import_result(&range_existing, 4, &["file-beta", "file-gamma"], 3, None);
+        assert_import_result(
+            &range_existing,
+            4,
+            &["file-beta", "file-gamma"],
+            3,
+            None,
+            "file-beta",
+            "file-gamma",
+        );
     }
 
     #[test]

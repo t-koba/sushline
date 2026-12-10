@@ -1572,6 +1572,30 @@ fn truncate_file_streams_across_buffers_with_exact_suffixes() {
 }
 
 #[test]
+fn truncate_file_scans_back_across_multiple_buffers_with_unterminated_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    let scan_buffer = 64 * 1024;
+    let prefix = b"discarded\n";
+    let tail = b"unterminated";
+    let retained_len = 2 * scan_buffer;
+    let retained_line_len = retained_len - tail.len() - 1;
+    let mut input = Vec::with_capacity(prefix.len() + retained_len);
+    input.extend_from_slice(prefix);
+    input.extend(vec![b'r'; retained_line_len]);
+    input.push(b'\n');
+    input.extend_from_slice(tail);
+
+    assert_eq!(input.len(), prefix.len() + retained_len);
+    // The discarded LF is one byte before the suffix start; the retained
+    // suffix spans two reverse-read chunks and ends in an unfinished tail.
+    assert_eq!(input.len() - 2 * scan_buffer, prefix.len());
+    fs::write(&path, &input).unwrap();
+    History::truncate_file(&path, 1).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), &input[prefix.len()..]);
+}
+
+#[test]
 fn truncate_crlf_history_preserves_measured_gnu_bytes() {
     // Truncation is raw-byte based, unlike CRLF-normalizing history imports.
     let cases: &[(&[u8], &[&[u8]])] = &[

@@ -596,7 +596,12 @@ impl History {
         }
     }
 
-    /// Restore state, including an offset beyond the end produced by stifling.
+    /// Restore the cursor offset and stifling cap from `state`, including an
+    /// offset beyond the end produced by stifling.
+    ///
+    /// The current entries and their allocation are kept; `state.length` and
+    /// `state.size` do not replace or resize the list. A cap is restored only
+    /// when `state.stifled` is true and `state.max_entries` is `Some`.
     pub fn set_state(&mut self, state: HistoryState) -> bool {
         self.max_entries = state.max_entries.filter(|_| state.stifled);
         self.restore_offset(state.offset);

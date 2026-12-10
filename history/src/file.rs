@@ -5,7 +5,7 @@ use super::{
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, Seek, Write};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -766,58 +766,21 @@ impl History {
                 "history truncate requires a regular file",
             ));
         }
-        // Count in fixed-size buffers, not physical lines: a single line may
-        // itself be arbitrarily large. File offsets and counts use u64.
-        let mut source =
-            io::BufReader::with_capacity(HISTORY_TRUNCATE_BUFFER_SIZE, fs::File::open(&dest)?);
-        let mut lf_count = 0u64;
-        loop {
-            let buffer = loop {
-                match source.fill_buf() {
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    result => break result?,
-                }
-            };
-            if buffer.is_empty() {
-                break;
-            }
-            lf_count += buffer.iter().filter(|&&byte| byte == b'\n').count() as u64;
-            let len = buffer.len();
-            source.consume(len);
-        }
+        let mut source = fs::File::open(&dest)?;
         let max_len = max_len as u64;
-        if lf_count <= max_len {
-            return Ok(());
-        }
         if max_len == 0 {
+            if find_truncate_start(&mut source, 1)?.is_none() {
+                return Ok(());
+            }
             return write_atomic(path, options, |_| Ok(()));
         }
-        source.rewind()?;
-        let mut skip = lf_count - max_len;
-        while skip > 0 {
-            let buffer = loop {
-                match source.fill_buf() {
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    result => break result?,
-                }
-            };
-            if buffer.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "history changed during truncation",
-                ));
-            }
-            let len = buffer
-                .iter()
-                .position(|&byte| {
-                    if byte == b'\n' {
-                        skip -= 1;
-                    }
-                    skip == 0
-                })
-                .map_or(buffer.len(), |index| index + 1);
-            source.consume(len);
-        }
+        let Some(needed_lf) = max_len.checked_add(1) else {
+            return Ok(());
+        };
+        let Some(start) = find_truncate_start(&mut source, needed_lf)? else {
+            return Ok(());
+        };
+        source.seek(SeekFrom::Start(start))?;
         write_atomic(path, options, |file| {
             io::copy(&mut source, file).map(|_| ())
         })
@@ -871,6 +834,30 @@ fn range_count(from: usize, to: Option<usize>) -> usize {
         Some(to) if to < from => usize::MAX,
         Some(to) => to.saturating_sub(from).max(1),
     }
+}
+
+// With a nonzero limit, the `(max_len + 1)`th LF from the end is the cut
+// point; backward scanning avoids reading the discarded prefix for short suffixes.
+fn find_truncate_start(file: &mut fs::File, needed_lf: u64) -> io::Result<Option<u64>> {
+    let mut end = file.metadata()?.len();
+    let mut remaining = needed_lf;
+    let mut buffer = vec![0; HISTORY_TRUNCATE_BUFFER_SIZE];
+    while end > 0 {
+        let start = end.saturating_sub(buffer.len() as u64);
+        let len = (end - start) as usize;
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut buffer[..len])?;
+        for offset in (0..len).rev() {
+            if buffer[offset] == b'\n' {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Ok(Some(start + offset as u64 + 1));
+                }
+            }
+        }
+        end = start;
+    }
+    Ok(None)
 }
 
 fn write_atomic(

@@ -6,3 +6,4 @@
 History::replace_bytes now replaces raw line bytes and returns the previous entry; the UTF-8 replacement API shares the same metadata and cursor behavior.
 History file notes now identify the NUL-import default, numeric cursor preservation on in-place loads, and the measured symlink-target mode option.
 History expansion documentation now distinguishes bytes-only stateful calls from status-bearing calls that preserve cross-call session state.
+History file truncation now searches backward for a short retained suffix instead of rescanning the discarded prefix.

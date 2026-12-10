@@ -1536,6 +1536,7 @@ fn truncate_file_preserves_noop_bytes_and_truncates_when_needed() {
     let cases: &[(&[u8], usize, &[u8])] = &[
         (b"", 0, b""),
         (b"unterminated", 0, b"unterminated"),
+        (b"unterminated", 1, b"unterminated"),
         (b"unterminated", usize::MAX, b"unterminated"),
         (b"A\nB\nC", usize::MAX, b"A\nB\nC"),
         (b"A\n\nB\n", 10, b"A\n\nB\n"),

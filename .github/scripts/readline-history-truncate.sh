@@ -100,6 +100,7 @@ FIXTURES = {
     "crlf_timestamped": b"#1700000000\r\nA0\r\nA1\r\n#1700000001\r\nB0\r\nB1\r\n",
     "blank": b"A\n\nB\n",
     "unterminated": b"A\nB",
+    "no_lf": b"unterminated",
     "unterminated_forced": b"A\nB\nC",
     "timestamped": b"#1700000000\nA0\nA1\n#1700000001\nB0\nB1\n",
     "timestamped_single": b"#1700000000\nA0\nA1\n",
@@ -120,6 +121,7 @@ LIMITS = {
     "crlf_timestamped": (0, 1, 2, 3, 4, 5, 6),
     "blank": (10, 1),
     "unterminated": (10, 1, 0),
+    "no_lf": (0, 1),
     "unterminated_forced": (1, 2),
     "timestamped": (10, 1, 2, 3, 4),
     "timestamped_single": (1, 2),
@@ -143,6 +145,7 @@ EXPECTED = {
     },
     "blank": {10: b"A\n\nB\n", 1: b"B\n"},
     "unterminated": {10: b"A\nB", 1: b"A\nB", 0: b""},
+    "no_lf": {0: b"unterminated", 1: b"unterminated"},
     "unterminated_forced": {1: b"B\nC", 2: b"A\nB\nC"},
     "timestamped": {
         10: b"#1700000000\nA0\nA1\n#1700000001\nB0\nB1\n",
@@ -264,7 +267,7 @@ def run_trial(fixture, limit, trial):
 
 try:
     results = [run_trial(fixture, limit, trial)
-               for fixture in ("mode", "crlf_plain", "crlf_timestamped", "blank", "unterminated", "unterminated_forced", "timestamped", "timestamped_single", "timestamped_blank", "timestamped_dangling", "timestamped_consecutive", "timestamped_unterminated_command", "timestamped_unterminated_marker", "timestamped_range_bounds", "timestamped_post_append")
+               for fixture in ("mode", "crlf_plain", "crlf_timestamped", "blank", "unterminated", "no_lf", "unterminated_forced", "timestamped", "timestamped_single", "timestamped_blank", "timestamped_dangling", "timestamped_consecutive", "timestamped_unterminated_command", "timestamped_unterminated_marker", "timestamped_range_bounds", "timestamped_post_append")
                for limit in LIMITS[fixture]
                for trial in (1, 2)]
     if not all(results):

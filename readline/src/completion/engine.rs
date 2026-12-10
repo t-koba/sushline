@@ -221,6 +221,7 @@ where
                             close_quote: !response.options.suppress_quote,
                             close_ansi_c_quote: !response.options.suppress_quote,
                             slash_after_quote: false,
+                            multiple_matches: false,
                         },
                         hooks,
                     );

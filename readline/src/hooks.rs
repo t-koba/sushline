@@ -759,6 +759,9 @@ pub struct QuoteContext<'a> {
     pub quote: Option<char>,
     /// Completion type.
     pub completion_type: CompletionType,
+    /// True when the completion has more than one match, like GNU Readline's
+    /// `MULT_MATCH`; false for a single match, like `SINGLE_MATCH`.
+    pub multiple_matches: bool,
     /// Quote filename.
     pub quote_filename: bool,
 }
@@ -1163,7 +1166,9 @@ pub trait Hooks {
     ///
     /// Returned bytes supply the replacement spelling. During ANSI-C filename
     /// candidate insertion, an open spelling reuses any existing closing delimiter;
-    /// an appended completion separator follows that delimiter.
+    /// an appended completion separator follows that delimiter. The context's
+    /// [`QuoteContext::multiple_matches`] distinguishes an ambiguous completion
+    /// from a single selected match.
     fn quote_completion(&mut self, _context: QuoteContext<'_>) -> Option<Vec<u8>> {
         None
     }

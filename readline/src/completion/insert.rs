@@ -143,6 +143,13 @@ pub(super) struct RequoteOptions {
     pub(super) close_quote: bool,
     pub(super) close_ansi_c_quote: bool,
     pub(super) slash_after_quote: bool,
+    pub(super) multiple_matches: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CandidateSelection {
+    pub(super) index: usize,
+    pub(super) multiple_matches: bool,
 }
 
 // Include the actual closer, but not adjacent shell words. Whitespace and escaped
@@ -302,7 +309,10 @@ where
             } = self.completion_replacement_with_directory(
                 &response,
                 edit,
-                0,
+                CandidateSelection {
+                    index: 0,
+                    multiple_matches: false,
+                },
                 completion_type,
                 hooks,
                 next_byte,
@@ -642,6 +652,11 @@ where
             close_quote: !response.options.suppress_quote,
             close_ansi_c_quote: !response.options.suppress_quote,
             slash_after_quote: false,
+            multiple_matches: true,
+        };
+        let candidate_quote_options = RequoteOptions {
+            multiple_matches: false,
+            ..quote_options
         };
         let mut joined = if edit.quote.is_some() {
             let mut braced = Vec::with_capacity(prefix.len() + 2);
@@ -678,7 +693,7 @@ where
                     candidate_suffix(candidate, &prefix),
                     &edit,
                     CompletionType::Complete,
-                    quote_options,
+                    candidate_quote_options,
                     hooks,
                 ));
             }
@@ -736,6 +751,7 @@ where
             word,
             quote,
             completion_type,
+            multiple_matches: options.multiple_matches,
             quote_filename: options.quote_filename,
         }) {
             return (quoted, true, Vec::new());
@@ -919,6 +935,7 @@ where
                 // Bash also leaves ANSI-C quotes open after ambiguous common-prefix insertion.
                 close_ansi_c_quote: false,
                 slash_after_quote: false,
+                multiple_matches: response.candidates.len() > 1,
             },
             hooks,
         );
@@ -929,12 +946,12 @@ where
         &self,
         response: &CompletionResponse,
         edit: &CompletionEdit,
-        candidate_index: usize,
+        selection: CandidateSelection,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
         next_byte: Option<u8>,
     ) -> CompletionReplacement {
-        let candidate = &response.candidates[candidate_index];
+        let candidate = &response.candidates[selection.index];
         let filename_directory = if response.options.filenames {
             filename_directory_completion(
                 edit.matching_word(),
@@ -988,6 +1005,7 @@ where
                     close_quote,
                     close_ansi_c_quote,
                     slash_after_quote: append_slash && directory_needs_quote,
+                    multiple_matches: selection.multiple_matches,
                 },
                 hooks,
             );

@@ -1143,6 +1143,66 @@ fn fullquote_ansi_c_completion_reuses_existing_closer() {
 }
 
 #[test]
+fn quote_completion_reports_single_and_multiple_matches() {
+    struct MatchTypeHook {
+        candidates: Vec<Vec<u8>>,
+        calls: Vec<(Vec<u8>, bool, bool)>,
+    }
+
+    impl Hooks for MatchTypeHook {
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: self
+                    .candidates
+                    .iter()
+                    .cloned()
+                    .map(CompletionCandidate::plain)
+                    .collect(),
+                options: CompletionOptions {
+                    filenames: true,
+                    suppress_append: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+            self.calls.push((
+                context.value.to_vec(),
+                context.multiple_matches,
+                context.quote_filename,
+            ));
+            None
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = MatchTypeHook {
+        candidates: vec![b"alpha".to_vec()],
+        calls: Vec::new(),
+    };
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"alpha".to_vec())
+    );
+    assert_eq!(hooks.calls, vec![(b"alpha".to_vec(), false, true)]);
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = MatchTypeHook {
+        candidates: vec![b"alpha one".to_vec(), b"alpha two".to_vec()],
+        calls: Vec::new(),
+    };
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"alpha\\ ".to_vec())
+    );
+    assert_eq!(hooks.calls, vec![(b"alpha ".to_vec(), true, true)]);
+}
+
+#[test]
 fn fullquote_calls_quote_completion_for_non_filename_candidates() {
     struct FullquoteHook {
         fullquote: bool,

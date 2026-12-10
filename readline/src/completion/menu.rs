@@ -1,8 +1,8 @@
 use crate::completion::filename::filename_candidate_prefix_len;
 use crate::completion::insert::{
-    CompletionReplacement, ansi_c_quote_suffix_bytes, closed_ansi_c_safe_candidate,
-    extend_with_trailing_char, leave_quoted_filename_suffix_open, preserve_quoted_filename_closer,
-    should_append_completion_char,
+    CandidateSelection, CompletionReplacement, ansi_c_quote_suffix_bytes,
+    closed_ansi_c_safe_candidate, extend_with_trailing_char, leave_quoted_filename_suffix_open,
+    preserve_quoted_filename_closer, should_append_completion_char,
 };
 use crate::completion::quoting::{
     CompletionEdit, completion_suffix_bytes_at, completion_suffix_overlap_len,
@@ -348,7 +348,10 @@ where
         } = self.completion_replacement_with_directory(
             response,
             &context.edit,
-            next_index - 1,
+            CandidateSelection {
+                index: next_index - 1,
+                multiple_matches: false,
+            },
             completion_type,
             hooks,
             next_byte,

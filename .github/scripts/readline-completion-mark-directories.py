@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Measure per-attempt rl_completion_mark_directories override against pinned Readline 8.3-p6.
+"""Measure callback-time mark-directories binding against pinned Readline 8.3-p6.
 
-The completion callback sets ``rl_completion_mark_directories`` opposite the
-user's ``mark-directories`` inputrc value for one attempt, with
-``rl_filename_completion_desired`` set and a real-directory match. The driver
-requires insertion to follow the callback value rather than the inputrc value
-in both polarities. A bounded ``possible-completions`` run measures the listing
-marker for the same override without asserting its polarity, so the listing
-observation cannot gate the insertion result.
+The probe reports whether the shared library exports
+``rl_completion_mark_directories`` and uses public ``rl_variable_bind`` from a
+completion callback to oppose the user's inputrc value for one real-directory
+attempt. It requires insertion to follow the callback binding in both
+polarities. A bounded ``possible-completions`` run records the callback count
+and listing marker only when that callback runs.
 """
 
 import os
@@ -49,13 +48,20 @@ def measure_once(label, argv, cwd, env, keys):
 
 def gnu_body(stdout, expected_library):
     version, _, rest = stdout.partition(b"\n")
-    library_line, _, body = rest.partition(b"\n")
+    library_line, _, rest = rest.partition(b"\n")
+    symbol_line, _, body = rest.partition(b"\n")
     require(version == b"readline_release=8.3", "Unexpected GNU Readline runtime version")
     key, _, loaded = library_line.partition(b"=")
     require(
         key == b"readline_library" and loaded and Path(os.fsdecode(loaded)).resolve() == expected_library,
         "The probe did not load the pinned GNU Readline library",
     )
+    key, _, symbol_status = symbol_line.partition(b"=")
+    require(
+        key == b"mark_directories_symbol" and symbol_status in (b"available", b"unavailable"),
+        f"Unexpected symbol-availability diagnostic: {symbol_line!r}",
+    )
+    print(f"GNU Readline diagnostic: {symbol_line.decode('ascii')}")
     return body
 
 
@@ -74,6 +80,15 @@ def listing_slash(body):
     if b"real-dir\n" in body or b"real-dir\r\n" in body:
         return ""
     return None
+
+
+def callback_count(result, label):
+    lines = [line for line in result.stderr.splitlines() if line.startswith(b"mark_directories_callback_calls=")]
+    require(len(lines) == 1, f"{label}: missing callback-count diagnostic {lines!r}")
+    try:
+        return int(lines[0].partition(b"=")[2])
+    except ValueError:
+        raise SystemExit(f"{label}: invalid callback-count diagnostic {lines[0]!r}") from None
 
 
 def assert_listing(label, stdout):
@@ -96,7 +111,7 @@ def self_test():
     # real directory inserts the bare spelling (a directory, so no space).
     for gnu_suffix in (b"/\n", b"\n"):
         want = b"probe ./real-dir" + gnu_suffix
-        output = b"readline_release=8.3\nreadline_library=/pinned\nREADLINE_ACCEPTED:" + want
+        output = b"readline_release=8.3\nreadline_library=/pinned\nmark_directories_symbol=unavailable\nREADLINE_ACCEPTED:" + want
         body = gnu_body(output, Path("/pinned"))
         assert_accepted("self-test", body, want)
     for bad in (b"probe ./real-dir \n", b"probe ./real-dir//\n", b"probe ./link-dir/\n"):
@@ -182,12 +197,13 @@ def run():
                 f"set mark-directories {inputrc_value}\n",
                 encoding="ascii",
             )
-            label = f"GNU Readline insertion (inputrc {inputrc_value}, callback {override_flag})"
+            label = f"GNU Readline insertion (inputrc {inputrc_value}, rl_variable_bind {override_flag})"
             result = measure_once(
                 label, [probe, override_flag], cwd, env, b"probe ./real-" + b"\t" + b"\r",
             )
             body = gnu_body(result.stdout, expected_library)
             assert_accepted(label, body, want)
+            require(callback_count(result, label) > 0, f"{label}: completion callback did not run")
             # Bounded listing: bind Ctrl-O to possible-completions and measure
             # the single-row marker without gating insertion on its polarity.
             inputrc.write_text(
@@ -196,14 +212,18 @@ def run():
                 '"\\C-i": complete\n"\\C-o": possible-completions\n',
                 encoding="ascii",
             )
-            listing_label = f"GNU Readline listing (inputrc {inputrc_value}, callback {override_flag})"
+            listing_label = f"GNU Readline listing (inputrc {inputrc_value}, rl_variable_bind {override_flag})"
             listing = measure_once(
                 listing_label, [probe, override_flag], cwd, env, b"probe ./real-" + b"\x0f" + b"\r",
             )
             listing_body = gnu_body(listing.stdout, expected_library)
-            _, listing_bytes, slash = assert_listing(listing_label, listing_body)
-            print(f"{listing_label}: listing_slash={slash!r} listing_body={listing_bytes!r}")
-        print("Readline 8.3-p6: callback rl_completion_mark_directories overrides inputrc for insertion")
+            calls = callback_count(listing, listing_label)
+            if calls:
+                _, listing_bytes, slash = assert_listing(listing_label, listing_body)
+                print(f"{listing_label}: callback_calls={calls} listing_slash={slash!r} listing_body={listing_bytes!r}")
+            else:
+                print(f"{listing_label}: callback_calls=0; listing marker not attributed to callback")
+        print("Readline 8.3-p6: rl_variable_bind callback insertion follows both measured override polarities")
 
 
 def main():

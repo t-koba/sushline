@@ -1300,6 +1300,16 @@ impl History {
         Some(self.entries[found].line_bytes.clone())
     }
 
+    /// Return the current base for GNU-style absolute event numbers.
+    ///
+    /// The first resident entry, when present, uses this number; resident
+    /// ordinals can be added with checked arithmetic. The base also identifies
+    /// the next event number when the history is empty. Returns `None` only if
+    /// that number cannot be represented by `usize`.
+    pub fn event_base(&self) -> Option<usize> {
+        self.event_base_offset.checked_add(1)
+    }
+
     /// Get 1 based entry by resident ordinal.
     pub fn get_1_based_entry(&self, index: usize) -> Option<&HistoryEntry> {
         index.checked_sub(1).and_then(|idx| self.entries.get(idx))
@@ -1307,9 +1317,8 @@ impl History {
 
     /// Get an entry by its GNU-style absolute event number.
     pub(crate) fn get_event_entry(&self, event: usize) -> Option<&HistoryEntry> {
-        let first_event = self.event_base_offset.checked_add(1)?;
         event
-            .checked_sub(first_event)
+            .checked_sub(self.event_base()?)
             .and_then(|index| self.entries.get(index))
     }
 }
@@ -1410,6 +1419,14 @@ mod tests {
     use super::{
         History, HistoryDirection, HistorySearchMatch, find_bytes_with_case, rfind_bytes_with_case,
     };
+
+    #[test]
+    fn event_base_reports_unrepresentable_next_event_number() {
+        let mut history = History::new();
+        history.event_base_offset = usize::MAX;
+        assert_eq!(history.event_base(), None);
+        assert_eq!(history.get_event_entry(usize::MAX), None);
+    }
 
     #[test]
     fn restore_line_and_undo_restores_search_mask_and_modified_flag() {

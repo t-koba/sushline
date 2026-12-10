@@ -27,6 +27,10 @@ impl HistoryBackend for CustomHistory {
         HistoryBackend::get_event_entry(&self.inner, event)
     }
 
+    fn event_base(&self) -> Option<usize> {
+        HistoryBackend::event_base(&self.inner)
+    }
+
     fn push_bytes(&mut self, line: Vec<u8>) {
         self.accepted += 1;
         self.inner.push_bytes(line)

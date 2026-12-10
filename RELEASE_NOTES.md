@@ -8,3 +8,4 @@ History file notes now identify the NUL-import default, numeric cursor preservat
 History expansion documentation now distinguishes bytes-only stateful calls from status-bearing calls that preserve cross-call session state.
 History file truncation now searches backward for a short retained suffix instead of rescanning the discarded prefix.
 Default History reads and loads can now combine HOME-unset handling with explicit file parsing options.
+History exposes the absolute event-number base so callers can label resident entries after capped appends.

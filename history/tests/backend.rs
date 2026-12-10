@@ -13,6 +13,7 @@ fn backend_borrows_bytes_and_preserves_events_navigation_and_draft() {
         backend.push_bytes(line.to_vec());
     }
     assert_eq!(backend.len(), 3);
+    assert_eq!(backend.event_base(), Some(2));
     assert!(backend.get_event_entry(1).is_none());
     assert!(std::ptr::eq(
         backend.get(2).unwrap(),

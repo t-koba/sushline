@@ -38,6 +38,11 @@ pub trait HistoryBackend {
     /// at 1. [`History`] is the reference behavior.
     fn get_event_entry(&self, event: usize) -> Option<&HistoryEntry>;
 
+    /// Current base for absolute event numbers, or `None` if it cannot be
+    /// represented. Resident entries can be labeled by checked-adding their
+    /// zero-based ordinal to this value.
+    fn event_base(&self) -> Option<usize>;
+
     /// Append a line, including empty and duplicate lines. Preserve the
     /// numeric cursor position; a backend with an append cap may evict the
     /// oldest entry.
@@ -172,6 +177,10 @@ impl HistoryBackend for History {
 
     fn get_event_entry(&self, event: usize) -> Option<&HistoryEntry> {
         History::get_event_entry(self, event)
+    }
+
+    fn event_base(&self) -> Option<usize> {
+        History::event_base(self)
     }
 
     fn push_bytes(&mut self, line: Vec<u8>) {

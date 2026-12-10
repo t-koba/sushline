@@ -350,6 +350,29 @@ fn stifled_raw_appends_preserve_numeric_positions() {
 }
 
 #[test]
+fn event_base_survives_non_append_trims_and_resets_after_clear() {
+    let mut history = History::new();
+    for line in ["alpha", "bravo", "charlie"] {
+        history.push(line);
+    }
+    assert_eq!(history.event_base(), Some(1));
+
+    history.enforce_max_len_preserving_position(Some(2));
+    assert_eq!(history.event_base(), Some(1));
+    history.remove(0).unwrap();
+    assert_eq!(history.event_base(), Some(1));
+
+    history.push("delta");
+    history.stifle(1);
+    assert_eq!(history.event_base(), Some(1));
+    history.push("echo");
+    assert_eq!(history.event_base(), Some(2));
+
+    history.clear();
+    assert_eq!(history.event_base(), Some(1));
+}
+
+#[test]
 fn history_expansion_absolute_numbers_follow_stifled_append_base() {
     // Pinned GNU History 8.3's `stifle-after-add` and `stifle-before-add`
     // fixtures distinguish resident ordinals from absolute event numbers once
@@ -365,11 +388,14 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
     for line in ["echo alpha", "echo bravo", "echo charlie"] {
         stifled_after_add.push(line);
     }
+    assert_eq!(stifled_after_add.event_base(), Some(1));
     stifled_after_add.stifle(2);
+    assert_eq!(stifled_after_add.event_base(), Some(1));
     assert_eq!(expand(&stifled_after_add, b"!1").unwrap(), b"echo bravo");
     assert_eq!(expand(&stifled_after_add, b"!2").unwrap(), b"echo charlie");
     assert!(expand(&stifled_after_add, b"!3").is_err());
     stifled_after_add.push("echo delta");
+    assert_eq!(stifled_after_add.event_base(), Some(2));
     assert!(expand(&stifled_after_add, b"!1").is_err());
     assert_eq!(expand(&stifled_after_add, b"!2").unwrap(), b"echo charlie");
     assert_eq!(expand(&stifled_after_add, b"!3").unwrap(), b"echo delta");
@@ -386,6 +412,7 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
     for line in ["echo alpha", "echo bravo", "echo charlie"] {
         stifled_before_add.push(line);
     }
+    assert_eq!(stifled_before_add.event_base(), Some(2));
     assert!(expand(&stifled_before_add, b"!1").is_err());
     assert_eq!(expand(&stifled_before_add, b"!2").unwrap(), b"echo bravo");
     assert_eq!(expand(&stifled_before_add, b"!3").unwrap(), b"echo charlie");
@@ -395,6 +422,7 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
     );
     assert_eq!(expand(&stifled_before_add, b"!-2").unwrap(), b"echo bravo");
     stifled_before_add.push("echo delta");
+    assert_eq!(stifled_before_add.event_base(), Some(3));
     assert!(expand(&stifled_before_add, b"!1").is_err());
     assert!(expand(&stifled_before_add, b"!2").is_err());
     assert_eq!(expand(&stifled_before_add, b"!3").unwrap(), b"echo charlie");
@@ -406,6 +434,7 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
     );
 
     stifled_before_add.clear();
+    assert_eq!(stifled_before_add.event_base(), Some(1));
     stifled_before_add.push("echo fresh");
     assert_eq!(expand(&stifled_before_add, b"!1").unwrap(), b"echo fresh");
 

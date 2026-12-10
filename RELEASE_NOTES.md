@@ -9,3 +9,4 @@ History expansion documentation now distinguishes bytes-only stateful calls from
 History file truncation now searches backward for a short retained suffix instead of rescanning the discarded prefix.
 Default History reads and loads can now combine HOME-unset handling with explicit file parsing options.
 History exposes the absolute event-number base so callers can label resident entries after capped appends.
+Capped History file loads now preserve event bases and saved-cursor behavior as if all records were imported.

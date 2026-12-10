@@ -13,6 +13,30 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const HISTORY_TRUNCATE_BUFFER_SIZE: usize = 64 * 1024;
 type HistoryFileRecord = (Vec<u8>, Option<Vec<u8>>);
 
+/// Event evictions and front trims an import would perform with the full set
+/// of parsed records, without considering the payloads themselves.
+fn import_trim_counts(
+    initial_len: usize,
+    imported: usize,
+    stifle_cap: Option<usize>,
+    import_cap: Option<usize>,
+) -> (usize, usize) {
+    let (event_evictions, resident_len) = if imported == 0 {
+        (0, initial_len)
+    } else {
+        let appended_len = initial_len.saturating_add(imported);
+        match stifle_cap {
+            Some(cap) => (appended_len.saturating_sub(cap), appended_len.min(cap)),
+            None => (0, appended_len),
+        }
+    };
+    let import_trims = import_cap.map_or(0, |cap| resident_len.saturating_sub(cap));
+    (
+        event_evictions,
+        event_evictions.saturating_add(import_trims),
+    )
+}
+
 #[cfg(any(unix, windows))]
 struct AppendGuard {
     file: Option<fs::File>,
@@ -377,7 +401,7 @@ impl History {
         options: HistoryReadOptions,
     ) -> io::Result<()> {
         let file = fs::File::open(path)?;
-        let records = match (options.multiline, max_entries) {
+        let (records, total_records) = match (options.multiline, max_entries) {
             (HistoryMultiline::PerLine, Some(limit)) => {
                 read_history_suffix(file, limit, options.nul_policy, options.timestamp_marker)?
             }
@@ -387,9 +411,24 @@ impl History {
                 options.nul_policy,
                 options.timestamp_marker,
             )?,
-            _ => read_history_records(file, options)?,
+            _ => {
+                let records = read_history_records(file, options)?;
+                let total_records = records.len();
+                (records, total_records)
+            }
         };
+        let initial_len = self.entries.len();
+        let full_import =
+            import_trim_counts(initial_len, total_records, self.max_entries, max_entries);
+        let suffix_import =
+            import_trim_counts(initial_len, records.len(), self.max_entries, max_entries);
+        let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+        let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
         self.import_records(records, max_entries);
+        self.event_base_offset = self
+            .event_base_offset
+            .saturating_add(omitted_event_evictions);
+        self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -1316,13 +1355,17 @@ fn read_history_suffix(
     limit: usize,
     nul_policy: HistoryNulPolicy,
     timestamp_marker: Option<u8>,
-) -> io::Result<Vec<HistoryFileRecord>> {
+) -> io::Result<(Vec<HistoryFileRecord>, usize)> {
     let mut suffix = VecDeque::new();
+    let mut total_records = 0usize;
     let mut pending_timestamp = None;
     scan_history_lines(file, nul_policy, timestamp_marker, |line| {
         match line {
-            HistoryLine::Timestamp(timestamp) => pending_timestamp = Some(timestamp),
+            HistoryLine::Timestamp(timestamp) => {
+                pending_timestamp = Some(if limit == 0 { Vec::new() } else { timestamp });
+            }
             HistoryLine::Command(line) if !line.is_empty() => {
+                total_records = total_records.saturating_add(1);
                 retain_history_suffix(&mut suffix, line, pending_timestamp.take(), limit);
             }
             HistoryLine::Command(_) => {}
@@ -1331,7 +1374,7 @@ fn read_history_suffix(
     })?;
     let mut records: Vec<HistoryFileRecord> = suffix.into_iter().collect();
     fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok(records)
+    Ok((records, total_records))
 }
 
 /// Keep only the capped suffix and one incrementally joined block. A plain
@@ -1341,44 +1384,45 @@ fn read_history_joined_suffix(
     limit: usize,
     nul_policy: HistoryNulPolicy,
     timestamp_marker: Option<u8>,
-) -> io::Result<Vec<HistoryFileRecord>> {
+) -> io::Result<(Vec<HistoryFileRecord>, usize)> {
     let mut suffix = VecDeque::new();
+    let mut total_records = 0usize;
     let mut joined = Vec::new();
     let mut timestamp = None;
     // Byte length alone cannot distinguish one plain blank line from no lines.
     let mut started = false;
     scan_history_lines(file, nul_policy, timestamp_marker, |line| {
-        // Still validate and scan to EOF, but retain no payload for a zero cap.
-        if limit == 0 {
-            return true;
-        }
         match line {
             HistoryLine::Timestamp(next) => {
                 if started {
+                    total_records = total_records.saturating_add(1);
                     retain_history_suffix(&mut suffix, &mut joined, timestamp.take(), limit);
                     started = false;
                 }
-                timestamp = Some(next);
+                timestamp = Some(if limit == 0 { Vec::new() } else { next });
             }
             HistoryLine::Command(line) => {
                 if !started && timestamp.is_some() && line.is_empty() {
                     return true;
                 }
-                if started {
-                    joined.push(b'\n');
+                if limit > 0 {
+                    if started {
+                        joined.push(b'\n');
+                    }
+                    joined.extend_from_slice(line);
                 }
-                joined.extend_from_slice(line);
                 started = true;
             }
         }
         true
     })?;
     if started {
+        total_records = total_records.saturating_add(1);
         retain_history_suffix(&mut suffix, &mut joined, timestamp, limit);
     }
     let mut records: Vec<HistoryFileRecord> = suffix.into_iter().collect();
     fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok(records)
+    Ok((records, total_records))
 }
 
 // A buffer fits when it holds at most four times the record it would carry,
@@ -1783,8 +1827,8 @@ mod tests {
 
     fn assert_same_history(actual: &History, expected: &History) {
         assert_eq!(actual.entries, expected.entries);
-        assert_eq!(actual.cursor, expected.cursor);
-        assert_eq!(actual.current_edit, expected.current_edit);
+        assert_eq!(actual.event_base(), expected.event_base());
+        assert_eq!(actual.cursor_state(), expected.cursor_state());
         assert_eq!(actual.max_entries, expected.max_entries);
         assert_eq!(actual.file_loaded_len, expected.file_loaded_len);
     }
@@ -1948,6 +1992,7 @@ mod tests {
     #[test]
     fn capped_load_matches_full_parse_and_import() {
         let fixtures: &[&[u8]] = &[
+            b"alpha\nbravo\ncharlie\ndelta\n",
             b"",
             b"\n",
             b"\n\r\n\n",
@@ -2000,9 +2045,12 @@ mod tests {
                     ..Default::default()
                 };
                 let full = read_history_records(fs::File::open(&path).unwrap(), options).unwrap();
-                for cap in [0, 1, 10, 100, usize::MAX] {
+                for cap in [0, 1, 2, 10, 100, usize::MAX] {
                     let mut initial = vec![History::new()];
-                    for stifle in [None, Some(0), Some(1), Some(3), Some(32)] {
+                    let mut empty_stifled = History::new();
+                    empty_stifled.stifle(2);
+                    initial.push(empty_stifled);
+                    for stifle in [None, Some(0), Some(1), Some(2), Some(3), Some(32)] {
                         for position in [0, 2, 4, 7] {
                             initial.push(seeded_history(stifle, position));
                         }

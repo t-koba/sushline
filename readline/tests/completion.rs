@@ -1436,6 +1436,48 @@ impl Hooks for ThreeCompletion {
 }
 
 #[test]
+fn menu_complete_reports_single_match_to_quote_hook() {
+    struct MenuMatchTypeHook {
+        calls: Vec<(Vec<u8>, bool)>,
+    }
+
+    impl Hooks for MenuMatchTypeHook {
+        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                options: CompletionOptions {
+                    filenames: true,
+                    suppress_append: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+            self.calls
+                .push((context.value.to_vec(), context.multiple_matches));
+            None
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"al".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = MenuMatchTypeHook { calls: Vec::new() };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alpha".to_vec()));
+    assert_eq!(hooks.calls, [(b"alpha".to_vec(), false)]);
+}
+
+#[test]
 fn menu_complete_uses_completion_hook() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(vec![0x0f]),

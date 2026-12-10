@@ -6,7 +6,11 @@ The probe reports whether the shared library exports
 completion callback to oppose the user's inputrc value for one real-directory
 attempt. It requires insertion to follow the callback binding in both
 polarities. A bounded ``possible-completions`` run records the callback count
-and listing marker only when that callback runs.
+and listing marker only when that callback runs. A bounded symlink-to-directory
+``possible-completions`` run records the accepted bytes, callback count, and
+slash marker for ``link-dir`` under both callback override polarities and both
+``mark-symlinked-directories`` inputrc values; the callback leaves that variable
+untouched and ``visible-stats`` stays off so it adds no independent slash.
 """
 
 import os
@@ -106,6 +110,32 @@ def assert_listing(label, stdout):
     return accepted, body, slash
 
 
+def link_listing_slash(body):
+    """Return the single link-dir listing suffix, or None for a wrong listing."""
+    if body.count(b"link-dir") != 1 or b"real-dir" in body:
+        return None
+    if b"link-dir/\n" in body or b"link-dir/\r\n" in body:
+        return "/"
+    if b"link-dir\n" in body or b"link-dir\r\n" in body:
+        return ""
+    return None
+
+
+def assert_link_listing(label, stdout):
+    marker = b"READLINE_ACCEPTED:"
+    body, separator, accepted = stdout.partition(marker)
+    require(
+        separator and accepted == b"probe ./link-\n",
+        f"{label}: unexpected accepted line {accepted!r} (want unchanged ./link-)",
+    )
+    slash = link_listing_slash(body)
+    require(
+        slash is not None,
+        f"{label}: unexpected listing body {body!r} (want single link-dir with optional slash)",
+    )
+    return accepted, body, slash
+
+
 def self_test():
     # Marked insertion appends a slash with no added space; an unmarked
     # real directory inserts the bare spelling (a directory, so no space).
@@ -137,6 +167,23 @@ def self_test():
             pass
         else:
             raise SystemExit(f"Listing validator accepted {bad!r}")
+    for suffix, slash in ((b"", ""), (b"/", "/")):
+        output = b"probe> \n" + b"link-dir" + suffix + b"\nREADLINE_ACCEPTED:probe ./link-\n"
+        _, _, got = assert_link_listing("self-test", output)
+        require(got == slash, "link listing validator misclassified")
+    for bad in (
+        b"probe> \nlink-dir \nREADLINE_ACCEPTED:probe ./link-\n",
+        b"probe> \nlink-dir\nREADLINE_ACCEPTED:probe ./link-dir\n",
+        b"probe> \nlink-dir\nlink-dir\nREADLINE_ACCEPTED:probe ./link-\n",
+        b"probe> \nreal-dir\nREADLINE_ACCEPTED:probe ./link-\n",
+        b"probe> \nlink-dir\nREADLINE_ACCEPTED:probe ./real-\n",
+    ):
+        try:
+            assert_link_listing("self-test", bad)
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f"Link listing validator accepted {bad!r}")
 
 
 def run():
@@ -185,6 +232,7 @@ def run():
         cwd = root / "cwd"
         cwd.mkdir()
         (cwd / "real-dir").mkdir()
+        (cwd / "link-dir").symlink_to("real-dir", target_is_directory=True)
         inputrc = root / "inputrc"
         env = {"LC_ALL": "C", "TERM": "dumb", "INPUTRC": str(inputrc)}
         for inputrc_value, override_flag, want in (
@@ -223,6 +271,38 @@ def run():
                 print(f"{listing_label}: callback_calls={calls} listing_slash={slash!r} listing_body={listing_bytes!r}")
             else:
                 print(f"{listing_label}: callback_calls=0; listing marker not attributed to callback")
+        # Bounded symlink listing: the callback still only opposes
+        # mark-directories, while mark-symlinked-directories varies via inputrc
+        # only and visible-stats stays off so it adds no independent slash.
+        for inputrc_mark, override_flag in (("off", "--override-on"), ("on", "--override-off")):
+            for symlink_value in ("off", "on"):
+                inputrc.write_text(
+                    "set editing-mode emacs\nset enable-bracketed-paste off\n"
+                    f"set mark-directories {inputrc_mark}\n"
+                    f"set mark-symlinked-directories {symlink_value}\n"
+                    "set visible-stats off\n"
+                    '"\\C-i": complete\n"\\C-o": possible-completions\n',
+                    encoding="ascii",
+                )
+                link_label = (
+                    f"GNU Readline link listing (mark-directories inputrc {inputrc_mark}, "
+                    f"rl_variable_bind {override_flag}, "
+                    f"mark-symlinked-directories inputrc {symlink_value})"
+                )
+                link_listing = measure_once(
+                    link_label, [probe, override_flag], cwd, env, b"probe ./link-" + b"\x0f" + b"\r",
+                )
+                link_body = gnu_body(link_listing.stdout, expected_library)
+                link_calls = callback_count(link_listing, link_label)
+                if link_calls:
+                    link_accepted, link_bytes, link_slash = assert_link_listing(link_label, link_body)
+                    print(
+                        f"{link_label}: callback_calls={link_calls} "
+                        f"listing_slash={link_slash!r} accepted={link_accepted!r} "
+                        f"listing_body={link_bytes!r}"
+                    )
+                else:
+                    print(f"{link_label}: callback_calls=0; listing marker not attributed to callback")
         print("Readline 8.3-p6: rl_variable_bind callback insertion follows both measured override polarities")
 
 

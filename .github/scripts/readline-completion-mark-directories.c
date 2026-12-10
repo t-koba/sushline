@@ -13,9 +13,12 @@ static int override_mark = 1;
 static int callback_calls;
 
 static char *generate_match(const char *text, int state) {
-    (void)text;
+    const char *spelling = "./real-dir";
+    if (text != NULL && strstr(text, "link") != NULL) {
+        spelling = "./link-dir";
+    }
     if (state != 0) return NULL;
-    char *candidate = strdup("./real-dir");
+    char *candidate = strdup(spelling);
     if (!candidate) exit(EXIT_FAILURE);
     return candidate;
 }

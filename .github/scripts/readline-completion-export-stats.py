@@ -2180,6 +2180,45 @@ def run(harness):
                 collect_mismatches=True, marker="*",
             )
 
+        # A compound suffix with an overlapping shorter suffix probes both
+        # directory-mode precedence and last-match ordering beyond `.txt`.
+        compound_suffix_case = root / "compound-directory-suffix"
+        compound_suffix_case.mkdir()
+        compound_directory_modes = (
+            ("match-plain.tar.gz", 0o755),
+            ("match-tw.tar.gz", 0o1777),
+            ("match-ow.tar.gz", 0o0777),
+            ("match-st.tar.gz", 0o1700),
+        )
+        for name, mode in compound_directory_modes:
+            (compound_suffix_case / name).mkdir()
+            (compound_suffix_case / name).chmod(mode)
+        compound_suffix_file = compound_suffix_case / "match-file.tar.gz"
+        compound_suffix_file.touch()
+        compound_suffix_file.chmod(0o644)
+        for name, mode in compound_directory_modes + (("match-file.tar.gz", 0o644),):
+            require(
+                stat.S_IMODE((compound_suffix_case / name).stat().st_mode) == mode,
+                f"compound suffix fixture {name} does not carry mode {mode:04o}",
+            )
+        compound_suffix_dirs = tuple(name for name, _ in compound_directory_modes)
+        compound_suffix_files = ("match-file.tar.gz",)
+        compound_suffix_colors = (
+            "di=36:tw=30:ow=33:st=35:*.tar.gz=31:*.gz=32:fi=34"
+        )
+        compound_suffix_styles = {
+            "match-plain.tar.gz": "36",
+            "match-tw.tar.gz": "30",
+            "match-ow.tar.gz": "33",
+            "match-st.tar.gz": "35",
+            "match-file.tar.gz": "32",
+        }
+        measure_directory_color_case(
+            compound_suffix_case, compound_suffix_dirs, compound_suffix_files,
+            compound_suffix_colors, "compound directory suffix",
+            expected_styles=compound_suffix_styles,
+        )
+
         for colors, expected_styles in ow_st_suffix_styles.items():
             measure_directory_color_case(
                 ow_st_suffix_case, ow_st_suffix_dirs, ow_st_suffix_files,

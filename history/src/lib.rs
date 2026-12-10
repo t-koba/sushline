@@ -1069,11 +1069,24 @@ impl History {
         prefix: &str,
         direction: HistoryDirection,
     ) -> Option<HistorySearchMatch> {
+        self.history_search_prefix_bytes(prefix.as_bytes(), direction)
+    }
+
+    /// Search history by a byte prefix.
+    ///
+    /// This is the byte-oriented form of [`Self::history_search_prefix`]; the
+    /// prefix may contain invalid UTF-8. Matching and cursor behavior are
+    /// otherwise identical.
+    pub fn history_search_prefix_bytes(
+        &mut self,
+        prefix: &[u8],
+        direction: HistoryDirection,
+    ) -> Option<HistorySearchMatch> {
         if self.offset_beyond_end() {
             return None;
         }
         let start = self.where_history();
-        let found = self.search_from_pos(prefix, direction, start, true)?;
+        let found = self.search_from_pos_bytes(prefix, direction, start, true)?;
         self.cursor = Some(found.entry_index);
         Some(found)
     }
@@ -1089,6 +1102,20 @@ impl History {
         direction: HistoryDirection,
         pos: usize,
     ) -> Option<HistorySearchMatch> {
+        self.history_search_pos_bytes(needle.as_bytes(), direction, pos)
+    }
+
+    /// Search from a zero-based history position using a byte needle.
+    ///
+    /// This is the byte-oriented form of [`Self::history_search_pos`]; the
+    /// needle may contain invalid UTF-8. The search still includes the entry at
+    /// `pos` and does not move the cursor.
+    pub fn history_search_pos_bytes(
+        &self,
+        needle: &[u8],
+        direction: HistoryDirection,
+        pos: usize,
+    ) -> Option<HistorySearchMatch> {
         let start = if pos > self.entries.len() {
             if self.offset_beyond_end() {
                 return None;
@@ -1097,17 +1124,7 @@ impl History {
         } else {
             pos
         };
-        self.search_from_pos(needle, direction, start, false)
-    }
-
-    fn search_from_pos(
-        &self,
-        needle: &str,
-        direction: HistoryDirection,
-        pos: usize,
-        anchored: bool,
-    ) -> Option<HistorySearchMatch> {
-        self.search_from_pos_bytes(needle.as_bytes(), direction, pos, anchored)
+        self.search_from_pos_bytes(needle, direction, start, false)
     }
 
     fn search_from_pos_bytes(

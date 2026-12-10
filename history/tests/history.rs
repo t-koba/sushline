@@ -1083,6 +1083,34 @@ fn history_search_prefix_matches_beginning_and_end_boundaries() {
 }
 
 #[test]
+fn byte_prefix_and_position_searches_accept_invalid_utf8() {
+    let mut h = History::new();
+    h.push_bytes(b"pre \xffix".to_vec());
+    h.push("middle");
+    h.push_bytes(b"pre \xfeix".to_vec());
+
+    h.set_pos(3);
+    let found = h
+        .history_search_prefix_bytes(b"pre \xff", HistoryDirection::Previous)
+        .expect("byte prefix should match");
+    assert_eq!(found.entry_index, 0);
+    assert_eq!(found.line_bytes, b"pre \xffix");
+    assert_eq!(h.where_history(), 0, "prefix search moves to the match");
+
+    h.set_pos(1);
+    let found = h
+        .history_search_pos_bytes(b"\xff", HistoryDirection::Previous, 2)
+        .expect("byte position search should match");
+    assert_eq!(found.entry_index, 0);
+    assert_eq!(h.where_history(), 1, "position search keeps the cursor");
+
+    assert!(
+        h.history_search_prefix_bytes(b"pre \x80", HistoryDirection::Previous)
+            .is_none()
+    );
+}
+
+#[test]
 fn searches_history_by_prefix() {
     let mut h = History::new();
     h.push("alpha one");

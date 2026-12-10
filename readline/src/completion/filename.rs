@@ -176,13 +176,12 @@ impl CompletionFileKind {
             .then_some(DirectoryCompletion { append_slash })
     }
 
-    fn listing_marks_directory(self, opts: &FilenameOptions, ordinary_mark: Option<bool>) -> bool {
-        self.is_directory()
-            && if self == Self::Directory {
-                ordinary_mark.unwrap_or(opts.mark_directories)
-            } else {
-                opts.mark_directories
-            }
+    fn listing_marks_directory(
+        self,
+        opts: &FilenameOptions,
+        mark_directories_override: Option<bool>,
+    ) -> bool {
+        self.is_directory() && mark_directories_override.unwrap_or(opts.mark_directories)
     }
 }
 
@@ -1289,7 +1288,7 @@ pub(super) fn filename_listing_marks_directory(
     opts: &FilenameOptions,
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
-    ordinary_mark: Option<bool>,
+    mark_directories_override: Option<bool>,
 ) -> bool {
     filename_stat_kind(
         word,
@@ -1299,18 +1298,18 @@ pub(super) fn filename_listing_marks_directory(
         std::convert::identity,
         CompletionFileKind::read,
     )
-    .is_some_and(|kind| kind.listing_marks_directory(opts, ordinary_mark))
+    .is_some_and(|kind| kind.listing_marks_directory(opts, mark_directories_override))
 }
 
 pub(super) fn cached_filename_listing_marks_directory(
     metadata: &FilenameMetadata,
     opts: &FilenameOptions,
-    ordinary_mark: Option<bool>,
+    mark_directories_override: Option<bool>,
 ) -> bool {
     let kind = match metadata {
         FilenameMetadata::Annotated(kind) | FilenameMetadata::Filesystem { kind, .. } => *kind,
     };
-    kind.listing_marks_directory(opts, ordinary_mark)
+    kind.listing_marks_directory(opts, mark_directories_override)
 }
 
 pub(crate) fn filename_visible_stats_marker(

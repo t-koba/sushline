@@ -659,14 +659,14 @@ where
                     });
                 let label_end = item.len();
                 let metadata = candidate.filename_metadata();
-                let ordinary_mark = response.options.mark_directories;
+                let mark_directories_override = response.options.mark_directories;
                 let directory_marked = filename_options.as_ref().is_some_and(|options| {
                     if item.contains("\x1b[") {
                         return false;
                     }
                     // Without an editor or response gate no row can be marked,
                     // so skip the filesystem stat like the editor-only path.
-                    if !options.mark_directories && ordinary_mark != Some(true) {
+                    if !options.mark_directories && mark_directories_override != Some(true) {
                         return false;
                     }
                     // A rewritten basename (alias) never uses the cached kind:
@@ -682,7 +682,7 @@ where
                             cached_filename_listing_marks_directory(
                                 metadata,
                                 options,
-                                ordinary_mark,
+                                mark_directories_override,
                             )
                         })
                     } else {
@@ -692,7 +692,7 @@ where
                             options,
                             metadata,
                             hooks,
-                            ordinary_mark,
+                            mark_directories_override,
                         )
                     }
                 });

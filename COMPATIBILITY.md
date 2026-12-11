@@ -514,6 +514,16 @@ Sushline's row ends in `🙂`, contains 49 digits, and cursor column 52. This
 records only that bytewise four-byte-tail fixture, not general Unicode-width
 or horizontal-scroll parity.
 
+A paired Linux PTY fixture in [oracle history](readline/tests/oracle/history.rs)
+uses `LC_ALL=C`, the 14-cell prompt `White green $ ` with invisible green/reset
+SGR sequences, and an ASCII history entry long enough to wrap at 80 columns.
+After the short `true 1` entry and the wrapped entry, two Up presses select
+`true 1`: the pinned GNU Readline 8.3-p6 host (source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`) renders
+`mgreen $ true 1rue 1`, while Sushline renders `White green $ true 1`. This
+records only this single-byte history-recall fixture, not general prompt or
+redisplay parity.
+
 A [Linux PTY fixture](readline/tests/oracle/display.rs) ignores `SIGWINCH`,
 resizes while the editor is active, and measures cursor geometry with an
 editor-calculated move after an external `SIGSTOP`/`SIGCONT`. On the pinned Bash

@@ -64,6 +64,71 @@ fn bash_readline_and_sushline_numeric_history_navigation_counts() {
 }
 
 #[test]
+fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
+    require_oracle_host();
+
+    let short_entry = "true 1";
+    let short_command = format!("{short_entry}\r");
+    let long_entry = format!("echo \"{}\"", "x".repeat(90));
+    // This ASCII line plus the 14 visible prompt cells wraps at 80 columns.
+    assert!(long_entry.len() + 14 > 80);
+    let prompt = r"White \[\e[01;32m\]green\[\e[00m\] $ ";
+
+    let mut bash = portable_pty::CommandBuilder::new("bash");
+    isolate_startup_inputrc(&mut bash);
+    bash.env("LC_ALL", "C");
+    bash.env("HISTFILE", "/dev/null");
+    bash.env("HISTSIZE", "100");
+    bash.env("HISTFILESIZE", "100");
+    bash.env("HISTCONTROL", "");
+    bash.env("HISTIGNORE", "");
+    bash.env("PS1", prompt);
+    bash.env("__sushline_prompt_count", "0");
+    bash.env(
+        "PROMPT_COMMAND",
+        r#"__sushline_prompt_count=$((__sushline_prompt_count + 1)); if [ "$__sushline_prompt_count" -eq 4 ]; then printf 'SUSHLINE_ORACLE_DONE\n'; fi"#,
+    );
+    bash.args(["--noprofile", "--norc", "-i"]);
+    let long_command = format!("{long_entry}\r");
+    let bash_steps = [
+        ("$ ", short_command.as_bytes()),
+        ("$ ", long_command.as_bytes()),
+        ("$ ", b"\x1b[A\x1b[A".as_slice()),
+    ];
+    let bash_output = run_pty_steps_until_screen_row(
+        bash,
+        &bash_steps,
+        "mgreen $ true 1rue 1",
+        b"\r",
+        &[],
+        "SUSHLINE_ORACLE_DONE",
+    );
+    assert!(
+        bash_output.contains("SUSHLINE_ORACLE_DONE"),
+        "{bash_output}"
+    );
+
+    let mut sushline = sushline_harness_command();
+    sushline.env("LC_ALL", "C");
+    sushline.env("SUSHLINE_PROMPT", prompt);
+    sushline.env("SUSHLINE_PROMPT_SHELL_ESCAPES", "1");
+    sushline.env("SUSHLINE_HISTORY", format!("{short_entry}\n{long_entry}"));
+    let sushline_steps = [("$ ", b"\x1b[A\x1b[A".as_slice())];
+    let sushline_output = run_pty_steps_until_screen_row(
+        sushline,
+        &sushline_steps,
+        "White green $ true 1",
+        b"\r",
+        &[],
+        "SUSHLINE_ACCEPTED:",
+    );
+    assert!(
+        sushline_output.contains("SUSHLINE_ACCEPTED:true 1"),
+        "{sushline_output}"
+    );
+}
+
+#[test]
 fn bash_readline_and_sushline_numeric_accept_and_revert_parity() {
     let inputrc = r#""\er": revert-line"#;
     for (desc, keys, expected, bells) in [

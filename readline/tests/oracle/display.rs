@@ -1266,9 +1266,14 @@ fn bash_and_sushline_match_wrapped_wide_prompt_cursor_at_nonzero_origin() {
 }
 
 #[cfg(target_os = "linux")]
-fn wrapped_prompt_resize_outcomes(
-    resizes: &[PtySize],
-) -> Option<Vec<(Vec<String>, (usize, usize))>> {
+#[derive(Debug, PartialEq, Eq)]
+struct WrappedPromptResizeOutcome {
+    rows: Vec<String>,
+    cursor: (usize, usize),
+}
+
+#[cfg(target_os = "linux")]
+fn wrapped_prompt_resize_outcomes(resizes: &[PtySize]) -> Option<Vec<WrappedPromptResizeOutcome>> {
     use super::host::require_oracle_host;
     use super::host_readline::{MEASURED_RELEASE, host_carries};
     use super::screen::Screen;
@@ -1347,7 +1352,10 @@ fn wrapped_prompt_resize_outcomes(
         );
         let mut screen = Screen::new(usize::from(final_size.rows), usize::from(final_size.cols));
         screen.feed(&frame);
-        outcomes.push((screen.rows_text(), screen.cursor()));
+        outcomes.push(WrappedPromptResizeOutcome {
+            rows: screen.rows_text(),
+            cursor: screen.cursor(),
+        });
     }
 
     assert_eq!(outcomes[0], outcomes[1]);
@@ -1372,15 +1380,16 @@ fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_wide
     let Some(outcomes) = wrapped_prompt_resize_outcomes(&[widened]) else {
         return;
     };
-    for (bash, (rows, cursor)) in [(true, &outcomes[0]), (false, &outcomes[1])] {
+    for (bash, outcome) in [(true, &outcomes[0]), (false, &outcomes[1])] {
         // The checkpoint helper follows the automatic resize redisplay with
         // Ctrl-L. This pins agreement after a full redraw only.
         assert_eq!(
-            &rows[..2],
+            &outcome.rows[..2],
             &["LONGPROMPT012", "3456789>abcdefghijklmnop"],
-            "bash={bash}: {rows:?}"
+            "bash={bash}: {:?}",
+            outcome.rows
         );
-        assert_eq!(*cursor, (1, 24), "bash={bash}: {rows:?}");
+        assert_eq!(outcome.cursor, (1, 24), "bash={bash}: {:?}", outcome.rows);
     }
 }
 
@@ -1402,14 +1411,19 @@ fn bash_and_sushline_match_wrapped_prompt_after_successive_resizes() {
     let Some(outcomes) = wrapped_prompt_resize_outcomes(&[widened, initial]) else {
         return;
     };
-    for (bash, (rows, _cursor)) in [(true, &outcomes[0]), (false, &outcomes[1])] {
+    for (bash, outcome) in [(true, &outcomes[0]), (false, &outcomes[1])] {
         assert!(
-            rows.iter().any(|row| row.starts_with("LONGPROMPT01")),
-            "bash={bash}: {rows:?}"
+            outcome
+                .rows
+                .iter()
+                .any(|row| row.starts_with("LONGPROMPT01")),
+            "bash={bash}: {:?}",
+            outcome.rows
         );
         assert!(
-            rows.iter().any(|row| row.starts_with("3456789>")),
-            "bash={bash}: {rows:?}"
+            outcome.rows.iter().any(|row| row.starts_with("3456789>")),
+            "bash={bash}: {:?}",
+            outcome.rows
         );
     }
 }

@@ -1223,10 +1223,20 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   row and cursor for a width-2 `界` prompt that wraps from column 7 on an
   eight-column terminal; this is evidence for that case, not general Unicode
   width behavior. Readline 8.3 patch 006 also recomputes
-  wrapped-prompt metadata on every handled `SIGWINCH`. A second paired Linux
-  fixture applies two resizes (12→40→12 columns) to the multiline wrapped
-  prompt and compares the final explicit-redraw rows and cursor; it does not
-  assert automatic redisplay-byte parity.
+  wrapped-prompt metadata on every handled `SIGWINCH`. A paired Linux fixture
+  widens the multiline wrapped prompt `LONGPROMPT012\n3456789>` with input
+  `abcdefghijklmnop` from 12 to 40 columns and compares the automatic SIGWINCH
+  rows `["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"]` and cursor
+  `(2, 24)` on both editors against the pinned p6 host (source SHA-256
+  `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`); it also
+  checks the accepted line and skips without evidence on Readline 8.2. A second
+  paired fixture checks the single-widening explicit-redraw rows
+  `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at `(1, 24)`, and a third
+  applies two resizes (12→40→12 columns) to the same prompt and compares the
+  final explicit-redraw rows and cursor. Ordinary host-supplied `Resize`
+  events keep the existing full redraw. These fixed prompt/input width cases
+  are not general automatic-resize or Unicode-width parity, and redraw bytes
+  are not compared.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught

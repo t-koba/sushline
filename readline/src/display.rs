@@ -27,6 +27,17 @@ use history::HistoryBackend;
 use std::borrow::Cow;
 use std::io;
 
+/// Rendered prompt-plus-buffer frame shared by full and signal-origin partial
+/// redraws.
+struct PreparedWrappedFrame {
+    output: String,
+    last_row: usize,
+    point_row: usize,
+    point_col: usize,
+    measured_rows: u16,
+    ends_at_wrap_boundary: bool,
+}
+
 impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
@@ -95,6 +106,177 @@ where
         let usable = self.effective_terminal_size(size);
         self.render_session_frame(state)?;
         Ok(usable)
+    }
+
+    /// Gather highlighter spans and the hinter suffix for a line redraw.
+    fn highlighted_hint_suffix(
+        &mut self,
+        state: &EditorState,
+        show_hint: bool,
+    ) -> (Vec<HighlightSpan>, Option<Vec<u8>>) {
+        let mut highlights = self.line_highlights(state);
+        let hint_suffix = (if show_hint {
+            self.line_hint(state)
+        } else {
+            None
+        })
+        .map(|hint| {
+            let start = state.buffer.as_bytes().len();
+            highlights.push(HighlightSpan::new(
+                start,
+                start + hint.suffix.len(),
+                hint.sgr,
+            ));
+            hint.suffix
+        });
+        (highlights, hint_suffix)
+    }
+
+    /// Rendered prompt-plus-buffer frame shared by full and signal-origin
+    /// partial redraws: buffer rendering plus measurement without terminal
+    /// writes. The origin is the state's host-observed column, which the
+    /// signal-origin tail requires to be zero.
+    fn prepare_wrapped_buffer_frame(
+        &self,
+        state: &EditorState,
+        prompt_text: &str,
+        base: usize,
+        columns: usize,
+        highlights: &[HighlightSpan],
+        suffix: &[u8],
+    ) -> PreparedWrappedFrame {
+        let display_buffer = state.buffer.display_buffer(suffix);
+        let options = self.render_options();
+        let (buffer_text, _) =
+            display_buffer.render_text(state.mark, options.clone(), base, highlights);
+        let (last_row, point_row, point_col) =
+            display_buffer.rendered_rows_and_point(base, columns, options);
+        let output = format!("{prompt_text}{buffer_text}");
+        let origin = self.origin_column(state);
+        let (measured_rows, ends_at_wrap_boundary) =
+            self.measure_terminal_output_from_origin(&output, columns, origin);
+        PreparedWrappedFrame {
+            output,
+            last_row,
+            point_row,
+            point_col,
+            measured_rows,
+            ends_at_wrap_boundary,
+        }
+    }
+
+    /// Emit a prepared wrapped frame: terminal writes, wrap handling, and
+    /// cursor placement. `row_base` offsets the settled row accounting so the
+    /// signal-origin tail can preserve earlier wrapped prompt rows.
+    fn emit_wrapped_buffer_frame(
+        &mut self,
+        state: &mut EditorState,
+        frame: &PreparedWrappedFrame,
+        row_base: u16,
+    ) -> io::Result<()> {
+        self.terminal
+            .write_bytes(&rendered_string_to_bytes(&frame.output))?;
+        // At an exact boundary, defer the erase until after the wrap: on a
+        // deferred-wrap console the cursor still occupies the final glyph's
+        // cell, and erase-to-line-end would clear it. The wrap moves to the
+        // pending row, where the clear is harmless; rows_back and
+        // move_to_column below restore the point afterwards.
+        if frame.ends_at_wrap_boundary {
+            self.terminal.write(self.wrap_sequence())?;
+        }
+        self.terminal.clear_after_cursor()?;
+        state.display.horizontal = horizontal::HorizontalViewport::default();
+        state.display.rendered_rows = row_base.saturating_add(frame.measured_rows);
+        let rows_back = frame.last_row.saturating_sub(frame.point_row) as u16;
+        if rows_back > 0 {
+            self.terminal.move_up(rows_back)?;
+        }
+        state.display.rendered_cursor_row = state.display.rendered_rows.saturating_sub(rows_back);
+        self.terminal.move_to_column(frame.point_col as u16)?;
+        self.terminal.flush()
+    }
+
+    /// Redraw only the rows after the last explicit prompt newline after a
+    /// signal-origin automatic widening, leaving earlier wrapped prompt rows
+    /// on the screen like GNU Readline 8.3-p6 does for the pinned 12→40
+    /// wrapped-prompt frame. Returns true when the partial frame was written.
+    ///
+    /// The explicit full-redraw paths (`update_read_screen_size`, Ctrl-L) and
+    /// ordinary host-supplied `Resize` events keep reflowing the whole prompt;
+    /// this only covers signal-origin (`SignalResize`) widening with an origin
+    /// of zero, no horizontal scrolling, and no replacement or hidden-line
+    /// display.
+    pub(crate) fn render_automatic_widen_preserving_prompt_prefix(
+        &mut self,
+        state: &mut EditorState,
+        old_columns: usize,
+        old_cursor_row: u16,
+    ) -> io::Result<bool> {
+        if self.flag(BoolVariable::HorizontalScrollMode)
+            || state.completion.display.is_some()
+            || self.has_redisplay_callback()
+            || state.line_is_hidden()
+        {
+            return Ok(false);
+        }
+        let origin = self.origin_column(state);
+        if origin != 0 {
+            return Ok(false);
+        }
+        let columns = self.tracked_terminal_columns(state);
+        let old_columns = old_columns.max(1);
+        if columns <= old_columns {
+            return Ok(false);
+        }
+        let (prompt, _, geometry) = self.effective_prompt_with_geometry(state);
+        let Some(newline) = prompt.rfind('\n') else {
+            return Ok(false);
+        };
+        let prefix = &prompt[..=newline];
+        let tail_prompt = &prompt[newline + 1..];
+        let old_prefix_rows = measured_rows_for_output_with_tab_interval_from(
+            prefix,
+            old_columns,
+            (self.terminal.tab_stop_interval() as usize).max(1),
+            origin,
+        )
+        .0;
+        if old_prefix_rows == 0 || old_cursor_row < old_prefix_rows {
+            return Ok(false);
+        }
+        state.display.line_hint = None;
+        state.display.pending_text = false;
+        let (highlights, hint_suffix) = self.highlighted_hint_suffix(state, true);
+        let suffix = hint_suffix.as_deref().unwrap_or_default();
+        let base = self.buffer_base_column(state, &geometry);
+        let tail = self.prepare_wrapped_buffer_frame(
+            state,
+            tail_prompt,
+            base,
+            columns,
+            &highlights,
+            suffix,
+        );
+        // Keep the measurement and the position table consistent; fall back
+        // to a full redraw when they disagree.
+        if tail.measured_rows != tail.last_row as u16 {
+            return Ok(false);
+        }
+        let rows_to_tail = old_cursor_row.saturating_sub(old_prefix_rows);
+        if rows_to_tail > 0 {
+            self.terminal.move_up(rows_to_tail)?;
+        }
+        self.terminal.move_to_column(0)?;
+        self.terminal.clear_to_screen_end()?;
+        self.terminal.move_to_column(0)?;
+        self.emit_wrapped_buffer_frame(state, &tail, old_prefix_rows)?;
+        state.display.has_rendered_frame = true;
+        state.display.line_hint = hint_suffix.map(|suffix| RenderedLineHint {
+            source_line: state.buffer.as_bytes().to_vec(),
+            source_point: state.buffer.point(),
+            suffix,
+        });
+        Ok(true)
     }
 
     /// Terminal columns, always at least one (normalized sizes never report zero).
@@ -566,21 +748,7 @@ where
             state.display.has_rendered_frame = true;
             return self.terminal.flush();
         }
-        let mut highlights = self.line_highlights(state);
-        let hint_suffix = (if show_hint {
-            self.line_hint(state)
-        } else {
-            None
-        })
-        .map(|hint| {
-            let start = state.buffer.as_bytes().len();
-            highlights.push(HighlightSpan::new(
-                start,
-                start + hint.suffix.len(),
-                hint.sgr,
-            ));
-            hint.suffix
-        });
+        let (highlights, hint_suffix) = self.highlighted_hint_suffix(state, show_hint);
         let base = self.buffer_base_column(state, &geometry);
         self.draw_visible_line(
             state,
@@ -628,34 +796,9 @@ where
                 .move_to_column(origin.saturating_add(column) as u16)?;
             return self.terminal.flush();
         }
-        state.display.horizontal = horizontal::HorizontalViewport::default();
-        let (buffer, _) = display_buffer.render_text(state.mark, options.clone(), base, highlights);
-        let (last_row, point_row, point_col) =
-            display_buffer.rendered_rows_and_point(base, columns, options);
-        self.terminal
-            .write_bytes(&rendered_string_to_bytes(prompt))?;
-        self.terminal
-            .write_bytes(&rendered_string_to_bytes(&buffer))?;
-        let rendered_output = format!("{prompt}{buffer}");
-        let (rendered_rows, ends_at_wrap_boundary) =
-            self.measure_terminal_output_from_origin(&rendered_output, columns, origin);
-        // At an exact boundary, defer the erase until after the wrap: on a
-        // deferred-wrap console the cursor still occupies the final glyph's
-        // cell, and erase-to-line-end would clear it. The wrap moves to the
-        // pending row, where the clear is harmless; rows_back and
-        // move_to_column below restore the point afterwards.
-        if ends_at_wrap_boundary {
-            self.terminal.write(self.wrap_sequence())?;
-        }
-        self.terminal.clear_after_cursor()?;
-        state.display.rendered_rows = rendered_rows;
-        let rows_back = last_row.saturating_sub(point_row) as u16;
-        if rows_back > 0 {
-            self.terminal.move_up(rows_back)?;
-        }
-        state.display.rendered_cursor_row = state.display.rendered_rows.saturating_sub(rows_back);
-        self.terminal.move_to_column(point_col as u16)?;
-        self.terminal.flush()
+        let frame =
+            self.prepare_wrapped_buffer_frame(state, prompt, base, columns, highlights, suffix);
+        self.emit_wrapped_buffer_frame(state, &frame, 0)
     }
 
     fn wrap_sequence(&self) -> &'static str {

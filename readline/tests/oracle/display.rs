@@ -1428,11 +1428,25 @@ fn bash_and_sushline_match_wrapped_prompt_after_successive_resizes() {
     }
 }
 
+/// Automatic 12→40 SIGWINCH keeps GNU Readline 8.3-p6's prior wrapped-prompt
+/// rows (`LONGPROMPT01`/`2`) and only rewrites the input rows, pinned to the
+/// p6 source SHA-256
+/// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
+/// This paired case covers only that fixed prompt and input width change; it
+/// is not general automatic-resize or Unicode-width parity.
 #[cfg(target_os = "linux")]
 #[test]
-fn bash_and_sushline_automatic_widening_redisplay_differs() {
+fn bash_and_sushline_automatic_widening_keeps_wrapped_prompt_rows() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
     use super::screen::Screen;
     use portable_pty::{CommandBuilder, PtySize};
+
+    require_oracle_host();
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the wrapped-prompt fixture requires GNU Readline 8.3");
+        return;
+    }
 
     let root = tempfile::tempdir().expect("automatic wrapped-prompt resize root");
     let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
@@ -1486,16 +1500,11 @@ fn bash_and_sushline_automatic_widening_redisplay_differs() {
         screen.resize(40);
         screen.feed(&automatic_frame);
         let rows = screen.rows_text();
-        // GNU erases and rewrites only the input rows; Sushline reprints the
-        // whole prompt, so the two settled screens are deliberately different.
-        let (expected_rows, expected_cursor) = if bash {
-            (
-                &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..],
-                (2, 24),
-            )
-        } else {
-            (&["LONGPROMPT012", "3456789>abcdefghijklmnop"][..], (1, 24))
-        };
+        // GNU erases and rewrites only the input rows, leaving the prior
+        // wrapped prompt rows on the screen; the automatic frame agrees on
+        // both editors without a full redraw.
+        let expected_rows = &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..];
+        let expected_cursor = (2, 24);
         assert_eq!(
             &rows[..expected_rows.len()],
             expected_rows,

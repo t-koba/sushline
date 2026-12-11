@@ -1280,9 +1280,13 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at `(1, 24)`, and a fourth
   applies two resizes (12→40→12 columns) to the same prompt and compares the
   final explicit-redraw rows and cursor. Ordinary host-supplied `Resize`
-  events keep the existing full redraw. These fixed prompt/input width cases
-  are not general automatic-resize or Unicode-width parity, and redraw bytes
-  are not compared.
+  events keep the existing full redraw. In the same fixed 12→40 case with a
+  green SGR prompt tail, pinned Readline 8.3-p6 leaves the eight `3456789>`
+  cells at default foreground after SIGWINCH, while Sushline restores green;
+  both render the 16 typed input cells at default foreground. This narrow
+  difference is a rendering improvement, not general prompt-color parity.
+  These fixed prompt/input width cases are not general automatic-resize or
+  Unicode-width parity, and redraw bytes are not compared.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught

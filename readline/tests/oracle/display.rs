@@ -57,7 +57,13 @@ fn run_sgr_widen_fixture(root: &std::path::Path, bash: bool) -> (Vec<u8>, Vec<u8
 }
 
 #[cfg(target_os = "linux")]
-fn assert_sgr_widen_cells(initial: &[u8], automatic: &[u8], editor: &str, output: &str) {
+fn assert_sgr_widen_cells(
+    initial: &[u8],
+    automatic: &[u8],
+    editor: &str,
+    tail_foreground: super::screen::Foreground,
+    output: &str,
+) {
     use super::screen::{Foreground, Screen};
 
     let mut screen = Screen::new(8, 12);
@@ -72,8 +78,8 @@ fn assert_sgr_widen_cells(initial: &[u8], automatic: &[u8], editor: &str, output
     for column in 0..8 {
         assert_eq!(
             screen.foreground_at(2, column),
-            Foreground::Ansi(32),
-            "{editor}: green prompt cell at column {column}; {output:?}"
+            tail_foreground,
+            "{editor}: prompt cell at column {column}; {output:?}"
         );
     }
     for column in 8..24 {
@@ -1517,7 +1523,13 @@ fn sushline_signal_widen_restores_multiline_prompt_foreground() {
     let root = tempfile::tempdir().expect("colored resize fixture root");
     let (initial, automatic, output) = run_sgr_widen_fixture(root.path(), false);
 
-    assert_sgr_widen_cells(&initial, &automatic, "Sushline", &output);
+    assert_sgr_widen_cells(
+        &initial,
+        &automatic,
+        "Sushline",
+        super::screen::Foreground::Ansi(32),
+        &output,
+    );
     assert_eq!(
         accepted_line(&output).as_deref(),
         Some("abcdefghijklmnop"),
@@ -1525,15 +1537,15 @@ fn sushline_signal_widen_restores_multiline_prompt_foreground() {
     );
 }
 
-/// Paired automatic 12→40 SIGWINCH preserves the SGR foreground of this
-/// fixed multiline prompt on GNU Readline 8.3-p6 and Sushline, pinned to the
-/// p6 source SHA-256
+/// Paired automatic 12→40 SIGWINCH pins this fixed multiline prompt against
+/// GNU Readline 8.3-p6, source SHA-256
 /// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
-/// This case asserts only the tail's green foreground, the reset before the
-/// input, and accepted input; it is not general prompt-color or resize parity.
+/// GNU leaves the eight tail cells at default foreground; Sushline restores
+/// green, and both leave the 16 input cells at default. This is one narrow
+/// rendering improvement, not general prompt-color or resize parity.
 #[cfg(target_os = "linux")]
 #[test]
-fn bash_and_sushline_signal_widen_preserves_multiline_prompt_foreground() {
+fn bash_and_sushline_signal_widen_pin_multiline_prompt_foreground_difference() {
     use super::host::require_oracle_host;
     use super::host_readline::{MEASURED_RELEASE, host_carries};
 
@@ -1543,13 +1555,16 @@ fn bash_and_sushline_signal_widen_preserves_multiline_prompt_foreground() {
         return;
     }
 
-    for bash in [true, false] {
+    use super::screen::Foreground;
+
+    for (bash, tail_foreground) in [(true, Foreground::Default), (false, Foreground::Ansi(32))] {
         let root = tempfile::tempdir().expect("paired colored resize fixture root");
         let (initial, automatic, output) = run_sgr_widen_fixture(root.path(), bash);
         assert_sgr_widen_cells(
             &initial,
             &automatic,
             if bash { "Bash" } else { "Sushline" },
+            tail_foreground,
             &output,
         );
         assert_eq!(

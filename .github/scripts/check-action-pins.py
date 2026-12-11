@@ -257,6 +257,8 @@ def check_routes(text):
                 ("Install the pinned bash oracle host", None),
                 ("Run the oracle suite", None),
                 ("Measure the pinned release's full-file late timestamp rule", None),
+                ("Measure no-LF History truncation against the pinned release", None),
+                ("Upload no-LF History truncation measurement", "always()"),
                 ("Collect full-file late-timestamp comparison reports", "always()"),
                 ("Upload full-file late-timestamp comparison reports", "always()"),
                 ("Collect pinned oracle measurement reports", REFRESH_ALWAYS),
@@ -264,6 +266,15 @@ def check_routes(text):
             ):
                 require(required_step(steps, title).get("if") == condition,
                         f"Incorrect required evidence route: {title}")
+            no_lf_name = "Upload no-LF History truncation measurement"
+            no_lf_step = required_step(steps, no_lf_name)
+            no_lf_block = next(block for block, step in zip(blocks, steps)
+                               if step.get("name") == no_lf_name)
+            no_lf_options = fields(no_lf_block[1:], 10)
+            require(no_lf_step.get("uses", "").startswith("actions/upload-artifact@")
+                    and no_lf_options.get("path") ==
+                    "/tmp/history_truncate_primary_no_lf.out",
+                    "Upload the required no-LF History report artifact")
         elif is_replica:
             measurements = [step for step in steps
                             if step.get("run", "").startswith("bash .github/scripts/")]
@@ -445,6 +456,12 @@ def route_self_test(text):
         ("      - name: Measure the pinned release's full-file late timestamp rule\n",
          "      - name: Measure the pinned release's full-file late timestamp rule\n"
          "        if: " + REFRESH_IF + "\n", "54 opt-in"),
+        ("      - name: Upload no-LF History truncation measurement\n",
+         "      - name: Upload no-LF History report\n",
+         "Expected one step: Upload no-LF History truncation measurement"),
+        ("          path: /tmp/history_truncate_primary_no_lf.out\n",
+         "          path: /tmp/history_truncate_primary.out\n",
+         "required no-LF History report artifact"),
         ('if [ "' + REFRESH_IF + '" = true ]; then', 'if true; then', "raw-probe"),
         ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "54 opt-in"),
         ("\n    if: " + REFRESH_IF + "\n", "\n", "job route"),

@@ -239,7 +239,11 @@ impl History {
     ) -> io::Result<Self> {
         let file = fs::File::open(path)?;
         let mut history = Self::new();
-        history.import_records(read_history_records(file, options)?, None);
+        if options.multiline == HistoryMultiline::PerLine {
+            history.import_per_line_file(file, options.nul_policy, options.timestamp_marker)?;
+        } else {
+            history.import_records(read_history_records(file, options)?, None);
+        }
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
@@ -884,6 +888,21 @@ impl History {
         self.enforce_max_len(max_entries);
         self.restore_offset(position);
     }
+
+    fn import_per_line_file(
+        &mut self,
+        file: fs::File,
+        nul_policy: HistoryNulPolicy,
+        timestamp_marker: Option<u8>,
+    ) -> io::Result<()> {
+        let position = self.where_history();
+        scan_per_line_records(file, nul_policy, timestamp_marker, |line, timestamp| {
+            self.push_entry(line, timestamp, false);
+        })?;
+        fill_missing_history_timestamps(self, timestamp_marker);
+        self.restore_offset(position);
+        Ok(())
+    }
 }
 
 fn read_history_range_records(
@@ -1165,16 +1184,33 @@ fn generated_timestamp_record(marker: u8, now: u64) -> Vec<u8> {
 /// (`Some(b'#')` or another nonzero marker). Implicit `None`/`Some(0)` keeps
 /// `None`.
 fn fill_missing_timestamps(records: &mut [HistoryFileRecord], timestamp_marker: Option<u8>) {
+    fill_missing_timestamp_values(
+        records.iter_mut().map(|(_, timestamp)| timestamp),
+        timestamp_marker,
+    );
+}
+
+fn fill_missing_history_timestamps(history: &mut History, timestamp_marker: Option<u8>) {
+    fill_missing_timestamp_values(
+        history.entries.iter_mut().map(|entry| &mut entry.timestamp),
+        timestamp_marker,
+    );
+}
+
+fn fill_missing_timestamp_values<'a>(
+    timestamps: impl IntoIterator<Item = &'a mut Option<Vec<u8>>>,
+    timestamp_marker: Option<u8>,
+) {
     let Some(marker) = explicit_timestamp_marker(timestamp_marker) else {
         return;
     };
-    if !records.iter().any(|(_, timestamp)| timestamp.is_none()) {
-        return;
-    }
-    let generated = generated_timestamp_record(marker, current_unix_seconds());
-    for (_, timestamp) in records.iter_mut() {
+    let mut generated = None;
+    for timestamp in timestamps {
         if timestamp.is_none() {
-            *timestamp = Some(generated.clone());
+            let record = generated
+                .get_or_insert_with(|| generated_timestamp_record(marker, current_unix_seconds()))
+                .clone();
+            *timestamp = Some(record);
         }
     }
 }
@@ -1212,16 +1248,16 @@ fn read_history_records(
     Ok(records)
 }
 
-/// Full-file PerLine loads without intermediate blocks: each timestamp record
+/// Shared PerLine scan without intermediate blocks: each timestamp record
 /// attaches to the first following nonblank command, blanks are filtered, and
 /// trailing or blank-only timestamps are dropped, matching
 /// `read_history_blocks` plus `group_history_blocks` with no selection.
-fn read_history_per_line_records(
+fn scan_per_line_records(
     file: fs::File,
     nul_policy: HistoryNulPolicy,
     timestamp_marker: Option<u8>,
-) -> io::Result<Vec<HistoryFileRecord>> {
-    let mut records = Vec::new();
+    mut emit: impl FnMut(Vec<u8>, Option<Vec<u8>>),
+) -> io::Result<()> {
     let mut pending: Option<Vec<u8>> = None;
     scan_history_lines(file, nul_policy, timestamp_marker, |line| {
         match line {
@@ -1229,11 +1265,22 @@ fn read_history_per_line_records(
                 pending = Some(timestamp);
             }
             HistoryLine::Command(line) if !line.is_empty() => {
-                records.push((std::mem::take(line), pending.take()));
+                emit(std::mem::take(line), pending.take());
             }
             HistoryLine::Command(_) => {}
         }
         true
+    })
+}
+
+fn read_history_per_line_records(
+    file: fs::File,
+    nul_policy: HistoryNulPolicy,
+    timestamp_marker: Option<u8>,
+) -> io::Result<Vec<HistoryFileRecord>> {
+    let mut records = Vec::new();
+    scan_per_line_records(file, nul_policy, timestamp_marker, |line, timestamp| {
+        records.push((line, timestamp));
     })?;
     fill_missing_timestamps(&mut records, timestamp_marker);
     Ok(records)
@@ -2219,6 +2266,88 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn per_line_streaming_read_matches_collected_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        // Explicit markers plus blank lines: leading plain entries need
+        // generated stamps, blanks are filtered, and pending timestamps attach
+        // to the next nonblank command.
+        let fixture = b"first\n\n!1700000000\nsecond\nthird\n\n!1700000001\nfourth\nplain-tail\n";
+        fs::write(&path, fixture).unwrap();
+        let options = HistoryReadOptions {
+            multiline: HistoryMultiline::PerLine,
+            nul_policy: HistoryNulPolicy::Preserve,
+            timestamp_marker: Some(b'!'),
+            ..Default::default()
+        };
+
+        let direct = History::read_file_with_options(&path, options).unwrap();
+        let collected = read_history_per_line_records(
+            fs::File::open(&path).unwrap(),
+            options.nul_policy,
+            options.timestamp_marker,
+        )
+        .unwrap();
+        let mut expected = History::new();
+        expected.import_records(collected, None);
+        expected.file_loaded_len = expected.entries.len();
+
+        assert_eq!(direct.len(), expected.len(), "entry count");
+        assert_eq!(direct.len(), 5, "fixture entry count");
+        for (direct_entry, expected_entry) in direct.entries().iter().zip(expected.entries().iter())
+        {
+            assert_eq!(
+                direct_entry.line_bytes, expected_entry.line_bytes,
+                "command bytes"
+            );
+            assert!(!direct_entry.line_bytes.is_empty(), "blanks are filtered");
+            if direct_entry.timestamp == expected_entry.timestamp {
+                continue;
+            }
+            // Generated `<marker><seconds>` stamps may straddle a second
+            // boundary between the two parses; only their shape is pinned
+            // here, while explicit stamps must match exactly.
+            for timestamp in [&direct_entry.timestamp, &expected_entry.timestamp] {
+                let timestamp = timestamp.as_ref().expect("generated stamp is Some");
+                assert_eq!(timestamp[0], b'!', "generated marker");
+                assert!(
+                    timestamp.len() > 1 && timestamp[1..].iter().all(|byte| byte.is_ascii_digit()),
+                    "generated stamp is marker plus digits: {timestamp:?}"
+                );
+            }
+        }
+        // Explicit records survive the streaming path unchanged.
+        assert_eq!(
+            direct.entries()[1].timestamp.as_deref(),
+            Some(b"!1700000000".as_slice())
+        );
+        assert_eq!(
+            direct.entries()[3].timestamp.as_deref(),
+            Some(b"!1700000001".as_slice())
+        );
+        // Generated entries are filled on both paths.
+        assert!(
+            direct
+                .entries()
+                .iter()
+                .all(|entry| entry.timestamp.is_some())
+        );
+        // A fresh read starts positioned at the first entry, like the
+        // collected/import path, and reports the loaded length.
+        assert_eq!(direct.where_history(), 0);
+        assert_eq!(direct.where_history(), expected.where_history());
+        assert_eq!(direct.cursor_state(), expected.cursor_state());
+        assert_eq!(direct.file_loaded_len, expected.file_loaded_len);
+        assert_eq!(direct.file_loaded_len, direct.len());
+
+        // A mid-scan failure still propagates before a History is returned.
+        FAIL_READ_AFTER_LINES.with(|fail| fail.set(Some(2)));
+        let error = History::read_file_with_options(&path, options).unwrap_err();
+        assert_eq!(error.to_string(), "injected read error");
+        assert_eq!(FAIL_READ_AFTER_LINES.with(Cell::get), None);
     }
 
     #[test]

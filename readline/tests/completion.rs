@@ -2634,7 +2634,8 @@ fn application_file_kinds_apply_filename_policies_to_nonexistent_paths() {
     };
     let (on, off) = ("on", "off");
     // With both listing flags on, a symlink to a directory lists as `/@`,
-    // while export uses only `@`. mark-symlinked-directories governs insertion.
+    // while export uses only `@`. Insertion needs both directory-marking
+    // options; the symlink-specific option is an additional gate.
     for (kind, filenames, (mark_dir, mark_link, stats), (insert, list, export)) in [
         (None, true, (on, off, off), ("/", "/", "/")), // Directory shorthand
         (Some(Directory), true, (on, off, off), ("/", "/", "/")),
@@ -2759,10 +2760,10 @@ fn application_mark_symlinked_directories_override_controls_symlink_insertion() 
         );
     }
 
-    // The override never opens the mark-directories gate, and it leaves
-    // listing and export on editor policy: with the editor marking symlinked
-    // directories but the response disabling them, insertion drops the slash
-    // while listing and export keep it.
+    // The mark-symlinked-directories override cannot open the separate
+    // mark-directories gate or affect listing/export. With editor policy
+    // marking symlinked directories but the response disabling them,
+    // insertion drops the slash while listing and export keep it.
     let mut hooks = Override { mark: Some(true) };
     let (accepted, _) = run_application_filename_completion(
         "complete",
@@ -2914,13 +2915,19 @@ fn application_mark_directories_override_controls_directory_listing_markers() {
 
     use CompletionFileKind::Symlink;
 
-    // Symlink insertion still uses editor policy and mark-symlinked-directories,
-    // independent of the ordinary-directory response override.
-    for (ordinary_mark, inputrc_link, expected) in
-        [(Some(true), "off", "link"), (Some(false), "on", "link/")]
-    {
+    // Symlink insertion uses the response mark-directories value as its gate,
+    // with mark-symlinked-directories as an additional gate; `None` keeps
+    // editor policy.
+    for (inputrc_mark, mark_directories_override, inputrc_link, expected) in [
+        ("off", Some(true), "off", "link"),
+        ("off", Some(true), "on", "link/"),
+        ("on", Some(false), "off", "link"),
+        ("on", Some(false), "on", "link"),
+        ("off", None, "on", "link"),
+        ("on", None, "on", "link/"),
+    ] {
         let mut hooks = Override {
-            mark: ordinary_mark,
+            mark: mark_directories_override,
             candidate: CompletionCandidate::with_file_kind(
                 b"link".to_vec(),
                 None,
@@ -2929,26 +2936,28 @@ fn application_mark_directories_override_controls_directory_listing_markers() {
         };
         let (accepted, _) = run_application_filename_completion(
             "complete",
-            &format!("set mark-directories on\nset mark-symlinked-directories {inputrc_link}"),
+            &format!(
+                "set mark-directories {inputrc_mark}\nset mark-symlinked-directories {inputrc_link}"
+            ),
             &mut hooks,
         );
         assert_eq!(
             accepted,
             ReadlineResult::Line(expected.as_bytes().to_vec()),
-            "symlink insertion ordinary={ordinary_mark:?}, link={inputrc_link}",
+            "symlink insertion inputrc={inputrc_mark}, mark-directories override={mark_directories_override:?}, link={inputrc_link}",
         );
     }
 
     // Listing uses the mark-directories response override, while the
     // mark-symlinked-directories inputrc value has no effect on its slash.
-    for (inputrc_mark, ordinary_mark, inputrc_link, expected) in [
+    for (inputrc_mark, mark_directories_override, inputrc_link, expected) in [
         ("off", Some(true), "off", "link/"),
         ("off", Some(true), "on", "link/"),
         ("on", Some(false), "off", "link"),
         ("on", Some(false), "on", "link"),
     ] {
         let mut hooks = Override {
-            mark: ordinary_mark,
+            mark: mark_directories_override,
             candidate: CompletionCandidate::with_file_kind(
                 b"link".to_vec(),
                 None,
@@ -2965,7 +2974,7 @@ fn application_mark_directories_override_controls_directory_listing_markers() {
         assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
         assert!(
             output.contains(&format!("\r\n{expected}\r\n")),
-            "symlink listing inputrc={inputrc_mark}, override={ordinary_mark:?}, link={inputrc_link}: {output:?}",
+            "symlink listing inputrc={inputrc_mark}, mark-directories override={mark_directories_override:?}, link={inputrc_link}: {output:?}",
         );
     }
 
@@ -2994,11 +3003,11 @@ fn application_mark_directories_override_controls_directory_listing_markers() {
     }
 
     // Export continues to use editor policy, not the per-response override.
-    for (inputrc_mark, ordinary_mark, expected) in
+    for (inputrc_mark, mark_directories_override, expected) in
         [("off", Some(true), "link"), ("on", Some(false), "link/")]
     {
         let mut hooks = Override {
-            mark: ordinary_mark,
+            mark: mark_directories_override,
             candidate: CompletionCandidate::with_file_kind(
                 b"link".to_vec(),
                 None,
@@ -3013,7 +3022,7 @@ fn application_mark_directories_override_controls_directory_listing_markers() {
         assert_eq!(accepted, ReadlineResult::Line(b"vi".to_vec()));
         assert!(
             output.contains(&format!("\n{expected}\n")),
-            "symlink export inputrc={inputrc_mark}, override={ordinary_mark:?}: {output:?}",
+            "symlink export inputrc={inputrc_mark}, mark-directories override={mark_directories_override:?}: {output:?}",
         );
     }
 }

@@ -165,12 +165,13 @@ impl CompletionFileKind {
     fn directory(
         self,
         opts: &FilenameOptions,
-        ordinary_mark: Option<bool>,
+        mark_directories_override: Option<bool>,
     ) -> Option<DirectoryCompletion> {
+        let effective_mark = mark_directories_override.unwrap_or(opts.mark_directories);
         let append_slash = if self == Self::Directory {
-            ordinary_mark.unwrap_or(opts.mark_directories)
+            effective_mark
         } else {
-            opts.mark_directories && opts.mark_symlinked_directories
+            effective_mark && opts.mark_symlinked_directories
         };
         self.is_directory()
             .then_some(DirectoryCompletion { append_slash })
@@ -1269,7 +1270,7 @@ pub(super) fn filename_directory_completion(
     opts: &FilenameOptions,
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
-    ordinary_mark: Option<bool>,
+    mark_directories_override: Option<bool>,
 ) -> Option<DirectoryCompletion> {
     filename_stat_kind(
         word,
@@ -1279,7 +1280,7 @@ pub(super) fn filename_directory_completion(
         std::convert::identity,
         CompletionFileKind::read,
     )?
-    .directory(opts, ordinary_mark)
+    .directory(opts, mark_directories_override)
 }
 
 pub(super) fn filename_listing_marks_directory(

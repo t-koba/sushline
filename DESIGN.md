@@ -585,9 +585,10 @@ candidates. `rewrite_filename_stat_path` receives the resolved candidate
 spelling, not the private lookup path. `None` preserves the cached filesystem
 kind or the default spelling-based classification; without cached metadata,
 visible stats continue to stat the replacement with trailing slashes removed.
-An explicit file kind bypasses the hook. Built-in directory labels retain their
-slash when `mark-directories` is on, regardless of `mark-symlinked-directories`.
-Listing decoration can add suffixes but does not rewrite labels, so alternate
+An explicit file kind bypasses the hook. Ordinary directory insertion uses the
+effective `mark-directories` value; symlink-to-directory insertion also requires
+`mark-symlinked-directories`. Listing decoration can add suffixes but does not
+rewrite labels, so alternate
 classification cannot remove an existing slash. `LS_COLORS` continues to use the
 original filename information, separate from these suffix checks.
 

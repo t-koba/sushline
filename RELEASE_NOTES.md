@@ -13,4 +13,4 @@ Capped History file loads now preserve event bases and saved-cursor behavior as 
 The History compatibility crosswalk now records pinned GNU event-base results for capped imports and distinguishes them from applying a cap after loading.
 `CompletionOptions::mark_symlinked_directories` optionally overrides `mark-symlinked-directories` for one application response, so symlink-to-directory insertion can follow the callback with `mark-directories` as the gate; unset keeps editor policy and listing/export are unchanged.
 History truncation with a zero limit now empties nonempty files without line feeds.
-`CompletionOptions::mark_directories` optionally overrides `mark-directories` for one application response: ordinary-directory insertion and listing plus symlink-to-directory listing slashes follow the response value, while symlink insertion and exported results remain editor-policy controlled.
+`CompletionOptions::mark_directories` can override `mark-directories` for one response, controlling ordinary-directory and symlink-to-directory insertion and listing; symlink insertion also requires `mark-symlinked-directories`, while export remains editor-policy controlled.

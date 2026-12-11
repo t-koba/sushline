@@ -399,14 +399,16 @@ pub struct CompletionOptions {
     pub suppress_quote: bool,
     /// Override `mark-symlinked-directories` for symlink-to-directory
     /// insertion for this response (`None` keeps editor policy). An explicit
-    /// value affects only insertion; listing uses `mark-directories` (including
-    /// its per-response override), and `export-completions` keeps editor policy.
+    /// value affects only insertion, gated by the effective `mark-directories`
+    /// value (response override when set, otherwise editor policy); listing
+    /// uses `mark-directories` (including its per-response override), and
+    /// `export-completions` keeps editor policy.
     pub mark_symlinked_directories: Option<bool>,
     /// Override `mark-directories` for this response (`None` keeps editor
-    /// policy). An explicit value affects ordinary-directory insertion and
-    /// listing plus symlink-to-directory listing slashes. Symlink insertion
-    /// still uses editor policy and `mark-symlinked-directories`; export keeps
-    /// editor policy.
+    /// policy). The effective value gates ordinary-directory and
+    /// symlink-to-directory insertion and listing slashes; symlink-to-directory
+    /// insertion additionally requires `mark-symlinked-directories`. Export
+    /// keeps editor policy.
     pub mark_directories: Option<bool>,
     /// Replacement prefix.
     pub replacement_prefix: Option<Vec<u8>>,

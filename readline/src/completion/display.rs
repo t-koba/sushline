@@ -672,9 +672,8 @@ where
                     // A rewritten basename (alias) never uses the cached kind:
                     // the trailing-slash check must stat the visible spelling
                     // like insertion and visible-stats do. The response
-                    // ordinary-directory override replaces the editor
-                    // `mark-directories` gate for ordinary directories only;
-                    // symlinks to directories keep editor policy.
+                    // `mark-directories` override replaces the editor gate
+                    // for ordinary and symlink-to-directory rows.
                     if item.ends_with('/')
                         && !metadata.is_some_and(|metadata| metadata.is_basename_rewritten())
                     {

@@ -1266,17 +1266,21 @@ fn bash_and_sushline_match_wrapped_wide_prompt_cursor_at_nonzero_origin() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_widening() {
+fn wrapped_prompt_resize_outcomes(resizes: &[PtySize]) -> Vec<(Vec<String>, (usize, usize))> {
     use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
     use super::screen::Screen;
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
 
     require_oracle_host();
+    assert!(
+        host_carries(MEASURED_RELEASE),
+        "wrapped-prompt resize fixture requires Readline 8.3"
+    );
     let root = tempfile::tempdir().expect("wrapped-prompt resize root");
     let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
-    let path = root.path().join("inputrc");
-    std::fs::write(&path, inputrc).expect("write resize inputrc");
+    let inputrc_path = root.path().join("inputrc");
+    std::fs::write(&inputrc_path, inputrc).expect("write wrapped-prompt inputrc");
     let prompt = "LONGPROMPT012\n3456789>";
     let initial = PtySize {
         rows: 8,
@@ -1284,10 +1288,9 @@ fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_wide
         pixel_width: 0,
         pixel_height: 0,
     };
-    let widened = PtySize {
-        cols: 40,
-        ..initial
-    };
+    let final_size = *resizes.last().expect("at least one resize");
+    let mut outcomes = Vec::new();
+
     for bash in [true, false] {
         let mut command = if bash {
             let mut command = CommandBuilder::new("bash");
@@ -1299,44 +1302,108 @@ fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_wide
                 "IFS= read -r -e -p \"$PROBE_PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
             ]);
             command.env("PROBE_PROMPT", prompt);
+            command.env_remove("BASH_ENV");
+            command.env_remove("PROMPT_COMMAND");
             command
         } else {
             let mut command = sushline_harness_command();
             command.env("SUSHLINE_INPUTRC", inputrc);
             command.env("SUSHLINE_PROMPT", prompt);
             command.env("SUSHLINE_HISTORY", "");
+            command.env("SUSHLINE_PRELUDE", "");
+            command.env_remove("SUSHLINE_INPUTRC_FILE");
+            command.env_remove("SUSHLINE_BIND_LINES");
+            command.env_remove("SUSHLINE_NUMBERED_PROMPTS");
+            command.env_remove("SUSHLINE_PROMPT_SHELL_ESCAPES");
+            command.env_remove("SUSHLINE_READS");
+            command.env_remove("SUSHLINE_INITIAL_COLUMN");
+            command.env_remove("SUSHLINE_ACCEPTED_HEX");
             command
         };
-        command.env("INPUTRC", path.to_str().expect("inputrc path"));
+        command.env(
+            "INPUTRC",
+            inputrc_path.to_str().expect("wrapped-prompt inputrc path"),
+        );
         command.env("HOME", root.path());
         command.env("HISTFILE", root.path().join("history"));
         command.env("LC_ALL", "C");
         command.env_remove("COLUMNS");
         command.env_remove("LINES");
+
         let (frame, output) = run_pty_resize_checkpoint(
             command,
             "3456789>",
             b"abcdefghijklmnop",
             initial,
-            &[widened],
+            resizes,
             b"",
         );
-        let mut screen = Screen::new(8, 40);
-        screen.feed(&frame);
-        // The checkpoint helper follows the automatic resize redisplay with
-        // Ctrl-L. On automatic widening GNU keeps the old wrapped rows while
-        // Sushline reflows them, as `bash_and_sushline_automatic_widening_redisplay_differs`
-        // records; this pins agreement after a full redraw only.
-        assert_eq!(
-            &screen.rows_text()[..2],
-            &["LONGPROMPT012", "3456789>abcdefghijklmnop"],
-            "bash={bash}: {output:?}"
-        );
-        assert_eq!(screen.cursor(), (1, 24), "bash={bash}: {output:?}");
         assert_eq!(
             accepted_line(&output).as_deref(),
             Some("abcdefghijklmnop"),
             "bash={bash}: {output:?}"
+        );
+        let mut screen = Screen::new(usize::from(final_size.rows), usize::from(final_size.cols));
+        screen.feed(&frame);
+        outcomes.push((screen.rows_text(), screen.cursor()));
+    }
+
+    assert_eq!(outcomes[0], outcomes[1]);
+    outcomes
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_widening() {
+    use portable_pty::PtySize;
+
+    let initial = PtySize {
+        rows: 8,
+        cols: 12,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let widened = PtySize {
+        cols: 40,
+        ..initial
+    };
+    let outcomes = wrapped_prompt_resize_outcomes(&[widened]);
+    for (bash, (rows, cursor)) in [(true, &outcomes[0]), (false, &outcomes[1])] {
+        // The checkpoint helper follows the automatic resize redisplay with
+        // Ctrl-L. This pins agreement after a full redraw only.
+        assert_eq!(
+            &rows[..2],
+            &["LONGPROMPT012", "3456789>abcdefghijklmnop"],
+            "bash={bash}: {rows:?}"
+        );
+        assert_eq!(*cursor, (1, 24), "bash={bash}: {rows:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_match_wrapped_prompt_after_successive_resizes() {
+    use portable_pty::PtySize;
+
+    let initial = PtySize {
+        rows: 8,
+        cols: 12,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let widened = PtySize {
+        cols: 40,
+        ..initial
+    };
+    let outcomes = wrapped_prompt_resize_outcomes(&[widened, initial]);
+    for (bash, (rows, _cursor)) in [(true, &outcomes[0]), (false, &outcomes[1])] {
+        assert!(
+            rows.iter().any(|row| row.starts_with("LONGPROMPT01")),
+            "bash={bash}: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.starts_with("3456789>")),
+            "bash={bash}: {rows:?}"
         );
     }
 }

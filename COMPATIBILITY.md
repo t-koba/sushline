@@ -1223,7 +1223,10 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   row and cursor for a width-2 `界` prompt that wraps from column 7 on an
   eight-column terminal; this is evidence for that case, not general Unicode
   width behavior. Readline 8.3 patch 006 also recomputes
-  wrapped-prompt metadata on every handled `SIGWINCH`.
+  wrapped-prompt metadata on every handled `SIGWINCH`. A second paired Linux
+  fixture applies two resizes (12→40→12 columns) to the multiline wrapped
+  prompt and compares the final explicit-redraw rows and cursor; it does not
+  assert automatic redisplay-byte parity.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught

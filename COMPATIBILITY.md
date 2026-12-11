@@ -1232,9 +1232,9 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   checks the accepted line and skips without evidence on Readline 8.2. A second
   paired fixture captures two consecutive automatic SIGWINCH frames (12→40 then
   40→80 columns) for the same prompt and input with no intervening edits: the
-  first frame pins the same 12→40 rows and cursor, while the second frame only
-  asserts paired agreement between the editors with identical accepted input
-  and no fixed row expectation, against the same pinned p6 host. A third
+  first frame pins the same 12→40 rows and cursor, and the second pins rows
+  `["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"]` and cursor `(2, 24)` on
+  both editors, with the same accepted input and pinned p6 host. A third
   paired fixture checks the single-widening explicit-redraw rows
   `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at `(1, 24)`, and a fourth
   applies two resizes (12→40→12 columns) to the same prompt and compares the

@@ -1529,7 +1529,8 @@ fn bash_and_sushline_automatic_widening_keeps_wrapped_prompt_rows() {
 /// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
 /// The first frame pins the measured rows (`LONGPROMPT01`/`2`) and cursor
 /// `(2, 24)` already covered by the single-widening case; the second frame
-/// pins its rows and cursor for both Bash and Sushline. This paired sequence
+/// pins rows (`LONGPROMPT01`/`2`/`3456789>abcdefghijklmnop`) and cursor
+/// `(2, 24)` for both Bash and Sushline. This paired sequence
 /// covers only that fixed prompt and input at those widths; it is not general
 /// automatic-resize or Unicode-width parity, and redraw bytes are not
 /// compared.

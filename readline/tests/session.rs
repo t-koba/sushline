@@ -112,6 +112,42 @@ fn active_session_configuration_updates_bindings_and_variables() {
 }
 
 #[test]
+fn host_driven_read_applies_initial_column_once() {
+    use readline::{RedisplayFrame, RedisplayIo};
+
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 80;
+    let columns = Arc::new(Mutex::new(Vec::new()));
+    let seen = columns.clone();
+    editor.set_initial_column(4);
+    editor.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_>| {
+        seen.lock().unwrap().push(ctx.start_column);
+        io.move_to_column(ctx.start_column as u16)?;
+        io.write("> ")?;
+        Ok(RedisplayFrame::single_line())
+    });
+
+    let mut first_read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        first_read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(first_read);
+    assert_eq!(columns.lock().unwrap().first(), Some(&4));
+    assert!(editor.terminal().moved_columns.contains(&4));
+
+    columns.lock().unwrap().clear();
+    let mut second_read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(
+        second_read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    drop(second_read);
+    assert_eq!(columns.lock().unwrap().first(), Some(&0));
+    assert!(editor.terminal().moved_columns.contains(&0));
+}
+
+#[test]
 fn active_session_history_limit_change_preserves_the_current_entry() {
     let mut editor = editor(24);
     for entry in ["one", "two", "three", "four"] {

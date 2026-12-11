@@ -1179,6 +1179,94 @@ fn sushline_uses_explicit_wrap_with_short_terminfo_boolean_section() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn bash_and_sushline_match_wrapped_wide_prompt_cursor_at_nonzero_origin() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+    use super::screen::Screen;
+    use portable_pty::CommandBuilder;
+
+    require_oracle_host();
+    assert!(
+        c_utf8_locale_available(),
+        "C.UTF-8 locale required for the wrapped-prompt fixture"
+    );
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the wrapped-prompt fixture requires GNU Readline 8.3");
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("wrapped-prompt origin root");
+    let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
+    let inputrc_path = root.path().join("inputrc");
+    std::fs::write(&inputrc_path, inputrc).expect("write wrapped-prompt inputrc");
+    let size = PtySize {
+        rows: 8,
+        cols: 8,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+
+    let mut bash = CommandBuilder::new("bash");
+    bash.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        "stty status undef dsusp undef lnext undef 2>/dev/null || true; printf '%s' '1234567'; IFS= read -r -e -p \"$PROBE_PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
+    ]);
+    bash.env("PROBE_PROMPT", "界");
+    bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
+    bash.env("HOME", root.path());
+    bash.env("HISTFILE", root.path().join("history"));
+    bash.env("LC_ALL", "C.UTF-8");
+    bash.env_remove("BASH_ENV");
+    bash.env_remove("PROMPT_COMMAND");
+    bash.env_remove("COLUMNS");
+    bash.env_remove("LINES");
+
+    let mut sushline = sushline_harness_command();
+    sushline.env("SUSHLINE_INPUTRC", inputrc);
+    sushline.env_remove("SUSHLINE_INPUTRC_FILE");
+    sushline.env_remove("SUSHLINE_BIND_LINES");
+    sushline.env_remove("SUSHLINE_NUMBERED_PROMPTS");
+    sushline.env_remove("SUSHLINE_PROMPT_SHELL_ESCAPES");
+    sushline.env_remove("SUSHLINE_READS");
+    sushline.env("SUSHLINE_PROMPT", "界");
+    sushline.env("SUSHLINE_PRELUDE", "1234567");
+    sushline.env("SUSHLINE_INITIAL_COLUMN", "7");
+    sushline.env("SUSHLINE_HISTORY", "");
+    sushline.env("LC_ALL", "C.UTF-8");
+    sushline.env_remove("COLUMNS");
+    sushline.env_remove("LINES");
+
+    for (editor, command) in [("Bash", bash), ("Sushline", sushline)] {
+        let (output, before_enter) =
+            run_pty_steps_with_final_checkpoint(command, &[("界", b"\r")], root.path(), size);
+        let transcript = String::from_utf8_lossy(&output);
+        assert_eq!(
+            accepted_line(&transcript).as_deref(),
+            Some(""),
+            "{editor}: {transcript:?}"
+        );
+
+        let mut screen = Screen::new(8, 8);
+        screen.feed(&output[..before_enter]);
+        let rows = screen.rows_text();
+        assert_eq!(
+            &rows[..2],
+            &["1234567", "界"],
+            "{editor} must wrap the wide prompt from the seven-cell origin: {transcript:?}"
+        );
+        assert_eq!(
+            screen.cursor(),
+            (1, 2),
+            "{editor} cursor after the wrapped prompt: {transcript:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_widening() {
     use super::host::require_oracle_host;
     use super::screen::Screen;

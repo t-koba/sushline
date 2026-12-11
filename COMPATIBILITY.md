@@ -1218,7 +1218,11 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   and accepted input after a specific unterminated-output prelude (GNU patch
   004), and accepted input for a specific long wrapped prompt that previously
   aborted GNU (patch 005). A separate fixture checks one wrapped prompt with
-  invisible runs after PTY growth. Readline 8.3 patch 006 also recomputes
+  invisible runs after PTY growth. The
+  [paired Linux fixture](readline/tests/oracle/display.rs) compares the initial
+  row and cursor for a width-2 `界` prompt that wraps from column 7 on an
+  eight-column terminal; this is evidence for that case, not general Unicode
+  width behavior. Readline 8.3 patch 006 also recomputes
   wrapped-prompt metadata on every handled `SIGWINCH`.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).

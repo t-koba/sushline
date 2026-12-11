@@ -92,6 +92,18 @@ def callback_count(result, label):
         raise SystemExit(f"{label}: invalid callback-count diagnostic {lines[0]!r}") from None
 
 
+def link_insertion_suffix(stdout, label):
+    marker = b"READLINE_ACCEPTED:"
+    _, separator, accepted = stdout.partition(marker)
+    prefix = b"probe ./link-dir"
+    require(separator and accepted.startswith(prefix),
+            f"{label}: unexpected accepted line {accepted!r}")
+    suffix = accepted[len(prefix):]
+    require(suffix in (b"/\n", b" \n", b"\n"),
+            f"{label}: unsupported symlink insertion suffix {suffix!r}")
+    return suffix
+
+
 def assert_listing(label, stdout, want_slash):
     marker = b"READLINE_ACCEPTED:"
     body, separator, accepted = stdout.partition(marker)
@@ -174,6 +186,17 @@ def self_test():
             pass
         else:
             raise SystemExit(f"Listing validator accepted {bad!r}")
+    for suffix in (b"/\n", b" \n", b"\n"):
+        output = b"READLINE_ACCEPTED:probe ./link-dir" + suffix
+        require(link_insertion_suffix(output, "self-test") == suffix,
+                "symlink insertion validator misclassified")
+    for bad in (b"probe ./other-dir/\n", b"probe ./link-dir//\n", b"probe ./link-dirx\n"):
+        try:
+            link_insertion_suffix(b"READLINE_ACCEPTED:" + bad, "self-test")
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit(f"Symlink insertion validator accepted {bad!r}")
     for suffix, slash in ((b"", ""), (b"/", "/")):
         output = b"probe> \n" + b"link-dir" + suffix + b"\nREADLINE_ACCEPTED:probe ./link-\n"
         _, _, got = assert_link_listing("self-test", output, slash)
@@ -298,6 +321,26 @@ def run():
                     '"\\C-i": complete\n"\\C-o": possible-completions\n',
                     encoding="ascii",
                 )
+                insertion_label = (
+                    f"GNU Readline link insertion (mark-directories inputrc {inputrc_mark}, "
+                    f"rl_variable_bind {override_flag}, "
+                    f"mark-symlinked-directories inputrc {symlink_value})"
+                )
+                link_insertion = measure_once(
+                    insertion_label, [probe, override_flag], cwd, env,
+                    b"probe ./link-" + b"\t" + b"\r",
+                )
+                insertion_body = gnu_body(link_insertion.stdout, expected_library)
+                insertion_calls = callback_count(link_insertion, insertion_label)
+                require(
+                    insertion_calls == 1,
+                    f"{insertion_label}: expected exactly one completion callback, got {insertion_calls}",
+                )
+                insertion_suffix = link_insertion_suffix(insertion_body, insertion_label)
+                print(
+                    f"{insertion_label}: callback_calls={insertion_calls} "
+                    f"accepted_suffix={insertion_suffix!r}"
+                )
                 link_label = (
                     f"GNU Readline link listing (mark-directories inputrc {inputrc_mark}, "
                     f"rl_variable_bind {override_flag}, "
@@ -318,7 +361,7 @@ def run():
                     f"listing_slash={link_slash!r} accepted={link_accepted!r} "
                     f"listing_body={link_bytes!r}"
                 )
-        print("Readline 8.3-p6: callback insertion and listing follow both override polarities")
+        print("Readline 8.3-p6: bounded insertion and listing measurements completed")
 
 
 def main():

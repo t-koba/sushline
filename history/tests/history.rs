@@ -2086,6 +2086,9 @@ fn history_files_join_timestamp_delimited_multiline_and_preserve_blanks() {
     )
     .unwrap();
 
+    // The exact Readline 8.3-p6 fixture in
+    // `.github/scripts/history-multiline-blank.sh` uses these same bytes.
+    // This assertion covers the Sushline side of that joined-entry comparison.
     // The default grouping is one entry per physical line: the first line
     // after a timestamp record carries the timestamp, the lines after it
     // carry none, and a blank line carries no entry.

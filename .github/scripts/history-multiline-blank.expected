@@ -1,0 +1,6 @@
+readline_release=8.3 patchlevel=6 source_sha256=fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc
+fixture=timestamped-interior-blank input_bytes=48 input_hex=23313730303030303030300a6c696e65206f6e650a0a6c696e652074776f0a23313730303030303030310a6e6578740a
+header_version=0x0803 runtime_version=0x0803
+multiline=1 comment_char=0x23 status=0 entries=2
+entry[0] bytes=18 hex=6c696e65206f6e650a0a6c696e652074776f
+entry[1] bytes=4 hex=6e657874

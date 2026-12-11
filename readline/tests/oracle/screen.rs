@@ -3,19 +3,30 @@
 //! The model renders the bytes a program wrote to a PTY onto a grid of rows
 //! and columns, so an assertion can observe what a user sees on the terminal
 //! instead of what the program wrote to the stream. The model covers the
-//! control sequences the editor and GNU Readline use. Printable Unicode
-//! scalars occupy their `unicode-width` cell count, and zero-width scalars
-//! attach to the preceding cell when present. It does not simulate grapheme
-//! shaping or terminal reflow.
+//! control sequences the editor and GNU Readline use. It records basic SGR
+//! foreground state on cells for screen-level color assertions. Printable
+//! Unicode scalars occupy their `unicode-width` cell count, and zero-width
+//! scalars attach to the preceding cell when present. It does not simulate
+//! grapheme shaping or terminal reflow.
 
 use std::iter::Peekable;
 use std::str::Chars;
+
+/// A cell's foreground state in the screen model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Foreground {
+    Default,
+    Ansi(u8),
+    Other,
+}
 
 /// A rendered terminal screen.
 pub(super) struct Screen {
     rows: usize,
     columns: usize,
     cells: Vec<Vec<Option<String>>>,
+    foregrounds: Vec<Vec<Foreground>>,
+    foreground: Foreground,
     row: usize,
     column: usize,
     saved: (usize, usize),
@@ -28,6 +39,8 @@ impl Screen {
             rows,
             columns,
             cells: vec![vec![Some(" ".to_string()); columns]; rows],
+            foregrounds: vec![vec![Foreground::Default; columns]; rows],
+            foreground: Foreground::Default,
             row: 0,
             column: 0,
             saved: (0, 0),
@@ -41,6 +54,9 @@ impl Screen {
         assert!(columns >= self.columns, "screen fixture only widens");
         for row in &mut self.cells {
             row.resize(columns, Some(" ".to_string()));
+        }
+        for row in &mut self.foregrounds {
+            row.resize(columns, Foreground::Default);
         }
         self.columns = columns;
         self.column = self.column.min(columns - 1);
@@ -106,6 +122,11 @@ impl Screen {
         (self.row, self.column)
     }
 
+    /// The foreground applied to a rendered cell.
+    pub(super) fn foreground_at(&self, row: usize, column: usize) -> Foreground {
+        self.foregrounds[row][column]
+    }
+
     /// The rendered text of a row, without its trailing spaces.
     fn row_text(&self, row: usize) -> String {
         let mut text = String::new();
@@ -132,14 +153,17 @@ impl Screen {
         if self.cells[row][column].is_none() {
             if column > 0 && Self::cell_width(&self.cells[row][column - 1]) == 2 {
                 self.cells[row][column - 1] = Some(" ".to_string());
+                self.foregrounds[row][column - 1] = Foreground::Default;
             }
         } else if Self::cell_width(&self.cells[row][column]) == 2
             && column + 1 < self.columns
             && self.cells[row][column + 1].is_none()
         {
             self.cells[row][column + 1] = Some(" ".to_string());
+            self.foregrounds[row][column + 1] = Foreground::Default;
         }
         self.cells[row][column] = Some(" ".to_string());
+        self.foregrounds[row][column] = Foreground::Default;
     }
 
     fn normalize_row(&mut self, row: usize) {
@@ -151,6 +175,7 @@ impl Screen {
             } else {
                 if width == 2 || self.cells[row][column].is_none() {
                     self.cells[row][column] = Some(" ".to_string());
+                    self.foregrounds[row][column] = Foreground::Default;
                 }
                 column += 1;
             }
@@ -161,6 +186,8 @@ impl Screen {
         if self.row == self.rows - 1 {
             self.cells.rotate_left(1);
             self.cells[self.row].fill_with(|| Some(" ".to_string()));
+            self.foregrounds.rotate_left(1);
+            self.foregrounds[self.row].fill(Foreground::Default);
         } else {
             self.row += 1;
         }
@@ -194,8 +221,10 @@ impl Screen {
             self.clear_cell(self.row, column);
         }
         self.cells[self.row][self.column] = Some(character.to_string());
+        self.foregrounds[self.row][self.column] = self.foreground;
         if width == 2 {
             self.cells[self.row][self.column + 1] = None;
+            self.foregrounds[self.row][self.column + 1] = self.foreground;
         }
         self.column += width;
     }
@@ -271,7 +300,8 @@ impl Screen {
             'P' => self.delete_characters(count(0)),
             'J' => self.erase_display(numbers.first().copied().unwrap_or(0)),
             'K' => self.erase_line(numbers.first().copied().unwrap_or(0)),
-            'm' | 'h' | 'l' => {}
+            'm' => self.apply_sgr(parameters),
+            'h' | 'l' => {}
             's' => self.saved = (self.row, self.column),
             'u' => {
                 self.row = self.saved.0;
@@ -281,14 +311,61 @@ impl Screen {
         }
     }
 
+    fn apply_sgr(&mut self, parameters: &str) {
+        let mut parameters = parameters.split(';');
+        while let Some(parameter) = parameters.next() {
+            let code = if parameter.is_empty() {
+                Some(0)
+            } else {
+                parameter
+                    .split(':')
+                    .next()
+                    .and_then(|part| part.parse::<u8>().ok())
+            };
+            let Some(code) = code else { continue };
+            match code {
+                0 | 39 => self.foreground = Foreground::Default,
+                30..=37 | 90..=97 => self.foreground = Foreground::Ansi(code),
+                38 => {
+                    self.foreground = Foreground::Other;
+                    match parameters.next() {
+                        Some("5") => {
+                            parameters.next();
+                        }
+                        Some("2") => {
+                            for _ in 0..3 {
+                                parameters.next();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                48 => match parameters.next() {
+                    Some("5") => {
+                        parameters.next();
+                    }
+                    Some("2") => {
+                        for _ in 0..3 {
+                            parameters.next();
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+
     /// Inserts blank characters at the cursor, pushing the rest of the row
     /// to the right.
     fn insert_characters(&mut self, count: usize) {
         let row = self.row;
         for _ in 0..count {
             self.cells[row].insert(self.column, Some(" ".to_string()));
+            self.foregrounds[row].insert(self.column, Foreground::Default);
         }
         self.cells[row].truncate(self.columns);
+        self.foregrounds[row].truncate(self.columns);
         self.normalize_row(row);
     }
 
@@ -300,6 +377,8 @@ impl Screen {
             if self.column < self.cells[row].len() {
                 self.cells[row].remove(self.column);
                 self.cells[row].push(Some(" ".to_string()));
+                self.foregrounds[row].remove(self.column);
+                self.foregrounds[row].push(Foreground::Default);
             }
         }
         self.normalize_row(row);
@@ -310,18 +389,18 @@ impl Screen {
             0 => {
                 self.erase_line(0);
                 for row in (self.row + 1)..self.rows {
-                    self.cells[row] = vec![Some(" ".to_string()); self.columns];
+                    self.clear_row(row);
                 }
             }
             1 => {
                 for row in 0..self.row {
-                    self.cells[row] = vec![Some(" ".to_string()); self.columns];
+                    self.clear_row(row);
                 }
                 self.erase_line(1);
             }
             _ => {
                 for row in 0..self.rows {
-                    self.cells[row] = vec![Some(" ".to_string()); self.columns];
+                    self.clear_row(row);
                 }
             }
         }
@@ -340,10 +419,13 @@ impl Screen {
                     self.clear_cell(row, column);
                 }
             }
-            _ => {
-                self.cells[row] = vec![Some(" ".to_string()); self.columns];
-            }
+            _ => self.clear_row(row),
         }
+    }
+
+    fn clear_row(&mut self, row: usize) {
+        self.cells[row] = vec![Some(" ".to_string()); self.columns];
+        self.foregrounds[row] = vec![Foreground::Default; self.columns];
     }
 }
 

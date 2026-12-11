@@ -38,6 +38,52 @@ struct PreparedWrappedFrame {
     ends_at_wrap_boundary: bool,
 }
 
+/// The SGR state established by a preserved prompt prefix, without replaying
+/// its cursor, screen, title, or other terminal controls.
+fn sgr_sequences_in_prompt_prefix(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut output = String::new();
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let Some(relative) = bytes[offset..].iter().position(|byte| *byte == 0x1b) else {
+            break;
+        };
+        let start = offset + relative;
+        match bytes.get(start + 1).copied() {
+            Some(b'[') => {
+                let mut end = start + 2;
+                while end < bytes.len() && !(0x40..=0x7e).contains(&bytes[end]) {
+                    end += 1;
+                }
+                if end == bytes.len() {
+                    break;
+                }
+                if bytes[end] == b'm' && is_valid_sgr(&text[start..=end]) {
+                    output.push_str(&text[start..=end]);
+                }
+                offset = end + 1;
+            }
+            Some(b']' | b'P' | b'X' | b'^' | b'_') => {
+                offset = skip_prompt_control_string(bytes, start + 2, bytes[start + 1] == b']');
+            }
+            _ => offset = start + 1,
+        }
+    }
+    output
+}
+
+fn skip_prompt_control_string(bytes: &[u8], mut offset: usize, osc: bool) -> usize {
+    while offset < bytes.len() {
+        if (osc && bytes[offset] == 0x07)
+            || (bytes[offset] == 0x1b && bytes.get(offset + 1) == Some(&b'\\'))
+        {
+            return offset + if bytes[offset] == 0x07 { 1 } else { 2 };
+        }
+        offset += 1;
+    }
+    bytes.len()
+}
+
 impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
@@ -235,7 +281,11 @@ where
             return Ok(false);
         };
         let prefix = &prompt[..=newline];
-        let tail_prompt = &prompt[newline + 1..];
+        let tail_prompt = format!(
+            "{}{}",
+            sgr_sequences_in_prompt_prefix(prefix),
+            &prompt[newline + 1..]
+        );
         let tab_interval = (self.terminal.tab_stop_interval() as usize).max(1);
         let old_prefix_rows = measured_rows_for_output_with_tab_interval_from(
             prefix,
@@ -261,7 +311,7 @@ where
         // at the intermediate width would be smaller.
         let old_tail = self.prepare_wrapped_buffer_frame(
             state,
-            tail_prompt,
+            &tail_prompt,
             base_old,
             old_columns,
             &highlights,
@@ -278,7 +328,7 @@ where
         let physical_prefix = physical_prefix.max(old_prefix_rows);
         let tail = self.prepare_wrapped_buffer_frame(
             state,
-            tail_prompt,
+            &tail_prompt,
             base,
             columns,
             &highlights,
@@ -1306,7 +1356,10 @@ where
 
 #[cfg(test)]
 mod terminal_size_tests {
-    use super::{TerminalSize, normalize_terminal_size, search_prompt_geometry};
+    use super::{
+        TerminalSize, normalize_terminal_size, search_prompt_geometry,
+        sgr_sequences_in_prompt_prefix,
+    };
 
     #[test]
     fn zero_dimensions_use_defaults_independently() {
@@ -1333,5 +1386,14 @@ mod terminal_size_tests {
 
         assert_eq!(geometry.width, 39);
         assert_eq!(geometry.buffer_base_from_origin(0, 80, 8), 39);
+    }
+
+    #[test]
+    fn prompt_prefix_sgr_replay_excludes_other_terminal_controls() {
+        let prefix = "\x1b[32mgreen\x1b[2J\x1b[0m\x1b]title\x1b[31m\x07\x1bPdata\x1b[34m\x1b\\\x1b[?25m\x1b[38:2::1:2:3m";
+        assert_eq!(
+            sgr_sequences_in_prompt_prefix(prefix),
+            "\x1b[32m\x1b[0m\x1b[38:2::1:2:3m"
+        );
     }
 }

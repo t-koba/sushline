@@ -2973,7 +2973,6 @@ pub(super) fn run_pty_automatic_resize_frames(
     initial: PtySize,
     resized: PtySize,
 ) -> (Vec<u8>, Vec<u8>, String) {
-    require_oracle_host();
     command.env("TERM", "xterm-256color");
     command.cwd("/");
     let mut session = PtySession::spawn(command, initial);

@@ -6,6 +6,86 @@ use super::pty::*;
 use portable_pty::PtySize;
 
 #[cfg(target_os = "linux")]
+fn run_sgr_widen_fixture(root: &std::path::Path, bash: bool) -> (Vec<u8>, Vec<u8>, String) {
+    use portable_pty::CommandBuilder;
+
+    let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
+    let inputrc_path = root.join("inputrc");
+    std::fs::write(&inputrc_path, inputrc).expect("write colored resize inputrc");
+    let prompt = "\x01\x1b[32m\x02LONGPROMPT012\n3456789>\x01\x1b[0m\x02";
+    let plain_prompt = "3456789>";
+    let initial = PtySize {
+        rows: 8,
+        cols: 12,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let widened = PtySize {
+        cols: 40,
+        ..initial
+    };
+    let history = root.join(if bash {
+        "bash-history"
+    } else {
+        "sushline-history"
+    });
+    let mut command = if bash {
+        let mut command = CommandBuilder::new("bash");
+        command.args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            "IFS= read -r -e -p \"$PROBE_PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
+        ]);
+        command.env("PROBE_PROMPT", prompt);
+        command
+    } else {
+        let mut command = sushline_harness_command();
+        command.env("SUSHLINE_INPUTRC", inputrc);
+        command.env("SUSHLINE_PROMPT", prompt);
+        command.env("SUSHLINE_HISTORY", "");
+        command
+    };
+    command.env("INPUTRC", inputrc_path.to_str().expect("inputrc path"));
+    command.env("HOME", root);
+    command.env("HISTFILE", history);
+    command.env("LC_ALL", "C");
+    command.env_remove("COLUMNS");
+    command.env_remove("LINES");
+    run_pty_automatic_resize_frames(command, plain_prompt, b"abcdefghijklmnop", initial, widened)
+}
+
+#[cfg(target_os = "linux")]
+fn assert_sgr_widen_cells(initial: &[u8], automatic: &[u8], editor: &str, output: &str) {
+    use super::screen::{Foreground, Screen};
+
+    let mut screen = Screen::new(8, 12);
+    screen.feed(initial);
+    screen.resize(40);
+    screen.feed(automatic);
+    let row = &screen.rows_text()[2];
+    assert!(
+        row.starts_with("3456789>abcdefghijklmnop"),
+        "{editor}: {row:?}; {output:?}"
+    );
+    for column in 0..8 {
+        assert_eq!(
+            screen.foreground_at(2, column),
+            Foreground::Ansi(32),
+            "{editor}: green prompt cell at column {column}; {output:?}"
+        );
+    }
+    for column in 8..24 {
+        assert_eq!(
+            screen.foreground_at(2, column),
+            Foreground::Default,
+            "{editor}: default input cell at column {column}; {output:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_emit_newline_for_empty_prompt_empty_line() {
     use super::host::require_oracle_host;
@@ -1424,6 +1504,58 @@ fn bash_and_sushline_match_wrapped_prompt_after_successive_resizes() {
             outcome.rows.iter().any(|row| row.starts_with("3456789>")),
             "bash={bash}: {:?}",
             outcome.rows
+        );
+    }
+}
+
+/// The local Sushline regression for the reported multiline SGR prompt: the
+/// signal-origin partial frame must set green for the tail and reset before
+/// the typed buffer, without redrawing the preserved prefix.
+#[cfg(target_os = "linux")]
+#[test]
+fn sushline_signal_widen_restores_multiline_prompt_foreground() {
+    let root = tempfile::tempdir().expect("colored resize fixture root");
+    let (initial, automatic, output) = run_sgr_widen_fixture(root.path(), false);
+
+    assert_sgr_widen_cells(&initial, &automatic, "Sushline", &output);
+    assert_eq!(
+        accepted_line(&output).as_deref(),
+        Some("abcdefghijklmnop"),
+        "{output:?}"
+    );
+}
+
+/// Paired automatic 12→40 SIGWINCH preserves the SGR foreground of this
+/// fixed multiline prompt on GNU Readline 8.3-p6 and Sushline, pinned to the
+/// p6 source SHA-256
+/// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
+/// This case asserts only the tail's green foreground, the reset before the
+/// input, and accepted input; it is not general prompt-color or resize parity.
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_signal_widen_preserves_multiline_prompt_foreground() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+
+    require_oracle_host();
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the colored resize fixture requires GNU Readline 8.3");
+        return;
+    }
+
+    for bash in [true, false] {
+        let root = tempfile::tempdir().expect("paired colored resize fixture root");
+        let (initial, automatic, output) = run_sgr_widen_fixture(root.path(), bash);
+        assert_sgr_widen_cells(
+            &initial,
+            &automatic,
+            if bash { "Bash" } else { "Sushline" },
+            &output,
+        );
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some("abcdefghijklmnop"),
+            "bash={bash}: {output:?}"
         );
     }
 }

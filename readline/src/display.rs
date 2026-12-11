@@ -444,6 +444,7 @@ where
             .screen_size_override
             .or_else(|| self.terminal.size().ok());
         let columns = self.tracked_terminal_columns(state);
+        state.display.rendered_terminal_columns = Some(columns);
         let origin = self.origin_column(state);
         let (mut rows, pending_wrap) =
             self.measure_terminal_output_from_origin(state.prompt.visible(), columns, origin);
@@ -702,17 +703,10 @@ where
         state: &mut EditorState,
         show_hint: bool,
     ) -> io::Result<()> {
-        // Preserve the width used by the current frame: the PTY may already
-        // report its new size when the queued SIGWINCH reaches the resize
-        // handler, which needs this prior width to identify a widening.
-        if let Some(size) = self
-            .screen_size_override
-            .or_else(|| self.terminal.size().ok())
-        {
-            state.display.last_terminal_size = Some(size);
-        }
         state.display.line_hint = None;
         state.display.pending_text = false;
+        let columns = self.tracked_terminal_columns(state);
+        state.display.rendered_terminal_columns = Some(columns);
         if self.has_redisplay_callback() {
             return self.render_with_redisplay_callback(state);
         }
@@ -727,7 +721,6 @@ where
         }
         self.terminal.move_to_column(origin as u16)?;
         let (prompt, _, geometry) = self.effective_prompt_with_geometry(state);
-        let columns = self.tracked_terminal_columns(state);
         // GNU non-incremental search (emacs `:` and vi `/`/`?`, patch 0
         // Bash 5.3 PTY oracle) replaces the line with the search prompt
         // while the query is entered; the match appears only after Enter

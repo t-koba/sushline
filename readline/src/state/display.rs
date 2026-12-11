@@ -11,6 +11,8 @@ pub(crate) struct DisplayState {
     /// Whether a rendered frame exists even when it occupies only one row.
     pub(crate) has_rendered_frame: bool,
     pub(crate) last_terminal_size: Option<TerminalSize>,
+    /// Effective columns of the last frame, separate from the resize-event cache.
+    pub(crate) rendered_terminal_columns: Option<usize>,
     /// Application message temporarily displayed in place of the prompt.
     pub(crate) message: Option<Prompt>,
     /// Text that was inserted but not drawn yet.

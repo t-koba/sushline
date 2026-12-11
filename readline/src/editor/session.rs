@@ -1220,6 +1220,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
             active.state.display.rendered_cursor_row = 0;
             active.state.display.has_rendered_frame = false;
             active.state.display.last_terminal_size = None;
+            active.state.display.rendered_terminal_columns = None;
         }
         active.cleanup.resume()?;
         active
@@ -1309,7 +1310,10 @@ fn apply_terminal_resize<T: TerminalIo, H: HistoryBackend>(
     size: TerminalSize,
     signal_origin: bool,
 ) -> Result<(), ReadlineError> {
-    let old_columns = editor.tracked_terminal_columns(state);
+    let old_columns = state
+        .display
+        .rendered_terminal_columns
+        .unwrap_or_else(|| editor.tracked_terminal_columns(state));
     let old_cursor_row = editor.current_frame_cursor_row(state);
     editor.screen_size_override = None;
     state.display.last_terminal_size = Some(size);
@@ -1322,6 +1326,7 @@ fn apply_terminal_resize<T: TerminalIo, H: HistoryBackend>(
             old_cursor_row,
         )?
     {
+        state.display.rendered_terminal_columns = Some(editor.tracked_terminal_columns(state));
         return Ok(());
     }
     Ok(editor.render(state)?)

@@ -257,13 +257,13 @@ where
     ) -> (String, usize, horizontal::DisplayLine) {
         if let Some((prompt, extra)) = active_search_prompt(state) {
             let width = last_line_width(&prompt) + extra;
-            let geometry = horizontal_search_prompt_line(&prompt);
+            let geometry = search_prompt_geometry(&prompt, width);
             return (prompt, width, geometry);
         }
         if let Some(search) = state.search.non_incremental_search.as_ref() {
             let (prompt, extra) = search.prompt_text();
             let width = last_line_width(&prompt) + extra;
-            let geometry = horizontal_search_prompt_line(&prompt);
+            let geometry = search_prompt_geometry(&prompt, width);
             return (prompt, width, geometry);
         }
         if let Some(prompt) =
@@ -978,6 +978,12 @@ fn horizontal_search_prompt_line(prompt: &str) -> horizontal::DisplayLine {
     line
 }
 
+fn search_prompt_geometry(prompt: &str, width: usize) -> horizontal::DisplayLine {
+    let mut line = horizontal_search_prompt_line(prompt);
+    line.push_geometry_width(width.saturating_sub(line.width));
+    line
+}
+
 fn active_search_prompt(state: &EditorState) -> Option<(String, usize)> {
     let search = state.search.reverse_search.as_ref()?;
     let direction = match search.direction {
@@ -1128,7 +1134,7 @@ where
 
 #[cfg(test)]
 mod terminal_size_tests {
-    use super::{TerminalSize, normalize_terminal_size};
+    use super::{TerminalSize, normalize_terminal_size, search_prompt_geometry};
 
     #[test]
     fn zero_dimensions_use_defaults_independently() {
@@ -1146,5 +1152,14 @@ mod terminal_size_tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn search_prompt_geometry_keeps_literal_tab_cursor_bias() {
+        let prompt = "(failed reverse-i-search)`\t\x1b[C\x1b[C\x1b[C': ";
+        let geometry = search_prompt_geometry(prompt, 39);
+
+        assert_eq!(geometry.width, 39);
+        assert_eq!(geometry.buffer_base_from_origin(0, 80, 8), 39);
     }
 }

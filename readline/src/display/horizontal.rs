@@ -57,6 +57,19 @@ impl DisplayLine {
         self.width += width;
     }
 
+    /// Add logical cells that affect cursor geometry without emitting bytes.
+    pub(crate) fn push_geometry_width(&mut self, width: usize) {
+        for _ in 0..width {
+            self.units.push(Unit {
+                text: String::new(),
+                width: 1,
+                bytes: 0,
+                hidden: false,
+            });
+        }
+        self.width += width;
+    }
+
     /// A buffer character: it scrolls with the window, so it carries the
     /// bytes it covers.
     pub(crate) fn push_buffer_cell(&mut self, text: String, width: usize, bytes: usize) {
@@ -227,6 +240,21 @@ impl DisplayLine {
                 }
                 col = ((col / tab_interval) + 1) * tab_interval;
                 col = col.min(columns - 1);
+                continue;
+            }
+            if unit.hidden && unit.width > 0 {
+                // Unmarked ANSI sequences are one clipping unit but their
+                // logical columns are separate cells. A whole sequence must
+                // not wrap atomically like a wide glyph.
+                for ch in unit.text.chars() {
+                    let width = if ch == '\x1b' { 1 } else { char_width(ch) };
+                    let (added, next) = advance_cell(col, width, columns);
+                    row += added;
+                    col = next;
+                    if width > 0 {
+                        pending_wrap = col == 0;
+                    }
+                }
                 continue;
             }
             let (added, next) = advance_cell(col, unit.width, columns);
@@ -909,5 +937,14 @@ mod tests {
         let mut viewport = HorizontalViewport::default();
         let layout = line("title\nP>", "a\tb", 3);
         assert_eq!(viewport.layout(&layout, 20), ("title\nP>a     b".into(), 9));
+    }
+
+    #[test]
+    fn buffer_base_wraps_unmarked_escape_columns_one_cell_at_a_time() {
+        let mut prompt = DisplayLine::default();
+        prompt.push_prompt_text("\x1b[31mP>\x1b[0m");
+
+        assert_eq!(prompt.width, 11);
+        assert_eq!(prompt.buffer_base_from_origin(0, 10, 8), 11);
     }
 }

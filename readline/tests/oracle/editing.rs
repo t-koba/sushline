@@ -20454,6 +20454,111 @@ fn bash_and_sushline_reprint_prompt_after_unterminated_output() {
     }
 }
 
+/// Readline 8.3 patch 004 initial-display companion to the reprint fixture:
+/// with a nonzero starting column (`echo -n test` shape) and a multibyte
+/// glyph immediately before the invisible run, the editor must place the
+/// initial prompt and cursor before any key. GNU retains the preceding text;
+/// Sushline redraws from column zero. The reprint fixture covers the
+/// accepted line after `X`; this captures the screen and cursor with no
+/// editing, where patch level 0 miscomputed the column-0 redraw decision.
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_initial_prompt_after_unterminated_output() {
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+
+    require_oracle_host();
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the initial-prompt fixture requires Readline 8.3 patch level 6");
+        return;
+    }
+    let env = [("LC_ALL", "C.UTF-8")];
+    // Same prompt shape that left a stray glyph on patch level 0: a
+    // multibyte glyph immediately before the invisible run. `test`
+    // reproduces the nonzero starting column of `echo -n test`.
+    let prompt = "SUSHLINE_READY>\u{20ac}\u{1}\u{1b}[0m\u{2} ";
+    let prelude = "test";
+    let size = portable_pty::PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inputrc_path = dir.path().join("inputrc");
+    std::fs::write(&inputrc_path, "").expect("write inputrc");
+    let mut bash_command = portable_pty::CommandBuilder::new("bash");
+    bash_command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
+    bash_command.env("PROBE_PROMPT", prompt);
+    bash_command.env("PROBE_PRELUDE", prelude);
+    for (name, value) in &env {
+        bash_command.env(name, value);
+    }
+    bash_command.args([
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; printf '%s' "$PROBE_PRELUDE"; IFS= read -r -e -p "$PROBE_PROMPT" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+    ]);
+    let mut sush_command = sushline_harness_command();
+    sush_command.env("SUSHLINE_INPUTRC", "");
+    sush_command.env("SUSHLINE_PROMPT", prompt);
+    sush_command.env("SUSHLINE_HISTORY", "");
+    sush_command.env("SUSHLINE_PRELUDE", prelude);
+    for (name, value) in &env {
+        sush_command.env(name, value);
+    }
+
+    // No editing before the capture: Enter on the empty line terminates the
+    // read. The step boundary before Enter is the initial display; the hang
+    // bound bounds a hang.
+    for (editor, command, expected_row, expected_cursor) in [
+        (
+            "Bash",
+            bash_command,
+            format!("{prelude}SUSHLINE_READY>\u{20ac}"),
+            (0, prelude.len() + READY_PROMPT.len() + 2),
+        ),
+        (
+            "Sushline",
+            sush_command,
+            "SUSHLINE_READY>\u{20ac}".to_string(),
+            (0, READY_PROMPT.len() + 2),
+        ),
+    ] {
+        let (raw, before_enter) = run_pty_steps_with_final_checkpoint(
+            command,
+            &[("SUSHLINE_READY>\u{20ac}\u{1b}[0m ", b"\r")],
+            dir.path(),
+            size,
+        );
+        let output = String::from_utf8_lossy(&raw).into_owned();
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some(""),
+            "{editor}: {output:?}"
+        );
+        let initial = &raw[..before_enter];
+        let mut screen = Screen::new(24, 80);
+        screen.feed(initial);
+        let rows = screen.rows_text();
+        assert_eq!(
+            rows[0].trim_end(),
+            expected_row,
+            "{editor} must place the initial prompt without a stale tail: {output:?}"
+        );
+        assert!(
+            rows[1..].iter().all(String::is_empty),
+            "{editor} must leave the remaining rows empty: {rows:?}"
+        );
+        assert_eq!(
+            screen.cursor(),
+            expected_cursor,
+            "{editor} must place the initial cursor at the end of the prompt: {output:?}"
+        );
+    }
+}
+
 #[test]
 fn bash_and_sushline_long_wrapped_prompt_with_invisible_prefix_accepts_line() {
     require_oracle_host();

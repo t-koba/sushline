@@ -431,6 +431,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         editor.reset_runtime_keymap_for_new_line();
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
         state.byte_count_limit = byte_count;
+        state.display.initial_column = editor.pending_initial_column.take().unwrap_or(0);
         editor.restore_persistent_state(&mut state);
         let diagnostics_on_terminal = if already_prompted {
             editor.note_prompt_already_displayed(&mut state);

@@ -136,6 +136,8 @@ where
     pub(crate) line_hinter: Option<Mutex<Box<LineHinter<H>>>>,
     pub(crate) redisplay_callback: Option<Mutex<Box<RedisplayCallback>>>,
     pub(crate) pending_initial_line: Option<Vec<u8>>,
+    /// Host-supplied starting column for the next read (one-shot, default 0).
+    pub(crate) pending_initial_column: Option<usize>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
     pub(crate) last_keyboard_macro: Option<Vec<u8>>,
@@ -212,6 +214,7 @@ where
             line_hinter: None,
             redisplay_callback: None,
             pending_initial_line: None,
+            pending_initial_column: None,
             history_expansion_state: HistoryExpansionState::new(),
             kill_ring: Vec::new(),
             last_keyboard_macro: None,
@@ -257,6 +260,18 @@ where
     pub fn resize_terminal(&mut self) -> TerminalSize {
         self.screen_size_override = None;
         self.usable_terminal_size()
+    }
+
+    /// Set the host-observed, zero-based starting column for the next read.
+    ///
+    /// Use this before starting a read if the host has written unterminated
+    /// output on the current row. The edit-line frame starts at `column`;
+    /// output below it starts at column zero. This value is one-shot: the
+    /// next read consumes it, and later reads default to zero. The editor
+    /// never queries the cursor. Values at or beyond the terminal width are
+    /// clamped to the last column when the read starts.
+    pub fn set_initial_column(&mut self, column: usize) {
+        self.pending_initial_column = Some(column);
     }
 
     /// Set an opt-in byte-oriented line highlighter.
@@ -665,11 +680,13 @@ where
         } else {
             "\r\n"
         };
+        let tracked = self.tracked_terminal_columns(state).max(1);
+        let origin = state.display.initial_column.min(tracked.saturating_sub(1)) as u16;
         if self.has_redisplay_callback() {
             if state.display.rendered_cursor_row > 0 {
                 self.terminal.move_up(state.display.rendered_cursor_row)?;
             }
-            self.terminal.move_to_column(0)?;
+            self.terminal.move_to_column(origin)?;
             self.terminal.clear_to_screen_end()?;
             self.terminal.write(interrupt_echo)?;
             self.terminal.flush()?;
@@ -679,7 +696,7 @@ where
         if state.display.rendered_cursor_row > 0 {
             self.terminal.move_up(state.display.rendered_cursor_row)?;
         }
-        self.terminal.move_to_column(0)?;
+        self.terminal.move_to_column(origin)?;
         self.terminal.clear_to_screen_end()?;
         let (prompt, _) = self.effective_prompt(state);
         self.terminal

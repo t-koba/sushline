@@ -290,6 +290,8 @@ fn horizontal_scroll_blink_maps_a_visible_opener_after_scrolling() {
             MemoryTerminal::with_events(events),
             History::new(),
         );
+        let initial_column = if length == 0 { 2 } else { 0 };
+        line.set_initial_column(initial_column);
         line.load_inputrc_str("set horizontal-scroll-mode on\nset blink-matching-paren on")
             .unwrap();
         let result = line.read_line(Prompt::new("P>"), &mut ()).unwrap();
@@ -306,7 +308,12 @@ fn horizontal_scroll_blink_maps_a_visible_opener_after_scrolling() {
             (_, true) => 54,
         };
         let moved = &line.terminal().moved_columns;
-        assert_eq!(&moved[moved.len() - 3..], &[column, 0, column + 2]);
+        let expected_moved = [
+            (column + initial_column) as u16,
+            initial_column as u16,
+            (column + initial_column + 2) as u16,
+        ];
+        assert_eq!(&moved[moved.len() - 3..], &expected_moved);
         assert!(moved.iter().all(|col| *col < 80));
         assert!(line.terminal().out.contains("\x1b[s\x1b[u"));
         assert!(line.terminal().moved_up.is_empty());
@@ -724,17 +731,19 @@ fn redisplay_callback_scrolls_long_ascii_line_and_positions_cursor() {
         TerminalEvent::Bytes(vec![0x06]), // Ctrl-F
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    terminal.columns = 10;
+    terminal.columns = 12;
     let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_initial_column(2);
     line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_>| {
         const PROMPT: &[u8] = b"[app] ";
         let columns = usize::from(ctx.terminal_size.columns.max(1));
-        let prompt_width = PROMPT.len().min(columns.saturating_sub(1));
-        let input_width = columns.saturating_sub(prompt_width + 1);
+        let available = columns.saturating_sub(ctx.start_column);
+        let prompt_width = PROMPT.len().min(available.saturating_sub(1));
+        let input_width = available.saturating_sub(prompt_width + 1);
         let point = ctx.point.min(ctx.line.len());
         let start = point.saturating_sub(input_width.saturating_sub(1));
         let end = (start + input_width).min(ctx.line.len());
-        let cursor_column = prompt_width + point - start;
+        let cursor_column = ctx.start_column + prompt_width + point - start;
         let visible = ctx.line[start..end].to_vec();
 
         io.write_bytes(&PROMPT[..prompt_width])?;
@@ -745,7 +754,7 @@ fn redisplay_callback_scrolls_long_ascii_line_and_positions_cursor() {
             point,
             visible,
             cursor_column,
-            prompt_width + end - start,
+            ctx.start_column + prompt_width + end - start,
         ));
         Ok(RedisplayFrame::single_line())
     });
@@ -755,16 +764,16 @@ fn redisplay_callback_scrolls_long_ascii_line_and_positions_cursor() {
         ReadlineResult::Line(b"abcdefghij".to_vec())
     );
     let layouts = layouts.lock().unwrap();
-    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 10, b"ij".to_vec(), 8, 8)));
-    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 0, b"abc".to_vec(), 6, 9)));
-    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 1, b"abc".to_vec(), 7, 9)));
-    assert!(layouts.iter().all(|layout| layout.4 < 10));
+    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 10, b"ij".to_vec(), 10, 10)));
+    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 0, b"abc".to_vec(), 8, 11)));
+    assert!(layouts.contains(&(b"abcdefghij".to_vec(), 1, b"abc".to_vec(), 9, 11)));
+    assert!(layouts.iter().all(|layout| layout.4 < 12));
 
     let out = &line.terminal().out;
     assert!(!out.contains("DEFAULT> "), "{out:?}");
     assert!(out.contains("[app] ij"), "{out:?}");
     assert!(out.contains("[app] abc"), "{out:?}");
-    for column in [6, 7, 8] {
+    for column in [2, 8, 9, 10] {
         assert!(
             line.terminal().moved_columns.contains(&column),
             "cursor column {column} was not rendered: {:?}",
@@ -828,4 +837,32 @@ fn command_hook_redisplay_callback_is_used_for_current_read() {
         out.contains("[HOOK]hi"),
         "the hook-installed replacement must draw the current read: {out:?}"
     );
+}
+
+#[test]
+fn initial_column_is_one_shot_and_preserves_the_prelude_row() {
+    // Host-supplied starting columns keep `printf 'test'`-style output on the
+    // first row: the first render starts at the origin, reprints stay there,
+    // and the next read returns to column zero.
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal_mut().columns = 80;
+    line.set_initial_column(4);
+    assert_eq!(
+        line.read_line(Prompt::new("P> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"a".to_vec())
+    );
+    let moves = &line.terminal().moved_columns;
+    assert!(!moves.is_empty());
+    assert_eq!(moves[0], 4);
+    assert!(
+        moves.iter().all(|col| *col >= 4),
+        "reprints must not return to column zero: {moves:?}"
+    );
+    assert!(line.terminal().out.contains("P> a"));
+
+    line.terminal_mut().moved_columns.clear();
+    line.queue_input(b"\r");
+    line.read_line(Prompt::new("P> "), &mut ()).unwrap();
+    assert_eq!(line.terminal().moved_columns[0], 0);
 }

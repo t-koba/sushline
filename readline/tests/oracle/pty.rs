@@ -3287,6 +3287,9 @@ pub(super) fn run_sushline_harness_with_prompt(
     command.env("SUSHLINE_PROMPT", prompt);
     command.env("SUSHLINE_HISTORY", "");
     command.env("SUSHLINE_PRELUDE", prelude);
+    // Tell the harness the host-observed starting column for its prelude.
+    // The fixtures use ASCII preludes, where bytes and columns agree.
+    command.env("SUSHLINE_INITIAL_COLUMN", prelude.len().to_string());
     for (name, value) in env {
         command.env(name, value);
     }

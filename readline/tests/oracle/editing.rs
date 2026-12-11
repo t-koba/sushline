@@ -20399,8 +20399,8 @@ fn bash_readline_and_sushline_multibyte_char_search_hit_after_search_nul_freeze(
 }
 
 /// Readline 8.3 patch 004 fixes the p0 reprint decision for a multibyte
-/// prompt after unterminated output. GNU retains the preceding text; Sushline
-/// redraws from column zero. Both leave a clean prompt row and accept the line.
+/// prompt after unterminated output. Both editors retain the preceding text,
+/// leave a clean prompt row with the same cursor, and accept the line.
 #[test]
 fn bash_and_sushline_reprint_prompt_after_unterminated_output() {
     use super::host_readline::{MEASURED_RELEASE, host_carries};
@@ -20422,7 +20422,7 @@ fn bash_and_sushline_reprint_prompt_after_unterminated_output() {
         pixel_width: 0,
         pixel_height: 0,
     };
-    for (editor, output) in [
+    let outputs = [
         (
             "Bash",
             run_bash_readline_with_prompt(keys, prompt, prelude, &env, size),
@@ -20431,36 +20431,40 @@ fn bash_and_sushline_reprint_prompt_after_unterminated_output() {
             "Sushline",
             run_sushline_harness_with_prompt(keys, prompt, prelude, &env, size),
         ),
-    ] {
+    ];
+    let expected_row = format!("{prelude}SUSHLINE_READY>\u{20ac} X");
+    let mut seen: Vec<((usize, usize), String)> = Vec::new();
+    for (editor, output) in &outputs {
         assert!(output.contains(READY_PROMPT), "{editor}: {output:?}");
         assert_eq!(
-            accepted_line(&output).as_deref(),
+            accepted_line(output).as_deref(),
             Some("X"),
             "{editor}: {output:?}"
         );
         let mut screen = Screen::new(24, 80);
         screen.feed(output.as_bytes());
         let rows = screen.rows_text();
-        let row = rows[0].trim_end();
-        let expected_row = if editor == "Bash" {
-            format!("{prelude}SUSHLINE_READY>\u{20ac} X")
-        } else {
-            "SUSHLINE_READY>\u{20ac} X".to_string()
-        };
+        let row = rows[0].trim_end().to_string();
         assert_eq!(
             row, expected_row,
             "{editor} must preserve the fixture's prompt placement without a stale tail: {output:?}"
         );
+        seen.push((screen.cursor(), row));
     }
+    assert_eq!(
+        seen[0].0, seen[1].0,
+        "Bash and Sushline must place the cursor together after the reprint: {:?}",
+        outputs
+    );
 }
 
 /// Readline 8.3 patch 004 initial-display companion to the reprint fixture:
 /// with a nonzero starting column (`echo -n test` shape) and a multibyte
-/// glyph immediately before the invisible run, the editor must place the
-/// initial prompt and cursor before any key. GNU retains the preceding text;
-/// Sushline redraws from column zero. The reprint fixture covers the
-/// accepted line after `X`; this captures the screen and cursor with no
-/// editing, where patch level 0 miscomputed the column-0 redraw decision.
+/// glyph immediately before the invisible run, both editors place the
+/// initial prompt and cursor before any key while retaining the preceding
+/// text. The reprint fixture covers the accepted line after `X`; this
+/// captures the screen and cursor with no editing, where patch level 0
+/// miscomputed the column-0 redraw decision.
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_initial_prompt_after_unterminated_output() {
@@ -20505,27 +20509,18 @@ fn bash_and_sushline_initial_prompt_after_unterminated_output() {
     sush_command.env("SUSHLINE_PROMPT", prompt);
     sush_command.env("SUSHLINE_HISTORY", "");
     sush_command.env("SUSHLINE_PRELUDE", prelude);
+    sush_command.env("SUSHLINE_INITIAL_COLUMN", prelude.len().to_string());
     for (name, value) in &env {
         sush_command.env(name, value);
     }
 
     // No editing before the capture: Enter on the empty line terminates the
     // read. The step boundary before Enter is the initial display; the hang
-    // bound bounds a hang.
-    for (editor, command, expected_row, expected_cursor) in [
-        (
-            "Bash",
-            bash_command,
-            format!("{prelude}SUSHLINE_READY>\u{20ac}"),
-            (0, prelude.len() + READY_PROMPT.len() + 2),
-        ),
-        (
-            "Sushline",
-            sush_command,
-            "SUSHLINE_READY>\u{20ac}".to_string(),
-            (0, READY_PROMPT.len() + 2),
-        ),
-    ] {
+    // bound bounds a hang. Both editors retain the prelude, so the rows and
+    // cursor match.
+    let expected_row = format!("{prelude}SUSHLINE_READY>\u{20ac}");
+    let expected_cursor = (0, prelude.len() + READY_PROMPT.len() + 2);
+    for (editor, command) in [("Bash", bash_command), ("Sushline", sush_command)] {
         let (raw, before_enter) = run_pty_steps_with_final_checkpoint(
             command,
             &[("SUSHLINE_READY>\u{20ac}\u{1b}[0m ", b"\r")],

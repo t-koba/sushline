@@ -101,7 +101,7 @@ pub(crate) fn advance_cell(col: usize, width: usize, columns: usize) -> (usize, 
 /// Measures rendered output once, returning terminal rows and whether output
 /// ends exactly at the wrap boundary.
 pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bool) {
-    let metrics = measure_output_with_tab_interval(output, columns, None);
+    let metrics = measure_output_with_tab_interval(output, columns, None, 0);
     (metrics.rows, metrics.pending_wrap)
 }
 
@@ -111,7 +111,7 @@ pub(crate) fn measured_rows_for_output_with_tab_interval(
     columns: usize,
     tab_interval: usize,
 ) -> (u16, bool) {
-    let metrics = measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)));
+    let metrics = measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), 0);
     (metrics.rows, metrics.pending_wrap)
 }
 
@@ -121,7 +121,30 @@ pub(crate) fn last_line_width_for_output_with_tab_interval(
     columns: usize,
     tab_interval: usize,
 ) -> usize {
-    measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1))).last_line_width
+    measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), 0).last_line_width
+}
+
+/// Measures terminal output starting at `start_col` (host-observed origin).
+pub(crate) fn measured_rows_for_output_with_tab_interval_from(
+    output: &str,
+    columns: usize,
+    tab_interval: usize,
+    start_col: usize,
+) -> (u16, bool) {
+    let metrics =
+        measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), start_col);
+    (metrics.rows, metrics.pending_wrap)
+}
+
+/// Last-line width when output starts at `start_col` (host-observed origin).
+pub(crate) fn last_line_width_for_output_with_tab_interval_from(
+    output: &str,
+    columns: usize,
+    tab_interval: usize,
+    start_col: usize,
+) -> usize {
+    measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), start_col)
+        .last_line_width
 }
 
 #[derive(Clone, Copy)]
@@ -135,11 +158,12 @@ fn measure_output_with_tab_interval(
     output: &str,
     columns: usize,
     tab_interval: Option<usize>,
+    start_col: usize,
 ) -> OutputMetrics {
     let columns = columns.max(1);
     let mut row = 0usize;
     let mut line_row = 0usize;
-    let mut col = 0usize;
+    let mut col = start_col.min(columns.saturating_sub(1));
     let mut pending_wrap = false;
     let mut chars = output.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -193,5 +217,40 @@ fn measure_output_with_tab_interval(
         rows: row as u16,
         pending_wrap,
         last_line_width: line_row * columns + col,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        last_line_width_for_output_with_tab_interval_from,
+        measured_rows_for_output_with_tab_interval_from,
+    };
+
+    #[test]
+    fn output_metrics_start_at_the_host_observed_column() {
+        assert_eq!(
+            measured_rows_for_output_with_tab_interval_from("a", 80, 8, 4),
+            (0, false)
+        );
+        assert_eq!(
+            last_line_width_for_output_with_tab_interval_from("\t", 80, 8, 4),
+            8,
+            "a tab advances from the host column to the next stop"
+        );
+        assert_eq!(
+            measured_rows_for_output_with_tab_interval_from("x", 80, 8, 79),
+            (1, true),
+            "one cell at the margin leaves a deferred wrap"
+        );
+        assert_eq!(
+            last_line_width_for_output_with_tab_interval_from("x", 80, 8, 79),
+            80
+        );
+        assert_eq!(
+            last_line_width_for_output_with_tab_interval_from("x\nab", 80, 8, 79),
+            2,
+            "an explicit newline resets the following row to column zero"
+        );
     }
 }

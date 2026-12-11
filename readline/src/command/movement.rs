@@ -212,20 +212,20 @@ where
             }
             "next-screen-line" => {
                 let columns = self.tracked_terminal_columns(state);
-                let prompt_width = self.current_prompt_width(state);
+                let base_column = self.current_buffer_base_column(state);
                 let count = repeat_count(state.take_numeric_arg()) as isize;
                 state
                     .buffer
-                    .move_screen_line(prompt_width, columns, count, self.render_options());
+                    .move_screen_line(base_column, columns, count, self.render_options());
                 state.after_cursor_motion();
             }
             "previous-screen-line" => {
                 let columns = self.tracked_terminal_columns(state);
-                let prompt_width = self.current_prompt_width(state);
+                let base_column = self.current_buffer_base_column(state);
                 let count = repeat_count(state.take_numeric_arg()) as isize;
                 state
                     .buffer
-                    .move_screen_line(prompt_width, columns, -count, self.render_options());
+                    .move_screen_line(base_column, columns, -count, self.render_options());
                 state.after_cursor_motion();
             }
             "shell-backward-word" => {

@@ -158,3 +158,95 @@ fn the_numeric_argument_indicator_is_drawn_until_the_argument_is_consumed() {
         "the prompt must return with the consumed argument: {out:?}"
     );
 }
+
+/// Host-supplied starting columns keep unterminated output on the first row.
+///
+/// With a nonzero origin the first render moves to that column instead of
+/// column zero, the cursor math includes the origin, and the value is
+/// one-shot: the next read returns to column zero.
+#[test]
+fn initial_column_is_one_shot_and_offsets_the_first_frame() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 80;
+    line.set_initial_column(4);
+    line.read_line(Prompt::new("P> "), &mut ()).unwrap();
+    // First render starts at the origin; the cursor ends after it.
+    assert_eq!(line.terminal.moved_columns[0], 4);
+    assert_eq!(line.terminal.moved_columns.last(), Some(&7));
+    assert!(!line.terminal.moved_columns.contains(&0));
+
+    // The one-shot value is consumed: the next read starts at column zero.
+    line.terminal
+        .events
+        .push_back(TerminalEvent::Bytes(b"\r".to_vec()));
+    line.terminal.moved_columns.clear();
+    line.read_line(Prompt::new("P> "), &mut ()).unwrap();
+    assert_eq!(line.terminal.moved_columns[0], 0);
+}
+
+/// Reprints within the same read preserve the origin.
+///
+/// Typing after the initial render redraws from the origin instead of
+/// clearing the host's preceding text.
+#[test]
+fn initial_column_survives_reprints_within_the_read() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 80;
+    line.set_initial_column(3);
+    let result = line.read_line(Prompt::new("P> "), &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"a".to_vec()));
+    assert!(!line.terminal.moved_columns.is_empty());
+    assert!(
+        line.terminal.moved_columns.iter().all(|col| *col >= 3),
+        "reprints must not return to column zero: {:?}",
+        line.terminal.moved_columns
+    );
+    assert!(line.terminal.out.contains("P> a"));
+}
+
+/// Origins beyond the right margin clamp to the last column.
+#[test]
+fn initial_column_clamps_to_the_last_visible_column() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 80;
+    line.set_initial_column(10_000);
+    line.read_line(Prompt::new("P> "), &mut ()).unwrap();
+    assert_eq!(line.terminal.moved_columns[0], 79);
+}
+
+/// Cursor math honors the origin for single-row prompts only.
+#[test]
+fn a_new_display_frame_resets_the_initial_column() {
+    let mut line = Editor::new(
+        Config::default(),
+        MemoryTerminal::with_events(Vec::new()),
+        History::new(),
+    );
+    line.terminal.columns = 80;
+    let mut state = EditorState::new(Prompt::new("P> "), None);
+    state.display.initial_column = 4;
+    assert_eq!(line.origin_column(&state), 4);
+
+    line.end_display_output(&mut state).unwrap();
+
+    assert_eq!(line.origin_column(&state), 0);
+}
+
+#[test]
+fn prompt_base_column_includes_the_origin_without_newlines() {
+    let line = Editor::new(
+        Config::default(),
+        MemoryTerminal::with_events(Vec::new()),
+        History::new(),
+    );
+    let mut state = EditorState::new(Prompt::new("P> "), None);
+    state.display.initial_column = 4;
+    assert_eq!(line.buffer_base_column(&state, "P> ", 3), 7);
+    assert_eq!(line.current_buffer_base_column(&state), 7);
+
+    // A row after an explicit newline starts at column zero.
+    assert_eq!(line.buffer_base_column(&state, "a\nb", 1), 1);
+}

@@ -44,6 +44,10 @@ fn bash_and_sushline_emit_newline_for_empty_prompt_empty_line() {
     sushline.env("SUSHLINE_PROMPT", "");
     sushline.env("SUSHLINE_HISTORY", "");
     sushline.env("SUSHLINE_PRELUDE", "SUSHLINE_READY>");
+    sushline.env(
+        "SUSHLINE_INITIAL_COLUMN",
+        "SUSHLINE_READY>".len().to_string(),
+    );
     let sushline =
         run_pty_with_size_until_output(sushline, b"\r", size, b"\x1b[?2004h", "SUSHLINE_ACCEPTED:");
 

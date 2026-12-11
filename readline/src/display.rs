@@ -20,7 +20,8 @@ use crate::terminal::{TerminalIo, TerminalSize, escape};
 use crate::variables::BoolVariable;
 use crate::width::{
     last_line_width, last_line_width_for_output_with_tab_interval,
-    measured_rows_for_output_with_tab_interval, visible_width,
+    last_line_width_for_output_with_tab_interval_from, measured_rows_for_output_with_tab_interval,
+    measured_rows_for_output_with_tab_interval_from, visible_width,
 };
 use history::HistoryBackend;
 use std::borrow::Cow;
@@ -117,6 +118,59 @@ where
         )
     }
 
+    /// Host-observed starting column for this read, clamped to the display.
+    pub(crate) fn origin_column(&self, state: &EditorState) -> usize {
+        let columns = self.tracked_terminal_columns(state).max(1);
+        state.display.initial_column.min(columns.saturating_sub(1))
+    }
+
+    fn measure_terminal_output_from_origin(
+        &self,
+        output: &str,
+        columns: usize,
+        origin: usize,
+    ) -> (u16, bool) {
+        measured_rows_for_output_with_tab_interval_from(
+            output,
+            columns,
+            self.terminal.tab_stop_interval() as usize,
+            origin,
+        )
+    }
+
+    fn terminal_output_last_line_width_from_origin(
+        &self,
+        output: &str,
+        columns: usize,
+        origin: usize,
+    ) -> usize {
+        last_line_width_for_output_with_tab_interval_from(
+            output,
+            columns,
+            self.terminal.tab_stop_interval() as usize,
+            origin,
+        )
+    }
+
+    /// Buffer start column for cursor math: the first prompt row starts at
+    /// the origin, but a prompt row after an explicit newline or CR starts
+    /// at column zero.
+    pub(crate) fn buffer_base_column(
+        &self,
+        state: &EditorState,
+        prompt: &str,
+        prompt_width: usize,
+    ) -> usize {
+        // Check for real control characters without escape confusion.
+        let has_newline = prompt.as_bytes().contains(&b'\n');
+        let has_cr = prompt.as_bytes().contains(&b'\r');
+        if has_newline || has_cr {
+            prompt_width
+        } else {
+            self.origin_column(state).saturating_add(prompt_width)
+        }
+    }
+
     fn prompt_geometry_width(
         &self,
         state: &EditorState,
@@ -125,8 +179,17 @@ where
     ) -> usize {
         // Prompt::width is logical; cursor geometry follows terminal HT
         // stops and CR resets whenever they appear in the rendered prompt.
-        if output.contains('\t') || output.contains('\r') {
+        let has_tab = output.as_bytes().contains(&b'\t');
+        let has_cr = output.as_bytes().contains(&b'\r');
+        let has_newline = output.as_bytes().contains(&b'\n');
+        if has_newline || has_cr {
+            // A row after an explicit newline or CR starts at column zero.
             self.terminal_output_last_line_width(output, self.tracked_terminal_columns(state))
+        } else if has_tab {
+            let columns = self.tracked_terminal_columns(state);
+            let origin = self.origin_column(state);
+            self.terminal_output_last_line_width_from_origin(output, columns, origin)
+                .saturating_sub(origin)
         } else {
             logical_width
         }
@@ -164,8 +227,9 @@ where
         self.tracked_terminal_size(state).rows as usize
     }
 
-    pub(super) fn current_prompt_width(&self, state: &EditorState) -> usize {
-        self.effective_prompt(state).1
+    pub(super) fn current_buffer_base_column(&self, state: &EditorState) -> usize {
+        let (prompt, width) = self.effective_prompt(state);
+        self.buffer_base_column(state, &prompt, width)
     }
 
     /// Seed display geometry for a prompt the host has already written.
@@ -174,8 +238,9 @@ where
             .screen_size_override
             .or_else(|| self.terminal.size().ok());
         let columns = self.tracked_terminal_columns(state);
+        let origin = self.origin_column(state);
         let (mut rows, pending_wrap) =
-            self.measure_terminal_output(state.prompt.visible(), columns);
+            self.measure_terminal_output_from_origin(state.prompt.visible(), columns, origin);
         if pending_wrap {
             rows = rows.saturating_sub(1);
         }
@@ -360,11 +425,12 @@ where
     /// error, never a panic.
     fn render_with_redisplay_callback(&mut self, state: &mut EditorState) -> io::Result<()> {
         let cursor_row = self.current_frame_cursor_row(state);
+        let origin = self.origin_column(state);
         if state.display.has_rendered_frame || state.display.rendered_rows > 0 || cursor_row > 0 {
             if cursor_row > 0 {
                 self.terminal.move_up(cursor_row)?;
             }
-            self.terminal.move_to_column(0)?;
+            self.terminal.move_to_column(origin as u16)?;
             if state.display.has_rendered_frame
                 && state.display.rendered_rows == 0
                 && cursor_row == 0
@@ -374,7 +440,7 @@ where
                 self.terminal.clear_to_screen_end()?;
             }
         }
-        self.terminal.move_to_column(0)?;
+        self.terminal.move_to_column(origin as u16)?;
         let (prompt, prompt_width) = self.effective_prompt(state);
         let terminal_size = self.usable_terminal_size();
         let line_is_hidden = state.line_is_hidden();
@@ -388,6 +454,7 @@ where
                 mark,
                 prompt: &prompt,
                 prompt_width,
+                start_column: origin,
                 line_is_hidden,
                 terminal_size,
             };
@@ -425,14 +492,15 @@ where
             return self.render_with_redisplay_callback(state);
         }
         let cursor_row = self.current_frame_cursor_row(state);
+        let origin = self.origin_column(state);
         if state.display.rendered_rows > 0 || cursor_row > 0 {
             if cursor_row > 0 {
                 self.terminal.move_up(cursor_row)?;
             }
-            self.terminal.move_to_column(0)?;
+            self.terminal.move_to_column(origin as u16)?;
             self.terminal.clear_to_screen_end()?;
         }
-        self.terminal.move_to_column(0)?;
+        self.terminal.move_to_column(origin as u16)?;
         let (prompt, prompt_width) = self.effective_prompt(state);
         let columns = self.tracked_terminal_columns(state);
         // GNU non-incremental search (emacs `:` and vi `/`/`?`, patch 0
@@ -457,20 +525,24 @@ where
                 {
                     state.display.horizontal = horizontal::HorizontalViewport::default();
                 }
-                let (output, column) = state.display.horizontal.layout(&line, columns);
+                let available = columns.saturating_sub(origin).max(1);
+                let (output, column) = state.display.horizontal.layout(&line, available);
                 self.terminal
                     .write_bytes(&rendered_string_to_bytes(&output))?;
                 self.terminal.clear_after_cursor()?;
-                state.display.rendered_rows = self.measure_terminal_output(&output, columns).0;
+                state.display.rendered_rows = self
+                    .measure_terminal_output_from_origin(&output, columns, origin)
+                    .0;
                 state.display.rendered_cursor_row = state.display.rendered_rows;
-                self.terminal.move_to_column(column as u16)?;
+                self.terminal
+                    .move_to_column(origin.saturating_add(column) as u16)?;
                 state.display.has_rendered_frame = true;
                 return self.terminal.flush();
             }
             self.terminal
                 .write_bytes(&rendered_string_to_bytes(&prompt))?;
             let (rendered_rows, ends_at_wrap_boundary) =
-                self.measure_terminal_output(&prompt, columns);
+                self.measure_terminal_output_from_origin(&prompt, columns, origin);
             // Clear only after the wrap sequence: at an exact boundary the
             // cursor is still on the last cell of the prompt's row, so an
             // earlier erase-to-line-end would remove that glyph.
@@ -480,8 +552,10 @@ where
             self.terminal.clear_after_cursor()?;
             state.display.rendered_rows = rendered_rows;
             state.display.rendered_cursor_row = state.display.rendered_rows;
+            let end_width =
+                self.terminal_output_last_line_width_from_origin(&prompt, columns, origin);
             self.terminal
-                .move_to_column((prompt_width % columns.max(1)) as u16)?;
+                .move_to_column((end_width % columns.max(1)) as u16)?;
             state.display.has_rendered_frame = true;
             return self.terminal.flush();
         }
@@ -528,32 +602,36 @@ where
     ) -> io::Result<()> {
         let display_buffer = state.buffer.display_buffer(suffix);
         let options = self.render_options();
+        let origin = self.origin_column(state);
+        let base = self.buffer_base_column(state, prompt, prompt_width);
         if self.flag(BoolVariable::HorizontalScrollMode) {
             let mut line = self.horizontal_prompt(state);
-            let buffer =
-                display_buffer.horizontal_line(state.mark, options, prompt_width, highlights);
+            let buffer = display_buffer.horizontal_line(state.mark, options, base, highlights);
             line.append(buffer);
-            let (output, column) = state.display.horizontal.layout(&line, columns);
+            let available = columns.saturating_sub(origin).max(1);
+            let (output, column) = state.display.horizontal.layout(&line, available);
             self.terminal
                 .write_bytes(&rendered_string_to_bytes(&output))?;
             self.terminal.clear_after_cursor()?;
-            state.display.rendered_rows = self.measure_terminal_output(&output, columns).0;
+            state.display.rendered_rows = self
+                .measure_terminal_output_from_origin(&output, columns, origin)
+                .0;
             state.display.rendered_cursor_row = state.display.rendered_rows;
-            self.terminal.move_to_column(column as u16)?;
+            self.terminal
+                .move_to_column(origin.saturating_add(column) as u16)?;
             return self.terminal.flush();
         }
         state.display.horizontal = horizontal::HorizontalViewport::default();
-        let (buffer, _) =
-            display_buffer.render_text(state.mark, options.clone(), prompt_width, highlights);
+        let (buffer, _) = display_buffer.render_text(state.mark, options.clone(), base, highlights);
         let (last_row, point_row, point_col) =
-            display_buffer.rendered_rows_and_point(prompt_width, columns, options);
+            display_buffer.rendered_rows_and_point(base, columns, options);
         self.terminal
             .write_bytes(&rendered_string_to_bytes(prompt))?;
         self.terminal
             .write_bytes(&rendered_string_to_bytes(&buffer))?;
         let rendered_output = format!("{prompt}{buffer}");
         let (rendered_rows, ends_at_wrap_boundary) =
-            self.measure_terminal_output(&rendered_output, columns);
+            self.measure_terminal_output_from_origin(&rendered_output, columns, origin);
         // At an exact boundary, defer the erase until after the wrap: on a
         // deferred-wrap console the cursor still occupies the final glyph's
         // cell, and erase-to-line-end would clear it. The wrap moves to the
@@ -583,11 +661,12 @@ where
         state: &mut EditorState,
     ) -> io::Result<()> {
         let cursor_row = self.current_frame_cursor_row(state);
+        let origin = self.origin_column(state) as u16;
         if state.display.has_rendered_frame || state.display.rendered_rows > 0 || cursor_row > 0 {
             if cursor_row > 0 {
                 self.terminal.move_up(cursor_row)?;
             }
-            self.terminal.move_to_column(0)?;
+            self.terminal.move_to_column(origin)?;
             if state.display.has_rendered_frame
                 && state.display.rendered_rows == 0
                 && cursor_row == 0
@@ -607,6 +686,7 @@ where
         self.terminal.write("\r\n")?;
         self.terminal.flush()?;
         Self::reset_display_frame(state);
+        state.display.initial_column = 0;
         Ok(())
     }
 
@@ -722,20 +802,37 @@ where
 
         // Clear downward from the editing point, then upward through the
         // remaining rendered rows. Cursor-down does not scroll at the screen
-        // edge, unlike CRLF, which would displace the display.
-        self.terminal.move_to_column(0)?;
+        // edge, unlike CRLF, which would displace the display. The first
+        // rendered row starts at the host-observed origin so unterminated
+        // output before the prompt survives; later rows start at column zero.
+        let origin = self.origin_column(state) as u16;
+        let first_row = rendered_rows.saturating_sub(visible_rows);
+        let cursor_is_first = first_row.saturating_add(cursor_row) == 0;
+        self.terminal
+            .move_to_column(if cursor_is_first { origin } else { 0 })?;
         self.terminal.clear_after_cursor()?;
-        for _ in 0..rows_below {
+        for offset in 0..rows_below {
             self.terminal.move_down(1)?;
-            self.terminal.move_to_column(0)?;
+            // Rows below the cursor are never the first rendered row when
+            // the cursor itself is not on it; when the whole frame is one
+            // row there are no rows below.
+            let row = first_row
+                .saturating_add(cursor_row)
+                .saturating_add(offset + 1);
+            self.terminal
+                .move_to_column(if row == 0 { origin } else { 0 })?;
             self.terminal.clear_after_cursor()?;
         }
         if rows_below > 0 {
             self.terminal.move_up(rows_below as u16)?;
         }
-        for _ in 0..cursor_row {
+        for index in 0..cursor_row {
             self.terminal.move_up(1)?;
-            self.terminal.move_to_column(0)?;
+            let row = first_row
+                .saturating_add(cursor_row)
+                .saturating_sub(index + 1);
+            self.terminal
+                .move_to_column(if row == 0 { origin } else { 0 })?;
             self.terminal.clear_after_cursor()?;
         }
         self.terminal.flush()?;
@@ -920,6 +1017,8 @@ where
         let (prompt, prompt_width) = self.effective_prompt(state);
         let size = self.tracked_terminal_size(state);
         let columns = size.columns as usize;
+        let origin = self.origin_column(state);
+        let base = self.buffer_base_column(state, &prompt, prompt_width);
         if self.flag(BoolVariable::HorizontalScrollMode) {
             // Self-insert calls blink before its ordinary redisplay. First
             // update the horizontal viewport so the mapping and the screen
@@ -931,9 +1030,11 @@ where
             let line = buffer.display_buffer(&[]).horizontal_line(
                 None,
                 self.render_options(),
-                prompt_width,
+                base,
                 &highlights,
             );
+            // Viewport positions are relative to the edit-line origin; add
+            // that origin only when moving the physical terminal cursor.
             let position = prompt_width + line.point;
             let Some(column) = state.display.horizontal.visible_column(position) else {
                 // GNU temporarily scrolls an offscreen opener into view to
@@ -947,7 +1048,8 @@ where
                 return Ok(());
             };
             self.terminal.write(escape::SAVE_CURSOR)?;
-            self.terminal.move_to_column(column as u16)?;
+            self.terminal
+                .move_to_column(origin.saturating_add(column) as u16)?;
             self.terminal.flush()?;
             std::thread::sleep(std::time::Duration::from_millis(500));
             self.terminal.write(escape::RESTORE_CURSOR)?;
@@ -956,11 +1058,11 @@ where
         let (match_row, match_col) =
             state
                 .buffer
-                .rendered_position(match_pos, prompt_width, columns, self.render_options());
+                .rendered_position(match_pos, base, columns, self.render_options());
         let (last_row, point_row, _) =
             state
                 .buffer
-                .rendered_rows_and_point(prompt_width, columns, self.render_options());
+                .rendered_rows_and_point(base, columns, self.render_options());
         let rows = size.rows as usize;
         let offscreen = last_row.saturating_sub(match_row) >= rows;
         if offscreen {
@@ -968,7 +1070,7 @@ where
             // visible prefix, move to the opener, then restore the real line.
             let highlights = self.line_highlights(state);
             let (mut preview, end_row) = state.buffer.wrapped_prefix(
-                prompt_width,
+                base,
                 columns,
                 rows.max(match_row + 1),
                 self.render_options(),
@@ -977,14 +1079,15 @@ where
             let (buffer, _) = preview.display_buffer(&[]).render_text(
                 state.mark,
                 self.render_options(),
-                prompt_width,
+                base,
                 &highlights,
             );
             let frame = format!("{prompt}{buffer}");
-            let (_, pending_wrap) = self.measure_terminal_output(&frame, columns);
+            let (_, pending_wrap) =
+                self.measure_terminal_output_from_origin(&frame, columns, origin);
             let preview_result = (|| {
                 self.terminal.move_up(state.display.rendered_cursor_row)?;
-                self.terminal.move_to_column(0)?;
+                self.terminal.move_to_column(origin as u16)?;
                 self.terminal.clear_to_screen_end()?;
                 self.terminal
                     .write_bytes(&rendered_string_to_bytes(&frame))?;
@@ -998,7 +1101,7 @@ where
             preview_result?;
             std::thread::sleep(std::time::Duration::from_millis(500));
             self.terminal.move_up(match_row as u16)?;
-            self.terminal.move_to_column(0)?;
+            self.terminal.move_to_column(origin as u16)?;
             self.terminal.clear_to_screen_end()?;
             Self::reset_display_frame(state);
             self.render(state)?;

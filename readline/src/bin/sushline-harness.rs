@@ -542,6 +542,15 @@ fn main() -> ExitCode {
         print!("{prelude}");
         let _ = std::io::Write::flush(&mut std::io::stdout());
     }
+    // The fixture supplies the host-observed start column explicitly; infer
+    // nothing from output bytes, which may not equal terminal cells.
+    let initial_column = std::env::var("SUSHLINE_INITIAL_COLUMN")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    if initial_column > 0 {
+        line.set_initial_column(initial_column);
+    }
     for read_idx in 1..=reads {
         let read_prompt = if numbered_prompts {
             format!("{prompt}{read_idx}:")

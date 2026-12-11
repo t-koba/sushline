@@ -30,9 +30,10 @@ use std::io;
 /// prompt text the built-in renderer would draw (search, numeric-argument,
 /// message, mode, and decoration states included) and `prompt_width` is its
 /// cursor width. `line_is_hidden` reports a search or named-command overlay
-/// that hides the edit line in the built-in renderer. `terminal_size` carries
-/// the editor's usable dimensions after zero-size and wrap-policy
-/// normalization.
+/// that hides the edit line in the built-in renderer. `start_column` is the
+/// zero-based terminal column where the callback begins rendering.
+/// `terminal_size` carries the editor's usable dimensions after zero-size and
+/// wrap-policy normalization.
 #[derive(Debug)]
 pub struct RedisplayContext<'a> {
     /// Raw edit-line bytes for this redraw.
@@ -45,6 +46,8 @@ pub struct RedisplayContext<'a> {
     pub prompt: &'a str,
     /// Cursor width of [`Self::prompt`].
     pub prompt_width: usize,
+    /// Zero-based terminal column where this redraw begins.
+    pub start_column: usize,
     /// Whether a search or named-command overlay hides the edit line.
     pub line_is_hidden: bool,
     /// Usable terminal dimensions after editor normalization.

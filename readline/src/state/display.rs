@@ -19,6 +19,14 @@ pub(crate) struct DisplayState {
     /// batch ends. The editor draws the pending text before a key that
     /// interrupts it, so the text comes before what the key writes.
     pub(crate) pending_text: bool,
+    /// Host-observed starting column for this read (one-shot, default 0).
+    ///
+    /// When the host has already written unterminated output (for example
+    /// `printf 'test'` without a newline), the edit-line frame starts at this
+    /// column instead of column zero. Built-in rendering, reprints, and
+    /// cursor math use the origin; output below the edit line starts at column
+    /// zero.
+    pub(crate) initial_column: usize,
 }
 
 /// A suffix from the most recent successful redraw and the exact input it describes.

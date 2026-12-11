@@ -1196,6 +1196,9 @@ fn read_history_records(
     file: fs::File,
     options: HistoryReadOptions,
 ) -> io::Result<Vec<HistoryFileRecord>> {
+    if options.multiline == HistoryMultiline::PerLine {
+        return read_history_per_line_records(file, options.nul_policy, options.timestamp_marker);
+    }
     let blocks = read_history_blocks(
         file,
         0,
@@ -1206,6 +1209,33 @@ fn read_history_records(
     )?;
     let mut records = group_history_blocks(&blocks, options.multiline, None);
     fill_missing_timestamps(&mut records, options.timestamp_marker);
+    Ok(records)
+}
+
+/// Full-file PerLine loads without intermediate blocks: each timestamp record
+/// attaches to the first following nonblank command, blanks are filtered, and
+/// trailing or blank-only timestamps are dropped, matching
+/// `read_history_blocks` plus `group_history_blocks` with no selection.
+fn read_history_per_line_records(
+    file: fs::File,
+    nul_policy: HistoryNulPolicy,
+    timestamp_marker: Option<u8>,
+) -> io::Result<Vec<HistoryFileRecord>> {
+    let mut records = Vec::new();
+    let mut pending: Option<Vec<u8>> = None;
+    scan_history_lines(file, nul_policy, timestamp_marker, |line| {
+        match line {
+            HistoryLine::Timestamp(timestamp) => {
+                pending = Some(timestamp);
+            }
+            HistoryLine::Command(line) if !line.is_empty() => {
+                records.push((std::mem::take(line), pending.take()));
+            }
+            HistoryLine::Command(_) => {}
+        }
+        true
+    })?;
+    fill_missing_timestamps(&mut records, timestamp_marker);
     Ok(records)
 }
 
@@ -2066,6 +2096,127 @@ mod tests {
                         assert_same_history(&actual, &expected);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn per_line_direct_path_matches_block_grouping() {
+        fn legacy_per_line_records(
+            file: fs::File,
+            nul_policy: HistoryNulPolicy,
+            timestamp_marker: Option<u8>,
+        ) -> io::Result<Vec<HistoryFileRecord>> {
+            let blocks = read_history_blocks(file, 0, None, nul_policy, timestamp_marker, false)?;
+            let mut records = group_history_blocks(&blocks, HistoryMultiline::PerLine, None);
+            fill_missing_timestamps(&mut records, timestamp_marker);
+            Ok(records)
+        }
+
+        fn assert_records_match(
+            direct: &[HistoryFileRecord],
+            legacy: &[HistoryFileRecord],
+            timestamp_marker: Option<u8>,
+        ) {
+            assert_eq!(direct.len(), legacy.len(), "record count");
+            for ((direct_line, direct_ts), (legacy_line, legacy_ts)) in
+                direct.iter().zip(legacy.iter())
+            {
+                assert_eq!(direct_line, legacy_line, "command bytes");
+                assert!(!direct_line.is_empty(), "blanks are filtered");
+                if direct_ts == legacy_ts {
+                    continue;
+                }
+                // Generated `<marker><seconds>` stamps may straddle a second
+                // boundary between the two parses; only their shape is pinned.
+                let marker = explicit_timestamp_marker(timestamp_marker)
+                    .expect("only generated timestamps may drift");
+                for timestamp in [direct_ts, legacy_ts] {
+                    let timestamp = timestamp.as_ref().expect("generated stamp is Some");
+                    assert_eq!(timestamp[0], marker, "generated marker");
+                    assert!(
+                        timestamp.len() > 1
+                            && timestamp[1..].iter().all(|byte| byte.is_ascii_digit()),
+                        "generated stamp is marker plus digits: {timestamp:?}"
+                    );
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let cases: &[(&[u8], Option<u8>, HistoryNulPolicy)] = &[
+            (b"alpha\nbeta\n", None, HistoryNulPolicy::Preserve),
+            (b"alpha\n\nbeta\n\n", None, HistoryNulPolicy::Preserve),
+            (
+                b"#1700000000\nalpha\nbeta\n#1700000001\n\ngamma\n",
+                None,
+                HistoryNulPolicy::Preserve,
+            ),
+            (
+                b"#1700000000\n#1700000001\nalpha\n#1700000002\n",
+                None,
+                HistoryNulPolicy::Preserve,
+            ),
+            (
+                b"#1700000000\n\n\n#1700000001\n\nbeta\n",
+                None,
+                HistoryNulPolicy::Preserve,
+            ),
+            (
+                b"plain-first\n#1700000000\nlater\n",
+                None,
+                HistoryNulPolicy::Preserve,
+            ),
+            (
+                b"plain-first\n#1700000000\nlater\n",
+                Some(b'#'),
+                HistoryNulPolicy::Preserve,
+            ),
+            (
+                b"plain-first\n!1700000000\nlater\n",
+                Some(b'!'),
+                HistoryNulPolicy::Preserve,
+            ),
+            (
+                b"!1700000000\nalpha\0hidden\nbeta\n",
+                Some(b'!'),
+                HistoryNulPolicy::Preserve,
+            ),
+            (
+                b"!1700000000\nalpha\0hidden\nbeta\n",
+                Some(b'!'),
+                HistoryNulPolicy::TruncateAtNul,
+            ),
+            (
+                b"#1700000000\n\0hidden\nnext\n",
+                None,
+                HistoryNulPolicy::TruncateAtNul,
+            ),
+        ];
+        for (contents, timestamp_marker, nul_policy) in cases.iter().copied() {
+            fs::write(&path, contents).unwrap();
+            let options = HistoryReadOptions {
+                multiline: HistoryMultiline::PerLine,
+                nul_policy,
+                timestamp_marker,
+                ..Default::default()
+            };
+            let direct = read_history_records(fs::File::open(&path).unwrap(), options).unwrap();
+            let legacy = legacy_per_line_records(
+                fs::File::open(&path).unwrap(),
+                nul_policy,
+                timestamp_marker,
+            )
+            .unwrap();
+            assert_records_match(&direct, &legacy, timestamp_marker);
+            // Explicit markers fill blanks-free commands without explicit
+            // records; implicit markers keep them untimestamped.
+            if explicit_timestamp_marker(timestamp_marker).is_some() {
+                assert!(
+                    direct.iter().all(|(_, ts)| ts.is_some()),
+                    "filled: {contents:?}"
+                );
             }
         }
     }

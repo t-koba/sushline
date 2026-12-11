@@ -5,6 +5,8 @@ The ordinary replacement changes plain `old> ` to `new> `. A bounded
 zero-width case replaces SGR-only red `\x01\x1b[31m\x02` with SGR-only
 green `\x01\x1b[32m\x02` (zero visible width, so point 0 is the
 column-0 setup); the escape bytes share the raw prefix `\x01\x1b[3`.
+A bounded mid-line case reuses the same red-to-green SGR replacement with
+point moved to 2 (`abc` Ctrl-A Ctrl-F Ctrl-F) before the bound command.
 No separate cursor-geometry measurement is claimed.
 """
 
@@ -240,6 +242,51 @@ def measure_shared_prefix(probe, expected_library, env):
     return recorded
 
 
+def measure_shared_prefix_middle(probe, expected_library, env):
+    """Measure SGR-only prompt replacement at point 2 with a shared raw prefix."""
+    capture = _run_capture(
+        [probe, "shared-prefix-middle"], env, b"\x1b[31m", b"abc\x01\x06\x06\x0f", b"X\r",
+    )
+    report = capture["report"]
+    initial_prompt = capture["initial_prompt"]
+    replacement_stage = capture["replacement_stage"]
+    continued_stage = capture["continued_stage"]
+
+    lines = report.splitlines()
+    library_line = next((line for line in lines if line.startswith(b"library=")), None)
+    require(library_line is not None, "The shared-prefix-middle probe did not report its loaded library")
+    loaded_library = Path(os.fsdecode(library_line.partition(b"=")[2])).resolve(strict=True)
+    require(loaded_library == expected_library, "The shared-prefix-middle probe did not load the pinned Readline library")
+    require(b"prompt_callback_called=1" in lines, "The shared-prefix-middle replacement callback was not recorded")
+
+    # Record the GNU redisplay and accepted line before asserting the contract.
+    recorded = {
+        "shared_middle_initial_prompt_hex": initial_prompt.hex(),
+        "shared_middle_change_input_hex": b"abc\x01\x06\x06\x0f".hex(),
+        "shared_middle_replacement_stage_hex": replacement_stage.hex(),
+        "shared_middle_new_prompt_visible": b"\x1b[32m" in replacement_stage,
+        "shared_middle_callback_line_before_hex": read_marker(report, "line_before_prompt_hex"),
+        "shared_middle_callback_line_after_hex": read_marker(report, "line_after_prompt_hex"),
+        "shared_middle_callback_point_before": read_point(report, "point_before_prompt"),
+        "shared_middle_callback_point_after": read_point(report, "point_after_prompt"),
+        "shared_middle_continued_input_hex": b"X\r".hex(),
+        "shared_middle_continued_stage_hex": continued_stage.hex(),
+        "shared_middle_accepted_hex": read_marker(report, "accepted_hex"),
+        "shared_middle_header_version": next(line.partition(b"=")[2].decode("ascii") for line in lines if line.startswith(b"header_version=")),
+        "shared_middle_runtime_version": next(line.partition(b"=")[2].decode("ascii") for line in lines if line.startswith(b"runtime_version=")),
+    }
+    # Emit the observed GNU redisplay and accepted line before the contract
+    # assertions so a failing oracle run still exposes them in CI logs.
+    print(json.dumps(recorded, sort_keys=True), flush=True)
+    require(recorded["shared_middle_new_prompt_visible"], "Shared-prefix-middle replacement must redraw the full green SGR sequence")
+    require(recorded["shared_middle_callback_line_before_hex"] == "616263", "Shared-prefix-middle replacement must preserve the line before")
+    require(recorded["shared_middle_callback_line_after_hex"] == "616263", "Shared-prefix-middle replacement must preserve the line after")
+    require(recorded["shared_middle_callback_point_before"] == 2, "Shared-prefix-middle replacement must run at point 2 before")
+    require(recorded["shared_middle_callback_point_after"] == 2, "Shared-prefix-middle replacement must leave point 2 after")
+    require(recorded["shared_middle_accepted_hex"] == "61625863", "Shared-prefix-middle acceptance must keep the mid-line-inserted line")
+    return recorded
+
+
 def main():
     require(
         os.environ.get("READLINE_ORACLE_VERSION") == "8.3"
@@ -289,6 +336,7 @@ def main():
         )
         result = measure(probe, library.resolve(strict=True), env)
         result.update(measure_shared_prefix(probe, library.resolve(strict=True), env))
+        result.update(measure_shared_prefix_middle(probe, library.resolve(strict=True), env))
 
     result.update({
         "readline_release": "8.3",

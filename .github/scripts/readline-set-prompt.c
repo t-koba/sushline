@@ -72,8 +72,10 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     int shared = (argc > 1 && strcmp(argv[1], "shared-prefix") == 0);
+    int shared_middle = (argc > 1 && strcmp(argv[1], "shared-prefix-middle") == 0);
+    int shared_prompt = shared || shared_middle;
     rl_initialize();
-    if (shared) {
+    if (shared_prompt) {
         if (rl_bind_key(0x0f, replace_shared_prefix_prompt) != 0) {
             fputs("Could not bind the prompt replacement command\n", stderr);
             return EXIT_FAILURE;
@@ -89,7 +91,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    char *line = readline(shared ? "\001\033[31m\002" : "old> ");
+    char *line = readline(shared_prompt ? "\001\033[31m\002" : "old> ");
     if (!line) {
         fputs("readline returned no accepted line\n", stderr);
         return EXIT_FAILURE;

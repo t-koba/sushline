@@ -702,6 +702,15 @@ where
         state: &mut EditorState,
         show_hint: bool,
     ) -> io::Result<()> {
+        // Preserve the width used by the current frame: the PTY may already
+        // report its new size when the queued SIGWINCH reaches the resize
+        // handler, which needs this prior width to identify a widening.
+        if let Some(size) = self
+            .screen_size_override
+            .or_else(|| self.terminal.size().ok())
+        {
+            state.display.last_terminal_size = Some(size);
+        }
         state.display.line_hint = None;
         state.display.pending_text = false;
         if self.has_redisplay_callback() {

@@ -432,6 +432,31 @@ reversed-through-EOF selection remains available as explicit
 `HistoryRangePolicy::Sushline`. Forward ranges, explicit suffixes, grouping,
 and full-file imports are unchanged.
 
+#### Large history-file loading
+
+A five-sample CI benchmark compares `History::read_file` with GNU Readline
+8.3-p6 `read_history` (source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`). The
+deterministic plain and `#`-timestamped single-line fixtures compare every
+command and timestamp byte before timing; times are load-only medians and memory
+is Linux peak RSS (`VmHWM`) in KiB.
+
+| Entries | Fixture | GNU median ms / KiB | Sushline median ms / KiB |
+| ---: | --- | ---: | ---: |
+| 10,000 | Plain | 1.46 / 3,444 | 0.92 / 3,432 |
+| 100,000 | Plain | 15.26 / 16,116 | 9.67 / 15,388 |
+| 500,000 | Plain | 76.48 / 72,820 | 48.48 / 68,520 |
+| 10,000 | Timestamped | 1.79 / 3,632 | 1.34 / 3,756 |
+| 100,000 | Timestamped | 17.28 / 17,456 | 13.12 / 18,524 |
+| 500,000 | Timestamped | 90.32 / 78,768 | 69.60 / 84,148 |
+
+All six fixtures reported semantic agreement. These measurements apply only to
+the listed deterministic fixtures and benchmark host; they do not establish
+general performance or memory parity, or cover joined and ranged reads. The
+[benchmark workflow](.github/workflows/history-benchmark.yml) runs the
+[measurement script](.github/scripts/history-benchmark.sh) and publishes the
+machine-readable report.
+
 ### Terminal integration
 
 `TerminalIo` separates editor behavior from terminal I/O. The built-in Unix

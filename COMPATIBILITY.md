@@ -46,6 +46,13 @@ unlike their LF controls; Sushline matches these boolean and enum cases. The
 tested `history-size` numeric and `comment-begin` quoted cases also agree with
 GNU. This narrow matrix does not imply general CRLF support.
 
+Inputrc `force-meta-prefix` makes `\M-` bindings use ESC as their Meta prefix
+rather than depending on `convert-meta`. The p6 oracle tests compare the named
+`Meta-p` binding and `\M-a` behavior, including forced ESC-prefix input and
+literal high-bit input under `C.UTF-8`. See the
+[inputrc oracle tests](readline/tests/oracle/inputrc.rs); these fixtures are not
+a general locale matrix.
+
 ### Completion
 
 The editor handles candidate insertion, listing and pagination, menu cycling,

@@ -3,6 +3,7 @@
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <readline/readline.h>
 
 #if RL_READLINE_VERSION != 0x0803
@@ -19,20 +20,42 @@ static void report_hex(const char *name, const char *text) {
     fflush(stderr);
 }
 
+static void report_point(const char *name) {
+    fprintf(stderr, "%s=%d\n", name, rl_point);
+    fflush(stderr);
+}
+
 static int replace_prompt(int count, int key) {
     (void)count;
     (void)key;
     report_hex("line_before_prompt_hex", rl_line_buffer);
+    report_point("point_before_prompt");
     rl_set_prompt("new> ");
     rl_on_new_line();
     rl_redisplay();
     report_hex("line_after_prompt_hex", rl_line_buffer);
+    report_point("point_after_prompt");
     fputs("prompt_callback_called=1\n", stderr);
     fflush(stderr);
     return 0;
 }
 
-int main(void) {
+static int replace_shared_prefix_prompt(int count, int key) {
+    (void)count;
+    (void)key;
+    report_hex("line_before_prompt_hex", rl_line_buffer);
+    report_point("point_before_prompt");
+    rl_set_prompt("\001\033[32m\002");
+    rl_on_new_line();
+    rl_redisplay();
+    report_hex("line_after_prompt_hex", rl_line_buffer);
+    report_point("point_after_prompt");
+    fputs("prompt_callback_called=1\n", stderr);
+    fflush(stderr);
+    return 0;
+}
+
+int main(int argc, char **argv) {
     Dl_info library;
     if (rl_readline_version != RL_READLINE_VERSION ||
         !dladdr((void *)readline, &library)) {
@@ -48,13 +71,25 @@ int main(void) {
         fputs("Could not activate the LC_CTYPE locale\n", stderr);
         return EXIT_FAILURE;
     }
+    int shared = (argc > 1 && strcmp(argv[1], "shared-prefix") == 0);
     rl_initialize();
-    if (rl_bind_key(0x0f, replace_prompt) != 0) {
-        fputs("Could not bind the prompt replacement command\n", stderr);
-        return EXIT_FAILURE;
+    if (shared) {
+        if (rl_bind_key(0x0f, replace_shared_prefix_prompt) != 0) {
+            fputs("Could not bind the prompt replacement command\n", stderr);
+            return EXIT_FAILURE;
+        }
+    } else {
+        if (argc > 1) {
+            fputs("Unknown probe mode\n", stderr);
+            return EXIT_FAILURE;
+        }
+        if (rl_bind_key(0x0f, replace_prompt) != 0) {
+            fputs("Could not bind the prompt replacement command\n", stderr);
+            return EXIT_FAILURE;
+        }
     }
 
-    char *line = readline("old> ");
+    char *line = readline(shared ? "\001\033[31m\002" : "old> ");
     if (!line) {
         fputs("readline returned no accepted line\n", stderr);
         return EXIT_FAILURE;

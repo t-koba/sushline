@@ -1529,9 +1529,8 @@ fn bash_and_sushline_automatic_widening_keeps_wrapped_prompt_rows() {
 /// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
 /// The first frame pins the measured rows (`LONGPROMPT01`/`2`) and cursor
 /// `(2, 24)` already covered by the single-widening case; the second frame
-/// only asserts paired agreement between the editors and identical accepted
-/// input, without a fixed row expectation. This paired sequence covers only
-/// that fixed prompt and input at those widths; it is not general
+/// pins its rows and cursor for both Bash and Sushline. This paired sequence
+/// covers only that fixed prompt and input at those widths; it is not general
 /// automatic-resize or Unicode-width parity, and redraw bytes are not
 /// compared.
 #[cfg(target_os = "linux")]
@@ -1567,7 +1566,6 @@ fn bash_and_sushline_paired_automatic_widenings_preserve_wrapped_prompt_prefix()
         cols: 80,
         ..initial
     };
-    let mut second_outcomes = Vec::new();
     for bash in [true, false] {
         let mut command = if bash {
             let mut command = CommandBuilder::new("bash");
@@ -1623,17 +1621,29 @@ fn bash_and_sushline_paired_automatic_widenings_preserve_wrapped_prompt_prefix()
         screen.feed(&second_frame);
         let second_rows = screen.rows_text();
         let second_cursor = screen.cursor();
+        let expected_second_rows = &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..];
+        assert_eq!(
+            &second_rows[..expected_second_rows.len()],
+            expected_second_rows,
+            "bash={bash} second frame: {output:?}"
+        );
+        assert!(
+            second_rows[expected_second_rows.len()..]
+                .iter()
+                .all(String::is_empty),
+            "bash={bash} second frame: {second_rows:?}"
+        );
+        assert_eq!(
+            second_cursor,
+            (2, 24),
+            "bash={bash} second cursor: {output:?}"
+        );
         assert_eq!(
             accepted_line(&output).as_deref(),
             Some("abcdefghijklmnop"),
             "bash={bash}: {output:?}"
         );
-        second_outcomes.push((second_rows, second_cursor));
     }
-    assert_eq!(
-        second_outcomes[0], second_outcomes[1],
-        "paired 40→80 automatic frames must agree"
-    );
 }
 
 #[test]

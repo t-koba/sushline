@@ -178,6 +178,16 @@ jobs:
           bash .github/scripts/history-import-cursor.sh
           cargo test -p sushline-history --locked --lib \
             file::tests::range_nul_truncation_counts_blank_physical_lines_in_bounds -- --exact
+      - name: Compare multiline History blank-line imports with exact p6
+        run: bash .github/scripts/history-multiline-blank.sh primary
+      - name: Upload pinned History multiline blank-line report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-multiline-blank-${{ github.sha }}
+          path: /tmp/history_multiline_blank_primary.out
+          if-no-files-found: error
+          retention-days: 14
       - name: Measure no-LF History truncation against the pinned release
         run: bash .github/scripts/readline-history-truncate.sh primary no-lf-only
       - name: Measure num-chars-to-read against the pinned release
@@ -4833,8 +4843,6 @@ jobs:
         run: bash .github/scripts/history-write-mode.sh replica
       - name: Measure History multiline imports under a limit against the pinned release
         run: bash .github/scripts/history-multiline-limit.sh replica
-      - name: Compare multiline History blank-line imports with exact p6
-        run: bash .github/scripts/history-multiline-blank.sh replica
       - name: Measure History joined imports at EOF against the pinned release
         run: bash .github/scripts/history-joined-eof.sh replica
       - name: Measure History expansion search reuse against the pinned release
@@ -5008,14 +5016,6 @@ jobs:
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-multiline-limit-replica
           path: /tmp/history_multiline_limit_replica.out
-          if-no-files-found: error
-          retention-days: 14
-      - name: Upload independent pinned history-multiline-blank report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-multiline-blank-replica
-          path: /tmp/history_multiline_blank_replica.out
           if-no-files-found: error
           retention-days: 14
       - name: Upload independent pinned history-joined-eof report

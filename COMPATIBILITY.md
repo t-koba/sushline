@@ -505,6 +505,15 @@ prompt remain on the row with matching cursor placement. These fixed ASCII-
 prelude Linux PTY cases are not a claim about Windows runtime behavior or
 shell-wide redisplay.
 
+A paired [Linux PTY fixture](readline/tests/oracle/horizontal_scroll.rs) types
+100 ASCII digits followed one byte at a time by `🙂` at 80 columns under
+`C.UTF-8`. On the pinned Bash 5.3 / Readline 8.3-p6 host (source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`), GNU's
+final screen-model row contains `🙂4�6`, 42 digits, and cursor column 43;
+Sushline's row ends in `🙂`, contains 49 digits, and cursor column 52. This
+records only that bytewise four-byte-tail fixture, not general Unicode-width
+or horizontal-scroll parity.
+
 A [Linux PTY fixture](readline/tests/oracle/display.rs) ignores `SIGWINCH`,
 resizes while the editor is active, and measures cursor geometry with an
 editor-calculated move after an external `SIGSTOP`/`SIGCONT`. On the pinned Bash

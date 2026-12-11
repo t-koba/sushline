@@ -479,6 +479,13 @@ cursor position and verifies the accepted byte against the pinned Bash/Readline
 8.3 patch-level-6 host. It covers only that fixed in-range tab stop and wrapped
 prompt. The built-in terminal sends diagnostics to stderr.
 
+A separate [paired Linux PTY fixture](readline/tests/oracle/display.rs) uses an
+empty prompt, an empty accepted line, a readiness string printed before the
+read, and a 24-by-80 terminal. On the Bash 5.3 host linked to the pinned
+Readline 8.3-p6 build, both editors emit a newline after entering the read and
+before the accepted-line marker. This covers only that newline assertion, not
+general prompt or terminal-output parity.
+
 Hosts that have already written unterminated output (for example `printf 'test'`
 without a newline) can call `Editor::set_initial_column` before the next read
 with the observed starting column. The value is one-shot and defaults to zero;

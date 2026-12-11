@@ -1484,6 +1484,67 @@ fn bound_command_replaces_shared_prefix_sgr_prompt_at_line_start_without_changin
 }
 
 #[test]
+fn bound_command_replaces_shared_prefix_sgr_prompt_mid_line_without_changing_edit_state() {
+    struct ReplaceSharedPrefixMidLine {
+        seen_line: Option<Vec<u8>>,
+        seen_point: Option<usize>,
+        seen_mark: Option<Option<usize>>,
+        seen_undo_len: Option<usize>,
+    }
+
+    impl Hooks for ReplaceSharedPrefixMidLine {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(context.command, "replace-prompt");
+            assert_eq!(context.line, b"abc");
+            assert_eq!(context.point, 2);
+            assert_eq!(context.mark, None);
+            self.seen_line = Some(context.line.to_vec());
+            self.seen_point = Some(context.point);
+            self.seen_mark = Some(context.mark);
+            self.seen_undo_len = Some(context.undo_list.len());
+            editor.set_prompt(Prompt::new("\x01\x1b[32m\x02"));
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"abc\x01\x06\x06\x0f"), bytes(b"X\r")]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "replace-prompt")
+        .unwrap();
+    let mut hooks = ReplaceSharedPrefixMidLine {
+        seen_line: None,
+        seen_point: None,
+        seen_mark: None,
+        seen_undo_len: None,
+    };
+
+    let red = Prompt::new("\x01\x1b[31m\x02");
+    let outcome = editor.read_line(red, &mut hooks).unwrap();
+    let output = editor.terminal().out.clone();
+    assert_eq!(outcome, ReadlineResult::Line(b"abXc".to_vec()));
+    assert_eq!(hooks.seen_line.as_deref(), Some(b"abc".as_slice()));
+    assert_eq!(hooks.seen_point, Some(2));
+    assert_eq!(hooks.seen_mark, Some(None));
+    assert_eq!(hooks.seen_undo_len, Some(0));
+    assert!(
+        output.contains("\x1b[32m"),
+        "shared-prefix mid-line replacement must redraw the full green SGR sequence: {output:?}"
+    );
+    assert!(
+        output.contains("\x1b[32mabc"),
+        "shared-prefix mid-line replacement must keep the edit visible: {output:?}"
+    );
+}
+
+#[test]
 fn bound_commands_save_and_restore_prompt_preserving_edit_state() {
     struct SaveRestore {
         saved: Option<SavedPrompt>,

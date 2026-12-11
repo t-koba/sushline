@@ -2,7 +2,7 @@
 //! viewport; indicators replace cells, rather than being added to its width.
 
 use crate::buffer::bytes_lossless;
-use crate::width::char_width;
+use crate::width::{advance_cell, char_width};
 use std::ops::Range;
 
 #[derive(Debug, Clone, Default)]
@@ -185,6 +185,58 @@ impl DisplayLine {
         self.point_bytes = 0;
         self.prompt_bytes = 0;
         self.append(replacement);
+    }
+
+    /// Unwrapped absolute column where the buffer starts when this prompt
+    /// is drawn from `origin` on a `columns` display.
+    ///
+    /// Per-cell widths preserve explicitly hidden spans at zero width while
+    /// unmarked escapes keep their logical columns; a prompt TAB moves to
+    /// the next stop without wrapping and explicit CR/LF restart at column
+    /// zero. A wide cell that cannot fit at the origin wraps before the
+    /// glyph, so the base agrees with the frame measurement.
+    pub(crate) fn buffer_base_from_origin(
+        &self,
+        origin: usize,
+        columns: usize,
+        tab_interval: usize,
+    ) -> usize {
+        let columns = columns.max(1);
+        let tab_interval = tab_interval.max(1);
+        let mut row = 0usize;
+        let mut col = if self.prefix.is_empty() {
+            origin.min(columns.saturating_sub(1))
+        } else {
+            0
+        };
+        let mut pending_wrap = false;
+        for unit in &self.units {
+            if unit.text.contains(['\r', '\n']) {
+                row = 0;
+                col = 0;
+                pending_wrap = false;
+                continue;
+            }
+            // A prompt TAB moves to the next stop without wrapping; realize
+            // a deferred wide wrap first, like terminal output measurement.
+            if !unit.hidden && unit.text == "\t" {
+                if pending_wrap {
+                    row = row.saturating_sub(1);
+                    col = columns - 1;
+                    pending_wrap = false;
+                }
+                col = ((col / tab_interval) + 1) * tab_interval;
+                col = col.min(columns - 1);
+                continue;
+            }
+            let (added, next) = advance_cell(col, unit.width, columns);
+            row += added;
+            col = next;
+            if unit.width > 0 {
+                pending_wrap = col == 0;
+            }
+        }
+        row * columns + col
     }
 
     /// The prompt bytes represented by this display line.

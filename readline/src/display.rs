@@ -152,23 +152,20 @@ where
         )
     }
 
-    /// Buffer start column for cursor math: the first prompt row starts at
-    /// the origin, but a prompt row after an explicit newline or CR starts
-    /// at column zero.
+    /// Buffer start column for cursor math from the owning prompt geometry.
+    /// Per-cell widths preserve explicitly hidden spans while keeping the
+    /// existing TAB and CR/LF behavior; a wide cell that cannot fit at the
+    /// origin wraps before the glyph.
     pub(crate) fn buffer_base_column(
         &self,
         state: &EditorState,
-        prompt: &str,
-        prompt_width: usize,
+        line: &horizontal::DisplayLine,
     ) -> usize {
-        // Check for real control characters without escape confusion.
-        let has_newline = prompt.as_bytes().contains(&b'\n');
-        let has_cr = prompt.as_bytes().contains(&b'\r');
-        if has_newline || has_cr {
-            prompt_width
-        } else {
-            self.origin_column(state).saturating_add(prompt_width)
-        }
+        line.buffer_base_from_origin(
+            self.origin_column(state),
+            self.tracked_terminal_columns(state),
+            self.terminal.tab_stop_interval() as usize,
+        )
     }
 
     fn prompt_geometry_width(
@@ -228,8 +225,8 @@ where
     }
 
     pub(super) fn current_buffer_base_column(&self, state: &EditorState) -> usize {
-        let (prompt, width) = self.effective_prompt(state);
-        self.buffer_base_column(state, &prompt, width)
+        let (_, _, line) = self.effective_prompt_with_geometry(state);
+        self.buffer_base_column(state, &line)
     }
 
     /// Seed display geometry for a prompt the host has already written.
@@ -250,52 +247,59 @@ where
     }
 
     pub(crate) fn effective_prompt(&self, state: &EditorState) -> (String, usize) {
+        let (prompt, width, _) = self.effective_prompt_with_geometry(state);
+        (prompt, width)
+    }
+
+    fn effective_prompt_with_geometry(
+        &self,
+        state: &EditorState,
+    ) -> (String, usize, horizontal::DisplayLine) {
         if let Some((prompt, extra)) = active_search_prompt(state) {
             let width = last_line_width(&prompt) + extra;
-            return (prompt, width);
+            let geometry = horizontal_search_prompt_line(&prompt);
+            return (prompt, width, geometry);
         }
         if let Some(search) = state.search.non_incremental_search.as_ref() {
             let (prompt, extra) = search.prompt_text();
             let width = last_line_width(&prompt) + extra;
-            return (prompt, width);
+            let geometry = horizontal_search_prompt_line(&prompt);
+            return (prompt, width, geometry);
         }
         if let Some(prompt) =
             named_command_prompt(state, self.flag(BoolVariable::MarkModifiedLines))
         {
             let width = self.prompt_geometry_width(state, &prompt, last_line_width(&prompt));
-            return (prompt, width);
+            let mut geometry = horizontal::DisplayLine::default();
+            geometry.push_prompt_text(&prompt);
+            return (prompt, width, geometry);
         }
         if let Some(indicator) = numeric_arg_indicator(state) {
             // GNU Readline draws the pending argument in place of the whole
             // prompt, so the mode indicator and the decorations go with it.
             let width = visible_width(&indicator);
-            return (indicator, width);
+            let mut geometry = horizontal::DisplayLine::default();
+            geometry.push_prompt_text(&indicator);
+            return (indicator, width, geometry);
         }
         if let Some(message) = state.display.message.as_ref() {
             // Replace only visible prompt text on the current row. Retaining
             // hidden terminal controls prevents earlier-line styling from
             // leaking when its reset is in the replaced prompt segment.
-            let width = message.width();
-            let mut prompt = self.prompt_line(state);
-            prompt.replace_prompt_text(message.horizontal_line());
-            let prompt = prompt.rendered_text();
-            let width = self.prompt_geometry_width(state, &prompt, width);
-            return (prompt, width);
+            let mut geometry = self.prompt_line(state).0;
+            geometry.replace_prompt_text(message.horizontal_line());
+            let prompt = geometry.rendered_text();
+            let width = self.prompt_geometry_width(state, &prompt, message.width());
+            return (prompt, width, geometry);
         }
-        let mode = self.mode_prompt();
-        let decorations = self.prompt_decorations(state);
-        let prefix_width = mode.width() + last_line_width(&decorations);
-        let prompt = format!(
-            "{}{decorations}{}",
-            mode.visible(),
-            crate::buffer::escape_raw_marker(state.prompt.visible())
-        );
-        let prompt_width = self.prompt_geometry_width(
+        let (geometry, prefix_width) = self.prompt_line(state);
+        let prompt = geometry.rendered_text();
+        let width = self.prompt_geometry_width(
             state,
             &prompt,
             state.prompt.width_after_prefix(prefix_width),
         );
-        (prompt, prompt_width)
+        (prompt, width, geometry)
     }
 
     fn prompt_decorations(&self, state: &EditorState) -> String {
@@ -312,13 +316,16 @@ where
         decorations
     }
 
-    fn prompt_line(&self, state: &EditorState) -> horizontal::DisplayLine {
+    fn prompt_line(&self, state: &EditorState) -> (horizontal::DisplayLine, usize) {
         // Parse the raw mode Prompt separately, just like the normal Prompt:
         // marker-stripped output loses the hidden spans' cell annotations.
-        let mut line = self.mode_prompt().horizontal_line();
-        line.push_prompt_text(&self.prompt_decorations(state));
+        let mode = self.mode_prompt();
+        let decorations = self.prompt_decorations(state);
+        let prefix_width = mode.width() + last_line_width(&decorations);
+        let mut line = mode.horizontal_line();
+        line.push_prompt_text(&decorations);
         line.append(state.prompt.horizontal_line());
-        line
+        (line, prefix_width)
     }
 
     fn horizontal_prompt(&self, state: &EditorState) -> horizontal::DisplayLine {
@@ -331,7 +338,7 @@ where
             line.push_prompt_text(&indicator);
             return line;
         }
-        let mut line = self.prompt_line(state);
+        let mut line = self.prompt_line(state).0;
         if let Some(message) = state.display.message.as_ref() {
             line.replace_prompt_text(message.horizontal_line());
         }
@@ -501,7 +508,7 @@ where
             self.terminal.clear_to_screen_end()?;
         }
         self.terminal.move_to_column(origin as u16)?;
-        let (prompt, prompt_width) = self.effective_prompt(state);
+        let (prompt, _, geometry) = self.effective_prompt_with_geometry(state);
         let columns = self.tracked_terminal_columns(state);
         // GNU non-incremental search (emacs `:` and vi `/`/`?`, patch 0
         // Bash 5.3 PTY oracle) replaces the line with the search prompt
@@ -574,10 +581,11 @@ where
             ));
             hint.suffix
         });
+        let base = self.buffer_base_column(state, &geometry);
         self.draw_visible_line(
             state,
             &prompt,
-            prompt_width,
+            base,
             columns,
             &highlights,
             hint_suffix.as_deref().unwrap_or_default(),
@@ -595,7 +603,7 @@ where
         &mut self,
         state: &mut EditorState,
         prompt: &str,
-        prompt_width: usize,
+        base: usize,
         columns: usize,
         highlights: &[HighlightSpan],
         suffix: &[u8],
@@ -603,7 +611,6 @@ where
         let display_buffer = state.buffer.display_buffer(suffix);
         let options = self.render_options();
         let origin = self.origin_column(state);
-        let base = self.buffer_base_column(state, prompt, prompt_width);
         if self.flag(BoolVariable::HorizontalScrollMode) {
             let mut line = self.horizontal_prompt(state);
             let buffer = display_buffer.horizontal_line(state.mark, options, base, highlights);
@@ -1014,11 +1021,11 @@ where
         let Some(match_pos) = state.buffer.matching_open_paren_before_point() else {
             return Ok(());
         };
-        let (prompt, prompt_width) = self.effective_prompt(state);
+        let (prompt, prompt_width, geometry) = self.effective_prompt_with_geometry(state);
         let size = self.tracked_terminal_size(state);
         let columns = size.columns as usize;
         let origin = self.origin_column(state);
-        let base = self.buffer_base_column(state, &prompt, prompt_width);
+        let base = self.buffer_base_column(state, &geometry);
         if self.flag(BoolVariable::HorizontalScrollMode) {
             // Self-insert calls blink before its ordinary redisplay. First
             // update the horizontal viewport so the mapping and the screen

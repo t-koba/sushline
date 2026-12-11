@@ -159,6 +159,20 @@ fn the_numeric_argument_indicator_is_drawn_until_the_argument_is_consumed() {
     );
 }
 
+/// A wide prompt glyph that cannot fit at the origin wraps before the glyph.
+#[test]
+fn wide_prompt_wraps_before_using_the_nonzero_origin_buffer() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 8;
+    line.set_initial_column(7);
+
+    line.read_line(Prompt::new("界"), &mut ()).unwrap();
+
+    assert_eq!(line.terminal.moved_columns.first(), Some(&7));
+    assert_eq!(line.terminal.moved_columns.last(), Some(&2));
+}
+
 /// Host-supplied starting columns keep unterminated output on the first row.
 ///
 /// With a nonzero origin the first render moves to that column instead of
@@ -236,17 +250,37 @@ fn a_new_display_frame_resets_the_initial_column() {
 }
 
 #[test]
-fn prompt_base_column_includes_the_origin_without_newlines() {
-    let line = Editor::new(
+fn prompt_base_column_uses_actual_prompt_cell_geometry() {
+    let mut line = Editor::new(
         Config::default(),
         MemoryTerminal::with_events(Vec::new()),
         History::new(),
     );
     let mut state = EditorState::new(Prompt::new("P> "), None);
     state.display.initial_column = 4;
-    assert_eq!(line.buffer_base_column(&state, "P> ", 3), 7);
+    let geometry = Prompt::new("P> ").horizontal_line();
+    assert_eq!(line.buffer_base_column(&state, &geometry), 7);
     assert_eq!(line.current_buffer_base_column(&state), 7);
 
-    // A row after an explicit newline starts at column zero.
-    assert_eq!(line.buffer_base_column(&state, "a\nb", 1), 1);
+    // A row after an explicit CR/LF starts at column zero. A tab uses the
+    // terminal's stop from the host-observed origin.
+    let newline = Prompt::new("a\nb").horizontal_line();
+    assert_eq!(line.buffer_base_column(&state, &newline), 1);
+    let carriage_return = Prompt::new("a\rb").horizontal_line();
+    assert_eq!(line.buffer_base_column(&state, &carriage_return), 1);
+    let tab = Prompt::new("\t").horizontal_line();
+    assert_eq!(line.buffer_base_column(&state, &tab), 8);
+
+    // A wide prompt cell that cannot fit at the origin moves the edit point
+    // past the skipped margin cell on the next row.
+    line.terminal.columns = 8;
+    state.display.initial_column = 7;
+    let wide = Prompt::new("界").horizontal_line();
+    assert_eq!(line.buffer_base_column(&state, &wide), 10);
+
+    // Explicitly hidden spans stay at zero width for cursor math.
+    let hidden = Prompt::new("\x01hidden\x02M").horizontal_line();
+    line.terminal.columns = 80;
+    state.display.initial_column = 0;
+    assert_eq!(line.buffer_base_column(&state, &hidden), 1);
 }

@@ -3054,6 +3054,121 @@ pub(super) fn run_pty_automatic_resize_frames(
     )
 }
 
+/// Captures two consecutive automatic resize redisplay frames without
+/// intervening edits.
+///
+/// The driver types `partial`, widens `initial` to `first` and then to
+/// `second` back-to-back, waiting only for the typed suffix to reappear after
+/// each SIGWINCH. Only after the second automatic redisplay does it send the
+/// Ctrl-G/BEL barrier, so the two frames split at the second resize with no
+/// redraw or edit between them. The accepted-line marker confirms Enter
+/// reached the editor after the barrier.
+#[cfg(target_os = "linux")]
+pub(super) fn run_pty_paired_automatic_resize_frames(
+    mut command: CommandBuilder,
+    prompt: &str,
+    partial: &[u8],
+    initial: PtySize,
+    first: PtySize,
+    second: PtySize,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>, String) {
+    require_oracle_host();
+    command.env("TERM", "xterm-256color");
+    command.cwd("/");
+    let mut session = PtySession::spawn(command, initial);
+    let deadline = Instant::now() + PTY_HANG_BOUND;
+    let input_suffix = unique_suffix(partial);
+    assert!(
+        find_bytes(prompt.as_bytes(), input_suffix).is_none()
+            && find_bytes(prompt.as_bytes(), b"SUSHLINE_ACCEPTED:").is_none()
+            && find_bytes(partial, b"SUSHLINE_ACCEPTED:").is_none(),
+        "resize prompt/input must not synchronize on the input suffix or accepted marker"
+    );
+    let mut output = Vec::new();
+    let mut input_start = 0;
+    let mut first_start = 0;
+    let mut second_start = 0;
+    let mut barrier_start = 0;
+    let mut frames: Option<(Vec<u8>, Vec<u8>)> = None;
+    #[derive(Debug)]
+    enum Stage {
+        Prompt,
+        InitialInput,
+        AutomaticFirst,
+        AutomaticSecond,
+        Barrier,
+        Accepted,
+    }
+    let mut stage = Stage::Prompt;
+    while Instant::now() < deadline {
+        match session.read(deadline.saturating_duration_since(Instant::now())) {
+            PtyOutput::Chunk(chunk) => output.extend_from_slice(&chunk),
+            PtyOutput::Timeout | PtyOutput::Closed => break,
+        }
+        match stage {
+            Stage::Prompt if find_bytes(&output, prompt.as_bytes()).is_some() => {
+                input_start = output.len();
+                session.write(partial);
+                stage = Stage::InitialInput;
+            }
+            Stage::InitialInput
+                if contains_bytes_ignoring_carriage_returns(
+                    &output[input_start..],
+                    input_suffix,
+                ) =>
+            {
+                first_start = output.len();
+                session.master.resize(first).expect("resize active PTY");
+                stage = Stage::AutomaticFirst;
+            }
+            Stage::AutomaticFirst
+                if contains_bytes_ignoring_carriage_returns(
+                    &output[first_start..],
+                    input_suffix,
+                ) =>
+            {
+                second_start = output.len();
+                session.master.resize(second).expect("resize active PTY");
+                stage = Stage::AutomaticSecond;
+            }
+            Stage::AutomaticSecond
+                if contains_bytes_ignoring_carriage_returns(
+                    &output[second_start..],
+                    input_suffix,
+                ) =>
+            {
+                barrier_start = output.len();
+                session.write(b"\x07");
+                stage = Stage::Barrier;
+            }
+            Stage::Barrier => {
+                if let Some(frame) = checkpoint_before_bell_raw(&mut output, barrier_start) {
+                    let first_frame = frame[first_start..second_start].to_vec();
+                    let second_frame = frame[second_start..].to_vec();
+                    frames = Some((first_frame, second_frame));
+                    session.write(b"\r");
+                    stage = Stage::Accepted;
+                }
+            }
+            Stage::Accepted if stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:") => break,
+            _ => {}
+        }
+    }
+    session.finish();
+    assert!(
+        stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:"),
+        "paired automatic resize PTY stopped at {stage:?}: {:?}",
+        lossy_output(&output)
+    );
+    let (first_frame, second_frame) = frames.expect("paired automatic resize barrier");
+    (
+        output[..first_start].to_vec(),
+        first_frame,
+        second_frame,
+        lossy_output(&output),
+    )
+}
+
 #[cfg(target_os = "linux")]
 fn resize_screen_contains_input_suffix(frame: &[u8], size: PtySize, suffix: &[u8]) -> bool {
     let suffix = std::str::from_utf8(suffix).expect("resize suffix is ASCII");

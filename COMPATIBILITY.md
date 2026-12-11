@@ -1230,8 +1230,13 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   `(2, 24)` on both editors against the pinned p6 host (source SHA-256
   `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`); it also
   checks the accepted line and skips without evidence on Readline 8.2. A second
+  paired fixture captures two consecutive automatic SIGWINCH frames (12→40 then
+  40→80 columns) for the same prompt and input with no intervening edits: the
+  first frame pins the same 12→40 rows and cursor, while the second frame only
+  asserts paired agreement between the editors with identical accepted input
+  and no fixed row expectation, against the same pinned p6 host. A third
   paired fixture checks the single-widening explicit-redraw rows
-  `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at `(1, 24)`, and a third
+  `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at `(1, 24)`, and a fourth
   applies two resizes (12→40→12 columns) to the same prompt and compares the
   final explicit-redraw rows and cursor. Ordinary host-supplied `Resize`
   events keep the existing full redraw. These fixed prompt/input width cases

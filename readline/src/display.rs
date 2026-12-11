@@ -198,8 +198,10 @@ where
 
     /// Redraw only the rows after the last explicit prompt newline after a
     /// signal-origin automatic widening, leaving earlier wrapped prompt rows
-    /// on the screen like GNU Readline 8.3-p6 does for the pinned 12→40
-    /// wrapped-prompt frame. Returns true when the partial frame was written.
+    /// on the screen like GNU Readline 8.3-p6 does for the pinned wrapped-prompt
+    /// frames. The settled physical prefix is derived from the cursor row so
+    /// consecutive widens keep the rows rendered at the original width.
+    /// Returns true when the partial frame was written.
     ///
     /// The explicit full-redraw paths (`update_read_screen_size`, Ctrl-L) and
     /// ordinary host-supplied `Resize` events keep reflowing the whole prompt;
@@ -234,10 +236,11 @@ where
         };
         let prefix = &prompt[..=newline];
         let tail_prompt = &prompt[newline + 1..];
+        let tab_interval = (self.terminal.tab_stop_interval() as usize).max(1);
         let old_prefix_rows = measured_rows_for_output_with_tab_interval_from(
             prefix,
             old_columns,
-            (self.terminal.tab_stop_interval() as usize).max(1),
+            tab_interval,
             origin,
         )
         .0;
@@ -249,6 +252,30 @@ where
         let (highlights, hint_suffix) = self.highlighted_hint_suffix(state, true);
         let suffix = hint_suffix.as_deref().unwrap_or_default();
         let base = self.buffer_base_column(state, &geometry);
+        let base_old = geometry.buffer_base_from_origin(origin, old_columns, tab_interval);
+        // The physical prompt prefix survives earlier automatic widens: the
+        // screen still shows the rows rendered at the original width, not a
+        // reflow at the intermediate width. Derive the settled prefix from
+        // the cursor row and the tail-local cursor row at the old width so
+        // consecutive widens keep the same physical rows; the reflowed prefix
+        // at the intermediate width would be smaller.
+        let old_tail = self.prepare_wrapped_buffer_frame(
+            state,
+            tail_prompt,
+            base_old,
+            old_columns,
+            &highlights,
+            suffix,
+        );
+        let old_tail_point = old_tail.point_row as u16;
+        if old_tail_point > old_cursor_row {
+            return Ok(false);
+        }
+        let physical_prefix = old_cursor_row.saturating_sub(old_tail_point);
+        if physical_prefix == 0 {
+            return Ok(false);
+        }
+        let physical_prefix = physical_prefix.max(old_prefix_rows);
         let tail = self.prepare_wrapped_buffer_frame(
             state,
             tail_prompt,
@@ -262,14 +289,14 @@ where
         if tail.measured_rows != tail.last_row as u16 {
             return Ok(false);
         }
-        let rows_to_tail = old_cursor_row.saturating_sub(old_prefix_rows);
+        let rows_to_tail = old_cursor_row.saturating_sub(physical_prefix);
         if rows_to_tail > 0 {
             self.terminal.move_up(rows_to_tail)?;
         }
         self.terminal.move_to_column(0)?;
         self.terminal.clear_to_screen_end()?;
         self.terminal.move_to_column(0)?;
-        self.emit_wrapped_buffer_frame(state, &tail, old_prefix_rows)?;
+        self.emit_wrapped_buffer_frame(state, &tail, physical_prefix)?;
         state.display.has_rendered_frame = true;
         state.display.line_hint = hint_suffix.map(|suffix| RenderedLineHint {
             source_line: state.buffer.as_bytes().to_vec(),

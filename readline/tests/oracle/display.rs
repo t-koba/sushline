@@ -1523,6 +1523,119 @@ fn bash_and_sushline_automatic_widening_keeps_wrapped_prompt_rows() {
     }
 }
 
+/// Paired automatic 12→40→80 SIGWINCH frames keep GNU Readline 8.3-p6's
+/// prior wrapped-prompt rows without intervening edits, pinned to the p6
+/// source SHA-256
+/// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
+/// The first frame pins the measured rows (`LONGPROMPT01`/`2`) and cursor
+/// `(2, 24)` already covered by the single-widening case; the second frame
+/// only asserts paired agreement between the editors and identical accepted
+/// input, without a fixed row expectation. This paired sequence covers only
+/// that fixed prompt and input at those widths; it is not general
+/// automatic-resize or Unicode-width parity, and redraw bytes are not
+/// compared.
+#[cfg(target_os = "linux")]
+#[test]
+fn bash_and_sushline_paired_automatic_widenings_preserve_wrapped_prompt_prefix() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+    use super::screen::Screen;
+    use portable_pty::{CommandBuilder, PtySize};
+
+    require_oracle_host();
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the wrapped-prompt fixture requires GNU Readline 8.3");
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("paired automatic wrapped-prompt resize root");
+    let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
+    let path = root.path().join("inputrc");
+    std::fs::write(&path, inputrc).expect("write resize inputrc");
+    let prompt = "LONGPROMPT012\n3456789>";
+    let initial = PtySize {
+        rows: 8,
+        cols: 12,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let first = PtySize {
+        cols: 40,
+        ..initial
+    };
+    let second = PtySize {
+        cols: 80,
+        ..initial
+    };
+    let mut second_outcomes = Vec::new();
+    for bash in [true, false] {
+        let mut command = if bash {
+            let mut command = CommandBuilder::new("bash");
+            command.args([
+                "--noprofile",
+                "--norc",
+                "-i",
+                "-c",
+                "IFS= read -r -e -p \"$PROBE_PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
+            ]);
+            command.env("PROBE_PROMPT", prompt);
+            command
+        } else {
+            let mut command = sushline_harness_command();
+            command.env("SUSHLINE_INPUTRC", inputrc);
+            command.env("SUSHLINE_PROMPT", prompt);
+            command.env("SUSHLINE_HISTORY", "");
+            command
+        };
+        command.env("INPUTRC", path.to_str().expect("inputrc path"));
+        command.env("HOME", root.path());
+        command.env("HISTFILE", root.path().join("history"));
+        command.env("LC_ALL", "C");
+        command.env_remove("COLUMNS");
+        command.env_remove("LINES");
+        let (initial_frame, first_frame, second_frame, output) =
+            run_pty_paired_automatic_resize_frames(
+                command,
+                "3456789>",
+                b"abcdefghijklmnop",
+                initial,
+                first,
+                second,
+            );
+        let mut screen = Screen::new(8, 12);
+        screen.feed(&initial_frame);
+        screen.resize(40);
+        screen.feed(&first_frame);
+        let first_rows = screen.rows_text();
+        let first_cursor = screen.cursor();
+        let expected_first_rows = &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..];
+        assert_eq!(
+            &first_rows[..expected_first_rows.len()],
+            expected_first_rows,
+            "bash={bash} first frame: {output:?}"
+        );
+        assert_eq!(
+            first_cursor,
+            (2, 24),
+            "bash={bash} first cursor: {output:?}"
+        );
+        screen.resize(80);
+        screen.feed(&second_frame);
+        let second_rows = screen.rows_text();
+        let second_cursor = screen.cursor();
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some("abcdefghijklmnop"),
+            "bash={bash}: {output:?}"
+        );
+        second_outcomes.push((second_rows, second_cursor));
+    }
+    assert_eq!(
+        second_outcomes[0], second_outcomes[1],
+        "paired 40→80 automatic frames must agree"
+    );
+}
+
 #[test]
 fn screen_tab_clamps_to_the_right_margin_without_an_in_range_stop() {
     use super::screen::Screen;

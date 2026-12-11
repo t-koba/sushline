@@ -648,6 +648,12 @@ not change caller handlers, `SIG_IGN`, hook-only reports, or literal Ctrl-C byte
 - [`COMPATIBILITY.md`](https://github.com/t-koba/sushline/blob/main/COMPATIBILITY.md): baseline and scope.
 - [`DESIGN.md`](https://github.com/t-koba/sushline/blob/main/DESIGN.md): structure and embedding API.
 
+## Requirements
+
+Requires Rust 1.89 or later (history uses `std::fs::File::lock`/`unlock`,
+stabilized in 1.89.0). CI enforces this minimum with the `ci / msrv` job
+on toolchain 1.89.0.
+
 ## Testing
 
 `cargo test --workspace` runs the unit tests and the PTY oracle suite. The
@@ -668,13 +674,15 @@ CI runs the following checks by event:
 
 | Event | Checks and evidence |
 | --- | --- |
-| Push to a non-`mizu` branch or tag, or a pull request | `ci / check`, `ci / oracle`, and `ci / windows-terminal`; required full-file late-timestamp comparison artifact. Upstream-only measurements and the replica job are skipped. |
-| Manual dispatch with `refresh_upstream_measurements: false` (default) | The same three jobs and artifact as a push/PR. |
-| Manual dispatch with `refresh_upstream_measurements: true` | `ci / check`, `ci / oracle` (including upstream primary measurements), `ci / windows-terminal`, and `ci / oracle-measurements-replica`; required comparison, primary measurement, and replica report artifacts, plus primary/replica agreement checks. |
+| Push to a non-`mizu` branch or tag, or a pull request | `ci / check`, `ci / msrv`, `ci / oracle`, and `ci / windows-terminal`; required full-file late-timestamp comparison artifact. Upstream-only measurements and the replica job are skipped. |
+| Manual dispatch with `refresh_upstream_measurements: false` (default) | The same four jobs and artifact as a push/PR. |
+| Manual dispatch with `refresh_upstream_measurements: true` | `ci / check`, `ci / msrv`, `ci / oracle` (including upstream primary measurements), `ci / windows-terminal`, and `ci / oracle-measurements-replica`; required comparison, primary measurement, and replica report artifacts, plus primary/replica agreement checks. |
 
 For every workflow event, `ci / check` runs formatting, Clippy, and the
-non-oracle workspace tests. `ci / windows-terminal` runs Clippy on the readline
-library and compiles all workspace targets without default features, then
+non-oracle workspace tests, while `ci / msrv` repeats those tests and
+compile-checks the WASI and Windows library targets on toolchain 1.89.0.
+`ci / windows-terminal` runs Clippy on the readline library and compiles
+all workspace targets without default features, then
 exercises focused filename stat-path and directory rewrites, host-driven
 session input, home and tilde-path resolution, default history paths from
 Windows profiles, native console behavior,

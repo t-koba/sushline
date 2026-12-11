@@ -82,6 +82,27 @@ jobs:
         env:
           SUSHLINE_REQUIRE_NAMED_USER_INCLUDE_TEST: "1"
 
+  # The minimum supported Rust version (MSRV) is 1.89, required by
+  # `std::fs::File::lock`/`unlock` (stabilized in 1.89.0). This job pins
+  # toolchain 1.89.0 through the same action revision as the stable jobs
+  # and repeats the no-default-features workspace tests plus the configured
+  # wasm32-wasip1 library check, so a newer stable-only language or
+  # dependency feature fails here first.
+  msrv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # 1.89.0
+        with:
+          toolchain: 1.89.0
+          targets: wasm32-wasip1,x86_64-pc-windows-gnu
+      - run: cargo test --workspace --locked --no-default-features
+      - name: Compile the no-locale fallback for WASI
+        run: cargo check -p sushline-readline --lib --no-default-features --locked --target wasm32-wasip1
+      - name: Compile the Windows library at MSRV
+        run: cargo check -p sushline-readline --lib --no-default-features --locked --target x86_64-pc-windows-gnu
+
   windows-terminal:
     runs-on: windows-2025
     timeout-minutes: 30

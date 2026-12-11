@@ -107,6 +107,17 @@ REPLICA_COMPARISON_PREFIXES = (
     "diff -u ",
     'if observations(primary, b"primary") != observations(replica, b"replica"):',
 )
+# The honest minimum Rust version: history uses `std::fs::File::lock`/`unlock`
+# (stabilized in 1.89.0), so the MSRV job pins toolchain 1.89.0 through the
+# same action revision as the stable jobs and preserves WASI and Windows builds.
+MSRV_TOOLCHAIN = "1.89.0"
+RUST_TOOLCHAIN_PIN = "dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec"
+CHECKOUT_PIN = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+MSRV_TEST_RUN = "cargo test --workspace --locked --no-default-features"
+MSRV_WASI_RUN = "cargo check -p sushline-readline --lib --no-default-features --locked --target wasm32-wasip1"
+MSRV_WASI_NAME = "Compile the no-locale fallback for WASI"
+MSRV_WINDOWS_RUN = "cargo check -p sushline-readline --lib --no-default-features --locked --target x86_64-pc-windows-gnu"
+MSRV_WINDOWS_NAME = "Compile the Windows library at MSRV"
 
 
 def require(condition, message):
@@ -158,6 +169,33 @@ def require_replica_comparison(text, name):
             f"Expected one primary/replica comparison command: {name}")
 
 
+def check_msrv(text, job, blocks, steps):
+    # The MSRV job pins toolchain 1.89.0 (File::lock/unlock) through the same
+    # action revision as the stable jobs and preserves the WASI target check.
+    require(len(steps) == 5, "Expected five MSRV steps")
+    require(steps[0].get("uses") == CHECKOUT_PIN,
+            "MSRV checkout must use the pinned checkout action")
+    require(steps[1].get("uses") == RUST_TOOLCHAIN_PIN,
+            "MSRV job must use the pinned toolchain action")
+    with_fields = fields(blocks[1][1:], 10)
+    require(with_fields.get("toolchain") == MSRV_TOOLCHAIN,
+            "MSRV job must select toolchain 1.89.0")
+    require(with_fields.get("targets") == "wasm32-wasip1,x86_64-pc-windows-gnu",
+            "MSRV job must preserve the WASI and Windows targets")
+    require("components" not in with_fields,
+            "MSRV job must not install stable-only components")
+    require(steps[2].get("run") == MSRV_TEST_RUN,
+            "MSRV job must repeat the no-default-features workspace tests")
+    require(steps[3].get("name") == MSRV_WASI_NAME,
+            "MSRV job must preserve the target-specific WASI check")
+    require(steps[3].get("run") == MSRV_WASI_RUN,
+            "MSRV job must preserve the target-specific WASI check")
+    require(steps[4].get("name") == MSRV_WINDOWS_NAME,
+            "MSRV job must compile the Windows library")
+    require(steps[4].get("run") == MSRV_WINDOWS_RUN,
+            "MSRV job must compile the Windows library at the minimum version")
+
+
 def check_routes(text):
     lines = [line.split(" #", 1)[0].rstrip() for _, line in workflow_lines(text)]
     # Fail closed on alternate YAML spellings rather than pretending to parse YAML.
@@ -176,8 +214,9 @@ def check_routes(text):
     require(len(job_roots) == 1, "Expected one jobs mapping")
     jobs = sections(job_roots[0][1:], r"  [\w-]+:")
     require([job[0] for job in jobs] == [
-        "  check:", "  windows-terminal:", "  oracle:", "  oracle-measurements-replica:",
-    ], "Preserve ordinary jobs and the fresh-runner replica")
+        "  check:", "  msrv:", "  windows-terminal:", "  oracle:",
+        "  oracle-measurements-replica:",
+    ], "Preserve ordinary jobs, the MSRV job and the fresh-runner replica")
     for job in jobs:
         name = job[0].strip(": ")
         config = fields(job[1:], 4)
@@ -205,7 +244,9 @@ def check_routes(text):
             if "actions/upload-artifact@" in step.get("uses", ""):
                 require(fields(block[1:], 10).get("if-no-files-found") == "error",
                         f"Missing reports must fail: {step.get('name')}")
-        if name == "oracle":
+        if name == "msrv":
+            check_msrv(text, job, blocks, steps)
+        elif name == "oracle":
             # Contract counts, not a second inventory of measurement step names.
             require(sum(step.get("if") == REFRESH_IF for step in steps) == 54,
                     "Expected 54 opt-in primary measurement/report steps")
@@ -237,6 +278,21 @@ def check_routes(text):
                     "Expected each required replica agreement check once and unconditionally")
             for step in agreements:
                 require_replica_comparison(text, step["name"])
+    # The stable jobs keep the pinned stable toolchain action, while the MSRV
+    # job pins toolchain 1.89.0 through the same action revision and preserves
+    # the target-specific WASI check in both check and msrv.
+    require(text.count(RUST_TOOLCHAIN_PIN + " # stable") == 3,
+            "Stable jobs must keep the pinned stable toolchain action")
+    require(text.count(RUST_TOOLCHAIN_PIN + " # " + MSRV_TOOLCHAIN) == 1,
+            "MSRV job must pin toolchain 1.89.0 through the stable action revision")
+    require(text.count("toolchain: " + MSRV_TOOLCHAIN) == 1,
+            "MSRV job must select toolchain 1.89.0")
+    require(text.count(MSRV_WASI_RUN) == 2,
+            "Preserve the target-specific WASI check in check and msrv")
+    require(text.count(MSRV_WINDOWS_RUN) == 1,
+            "Preserve the MSRV Windows target compile check")
+    require("1.85.0" not in text,
+            "MSRV job must not reference toolchain 1.85.0")
     # The mixed block stays ordinary; only its raw GNU probes are opt-in.
     require(text.count('          if [ "' + REFRESH_IF + '" = true ]; then\n') == 1,
             "Preserve the mixed full-file raw-probe refresh gate")
@@ -405,6 +461,18 @@ def route_self_test(text):
         ("          if-no-files-found: error", "          if-no-files-found: warn", "Missing reports"),
         ("          ref: ${{ github.sha }}", "          ref: alpha", "github.sha"),
         ("    needs: oracle", "    needs: oracle\n    needs: check", "Duplicate workflow key"),
+        ("  msrv:\n", "  msrv-old:\n", "MSRV job"),
+        ("toolchain: 1.89.0", "toolchain: 1.85.0", "MSRV job must select"),
+        (RUST_TOOLCHAIN_PIN + " # 1.89.0", RUST_TOOLCHAIN_PIN + " # 1.89.1",
+         "MSRV job must pin"),
+        (RUST_TOOLCHAIN_PIN + " # stable", RUST_TOOLCHAIN_PIN + " # pinned",
+         "Stable jobs must keep"),
+        (MSRV_WASI_RUN, "cargo check -p sushline-readline --lib --locked",
+         "WASI"),
+        ("targets: wasm32-wasip1,x86_64-pc-windows-gnu", "targets: wasm32-wasip1",
+         "WASI and Windows targets"),
+        (MSRV_WINDOWS_RUN, "cargo check -p sushline-readline --lib --locked",
+         "Windows"),
     )
     for old, new, diagnostic in mutations:
         require(old in text, f"Missing mutation target: {old}")

@@ -2852,6 +2852,8 @@ fn forward_isearch_selects_the_saved_draft_after_history() {
     for (keys, expected, bells) in [
         (b"czz\x10\x01\x13cz\0\nX\r".as_slice(), "cXzz", 1),
         (b"czz\x10\x01\x13cz\nX\r", "Xczz", 0),
+        (b"czz\x10\x01\x13cz\x12z\nX\r", "Xczz", 0),
+        (b"czz\x10\x01\x13cz\x12\x12\nX\r", "Xczz", 1),
         (b"czz\x10\x13c\nX\r", "Xczz", 0),
         (b"czz\x10\x01\x13c\x13\nX\r", "Xczz", 0),
         (b"czcz\x10\x01\x13cz\x13\x7f\nX\r", "czXcz", 0),
@@ -2867,6 +2869,22 @@ fn forward_isearch_selects_the_saved_draft_after_history() {
         assert_eq!(
             incremental_search_result(&["abc"], terminal),
             (expected.as_bytes().to_vec(), bells),
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn reversing_forward_isearch_checks_the_current_draft_before_history() {
+    for (keys, expected) in [
+        (b"czz\x10\x01\x13cz\x12z\nX\r".as_slice(), "Xczz"),
+        (b"czz\x10\x01\x13cz\x12\x12\nX\r", "old Xczz"),
+        (b"cz czz\x10\x01\x13cz\x12z\nX\r", "old Xczz"),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        assert_eq!(
+            incremental_search_result(&["old czz", "abc"], terminal),
+            (expected.as_bytes().to_vec(), 0),
             "{keys:?}"
         );
     }

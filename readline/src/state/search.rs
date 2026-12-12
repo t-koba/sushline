@@ -197,24 +197,24 @@ pub(crate) fn update_reverse_search_match(
         && !search.exclude_cursor
         && !search.query.is_empty()
         && (from_end || search.original_history_pos >= history.len());
-    let repeated = if repeat && had_match {
-        // An unsaved match keeps match_index None so history.set_pos never
-        // sees an out-of-range index; the in-line helper only needs its
-        // line and offset.
-        if search.match_line.is_some() {
-            repeated_match_offset(search, ignore_case, locale_lowercase).map(|offset| {
-                (
-                    search.match_index,
-                    search.match_line.clone().unwrap(),
-                    offset,
-                )
-            })
+    // Reversing on the saved draft keeps the current occurrence eligible
+    // for query edits. Only a repeat steps past it before scanning backward.
+    let current = search.match_line.as_ref().and_then(|line| {
+        let offset = if repeat && had_match {
+            repeated_match_offset(search, ignore_case, locale_lowercase)?
+        } else if from_end && on_draft {
+            unsaved_initial_match_offset(
+                line,
+                &search.query,
+                search.match_offset?,
+                ignore_case,
+                locale_lowercase,
+            )?
         } else {
-            None
-        }
-    } else {
-        None
-    };
+            return None;
+        };
+        Some((search.match_index, line.clone(), offset))
+    });
     // An unsaved line is a virtual entry: backward sees it ahead of history
     // with the last occurrence at or before the point; forward sees its first
     // occurrence at or after the point. Neither assigns a history index.
@@ -270,12 +270,14 @@ pub(crate) fn update_reverse_search_match(
         search.failed_search_line = None;
         return true;
     }
-    let found: Option<(Option<usize>, Vec<u8>)> = if let Some((idx, line, offset)) = repeated {
+    let found: Option<(Option<usize>, Vec<u8>)> = if let Some((idx, line, offset)) = current {
         in_line = Some(offset);
         Some((idx, line))
     } else {
         match (search.direction, repeat, search.match_index) {
-            (SearchDirection::Backward, true, _) if search.unsaved_line_match => {
+            (SearchDirection::Backward, _, _)
+                if on_draft || (repeat && search.unsaved_line_match) =>
+            {
                 // No earlier in-line occurrence remains; a bounded `None`
                 // steps from the newest history entry without leaving the
                 // history range.

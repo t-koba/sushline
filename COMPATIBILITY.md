@@ -401,8 +401,10 @@ From a recalled entry, Ctrl-S searches newer entries and then the saved
 draft from byte zero. Selecting the draft restores its undo history and
 puts navigation at the end of history. Ctrl-G instead returns to the
 recalled entry and its original point. With `abc` in history, typing
-`czz Ctrl-P Ctrl-A Ctrl-S cz Ctrl-J X` leaves `Xczz`; inserting NUL
-before Ctrl-J in UTF-8 character mode rings once and leaves `cXzz`.
+`czz Ctrl-P Ctrl-A Ctrl-S cz Ctrl-J X` leaves `Xczz`. Inserting Ctrl-R `z`
+before Ctrl-J extends the match on the draft silently. A second Ctrl-R
+instead of `z` searches earlier occurrences, then stored history. Inserting
+NUL alone before Ctrl-J in UTF-8 character mode rings once and leaves `cXzz`.
 
 In UTF-8 character mode, an unquoted NUL freezes the incremental search
 unless configured as a terminator. Ctrl-J and editing commands resume on the

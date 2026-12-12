@@ -398,6 +398,9 @@ editing `abc` to `abcQ`, searching within it or forward to the draft,
 returning with Ctrl-P and undoing leaves `abcQ` and rings. Plain history
 navigation keeps the edit undoable, non-incremental searches keep the
 origin undo, and the saved draft keeps its own undo across the search.
+Accepting a non-incremental search leaves the history cursor on the
+match, so the next Ctrl-N reaches the draft and Ctrl-P returns to the
+match; aborting a non-incremental search with Ctrl-G or ESC rings once.
 
 From a recalled entry, Ctrl-S searches newer entries and then the saved
 draft from byte zero. Selecting the draft restores its undo history and

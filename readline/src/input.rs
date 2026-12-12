@@ -2993,17 +2993,9 @@ where
                 };
                 let found_index = found.as_ref().map(|(index, _)| *index);
                 if let Some((index, line)) = found {
-                    // GNU emacs non-incremental search started on a history
-                    // entry displays the match without moving the history
-                    // cursor; search started from the current-line position
-                    // moves it to the match. Keep vi's existing cursor rule.
-                    let history_len = self.history.len();
-                    let cursor = if !search.vi && search.original_history_pos < history_len {
-                        search.original_history_pos
-                    } else {
-                        index
-                    };
-                    self.history.set_pos(cursor);
+                    // GNU leaves the history cursor on the accepted match, so
+                    // the next navigation starts from there.
+                    self.history.set_pos(index);
                     self.replace_from_history_at(state, Some(index), &line);
                 } else {
                     self.history.set_pos(search.original_history_pos);
@@ -3021,11 +3013,9 @@ where
                 state.history_entry_index = search.original_history_entry_index;
                 state.undo = search.original_undo.clone();
                 self.history.set_pos(search.original_history_pos);
-                // GNU vi `/`/`?` rings the bell when C-g aborts the search;
-                // incremental and emacs non-incremental searches stay quiet.
-                if search.vi {
-                    self.ding()?;
-                }
+                // GNU rings on a non-incremental abort; incremental search
+                // stays quiet.
+                self.ding()?;
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
@@ -3044,6 +3034,7 @@ where
                 state.history_entry_index = search.original_history_entry_index;
                 state.undo = search.original_undo.clone();
                 self.history.set_pos(search.original_history_pos);
+                self.ding()?;
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }

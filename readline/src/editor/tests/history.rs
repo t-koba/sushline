@@ -1083,3 +1083,74 @@ fn history_size_bind_set_uses_the_inputrc_value_normalization() {
     );
     assert_eq!(editor.history.len(), 0);
 }
+
+#[test]
+fn nonincremental_search_leaves_cursor_on_match_and_rings_on_abort() {
+    // GNU leaves the history cursor on an accepted non-incremental match:
+    // Ctrl-N then reaches the draft and Ctrl-P returns to the match.
+    // Aborting with C-g or ESC rings once and keeps the origin undo.
+    let pre = b"\x10\x10\x05 EDIT".as_slice();
+    for (case, tail, expected, bells) in [
+        (
+            "accept then oldest and undo",
+            &b"\x0fBBB\r\x1b<\x1f\r"[..],
+            "AAA",
+            0,
+        ),
+        ("accept then next is draft", &b"\x0fBBB\r\x0e\r"[..], "", 0),
+        (
+            "accept next previous",
+            &b"\x0fBBB\r\x0e\x10\r"[..],
+            "BBB",
+            0,
+        ),
+        (
+            "abort C-g then undo origin",
+            &b"\x0fBBB\x07\x0e\x10\x1f\r"[..],
+            "AAA",
+            1,
+        ),
+        (
+            "abort ESC then undo origin",
+            &b"\x0fBBB\x1b\x0e\x10\x1f\r"[..],
+            "AAA",
+            1,
+        ),
+    ] {
+        let keys = [pre, tail].concat();
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+        let mut history = History::new();
+        history.push("AAA");
+        history.push("BBB");
+        history.reset_cursor();
+        let mut editor = Editor::new(Config::default(), terminal, history);
+        editor
+            .load_inputrc_str(
+                "set revert-all-at-newline off\n\"\\C-o\": non-incremental-forward-search-history\n\"\\C-]\": forward-search-history",
+            )
+            .unwrap();
+        assert_eq!(
+            editor
+                .read_line(Prompt::new("> "), &mut TestHistoryHook)
+                .unwrap(),
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "{case}"
+        );
+        assert_eq!(
+            editor
+                .terminal
+                .out
+                .bytes()
+                .filter(|&byte| byte == 7)
+                .count(),
+            bells,
+            "{case}"
+        );
+        assert_eq!(
+            editor.history.entries()[0].line_bytes,
+            b"AAA EDIT",
+            "{case}"
+        );
+        assert!(!editor.history.undo_list(0).unwrap().is_empty(), "{case}");
+    }
+}

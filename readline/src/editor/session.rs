@@ -1220,7 +1220,6 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
             active.state.display.rendered_cursor_row = 0;
             active.state.display.has_rendered_frame = false;
             active.state.display.last_terminal_size = None;
-            active.state.display.rendered_terminal_columns = None;
         }
         active.cleanup.resume()?;
         active
@@ -1308,27 +1307,9 @@ fn apply_terminal_resize<T: TerminalIo, H: HistoryBackend>(
     editor: &mut Editor<T, H>,
     state: &mut EditorState,
     size: TerminalSize,
-    signal_origin: bool,
 ) -> Result<(), ReadlineError> {
-    let old_columns = state
-        .display
-        .rendered_terminal_columns
-        .unwrap_or_else(|| editor.tracked_terminal_columns(state));
-    let old_cursor_row = editor.current_frame_cursor_row(state);
     editor.screen_size_override = None;
     state.display.last_terminal_size = Some(size);
-    // Only signal-origin resizes may preserve earlier wrapped prompt rows;
-    // ordinary host-supplied resizes keep the existing full redraw.
-    if signal_origin
-        && editor.render_automatic_widen_preserving_prompt_prefix(
-            state,
-            old_columns,
-            old_cursor_row,
-        )?
-    {
-        state.display.rendered_terminal_columns = Some(editor.tracked_terminal_columns(state));
-        return Ok(());
-    }
     Ok(editor.render(state)?)
 }
 
@@ -1535,14 +1516,14 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         };
         match event {
             TerminalEvent::Wakeup | TerminalEvent::Timeout => {}
-            TerminalEvent::Resize(size) => apply_terminal_resize(editor, state, size, false)?,
+            TerminalEvent::Resize(size) => apply_terminal_resize(editor, state, size)?,
             TerminalEvent::SignalResize { signal, size } => {
                 // The pinned 8.3-p6 probe recorded one hook call for one controlled
                 // SIGWINCH. The built-in backend has already chained the saved OS
                 // action; notify here before applying the resize, without re-raising
                 // the signal or invoking the saved handler a second time.
                 hooks.signal_event_hook(signal);
-                apply_terminal_resize(editor, state, size, true)?;
+                apply_terminal_resize(editor, state, size)?;
             }
             TerminalEvent::Signal(signal) => {
                 // The pinned Readline 8.3-p6 probe recorded zero calls during

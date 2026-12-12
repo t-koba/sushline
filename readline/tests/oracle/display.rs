@@ -63,6 +63,7 @@ fn assert_sgr_widen_cells(
     editor: &str,
     tail_foreground: super::screen::Foreground,
     output: &str,
+    tail_row: usize,
 ) {
     use super::screen::{Foreground, Screen};
 
@@ -70,21 +71,21 @@ fn assert_sgr_widen_cells(
     screen.feed(initial);
     screen.resize(40);
     screen.feed(automatic);
-    let row = &screen.rows_text()[2];
+    let row = &screen.rows_text()[tail_row];
     assert!(
         row.starts_with("3456789>abcdefghijklmnop"),
         "{editor}: {row:?}; {output:?}"
     );
     for column in 0..8 {
         assert_eq!(
-            screen.foreground_at(2, column),
+            screen.foreground_at(tail_row, column),
             tail_foreground,
             "{editor}: prompt cell at column {column}; {output:?}"
         );
     }
     for column in 8..24 {
         assert_eq!(
-            screen.foreground_at(2, column),
+            screen.foreground_at(tail_row, column),
             Foreground::Default,
             "{editor}: default input cell at column {column}; {output:?}"
         );
@@ -1515,8 +1516,8 @@ fn bash_and_sushline_match_wrapped_prompt_after_successive_resizes() {
 }
 
 /// The local Sushline regression for the reported multiline SGR prompt: the
-/// signal-origin partial frame must set green for the tail and reset before
-/// the typed buffer, without redrawing the preserved prefix.
+/// automatic-widening full redraw sets green for the tail and resets before
+/// the typed buffer.
 #[cfg(target_os = "linux")]
 #[test]
 fn sushline_signal_widen_restores_multiline_prompt_foreground() {
@@ -1529,6 +1530,7 @@ fn sushline_signal_widen_restores_multiline_prompt_foreground() {
         "Sushline",
         super::screen::Foreground::Ansi(32),
         &output,
+        1,
     );
     assert_eq!(
         accepted_line(&output).as_deref(),
@@ -1558,7 +1560,14 @@ fn bash_signal_widen_keeps_multiline_prompt_tail_at_default_foreground() {
 
     let root = tempfile::tempdir().expect("paired colored resize fixture root");
     let (initial, automatic, output) = run_sgr_widen_fixture(root.path(), true);
-    assert_sgr_widen_cells(&initial, &automatic, "Bash", Foreground::Default, &output);
+    assert_sgr_widen_cells(
+        &initial,
+        &automatic,
+        "Bash",
+        Foreground::Default,
+        &output,
+        2,
+    );
     assert_eq!(
         accepted_line(&output).as_deref(),
         Some("abcdefghijklmnop"),
@@ -1566,15 +1575,16 @@ fn bash_signal_widen_keeps_multiline_prompt_tail_at_default_foreground() {
     );
 }
 
-/// Automatic 12→40 SIGWINCH keeps GNU Readline 8.3-p6's prior wrapped-prompt
-/// rows (`LONGPROMPT01`/`2`) and only rewrites the input rows, pinned to the
+/// Automatic 12→40 SIGWINCH for the fixed wrapped prompt: GNU Readline 8.3-p6
+/// keeps its prior wrapped-prompt rows (`LONGPROMPT01`/`2`) and only rewrites
+/// the input rows, while Sushline redraws the complete prompt, pinned to the
 /// p6 source SHA-256
 /// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
 /// This paired case covers only that fixed prompt and input width change; it
 /// is not general automatic-resize or Unicode-width parity.
 #[cfg(target_os = "linux")]
 #[test]
-fn bash_and_sushline_automatic_widening_keeps_wrapped_prompt_rows() {
+fn bash_and_sushline_automatic_widening_pins_p6_prompt_rendering() {
     use super::host::require_oracle_host;
     use super::host_readline::{MEASURED_RELEASE, host_carries};
     use super::screen::Screen;
@@ -1639,10 +1649,16 @@ fn bash_and_sushline_automatic_widening_keeps_wrapped_prompt_rows() {
         screen.feed(&automatic_frame);
         let rows = screen.rows_text();
         // GNU erases and rewrites only the input rows, leaving the prior
-        // wrapped prompt rows on the screen; the automatic frame agrees on
-        // both editors without a full redraw.
-        let expected_rows = &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..];
-        let expected_cursor = (2, 24);
+        // wrapped prompt rows on the screen, while Sushline reflows the whole
+        // prompt for this fixed 12→40 case.
+        let (expected_rows, expected_cursor) = if bash {
+            (
+                &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..],
+                (2, 24),
+            )
+        } else {
+            (&["LONGPROMPT012", "3456789>abcdefghijklmnop"][..], (1, 24))
+        };
         assert_eq!(
             &rows[..expected_rows.len()],
             expected_rows,
@@ -1661,20 +1677,17 @@ fn bash_and_sushline_automatic_widening_keeps_wrapped_prompt_rows() {
     }
 }
 
-/// Paired automatic 12→40→80 SIGWINCH frames keep GNU Readline 8.3-p6's
-/// prior wrapped-prompt rows without intervening edits, pinned to the p6
-/// source SHA-256
+/// Paired automatic 12→40→80 SIGWINCH frames without intervening edits,
+/// pinned to the p6 source SHA-256
 /// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
-/// The first frame pins the measured rows (`LONGPROMPT01`/`2`) and cursor
-/// `(2, 24)` already covered by the single-widening case; the second frame
-/// pins rows (`LONGPROMPT01`/`2`/`3456789>abcdefghijklmnop`) and cursor
-/// `(2, 24)` for both Bash and Sushline. This paired sequence
-/// covers only that fixed prompt and input at those widths; it is not general
-/// automatic-resize or Unicode-width parity, and redraw bytes are not
+/// GNU Readline 8.3-p6 keeps its prior wrapped-prompt rows in both frames,
+/// while Sushline redraws the complete prompt in both frames. This paired
+/// sequence covers only that fixed prompt and input at those widths; it is not
+/// general automatic-resize or Unicode-width parity, and redraw bytes are not
 /// compared.
 #[cfg(target_os = "linux")]
 #[test]
-fn bash_and_sushline_paired_automatic_widenings_preserve_wrapped_prompt_prefix() {
+fn bash_and_sushline_paired_automatic_widenings_pin_p6_prompt_rendering() {
     use super::host::require_oracle_host;
     use super::host_readline::{MEASURED_RELEASE, host_carries};
     use super::screen::Screen;
@@ -1745,22 +1758,41 @@ fn bash_and_sushline_paired_automatic_widenings_preserve_wrapped_prompt_prefix()
         screen.feed(&first_frame);
         let first_rows = screen.rows_text();
         let first_cursor = screen.cursor();
-        let expected_first_rows = &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..];
+        let (expected_first_rows, expected_first_cursor) = if bash {
+            (
+                &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..],
+                (2, 24),
+            )
+        } else {
+            (&["LONGPROMPT012", "3456789>abcdefghijklmnop"][..], (1, 24))
+        };
         assert_eq!(
             &first_rows[..expected_first_rows.len()],
             expected_first_rows,
             "bash={bash} first frame: {output:?}"
         );
+        assert!(
+            first_rows[expected_first_rows.len()..]
+                .iter()
+                .all(String::is_empty),
+            "bash={bash} first frame: {first_rows:?}"
+        );
         assert_eq!(
-            first_cursor,
-            (2, 24),
+            first_cursor, expected_first_cursor,
             "bash={bash} first cursor: {output:?}"
         );
         screen.resize(80);
         screen.feed(&second_frame);
         let second_rows = screen.rows_text();
         let second_cursor = screen.cursor();
-        let expected_second_rows = &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..];
+        let (expected_second_rows, expected_second_cursor) = if bash {
+            (
+                &["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"][..],
+                (2, 24),
+            )
+        } else {
+            (&["LONGPROMPT012", "3456789>abcdefghijklmnop"][..], (1, 24))
+        };
         assert_eq!(
             &second_rows[..expected_second_rows.len()],
             expected_second_rows,
@@ -1773,8 +1805,7 @@ fn bash_and_sushline_paired_automatic_widenings_preserve_wrapped_prompt_prefix()
             "bash={bash} second frame: {second_rows:?}"
         );
         assert_eq!(
-            second_cursor,
-            (2, 24),
+            second_cursor, expected_second_cursor,
             "bash={bash} second cursor: {output:?}"
         );
         assert_eq!(

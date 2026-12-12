@@ -1286,26 +1286,26 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   wrapped-prompt metadata on every handled `SIGWINCH`. A paired Linux fixture
   widens the multiline wrapped prompt `LONGPROMPT012\n3456789>` with input
   `abcdefghijklmnop` from 12 to 40 columns and compares the automatic SIGWINCH
-  rows `["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"]` and cursor
-  `(2, 24)` on both editors against the pinned p6 host (source SHA-256
-  `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`); it also
+  rows and cursor against the pinned p6 host (source SHA-256
+  `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`): GNU keeps
+  the prior wrapped rows `["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"]` at
+  cursor `(2, 24)`, while Sushline redraws the complete prompt
+  `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at cursor `(1, 24)`; it also
   checks the accepted line and skips without evidence on Readline 8.2. A second
   paired fixture captures two consecutive automatic SIGWINCH frames (12→40 then
-  40→80 columns) for the same prompt and input with no intervening edits: the
-  first frame pins the same 12→40 rows and cursor, and the second pins rows
-  `["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"]` and cursor `(2, 24)` on
-  both editors, with the same accepted input and pinned p6 host. A third
-  paired fixture checks the single-widening explicit-redraw rows
+  40→80 columns) for the same prompt and input with no intervening edits: GNU
+  keeps the prior wrapped rows in both frames, while Sushline redraws the
+  complete prompt in both frames, with the same accepted input and pinned p6
+  host. A third paired fixture checks the single-widening explicit-redraw rows
   `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at `(1, 24)`, and a fourth
   applies two resizes (12→40→12 columns) to the same prompt and compares the
-  final explicit-redraw rows and cursor. Ordinary host-supplied `Resize`
-  events keep the existing full redraw. In the same fixed 12→40 case with a
+  final explicit-redraw rows and cursor. In the same fixed 12→40 case with a
   green SGR prompt tail, pinned Readline 8.3-p6 leaves the eight `3456789>`
-  cells at default foreground after SIGWINCH, while Sushline restores green;
-  both render the 16 typed input cells at default foreground. This narrow
-  difference is a rendering improvement, not general prompt-color parity.
-  These fixed prompt/input width cases are not general automatic-resize or
-  Unicode-width parity, and redraw bytes are not compared.
+  cells at default foreground after SIGWINCH, while Sushline's full redraw
+  restores green; both render the 16 typed input cells at default foreground.
+  This narrow difference is a rendering improvement, not general prompt-color
+  parity. These fixed prompt/input width cases are not general
+  automatic-resize or Unicode-width parity, and redraw bytes are not compared.
   A separate paired Linux PTY fixture uses `LC_ALL=C`, 80 columns, a
   correctly bracketed green ANSI prompt, and a 90-byte ASCII line. Its
   first four screen/cursor checkpoints match; at the final point-zero

@@ -27,8 +27,7 @@ use history::HistoryBackend;
 use std::borrow::Cow;
 use std::io;
 
-/// Rendered prompt-plus-buffer frame shared by full and signal-origin partial
-/// redraws.
+/// Rendered prompt-plus-buffer frame for wrapped redraws.
 struct PreparedWrappedFrame {
     output: String,
     right_prompt: Option<(String, usize)>,
@@ -37,52 +36,6 @@ struct PreparedWrappedFrame {
     point_col: usize,
     measured_rows: u16,
     ends_at_wrap_boundary: bool,
-}
-
-/// The SGR state established by a preserved prompt prefix, without replaying
-/// its cursor, screen, title, or other terminal controls.
-fn sgr_sequences_in_prompt_prefix(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut output = String::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let Some(relative) = bytes[offset..].iter().position(|byte| *byte == 0x1b) else {
-            break;
-        };
-        let start = offset + relative;
-        match bytes.get(start + 1).copied() {
-            Some(b'[') => {
-                let mut end = start + 2;
-                while end < bytes.len() && !(0x40..=0x7e).contains(&bytes[end]) {
-                    end += 1;
-                }
-                if end == bytes.len() {
-                    break;
-                }
-                if bytes[end] == b'm' && is_valid_sgr(&text[start..=end]) {
-                    output.push_str(&text[start..=end]);
-                }
-                offset = end + 1;
-            }
-            Some(b']' | b'P' | b'X' | b'^' | b'_') => {
-                offset = skip_prompt_control_string(bytes, start + 2, bytes[start + 1] == b']');
-            }
-            _ => offset = start + 1,
-        }
-    }
-    output
-}
-
-fn skip_prompt_control_string(bytes: &[u8], mut offset: usize, osc: bool) -> usize {
-    while offset < bytes.len() {
-        if (osc && bytes[offset] == 0x07)
-            || (bytes[offset] == 0x1b && bytes.get(offset + 1) == Some(&b'\\'))
-        {
-            return offset + if bytes[offset] == 0x07 { 1 } else { 2 };
-        }
-        offset += 1;
-    }
-    bytes.len()
 }
 
 impl<T, H: HistoryBackend> Editor<T, H>
@@ -179,10 +132,8 @@ where
         (highlights, hint_suffix)
     }
 
-    /// Rendered prompt-plus-buffer frame shared by full and signal-origin
-    /// partial redraws: buffer rendering plus measurement without terminal
-    /// writes. The origin is the state's host-observed column, which the
-    /// signal-origin tail requires to be zero.
+    /// Rendered prompt-plus-buffer frame: buffer rendering plus measurement
+    /// without terminal writes.
     fn prepare_wrapped_buffer_frame(
         &self,
         state: &EditorState,
@@ -267,13 +218,11 @@ where
     }
 
     /// Emit a prepared wrapped frame: terminal writes, wrap handling, and
-    /// cursor placement. `row_base` offsets the settled row accounting so the
-    /// signal-origin tail can preserve earlier wrapped prompt rows.
+    /// cursor placement.
     fn emit_wrapped_buffer_frame(
         &mut self,
         state: &mut EditorState,
         frame: &PreparedWrappedFrame,
-        row_base: u16,
     ) -> io::Result<()> {
         self.terminal
             .write_bytes(&rendered_string_to_bytes(&frame.output))?;
@@ -295,7 +244,7 @@ where
             self.terminal.write("\x1b[0m")?;
         }
         state.display.horizontal = horizontal::HorizontalViewport::default();
-        state.display.rendered_rows = row_base.saturating_add(frame.measured_rows);
+        state.display.rendered_rows = frame.measured_rows;
         let rows_back = frame.last_row.saturating_sub(frame.point_row) as u16;
         if rows_back > 0 {
             self.terminal.move_up(rows_back)?;
@@ -303,120 +252,6 @@ where
         state.display.rendered_cursor_row = state.display.rendered_rows.saturating_sub(rows_back);
         self.terminal.move_to_column(frame.point_col as u16)?;
         self.terminal.flush()
-    }
-
-    /// Redraw only the rows after the last explicit prompt newline after a
-    /// signal-origin automatic widening, leaving earlier wrapped prompt rows
-    /// on the screen like GNU Readline 8.3-p6 does for the pinned wrapped-prompt
-    /// frames. The settled physical prefix is derived from the cursor row so
-    /// consecutive widens keep the rows rendered at the original width.
-    /// Returns true when the partial frame was written.
-    ///
-    /// The explicit full-redraw paths (`update_read_screen_size`, Ctrl-L) and
-    /// ordinary host-supplied `Resize` events keep reflowing the whole prompt;
-    /// this only covers signal-origin (`SignalResize`) widening with an origin
-    /// of zero, no horizontal scrolling, and no replacement or hidden-line
-    /// display.
-    pub(crate) fn render_automatic_widen_preserving_prompt_prefix(
-        &mut self,
-        state: &mut EditorState,
-        old_columns: usize,
-        old_cursor_row: u16,
-    ) -> io::Result<bool> {
-        if self.flag(BoolVariable::HorizontalScrollMode)
-            || state.completion.display.is_some()
-            || self.has_redisplay_callback()
-            || state.line_is_hidden()
-        {
-            return Ok(false);
-        }
-        let origin = self.origin_column(state);
-        if origin != 0 {
-            return Ok(false);
-        }
-        let columns = self.tracked_terminal_columns(state);
-        let old_columns = old_columns.max(1);
-        if columns <= old_columns {
-            return Ok(false);
-        }
-        let (prompt, _, geometry) = self.effective_prompt_with_geometry(state);
-        let Some(newline) = prompt.rfind('\n') else {
-            return Ok(false);
-        };
-        let prefix = &prompt[..=newline];
-        let tail_prompt = format!(
-            "{}{}",
-            sgr_sequences_in_prompt_prefix(prefix),
-            &prompt[newline + 1..]
-        );
-        let tab_interval = (self.terminal.tab_stop_interval() as usize).max(1);
-        let old_prefix_rows = measured_rows_for_output_with_tab_interval_from(
-            prefix,
-            old_columns,
-            tab_interval,
-            origin,
-        )
-        .0;
-        if old_prefix_rows == 0 || old_cursor_row < old_prefix_rows {
-            return Ok(false);
-        }
-        state.display.line_hint = None;
-        state.display.pending_text = false;
-        let (highlights, hint_suffix) = self.highlighted_hint_suffix(state, true);
-        let suffix = hint_suffix.as_deref().unwrap_or_default();
-        let base = self.buffer_base_column(state, &geometry);
-        let base_old = geometry.buffer_base_from_origin(origin, old_columns, tab_interval);
-        // The physical prompt prefix survives earlier automatic widens: the
-        // screen still shows the rows rendered at the original width, not a
-        // reflow at the intermediate width. Derive the settled prefix from
-        // the cursor row and the tail-local cursor row at the old width so
-        // consecutive widens keep the same physical rows; the reflowed prefix
-        // at the intermediate width would be smaller.
-        let old_tail = self.prepare_wrapped_buffer_frame(
-            state,
-            &tail_prompt,
-            base_old,
-            old_columns,
-            &highlights,
-            suffix,
-        );
-        let old_tail_point = old_tail.point_row as u16;
-        if old_tail_point > old_cursor_row {
-            return Ok(false);
-        }
-        let physical_prefix = old_cursor_row.saturating_sub(old_tail_point);
-        if physical_prefix == 0 {
-            return Ok(false);
-        }
-        let physical_prefix = physical_prefix.max(old_prefix_rows);
-        let tail = self.prepare_wrapped_buffer_frame(
-            state,
-            &tail_prompt,
-            base,
-            columns,
-            &highlights,
-            suffix,
-        );
-        // Keep the measurement and the position table consistent; fall back
-        // to a full redraw when they disagree.
-        if tail.measured_rows != tail.last_row as u16 {
-            return Ok(false);
-        }
-        let rows_to_tail = old_cursor_row.saturating_sub(physical_prefix);
-        if rows_to_tail > 0 {
-            self.terminal.move_up(rows_to_tail)?;
-        }
-        self.terminal.move_to_column(0)?;
-        self.terminal.clear_to_screen_end()?;
-        self.terminal.move_to_column(0)?;
-        self.emit_wrapped_buffer_frame(state, &tail, physical_prefix)?;
-        state.display.has_rendered_frame = true;
-        state.display.line_hint = hint_suffix.map(|suffix| RenderedLineHint {
-            source_line: state.buffer.as_bytes().to_vec(),
-            source_point: state.buffer.point(),
-            suffix,
-        });
-        Ok(true)
     }
 
     /// Terminal columns, always at least one (normalized sizes never report zero).
@@ -557,7 +392,6 @@ where
             .screen_size_override
             .or_else(|| self.terminal.size().ok());
         let columns = self.tracked_terminal_columns(state);
-        state.display.rendered_terminal_columns = Some(columns);
         let origin = self.origin_column(state);
         let (mut rows, pending_wrap) =
             self.measure_terminal_output_from_origin(state.prompt.visible(), columns, origin);
@@ -819,7 +653,6 @@ where
         state.display.line_hint = None;
         state.display.pending_text = false;
         let columns = self.tracked_terminal_columns(state);
-        state.display.rendered_terminal_columns = Some(columns);
         if self.has_redisplay_callback() {
             return self.render_with_redisplay_callback(state);
         }
@@ -940,7 +773,7 @@ where
         }
         let frame =
             self.prepare_wrapped_buffer_frame(state, prompt, base, columns, highlights, suffix);
-        self.emit_wrapped_buffer_frame(state, &frame, 0)
+        self.emit_wrapped_buffer_frame(state, &frame)
     }
 
     fn wrap_sequence(&self) -> &'static str {
@@ -1419,10 +1252,7 @@ where
 
 #[cfg(test)]
 mod terminal_size_tests {
-    use super::{
-        TerminalSize, normalize_terminal_size, search_prompt_geometry,
-        sgr_sequences_in_prompt_prefix,
-    };
+    use super::{TerminalSize, normalize_terminal_size, search_prompt_geometry};
 
     #[test]
     fn zero_dimensions_use_defaults_independently() {
@@ -1449,14 +1279,5 @@ mod terminal_size_tests {
 
         assert_eq!(geometry.width, 39);
         assert_eq!(geometry.buffer_base_from_origin(0, 80, 8), 39);
-    }
-
-    #[test]
-    fn prompt_prefix_sgr_replay_excludes_other_terminal_controls() {
-        let prefix = "\x1b[32mgreen\x1b[2J\x1b[0m\x1b]title\x1b[31m\x07\x1bPdata\x1b[34m\x1b\\\x1b[?25m\x1b[38:2::1:2:3m";
-        assert_eq!(
-            sgr_sequences_in_prompt_prefix(prefix),
-            "\x1b[32m\x1b[0m\x1b[38:2::1:2:3m"
-        );
     }
 }

@@ -2945,6 +2945,34 @@ fn hook_undo_follows_edit_order_and_redraws_before_acceptance() {
 }
 
 #[test]
+fn hook_insert_text_groups_a_following_byte_only_below_twenty_bytes() {
+    struct Insert(usize);
+    impl Hooks for Insert {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"bab".to_vec()),
+                point: Some(1),
+                ..Edit::default()
+            });
+            editor.insert_text(&[b'a'; 20][..self.0]);
+        }
+    }
+
+    for (len, keys, retained) in [(19, &b"x\x1f"[..], 0), (20, b"x\x1f", 20), (20, b"\x1f", 0)] {
+        let mut editor = editor(24);
+        let mut hooks = Insert(len);
+        let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+        assert_eq!(read.feed(bytes(keys), &mut hooks).unwrap(), Poll::Pending);
+        let draft = read.snapshot().unwrap();
+        assert_eq!(draft.point, 1 + retained);
+        assert_eq!(
+            draft.line,
+            format!("b{}ab", "a".repeat(retained)).as_bytes()
+        );
+    }
+}
+
+#[test]
 fn hook_insert_text_uses_the_queued_byte_point_and_undo_order() {
     struct Insert;
     impl Hooks for Insert {
@@ -3802,8 +3830,8 @@ fn hook_display_controls_draw_in_order_through_the_callback() {
     assert_eq!(*output.lock().unwrap(), "PaQa\r\nMaQab");
     std::thread::sleep(read.next_timeout().unwrap());
     assert_eq!(read.poll(&mut Draw).unwrap(), Poll::Pending);
-    assert_eq!(*output.lock().unwrap(), "PaQa\r\nMaQabRabRa");
-    assert_eq!(read.snapshot().unwrap().line, b"a");
+    assert_eq!(*output.lock().unwrap(), "PaQa\r\nMaQabRabR");
+    assert_eq!(read.snapshot().unwrap().line, b"");
     drop(read);
     // One explicit clear plus replacement of Pa, Ma and Rab. The idle
     // on_new_line starts a fresh frame instead of clearing Qab.

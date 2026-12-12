@@ -329,8 +329,10 @@ In either startup hook or an idle `event_hook`, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by
-previous queued operations and advances point past them. Each nonempty slice
-is one undoable edit; an empty slice does nothing. Use `apply_edit` for one edit or `apply_edit_group` for several edits
+previous queued operations and advances point past them. Empty slices do nothing.
+In Emacs mode, a single byte inserted or typed at the end of a pending insertion
+joins its undo step if the run holds fewer than 20 bytes. A longer slice starts
+its own step. Use `apply_edit` for one edit or `apply_edit_group` for several edits
 that `editor.undo()` should reverse together. Only the net change to line bytes
 adds an undo record. Empty groups and groups containing only `Edit::default()`
 are ignored. To add an undo step without changing the draft, call

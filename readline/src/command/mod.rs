@@ -112,9 +112,9 @@ where
     ) -> Result<bool, ReadlineError> {
         match operation {
             HookOperation::InsertText(text) => {
-                state.record_undo();
-                state.undo.pending_insert_undo_point = Some(state.buffer.point());
+                state.record_hook_insert_undo(text.len());
                 state.buffer.insert_bytes(&text);
+                state.after_self_insert();
             }
             HookOperation::Apply(edit) => apply_edits(state, [edit]),
             HookOperation::Group(edits) => apply_edit_group(state, edits),
@@ -501,7 +501,8 @@ where
             state.display.rendered_cursor_row = 0;
             state.display.has_rendered_frame = false;
         }
-        state.after_non_kill_command();
+        // Like motion, returning from a hook leaves an insert run resumable.
+        state.after_cursor_motion();
         if state.input.command_key.is_some() || state.input.command_completion.is_some() {
             state.input.defer_byte_count_auto_accept = defer_byte_count_auto_accept;
         }

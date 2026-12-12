@@ -121,9 +121,18 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn record_hook_insert_undo(&mut self, len: usize) {
+        // A preceding explicit draft edit is not a deferred vi change:
+        // undo must restore that draft, not the buffer before it.
+        if self.undo.pending_insert_group_end.is_none() {
+            self.restart_insert_undo_run();
+        } else {
+            self.record_insert_undo(len == 1, false, false);
+        }
+    }
+
     /// Close the current insert group and anchor a new one at the new point.
     fn restart_insert_undo_run(&mut self) {
-        self.commit_pending_undo();
         self.record_undo();
         self.undo.pending_insert_undo_point = Some(self.buffer.point());
     }

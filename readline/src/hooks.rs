@@ -198,7 +198,9 @@ pub(crate) enum CommandOperation {
 }
 
 impl<'a> CommandEditor<'a> {
-    /// Insert bytes at the current point and advance it past them, as one undoable edit.
+    /// Insert bytes at the current point and advance it past them.
+    /// In Emacs mode a single byte inserted or typed at the end of a pending
+    /// insertion joins its undo step if the run holds fewer than 20 bytes.
     /// Does nothing for an empty slice.
     pub fn insert_text(&mut self, text: &[u8]) {
         if let Some(insert) = HookOperation::insert(text) {
@@ -706,8 +708,8 @@ impl<'a> StartupEditor<'a> {
     }
 
     /// Insert raw bytes at the point reached by earlier queued operations.
-    /// Like [`CommandEditor::insert_text`], this advances point past the bytes
-    /// as one undoable edit. Empty slices do nothing. Nonempty insertions
+    /// This advances point and groups undo like [`CommandEditor::insert_text`].
+    /// Empty slices do nothing. Nonempty insertions
     /// have the same idle effects as [`Self::apply_edit`].
     pub fn insert_text(&mut self, text: &[u8]) {
         if let Some(insert) = HookOperation::insert(text) {

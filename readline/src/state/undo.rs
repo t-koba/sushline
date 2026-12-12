@@ -309,33 +309,31 @@ impl EditorState {
 
     pub(crate) fn undo(&mut self, vi_active: bool) -> bool {
         self.commit_pending_undo();
-        self.clear_vi_put_undo();
-        let undone = if let Some(entry) = self.undo.undo_stack.pop() {
-            entry.undo(&mut self.buffer);
-            // GNU leaves vi point on the last character when an undo restores
-            // text at the end of the line; the raw buffer edit lands just
-            // past it, where the next vi command would be blocked. Emacs mode
-            // keeps the end-of-line point and must not be clamped.
-            if vi_active
-                && self.vi.command_mode_entered
-                && !self.buffer.is_empty()
-                && self.buffer.point() == self.buffer.as_bytes().len()
-            {
-                self.buffer.move_backward();
-            }
-            true
-        } else {
-            false
+        let Some(entry) = self.undo.undo_stack.pop() else {
+            return false;
         };
+        self.clear_vi_put_undo();
+        entry.undo(&mut self.buffer);
+        // GNU leaves vi point on the last character when an undo restores
+        // text at the end of the line; the raw buffer edit lands just
+        // past it, where the next vi command would be blocked. Emacs mode
+        // keeps the end-of-line point and must not be clamped.
+        if vi_active
+            && self.vi.command_mode_entered
+            && !self.buffer.is_empty()
+            && self.buffer.point() == self.buffer.as_bytes().len()
+        {
+            self.buffer.move_backward();
+        }
         // GNU keeps the modified marker until the whole edit sequence for
         // this history line has been undone. Byte equality alone clears it
         // too early when a partial undo happens to restore the original text
         // while earlier edits remain on the undo stack.
-        if undone && self.undo.undo_stack.is_empty() {
+        if self.undo.undo_stack.is_empty() {
             self.history_modified = false;
         }
         self.after_non_kill_command();
-        undone
+        true
     }
 
     pub(crate) fn undo_snapshot_lines(&self) -> Vec<HistoryUndoEntry> {

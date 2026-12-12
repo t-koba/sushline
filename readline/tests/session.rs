@@ -2776,6 +2776,40 @@ fn external_edits_end_yank_cycles() {
 }
 
 #[test]
+fn empty_hook_undo_rings_without_interrupting_search_or_redrawing() {
+    struct Undo;
+    impl Hooks for Undo {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            editor.undo();
+        }
+    }
+
+    let mut editor = editor(24);
+    editor.history_mut().push("previous needle");
+    editor.history_mut().reset_cursor();
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut Undo)
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"\x12need"), &mut Undo).unwrap(),
+        Poll::Pending
+    );
+    output.lock().unwrap().clear();
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(read.poll(&mut Undo).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.search_mode,
+        ReadLineSearchMode::Incremental
+    );
+    assert_eq!(*output.lock().unwrap(), "\x07");
+}
+
+#[test]
 fn hook_undo_follows_edit_order_and_redraws_before_acceptance() {
     struct Undo;
     impl Hooks for Undo {

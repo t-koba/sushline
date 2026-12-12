@@ -664,9 +664,9 @@ impl<'a> StartupEditor<'a> {
         self.edits.push(HookEdit::Apply(edit));
     }
 
-    /// Queue one undo in order with [`Self::apply_edit`], with the same
-    /// redisplay and idle-state effects. As with [`CommandEditor::undo`],
-    /// the configured bell rings if nothing can be undone.
+    /// Queue one undo in order with [`Self::apply_edit`]. A successful undo
+    /// has the same redisplay and idle-state effects as an edit. If nothing
+    /// can be undone, only the configured bell rings.
     pub fn undo(&mut self) {
         self.edits.push(HookEdit::Undo);
     }

@@ -495,7 +495,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         if let Some(limit) = byte_count_limit {
             state.set_exact_byte_count_limit(limit);
         }
-        let mut render = !edits.is_empty() || (!defer_prompt && prompt.is_some());
+        let mut render = !defer_prompt && prompt.is_some();
         if let Some(message) = message
             && message != state.display.message
         {
@@ -505,15 +505,20 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         if let Some(prompt) = prompt {
             state.prompt = prompt;
         }
-        if !edits.is_empty() {
+        let mut edited = false;
+        for edit in edits {
             use crate::hooks::HookEdit;
-            for edit in edits {
-                match edit {
-                    HookEdit::Apply(edit) => crate::command::apply_edit(state, edit),
-                    HookEdit::Undo => crate::command::undo_edits(self, state, 1)?,
+            match edit {
+                HookEdit::Apply(edit) => {
+                    crate::command::apply_edit(state, edit);
+                    edited = true;
                 }
+                HookEdit::Undo => edited |= crate::command::undo_edits(self, state, 1)?,
             }
+        }
+        if edited {
             state.after_external_edit();
+            render = true;
         }
         for bytes in input {
             self.queue_input_after_buffered(bytes);

@@ -73,15 +73,17 @@ pub(crate) fn undo_edits<T: TerminalIo, H: HistoryBackend>(
     editor: &mut Editor<T, H>,
     state: &mut EditorState,
     count: i32,
-) -> Result<(), ReadlineError> {
+) -> Result<bool, ReadlineError> {
     let vi_active = editor.effective_editing_mode_is_vi();
+    let mut undone = false;
     for _ in 0..count {
         if !state.undo(vi_active) {
             editor.ding()?;
             break;
         }
+        undone = true;
     }
-    Ok(())
+    Ok(undone)
 }
 
 impl<T, H: HistoryBackend> Editor<T, H>
@@ -433,7 +435,9 @@ where
                     // edits are observed.
                     state.register_undo_edit(start, &removed, &restored);
                 }
-                CommandOperation::Undo => undo_edits(self, state, 1)?,
+                CommandOperation::Undo => {
+                    undo_edits(self, state, 1)?;
+                }
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();
                     if frame.operations.len() == 0 {

@@ -331,9 +331,9 @@ Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. Each `apply_edit` queues one undo group. Call `editor.undo()` to undo
 one group, just as in a command hook. Edits and undos run in call order on
 return, so another snapshot in the same hook still shows the original line,
-while `pre_input` sees the result of `pre_prompt`. An undo requests the same
-redraw and idle search and yank reset as an edit. If there is nothing to undo,
-the editor rings the configured bell.
+while `pre_input` sees the result of `pre_prompt`. A successful undo triggers
+the same redraw and idle search and yank reset as an edit. An empty undo
+stack only rings the configured bell, leaving an active search intact.
 
 To send keys rather than edit the draft, call `editor.queue_input(b"abc\r")`.
 The bytes follow buffered input and run through normal key bindings after both

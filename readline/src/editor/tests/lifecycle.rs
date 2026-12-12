@@ -2815,6 +2815,7 @@ fn isearch_termination_after_an_appended_live_edit_and_one_repeat() {
 fn frozen_search_result(entry: &str, terminal: MemoryTerminal) -> (Vec<u8>, usize) {
     let mut history = History::new();
     history.push(entry);
+    history.reset_cursor();
     let mut line = Editor::new_without_inputrc(Config::default(), terminal, history);
     line.variables.use_utf8_io_defaults();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -2826,13 +2827,17 @@ fn frozen_search_result(entry: &str, terminal: MemoryTerminal) -> (Vec<u8>, usiz
 }
 
 #[test]
-fn empty_isearch_nul_freeze_uses_the_selected_point() {
+fn empty_isearch_nul_freeze_resumes_at_the_scan_boundary() {
     for (keys, expected, bells) in [
         (b"foo\x12c\x7f\nX\r".as_slice(), "abXc", 2),
         (b"foo\x12c\x7f\0\nX\r", "Xabc", 3),
         (b"foo\x12c\x7f\0\x06X\r", "aXbc", 3),
         (b"foo\x02\x12\0\nX\r", "Xfoo", 1),
         (b"foo\x12\0\x02X\r", "foXo", 0),
+        (b"foo\x02\x13\0\nX\r", "fooX", 1),
+        (b"foo\x13\0\nX\r", "fooX", 1),
+        (b"x\x10\x13\0\nX\r", "aXbc", 1),
+        (b"x\x10\x01\x13c\x7f\0\nX\r", "aXbc", 3),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
         assert_eq!(

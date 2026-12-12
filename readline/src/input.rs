@@ -1860,7 +1860,18 @@ where
             if !keep_match && !keep_failed_display {
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
             }
-            let point = if reset_point {
+            let point = if search.query.is_empty() {
+                // A failed empty NUL scan keeps the displayed line but leaves
+                // the scan offset at the start (backward) or draft end
+                // (forward), even after deleting the last query character.
+                match search.direction {
+                    SearchDirection::Backward => 0,
+                    SearchDirection::Forward if search.original_history_entry_index.is_none() => {
+                        search.original_line.len()
+                    }
+                    SearchDirection::Forward => self.history.cursor_state().current_edit.len(),
+                }
+            } else if reset_point {
                 0
             } else if search.match_line.is_some() {
                 self.isearch_terminate_point(state.buffer.as_bytes(), search)
@@ -2257,15 +2268,15 @@ where
         }
         // In multibyte mode NUL is not a terminator. GNU leaves
         // the query and the selected match in place and freezes the query.
-        // A freeze succeeds only at the end of the line. For an empty
-        // query the selected point itself is the end of the match, including
-        // after deleting the last query character on a history entry.
+        // An empty backward scan can match the terminating NUL at point.
+        // A forward scan excludes the terminator, even at end of line.
         if bytes == [0x00] && !self.is_isearch_terminator(bytes) {
             let Some(mut search) = state.search.reverse_search.take() else {
                 return Ok(EditorOutcome::Continue);
             };
             let failed = if search.query.is_empty() {
-                state.buffer.point() != state.buffer.len_chars()
+                matches!(search.direction, SearchDirection::Forward)
+                    || state.buffer.point() != state.buffer.len_chars()
             } else {
                 search.match_line.as_deref().is_none_or(|line| {
                     search.match_offset.unwrap_or(0) + search.query.len() != line.len()
@@ -2301,9 +2312,8 @@ where
                 // C-J + `!` yields `draft!`, while the same query from a
                 // history line yields `!beta`). The history cursor stays on
                 // the match so a later `n`/`N` steps past it.
-                // A failed freeze retains the selected line and its history
-                // ownership, but not the match offset. A successful freeze
-                // resumes at the match, even for an interior start.
+                // Empty queries resume at the scan boundary on failure;
+                // for nonempty queries only successful freezes keep the match offset.
                 let reset_point = search.nul_pending && search.prompt_failed;
                 self.restore_isearch_line_for_editing(state, &search, false, reset_point);
                 // Emacs already belled per failed query keystroke.

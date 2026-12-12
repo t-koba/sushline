@@ -37,6 +37,36 @@ fn host_editor() -> Editor<MemoryTerminal> {
 }
 
 #[test]
+fn nonediting_application_commands_preserve_insert_undo_grouping() {
+    struct Feedback(Option<bool>);
+    impl Hooks for Feedback {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            if self.0.take().expect("one bound command") {
+                editor.ring_bell();
+            }
+        }
+    }
+
+    for bell in [None, Some(false), Some(true)] {
+        for (len, retained) in [(2, 0), (19, 0), (20, 20)] {
+            let mut editor = host_editor();
+            let mut hooks = Feedback(bell);
+            let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+            let mut input = vec![b'a'; len];
+            if bell.is_some() {
+                input.push(0x0f);
+            }
+            input.extend_from_slice(b"b\x1f");
+            assert_eq!(read.feed(bytes(&input), &mut hooks).unwrap(), Poll::Pending);
+            assert_eq!(hooks.0, None);
+            let draft = read.snapshot().unwrap();
+            assert_eq!(draft.line, &input[..retained]);
+            assert_eq!(draft.point, retained);
+        }
+    }
+}
+
+#[test]
 fn application_command_can_undo_queued_edits_in_order() {
     struct Undo;
     impl Hooks for Undo {

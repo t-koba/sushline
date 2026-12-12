@@ -1963,3 +1963,84 @@ fn hook_completion_listing_resumes_before_trailing_input() {
         }
     }
 }
+
+#[test]
+fn canceling_pre_prompt_listing_keeps_pre_input_due() {
+    use readline::{EventEditor, StartupEditor};
+    use std::time::Duration;
+
+    struct Startup {
+        idle: bool,
+        called: bool,
+    }
+    impl Hooks for Startup {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.list_completions();
+            editor.insert_text(b"discard");
+        }
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(completion_response(&["amber", "azure"]))
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            assert!(!self.called);
+            self.called = true;
+            assert_eq!(editor.snapshot().line, b"ab");
+            if !self.idle {
+                editor.list_completions();
+            }
+            editor.insert_text(b"!");
+        }
+        fn event_hook_interval(&self) -> Option<Duration> {
+            self.idle.then_some(Duration::from_nanos(1))
+        }
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            assert_eq!(editor.snapshot().line, b"ab!");
+            editor.insert_text(b"?");
+        }
+    }
+
+    for idle in [false, true] {
+        let mut hook = Startup {
+            idle,
+            called: false,
+        };
+        let mut editor = editor(MemoryTerminal::with_events(vec![]));
+        editor
+            .load_inputrc_str("set completion-query-items 1")
+            .unwrap();
+        let mut read = editor
+            .start_read_line(Prompt::new("> "), &mut hook)
+            .unwrap();
+        for line in [b"a".as_slice(), b"ab"] {
+            read.apply_edit(Edit {
+                line: Some(line.to_vec()),
+                point: Some(line.len()),
+                ..Edit::default()
+            })
+            .unwrap();
+        }
+        assert!(!hook.called);
+        assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+        if idle {
+            std::thread::sleep(Duration::from_nanos(1));
+            assert_eq!(read.poll(&mut hook).unwrap(), Poll::Pending);
+            assert_eq!(
+                read.feed(bytes(b"x\r"), &mut hook).unwrap(),
+                Poll::Ready(ReadlineResult::Line(b"ab!?x".to_vec()))
+            );
+        } else {
+            read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+                .unwrap();
+            assert_eq!(
+                read.feed(bytes(b"ntail\r"), &mut hook).unwrap(),
+                Poll::Ready(ReadlineResult::Line(b"ab!".to_vec()))
+            );
+            drop(read);
+            assert_eq!(
+                editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+                ReadlineResult::Line(b"tail".to_vec())
+            );
+        }
+        assert!(hook.called);
+    }
+}

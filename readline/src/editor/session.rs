@@ -622,6 +622,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         let mut read = ActiveRead {
             cleanup,
             state,
+            pre_input_due: false,
             pending_key_timeout: None,
             read_deadline: None,
             event_tick: None,
@@ -908,7 +909,10 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// backspace history tied to the previous buffer, while preserving replace
     /// mode. An application command waiting for a key sees the edited state
     /// when it resumes; an operation chain suspended by completion paging is
-    /// canceled. An in-progress bracketed paste keeps its buffered bytes and
+    /// canceled. If this interrupts [`Hooks::pre_prompt`], the next poll or
+    /// feed runs [`Hooks::pre_input`] once on the edited draft before checking
+    /// the byte cutoff, processing input or running an idle hook.
+    /// An in-progress bracketed paste keeps its buffered bytes and
     /// finishes at the edited point.
     ///
     /// Success leaves the session active. An I/O error ends the session and
@@ -926,6 +930,14 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         let editor = &mut *read.cleanup.editor;
         let state = &mut read.state;
         editor.dismiss_pending_completion(state)?;
+        // Drop the suspended operations, not the next startup stage.
+        read.pre_input_due |= matches!(
+            state.input.completion_continuation,
+            Some(CompletionContinuation::Hook(HookFrame {
+                stage: HookStage::PrePrompt { .. },
+                ..
+            }))
+        );
         state.cancel_pending_command();
         read.pending_key_timeout = None;
 
@@ -1106,12 +1118,13 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// means it is already due), then recompute the wait. A line deadline
     /// returns [`ReadlineResult::TimedOut`]; a key-sequence deadline dispatches
     /// fallback; an idle deadline calls [`Hooks::event_hook`], which can accept. Returns
-    /// zero for pending macro replay, input, or events, and `None` when nothing is due
+    /// zero for deferred pre-input, macro replay, input or events, and `None` when nothing is due
     /// and no timer is active.
     pub fn next_timeout(&self) -> Option<Duration> {
         let read = self.active.as_ref()?;
         let editor = &read.cleanup.editor;
-        if !editor.pending_macro_replay.is_empty()
+        if read.pre_input_due
+            || !editor.pending_macro_replay.is_empty()
             || !editor.pending_input.is_empty()
             || !editor.pending_events.is_empty()
         {
@@ -1443,6 +1456,7 @@ fn earlier_timeout(first: Option<Duration>, second: Option<Duration>) -> Option<
 struct ActiveRead<'a, T: TerminalIo, H: HistoryBackend> {
     cleanup: ReadCleanup<'a, T, H>,
     state: EditorState,
+    pre_input_due: bool,
     pending_key_timeout: Option<(Instant, Duration)>,
     read_deadline: Option<Instant>,
     event_tick: Option<(Instant, Duration)>,
@@ -1529,6 +1543,11 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
     ) -> Result<ControlFlow<ReadlineResult, Option<Duration>>, ReadlineError> {
         if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
             return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
+        }
+        if std::mem::take(&mut self.pre_input_due) {
+            self.cleanup
+                .editor
+                .run_editor_hook(&mut self.state, HookStage::PreInput, hooks)?;
         }
         if let Some(result) = self.finish_if_byte_count_reached()? {
             return Ok(ControlFlow::Break(result));

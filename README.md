@@ -368,6 +368,10 @@ invocation key. A custom display bypasses confirmation. Otherwise the normal
 for answers (including queued bytes) before later operations, acceptance or a
 byte cutoff. In `pre_prompt` this also delays the first render and `pre_input`.
 An idle listing cannot replace a pending dialog or command key request.
+An explicit session edit dismisses the dialog and discards the suspended
+operations without running hooks. If `pre_prompt` was interrupted,
+`next_timeout()` returns zero: the next poll or feed runs `pre_input` once
+on the latest draft before input, byte cutoff or idle callbacks.
 
 To send keys rather than edit the draft, call `editor.queue_input(b"abc\r")`.
 The bytes follow buffered input and run through normal key bindings after both

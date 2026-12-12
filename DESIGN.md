@@ -108,8 +108,10 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-Command, startup and idle hooks share the same `apply_edit_group` queue
-operation. It filters out default edits and skips empty groups. A nonempty
+Command, startup and idle hooks share an ordered edit queue. Its
+`register_undo_edit` operation validates against the current draft at execution
+and changes only undo history, so it never triggers external-edit cleanup or
+redisplay. `apply_edit_group` filters out default edits and skips empty groups. A nonempty
 group closes the preceding pending edit, applies each
 change to line bytes, byte point, and/or mark in order, then commits one undo
 diff between the initial and final bytes. An unchanged line adds no record.

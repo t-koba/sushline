@@ -2778,7 +2778,41 @@ fn external_edits_end_yank_cycles() {
 }
 
 #[test]
-fn empty_hook_edit_and_undo_preserve_search_and_only_ring_for_undo() {
+fn hook_register_undo_edit_validates_in_queue_order() {
+    struct Order;
+    impl Hooks for Order {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            let line = |text: &[u8]| Edit {
+                line: Some(text.to_vec()),
+                point: Some(text.len()),
+                ..Edit::default()
+            };
+            editor.apply_edit(line(b"baseX"));
+            editor.register_undo_edit(4, b"X", b"");
+            editor.apply_edit(line(b"baseXtail"));
+            editor.undo();
+            editor.undo();
+        }
+
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            let snapshot = editor.snapshot();
+            assert_eq!((snapshot.line, snapshot.point), (&b"base"[..], 4));
+            editor.register_undo_edit(4, b"", b"!");
+            editor.register_undo_edit(5, b"", b"?");
+            editor.register_undo_edit(usize::MAX, b"X", b"");
+            editor.register_undo_edit(0, b"B", b"");
+            editor.register_undo_edit(0, b"", b"");
+            editor.undo();
+        }
+    }
+
+    let mut editor = editor(24);
+    let read = editor.start_read_line(Prompt::new(""), &mut Order).unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"base!");
+}
+
+#[test]
+fn hook_register_undo_edit_and_empty_operations_preserve_search() {
     struct Undo;
     impl Hooks for Undo {
         fn event_hook_interval(&self) -> Option<Duration> {
@@ -2789,7 +2823,8 @@ fn empty_hook_edit_and_undo_preserve_search_and_only_ring_for_undo() {
             editor.apply_edit(Edit::default());
             editor.apply_edit_group([]);
             editor.apply_edit_group([Edit::default()]);
-            editor.undo();
+            editor.undo(); // Empty stack: only this operation rings.
+            editor.register_undo_edit(0, b"previous", b"next");
         }
     }
 
@@ -2811,6 +2846,7 @@ fn empty_hook_edit_and_undo_preserve_search_and_only_ring_for_undo() {
         read.snapshot().unwrap().runtime_flags.search_mode,
         ReadLineSearchMode::Incremental
     );
+    assert_eq!(read.snapshot().unwrap().undo_list.len(), 1);
     assert_eq!(*output.lock().unwrap(), "\x07");
 }
 

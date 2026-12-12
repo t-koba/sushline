@@ -331,7 +331,12 @@ Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. Use `apply_edit` for one edit or `apply_edit_group` for several edits
 that `editor.undo()` should reverse together. Only the net change to line bytes
 adds an undo record. Empty groups and groups containing only `Edit::default()`
-are ignored. Single edits, groups and undos run in call order on
+are ignored. To add an undo step without changing the draft, call
+`editor.register_undo_edit(start, removed, restored)`. The next undo replaces
+`removed` at byte offset `start` with `restored`. Registration checks the line
+as it stands after earlier queued edits and ignores out-of-range offsets,
+mismatches and two empty slices. It leaves search and display alone.
+Edits, groups, registrations and undos run in call order on
 return, so another snapshot in the same hook still shows the original line,
 while `pre_input` sees the result of `pre_prompt`. A successful undo triggers
 the same redraw and idle search and yank reset as an edit. An empty undo

@@ -197,11 +197,6 @@ pub(crate) enum CommandOperation {
     AcceptLineHint,
     RequestKey,
     Edit(HookEdit),
-    RegisterUndoEdit {
-        start: usize,
-        removed: Vec<u8>,
-        restored: Vec<u8>,
-    },
     SetPrompt(Prompt),
     SetExactByteCountLimit(NonZeroUsize),
     InvokeApplicationCommand(String),
@@ -407,11 +402,10 @@ impl<'a> CommandEditor<'a> {
     /// slices empty) is ignored with no line, point, or undo change. This
     /// keeps the undo list editor-owned without exposing raw records.
     pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
-        self.operations.push(CommandOperation::RegisterUndoEdit {
-            start,
-            removed: removed.to_vec(),
-            restored: restored.to_vec(),
-        });
+        self.operations
+            .push(CommandOperation::Edit(HookEdit::register(
+                start, removed, restored,
+            )));
     }
 
     /// Invoke another application command by name at this point in the operation
@@ -614,10 +608,23 @@ impl ActiveReadConfiguration<'_> {
 pub(crate) enum HookEdit {
     Apply(Edit),
     Group(Vec<Edit>),
+    RegisterUndoEdit {
+        start: usize,
+        removed: Vec<u8>,
+        restored: Vec<u8>,
+    },
     Undo,
 }
 
 impl HookEdit {
+    fn register(start: usize, removed: &[u8], restored: &[u8]) -> Self {
+        Self::RegisterUndoEdit {
+            start,
+            removed: removed.to_vec(),
+            restored: restored.to_vec(),
+        }
+    }
+
     fn group(edits: impl IntoIterator<Item = Edit>) -> Option<Self> {
         let edits: Vec<_> = edits.into_iter().filter(Edit::is_explicit).collect();
         (!edits.is_empty()).then_some(Self::Group(edits))
@@ -689,6 +696,17 @@ impl<'a> StartupEditor<'a> {
         if let Some(group) = HookEdit::group(edits) {
             self.edits.push(group);
         }
+    }
+
+    /// Queue an inverse edit in order with edits and undo. As with
+    /// [`CommandEditor::register_undo_edit`], `removed` must match the line
+    /// at byte offset `start` when the operation runs. Invalid ranges,
+    /// mismatches and two empty slices are ignored. Otherwise the next undo
+    /// replaces `removed` with `restored`. Registration alone does not edit
+    /// the draft, request redisplay or interrupt an idle search.
+    pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
+        self.edits
+            .push(HookEdit::register(start, removed, restored));
     }
 
     /// Queue one undo in order with single edits and groups. A successful undo

@@ -94,6 +94,14 @@ where
         match edit {
             HookEdit::Apply(edit) => apply_edits(state, [edit]),
             HookEdit::Group(edits) => apply_edit_group(state, edits),
+            HookEdit::RegisterUndoEdit {
+                start,
+                removed,
+                restored,
+            } => {
+                state.register_undo_edit(start, &removed, &restored);
+                return Ok(false); // Only undo history can change.
+            }
             HookEdit::Undo => return undo_edits(self, state, 1),
         }
         Ok(true)
@@ -434,16 +442,6 @@ where
                 }
                 CommandOperation::Edit(edit) => {
                     self.apply_hook_edit(state, edit)?;
-                }
-                CommandOperation::RegisterUndoEdit {
-                    start,
-                    removed,
-                    restored,
-                } => {
-                    // Invalid registrations are ignored with no line, point,
-                    // or undo change; validation runs here so earlier queued
-                    // edits are observed.
-                    state.register_undo_edit(start, &removed, &restored);
                 }
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();

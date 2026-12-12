@@ -85,7 +85,7 @@ fn completion_quote_delimiters_select_word_without_changing_shell_dequoting() {
     }
 
     impl Hooks for Capture<'_> {
-        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+        fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             self.delimiters.map(<[u8]>::to_vec)
         }
 
@@ -153,11 +153,11 @@ fn completion_retains_only_the_immediately_preceding_configured_break() {
             Some(self.breaks.to_vec())
         }
 
-        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+        fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(Vec::new())
         }
 
-        fn completion_special_prefixes(&mut self) -> Option<Vec<u8>> {
+        fn completion_special_prefixes(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             self.prefixes.map(<[u8]>::to_vec)
         }
 
@@ -226,7 +226,7 @@ fn filename_quote_bytes_extend_unquoted_completions_when_quoting_is_desired() {
     }
 
     impl Hooks for FilenameQuotes {
-        fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
+        fn filename_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             self.extra.then(|| b"#:\xff".to_vec())
         }
 
@@ -292,7 +292,7 @@ fn filename_quote_bytes_prevent_unquoting_a_closed_ansi_c_filename() {
     struct FilenameQuote;
 
     impl Hooks for FilenameQuote {
-        fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
+        fn filename_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(vec![0xff])
         }
 
@@ -511,7 +511,7 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
             Some(b" ".to_vec())
         }
 
-        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+        fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(Vec::new())
         }
 
@@ -519,6 +519,7 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
             &mut self,
             line: &[u8],
             point: usize,
+            _editor: &mut HookEditor<'_>,
         ) -> Option<CompletionQuoteState> {
             assert_eq!(line, b"run pre\xff fix");
             assert_eq!(point, line.len());
@@ -622,6 +623,7 @@ fn application_quote_metadata_survives_builtin_filename_fallback() {
             &mut self,
             _line: &[u8],
             _point: usize,
+            _editor: &mut HookEditor<'_>,
         ) -> Option<CompletionQuoteState> {
             Some(CompletionQuoteState::new(Vec::new(), Some('^'), true))
         }
@@ -680,7 +682,7 @@ fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook(
             Some(b" ".to_vec())
         }
 
-        fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+        fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(Vec::new())
         }
 
@@ -688,6 +690,7 @@ fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook(
             &mut self,
             line: &[u8],
             _point: usize,
+            _editor: &mut HookEditor<'_>,
         ) -> Option<CompletionQuoteState> {
             Some(CompletionQuoteState::new(
                 std::iter::once(line.len()..line.len() + 1).collect(),
@@ -750,6 +753,7 @@ fn application_quote_state_does_not_change_dynamic_history_completion() {
             &mut self,
             _line: &[u8],
             _point: usize,
+            _editor: &mut HookEditor<'_>,
         ) -> Option<CompletionQuoteState> {
             self.quote_state_calls += 1;
             Some(CompletionQuoteState::new(Vec::new(), Some('^'), true))

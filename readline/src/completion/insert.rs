@@ -803,7 +803,7 @@ where
         }
         let extra_escaped_bytes =
             if options.quote_filename && (edit.quote.is_none() || edit.ansi_c_quote) {
-                hooks.filename_quote_characters().unwrap_or_default()
+                hooks.filename_quote_characters(editor).unwrap_or_default()
             } else {
                 Vec::new()
             };

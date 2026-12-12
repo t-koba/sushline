@@ -1645,12 +1645,14 @@ pub trait Hooks {
     /// quoted-break callback. The state does not dequote bytes:
     /// [`Self::dequote_completion_word`] remains the opt-in way to supply decoded
     /// words. This hook is not used by dynamic-history completion,
-    /// spell-correction prefixes, or editing word commands. Hooks must not write
-    /// to the terminal.
+    /// spell-correction prefixes, or editing word commands.
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
     fn completion_quote_state(
         &mut self,
         _line: &[u8],
         _point: usize,
+        _editor: &mut HookEditor<'_>,
     ) -> Option<CompletionQuoteState> {
         None
     }
@@ -1662,7 +1664,9 @@ pub trait Hooks {
     /// the rules for [`CompletionContext::quote_character`] and
     /// [`CompletionContext::found_quote`]; use [`Self::completion_quote_state`]
     /// to supply application-owned byte positions or metadata.
-    fn completion_quote_characters(&mut self) -> Option<Vec<u8>> {
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
+    fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         None
     }
 
@@ -1671,7 +1675,9 @@ pub trait Hooks {
     /// the word is eligible, and it must also be in the completion word-break
     /// set. It is added to the replacement range and prepended unchanged to
     /// the shell-dequoted word. Editing and shell-word boundaries are unchanged.
-    fn completion_special_prefixes(&mut self) -> Option<Vec<u8>> {
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
+    fn completion_special_prefixes(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         None
     }
 
@@ -1681,7 +1687,9 @@ pub trait Hooks {
     /// desired, including [`CompletionOptions::fullquote`](crate::completion::CompletionOptions::fullquote)
     /// for non-filename candidates, but not to quoted spellings or replacements
     /// supplied by [`Hooks::quote_completion`].
-    fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
+    fn filename_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         None
     }
 

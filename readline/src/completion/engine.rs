@@ -631,13 +631,13 @@ where
         let line = state.buffer.as_bytes();
         let point = state.buffer.byte_point();
         let quote_state = hooks
-            .completion_quote_state(line, point)
+            .completion_quote_state(line, point, editor)
             .filter(|quote_state| quote_state.is_valid_for_line(line.len()));
         let word_breaks = hooks
             .completion_word_breaks(editor)
             .unwrap_or_else(|| b" \t\n".to_vec());
-        let quote_chars = hooks.completion_quote_characters();
-        let special_prefixes = hooks.completion_special_prefixes();
+        let quote_chars = hooks.completion_quote_characters(editor);
+        let special_prefixes = hooks.completion_special_prefixes(editor);
         let mut is_quoted = |line: &[u8], byte_index: usize| {
             quote_state.as_ref().map_or_else(
                 || hooks.completion_word_break_is_quoted(line, byte_index, editor),

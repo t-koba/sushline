@@ -1109,6 +1109,74 @@ fn quote_completion_edit_cancels_insertion() {
 }
 
 #[test]
+fn completion_quote_characters_edit_cancels_completion() {
+    struct EditingQuoteCharsHook {
+        edited: bool,
+    }
+    impl Hooks for EditingQuoteCharsHook {
+        fn completion_quote_characters(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            self.edited = true;
+            editor.insert_text(b"!");
+            None
+        }
+
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = EditingQuoteCharsHook { edited: false };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
+}
+
+#[test]
+fn filename_quote_characters_edit_cancels_insertion() {
+    struct EditingFilenameQuotesHook {
+        edited: bool,
+    }
+    impl Hooks for EditingFilenameQuotesHook {
+        fn filename_quote_characters(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            self.edited = true;
+            editor.insert_text(b"!");
+            Some(b"#".to_vec())
+        }
+
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"a#b".to_vec())],
+                options: CompletionOptions {
+                    filenames: true,
+                    ..CompletionOptions::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\t\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = EditingFilenameQuotesHook { edited: false };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"a!".to_vec()));
+}
+
+#[test]
 fn reopened_filename_segment_preserves_full_callback_context_and_quote_override() {
     struct SegmentHook {
         line: Vec<u8>,
@@ -1403,7 +1471,7 @@ fn fullquote_calls_quote_completion_for_non_filename_candidates() {
     }
 
     impl Hooks for FullquoteHook {
-        fn filename_quote_characters(&mut self) -> Option<Vec<u8>> {
+        fn filename_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b"#".to_vec())
         }
 

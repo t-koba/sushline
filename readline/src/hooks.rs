@@ -617,7 +617,8 @@ pub struct StartupEditor<'a> {
 
 impl<'a> StartupEditor<'a> {
     /// Queue a line, point or mark change as one undo group. Edits apply
-    /// when the hook returns, before redisplay.
+    /// when the hook returns, before redisplay. Queuing an edit during an
+    /// idle tick ends yank-pop and history argument cycling.
     pub fn apply_edit(&mut self, edit: Edit) {
         self.edits.push(edit);
     }

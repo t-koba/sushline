@@ -2611,6 +2611,38 @@ impl Hooks for IdleEdit {
 }
 
 #[test]
+fn external_edits_end_yank_cycles() {
+    for idle in [false, true] {
+        for (start, yanked, resume, expected) in [
+            (b"\x1b.".as_slice(), b"new", b"\x1b.", b"idlenew".as_slice()),
+            (b"cut\x01\x0b\x19", b"cut", b"\x1by", b"idle"),
+        ] {
+            let mut editor = editor(24);
+            editor.history_mut().push("echo old");
+            editor.history_mut().push("echo new");
+            editor.history_mut().reset_cursor();
+            let mut hooks = IdleEdit { accept: false };
+            let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+            assert_eq!(read.feed(bytes(start), &mut hooks).unwrap(), Poll::Pending);
+            assert_eq!(read.snapshot().unwrap().line, yanked);
+            if idle {
+                std::thread::sleep(read.next_timeout().unwrap());
+                assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+            } else {
+                read.apply_edit(Edit {
+                    line: Some(b"idle".to_vec()),
+                    point: Some(4),
+                    ..Edit::default()
+                })
+                .unwrap();
+            }
+            assert_eq!(read.feed(bytes(resume), &mut hooks).unwrap(), Poll::Pending);
+            assert_eq!(read.snapshot().unwrap().line, expected, "idle={idle}");
+        }
+    }
+}
+
+#[test]
 fn idle_edit_redraws_before_input_and_can_finish_the_poll() {
     for accept in [false, true] {
         let mut editor = editor(24);

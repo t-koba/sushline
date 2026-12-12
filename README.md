@@ -212,7 +212,10 @@ Use `ReadLineSession::apply_edit` between input events to set the raw line bytes
 byte point, and/or mark. Use `apply_edit_group` to apply several `Edit` values in
 order, redraw afterward, and make the net text change reversible with one
 built-in undo. Edits before and after the group are undone separately. Point
-and mark changes alone do not add an undo record. Application command hooks can use
+and mark changes alone do not add an undo record. Both session edits and edits
+queued by `EventEditor` end yank cycling: `yank-pop` needs a fresh yank, and
+`yank-last-arg` starts again at the newest history entry at the edited point.
+Application command hooks can use
 `CommandEditor::apply_edit_group` to queue the same kind of edit as one operation.
 Both the session snapshot and the hook's `CommandContext` borrow an `undo_list`
 of read-only `UndoRecord`s, oldest first and next to undo last. Pending coalesced

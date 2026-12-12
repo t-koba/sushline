@@ -409,11 +409,7 @@ impl EditorState {
     // Discard positions tied to the old buffer, not partial input or a pager.
     pub(crate) fn after_external_edit(&mut self) {
         self.overwrite_steps.clear();
-        self.note_history_edit();
-        self.search.history_navigation_needle = None;
-        self.completion.last_completion = None;
-        self.completion.last_attempt = None;
-        self.completion.menu_completion = None;
+        self.after_buffer_edit();
         if self.paste.bracketed_paste {
             self.paste.bracketed_paste_start = Some(self.buffer.point());
         }
@@ -421,12 +417,17 @@ impl EditorState {
 
     pub(crate) fn after_self_insert(&mut self) {
         // Coalesced typed input can bypass command dispatch.
-        self.note_history_edit();
-        self.search.history_navigation_needle = None;
-        self.kill.last_yank = None;
+        self.after_buffer_edit();
         self.search.reverse_search = None;
         self.undo.last_undo_was_insert = true;
         self.undo.pending_insert_group_end = Some(self.buffer.point());
+    }
+
+    fn after_buffer_edit(&mut self) {
+        self.note_history_edit();
+        self.search.history_navigation_needle = None;
+        self.kill.last_yank = None;
+        self.completion.last_yank_arg = None;
         self.completion.last_completion = None;
         self.completion.last_attempt = None;
         self.completion.menu_completion = None;

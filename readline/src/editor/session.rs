@@ -813,6 +813,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// Apply edits in order and redraw synchronously. One undo reverses the
     /// group's net line change, separately from other edits. An empty group
     /// does nothing; a group with no text diff adds no undo record.
+    /// A nonempty group ends yank-pop and history argument cycling.
     ///
     /// This does not consume host input or run hooks. It dismisses completion
     /// confirmation as `n` or a pager as `q`, discards saved completion state,
@@ -838,7 +839,6 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         let editor = &mut *read.cleanup.editor;
         let state = &mut read.state;
         editor.dismiss_pending_completion(state)?;
-        state.completion = Default::default();
         state.cancel_pending_command();
         read.pending_key_timeout = None;
 

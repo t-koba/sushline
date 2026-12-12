@@ -634,11 +634,13 @@ exercised by public Rust tests. Public exports are listed in
 
 ### Application-interface crosswalk
 
-Here, **interactive completion hooks** are `dequote_completion_word`,
-`rewrite_completion_word`, `complete`, `default_complete`,
-`rewrite_filename_lookup_word`, `filter_completion_candidates`,
-`select_completion_candidate` and `display_completion_matches`. These receive
-`&mut HookEditor`; later directory, prefix and entry rewrites do not.
+Interactive completion and filename hooks receive `&mut HookEditor` at their
+respective pipeline stages: dequoting and word rewrites, completion providers
+and filters, filename lookup and directory/display-directory/prefix/entry/stat-
+path rewrites, glob expansion, quoting and quote-configuration callbacks, and
+the finalized-candidate picker and display hook. Name providers and editing-
+moment hooks also receive `&mut HookEditor`; their call moments are described
+in the rows below.
 
 Callability is distinct from behavioral coverage. The fourth column records the callback or operation moment during an active read; it does not broaden GNU claims beyond the pinned fixtures and observations above. Startup hooks run before the first render (`pre_prompt`) and after it but before macro replay/input (`pre_input`); command hooks run during command dispatch, completion hooks only at their candidate-pipeline stages, and event hooks at the moments listed below. Configuration access through `CommandEditor` and `HookEditor` is synchronous, while queued edit/output operations retain their existing order. Active host-driven sessions share the same narrow configuration facade through `ReadLineSession::with_configuration`; history indices are reconciled and the read is redrawn before it returns. See [README startup and command hook contexts](README.md#startup-and-command-hook-contexts) for the Rust capability shapes.
 

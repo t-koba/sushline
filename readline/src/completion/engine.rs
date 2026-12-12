@@ -414,7 +414,13 @@ where
         if let Some(word) = &dequoted_word {
             request.context.word.clone_from(word);
         }
-        if let Some(word) = hooks.rewrite_completion_word(&request.context) {
+        let (rewrite, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.rewrite_completion_word(&request.context, editor)
+        })?;
+        if edited {
+            return Ok(None);
+        }
+        if let Some(word) = rewrite {
             request.context.word = word;
         }
         let mut filename_scope = FilenameLookupScope::new(

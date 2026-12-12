@@ -315,7 +315,9 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-In startup, input, idle, timeout, signal, completion provider, filter, picker, display and command hooks, `editor.timeout_remaining()`
+Interactive completion hooks (application word rewrite, both providers,
+filter, picker and display) share `HookEditor` access.
+In startup, input, idle, timeout, signal, interactive completion and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
@@ -357,7 +359,7 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-In startup, input, idle, timeout, signal, completion provider, filter, picker and display hooks, `editor.snapshot()` returns a
+In startup, input, idle, timeout, signal and interactive completion hooks, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by
@@ -594,10 +596,13 @@ prompt after the host output.
 
 ### Programmable completion
 
-`Hooks::complete` receives the selected completion word as bytes. Both it and
+`Hooks::rewrite_completion_word` receives the dequoted `CompletionContext`
+and `&mut HookEditor<'_>` before lookup. Return bytes to change only the word
+seen by providers and the candidate filter, or `None` to keep it. This does
+not rewrite built-in filename lookup. `Hooks::complete` and
 `Hooks::default_complete` receive `&mut HookEditor<'_>` after the request.
 An explicit draft edit, even moving point, takes precedence over the return
-value and stops this completion before further fallback, filtering, insertion,
+value and stops this completion before further lookup, filtering, insertion,
 listing, export or menu creation. Feedback and configuration leave completion
 active. `Hooks::filter_completion_candidates` receives the same editor after
 its context and mutable candidate list. A draft edit discards the list;

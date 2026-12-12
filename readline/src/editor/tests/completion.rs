@@ -1195,7 +1195,11 @@ fn windows_paths_complete_repeatedly_through_editor_with_shell_escapes() {
         override_quote: bool,
     }
     impl Hooks for Observe {
-        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn rewrite_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             // Compare against the generic scanner, even when it sees only
             // the suffix after a leading escaped byte.
             let buffer = crate::buffer::LineBuffer::from_bytes(context.line.clone());

@@ -692,7 +692,8 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle, completion provider, filter, picker and display hooks.
+/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle,
+/// application word rewrite, completion provider, filter, picker and display hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
@@ -1236,12 +1237,20 @@ pub trait Hooks {
     /// Called once for each newly generated regular completion request, after
     /// [`Self::dequote_completion_word`] and before [`Self::complete`] or
     /// [`Self::default_complete`]. Return `None` to keep the word as received.
+    /// Operations replay before lookup. An explicit draft edit consumes the
+    /// request instead of calling providers. Feedback and configuration alone
+    /// preserve the rewrite.
+    ///
     /// Only the byte-oriented `word` field changes; the raw line, range, and
     /// other context fields stay intact.
     /// Built-in matching, candidate spellings, quoting, and editing do not use
     /// this rewrite. For built-in filesystem lookup, see
     /// [`Self::rewrite_filename_lookup_word`].
-    fn rewrite_completion_word(&mut self, _context: &CompletionContext) -> Option<Vec<u8>> {
+    fn rewrite_completion_word(
+        &mut self,
+        _context: &CompletionContext,
+        _: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 

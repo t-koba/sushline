@@ -901,7 +901,11 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
     }
 
     impl Hooks for DefaultFallback {
-        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn rewrite_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             Some([b"application:".as_slice(), context.word.as_slice()].concat())
         }
 
@@ -1054,7 +1058,11 @@ fn completion_word_rewrite_only_changes_application_context_word() {
             })
         }
 
-        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn rewrite_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.calls.push(("rewrite", context.clone()));
             self.replacement_word.map(<[u8]>::to_vec)
         }
@@ -1752,7 +1760,11 @@ fn menu_complete_reuses_initial_completion_response() {
             context.word.strip_prefix(b"\xff").map(<[u8]>::to_vec)
         }
 
-        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn rewrite_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.rewrite_calls += 1;
             assert_eq!(context.word, b"a");
             Some(b"app:a".to_vec())
@@ -4001,7 +4013,11 @@ fn completion_variables_display_and_skip_completed_text() {
 fn variable_completion_uses_hook_names_with_original_word() {
     struct VariableHook;
     impl Hooks for VariableHook {
-        fn rewrite_completion_word(&mut self, context: &CompletionContext) -> Option<Vec<u8>> {
+        fn rewrite_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(context.word, b"$SUSH_L");
             Some(b"$SUSH_O".to_vec())
         }
@@ -4556,7 +4572,11 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
             Some(self.root.as_bytes().to_vec())
         }
 
-        fn rewrite_completion_word(&mut self, _: &CompletionContext) -> Option<Vec<u8>> {
+        fn rewrite_completion_word(
+            &mut self,
+            _: &CompletionContext,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             Some(b"application-only".to_vec())
         }
 
@@ -5391,7 +5411,11 @@ struct FilenameLookupRewrite {
 }
 
 impl Hooks for FilenameLookupRewrite {
-    fn rewrite_completion_word(&mut self, _: &CompletionContext) -> Option<Vec<u8>> {
+    fn rewrite_completion_word(
+        &mut self,
+        _: &CompletionContext,
+        _: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         self.application_word.clone()
     }
 
@@ -6967,9 +6991,21 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
 }
 
 #[test]
-fn completion_provider_edits_consume_generation_before_fallback_and_filtering() {
+fn completion_generation_edits_consume_generation_before_fallback_and_filtering() {
     struct Provider;
     impl Hooks for Provider {
+        fn rewrite_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            assert_eq!(editor.snapshot().line, context.line);
+            if context.word.is_empty() {
+                editor.insert_text(b"a");
+                return Some(b"stale".to_vec());
+            }
+            None
+        }
         fn complete(
             &mut self,
             request: CompletionRequest,
@@ -7027,7 +7063,7 @@ fn completion_provider_edits_consume_generation_before_fallback_and_filtering() 
         "export-completions",
     ] {
         assert_eq!(
-            completion_line(b"a\x0f\x0f", command, &mut Provider),
+            completion_line(b"\x0f\x0f\x0f", command, &mut Provider),
             ReadlineResult::Line(b"abcd".to_vec()),
             "{command}"
         );
@@ -7035,14 +7071,23 @@ fn completion_provider_edits_consume_generation_before_fallback_and_filtering() 
 }
 
 #[test]
-fn completion_provider_feedback_and_configuration_preserve_fallback_and_insertion() {
+fn completion_generation_feedback_and_configuration_preserve_fallback_and_insertion() {
     struct Provider;
     impl Hooks for Provider {
+        fn rewrite_completion_word(
+            &mut self,
+            _: &CompletionContext,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            editor.ring_bell();
+            Some(b"ab".to_vec())
+        }
         fn complete(
             &mut self,
-            _: CompletionRequest,
+            request: CompletionRequest,
             editor: &mut HookEditor<'_>,
         ) -> Option<CompletionResponse> {
+            assert_eq!(request.context.word, b"ab");
             editor
                 .bind_api()
                 .apply_line(r#""x": beginning-of-line"#)

@@ -3,7 +3,7 @@ use history::HistoryUndoEntry;
 
 use super::EditorState;
 
-const MAX_PUT_UNDO_BYTES: usize = 20;
+const MAX_INSERT_UNDO_BYTES: usize = 20;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum PendingInsert {
@@ -21,6 +21,8 @@ pub(crate) struct UndoState {
     /// The pending insert run has written bytes identical to those it replaced.
     pub(crate) pending_noop_undo: bool,
     pub(super) pending_insert: Option<PendingInsert>,
+    /// Only contiguous self-inserts can use net growth as their inserted size.
+    pure_insert: bool,
     /// Buffer before a vi put and its dot-replays, kept so their undo entries
     /// can be merged into the single GNU entry as each replay commits.
     pub(crate) vi_put_undo_before: Option<LineBuffer>,
@@ -68,48 +70,46 @@ impl EditorState {
     /// Record the start of an insert run with GNU `rl_insert_text` grouping:
     /// only single-byte inserts extend the pending entry while it holds fewer
     /// than 20 inserted bytes; anything wider commits the run first. An
-    /// insert that replaces bytes starts a new entry instead of resuming.
+    /// overwrite cannot resume a paused run.
     pub(crate) fn record_insert_undo(
         &mut self,
         single_byte: bool,
         vi_insert_keymap: bool,
         overwrites: bool,
     ) {
-        match self.undo.pending_insert {
-            Some(PendingInsert::Active(_)) => {}
-            Some(PendingInsert::Paused(end))
-                if single_byte && !overwrites && end == self.buffer.point() => {}
+        let resumes = match self.undo.pending_insert {
+            Some(PendingInsert::Active(_)) => true,
+            Some(PendingInsert::Paused(end)) => {
+                single_byte && !overwrites && end == self.buffer.point()
+            }
             Some(PendingInsert::ViChange) if vi_insert_keymap => return,
-            _ => return self.restart_insert_undo_run(),
-        }
-        // GNU's 20-byte merge cap applies to emacs insertion and to the
-        // initial vi buffer, but a vi insert/replace run entered with a
-        // command stays one undo entry regardless of length or byte width.
+            _ => false,
+        };
+        // Command-entered vi insert/replace runs stay one entry regardless
+        // of length or byte width, unlike the initial vi buffer.
         let vi_insert_run =
             vi_insert_keymap && self.vi.command_mode_entered && self.vi.vi_insert_change.is_some();
-        if vi_insert_run {
-            return;
-        }
-        if !single_byte {
-            self.restart_insert_undo_run();
-            return;
-        }
-        let capped = self
-            .undo
-            .pending_undo
-            .as_ref()
-            .and_then(|before| UndoRecord::from_buffers(before, &self.buffer))
-            .map(|entry| entry.inserted.len() >= 20)
-            .unwrap_or(false);
-        if capped {
-            self.restart_insert_undo_run();
+        if !resumes || (!vi_insert_run && (!single_byte || self.insert_run_capped())) {
+            self.record_undo();
+            self.undo.pending_insert_undo_point = Some(self.buffer.point());
+            self.undo.pure_insert = !overwrites;
+        } else if overwrites {
+            self.undo.pure_insert = false;
         }
     }
 
-    /// Close the current insert group and anchor a new one at the new point.
-    fn restart_insert_undo_run(&mut self) {
-        self.record_undo();
-        self.undo.pending_insert_undo_point = Some(self.buffer.point());
+    fn insert_run_capped(&self) -> bool {
+        self.undo.pending_undo.as_ref().is_some_and(|before| {
+            // Identical trailing text can shift a pure insertion's minimal
+            // diff but not its length. A prior overwrite invalidates this
+            // shortcut even when subsequent bytes append past the end.
+            if self.undo.pure_insert {
+                self.buffer.as_bytes().len() - before.as_bytes().len() >= MAX_INSERT_UNDO_BYTES
+            } else {
+                UndoRecord::from_buffers(before, &self.buffer)
+                    .is_some_and(|entry| entry.inserted.len() >= MAX_INSERT_UNDO_BYTES)
+            }
+        })
     }
 
     /// An identical-byte overwrite leaves the buffer unchanged, so the usual
@@ -167,7 +167,7 @@ impl EditorState {
     }
 
     /// Split the last pure insertion into GNU-sized undo entries: every
-    /// one-byte put is capped at MAX_PUT_UNDO_BYTES, while a multi-byte yank
+    /// one-byte put is capped at MAX_INSERT_UNDO_BYTES, while a multi-byte yank
     /// makes one entry per put. Returns the buffer just before the final
     /// chunk, which anchors the next put/dot group.
     fn chunk_put_undo(&mut self, before: &LineBuffer, yank_len: usize) -> Option<LineBuffer> {
@@ -178,7 +178,7 @@ impl EditorState {
             return None;
         }
         let chunk_len = if yank_len == 1 {
-            MAX_PUT_UNDO_BYTES
+            MAX_INSERT_UNDO_BYTES
         } else {
             yank_len
         };
@@ -348,6 +348,7 @@ impl EditorState {
 
     pub(crate) fn commit_pending_undo(&mut self) {
         self.undo.pending_insert = None;
+        self.undo.pure_insert = false;
         let Some(before) = self.undo.pending_undo.take() else {
             self.undo.pending_insert_undo_point = None;
             return;

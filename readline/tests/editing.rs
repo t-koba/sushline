@@ -2469,6 +2469,17 @@ fn undo_splits_overwrite_after_cursor_motion() {
 }
 
 #[test]
+fn undo_counts_replaced_bytes_when_overwrite_runs_past_end() {
+    // One replacement and 19 appended bytes fill the group, despite net growth of 19.
+    let input = format!("a\x01\x10{}Y\x1f\r", "x".repeat(20));
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.into_bytes())]);
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-p\": overwrite-mode").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(vec![b'x'; 20]));
+}
+
+#[test]
 fn undo_short_multibyte_run_splits_like_gnu() {
     // GNU `rl_insert_text` groups only single-byte inserts: `a` stays in one
     // entry while the complete `é` char opens its own, so one undo leaves

@@ -472,9 +472,11 @@ fn history_search_restores_origin_undo_after_overlay_navigation() {
         ("incremental abort", &b"\x1dBBB\x07\x0e\x10"[..]),
         ("nonincremental abort", &b"\x0fBBB\x07\x0e\x10"[..]),
         ("failed incremental command", &b"\x1dBBBZ\x06\x0e\x10"[..]),
+        // Clearing the query keeps BBB selected. Move back once to
+        // exercise the same origin undo as the nonempty query above.
         (
             "erased incremental query",
-            &b"\x1dBBB\x7f\x7f\x7f\n\x0e\x10"[..],
+            &b"\x1dBBB\x7f\x7f\x7f\n\x10"[..],
         ),
     ] {
         let keys = [b"\x10\x10\x05 EDIT".as_slice(), search_keys, b"\x1f\r"].concat();

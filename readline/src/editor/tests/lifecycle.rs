@@ -2812,7 +2812,7 @@ fn isearch_termination_after_an_appended_live_edit_and_one_repeat() {
     assert_eq!(state.buffer.as_bytes(), b"abc!abcabcX");
 }
 
-fn frozen_search_result(entries: &[&str], terminal: MemoryTerminal) -> (Vec<u8>, usize) {
+fn incremental_search_result(entries: &[&str], terminal: MemoryTerminal) -> (Vec<u8>, usize) {
     let mut history = History::new();
     for &entry in entries {
         history.push(entry);
@@ -2826,6 +2826,31 @@ fn frozen_search_result(entries: &[&str], terminal: MemoryTerminal) -> (Vec<u8>,
     };
     let bells = line.terminal.out.bytes().filter(|&byte| byte == 7).count();
     (accepted, bells)
+}
+
+#[test]
+fn forward_isearch_selects_the_saved_draft_after_history() {
+    for (keys, expected, bells) in [
+        (b"czz\x10\x01\x13cz\0\nX\r".as_slice(), "cXzz", 1),
+        (b"czz\x10\x01\x13cz\nX\r", "Xczz", 0),
+        (b"czz\x10\x13c\nX\r", "Xczz", 0),
+        (b"czz\x10\x01\x13c\x13\nX\r", "Xczz", 0),
+        (b"czcz\x10\x01\x13cz\x13\x7f\nX\r", "czXcz", 0),
+        (b"czz\x10\x01\x13czx\nX\r", "cXzz", 1),
+        (b"czz\x10\x01\x13cz\x13\nX\r", "czXz", 1),
+        (b"czz\x10\x01\x13cz\0\n\x1f\r", "", 1),
+        (b"czz\x10\x01\x13cz\0\x07X\r", "Xabc", 1),
+        (b"czz\x10\x01\x13cz\x07\x0e\x1f\r", "", 0),
+        (b"czz\x10\x01\x13cz\x10\r", "abc", 0),
+        (b"czz\x10\x01\x13cz\nX\x10\x0e\r", "Xczz", 0),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        assert_eq!(
+            incremental_search_result(&["abc"], terminal),
+            (expected.as_bytes().to_vec(), bells),
+            "{keys:?}"
+        );
+    }
 }
 
 #[test]
@@ -2861,7 +2886,7 @@ fn isearch_nul_freeze_resumes_at_the_scan_boundary() {
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
         assert_eq!(
-            frozen_search_result(&["abc"], terminal),
+            incremental_search_result(&["abc"], terminal),
             (expected.as_bytes().to_vec(), bells),
             "{keys:?}"
         );
@@ -2870,7 +2895,7 @@ fn isearch_nul_freeze_resumes_at_the_scan_boundary() {
     let keys = b"x\x10\x10\x01\x13a\0\nX\r";
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
     assert_eq!(
-        frozen_search_result(&["abc", "xy"], terminal),
+        incremental_search_result(&["abc", "xy"], terminal),
         (b"aXbc".to_vec(), 1)
     );
 }
@@ -2898,7 +2923,7 @@ fn frozen_char_search_target_survives_a_split_utf8_read() {
             .concat();
             MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)])
         };
-        frozen_search_result(&[entry], terminal)
+        incremental_search_result(&[entry], terminal)
     }
 
     for (name, entry, expected, bells) in [

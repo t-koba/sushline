@@ -89,6 +89,8 @@ pub(crate) struct EditorState {
     pub(crate) input: InputState,
     pub(crate) kill: KillRingState,
     pub(crate) undo: UndoState,
+    /// Undo companion to the history cursor’s saved current edit.
+    pub(crate) draft_undo: Option<Box<UndoState>>,
     pub(crate) search: SearchState,
     pub(crate) completion: CompletionState,
     pub(crate) vi: ViModeState,
@@ -150,6 +152,7 @@ impl EditorState {
             input: InputState::default(),
             kill: KillRingState::default(),
             undo: UndoState::default(),
+            draft_undo: None,
             search: SearchState::default(),
             completion: CompletionState::default(),
             vi: ViModeState::default(),

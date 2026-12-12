@@ -1841,7 +1841,11 @@ where
     /// the byte cursor on the draft. A subsequent scan can enter newer lines
     /// afresh only if they fit the whole query (including a freezing NUL).
     fn exhaust_forward_scan(&self, search: &mut ReverseSearchState, len: usize) {
-        let selected = search.match_index.unwrap_or(search.original_history_pos);
+        let selected = if search.unsaved_line_match {
+            self.history.len()
+        } else {
+            search.match_index.unwrap_or(search.original_history_pos)
+        };
         let draft = search.exhausted_draft_len.unwrap_or_else(|| {
             if search.original_history_entry_index.is_none() {
                 search.original_line.len()
@@ -1947,7 +1951,9 @@ where
             if !keep_match && !keep_failed_display {
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
             }
-            let point = if search.nul_pending {
+            let point = if search.nul_pending
+                || (search.unsaved_line_match && search.exhausted_draft_len.is_some())
+            {
                 search.scan_point
             } else if search.match_line.is_some() {
                 self.isearch_terminate_point(state.buffer.as_bytes(), search)
@@ -1963,15 +1969,24 @@ where
         // A retained display still owns the undo list loaded by apply_search_match,
         // even though the failed query no longer has a match index.
         if keep_match {
-            if let Some(index) = state.history_entry_index {
-                self.history.set_pos(index);
-            }
+            self.commit_isearch_cursor(state, search);
         } else {
             state.history_entry_index = search.original_history_entry_index;
             state.undo = search.original_undo.clone();
         }
         save_incremental_search(state, search);
         state.after_non_kill_command();
+    }
+
+    // Search previews leave navigation untouched until the user commits
+    // the selection. The saved edit lives at the end, not in an entry.
+    fn commit_isearch_cursor(&mut self, state: &mut EditorState, search: &ReverseSearchState) {
+        if let Some(index) = state.history_entry_index {
+            self.history.set_pos(index);
+        } else if search.unsaved_line_match {
+            self.history.set_pos(self.history.len());
+            state.draft_undo = None;
+        }
     }
 
     /// Where an accepted search line resumes editing. The recorded offset
@@ -2382,12 +2397,10 @@ where
                 state.search.quoted_pending = false;
                 let accepted = accept_search_line(state, &search, true);
                 state.buffer = LineBuffer::from_bytes(accepted.clone());
-                state.history_entry_index = if search.match_line.is_some() {
-                    search.match_index
+                if keep_search_match(&search, true) {
+                    self.commit_isearch_cursor(state, &search);
                 } else {
-                    search.original_history_entry_index
-                };
-                if search.match_line.is_none() {
+                    state.history_entry_index = search.original_history_entry_index;
                     state.undo = search.original_undo.clone();
                 }
                 if search.match_line.is_none() && !search.query.is_empty() && search.exclude_cursor
@@ -2401,6 +2414,10 @@ where
             &[0x07] => {
                 state.search.quoted_pending = false;
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
+                state.buffer.set_point(search.original_point);
+                if search.original_history_entry_index.is_some() {
+                    state.original_line = search.original_line.clone();
+                }
                 state.history_entry_index = search.original_history_entry_index;
                 state.undo = search.original_undo.clone();
                 state.after_non_kill_command();
@@ -2640,9 +2657,7 @@ where
                             self.isearch_terminate_point(state.buffer.as_bytes(), &search)
                         });
                     state.buffer.set_point(point);
-                    if let Some(index) = search.match_index {
-                        self.history.set_pos(index);
-                    }
+                    self.commit_isearch_cursor(state, &search);
                 } else {
                     state.history_entry_index = search.original_history_entry_index;
                     state.undo = search.original_undo.clone();
@@ -2793,7 +2808,20 @@ where
 
     fn apply_search_match(&mut self, state: &mut EditorState, search: &ReverseSearchState) -> bool {
         if let Some(line) = &search.match_line {
+            if search.unsaved_line_match
+                && state.history_entry_index.is_none()
+                && state.buffer.as_bytes() == line
+            {
+                return true;
+            }
             self.replace_from_history_at(state, search.match_index, line);
+            if search.unsaved_line_match {
+                state.undo = if search.original_history_entry_index.is_none() {
+                    search.original_undo.clone()
+                } else {
+                    state.draft_undo.as_deref().cloned().unwrap_or_default()
+                };
+            }
             true
         } else {
             false

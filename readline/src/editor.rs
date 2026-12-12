@@ -1121,7 +1121,16 @@ where
     /// cursor, so callers with an overlay use `replace_from_history_at`.
     pub(crate) fn replace_from_history(&mut self, state: &mut EditorState, line: &[u8]) {
         let target = self.history.current_index();
+        if state.history_entry_index.is_none() && target.is_some() {
+            state.commit_pending_undo();
+            state.draft_undo = Some(Box::new(std::mem::take(&mut state.undo)));
+        }
         self.replace_from_history_at(state, target, line);
+        if target.is_none()
+            && let Some(undo) = state.draft_undo.take()
+        {
+            state.undo = *undo;
+        }
     }
 
     /// Replace the buffer with a line from an explicit history entry.

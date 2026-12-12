@@ -43,8 +43,7 @@ pub(crate) struct ReverseSearchState {
     /// Byte offset of the match inside `match_line`, so a repeat can look for
     /// another occurrence in the same entry before moving to another entry.
     pub(crate) match_offset: Option<usize>,
-    /// The displayed match is the unsaved line the search started on, which
-    /// is a virtual entry ahead of history and has no history index.
+    /// The selected line is the draft, a virtual entry after history.
     pub(crate) unsaved_line_match: bool,
     pub(crate) direction: SearchDirection,
     pub(crate) original_line: Vec<u8>,
@@ -163,9 +162,37 @@ pub(crate) fn update_reverse_search_match(
     // continues from the same match, even though its displayed line is
     // dropped for accept and point handling.
     let had_match = search.match_index.is_some() || search.unsaved_line_match;
-    if !repeat {
-        search.unsaved_line_match = false;
-    }
+    let on_draft = search.unsaved_line_match && search.original_history_entry_index.is_some();
+    let mut in_line = None;
+    // From a recalled entry, the saved edit follows every stored line but
+    // precedes fallback to an occurrence behind the initial point.
+    let mut saved_draft = || {
+        if search.original_history_entry_index.is_none()
+            || search.exclude_cursor
+            || search.query.is_empty()
+        {
+            return None;
+        }
+        let draft = history.cursor_state().current_edit;
+        if !incremental_history_line_reachable(&draft, &search.query, ignore_case, locale_lowercase)
+        {
+            return None;
+        }
+        let start = if on_draft {
+            search.match_offset.unwrap_or(0)
+        } else {
+            0
+        };
+        let offset = search_bytes_offset(
+            draft.get(start..)?,
+            &search.query,
+            ignore_case,
+            locale_lowercase,
+            false,
+        )?;
+        in_line = Some(start + offset);
+        Some((None, draft))
+    };
     let unsaved_candidate = search.original_history_entry_index.is_none()
         && !search.exclude_cursor
         && !search.query.is_empty()
@@ -243,7 +270,6 @@ pub(crate) fn update_reverse_search_match(
         search.failed_search_line = None;
         return true;
     }
-    let mut in_line = None;
     let found: Option<(Option<usize>, Vec<u8>)> = if let Some((idx, line, offset)) = repeated {
         in_line = Some(offset);
         Some((idx, line))
@@ -264,6 +290,16 @@ pub(crate) fn update_reverse_search_match(
                 locale_lowercase,
             )
             .map(|(idx, line)| (Some(idx), line)),
+            // Once on the draft, extending or shortening the query must
+            // not restart the scan on the recalled entry. Repeats have
+            // already tried the remaining occurrences above.
+            (SearchDirection::Forward, _, _) if on_draft => {
+                if repeat {
+                    None
+                } else {
+                    saved_draft()
+                }
+            }
             (SearchDirection::Forward, true, Some(idx)) => search_history_forward(
                 history,
                 &search.query,
@@ -271,7 +307,8 @@ pub(crate) fn update_reverse_search_match(
                 ignore_case,
                 locale_lowercase,
             )
-            .map(|(idx, line)| (Some(idx), line)),
+            .map(|(idx, line)| (Some(idx), line))
+            .or_else(saved_draft),
             (SearchDirection::Backward, _, _) => {
                 // A failed edit leaves GNU's `sline` on the exhausted oldest
                 // line with `sline_index` clamped to 0. The next edit first
@@ -414,7 +451,8 @@ pub(crate) fn update_reverse_search_match(
                     locale_lowercase,
                     Some(start),
                 )
-                .map(|(idx, line)| (Some(idx), line));
+                .map(|(idx, line)| (Some(idx), line))
+                .or_else(saved_draft);
                 if found.is_none() && first != start {
                     search_history_forward_from_with_start(
                         history,
@@ -468,7 +506,7 @@ pub(crate) fn update_reverse_search_match(
         if !had_match {
             search.match_offset = None;
         }
-        search.unsaved_line_match = false;
+        search.unsaved_line_match = on_draft && !from_end;
     }
     // GNU leaves `sline` at the line where the scan exhausted. A backward
     // scan over the history fails after examining the oldest entry, so that

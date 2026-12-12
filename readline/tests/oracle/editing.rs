@@ -18719,6 +18719,7 @@ fn bash_readline_and_sushline_short_history_fold_search() {
 }
 
 /// The query is valid ASCII, but the last match is not valid UTF-8.
+#[cfg(unix)]
 #[test]
 fn bash_readline_and_sushline_retain_raw_history_match_after_failed_extension() {
     require_oracle_host();

@@ -51,6 +51,8 @@ pub struct RedisplayContext<'a> {
     /// Whether a search or named-command overlay hides the edit line.
     pub line_is_hidden: bool,
     /// Usable terminal dimensions after editor normalization.
+    /// On a [`crate::TerminalEvent::Resize`] redraw, these reflect the event
+    /// even if the terminal backend still reports the previous size.
     pub terminal_size: TerminalSize,
 }
 

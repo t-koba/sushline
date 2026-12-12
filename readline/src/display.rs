@@ -606,7 +606,7 @@ where
         }
         self.terminal.move_to_column(origin as u16)?;
         let (prompt, prompt_width) = self.effective_prompt(state);
-        let terminal_size = self.usable_terminal_size();
+        let terminal_size = self.tracked_terminal_size(state);
         let line_is_hidden = state.line_is_hidden();
         let point = state.buffer.point();
         let mark = state.mark;

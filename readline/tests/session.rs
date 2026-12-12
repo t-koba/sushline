@@ -112,6 +112,32 @@ fn active_session_configuration_updates_bindings_and_variables() {
 }
 
 #[test]
+fn redisplay_callback_tracks_host_resize_events() {
+    use readline::{RedisplayFrame, TerminalSize};
+
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 80;
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let seen = sizes.clone();
+    editor.set_redisplay_callback(move |ctx, _| {
+        seen.lock().unwrap().push(ctx.terminal_size);
+        Ok(RedisplayFrame::single_line())
+    });
+
+    let mut session = editor.start_read_line(Prompt::new(""), &mut ()).unwrap();
+    for (columns, rows) in [(40, 12), (100, 30)] {
+        let size = TerminalSize { columns, rows };
+        assert!(
+            session
+                .feed(TerminalEvent::Resize(size), &mut ())
+                .unwrap()
+                .is_pending()
+        );
+        assert_eq!(sizes.lock().unwrap().last(), Some(&size));
+    }
+}
+
+#[test]
 fn host_driven_read_applies_initial_column_once() {
     use readline::{RedisplayFrame, RedisplayIo};
 

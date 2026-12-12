@@ -628,6 +628,10 @@ active. `Hooks::filter_completion_candidates` receives the same editor after
 its context and mutable candidate list. A draft edit discards the list;
 changing only the candidates lets completion proceed.
 
+`Hooks::glob_expand`, `Hooks::quote_completion` and the built-in filename rewrites (`rewrite_filename_directory`, `rewrite_filename_display_directory`,
+`rewrite_filename_prefix`, `rewrite_filename_entry`, `rewrite_filename_stat_path`) likewise receive `&mut HookEditor<'_>`; explicit edits cancel the
+surrounding glob, quoting or filename completion.
+
 Return `None` from a provider when the application has no matches for that request, leaving Sushline's
 built-in fallback paths available; return a `CompletionResponse` to provide
 application candidates. The default Emacs map invokes completion with Tab. This

@@ -7,7 +7,7 @@ use crate::completion::{
     CompletionAction, CompletionCandidate, CompletionOptions, CompletionResponse, CompletionType,
 };
 use crate::editor::{Editor, ReadlineError};
-use crate::hooks::{Hooks, QuoteContext};
+use crate::hooks::{HookEditor, Hooks, QuoteContext};
 use crate::state::EditorState;
 use crate::terminal::TerminalIo;
 use crate::variables::BoolVariable;
@@ -305,23 +305,35 @@ where
                 suffix.first().copied()
             };
             let original = state.buffer.range_bytes(edit.start, edit.end);
+            let filename_options = self.filename_options();
+            let expand_tilde = self.variables.is_on("expand-tilde");
+            let (replacement_data, edited) =
+                self.completion_hook(state, hooks, |hooks, editor| {
+                    Self::completion_replacement_with_directory(
+                        &response,
+                        edit,
+                        CandidateSelection {
+                            index: 0,
+                            multiple_matches: false,
+                        },
+                        completion_type,
+                        hooks,
+                        editor,
+                        &filename_options,
+                        expand_tilde,
+                        next_byte,
+                    )
+                })?;
+            if edited {
+                return Ok(true);
+            }
             let CompletionReplacement {
                 bytes: mut replacement_bytes,
                 is_directory,
                 ansi_c_suffix_bytes,
                 quote_hook_used,
                 extra_escaped_bytes,
-            } = self.completion_replacement_with_directory(
-                &response,
-                edit,
-                CandidateSelection {
-                    index: 0,
-                    multiple_matches: false,
-                },
-                completion_type,
-                hooks,
-                next_byte,
-            );
+            } = replacement_data;
             if let Some(unquoted) = closed_ansi_c_safe_candidate(
                 edit,
                 candidate,
@@ -486,9 +498,22 @@ where
             let listing_mode = show_all_if_ambiguous || show_all_if_unmodified;
             // With no shared nonempty prefix, the LCD remains the typed text.
             let mut nontrivial_lcd = false;
-            if let Some((common_prefix, mut replacement_bytes)) =
-                self.requote_common_prefix_with_prefix(&response, edit, completion_type, hooks)
-            {
+            let expand_tilde_for_lcd = self.variables.is_on("expand-tilde");
+            let (lcd_prefix, lcd_edited) =
+                self.completion_hook(state, hooks, |hooks, editor| {
+                    Self::requote_common_prefix_with_prefix(
+                        &response,
+                        edit,
+                        completion_type,
+                        hooks,
+                        editor,
+                        expand_tilde_for_lcd,
+                    )
+                })?;
+            if lcd_edited {
+                return Ok(true);
+            }
+            if let Some((common_prefix, mut replacement_bytes)) = lcd_prefix {
                 let quoting_desired = response.options.fullquote
                     || (response.options.filenames && response.options.quote_filename());
                 // Readline compares the dequoted word only when quoting is
@@ -648,48 +673,60 @@ where
             multiple_matches: false,
             ..quote_options
         };
-        let mut joined = if edit.quote.is_some() {
-            let mut braced = Vec::with_capacity(prefix.len() + 2);
-            braced.extend_from_slice(&prefix);
-            braced.push(b'{');
-            for (idx, candidate) in response.candidates.iter().enumerate() {
-                if idx > 0 {
-                    braced.push(b',');
+        let expand_tilde = self.variables.is_on("expand-tilde");
+        let (mut joined, braced_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            if edit.quote.is_some() {
+                let mut braced = Vec::with_capacity(prefix.len() + 2);
+                braced.extend_from_slice(&prefix);
+                braced.push(b'{');
+                for (idx, candidate) in response.candidates.iter().enumerate() {
+                    if idx > 0 {
+                        braced.push(b',');
+                    }
+                    braced.extend_from_slice(candidate_suffix(candidate, &prefix));
                 }
-                braced.extend_from_slice(candidate_suffix(candidate, &prefix));
-            }
-            braced.push(b'}');
-            self.requote_completion_bytes(
-                &braced,
-                &edit,
-                CompletionType::Complete,
-                quote_options,
-                hooks,
-            )
-        } else {
-            let mut joined = self.requote_completion_bytes(
-                &prefix,
-                &edit,
-                CompletionType::Complete,
-                quote_options,
-                hooks,
-            );
-            joined.push(b'{');
-            for (idx, candidate) in response.candidates.iter().enumerate() {
-                if idx > 0 {
-                    joined.push(b',');
-                }
-                joined.extend(self.requote_completion_bytes(
-                    candidate_suffix(candidate, &prefix),
+                braced.push(b'}');
+                Self::requote_completion_bytes(
+                    &braced,
                     &edit,
                     CompletionType::Complete,
-                    candidate_quote_options,
+                    quote_options,
                     hooks,
-                ));
+                    editor,
+                    expand_tilde,
+                )
+            } else {
+                let mut joined = Self::requote_completion_bytes(
+                    &prefix,
+                    &edit,
+                    CompletionType::Complete,
+                    quote_options,
+                    hooks,
+                    editor,
+                    expand_tilde,
+                );
+                joined.push(b'{');
+                for (idx, candidate) in response.candidates.iter().enumerate() {
+                    if idx > 0 {
+                        joined.push(b',');
+                    }
+                    joined.extend(Self::requote_completion_bytes(
+                        candidate_suffix(candidate, &prefix),
+                        &edit,
+                        CompletionType::Complete,
+                        candidate_quote_options,
+                        hooks,
+                        editor,
+                        expand_tilde,
+                    ));
+                }
+                joined.push(b'}');
+                joined
             }
-            joined.push(b'}');
-            joined
-        };
+        })?;
+        if braced_edited {
+            return Ok(());
+        }
         extend_with_trailing_char(&mut joined, &response.options);
         state
             .buffer
@@ -698,24 +735,34 @@ where
     }
 
     pub(super) fn requote_completion_bytes(
-        &self,
         value: &[u8],
         edit: &CompletionEdit,
         completion_type: CompletionType,
         options: RequoteOptions,
         hooks: &mut impl Hooks,
+        editor: &mut HookEditor,
+        expand_tilde: bool,
     ) -> Vec<u8> {
-        self.requote_completion_bytes_with_hook(value, edit, completion_type, options, hooks)
-            .0
+        Self::requote_completion_bytes_with_hook(
+            value,
+            edit,
+            completion_type,
+            options,
+            hooks,
+            editor,
+            expand_tilde,
+        )
+        .0
     }
 
     fn requote_completion_bytes_with_hook(
-        &self,
         value: &[u8],
         edit: &CompletionEdit,
         completion_type: CompletionType,
         options: RequoteOptions,
         hooks: &mut impl Hooks,
+        editor: &mut HookEditor,
+        expand_tilde: bool,
     ) -> (Vec<u8>, bool, Vec<u8>) {
         // Quote hooks still replace the full callback word. Present a full
         // semantic value, not the built-in provider's segment-relative candidate.
@@ -732,18 +779,21 @@ where
             .map_or((word_start, word, quote), |(start, word, quote)| {
                 (*start, word.as_slice(), *quote)
             });
-        if let Some(quoted) = hooks.quote_completion(QuoteContext {
-            value: full_value.as_deref().unwrap_or(value),
-            line: &edit.line,
-            point: edit.point,
-            word_start,
-            word_end: edit.end,
-            word,
-            quote,
-            completion_type,
-            multiple_matches: options.multiple_matches,
-            quote_filename: options.quote_filename,
-        }) {
+        if let Some(quoted) = hooks.quote_completion(
+            QuoteContext {
+                value: full_value.as_deref().unwrap_or(value),
+                line: &edit.line,
+                point: edit.point,
+                word_start,
+                word_end: edit.end,
+                word,
+                quote,
+                completion_type,
+                multiple_matches: options.multiple_matches,
+                quote_filename: options.quote_filename,
+            },
+            editor,
+        ) {
             return (quoted, true, Vec::new());
         }
         let extra_escaped_bytes =
@@ -769,7 +819,7 @@ where
         let preserve_bare_tilde = edit.builtin_filename_completion
             && completion_type == CompletionType::Filename
             && raw_word == b"~"
-            && !self.variables.is_on("expand-tilde")
+            && !expand_tilde
             && preserve_bare_tilde_value;
         let escape_leading_tilde = options.filename_candidates
             && !preserve_bare_tilde
@@ -889,28 +939,37 @@ where
     }
 
     pub(super) fn requote_common_prefix(
-        &self,
         response: &CompletionResponse,
         edit: &CompletionEdit,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
+        editor: &mut HookEditor,
+        expand_tilde: bool,
     ) -> Option<Vec<u8>> {
-        self.requote_common_prefix_with_prefix(response, edit, completion_type, hooks)
-            .map(|(_, replacement)| replacement)
+        Self::requote_common_prefix_with_prefix(
+            response,
+            edit,
+            completion_type,
+            hooks,
+            editor,
+            expand_tilde,
+        )
+        .map(|(_, replacement)| replacement)
     }
 
     fn requote_common_prefix_with_prefix(
-        &self,
         response: &CompletionResponse,
         edit: &CompletionEdit,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
+        editor: &mut HookEditor,
+        expand_tilde: bool,
     ) -> Option<(Vec<u8>, Vec<u8>)> {
         let prefix = response_common_prefix_bytes(response)?;
         if prefix.is_empty() {
             return None;
         }
-        let replacement = self.requote_completion_bytes(
+        let replacement = Self::requote_completion_bytes(
             &prefix,
             edit,
             completion_type,
@@ -928,22 +987,27 @@ where
                 multiple_matches: response.candidates.len() > 1,
             },
             hooks,
+            editor,
+            expand_tilde,
         );
         Some((prefix, replacement))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn completion_replacement_with_directory(
-        &self,
         response: &CompletionResponse,
         edit: &CompletionEdit,
         selection: CandidateSelection,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
+        editor: &mut HookEditor,
+        filename_options: &crate::completion::filename::FilenameOptions,
+        expand_tilde: bool,
         next_byte: Option<u8>,
     ) -> CompletionReplacement {
         let candidate = &response.candidates[selection.index];
         let filename_directory = if response.options.filenames {
-            let mut filename_options = self.filename_options();
+            let mut filename_options = filename_options.clone();
             if let Some(mark_symlinked_directories) = response.options.mark_symlinked_directories {
                 filename_options.mark_symlinked_directories = mark_symlinked_directories;
             }
@@ -954,6 +1018,7 @@ where
                 candidate.filename_metadata(),
                 hooks,
                 response.options.mark_directories,
+                editor,
             )
         } else {
             None
@@ -989,8 +1054,8 @@ where
         if append_slash {
             raw.push(b'/');
         }
-        let (replacement, quote_hook_used, extra_escaped_bytes) = self
-            .requote_completion_bytes_with_hook(
+        let (replacement, quote_hook_used, extra_escaped_bytes) =
+            Self::requote_completion_bytes_with_hook(
                 &raw,
                 edit,
                 completion_type,
@@ -1003,6 +1068,8 @@ where
                     multiple_matches: selection.multiple_matches,
                 },
                 hooks,
+                editor,
+                expand_tilde,
             );
         let is_directory =
             filename_directory.is_some() || candidate.replacement_bytes().ends_with(b"/");

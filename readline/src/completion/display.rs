@@ -413,7 +413,10 @@ where
             return Ok(false);
         }
 
-        let items = self.completion_display_items(response, word, hooks);
+        let (items, items_edited) = self.completion_display_items(state, response, word, hooks)?;
+        if items_edited {
+            return Ok(true);
+        }
         let display_items = CompletionDisplayItems::new(&items);
         let terminal_width = self.completion_display_width(state);
         let context = CompletionDisplayContext {
@@ -492,11 +495,16 @@ where
                 b'y' | b'Y' | b' ' => {
                     // Geometry and filename decorations can change while waiting.
                     if let Some(filenames) = filenames {
-                        items = self.completion_display_items(
+                        let (fresh, fresh_edited) = self.completion_display_items(
+                            state,
                             &filenames.response,
                             &filenames.word,
                             hooks,
-                        );
+                        )?;
+                        if fresh_edited {
+                            return Ok(());
+                        }
+                        items = fresh;
                     }
                     self.write_tracked_newline(state)?;
                     self.show_completion_items(
@@ -641,130 +649,130 @@ where
     }
 
     fn completion_display_items(
-        &self,
+        &mut self,
+        state: &mut crate::state::EditorState,
         response: &CompletionResponse,
         word: &[u8],
         hooks: &mut impl Hooks,
-    ) -> Vec<String> {
+    ) -> Result<(Vec<String>, bool), crate::editor::ReadlineError> {
         let filename_options = response.options.filenames.then(|| self.filename_options());
         let colors = (response.options.filenames && self.variable_is_on("colored-stats"))
             .then(|| std::env::var("LS_COLORS").unwrap_or_default());
-        let mut items = response
-            .candidates
-            .iter()
-            .map(|candidate| {
-                let mut item = candidate
-                    .display
-                    .as_deref()
-                    .map(crate::buffer::escape_raw_marker)
-                    .unwrap_or_else(|| {
-                        if response.options.filenames {
-                            filename_display_name(candidate.replacement_bytes())
-                        } else {
-                            self.render_completion_bytes(candidate.replacement_bytes())
-                        }
-                    });
-                let label_end = item.len();
-                let metadata = candidate.filename_metadata();
-                let mark_directories_override = response.options.mark_directories;
-                let directory_marked = filename_options.as_ref().is_some_and(|options| {
-                    if item.contains("\x1b[") {
-                        return false;
-                    }
-                    // Without an editor or response gate no row can be marked,
-                    // so skip the filesystem stat like the editor-only path.
-                    if !options.mark_directories && mark_directories_override != Some(true) {
-                        return false;
-                    }
-                    // A rewritten basename (alias) never uses the cached kind:
-                    // the trailing-slash check must stat the visible spelling
-                    // like insertion and visible-stats do. The response
-                    // `mark-directories` override replaces the editor gate
-                    // for ordinary and symlink-to-directory rows.
-                    if item.ends_with('/')
-                        && !metadata.is_some_and(|metadata| metadata.is_basename_rewritten())
-                    {
-                        metadata.is_some_and(|metadata| {
-                            cached_filename_listing_marks_directory(
-                                metadata,
-                                options,
-                                mark_directories_override,
-                            )
-                        })
+        let visible_stats_flag = self.variable_is_on("visible-stats");
+        let mut items = Vec::with_capacity(response.candidates.len());
+        for candidate in response.candidates.iter() {
+            let mut item = candidate
+                .display
+                .as_deref()
+                .map(crate::buffer::escape_raw_marker)
+                .unwrap_or_else(|| {
+                    if response.options.filenames {
+                        filename_display_name(candidate.replacement_bytes())
                     } else {
-                        filename_listing_marks_directory(
-                            word,
-                            candidate.replacement_bytes(),
-                            options,
-                            metadata,
-                            hooks,
-                            mark_directories_override,
-                        )
+                        self.render_completion_bytes(candidate.replacement_bytes())
                     }
                 });
-                if directory_marked && !item.ends_with('/') {
-                    item.push('/');
-                }
-                let visible_marker = (self.variable_is_on("visible-stats")
-                    && response.options.filenames)
-                    .then(|| {
-                        filename_visible_stats_marker(
-                            word,
-                            candidate.replacement_bytes(),
+            let label_end = item.len();
+            let metadata = candidate.filename_metadata();
+            let mark_directories_override = response.options.mark_directories;
+            let directory_marked = if let Some(options) = filename_options.as_ref() {
+                if item.contains("\x1b[")
+                    || (!options.mark_directories && mark_directories_override != Some(true))
+                {
+                    false
+                } else if item.ends_with('/')
+                    && !metadata.is_some_and(|metadata| metadata.is_basename_rewritten())
+                {
+                    metadata.is_some_and(|metadata| {
+                        cached_filename_listing_marks_directory(
                             metadata,
-                            hooks,
+                            options,
+                            mark_directories_override,
                         )
                     })
-                    .flatten();
-                let visible_marker_present =
-                    visible_marker.is_some_and(|marker| item.ends_with(marker));
-                if let Some(colors) = &colors
-                    && !item.contains("\x1b[")
-                {
-                    let color = filename_ls_color_code(
+                } else {
+                    let options_clone = options.clone();
+                    let (marked, edited) =
+                        self.completion_hook(state, hooks, |hooks, editor| {
+                            filename_listing_marks_directory(
+                                word,
+                                candidate.replacement_bytes(),
+                                &options_clone,
+                                metadata,
+                                hooks,
+                                mark_directories_override,
+                                editor,
+                            )
+                        })?;
+                    if edited {
+                        return Ok((Vec::new(), true));
+                    }
+                    marked
+                }
+            } else {
+                false
+            };
+            if directory_marked && !item.ends_with('/') {
+                item.push('/');
+            }
+            let visible_marker = if visible_stats_flag && response.options.filenames {
+                let (marker, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    filename_visible_stats_marker(
                         word,
                         candidate.replacement_bytes(),
                         metadata,
-                        colors,
-                    );
-                    let color_end = if matches!(metadata, Some(FilenameMetadata::Annotated(_)))
-                        && candidate.display.is_some()
-                    {
-                        let has_label_suffix = visible_marker.is_some_and(|marker| {
-                            item.get(..label_end)
-                                .is_some_and(|label| label.ends_with(marker))
-                        }) || (directory_marked
-                            && item
-                                .get(..label_end)
-                                .is_some_and(|label| label.ends_with('/')));
-                        Some(label_end - usize::from(has_label_suffix))
-                    } else {
-                        let name = filename_display_name(candidate.replacement_bytes());
-                        item.starts_with(&name).then_some(name.len())
-                    };
-                    if let Some(end) = color_end {
-                        match color {
-                            Some(color) => {
-                                item =
-                                    format!("\x1b[{color}m{}\x1b[0m{}", &item[..end], &item[end..]);
-                            }
-                            None if !matches!(metadata, Some(FilenameMetadata::Annotated(_))) => {
-                                // GNU Readline resets after filesystem names even when
-                                // their measured class has no SGR prefix.
-                                item = format!("{}\x1b[0m{}", &item[..end], &item[end..]);
-                            }
-                            None => {}
+                        hooks,
+                        editor,
+                    )
+                })?;
+                if edited {
+                    return Ok((Vec::new(), true));
+                }
+                marker
+            } else {
+                None
+            };
+            let visible_marker_present =
+                visible_marker.is_some_and(|marker| item.ends_with(marker));
+            if let Some(colors) = &colors
+                && !item.contains("\x1b[")
+            {
+                let color =
+                    filename_ls_color_code(word, candidate.replacement_bytes(), metadata, colors);
+                let color_end = if matches!(metadata, Some(FilenameMetadata::Annotated(_)))
+                    && candidate.display.is_some()
+                {
+                    let has_label_suffix = visible_marker.is_some_and(|marker| {
+                        item.get(..label_end)
+                            .is_some_and(|label| label.ends_with(marker))
+                    }) || (directory_marked
+                        && item
+                            .get(..label_end)
+                            .is_some_and(|label| label.ends_with('/')));
+                    Some(label_end - usize::from(has_label_suffix))
+                } else {
+                    let name = filename_display_name(candidate.replacement_bytes());
+                    item.starts_with(&name).then_some(name.len())
+                };
+                if let Some(end) = color_end {
+                    match color {
+                        Some(color) => {
+                            item = format!("\x1b[{color}m{}\x1b[0m{}", &item[..end], &item[end..]);
                         }
+                        None if !matches!(metadata, Some(FilenameMetadata::Annotated(_))) => {
+                            item = format!("{}\x1b[0m{}", &item[..end], &item[end..]);
+                        }
+                        None => {}
                     }
                 }
-                if let Some(marker) = visible_marker
-                    && !visible_marker_present
-                {
-                    item.push(marker);
-                }
-                item
-            })
-            .collect::<Vec<_>>();
+            }
+            if let Some(marker) = visible_marker
+                && !visible_marker_present
+            {
+                item.push(marker);
+            }
+            items.push(item);
+        }
         let common_bytes = response_common_prefix_bytes(response);
         let common_prefix = common_bytes
             .as_deref()
@@ -829,7 +837,7 @@ where
                 }
             }
         }
-        items
+        Ok((items, false))
     }
 
     fn render_completion_bytes(&self, bytes: &[u8]) -> String {

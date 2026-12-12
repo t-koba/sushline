@@ -230,7 +230,11 @@ fn filename_quote_bytes_extend_unquoted_completions_when_quoting_is_desired() {
             self.extra.then(|| b"#:\xff".to_vec())
         }
 
-        fn quote_completion(&mut self, _context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.override_quoting.then(|| b"custom\xff".to_vec())
         }
 
@@ -557,7 +561,11 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
             })
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.quote_calls += 1;
             assert_eq!(context.quote, Some('^'));
             assert_eq!(context.word, b"pre\xff fix");
@@ -624,7 +632,11 @@ fn application_quote_metadata_survives_builtin_filename_fallback() {
             })
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.quote_calls += 1;
             assert_eq!(context.quote, Some('^'));
             Some(context.value.to_vec())
@@ -1109,7 +1121,11 @@ fn completion_word_rewrite_only_changes_application_context_word() {
             assert_eq!(candidates[0].replacement_bytes(), CANDIDATE);
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.quote_calls += 1;
             assert_eq!(context.value, CANDIDATE);
             assert_eq!(context.word, b"saf\xffe");
@@ -1565,7 +1581,11 @@ impl Hooks for AnsiCQuoteCompletion {
         })
     }
 
-    fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+    fn quote_completion(
+        &mut self,
+        context: QuoteContext<'_>,
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         assert_eq!(context.quote, Some('\''));
         let mut quoted = b"$'".to_vec();
         quoted.extend_from_slice(context.value);
@@ -1624,7 +1644,11 @@ fn menu_complete_reports_single_match_to_quote_hook() {
             })
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.calls
                 .push((context.value.to_vec(), context.multiple_matches));
             None
@@ -2626,7 +2650,11 @@ fn quote_completion_hook_receives_completion_context_inside_quotes() {
             })
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(context.value, b"alpha $file");
             assert_eq!(context.line, b"cat \"alp");
             assert_eq!(context.point, b"cat \"alp".len());
@@ -2679,7 +2707,11 @@ fn quote_completion_hook_can_quote_unquoted_filename_completions() {
             })
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(context.value, b"alpha file");
             assert_eq!(context.quote, None);
             assert!(context.quote_filename);
@@ -3269,7 +3301,11 @@ fn filename_stat_path_rewrite_changes_classification_not_the_candidate() {
             })
         }
 
-        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_stat_path(
+            &mut self,
+            path: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.seen.push(path.to_vec());
             self.alternate.clone()
         }
@@ -3401,7 +3437,11 @@ fn filename_stat_path_rewrite_does_not_change_dirnames_matches() {
             })
         }
 
-        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_stat_path(
+            &mut self,
+            path: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.calls += 1;
             if path.ends_with(b"match-file") {
                 Some(self.directory.as_bytes().to_vec())
@@ -3452,11 +3492,19 @@ fn filename_stat_path_rewrite_uses_visible_raw_path_for_a_filesystem_alias() {
     }
 
     impl Hooks for StatPath {
-        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_entry(
+            &mut self,
+            name: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             (name == b"original-\xff").then(|| b"alias".to_vec())
         }
 
-        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_stat_path(
+            &mut self,
+            path: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(path, self.visible);
             self.calls += 1;
             self.alternate.clone()
@@ -3744,7 +3792,11 @@ fn glob_completion_hook_can_expand_non_utf8_patterns() {
     struct ByteGlobHook;
 
     impl Hooks for ByteGlobHook {
-        fn glob_expand(&mut self, pattern: &[u8]) -> Option<Vec<Vec<u8>>> {
+        fn glob_expand(
+            &mut self,
+            pattern: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
             assert_eq!(pattern, b"pre\xff*");
             Some(vec![b"pre\xff-match".to_vec()])
         }
@@ -4360,13 +4412,21 @@ impl Hooks for FilenameRewrite {
         self.response.clone()
     }
 
-    fn rewrite_filename_prefix(&mut self, filename: &[u8]) -> Option<Vec<u8>> {
+    fn rewrite_filename_prefix(
+        &mut self,
+        filename: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         assert_eq!(filename, b"typed-name");
         self.calls += 1;
         Some(b"rea".to_vec())
     }
 
-    fn rewrite_filename_entry(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+    fn rewrite_filename_entry(
+        &mut self,
+        _: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         self.entry_calls += 1;
         None
     }
@@ -4407,6 +4467,41 @@ fn run_filename_rewrite_with_inputrc(
         .split_once("probe> ")
         .unwrap_or_else(|| panic!("{out:?}"));
     (accepted, listing.to_owned())
+}
+
+#[cfg(unix)]
+#[test]
+fn filename_rewrite_edit_cancels_completion() {
+    use std::os::unix::ffi::OsStrExt;
+
+    struct EditEntry {
+        edited: bool,
+    }
+
+    impl Hooks for EditEntry {
+        fn rewrite_filename_entry(
+            &mut self,
+            name: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            if name == b"alpha" && !self.edited {
+                self.edited = true;
+                editor.insert_text(b"!");
+            }
+            None
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("alpha"), b"").unwrap();
+    let input = [temp.path().as_os_str().as_bytes(), b"/al"].concat();
+    let mut hooks = EditEntry { edited: false };
+    let result = complete_line(&input, &mut hooks);
+    assert!(hooks.edited);
+    assert_eq!(
+        result,
+        ReadlineResult::Line([input.as_slice(), b"!"].concat())
+    );
 }
 
 #[test]
@@ -4561,7 +4656,11 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
             Some([b"@/".as_slice(), suffix].concat())
         }
 
-        fn rewrite_filename_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_directory(
+            &mut self,
+            directory: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.directory_calls += 1;
             let expected = if cfg!(windows) {
                 b"@/".as_slice()
@@ -4776,7 +4875,11 @@ fn filename_directory_rewrite_dequotes_same_range_windows_filename_context() {
             None
         }
 
-        fn rewrite_filename_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_directory(
+            &mut self,
+            directory: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(directory, b"dir\\");
             Some(self.root.as_bytes().to_vec())
         }
@@ -4818,12 +4921,20 @@ fn filename_directory_rewrite_preserves_spelling_and_discovered_kind() {
     }
 
     impl Hooks for RewriteDirectory {
-        fn rewrite_filename_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_directory(
+            &mut self,
+            directory: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.lookups.push(directory.to_vec());
             Some(self.physical.clone())
         }
 
-        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_stat_path(
+            &mut self,
+            path: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.stat_paths.push(path.to_vec());
             None
         }
@@ -4908,12 +5019,20 @@ fn filename_directory_rewrite_changes_only_output_spelling() {
     }
 
     impl Hooks for DisplayDirectory {
-        fn rewrite_filename_display_directory(&mut self, directory: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_display_directory(
+            &mut self,
+            directory: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(directory, self.original);
             Some(self.output.clone())
         }
 
-        fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_stat_path(
+            &mut self,
+            path: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.stat_paths.push(path.to_vec());
             self.stat_alternate.clone()
         }
@@ -5002,17 +5121,29 @@ fn filename_directory_rewrite_respects_builtin_fallback() {
             self.response.clone()
         }
 
-        fn rewrite_filename_directory(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_directory(
+            &mut self,
+            _: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.lookups += 1;
             self.alternate.clone()
         }
 
-        fn rewrite_filename_display_directory(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_display_directory(
+            &mut self,
+            _: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.displays += 1;
             self.display.clone()
         }
 
-        fn rewrite_filename_prefix(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_prefix(
+            &mut self,
+            _: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.prefixes += 1;
             None
         }
@@ -5094,11 +5225,19 @@ fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {
             Some([self.0.as_bytes(), suffix].concat())
         }
 
-        fn rewrite_filename_prefix(&mut self, prefix: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_prefix(
+            &mut self,
+            prefix: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             (prefix == b"typed").then(|| b"alias-".to_vec())
         }
 
-        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_entry(
+            &mut self,
+            name: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             let alias: &[u8] = match name {
                 b".raw-\xff" => b"alias-run-\xfe",
                 b"raw-dir" => b"alias-dir",
@@ -5197,7 +5336,11 @@ fn assert_filename_collision(hooks: &mut impl Hooks, root: &std::path::Path, tai
 fn filename_entry_rewrite_collision_keeps_the_first_regular_file() {
     struct RewriteDot;
     impl Hooks for RewriteDot {
-        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_entry(
+            &mut self,
+            name: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             (name == b".").then(|| b"alias".to_vec())
         }
     }
@@ -5231,7 +5374,11 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
             })
         }
 
-        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_entry(
+            &mut self,
+            name: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             if matches!(name, b"alias" | b"raw-file") {
                 self.file_first.get_or_insert(name == b"raw-file");
             }
@@ -5323,7 +5470,11 @@ fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
             })
         }
 
-        fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_entry(
+            &mut self,
+            name: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             if matches!(name, b"alias" | b"raw-file") {
                 self.file_first.get_or_insert(name == b"raw-file");
             }
@@ -5712,7 +5863,11 @@ fn filename_lookup_edits_stop_matching_and_export() {
             editor.insert_text(b"ch");
             Some(b"stale".to_vec())
         }
-        fn rewrite_filename_directory(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+        fn rewrite_filename_directory(
+            &mut self,
+            _: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             panic!("stale filesystem lookup")
         }
         fn filter_completion_candidates(
@@ -5765,7 +5920,11 @@ fn filename_lookup_configuration_applies_before_matching_even_for_glob_fallback(
         ) -> Option<Vec<u8>> {
             Some(b"semantic".to_vec())
         }
-        fn glob_expand(&mut self, pattern: &[u8]) -> Option<Vec<Vec<u8>>> {
+        fn glob_expand(
+            &mut self,
+            pattern: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
             assert_eq!(pattern, b"alias/ma");
             self.declined = true;
             None
@@ -6782,7 +6941,11 @@ fn completion_picker_insertion_uses_filename_quoting_and_quote_hooks() {
             Some(1)
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.quote_calls += 1;
             assert_eq!(context.value, b"zz top");
             Some(b"CUSTOM".to_vec())

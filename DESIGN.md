@@ -622,7 +622,7 @@ Built-in filename lookup keeps the editor's filename context separate from the
 lookup bytes. `rewrite_filename_lookup_word` can rewrite the semantic word (or
 by default the platform's dequoted filename word) with the selected quote
 delimiter (`None` when unquoted) and `&mut HookEditor`. Replay precedes
-reading filename options; an edit cancels generation. Non-pattern glob fallback
+reading filename options; an edit cancels generation. Before lookup, `glob_expand` runs with `&mut HookEditor<'_>` after the pattern; an explicit draft edit cancels glob insertion. Non-pattern glob fallback
 uses the same path without a filename context, taking both lookup input and
 display spelling from the original word. The rewrite result selects the lookup directory and
 basename prefix without changing the request, source range, quote metadata, or
@@ -657,14 +657,14 @@ candidates. `rewrite_filename_stat_path` receives the resolved candidate
 spelling, not the private lookup path. `None` preserves the cached filesystem
 kind or the default spelling-based classification; without cached metadata,
 visible stats continue to stat the replacement with trailing slashes removed.
-An explicit file kind bypasses the hook. Ordinary directory insertion uses the
+An explicit file kind bypasses the hook. The filename rewrite hooks above each receive `&mut HookEditor<'_>` after their byte argument; an explicit draft edit cancels the surrounding completion. Ordinary directory insertion uses the
 effective `mark-directories` value; symlink-to-directory insertion also requires
 `mark-symlinked-directories`. Listing decoration can add suffixes but does not
 rewrite labels, so alternate
 classification cannot remove an existing slash. `LS_COLORS` continues to use the
 original filename information, separate from these suffix checks.
 
-On insertion, `quote_completion` owns the spelling when it returns bytes.
+On insertion, `quote_completion` receives `&mut HookEditor<'_>` after its context and owns the spelling when it returns bytes; an explicit draft edit cancels the insertion.
 Only when it declines and filename quoting is enabled does
 `filename_quote_characters` add bytes to the backslash-escaping pass for
 unquoted filename candidates.

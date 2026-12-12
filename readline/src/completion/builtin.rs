@@ -3,8 +3,7 @@ use crate::completion::filename::{
     os_str_to_completion_bytes, split_word_path_bytes,
 };
 use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
-use crate::hooks::Hooks;
-use crate::variables::Variables;
+use crate::hooks::{HookEditor, Hooks};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -251,12 +250,13 @@ pub(super) fn known_host_names_bytes() -> Vec<Vec<u8>> {
 pub(crate) fn glob_complete_bytes(
     word: &[u8],
     hooks: &mut impl Hooks,
-    variables: &Variables,
+    utf8_locale: bool,
+    editor: &mut HookEditor,
 ) -> Option<CompletionResponse> {
     use crate::completion::filename::{
         glob_match_filename_bytes, os_str_to_completion_bytes, path_from_bytes,
     };
-    if let Some(matches) = hooks.glob_expand(word) {
+    if let Some(matches) = hooks.glob_expand(word, editor) {
         return Some(filename_matches_response(matches));
     }
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
@@ -267,7 +267,6 @@ pub(crate) fn glob_complete_bytes(
     let Some(dir) = path_from_bytes(&dir_bytes) else {
         return Some(filenames_response(Vec::new()));
     };
-    let utf8_locale = variables.utf8_locale();
     let mut candidates = Vec::new();
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {

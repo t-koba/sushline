@@ -32,7 +32,11 @@ impl Hooks for HarnessApplication {
         })
     }
 
-    fn rewrite_filename_stat_path(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+    fn rewrite_filename_stat_path(
+        &mut self,
+        path: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         let from = std::env::var_os("SUSHLINE_FILENAME_STAT_PATH_FROM")?;
         if path != from.as_encoded_bytes() {
             return None;
@@ -41,7 +45,11 @@ impl Hooks for HarnessApplication {
         Some(to.into_encoded_bytes())
     }
 
-    fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+    fn rewrite_filename_entry(
+        &mut self,
+        name: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         let from = std::env::var_os("SUSHLINE_FILENAME_ENTRY_FROM")?;
         if name != from.as_encoded_bytes() {
             return None;

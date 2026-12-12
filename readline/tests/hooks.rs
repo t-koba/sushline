@@ -719,7 +719,11 @@ fn quote_completion_controls_hook_quoting_and_builtin_fallback() {
             })
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(context.value, b"alpha file");
             assert!(context.quote_filename);
             self.quote.then(|| b"hook quoted".to_vec())
@@ -1009,7 +1013,11 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
 fn glob_expand_uses_byte_patterns() {
     struct GlobHook;
     impl Hooks for GlobHook {
-        fn glob_expand(&mut self, pattern: &[u8]) -> Option<Vec<Vec<u8>>> {
+        fn glob_expand(
+            &mut self,
+            pattern: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
             assert_eq!(pattern, b"pre\xff*");
             Some(vec![b"pre\xff-match".to_vec()])
         }
@@ -1023,6 +1031,71 @@ fn glob_expand_uses_byte_patterns() {
     let mut line = Editor::new(Config::default(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut GlobHook).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"pre\xff-match".to_vec()));
+}
+
+#[test]
+fn glob_expand_edit_cancels_insertion() {
+    struct EditingGlobHook {
+        edited: bool,
+    }
+    impl Hooks for EditingGlobHook {
+        fn glob_expand(
+            &mut self,
+            _pattern: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
+            self.edited = true;
+            editor.insert_text(b"X");
+            Some(vec![b"match".to_vec()])
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"pre*".to_vec()),
+        TerminalEvent::Bytes(vec![0x18, b'*']),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = EditingGlobHook { edited: false };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"pre*X".to_vec()));
+}
+
+#[test]
+fn quote_completion_edit_cancels_insertion() {
+    struct EditingQuoteHook {
+        edited: bool,
+    }
+    impl Hooks for EditingQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            self.edited = true;
+            editor.insert_text(b"!");
+            Some(b"quoted".to_vec())
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = EditingQuoteHook { edited: false };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
 }
 
 #[test]
@@ -1068,7 +1141,11 @@ fn reopened_filename_segment_preserves_full_callback_context_and_quote_override(
             None
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(context.line, self.line);
             assert_eq!(context.point, self.line.len());
             assert_eq!(context.word_start, 5);
@@ -1163,7 +1240,11 @@ fn reopened_quote_does_not_rescope_application_completion_candidates() {
             Some(self.response(request))
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(context.word, b"safe");
             assert_eq!(context.value, b"safe-");
             None
@@ -1264,7 +1345,11 @@ fn quote_completion_reports_single_and_multiple_matches() {
             })
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.calls.push((
                 context.value.to_vec(),
                 context.multiple_matches,
@@ -1312,7 +1397,11 @@ fn fullquote_calls_quote_completion_for_non_filename_candidates() {
             Some(b"#".to_vec())
         }
 
-        fn quote_completion(&mut self, context: QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             if !context.quote_filename {
                 return None;
             }

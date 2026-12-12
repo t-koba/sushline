@@ -2,7 +2,7 @@ use crate::completion::{
     CompletionCandidate, CompletionContext, CompletionFileKind, CompletionResponse,
     SymlinkTargetKind,
 };
-use crate::hooks::Hooks;
+use crate::hooks::{HookEditor, Hooks};
 use crate::locale::LocaleLowercase;
 use crate::variables::Variables;
 use std::borrow::Cow;
@@ -252,6 +252,7 @@ impl SymlinkTargetKind {
     }
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct FilenameOptions {
     pub(crate) ignore_case: bool,
     pub(crate) map_case: bool,
@@ -284,7 +285,9 @@ pub(crate) fn complete_filenames_bytes(
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
-    match_filenames(word, word, None, opts, hooks, false)
+    crate::hooks::with_detached_hook_editor(|editor| {
+        match_filenames(word, word, None, opts, hooks, false, editor)
+    })
 }
 
 pub(crate) fn match_filenames(
@@ -294,6 +297,7 @@ pub(crate) fn match_filenames(
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
     directories_only: bool,
+    editor: &mut HookEditor,
 ) -> CompletionResponse {
     let tilde_context = context.map_or(LeadingTildeContext::Unquoted, leading_tilde_context);
     if word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
@@ -321,12 +325,12 @@ pub(crate) fn match_filenames(
     };
     let (dir_bytes, prefix, _) = split_word_path_bytes(&lookup_word);
     let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
-    let rewritten_directory = hooks.rewrite_filename_directory(&dir_bytes);
+    let rewritten_directory = hooks.rewrite_filename_directory(&dir_bytes, editor);
     let lookup_directory = rewritten_directory.as_deref().unwrap_or(&dir_bytes);
     let Some(dir) = path_from_bytes(lookup_directory) else {
         return filenames_response(Vec::new());
     };
-    let rewritten_display = hooks.rewrite_filename_display_directory(&display_dir);
+    let rewritten_display = hooks.rewrite_filename_display_directory(&display_dir, editor);
     let output_dir = rewritten_display.as_deref().unwrap_or(&display_dir);
     let has_display_dir = !display_dir.is_empty() || !output_dir.is_empty();
     let preserve_metadata =
@@ -339,7 +343,7 @@ pub(crate) fn match_filenames(
     let mut candidates = Vec::new();
     let mut directory_candidate_count = 0;
     if let Ok(entries) = fs::read_dir(&dir) {
-        let rewritten_prefix = hooks.rewrite_filename_prefix(prefix);
+        let rewritten_prefix = hooks.rewrite_filename_prefix(prefix, editor);
         let prefix = rewritten_prefix.as_deref().unwrap_or(prefix);
         // read_dir omits the dot entries. Offer them to the hook too, but
         // exclude the spellings `.` and `..` when completing an empty prefix.
@@ -351,7 +355,7 @@ pub(crate) fn match_filenames(
             let Some(original) = os_str_to_completion_bytes(&os_name) else {
                 continue;
             };
-            let rewritten = hooks.rewrite_filename_entry(&original);
+            let rewritten = hooks.rewrite_filename_entry(&original, editor);
             let name = rewritten.as_deref().unwrap_or(&original);
             if (name.first() == Some(&b'.')
                 && !opts.match_hidden_files
@@ -380,6 +384,7 @@ pub(crate) fn match_filenames(
                     &replacement,
                     Some(&metadata),
                     hooks,
+                    editor,
                     std::convert::identity,
                     CompletionFileKind::read,
                 )
@@ -500,7 +505,9 @@ pub(crate) fn complete_directories_bytes(
     word: &[u8],
     opts: &FilenameOptions,
 ) -> CompletionResponse {
-    match_filenames(word, word, None, opts, &mut (), true)
+    crate::hooks::with_detached_hook_editor(|editor| {
+        match_filenames(word, word, None, opts, &mut (), true, editor)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1167,6 +1174,7 @@ fn filename_stat_kind(
     replacement: &[u8],
     metadata: Option<&FilenameMetadata>,
     hooks: &mut dyn Hooks,
+    editor: &mut HookEditor,
     default_path: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
     read_kind: impl FnOnce(&Path) -> CompletionFileKind,
 ) -> Option<CompletionFileKind> {
@@ -1181,7 +1189,7 @@ fn filename_stat_kind(
     if let Some(bytes) = path
         .as_deref()
         .and_then(|path| os_str_to_completion_bytes(path.as_os_str()))
-        && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes)
+        && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes, editor)
     {
         return Some(read_kind(&path_from_bytes(&alternate)?));
     }
@@ -1201,12 +1209,14 @@ pub(super) fn filename_directory_completion(
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
     mark_directories_override: Option<bool>,
+    editor: &mut HookEditor,
 ) -> Option<DirectoryCompletion> {
     filename_stat_kind(
         word,
         replacement,
         metadata,
         hooks,
+        editor,
         std::convert::identity,
         CompletionFileKind::read,
     )?
@@ -1220,12 +1230,14 @@ pub(super) fn filename_listing_marks_directory(
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
     mark_directories_override: Option<bool>,
+    editor: &mut HookEditor,
 ) -> bool {
     filename_stat_kind(
         word,
         replacement,
         metadata,
         hooks,
+        editor,
         std::convert::identity,
         CompletionFileKind::read,
     )
@@ -1248,12 +1260,14 @@ pub(crate) fn filename_visible_stats_marker(
     replacement: &[u8],
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
 ) -> Option<char> {
     filename_stat_kind(
         word,
         replacement,
         metadata,
         hooks,
+        editor,
         |_| {
             // Only the hook uses the typed directory. By default visible stats
             // stat the replacement itself, ignoring any trailing slashes.
@@ -2088,7 +2102,13 @@ mod tests {
                 None
             );
             assert_eq!(
-                filename_visible_stats_marker(b"vi", name, metadata, &mut ()),
+                crate::hooks::with_detached_hook_editor(|editor| filename_visible_stats_marker(
+                    b"vi",
+                    name,
+                    metadata,
+                    &mut (),
+                    editor
+                )),
                 Some('@')
             );
         }
@@ -2245,7 +2265,13 @@ mod tests {
                 "{name} with measured executable-target classes"
             );
             assert_eq!(
-                filename_visible_stats_marker(b"mat", &replacement, None, &mut ()),
+                crate::hooks::with_detached_hook_editor(|editor| filename_visible_stats_marker(
+                    b"mat",
+                    &replacement,
+                    None,
+                    &mut (),
+                    editor
+                )),
                 Some('@'),
                 "{name} keeps the symlink marker"
             );
@@ -2271,7 +2297,15 @@ mod tests {
                     "{name} with target fallback map {spec:?}"
                 );
                 assert_eq!(
-                    filename_visible_stats_marker(b"mat", &replacement, None, &mut ()),
+                    crate::hooks::with_detached_hook_editor(
+                        |editor| filename_visible_stats_marker(
+                            b"mat",
+                            &replacement,
+                            None,
+                            &mut (),
+                            editor
+                        )
+                    ),
                     Some('@'),
                     "{name} keeps the symlink marker with {spec:?}"
                 );
@@ -2401,7 +2435,13 @@ mod tests {
             let candidate = CompletionCandidate::with_file_kind(name.to_vec(), None, kind);
             let metadata = candidate.filename_metadata();
             assert_eq!(
-                filename_visible_stats_marker(b"vi", name, metadata, &mut ()),
+                crate::hooks::with_detached_hook_editor(|editor| filename_visible_stats_marker(
+                    b"vi",
+                    name,
+                    metadata,
+                    &mut (),
+                    editor
+                )),
                 Some(marker)
             );
             for spec in ["", "fi=31"] {
@@ -2806,7 +2846,15 @@ mod tests {
                     "{link} with LS_COLORS={spec:?}",
                 );
                 assert_eq!(
-                    filename_visible_stats_marker(b"mat", &replacement, None, &mut ()),
+                    crate::hooks::with_detached_hook_editor(
+                        |editor| filename_visible_stats_marker(
+                            b"mat",
+                            &replacement,
+                            None,
+                            &mut (),
+                            editor
+                        )
+                    ),
                     Some('@'),
                     "{link} keeps the symlink marker with {spec:?}",
                 );
@@ -2858,7 +2906,15 @@ mod tests {
                     "cached {name} with LS_COLORS={spec:?}"
                 );
                 assert_eq!(
-                    filename_visible_stats_marker(b"mat", &replacement, Some(&metadata), &mut ()),
+                    crate::hooks::with_detached_hook_editor(|editor| {
+                        filename_visible_stats_marker(
+                            b"mat",
+                            &replacement,
+                            Some(&metadata),
+                            &mut (),
+                            editor,
+                        )
+                    }),
                     None,
                     "{name} keeps no visible-stats marker"
                 );
@@ -2903,7 +2959,15 @@ mod tests {
                 "cached {name} with LS_COLORS={spec:?}"
             );
             assert_eq!(
-                filename_visible_stats_marker(b"mat", &replacement, Some(&metadata), &mut ()),
+                crate::hooks::with_detached_hook_editor(|editor| {
+                    filename_visible_stats_marker(
+                        b"mat",
+                        &replacement,
+                        Some(&metadata),
+                        &mut (),
+                        editor,
+                    )
+                }),
                 Some('*'),
                 "{name} keeps the executable marker"
             );
@@ -3186,7 +3250,16 @@ mod tests {
         assert_eq!(response.candidates[0].display.as_deref(), Some("folder/"));
         assert!(response.options.nospace);
         assert!(
-            filename_directory_completion(&word, &expected, &opts, None, &mut (), None).is_some()
+            crate::hooks::with_detached_hook_editor(|editor| filename_directory_completion(
+                &word,
+                &expected,
+                &opts,
+                None,
+                &mut (),
+                None,
+                editor
+            ))
+            .is_some()
         );
     }
 
@@ -3212,13 +3285,31 @@ mod tests {
                 completion_replacement_path(&word, replacement).unwrap(),
                 dir.path().join("folder")
             );
-            let marking =
-                filename_directory_completion(&word, replacement, &opts, None, &mut (), None)
-                    .unwrap();
+            let marking = crate::hooks::with_detached_hook_editor(|editor| {
+                filename_directory_completion(
+                    &word,
+                    replacement,
+                    &opts,
+                    None,
+                    &mut (),
+                    None,
+                    editor,
+                )
+            })
+            .unwrap();
             assert!(marking.append_slash);
         }
         assert!(
-            filename_directory_completion(&word, b"file.txt", &opts, None, &mut (), None).is_none()
+            crate::hooks::with_detached_hook_editor(|editor| filename_directory_completion(
+                &word,
+                b"file.txt",
+                &opts,
+                None,
+                &mut (),
+                None,
+                editor
+            ))
+            .is_none()
         );
         assert_eq!(
             filename_display_name(&format!("{parent}\\folder\\").into_bytes()),
@@ -3226,7 +3317,11 @@ mod tests {
         );
         struct Rewrite;
         impl Hooks for Rewrite {
-            fn rewrite_filename_entry(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+            fn rewrite_filename_entry(
+                &mut self,
+                name: &[u8],
+                _editor: &mut crate::hooks::HookEditor<'_>,
+            ) -> Option<Vec<u8>> {
                 (name == b"folder").then(|| b"shown-dir".to_vec())
             }
         }
@@ -3238,14 +3333,17 @@ mod tests {
         // The visible alias does not exist, so it classifies as a
         // non-directory even though the original is a directory.
         assert!(
-            filename_directory_completion(
-                &alias_word,
-                &alias,
-                &opts,
-                response.candidates[0].filename_metadata(),
-                &mut (),
-                None,
-            )
+            crate::hooks::with_detached_hook_editor(|editor| {
+                filename_directory_completion(
+                    &alias_word,
+                    &alias,
+                    &opts,
+                    response.candidates[0].filename_metadata(),
+                    &mut (),
+                    None,
+                    editor,
+                )
+            })
             .is_none()
         );
 
@@ -3253,8 +3351,10 @@ mod tests {
         let response = complete_directories_bytes(&word, &opts);
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
         assert_eq!(response.candidates[0].display.as_deref(), Some("folder"));
-        let marking =
-            filename_directory_completion(&word, b"folder", &opts, None, &mut (), None).unwrap();
+        let marking = crate::hooks::with_detached_hook_editor(|editor| {
+            filename_directory_completion(&word, b"folder", &opts, None, &mut (), None, editor)
+        })
+        .unwrap();
         assert!(!marking.append_slash);
     }
 

@@ -235,23 +235,39 @@ where
                     self.ding()?;
                     return Ok(());
                 }
+                let expand_tilde = self.variables.is_on("expand-tilde");
+                // Quote each candidate with the live editor; an explicit edit
+                // cancels the whole insertion.
+                let (quoted, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    response
+                        .candidates
+                        .iter()
+                        .map(|candidate| {
+                            Self::requote_completion_bytes(
+                                candidate.replacement_bytes(),
+                                &edit,
+                                completion_type,
+                                RequoteOptions {
+                                    quote_filename: response.options.quote_filename(),
+                                    filename_candidates: response.options.filenames,
+                                    close_quote: !response.options.suppress_quote,
+                                    close_ansi_c_quote: !response.options.suppress_quote,
+                                    slash_after_quote: false,
+                                    multiple_matches: false,
+                                },
+                                hooks,
+                                editor,
+                                expand_tilde,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })?;
+                if edited {
+                    return Ok(());
+                }
                 state.buffer.delete_range_bytes(edit.start, edit.end);
-                for candidate in &response.candidates {
-                    let replacement_bytes = self.requote_completion_bytes(
-                        candidate.replacement_bytes(),
-                        &edit,
-                        completion_type,
-                        RequoteOptions {
-                            quote_filename: response.options.quote_filename(),
-                            filename_candidates: response.options.filenames,
-                            close_quote: !response.options.suppress_quote,
-                            close_ansi_c_quote: !response.options.suppress_quote,
-                            slash_after_quote: false,
-                            multiple_matches: false,
-                        },
-                        hooks,
-                    );
-                    state.buffer.insert_bytes(&replacement_bytes);
+                for replacement_bytes in &quoted {
+                    state.buffer.insert_bytes(replacement_bytes);
                     state.buffer.insert_char(' ');
                 }
                 state.completion.last_completion = Some(response);
@@ -492,14 +508,28 @@ where
             }
             rewrite
         };
-        Ok(Some(match_filenames(
-            rewrite.as_deref().unwrap_or(word),
-            context.map_or(word, |source| source.word.as_slice()),
-            context,
-            &self.filename_options(),
-            hooks,
-            matches!(pass, FilenamePass::Directories | FilenamePass::Supplement),
-        )))
+        let filename_options = self.filename_options();
+        let directories_only = matches!(pass, FilenamePass::Directories | FilenamePass::Supplement);
+        let lookup_word = rewrite.as_deref().unwrap_or(word).to_vec();
+        let display_word = context
+            .map_or(word, |source| source.word.as_slice())
+            .to_vec();
+        let context_owned = context.cloned();
+        let (response, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            match_filenames(
+                &lookup_word,
+                &display_word,
+                context_owned.as_ref(),
+                &filename_options,
+                hooks,
+                directories_only,
+                editor,
+            )
+        })?;
+        if edited {
+            return Ok(None);
+        }
+        Ok(Some(response))
     }
 
     fn resolve_completion_response(
@@ -681,7 +711,15 @@ where
             CompletionType::GlobCompleteWord
             | CompletionType::GlobExpandWord
             | CompletionType::GlobListExpansions => {
-                if let Some(response) = glob_complete_bytes(original_word, hooks, &self.variables) {
+                let utf8_locale = self.variables.utf8_locale();
+                let (glob_response, edited) =
+                    self.completion_hook(state, hooks, |hooks, editor| {
+                        glob_complete_bytes(original_word, hooks, utf8_locale, editor)
+                    })?;
+                if edited {
+                    return Ok(None);
+                }
+                if let Some(response) = glob_response {
                     response
                 } else {
                     return Ok(self

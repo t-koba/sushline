@@ -1419,8 +1419,14 @@ pub trait Hooks {
     /// the original directory (the default). An alternate that cannot be opened
     /// yields no matches. It does not change the basename prefix, the directory
     /// spelling in candidates, or the spelling passed to the stat-path hook.
-    /// Application-provided candidates bypass this hook.
-    fn rewrite_filename_directory(&mut self, _directory: &[u8]) -> Option<Vec<u8>> {
+    /// Application-provided candidates bypass this hook. Called during completion
+    /// inside a read; explicit draft edits cancel the surrounding completion
+    /// operation; feedback and configuration do not.
+    fn rewrite_filename_directory(
+        &mut self,
+        _directory: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -1435,8 +1441,14 @@ pub trait Hooks {
     /// Lookup, matching, and discovered file kinds are unchanged. The
     /// [stat-path hook](Self::rewrite_filename_stat_path) sees the resolved
     /// candidate spelling, including the new prefix. Application-provided
-    /// candidates bypass this hook.
-    fn rewrite_filename_display_directory(&mut self, _directory: &[u8]) -> Option<Vec<u8>> {
+    /// candidates bypass this hook. Called during completion inside a read;
+    /// explicit draft edits cancel the surrounding completion operation;
+    /// feedback and configuration do not.
+    fn rewrite_filename_display_directory(
+        &mut self,
+        _directory: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -1446,8 +1458,14 @@ pub trait Hooks {
     /// Return `None` to match the original component (the default). The
     /// directory being searched and candidate spellings are unchanged by this
     /// hook. It receives the basename after lookup-word rewriting and path
-    /// splitting.
-    fn rewrite_filename_prefix(&mut self, _filename: &[u8]) -> Option<Vec<u8>> {
+    /// splitting. Called during completion inside a read; explicit draft edits
+    /// cancel the surrounding completion operation; feedback and configuration
+    /// do not.
+    fn rewrite_filename_prefix(
+        &mut self,
+        _filename: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -1463,8 +1481,14 @@ pub trait Hooks {
     /// an alternate path that overrides either case. This also sees `.` and
     /// `..`; entry order is unspecified. Application-provided candidates
     /// bypass the hook. Return `None` to keep the original basename
-    /// (the default).
-    fn rewrite_filename_entry(&mut self, _name: &[u8]) -> Option<Vec<u8>> {
+    /// (the default). Called during completion inside a read; explicit draft
+    /// edits cancel the surrounding completion operation; feedback and
+    /// configuration do not.
+    fn rewrite_filename_entry(
+        &mut self,
+        _name: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -1480,8 +1504,14 @@ pub trait Hooks {
     /// filesystem kind otherwise. The alternate path is not used
     /// for matching, candidate spelling, labels, or quoting. A slash already
     /// in a display label is not removed. Explicit file kinds, filename
-    /// discovery, and `LS_COLORS` coloring bypass this hook.
-    fn rewrite_filename_stat_path(&mut self, _path: &[u8]) -> Option<Vec<u8>> {
+    /// discovery, and `LS_COLORS` coloring bypass this hook. Called during
+    /// completion inside a read; explicit draft edits cancel the surrounding
+    /// completion operation; feedback and configuration do not.
+    fn rewrite_filename_stat_path(
+        &mut self,
+        _path: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -1491,15 +1521,27 @@ pub trait Hooks {
     /// candidate insertion, an open spelling reuses any existing closing delimiter;
     /// an appended completion separator follows that delimiter. The context's
     /// [`QuoteContext::multiple_matches`] distinguishes an ambiguous completion
-    /// from a single selected match.
-    fn quote_completion(&mut self, _context: QuoteContext<'_>) -> Option<Vec<u8>> {
+    /// from a single selected match. Called during completion inside a read;
+    /// explicit draft edits cancel the surrounding completion operation;
+    /// feedback and configuration do not.
+    fn quote_completion(
+        &mut self,
+        _context: QuoteContext<'_>,
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 
     /// Supplies candidate paths for `GlobCompleteWord`, `GlobExpandWord`, or
     /// `GlobListExpansions` requests during completion, before built-in glob
-    /// matching.
-    fn glob_expand(&mut self, _pattern: &[u8]) -> Option<Vec<Vec<u8>>> {
+    /// matching. Called during completion inside a read; explicit draft edits
+    /// cancel the surrounding completion operation; feedback and configuration
+    /// do not.
+    fn glob_expand(
+        &mut self,
+        _pattern: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<Vec<u8>>> {
         None
     }
 
@@ -1642,6 +1684,45 @@ pub trait Hooks {
     fn shell_words(&mut self, line: &[u8]) -> Option<Vec<Vec<u8>>> {
         derive_words_from_spans(line, self.shell_word_spans(line)?)
     }
+}
+
+/// Run a hook with a detached editor for paths without a live read.
+///
+/// The scratch state discards queued edits, input and configuration; hooks
+/// that only return values or queue feedback behave as with a live editor.
+#[cfg(test)]
+pub(crate) fn with_detached_hook_editor<R>(invoke: impl FnOnce(&mut HookEditor<'_>) -> R) -> R {
+    let state = crate::state::EditorState::new(Prompt::new(""), None);
+    let mut keymap = KeyMap::default();
+    let mut variables = Variables::new();
+    let mut history = history::History::new();
+    let mut persistent_match_index: Option<usize> = None;
+    let mut config = Config::default();
+    let mut redisplay: Option<std::sync::Mutex<Box<RedisplayCallback>>> = None;
+    let mut diagnostics: Vec<InputrcDiagnostic> = Vec::new();
+    let mut diagnostics_pending = false;
+    let runtime = ActiveReadConfiguration {
+        read_deadline: None,
+        keymap: &mut keymap,
+        variables: &mut variables,
+        history: &mut history,
+        persistent_match_index: &mut persistent_match_index,
+        config: &mut config,
+        redisplay: &mut redisplay,
+        diagnostics: &mut diagnostics,
+        diagnostics_pending: &mut diagnostics_pending,
+    };
+    let mut editor = HookEditor {
+        event_interval: None,
+        state: &state,
+        editing_mode: EditingMode::Emacs,
+        original_map: None,
+        operations: Vec::new(),
+        input: Vec::new(),
+        history_before: None,
+        runtime,
+    };
+    invoke(&mut editor)
 }
 
 impl Hooks for () {}

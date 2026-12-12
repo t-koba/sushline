@@ -9,7 +9,7 @@ use crate::completion::quoting::{
 };
 use crate::completion::{CompletionAction, CompletionResponse, CompletionType};
 use crate::editor::{Editor, ReadlineError};
-use crate::hooks::Hooks;
+use crate::hooks::{HookEditor, Hooks};
 use crate::state::{EditorState, MenuCompletionState, repeat_count};
 use crate::terminal::TerminalIo;
 use crate::variables::BoolVariable;
@@ -157,20 +157,32 @@ where
         } else {
             suffix.first().copied()
         };
+        let filename_options = self.filename_options();
+        let expand_tilde = self.variables.is_on("expand-tilde");
+        let (replacement_tuple, menu_edited) =
+            self.completion_hook(state, hooks, |hooks, editor| {
+                Self::menu_complete_replacement(
+                    &response,
+                    &context,
+                    next_index,
+                    hooks,
+                    editor,
+                    &filename_options,
+                    expand_tilde,
+                    completion_type,
+                    next_byte,
+                )
+            })?;
+        if menu_edited {
+            return Ok(());
+        }
         let (
             mut replacement_bytes,
             is_directory,
             ansi_c_suffix_bytes,
             quote_hook_used,
             extra_escaped_bytes,
-        ) = self.menu_complete_replacement(
-            &response,
-            &context,
-            next_index,
-            hooks,
-            completion_type,
-            next_byte,
-        );
+        ) = replacement_tuple;
         if old_menu_complete && ring_on_prefix {
             replacement_bytes.clone_from(&context.original);
         }
@@ -327,20 +339,29 @@ where
         (next_index, ring_on_prefix)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn menu_complete_replacement(
-        &self,
         response: &CompletionResponse,
         context: &MenuCompleteContext,
         next_index: usize,
         hooks: &mut impl Hooks,
+        editor: &mut HookEditor,
+        filename_options: &crate::completion::filename::FilenameOptions,
+        expand_tilde: bool,
         completion_type: CompletionType,
         next_byte: Option<u8>,
     ) -> (Vec<u8>, bool, usize, bool, Vec<u8>) {
         if next_index == 0 {
             // No prefix to insert means preserving the original raw word, not erasing it.
-            let replacement = self
-                .requote_common_prefix(response, &context.edit, completion_type, hooks)
-                .unwrap_or_else(|| context.original.clone());
+            let replacement = Self::requote_common_prefix(
+                response,
+                &context.edit,
+                completion_type,
+                hooks,
+                editor,
+                expand_tilde,
+            )
+            .unwrap_or_else(|| context.original.clone());
             return (replacement, false, 0, false, Vec::new());
         }
         let CompletionReplacement {
@@ -349,7 +370,7 @@ where
             ansi_c_suffix_bytes,
             quote_hook_used,
             extra_escaped_bytes,
-        } = self.completion_replacement_with_directory(
+        } = Self::completion_replacement_with_directory(
             response,
             &context.edit,
             CandidateSelection {
@@ -358,6 +379,9 @@ where
             },
             completion_type,
             hooks,
+            editor,
+            filename_options,
+            expand_tilde,
             next_byte,
         );
         (

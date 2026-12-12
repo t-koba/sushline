@@ -7,7 +7,7 @@ use crate::completion::filename::{
 };
 use crate::completion::{CompletionCandidate, CompletionType};
 use crate::editor::{Editor, ReadlineError};
-use crate::hooks::Hooks;
+use crate::hooks::{HookEditor, Hooks};
 use crate::state::EditorState;
 use crate::terminal::TerminalIo;
 use history::HistoryBackend;
@@ -49,36 +49,46 @@ where
 
         let filename_options = FilenameOptions::from_variables(&self.variables);
         let visible_stats = self.variable_is_on("visible-stats");
-        let mut matches = Vec::new();
-        if let Some(prefix) = prefix.filter(|_| response.candidates.len() > 1) {
-            // An exact match uses the first sorted row, not another alias
-            // with the same spelling. A synthetic prefix has no row metadata.
-            let prefix_metadata = response
-                .candidates
-                .iter()
-                .find(|candidate| candidate.replacement_bytes() == prefix)
-                .and_then(|candidate| candidate.filename_metadata());
-            matches.push(exported_candidate_bytes(
-                &edit.word_bytes,
-                &prefix,
-                response.options.filenames,
-                &filename_options,
-                visible_stats,
-                prefix_metadata,
-                hooks,
-            ));
+        let filenames = response.options.filenames;
+        // Classify exported rows with the live editor; an explicit edit cancels export.
+        let (matches, export_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            let mut matches = Vec::new();
+            if let Some(prefix) = prefix.filter(|_| response.candidates.len() > 1) {
+                // An exact match uses the first sorted row, not another alias
+                // with the same spelling. A synthetic prefix has no row metadata.
+                let prefix_metadata = response
+                    .candidates
+                    .iter()
+                    .find(|candidate| candidate.replacement_bytes() == prefix)
+                    .and_then(|candidate| candidate.filename_metadata());
+                matches.push(exported_candidate_bytes(
+                    &edit.word_bytes,
+                    &prefix,
+                    filenames,
+                    &filename_options,
+                    visible_stats,
+                    prefix_metadata,
+                    hooks,
+                    editor,
+                ));
+            }
+            matches.extend(response.candidates.iter().map(|candidate| {
+                exported_candidate_bytes(
+                    &edit.word_bytes,
+                    candidate.replacement_bytes(),
+                    filenames,
+                    &filename_options,
+                    visible_stats,
+                    candidate.filename_metadata(),
+                    hooks,
+                    editor,
+                )
+            }));
+            matches
+        })?;
+        if export_edited {
+            return Ok(());
         }
-        matches.extend(response.candidates.iter().map(|candidate| {
-            exported_candidate_bytes(
-                &edit.word_bytes,
-                candidate.replacement_bytes(),
-                response.options.filenames,
-                &filename_options,
-                visible_stats,
-                candidate.filename_metadata(),
-                hooks,
-            )
-        }));
         self.move_below_rendered_line(state)?;
         self.write_tracked_bytes(state, format!("{}\n", matches.len()).as_bytes())?;
         self.write_tracked_bytes(state, &edit.word_bytes)?;
@@ -135,6 +145,7 @@ fn exported_common_prefix_bytes(
     prefix
 }
 
+#[allow(clippy::too_many_arguments)]
 fn exported_candidate_bytes(
     word: &[u8],
     candidate: &[u8],
@@ -143,20 +154,23 @@ fn exported_candidate_bytes(
     visible_stats: bool,
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
 ) -> Vec<u8> {
     let mut exported = candidate.to_vec();
     if !filenames {
         return exported;
     }
     let marker = visible_stats
-        .then(|| filename_visible_stats_marker(word, candidate, metadata, hooks))
+        .then(|| filename_visible_stats_marker(word, candidate, metadata, hooks, editor))
         .flatten();
     match marker {
         Some('/') => append_exported_slash(&mut exported),
         Some(marker) => exported.push(marker as u8),
         None if options.mark_directories
-            && filename_directory_completion(word, candidate, options, metadata, hooks, None)
-                .is_some() =>
+            && filename_directory_completion(
+                word, candidate, options, metadata, hooks, None, editor,
+            )
+            .is_some() =>
         {
             append_exported_slash(&mut exported);
         }
@@ -208,7 +222,18 @@ mod tests {
         let word = format!("{}/match-", root.path().display()).into_bytes();
         let record = |path: &std::path::Path, options: &FilenameOptions, visible_stats| {
             let path = path.as_os_str().as_bytes();
-            exported_candidate_bytes(&word, path, true, options, visible_stats, None, &mut ())
+            crate::hooks::with_detached_hook_editor(|editor| {
+                exported_candidate_bytes(
+                    &word,
+                    path,
+                    true,
+                    options,
+                    visible_stats,
+                    None,
+                    &mut (),
+                    editor,
+                )
+            })
         };
 
         for mark_symlinked_directories in ["off", "on"] {
@@ -264,15 +289,18 @@ mod tests {
         let word = format!("{}/match-", root.path().display());
         let record = |path: &std::path::Path, options: &FilenameOptions, visible_stats| {
             let path = path.to_string_lossy();
-            exported_candidate_bytes(
-                word.as_bytes(),
-                path.as_bytes(),
-                true,
-                options,
-                visible_stats,
-                None,
-                &mut (),
-            )
+            crate::hooks::with_detached_hook_editor(|editor| {
+                exported_candidate_bytes(
+                    word.as_bytes(),
+                    path.as_bytes(),
+                    true,
+                    options,
+                    visible_stats,
+                    None,
+                    &mut (),
+                    editor,
+                )
+            })
         };
 
         let directory_record = format!("{}/", directory.display()).into_bytes();
@@ -299,15 +327,18 @@ mod tests {
             executable_record.as_bytes()
         );
         assert_eq!(
-            exported_candidate_bytes(
-                word.as_bytes(),
-                executable_record.as_bytes(),
-                false,
-                &options,
-                true,
-                None,
-                &mut (),
-            ),
+            crate::hooks::with_detached_hook_editor(|editor| {
+                exported_candidate_bytes(
+                    word.as_bytes(),
+                    executable_record.as_bytes(),
+                    false,
+                    &options,
+                    true,
+                    None,
+                    &mut (),
+                    editor,
+                )
+            }),
             executable_record.as_bytes()
         );
     }
@@ -332,40 +363,49 @@ mod tests {
             expected.extend_from_slice(escaped);
             expected.push(b'a');
             assert_eq!(
-                exported_candidate_bytes(
-                    b"./mat",
-                    &candidate,
-                    true,
-                    &options,
-                    false,
-                    None,
-                    &mut ()
-                ),
+                crate::hooks::with_detached_hook_editor(|editor| {
+                    exported_candidate_bytes(
+                        b"./mat",
+                        &candidate,
+                        true,
+                        &options,
+                        false,
+                        None,
+                        &mut (),
+                        editor,
+                    )
+                }),
                 expected,
             );
         }
         assert_eq!(
-            exported_candidate_bytes(
-                b"./mat",
-                b"./match-\xff",
-                true,
-                &options,
-                false,
-                None,
-                &mut ()
-            ),
+            crate::hooks::with_detached_hook_editor(|editor| {
+                exported_candidate_bytes(
+                    b"./mat",
+                    b"./match-\xff",
+                    true,
+                    &options,
+                    false,
+                    None,
+                    &mut (),
+                    editor,
+                )
+            }),
             b"./match-\xff",
         );
         assert_eq!(
-            exported_candidate_bytes(
-                b"./mat",
-                b"./match-\n",
-                false,
-                &options,
-                false,
-                None,
-                &mut ()
-            ),
+            crate::hooks::with_detached_hook_editor(|editor| {
+                exported_candidate_bytes(
+                    b"./mat",
+                    b"./match-\n",
+                    false,
+                    &options,
+                    false,
+                    None,
+                    &mut (),
+                    editor,
+                )
+            }),
             b"./match-\n",
         );
     }

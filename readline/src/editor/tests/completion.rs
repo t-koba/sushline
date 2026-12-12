@@ -670,11 +670,14 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
     std::fs::write(dir.path().join("visible"), "").unwrap();
     let line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
     let mut hooks = ();
-    let response = glob_complete_bytes(
-        format!("{}/*", dir.path().display()).as_bytes(),
-        &mut hooks,
-        line.variables(),
-    )
+    let response = crate::hooks::with_detached_hook_editor(|editor| {
+        glob_complete_bytes(
+            format!("{}/*", dir.path().display()).as_bytes(),
+            &mut hooks,
+            line.variables().utf8_locale(),
+            editor,
+        )
+    })
     .unwrap();
     assert!(
         response
@@ -682,11 +685,14 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
             .iter()
             .all(|candidate| !candidate.replacement.ends_with(b".secret"))
     );
-    let response = glob_complete_bytes(
-        format!("{}/.*", dir.path().display()).as_bytes(),
-        &mut hooks,
-        line.variables(),
-    )
+    let response = crate::hooks::with_detached_hook_editor(|editor| {
+        glob_complete_bytes(
+            format!("{}/.*", dir.path().display()).as_bytes(),
+            &mut hooks,
+            line.variables().utf8_locale(),
+            editor,
+        )
+    })
     .unwrap();
     assert!(
         response
@@ -1116,18 +1122,36 @@ fn visible_stats_marker_uses_raw_bytes_for_non_utf8_paths() {
     replacement.push(b'/');
     replacement.extend_from_slice(&[b'v', 0xff]);
     assert_eq!(
-        filename_visible_stats_marker(&replacement, &replacement, None, &mut ()),
+        crate::hooks::with_detached_hook_editor(|editor| filename_visible_stats_marker(
+            &replacement,
+            &replacement,
+            None,
+            &mut (),
+            editor
+        )),
         Some('*')
     );
     let mut with_slash = replacement.clone();
     with_slash.push(b'/');
     assert_eq!(
-        filename_visible_stats_marker(&replacement, &with_slash, None, &mut ()),
+        crate::hooks::with_detached_hook_editor(|editor| filename_visible_stats_marker(
+            &replacement,
+            &with_slash,
+            None,
+            &mut (),
+            editor
+        )),
         Some('*')
     );
     let dir_name = dir.path().as_os_str().as_bytes().to_vec();
     assert_eq!(
-        filename_visible_stats_marker(&dir_name, &dir_name, None, &mut ()),
+        crate::hooks::with_detached_hook_editor(|editor| filename_visible_stats_marker(
+            &dir_name,
+            &dir_name,
+            None,
+            &mut (),
+            editor
+        )),
         Some('/')
     );
 }
@@ -1231,7 +1255,11 @@ fn windows_paths_complete_repeatedly_through_editor_with_shell_escapes() {
         fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
             Some(b" \t\n&".to_vec())
         }
-        fn quote_completion(&mut self, context: crate::hooks::QuoteContext<'_>) -> Option<Vec<u8>> {
+        fn quote_completion(
+            &mut self,
+            context: crate::hooks::QuoteContext<'_>,
+            _editor: &mut crate::hooks::HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             let request = self.request.as_ref().unwrap();
             assert!(context.line == request.line && context.point == request.point);
             assert!(

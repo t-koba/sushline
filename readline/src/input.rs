@@ -293,12 +293,12 @@ where
             // bound command instead; lone ESC and other bindings stay on
             // their existing paths.
             if let Some((len, binding)) = self.nul_frozen_bound_command(state, remaining) {
-                let search = state
+                let mut search = state
                     .search
                     .reverse_search
                     .take()
                     .expect("NUL-frozen search state");
-                self.restore_isearch_line_for_editing(state, &search, true);
+                self.restore_isearch_line_for_editing(state, &mut search, true);
                 let outcome = self.apply_key_binding(
                     state,
                     binding,
@@ -327,9 +327,9 @@ where
                     .reverse_search
                     .as_ref()
                     .is_some_and(|search| search.nul_pending)
-                && let Some(search) = state.search.reverse_search.take()
+                && let Some(mut search) = state.search.reverse_search.take()
             {
-                self.restore_isearch_line_for_editing(state, &search, true);
+                self.restore_isearch_line_for_editing(state, &mut search, true);
                 rest = &remaining[1..];
                 state.vi.pending_char_search = Some(CharSearchMode::Forward);
                 state.vi.pending_char_search_count = Some(1);
@@ -353,11 +353,11 @@ where
                     .reverse_search
                     .as_ref()
                     .is_some_and(|search| !search.nul_pending)
-                && let Some(search) = state.search.reverse_search.take()
+                && let Some(mut search) = state.search.reverse_search.take()
             {
                 state.input.changed_display = true;
                 state.search.quoted_pending = false;
-                self.restore_isearch_line_for_editing(state, &search, false);
+                self.restore_isearch_line_for_editing(state, &mut search, false);
             }
             let outcome = if state.search.non_incremental_search.is_some() {
                 self.handle_non_incremental_search(state, byte, hooks)?
@@ -1943,7 +1943,7 @@ where
     fn restore_isearch_line_for_editing(
         &mut self,
         state: &mut EditorState,
-        search: &ReverseSearchState,
+        search: &mut ReverseSearchState,
         keep_failed_display: bool,
     ) {
         let keep_match = search.query.is_empty() || keep_search_match(search, true);
@@ -1972,7 +1972,7 @@ where
             self.commit_isearch_cursor(state, search);
         } else {
             state.history_entry_index = search.original_history_entry_index;
-            state.undo = search.original_undo.clone();
+            state.undo = std::mem::take(&mut search.original_undo);
         }
         save_incremental_search(state, search);
         state.after_non_kill_command();
@@ -1980,9 +1980,20 @@ where
 
     // Search previews leave navigation untouched until the user commits
     // the selection. The saved edit lives at the end, not in an entry.
-    fn commit_isearch_cursor(&mut self, state: &mut EditorState, search: &ReverseSearchState) {
+    fn commit_isearch_cursor(&mut self, state: &mut EditorState, search: &mut ReverseSearchState) {
         if let Some(index) = state.history_entry_index {
-            self.history.set_pos(index);
+            if search.original_history_entry_index.is_none() {
+                // Leaving the draft via search bypasses normal navigation.
+                // Save both halves together for next-history or a later search.
+                let mut cursor = self.history.cursor_state();
+                cursor.position = index;
+                cursor.pending_edit_restore = false;
+                cursor.current_edit = std::mem::take(&mut search.original_line);
+                self.history.restore_cursor_state(cursor);
+                state.draft_undo = Some(Box::new(std::mem::take(&mut search.original_undo)));
+            } else {
+                self.history.set_pos(index);
+            }
         } else if search.unsaved_line_match {
             self.history.set_pos(self.history.len());
             state.draft_undo = None;
@@ -2290,12 +2301,12 @@ where
                 && NUL_FROZEN_LINE_COMMAND_KEYS.contains(&bytes[0])
                 && let Some(binding) = self.keymap.lookup(self.keymap.current(), bytes).cloned()
             {
-                let search = state
+                let mut search = state
                     .search
                     .reverse_search
                     .take()
                     .expect("NUL-frozen search state");
-                self.restore_isearch_line_for_editing(state, &search, true);
+                self.restore_isearch_line_for_editing(state, &mut search, true);
                 return self.apply_key_binding(state, binding, input, hooks);
             }
             let failed = state
@@ -2319,9 +2330,9 @@ where
             // C-^ has no default binding, yet GNU ends the frozen search and
             // rings; the following bytes then edit the established line.
             if bytes == [0x1e]
-                && let Some(search) = state.search.reverse_search.take()
+                && let Some(mut search) = state.search.reverse_search.take()
             {
-                self.restore_isearch_line_for_editing(state, &search, true);
+                self.restore_isearch_line_for_editing(state, &mut search, true);
                 self.ding()?;
                 return Ok(EditorOutcome::Continue);
             }
@@ -2385,7 +2396,7 @@ where
                 // C-J + `!` yields `draft!`, while the same query from a
                 // history line yields `!beta`). The history cursor stays on
                 // the match so a later `n`/`N` steps past it.
-                self.restore_isearch_line_for_editing(state, &search, false);
+                self.restore_isearch_line_for_editing(state, &mut search, false);
                 // Emacs already belled per failed query keystroke.
                 if search.match_line.is_none() && !search.query.is_empty() && search.exclude_cursor
                 {
@@ -2398,7 +2409,7 @@ where
                 let accepted = accept_search_line(state, &search, true);
                 state.buffer = LineBuffer::from_bytes(accepted.clone());
                 if keep_search_match(&search, true) {
-                    self.commit_isearch_cursor(state, &search);
+                    self.commit_isearch_cursor(state, &mut search);
                 } else {
                     state.history_entry_index = search.original_history_entry_index;
                     state.undo = search.original_undo.clone();
@@ -2438,7 +2449,7 @@ where
                 // from the match start; that command rings only when the
                 // range is empty, which is the measured negative control.
                 state.search.quoted_pending = false;
-                self.restore_isearch_line_for_editing(state, &search, true);
+                self.restore_isearch_line_for_editing(state, &mut search, true);
                 return match self.keymap.lookup(self.keymap.current(), bytes).cloned() {
                     Some(binding @ KeyBinding::Macro(_)) => {
                         self.apply_key_binding(state, binding, input, hooks)
@@ -2643,7 +2654,7 @@ where
             || self.keymap.has_prefix(self.keymap.current(), bytes)
         {
             if search.query.is_empty() {
-                self.restore_isearch_line_for_editing(state, &search, false);
+                self.restore_isearch_line_for_editing(state, &mut search, false);
             } else {
                 // Unlike a terminator, an ordinary command does not accept
                 // a retained failed query.
@@ -2657,7 +2668,7 @@ where
                             self.isearch_terminate_point(state.buffer.as_bytes(), &search)
                         });
                     state.buffer.set_point(point);
-                    self.commit_isearch_cursor(state, &search);
+                    self.commit_isearch_cursor(state, &mut search);
                 } else {
                     state.history_entry_index = search.original_history_entry_index;
                     state.undo = search.original_undo.clone();

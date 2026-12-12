@@ -2829,6 +2829,25 @@ fn incremental_search_result(entries: &[&str], terminal: MemoryTerminal) -> (Vec
 }
 
 #[test]
+fn isearch_keeps_draft_and_recalled_undo_separate() {
+    for (keys, expected) in [
+        (b"czz\x12ab\n\x0e\r".as_slice(), "czz"),
+        (b"czz\x12ab\n\x0e\x1f\r", ""),
+        (b"czz\x12ab\n\x01\x13cz\n\x1f\r", ""),
+        // Unlike GNU, keep the recalled edit undoable after selecting
+        // the draft and navigating back.
+        (b"czz\x10\x05Q\x01\x13cz\n\x10\x1f\r", "abc"),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        assert_eq!(
+            incremental_search_result(&["abc"], terminal),
+            (expected.as_bytes().to_vec(), 0),
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
 fn forward_isearch_selects_the_saved_draft_after_history() {
     for (keys, expected, bells) in [
         (b"czz\x10\x01\x13cz\0\nX\r".as_slice(), "cXzz", 1),

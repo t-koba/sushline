@@ -391,6 +391,12 @@ start point for Ctrl-J or a following editing command. If nothing matched,
 editing resumes at the beginning of the original line. A fresh empty search
 leaves point unchanged.
 
+Selecting a history entry by incremental search saves the draft and its
+undo history for Ctrl-N or a later forward search. Sushline also keeps
+edits to a recalled entry undoable across searches. In the GNU oracle,
+editing `abc` to `abcQ`, searching forward to the draft and returning
+with Ctrl-P left `abcQ` and rang on undo; Sushline restores `abc`.
+
 From a recalled entry, Ctrl-S searches newer entries and then the saved
 draft from byte zero. Selecting the draft restores its undo history and
 puts navigation at the end of history. Ctrl-G instead returns to the

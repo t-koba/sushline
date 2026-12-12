@@ -119,7 +119,7 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
         ("$ ", long_command.as_bytes()),
         ("$ ", b"\x1b[A\x1b[A".as_slice()),
     ];
-    let sushline_output = run_pty_steps_until_screen_row(
+    let sushline_output = run_pty_steps_until_cursor_row(
         sushline,
         &sushline_steps,
         "White green $ true 1",

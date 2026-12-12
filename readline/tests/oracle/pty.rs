@@ -2034,6 +2034,7 @@ struct PtyStepRun<'a> {
 enum PtyStepMarker<'a> {
     Bytes(&'a str),
     ScreenRow(&'a str),
+    CursorRow(&'a str),
 }
 
 #[derive(Clone, Copy)]
@@ -2143,9 +2144,8 @@ fn byte_steps<'a>(steps: &'a [(&'a str, &'a [u8])]) -> Vec<PtyInputStep<'a>> {
         .collect()
 }
 
-/// Sends an input step only after the current terminal screen shows an exact row.
-/// The row is parsed through the screen model, so terminal attributes do not
-/// split the marker and earlier text in the transcript cannot satisfy it.
+/// Sends an input step after any currently visible terminal row matches exactly.
+/// Use the cursor-row gate when an earlier visible row must not satisfy it.
 pub(super) fn run_pty_steps_until_screen_row(
     command: CommandBuilder,
     steps_before_row: &[(&str, &[u8])],
@@ -2163,21 +2163,38 @@ pub(super) fn run_pty_steps_until_screen_row(
     )
 }
 
-/// Sends each screen-gated input only after its exact row is visible. This
-/// keeps multi-key redisplay observations causal without using elapsed time or
-/// inferring a frame boundary from terminal silence.
-pub(super) fn run_pty_steps_until_screen_rows(
+/// Sends the next input only when the active cursor row has the expected text.
+/// This prevents an earlier matching row elsewhere on the screen from
+/// satisfying a later redraw gate.
+pub(super) fn run_pty_steps_until_cursor_row(
     command: CommandBuilder,
-    steps_before_rows: &[(&str, &[u8])],
-    screen_rows: &[(&str, &[u8])],
-    steps_after_rows: &[(&str, &[u8])],
+    steps_before_row: &[(&str, &[u8])],
+    row_marker: &str,
+    after_row_keys: &[u8],
+    steps_after_row: &[(&str, &[u8])],
+    stop_marker: &str,
+) -> String {
+    run_pty_steps_until_markers(
+        command,
+        steps_before_row,
+        std::iter::once(PtyInputStep {
+            marker: PtyStepMarker::CursorRow(row_marker),
+            keys: after_row_keys,
+        }),
+        steps_after_row,
+        stop_marker,
+    )
+}
+
+fn run_pty_steps_until_markers<'a>(
+    command: CommandBuilder,
+    steps_before_rows: &'a [(&'a str, &'a [u8])],
+    marker_steps: impl IntoIterator<Item = PtyInputStep<'a>>,
+    steps_after_rows: &'a [(&'a str, &'a [u8])],
     stop_marker: &str,
 ) -> String {
     let mut steps = byte_steps(steps_before_rows);
-    steps.extend(screen_rows.iter().map(|(row, keys)| PtyInputStep {
-        marker: PtyStepMarker::ScreenRow(row),
-        keys,
-    }));
+    steps.extend(marker_steps);
     steps.extend(byte_steps(steps_after_rows));
     lossy_output(&run_pty_input_steps_in_dir_with_size_raw_until_count(
         command,
@@ -2196,6 +2213,28 @@ pub(super) fn run_pty_steps_until_screen_rows(
             boundaries: None,
         },
     ))
+}
+
+/// Sends each input after its exact row is visible somewhere on the current
+/// screen. A previously painted row can still match while visible; use the
+/// cursor-row gate when the active row matters.
+pub(super) fn run_pty_steps_until_screen_rows(
+    command: CommandBuilder,
+    steps_before_rows: &[(&str, &[u8])],
+    screen_rows: &[(&str, &[u8])],
+    steps_after_rows: &[(&str, &[u8])],
+    stop_marker: &str,
+) -> String {
+    run_pty_steps_until_markers(
+        command,
+        steps_before_rows,
+        screen_rows.iter().map(|(row, keys)| PtyInputStep {
+            marker: PtyStepMarker::ScreenRow(row),
+            keys,
+        }),
+        steps_after_rows,
+        stop_marker,
+    )
 }
 
 fn run_pty_input_steps_in_dir_with_size_raw_until_count(
@@ -2251,6 +2290,7 @@ fn take_pty_step<'a>(
             find_bytes(&output[*scan_start..], marker.as_bytes()).is_some()
         }
         PtyStepMarker::ScreenRow(row) => screen_shows_row(output, row),
+        PtyStepMarker::CursorRow(row) => screen_cursor_row_is(output, row),
     };
     if !matched {
         return None;
@@ -2271,6 +2311,16 @@ fn screen_shows_row(output: &[u8], row_marker: &str) -> bool {
             pixel_height: 0,
         },
     )
+}
+
+fn screen_cursor_row_is(output: &[u8], row_marker: &str) -> bool {
+    let mut screen = super::screen::Screen::new(24, 80);
+    screen.feed(output);
+    let (cursor_row, _) = screen.cursor();
+    screen
+        .rows_text()
+        .get(cursor_row)
+        .is_some_and(|row| row == row_marker)
 }
 
 fn screen_shows_row_at_size(output: &[u8], row_marker: &str, size: PtySize) -> bool {
@@ -3738,4 +3788,18 @@ pub(super) fn run_pty_resume_resize_checkpoint(
         checkpoint.expect("resize accepted-line barrier"),
         lossy_output(&output),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screen_cursor_row_is;
+
+    #[test]
+    fn cursor_row_gate_ignores_an_earlier_matching_row() {
+        let stale_row = b"White green $ true 1\r\nWhite green $ ";
+        assert!(!screen_cursor_row_is(stale_row, "White green $ true 1"));
+
+        let recalled_row = b"White green $ true 1\r\nWhite green $ true 1";
+        assert!(screen_cursor_row_is(recalled_row, "White green $ true 1"));
+    }
 }

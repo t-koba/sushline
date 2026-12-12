@@ -18718,6 +18718,49 @@ fn bash_readline_and_sushline_short_history_fold_search() {
     }
 }
 
+/// The query is valid ASCII, but the last match is not valid UTF-8.
+#[test]
+fn bash_readline_and_sushline_retain_raw_history_match_after_failed_extension() {
+    require_oracle_host();
+    if !host_carries_measured_release() || !c_utf8_locale_available() {
+        return;
+    }
+    let keys = b"\x12ab\r";
+    let mut bash = portable_pty::CommandBuilder::new("bash");
+    bash.env("LC_ALL", "C.UTF-8");
+    bash.args([
+        "--noprofile", "--norc", "-i", "-c",
+        &format!(r#"history -c; history -s $'\xffa'; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'BASH_ACCEPTED_HEX:%s\n' "$(printf '%s' "$line" | od -An -v -tx1 | tr -d ' \n')""#),
+    ]);
+    for (editor, marker, output) in [
+        (
+            "Bash",
+            "BASH_ACCEPTED_HEX:",
+            run_pty_until(bash, keys, "BASH_ACCEPTED_HEX:"),
+        ),
+        (
+            "Sushline",
+            "SUSHLINE_ACCEPTED_HEX:",
+            run_sushline_harness_with_raw_history_bytes_and_env(
+                keys,
+                "",
+                b"\xffa\n",
+                &[("LC_ALL", "C.UTF-8")],
+            ),
+        ),
+    ] {
+        assert_editor_bytewise_bytes(
+            output.as_bytes(),
+            marker,
+            editor,
+            "ff61",
+            1,
+            "raw history match",
+            keys,
+        );
+    }
+}
+
 /// Quoting a raw byte into a query after a displayed match still leaves the
 /// match on the accepted line. The match line is valid UTF-8 even though the
 /// query is not; the byte validity of the query must not decide retention.

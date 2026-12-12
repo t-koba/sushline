@@ -525,6 +525,7 @@ fn valid_query_after_raw_history_match_keeps_the_match_on_accept() {
         ReadlineResult::Line(vec![0xff, b'a']),
         "an ASCII query that matched a raw-byte entry must keep that entry after a failed extension"
     );
+    assert_eq!(line.terminal.out.matches('\x07').count(), 1);
 }
 
 #[test]

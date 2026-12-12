@@ -3350,6 +3350,32 @@ fn saved_prompt_and_temporary_message_restore_without_changing_the_line() {
 }
 
 #[test]
+fn right_prompt_returns_after_the_edit_line_no_longer_overlaps() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 12;
+    editor.terminal_mut().trace_screen_ops = true;
+    let output = editor.terminal_mut().capture_output();
+    let prompt = Prompt::new("> ").with_right_prompt("STA");
+    let mut read = editor.start_read_line(prompt, &mut ()).unwrap();
+
+    for (input, row, column) in [
+        (b"abcde".as_slice(), "> abcde STA", 7),
+        (b"f", "> abcdef", 8),
+        (b"\x7f", "> abcde STA", 7),
+    ] {
+        assert_eq!(read.feed(bytes(input), &mut ()).unwrap(), Poll::Pending);
+        let mut screen = screen::Screen::new(24, 12);
+        screen.feed(output.lock().unwrap().as_bytes());
+        assert_eq!(screen.rows_text()[0], row);
+        assert_eq!(screen.cursor(), (0, column));
+    }
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abcde".to_vec()))
+    );
+}
+
+#[test]
 fn temporary_message_on_multiline_prompt_preserves_banner_and_restores_input() {
     let mut editor = editor(24);
     editor.terminal_mut().trace_screen_ops = true;

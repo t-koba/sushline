@@ -325,26 +325,6 @@ fn right_prompt_is_suppressed_when_it_overlaps_or_wraps() {
 }
 
 #[test]
-fn right_prompt_returns_after_the_edit_line_no_longer_overlaps() {
-    let events = b"abcdef\x7f\r"
-        .iter()
-        .map(|byte| TerminalEvent::Bytes(vec![*byte]))
-        .collect();
-    let terminal = MemoryTerminal::with_events(events);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.terminal.columns = 12;
-
-    let result = line
-        .read_line(Prompt::new("> ").with_right_prompt("STA"), &mut ())
-        .unwrap();
-
-    assert_eq!(result, ReadlineResult::Line(b"abcde".to_vec()));
-    // It is visible on the initial frame and through five input bytes,
-    // hidden once the sixth byte reaches it, then visible again after delete.
-    assert_eq!(line.terminal.out.matches("STA").count(), 7);
-}
-
-#[test]
 fn right_prompt_preserves_genuine_marker_and_private_use_characters() {
     for text in ["x\u{200b}\u{200b}y", "x\u{200b}\u{e041}y"] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);

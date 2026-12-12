@@ -396,10 +396,14 @@ unless configured as a terminator. Ctrl-J and editing commands resume on the
 selected line at the scan position. Backward search is silent at a suffix
 match (including an empty query at line end) and keeps its start; otherwise
 it rings and returns to byte zero. Forward search always rings, even for a
-suffix. Its scan stops at the draft byte length minus the query byte length,
-clamped to the selected line. Extending an already failed search on the draft
-cannot move the scan backward. For example, `foo Ctrl-A Ctrl-S o NUL Ctrl-J X`
-leaves `foXo`, not `fXoo` at the first match.
+suffix. NUL counts as one more byte in the forward scan. On the draft, the
+scan stops one byte past the last possible match start and never backs up
+on a failed extension. From history, each extension can rescan newer lines,
+including the saved draft, from byte zero if the full query fits. A shorter
+draft keeps the reached offset if it fits, otherwise zero. The selected line
+bounds the final point. For example, with `abc` in history, typing
+`xy Ctrl-P Ctrl-A Ctrl-S cz NUL Ctrl-J X` leaves `aXbc`: `cz` exhausted
+`xy` at byte one, and the extra byte no longer fits.
 
 `HistoryBackend` is a synchronous,
 byte-oriented Rust embedding contract; `Editor<T, H = History>` accepts custom

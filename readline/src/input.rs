@@ -1778,7 +1778,13 @@ where
         Ok(EditorOutcome::Continue)
     }
 
-    fn refresh_reverse_search_match(&self, search: &mut ReverseSearchState, repeat: bool) -> bool {
+    /// Refresh the displayed match and report whether the scan failed.
+    fn refresh_reverse_search_match(
+        &mut self,
+        state: &mut EditorState,
+        search: &mut ReverseSearchState,
+        repeat: bool,
+    ) -> bool {
         // A query edit or a re-search re-establishes the match, so a match
         // previously confirmed by a direction switch is no longer presumed
         // live in both directions.
@@ -1802,22 +1808,20 @@ where
             ignore_case,
             locale_lowercase.as_ref(),
         );
-        // Once a forward scan runs out of draft, extending the failed
-        // query (including with NUL) cannot move its scan point back.
-        search.scan_point = if !found
-            && matches!(search.direction, SearchDirection::Forward)
-            && search.original_history_entry_index.is_none()
-            && search.match_index.is_none()
-        {
-            search.scan_point.max(
-                search
-                    .original_line
-                    .len()
-                    .saturating_sub(search.query.len().saturating_sub(1)),
-            )
+        self.apply_search_match(state, search);
+        let failed = if repeat {
+            !found
         } else {
-            0
+            self.search_query_failed(state, search, found)
         };
+        if failed
+            && matches!(search.direction, SearchDirection::Forward)
+            && !search.query.is_empty()
+        {
+            self.exhaust_forward_scan(search, search.query.len());
+        } else {
+            search.exhausted_draft_len = None;
+        }
         search.prompt_failed = search.match_line.is_none();
         // A failed query edit leaves the last displayed match in the buffer;
         // accept and termination keep it. The query prompt still reports the
@@ -1830,7 +1834,47 @@ where
         if !found {
             search.edited_entry_at_start = false;
         }
-        found
+        failed
+    }
+
+    /// A failed scan returns to the last selected history index, but leaves
+    /// the byte cursor on the draft. A subsequent scan can enter newer lines
+    /// afresh only if they fit the whole query (including a freezing NUL).
+    fn exhaust_forward_scan(&self, search: &mut ReverseSearchState, len: usize) {
+        let selected = search.match_index.unwrap_or(search.original_history_pos);
+        let draft = search.exhausted_draft_len.unwrap_or_else(|| {
+            if search.original_history_entry_index.is_none() {
+                search.original_line.len()
+            } else {
+                self.history.cursor_state().current_edit.len()
+            }
+        });
+        // The virtual entry at history.len() is the draft.
+        let line_len = |i| {
+            self.history
+                .get(i)
+                .map_or(draft, |entry| entry.line_bytes.len())
+        };
+        let newer = (selected.saturating_add(1)..=self.history.len())
+            .rev()
+            .map(line_len)
+            .find(|&bytes| bytes >= len);
+        // One past the last possible start. On the current line the scan
+        // cannot retreat; entering another line starts it at byte zero.
+        let end = |bytes: usize| bytes.saturating_sub(len - 1);
+        let point = if let Some(bytes) = newer {
+            end(bytes)
+        } else if search.exhausted_draft_len.is_some() {
+            search.scan_point.max(end(draft))
+        } else {
+            search
+                .match_offset
+                .unwrap_or(search.original_point)
+                .max(end(line_len(selected)))
+        };
+        search.exhausted_draft_len = Some(draft);
+        // GNU resets an index beyond the final (skipped) line to zero.
+        search.scan_point = if point <= draft { point } else { 0 };
     }
 
     /// Separators that make GNU retain an incremental-search query on Ctrl-W
@@ -1884,13 +1928,8 @@ where
                 search.scan_point = suffix.unwrap_or(0);
             }
             SearchDirection::Forward => {
-                let draft_len = if search.original_history_entry_index.is_none() {
-                    search.original_line.len()
-                } else {
-                    self.history.cursor_state().current_edit.len()
-                };
                 search.prompt_failed = true;
-                search.scan_point = search.scan_point.max(draft_len.saturating_sub(len));
+                self.exhaust_forward_scan(search, len + 1);
             }
         }
     }
@@ -2131,9 +2170,7 @@ where
             return Ok(EditorOutcome::Continue);
         };
         search.query.extend_from_slice(bytes);
-        let found = self.refresh_reverse_search_match(&mut search, false);
-        self.apply_search_match(state, &search);
-        if self.search_query_failed(state, &search, found) {
+        if self.refresh_reverse_search_match(state, &mut search, false) {
             self.ding()?;
         }
         state.search.reverse_search = Some(search);
@@ -2482,9 +2519,7 @@ where
                     let suffix = line[wstart..].to_vec();
                     search.query.extend_from_slice(&suffix);
                 }
-                let found = self.refresh_reverse_search_match(&mut search, false);
-                self.apply_search_match(state, &search);
-                if self.search_query_failed(state, &search, found) {
+                if self.refresh_reverse_search_match(state, &mut search, false) {
                     self.ding()?;
                 }
                 state.search.reverse_search = Some(search);
@@ -2518,9 +2553,8 @@ where
                 // A deletion keeps the reached search position, like an
                 // ordinary query extension: a shortened query that matches
                 // the displayed entry must not jump back to the cursor entry.
-                let found = self.refresh_reverse_search_match(&mut search, false);
-                self.apply_search_match(state, &search);
-                if !found {
+                self.refresh_reverse_search_match(state, &mut search, false);
+                if search.match_line.is_none() {
                     self.ding()?;
                     if search.query.is_empty() {
                         self.ding()?;
@@ -2562,9 +2596,7 @@ where
         if !raw_meta && !bytes.is_empty() && !bytes.iter().any(|byte| byte.is_ascii_control()) {
             let input = bytes.to_vec();
             search.query.extend(input);
-            let found = self.refresh_reverse_search_match(&mut search, false);
-            self.apply_search_match(state, &search);
-            if self.search_query_failed(state, &search, found) {
+            if self.refresh_reverse_search_match(state, &mut search, false) {
                 self.ding()?;
             }
             state.search.reverse_search = Some(search);
@@ -2632,9 +2664,7 @@ where
             .collect::<Vec<_>>();
         if !input.is_empty() {
             search.query.extend(input);
-            let found = self.refresh_reverse_search_match(&mut search, false);
-            self.apply_search_match(state, &search);
-            if self.search_query_failed(state, &search, found) {
+            if self.refresh_reverse_search_match(state, &mut search, false) {
                 self.ding()?;
             }
         }
@@ -2737,9 +2767,7 @@ where
         // index, so GNU rings before the re-search fails and rings again for
         // the failure. Capture this before the re-search clears the marker.
         let prior_failure = search.failed_search_line.is_some();
-        let found = self.refresh_reverse_search_match(&mut search, true);
-        self.apply_search_match(state, &search);
-        if !found && !search.query.is_empty() {
+        if self.refresh_reverse_search_match(state, &mut search, true) && !search.query.is_empty() {
             self.ding()?;
             if matches!(search.direction, SearchDirection::Forward) {
                 // A failed forward repeat from an unsaved current line rings

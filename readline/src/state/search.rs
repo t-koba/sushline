@@ -56,7 +56,10 @@ pub(crate) struct ReverseSearchState {
     /// NUL (set-mark) froze the query: later printable, quoted and control
     /// query-editing bytes are ignored.
     pub(crate) nul_pending: bool,
-    /// Byte position reached by an exhausted draft scan or a NUL freeze,
+    /// A failed forward scan leaves the scanner on the draft, even when
+    /// history navigation stays on the last match. Cache its byte length.
+    pub(crate) exhausted_draft_len: Option<usize>,
+    /// Byte position reached by an exhausted scan or a NUL freeze,
     /// independent of the occurrence still displayed.
     pub(crate) scan_point: usize,
     /// An unsuccessful query edit (even deletion to empty) or failed NUL
@@ -1169,6 +1172,7 @@ mod tests {
             original_history_entry_index: None,
             original_undo: UndoState::default(),
             exclude_cursor: false,
+            exhausted_draft_len: None,
             scan_point: 0,
             nul_pending: false,
             prompt_failed: false,
@@ -1199,6 +1203,7 @@ mod tests {
             original_history_entry_index: None,
             original_undo: UndoState::default(),
             exclude_cursor,
+            exhausted_draft_len: None,
             scan_point: 0,
             nul_pending: false,
             prompt_failed: false,

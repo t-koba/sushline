@@ -2812,9 +2812,11 @@ fn isearch_termination_after_an_appended_live_edit_and_one_repeat() {
     assert_eq!(state.buffer.as_bytes(), b"abc!abcabcX");
 }
 
-fn frozen_search_result(entry: &str, terminal: MemoryTerminal) -> (Vec<u8>, usize) {
+fn frozen_search_result(entries: &[&str], terminal: MemoryTerminal) -> (Vec<u8>, usize) {
     let mut history = History::new();
-    history.push(entry);
+    for &entry in entries {
+        history.push(entry);
+    }
     history.reset_cursor();
     let mut line = Editor::new_without_inputrc(Config::default(), terminal, history);
     line.variables.use_utf8_io_defaults();
@@ -2834,8 +2836,16 @@ fn isearch_nul_freeze_resumes_at_the_scan_boundary() {
         (b"foo\x01\x13oo\0\nX\r", "fXoo", 1),
         (b"foo\x01\x13ozz\0\nX\r", "foXo", 3),
         (b"foo\x01\x13z\0\nX\r", "fooX", 2),
+        ("abc\x01\x13cé\0\nX\r".as_bytes(), "abXc", 2),
         (b"xy\x10\x01\x13c\0\nX\r", "aXbc", 1),
-        (b"x\x10\x01\x13ab\0\nX\r", "Xabc", 1),
+        // GNU 8.3: a failed extension can exhaust the saved draft. A
+        // longer scan skips a short draft but revisits one that still fits.
+        (b"xy\x10\x01\x13cz\0\nX\r", "aXbc", 2),
+        (b"xy\x10\x01\x13czz\0\nX\r", "aXbc", 3),
+        (b"xyyy\x10\x01\x13cz\0\nX\r", "abXc", 2),
+        (b"x\x10\x01\x13ab\0\nX\r", "aXbc", 1),
+        (b"x\x10\x01\x13cz\0\nX\r", "Xabc", 2),
+        (b"x\x10\x13c\0\nX\r", "aXbc", 2),
         ("féé\x01\x13é\0\nX\r".as_bytes(), "féXé", 1),
         (b"foo\x12o\0\x02X\r", "fXoo", 0),
         (b"foo\x02\x02\x12o\0\nX\r", "Xfoo", 1),
@@ -2851,11 +2861,18 @@ fn isearch_nul_freeze_resumes_at_the_scan_boundary() {
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
         assert_eq!(
-            frozen_search_result("abc", terminal),
+            frozen_search_result(&["abc"], terminal),
             (expected.as_bytes().to_vec(), bells),
             "{keys:?}"
         );
     }
+    // The last entry long enough for the scan can precede the draft.
+    let keys = b"x\x10\x10\x01\x13a\0\nX\r";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+    assert_eq!(
+        frozen_search_result(&["abc", "xy"], terminal),
+        (b"aXbc".to_vec(), 1)
+    );
 }
 
 /// A frozen-search C-] target that arrives as a split UTF-8 sequence must
@@ -2881,7 +2898,7 @@ fn frozen_char_search_target_survives_a_split_utf8_read() {
             .concat();
             MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)])
         };
-        frozen_search_result(entry, terminal)
+        frozen_search_result(&[entry], terminal)
     }
 
     for (name, entry, expected, bells) in [

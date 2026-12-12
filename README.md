@@ -280,8 +280,8 @@ trigger it. It cannot consume or replace input or perform direct terminal I/O.
 
 Use `snapshot()` to inspect the draft before the batch. Bindings, keymap
 selection and queued edits take effect before its first key. The hook shares
-the timeout editor operations below, not acceptance, cutoff changes or
-completion listing. If an edit reaches the existing cutoff, unused input
+the timeout editor operations below, not acceptance or completion listing.
+The exact byte cutoff queues here like other operations. If an edit reaches the existing cutoff, unused input
 waits for the next read. A suspended command still gets its requested key or
 completion answer first. `queue_input` appends after buffered input; each new
 batch triggers the hook again, so avoid unconditional queueing.
@@ -332,7 +332,7 @@ or idle deadline, or zero for pending macro replay, input, or events.
 `&mut HookEditor<'_>`. Use `snapshot()` to inspect the entry draft and
 `insert_text`, edits, undo, prompt, message, bell and display operations to
 update it on return. Bindings and keymaps can be configured too. It cannot
-list completions, set a byte cutoff or request acceptance.
+list completions or request acceptance. It can queue an exact byte cutoff with `set_exact_byte_count_limit`.
 
 For `ReadDeadline`, edits redraw before display cleanup but the result is
 still `ReadlineResult::TimedOut`; `queue_input` supplies a later read.

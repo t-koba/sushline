@@ -197,7 +197,8 @@ such exception and restoring an editing checkpoint retains the live deadline.
 `HookEditor` is the shared non-suspending part of `StartupEditor` and
 `EventEditor`. Input delivery, timeout, signal and interactive completion hooks
 use the same hook frame replay as startup and idle, without completion
-listing, byte cutoff changes or acceptance.
+listing or acceptance. Their exact byte cutoff changes queue in operation
+order like every other `HookEditor` operation.
 A read deadline replays operations before ending the display, retaining
 `TimedOut` and leaving queued input for a later read. The Rust key-sequence
 extension replays before taking the pending prefix for fallback dispatch.
@@ -206,7 +207,7 @@ The per-read raw-byte cutoff starts with `*_with_byte_count` (complete-dispatch
 threshold) or `*_with_exact_byte_count` (bytewise default self-inserts, so the
 count can stop inside a character). The active cutoff can be set or replaced
 mid-read with the same bytewise semantics: a blocking hook queues the narrow
-`CommandEditor::set_exact_byte_count_limit` operation in order with other hook
+`CommandEditor::set_exact_byte_count_limit` or `HookEditor::set_exact_byte_count_limit` operation in order with other hook
 operations, and the editor checks the new limit after the queued operations
 finish, including operations suspended for a requested key or paged completion;
 an active host session calls `ReadLineSession::set_exact_byte_count_limit`

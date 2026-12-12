@@ -319,7 +319,7 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-Interactive completion hooks (application word rewrite, both providers,
+Interactive completion hooks (dequoting, application word rewrite, both providers,
 filter, picker and display) share `HookEditor` access.
 In startup, input, idle, timeout, signal, interactive completion and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
@@ -600,12 +600,18 @@ prompt after the host output.
 
 ### Programmable completion
 
-`Hooks::rewrite_completion_word` receives the dequoted `CompletionContext`
+`Hooks::dequote_completion_word` receives the context, `CompletionWordScope`
+and `&mut HookEditor<'_>`. Return semantic bytes or `None` to keep the word.
+The `Application` call comes first. Built-in file and directory lookup reuses
+that result when the original contexts match; otherwise it calls the hook
+once with `Filename`, even when `plusdirs` adds a second lookup.
+
+`Hooks::rewrite_completion_word` receives the dequoted application context
 and `&mut HookEditor<'_>` before lookup. Return bytes to change only the word
 seen by providers and the candidate filter, or `None` to keep it. This does
 not rewrite built-in filename lookup. `Hooks::complete` and
 `Hooks::default_complete` receive `&mut HookEditor<'_>` after the request.
-An explicit draft edit, even moving point, takes precedence over the return
+In any of these hooks, an explicit draft edit, even moving point, overrides the return
 value and stops this completion before further lookup, filtering, insertion,
 listing, export or menu creation. Feedback and configuration leave completion
 active. `Hooks::filter_completion_candidates` receives the same editor after

@@ -529,6 +529,7 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
             &mut self,
             context: &CompletionContext,
             scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             assert_eq!(scope, CompletionWordScope::Application);
             assert_eq!(
@@ -1046,6 +1047,7 @@ fn completion_word_rewrite_only_changes_application_context_word() {
             &mut self,
             context: &CompletionContext,
             _scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             self.calls.push(("dequote", context.clone()));
             self.custom_dequoting.then(|| {
@@ -1133,10 +1135,6 @@ fn completion_word_rewrite_only_changes_application_context_word() {
         key: vec![0x0f],
         completion_type: CompletionType::Complete,
     };
-    assert_eq!(
-        ().dequote_completion_word(&original, CompletionWordScope::Application),
-        None
-    );
     for provider in [
         Provider::Programmable,
         Provider::BashDefault,
@@ -1754,6 +1752,7 @@ fn menu_complete_reuses_initial_completion_response() {
             &mut self,
             context: &CompletionContext,
             _scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             self.dequote_calls += 1;
             assert_eq!(context.word, b"\xffa");
@@ -4554,6 +4553,7 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
             &mut self,
             context: &CompletionContext,
             _scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             // The fixture pins Meta input policy so its raw 0xff marker reaches
             // the hook unchanged on every host.
@@ -4655,7 +4655,9 @@ fn filename_directory_rewrite_dequotes_reopened_filename_scope() {
             &mut self,
             context: &CompletionContext,
             scope: CompletionWordScope,
+            editor: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
+            editor.ring_bell();
             self.dequote_contexts.push((scope, context.clone()));
             Some(
                 context
@@ -4681,6 +4683,7 @@ fn filename_directory_rewrite_dequotes_reopened_filename_scope() {
             Some(CompletionResponse {
                 options: CompletionOptions {
                     default: true,
+                    plusdirs: true,
                     ..CompletionOptions::default()
                 },
                 ..CompletionResponse::default()
@@ -4738,7 +4741,7 @@ fn filename_directory_rewrite_dequotes_reopened_filename_scope() {
             hooks.application_contexts[0].word,
             expected_application_word.into_bytes()
         );
-        assert_eq!(hooks.lookup_words, vec![expected_path.into_bytes()]);
+        assert_eq!(hooks.lookup_words, [expected_path.as_bytes(); 2]);
     }
 }
 
@@ -4755,6 +4758,7 @@ fn filename_directory_rewrite_dequotes_same_range_windows_filename_context() {
             &mut self,
             context: &CompletionContext,
             scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             self.calls.push((scope, context.clone()));
             (scope == CompletionWordScope::Application).then(|| b"application-only".to_vec())
@@ -6994,14 +6998,28 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
 fn completion_generation_edits_consume_generation_before_fallback_and_filtering() {
     struct Provider;
     impl Hooks for Provider {
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            assert_eq!(scope, CompletionWordScope::Application);
+            assert_eq!(editor.snapshot().line, context.line);
+            if context.line.is_empty() {
+                editor.insert_text(b"a");
+                return Some(b"stale".to_vec());
+            }
+            None
+        }
         fn rewrite_completion_word(
             &mut self,
             context: &CompletionContext,
             editor: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             assert_eq!(editor.snapshot().line, context.line);
-            if context.word.is_empty() {
-                editor.insert_text(b"a");
+            if context.word == b"a" {
+                editor.insert_text(b"b");
                 return Some(b"stale".to_vec());
             }
             None
@@ -7013,12 +7031,12 @@ fn completion_generation_edits_consume_generation_before_fallback_and_filtering(
         ) -> Option<CompletionResponse> {
             assert_eq!(editor.snapshot().line, request.context.line);
             match request.context.word.as_slice() {
-                b"a" => {
-                    editor.insert_text(b"b");
+                b"ab" => {
+                    editor.insert_text(b"c");
                     None
                 }
-                b"ab" => None,
-                b"abc" => Some(CompletionResponse {
+                b"abc" => None,
+                b"abcd" => Some(CompletionResponse {
                     options: CompletionOptions {
                         bashdefault: true,
                         default: true,
@@ -7035,12 +7053,12 @@ fn completion_generation_edits_consume_generation_before_fallback_and_filtering(
             editor: &mut HookEditor<'_>,
         ) -> Option<CompletionResponse> {
             match request.context.word.as_slice() {
-                b"ab" => {
-                    editor.insert_text(b"c");
-                    listing_candidates().complete(request.clone(), editor)
-                }
                 b"abc" => {
                     editor.insert_text(b"d");
+                    listing_candidates().complete(request.clone(), editor)
+                }
+                b"abcd" => {
+                    editor.insert_text(b"e");
                     None
                 }
                 _ => panic!("stale default"),
@@ -7063,10 +7081,65 @@ fn completion_generation_edits_consume_generation_before_fallback_and_filtering(
         "export-completions",
     ] {
         assert_eq!(
-            completion_line(b"\x0f\x0f\x0f", command, &mut Provider),
-            ReadlineResult::Line(b"abcd".to_vec()),
+            completion_line(b"\x0f\x0f\x0f\x0f", command, &mut Provider),
+            ReadlineResult::Line(b"abcde".to_vec()),
             "{command}"
         );
+    }
+}
+
+#[test]
+fn filename_dequote_edits_cancel_fallback_and_plusdirs_even_for_export() {
+    struct Provider(bool);
+    impl Hooks for Provider {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            let mut response = CompletionResponse::default();
+            if self.0 {
+                response
+                    .candidates
+                    .push(CompletionCandidate::plain(b"stale".to_vec()));
+                response.options.plusdirs = true;
+            } else {
+                response.options.dirnames = true;
+            }
+            Some(response)
+        }
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            if scope == CompletionWordScope::Filename {
+                assert_eq!(context.word, b"mat");
+                assert_eq!(editor.snapshot().line, context.line);
+                editor.insert_text(b"ch");
+            }
+            None
+        }
+        fn rewrite_filename_lookup_word(&mut self, _: &[u8], _: Option<char>) -> Option<Vec<u8>> {
+            panic!("stale lookup")
+        }
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            _: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
+        ) {
+            panic!("stale filter")
+        }
+    }
+    for plusdirs in [false, true] {
+        for command in ["complete", "export-completions"] {
+            assert_eq!(
+                completion_line(b"'prefix'x'mat", command, &mut Provider(plusdirs)),
+                ReadlineResult::Line(b"'prefix'x'match".to_vec())
+            );
+        }
     }
 }
 

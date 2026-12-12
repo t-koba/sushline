@@ -18,10 +18,7 @@ use history::HistoryBackend;
 
 pub(crate) struct FilenameLookupScope<'a> {
     context: &'a CompletionContext,
-    application_scope_matches: bool,
-    application_word: Option<&'a [u8]>,
-    // Outer `None` means not requested; inner `None` preserves native bytes.
-    cached_filename_word: Option<Option<Vec<u8>>>,
+    word: Option<std::borrow::Cow<'a, [u8]>>,
 }
 
 impl<'a> FilenameLookupScope<'a> {
@@ -32,26 +29,9 @@ impl<'a> FilenameLookupScope<'a> {
     ) -> Self {
         Self {
             context,
-            application_scope_matches,
-            application_word,
-            cached_filename_word: None,
+            word: application_scope_matches
+                .then(|| application_word.unwrap_or(&context.word).into()),
         }
-    }
-
-    fn lookup(&mut self, hooks: &mut impl Hooks) -> FilenameLookup<'_> {
-        let word = if self.application_scope_matches {
-            self.application_word
-        } else {
-            if self.cached_filename_word.is_none() {
-                self.cached_filename_word = Some(
-                    hooks.dequote_completion_word(self.context, CompletionWordScope::Filename),
-                );
-            }
-            self.cached_filename_word
-                .as_ref()
-                .and_then(|word| word.as_deref())
-        };
-        FilenameLookup::new(self.context, word)
     }
 }
 
@@ -409,8 +389,16 @@ where
         let filename_context =
             filename_completion_context(&request.context, segment.as_ref(), edit);
         let filename_scope_matches = filename_context == request.context;
-        let dequoted_word =
-            hooks.dequote_completion_word(&request.context, CompletionWordScope::Application);
+        let (dequoted_word, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.dequote_completion_word(
+                &request.context,
+                CompletionWordScope::Application,
+                editor,
+            )
+        })?;
+        if edited {
+            return Ok(None);
+        }
         if let Some(word) = &dequoted_word {
             request.context.word.clone_from(word);
         }
@@ -460,6 +448,29 @@ where
         Ok(edited)
     }
 
+    fn filename_lookup<'a>(
+        &mut self,
+        state: &mut EditorState,
+        scope: &'a mut FilenameLookupScope<'_>,
+        hooks: &mut impl Hooks,
+    ) -> Result<Option<FilenameLookup<'a>>, ReadlineError> {
+        if scope.word.is_none() {
+            let (word, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.dequote_completion_word(scope.context, CompletionWordScope::Filename, editor)
+            })?;
+            if edited {
+                return Ok(None);
+            }
+            // Cache even the native spelling for a subsequent plusdirs pass.
+            scope.word =
+                Some(word.map_or_else(|| scope.context.word.as_slice().into(), Into::into));
+        }
+        Ok(Some(FilenameLookup::new(
+            scope.context,
+            scope.word.as_deref(),
+        )))
+    }
+
     fn resolve_completion_response(
         &mut self,
         state: &mut EditorState,
@@ -498,22 +509,16 @@ where
                 }
             }
             empty_application_response = response.candidates.is_empty();
-            if empty_application_response {
-                if options.default {
-                    let lookup = filename_scope.lookup(hooks);
-                    response =
-                        complete_filenames_in_context(lookup, &self.filename_options(), hooks);
-                } else if options.dirnames {
-                    let lookup = filename_scope.lookup(hooks);
-                    response = complete_directories_in_context(
-                        lookup,
-                        &self.filename_options(),
-                        hooks,
-                        true,
-                    );
-                }
-                builtin_filename_fallback |=
-                    options.default || options.dirnames || options.plusdirs;
+            if empty_application_response && (options.default || options.dirnames) {
+                let Some(lookup) = self.filename_lookup(state, filename_scope, hooks)? else {
+                    return Ok(None);
+                };
+                response = if options.default {
+                    complete_filenames_in_context(lookup, &self.filename_options(), hooks)
+                } else {
+                    complete_directories_in_context(lookup, &self.filename_options(), hooks, true)
+                };
+                builtin_filename_fallback = true;
             }
             merge_completion_options(&mut response.options, options);
         }
@@ -521,7 +526,9 @@ where
             // `plusdirs` supplements COMPREPLY even when it is nonempty. Keep
             // callback replacements full-word, while matching these built-in
             // directory candidates against the active filename segment.
-            let lookup = filename_scope.lookup(hooks);
+            let Some(lookup) = self.filename_lookup(state, filename_scope, hooks)? else {
+                return Ok(None);
+            };
             response.candidates.extend(
                 complete_directories_in_context(
                     lookup,
@@ -610,29 +617,33 @@ where
             CompletionType::Variable | CompletionType::PossibleVariableCompletions => {
                 complete_variables(original_word, hooks)
             }
-            CompletionType::Filename | CompletionType::PossibleFilenameCompletions => {
-                builtin_filenames = true;
-                let lookup = filename_scope.lookup(hooks);
-                complete_filenames_in_context(lookup, &self.filename_options(), hooks)
-            }
-            CompletionType::Complete
+            CompletionType::Filename
+            | CompletionType::PossibleFilenameCompletions
+            | CompletionType::Complete
             | CompletionType::MenuComplete
             | CompletionType::MenuCompleteBackward
             | CompletionType::InsertCompletions
             | CompletionType::PossibleCompletions => {
-                let (fallback, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    hooks.default_complete(request, editor)
-                })?;
-                if edited {
+                if !matches!(
+                    kind,
+                    CompletionType::Filename | CompletionType::PossibleFilenameCompletions
+                ) {
+                    let (fallback, edited) =
+                        self.completion_hook(state, hooks, |hooks, editor| {
+                            hooks.default_complete(request, editor)
+                        })?;
+                    if edited {
+                        return Ok(None);
+                    }
+                    if let Some(response) = fallback {
+                        return Ok(Some((response, false)));
+                    }
+                }
+                let Some(lookup) = self.filename_lookup(state, filename_scope, hooks)? else {
                     return Ok(None);
-                }
-                if let Some(response) = fallback {
-                    response
-                } else {
-                    builtin_filenames = true;
-                    let lookup = filename_scope.lookup(hooks);
-                    complete_filenames_in_context(lookup, &self.filename_options(), hooks)
-                }
+                };
+                builtin_filenames = true;
+                complete_filenames_in_context(lookup, &self.filename_options(), hooks)
             }
             CompletionType::GlobCompleteWord
             | CompletionType::GlobExpandWord

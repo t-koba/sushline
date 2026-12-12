@@ -610,7 +610,8 @@ native filename dequoting can preserve a backslash that Bash dequoting removes
 second call. Each result belongs to its own context. `None` keeps existing
 behavior, including native Windows filename lookup. `Hooks::rewrite_completion_word`
 can then change the full word for application providers and candidate filtering
-only. An explicit draft edit instead stops lookup before `complete`.
+only. Both hooks receive `HookEditor`. Explicit draft edits stop further lookup
+and discard any candidates already generated.
 For a word substitution the editor retains the original raw line, point, byte range, quote
 metadata, key, and completion type. Neither substitution changes the context
 passed to `quote_completion`. Cycling a saved menu and filtering raw

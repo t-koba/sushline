@@ -255,6 +255,7 @@ def check_routes(text):
             for title, condition in (
                 ("Install the pinned Readline release", None),
                 ("Install the pinned bash oracle host", None),
+                ("Measure double-quoted quick substitution against pinned History", None),
                 ("Run the oracle suite", None),
                 ("Measure the pinned release's full-file late timestamp rule", None),
                 ("Measure no-LF History truncation against the pinned release", None),

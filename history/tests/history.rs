@@ -7179,6 +7179,8 @@ fn quick_substitution_is_inhibited_by_single_quote_state() {
         }
     }
 
+    // The direct p6 history-library measurement is paired in
+    // .github/scripts/readline-history-quick-substitution.sh.
     // Double-quote state does not inhibit quick substitution.
     let policy = HistoryExpansionPolicy {
         quote_state: Some(b'"'),

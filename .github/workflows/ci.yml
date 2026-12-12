@@ -4617,6 +4617,8 @@ jobs:
         run: python3 .github/scripts/readline-meta-key-mode.py target/debug/sushline-harness
       - name: Measure undo records against the pinned release
         run: python3 .github/scripts/readline-undo-records.py
+      - name: Measure double-quoted quick substitution against pinned History
+        run: bash .github/scripts/readline-history-quick-substitution.sh
       - name: Run the oracle suite
         run: |
           set -euo pipefail

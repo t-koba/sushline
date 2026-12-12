@@ -296,7 +296,10 @@ runs at most one tick, starting the next interval when the callback returns.
 
 For an overall line deadline, use `Editor::read_line_with_timeout` or a
 session's `set_deadline`. The blocking timeout includes startup hooks and
-initial redisplay. Expiration does not interrupt a hook or skip `pre_input`.
+initial redisplay. Expiration does not interrupt a running hook. `pre_input`
+runs once `pre_prompt` operations finish, even after a slow startup. If a
+completion listing still needs an answer, the read can time out before
+`pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
 In startup, idle, timeout and command hooks, `editor.timeout_remaining()`

@@ -375,8 +375,11 @@ invocation key. A custom display bypasses confirmation. Otherwise the normal
 for answers (including queued bytes) before later operations, acceptance or a
 byte cutoff. In `pre_prompt` this also delays the first render and `pre_input`.
 An idle listing cannot replace a pending dialog or command key request.
-An explicit session edit dismisses the dialog and discards the suspended
-operations without running hooks. If `pre_prompt` was interrupted,
+An idle `accept_line()` waits even for listings opened by earlier ticks,
+startup hooks, commands or ordinary completion keys. It accepts after the last
+listing and its queued operations (including `pre_input`), before trailing keys.
+An explicit session edit dismisses the dialog and discards suspended operations
+and deferred idle acceptance without running hooks. If `pre_prompt` was interrupted,
 `next_timeout()` returns zero: the next poll or feed runs `pre_input` once
 on the latest draft before input, byte cutoff or idle callbacks.
 

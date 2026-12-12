@@ -229,7 +229,7 @@ where
         let mut rest = bytes;
         let mut drawn = false;
         while !rest.is_empty() {
-            if state.byte_count_auto_accept_reached() {
+            if state.auto_accept_ready() {
                 return Ok((
                     EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()),
                     rest.to_vec(),
@@ -388,7 +388,7 @@ where
                 return Ok((outcome, rest.to_vec(), drawn));
             }
         }
-        let outcome = if state.byte_count_auto_accept_reached() {
+        let outcome = if state.auto_accept_ready() {
             EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
         } else {
             EditorOutcome::Continue
@@ -436,7 +436,7 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         let mut rest = bytes;
         while !rest.is_empty() {
-            if state.byte_count_auto_accept_reached() {
+            if state.auto_accept_ready() {
                 self.pending_macro_replay
                     .append(&mut state.input.key_dispatch_remainder);
                 self.pending_macro_replay.extend_from_slice(rest);
@@ -445,8 +445,7 @@ where
             let (byte, tail) = rest.split_at(1);
             rest = tail;
             let outcome = self.handle_bytes(state, byte, hooks)?;
-            let outcome = if matches!(outcome, EditorOutcome::Continue)
-                && state.byte_count_auto_accept_reached()
+            let outcome = if matches!(outcome, EditorOutcome::Continue) && state.auto_accept_ready()
             {
                 EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
             } else {
@@ -465,7 +464,7 @@ where
                 return Ok(outcome);
             }
         }
-        if state.byte_count_auto_accept_reached() {
+        if state.auto_accept_ready() {
             Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
         } else {
             Ok(EditorOutcome::Continue)

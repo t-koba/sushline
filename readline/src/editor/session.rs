@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 struct HookBatch {
     frame: HookFrame,
+    accept: bool,
     input: Vec<Vec<u8>>,
     byte_count_limit: Option<NonZeroUsize>,
     history_before: Option<(usize, Option<usize>)>,
@@ -470,7 +471,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         state: &mut EditorState,
         stage: HookStage,
         hooks: &mut impl Hooks,
-    ) -> Result<bool, ReadlineError> {
+    ) -> Result<(), ReadlineError> {
         let batch = self.collect_editor_hook(state, stage, hooks);
         self.replay_editor_hook(state, batch, hooks)
     }
@@ -509,8 +510,8 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 operations: shared.operations.into_iter(),
                 message: None,
                 render: false,
-                accept: context.accept,
             },
+            accept: context.accept,
             input: shared.input,
             byte_count_limit: context.startup.byte_count_limit,
             history_before: shared.history_before,
@@ -522,7 +523,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         state: &mut EditorState,
         batch: HookBatch,
         hooks: &mut impl Hooks,
-    ) -> Result<bool, ReadlineError> {
+    ) -> Result<(), ReadlineError> {
         if let Some(before) = batch.history_before {
             self.finish_active_configuration(state, before)?;
         }
@@ -536,13 +537,12 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         self.run_hook_frame(state, batch.frame, hooks)
     }
 
-    /// Returns true only when a completed idle hook requested acceptance.
     pub(crate) fn run_hook_frame(
         &mut self,
         state: &mut EditorState,
         mut frame: HookFrame,
         hooks: &mut impl Hooks,
-    ) -> Result<bool, ReadlineError> {
+    ) -> Result<(), ReadlineError> {
         use crate::hooks::{DisplayOperation, StartupOperation};
         while let Some(operation) = frame.operations.next() {
             match operation {
@@ -559,7 +559,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                         state.input.defer_byte_count_auto_accept = true;
                         state.input.completion_continuation =
                             Some(CompletionContinuation::Hook(frame));
-                        return Ok(false);
+                        return Ok(());
                     }
                 }
                 StartupOperation::Prompt(prompt) => {
@@ -599,7 +599,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         if frame.render {
             self.render(state)?;
         }
-        Ok(frame.accept)
+        Ok(())
     }
 
     fn begin_read(
@@ -1245,7 +1245,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
                 },
                 Some(event) => match read.process(Ok(event), hooks, &mut Instant::now)? {
                     Poll::Ready(result) => Some(result),
-                    Poll::Pending => read.finish_if_byte_count_reached()?,
+                    Poll::Pending => read.finish_if_auto_accept_ready()?,
                 },
             },
         };
@@ -1529,8 +1529,12 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             let editor = &mut *self.cleanup.editor;
             let batch = editor.collect_editor_hook(&self.state, HookStage::Idle, hooks);
             *started = now();
-            let accept = editor.replay_editor_hook(&mut self.state, batch, hooks)?;
-            if accept || self.state.byte_count_auto_accept_reached() {
+            let accept = batch.accept;
+            editor.replay_editor_hook(&mut self.state, batch, hooks)?;
+            if accept && self.state.completion.display.is_some() {
+                self.state.input.idle_accept = true;
+            }
+            if (accept && !self.state.input.idle_accept) || self.state.auto_accept_ready() {
                 return self.accept_line().map(ControlFlow::Break);
             }
             return Ok(ControlFlow::Continue(true));
@@ -1577,7 +1581,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 .editor
                 .run_editor_hook(&mut self.state, HookStage::PreInput, hooks)?;
         }
-        if let Some(result) = self.finish_if_byte_count_reached()? {
+        if let Some(result) = self.finish_if_auto_accept_ready()? {
             return Ok(ControlFlow::Break(result));
         }
         let editor = &mut *self.cleanup.editor;
@@ -1594,7 +1598,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
                 return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
             }
-            if let Some(result) = self.finish_if_byte_count_reached()? {
+            if let Some(result) = self.finish_if_auto_accept_ready()? {
                 return Ok(ControlFlow::Break(result));
             }
             let editor = &mut *self.cleanup.editor;
@@ -1824,8 +1828,8 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         Ok(result)
     }
 
-    fn finish_if_byte_count_reached(&mut self) -> Result<Option<ReadlineResult>, ReadlineError> {
-        if !self.state.byte_count_auto_accept_reached() {
+    fn finish_if_auto_accept_ready(&mut self) -> Result<Option<ReadlineResult>, ReadlineError> {
+        if !self.state.auto_accept_ready() {
             return Ok(None);
         }
         self.accept_line().map(Some)

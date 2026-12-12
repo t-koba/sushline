@@ -2044,3 +2044,95 @@ fn canceling_pre_prompt_listing_keeps_pre_input_due() {
         assert!(hook.called);
     }
 }
+
+#[test]
+fn idle_accept_waits_for_pending_listings_and_their_continuations() {
+    use readline::{EventEditor, StartupEditor};
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    enum Listing {
+        Startup,
+        Idle,
+        Ordinary,
+        Command,
+        Canceled,
+    }
+    impl Hooks for Listing {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            if matches!(self, Self::Startup | Self::Canceled) {
+                editor.insert_text(b"a");
+                editor.list_completions();
+                editor.insert_text(b"b");
+            }
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            if matches!(self, Self::Startup) {
+                editor.list_completions();
+                editor.insert_text(b"c");
+            }
+        }
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.list_completions();
+            editor.insert_text(b"b");
+        }
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            Some(completion_response(&["abc", "abd"]))
+        }
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_nanos(1))
+        }
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            if matches!(self, Self::Idle) && editor.snapshot().line.is_empty() {
+                editor.insert_text(b"a");
+                editor.list_completions();
+                editor.insert_text(b"b");
+            } else {
+                editor.accept_line();
+            }
+        }
+    }
+    for (mut hook, opening, ticks, answer, expected) in [
+        (Listing::Startup, "", 1, "nntail\r", "abc"),
+        (Listing::Idle, "", 2, "ntail\r", "ab"),
+        (Listing::Ordinary, "a?", 1, "ntail\r", "a"),
+        (Listing::Command, "a\x0f", 1, "qtail\r", "ab"),
+        (Listing::Canceled, "", 1, "n\rtail\r", "an"),
+    ] {
+        let mut terminal = MemoryTerminal::with_events(vec![]);
+        terminal.columns = 8;
+        terminal.rows = 2;
+        let mut editor = editor(terminal);
+        editor
+            .load_inputrc_str("\"?\": possible-completions\nset completion-query-items 1\nset page-completions on")
+            .unwrap();
+        let mut read = editor.start_read_line(Prompt::new(""), &mut hook).unwrap();
+        if !opening.is_empty() {
+            assert_eq!(
+                read.feed(bytes(opening.as_bytes()), &mut hook).unwrap(),
+                Poll::Pending
+            );
+        }
+        for _ in 0..ticks {
+            std::thread::sleep(read.next_timeout().unwrap());
+            assert_eq!(read.poll(&mut hook).unwrap(), Poll::Pending, "{hook:?}");
+        }
+        if matches!(hook, Listing::Canceled) {
+            read.apply_edit(Edit {
+                point: Some(1),
+                ..Edit::default()
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            read.feed(bytes(answer.as_bytes()), &mut hook).unwrap(),
+            Poll::Ready(ReadlineResult::Line(expected.into())),
+            "{hook:?}"
+        );
+        drop(read);
+        assert_eq!(
+            editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+            ReadlineResult::Line(b"tail".to_vec())
+        );
+    }
+}

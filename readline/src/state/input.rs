@@ -16,6 +16,8 @@ pub(crate) struct InputState {
     pub(crate) command_key: Option<crate::command::CommandKeyRequest>,
     /// Operations suspended for completion confirmation or paging.
     pub(crate) completion_continuation: Option<crate::hooks::CompletionContinuation>,
+    /// Idle acceptance belongs to the whole listing, not an individual hook frame.
+    pub(crate) idle_accept: bool,
     /// Defer automatic byte-count acceptance while hook operations are suspended.
     pub(crate) defer_byte_count_auto_accept: bool,
     /// Bytes already buffered for key lookup but left over when a line ends.

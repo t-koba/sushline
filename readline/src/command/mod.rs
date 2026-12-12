@@ -395,25 +395,22 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
         use crate::hooks::CompletionContinuation;
-        let Some(next) = state.input.completion_continuation.take() else {
-            return Ok(None);
-        };
-        let outcome = match next {
-            CompletionContinuation::Command(frames) => {
-                self.run_command_frames(state, frames, hooks)?
+        match state.input.completion_continuation.take() {
+            Some(CompletionContinuation::Command(frames)) => {
+                return self.run_command_frames(state, frames, hooks).map(Some);
             }
-            CompletionContinuation::Hook(frame) => {
+            Some(CompletionContinuation::Hook(frame)) => {
                 state.input.defer_byte_count_auto_accept = false;
-                if self.run_hook_frame(state, frame, hooks)?
-                    || state.byte_count_auto_accept_reached()
-                {
-                    EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
-                } else {
-                    EditorOutcome::Continue
-                }
+                self.run_hook_frame(state, frame, hooks)?;
             }
-        };
-        Ok(Some(outcome))
+            None if !state.input.idle_accept => return Ok(None),
+            None => {}
+        }
+        Ok(Some(if state.auto_accept_ready() {
+            EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+        } else {
+            EditorOutcome::Continue
+        }))
     }
 
     fn run_command_frames(
@@ -527,7 +524,7 @@ where
             // Accepted input skips the normal post-command redisplay.
             self.render(state)?;
             Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
-        } else if state.byte_count_auto_accept_reached() {
+        } else if state.auto_accept_ready() {
             // A hook update to the per-read cutoff is checked after its queued
             // operations finish, including any suspended key or completion
             // continuation, so a lowered limit accepts here with the batch

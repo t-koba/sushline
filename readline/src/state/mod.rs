@@ -187,7 +187,12 @@ impl EditorState {
             .is_some_and(|limit| self.buffer.as_bytes().len() >= limit.count())
     }
 
-    pub(crate) fn byte_count_auto_accept_reached(&self) -> bool {
+    pub(crate) fn auto_accept_ready(&self) -> bool {
+        if self.input.idle_accept {
+            return self.completion.display.is_none()
+                && self.input.completion_continuation.is_none()
+                && self.input.command_key.is_none();
+        }
         self.byte_count_reached() && !self.input.defer_byte_count_auto_accept
     }
 
@@ -337,6 +342,7 @@ impl EditorState {
     pub(crate) fn cancel_pending_command(&mut self) {
         self.input.pending_key.clear();
         self.input.completion_continuation = None;
+        self.input.idle_accept = false;
         if self.input.command_key.is_none() {
             self.input.defer_byte_count_auto_accept = false;
         }

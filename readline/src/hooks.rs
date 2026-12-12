@@ -669,7 +669,6 @@ pub(crate) struct HookFrame {
     pub operations: std::vec::IntoIter<StartupOperation>,
     pub message: Option<Option<Prompt>>,
     pub render: bool,
-    pub accept: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -929,7 +928,8 @@ impl std::ops::DerefMut for EventEditor<'_> {
 }
 
 impl EventEditor<'_> {
-    /// Accept the line after this tick’s edits and any completion listing finish.
+    /// Accept after this tick’s edits and any pending completion listing,
+    /// including its remaining operations and startup hooks, before trailing input.
     pub fn accept_line(&mut self) {
         self.accept = true;
     }
@@ -1055,7 +1055,7 @@ pub trait Hooks {
     /// ends. This hook is for application work, not direct terminal output.
     /// Edits and prompt changes request redisplay before more input; a pending
     /// completion prompt stays in front. [`EventEditor::accept_line`] finishes
-    /// the read when this tick’s queued operations finish.
+    /// the read after queued operations and pending listings finish.
     fn event_hook(&mut self, _editor: &mut EventEditor<'_>) {}
 
     /// Observes input already delivered to the editor. Runs once just before

@@ -719,6 +719,9 @@ where
                         editor,
                         expand_tilde,
                     ));
+                    if editor.has_queued_explicit_edit() {
+                        break;
+                    }
                 }
                 joined.push(b'}');
                 joined

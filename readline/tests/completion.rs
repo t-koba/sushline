@@ -4475,29 +4475,29 @@ fn filename_rewrite_edit_cancels_completion() {
     use std::os::unix::ffi::OsStrExt;
 
     struct EditEntry {
-        edited: bool,
+        calls: usize,
     }
 
     impl Hooks for EditEntry {
         fn rewrite_filename_entry(
             &mut self,
-            name: &[u8],
+            _name: &[u8],
             editor: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
-            if name == b"alpha" && !self.edited {
-                self.edited = true;
-                editor.insert_text(b"!");
-            }
+            self.calls += 1;
+            editor.insert_text(b"!");
             None
         }
     }
 
     let temp = tempfile::tempdir().unwrap();
-    std::fs::write(temp.path().join("alpha"), b"").unwrap();
+    for name in ["alpha", "alpine", "alps"] {
+        std::fs::write(temp.path().join(name), b"").unwrap();
+    }
     let input = [temp.path().as_os_str().as_bytes(), b"/al"].concat();
-    let mut hooks = EditEntry { edited: false };
+    let mut hooks = EditEntry { calls: 0 };
     let result = complete_line(&input, &mut hooks);
-    assert!(hooks.edited);
+    assert_eq!(hooks.calls, 1, "the first edit must stop the filename scan");
     assert_eq!(
         result,
         ReadlineResult::Line([input.as_slice(), b"!"].concat())

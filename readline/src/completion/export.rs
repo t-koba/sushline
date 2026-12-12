@@ -72,8 +72,8 @@ where
                     editor,
                 ));
             }
-            matches.extend(response.candidates.iter().map(|candidate| {
-                exported_candidate_bytes(
+            for candidate in &response.candidates {
+                matches.push(exported_candidate_bytes(
                     &edit.word_bytes,
                     candidate.replacement_bytes(),
                     filenames,
@@ -82,8 +82,11 @@ where
                     candidate.filename_metadata(),
                     hooks,
                     editor,
-                )
-            }));
+                ));
+                if editor.has_queued_explicit_edit() {
+                    break;
+                }
+            }
             matches
         })?;
         if export_edited {

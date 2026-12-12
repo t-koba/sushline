@@ -326,11 +326,17 @@ pub(crate) fn match_filenames(
     let (dir_bytes, prefix, _) = split_word_path_bytes(&lookup_word);
     let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
     let rewritten_directory = hooks.rewrite_filename_directory(&dir_bytes, editor);
+    if editor.has_queued_explicit_edit() {
+        return filenames_response(Vec::new());
+    }
     let lookup_directory = rewritten_directory.as_deref().unwrap_or(&dir_bytes);
     let Some(dir) = path_from_bytes(lookup_directory) else {
         return filenames_response(Vec::new());
     };
     let rewritten_display = hooks.rewrite_filename_display_directory(&display_dir, editor);
+    if editor.has_queued_explicit_edit() {
+        return filenames_response(Vec::new());
+    }
     let output_dir = rewritten_display.as_deref().unwrap_or(&display_dir);
     let has_display_dir = !display_dir.is_empty() || !output_dir.is_empty();
     let preserve_metadata =
@@ -344,6 +350,9 @@ pub(crate) fn match_filenames(
     let mut directory_candidate_count = 0;
     if let Ok(entries) = fs::read_dir(&dir) {
         let rewritten_prefix = hooks.rewrite_filename_prefix(prefix, editor);
+        if editor.has_queued_explicit_edit() {
+            return filenames_response(Vec::new());
+        }
         let prefix = rewritten_prefix.as_deref().unwrap_or(prefix);
         // read_dir omits the dot entries. Offer them to the hook too, but
         // exclude the spellings `.` and `..` when completing an empty prefix.
@@ -352,10 +361,16 @@ pub(crate) fn match_filenames(
             .map(|entry| entry.file_name())
             .chain([".", ".."].map(std::ffi::OsString::from));
         for os_name in names {
+            if editor.has_queued_explicit_edit() {
+                return filenames_response(Vec::new());
+            }
             let Some(original) = os_str_to_completion_bytes(&os_name) else {
                 continue;
             };
             let rewritten = hooks.rewrite_filename_entry(&original, editor);
+            if editor.has_queued_explicit_edit() {
+                return filenames_response(Vec::new());
+            }
             let name = rewritten.as_deref().unwrap_or(&original);
             if (name.first() == Some(&b'.')
                 && !opts.match_hidden_files

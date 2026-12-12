@@ -239,28 +239,29 @@ where
                 // Quote each candidate with the live editor; an explicit edit
                 // cancels the whole insertion.
                 let (quoted, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    response
-                        .candidates
-                        .iter()
-                        .map(|candidate| {
-                            Self::requote_completion_bytes(
-                                candidate.replacement_bytes(),
-                                &edit,
-                                completion_type,
-                                RequoteOptions {
-                                    quote_filename: response.options.quote_filename(),
-                                    filename_candidates: response.options.filenames,
-                                    close_quote: !response.options.suppress_quote,
-                                    close_ansi_c_quote: !response.options.suppress_quote,
-                                    slash_after_quote: false,
-                                    multiple_matches: false,
-                                },
-                                hooks,
-                                editor,
-                                expand_tilde,
-                            )
-                        })
-                        .collect::<Vec<_>>()
+                    let mut quoted = Vec::with_capacity(response.candidates.len());
+                    for candidate in &response.candidates {
+                        quoted.push(Self::requote_completion_bytes(
+                            candidate.replacement_bytes(),
+                            &edit,
+                            completion_type,
+                            RequoteOptions {
+                                quote_filename: response.options.quote_filename(),
+                                filename_candidates: response.options.filenames,
+                                close_quote: !response.options.suppress_quote,
+                                close_ansi_c_quote: !response.options.suppress_quote,
+                                slash_after_quote: false,
+                                multiple_matches: false,
+                            },
+                            hooks,
+                            editor,
+                            expand_tilde,
+                        ));
+                        if editor.has_queued_explicit_edit() {
+                            break;
+                        }
+                    }
+                    quoted
                 })?;
                 if edited {
                     return Ok(());

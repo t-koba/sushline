@@ -757,6 +757,35 @@ impl<'a> HookEditor<'a> {
     /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
     /// A completion dialog can consume answers before startup finishes.
     /// Acceptance or read expiry leaves unconsumed bytes for the next read. Empty slices do nothing.
+    /// Queue raw input bytes at this point in the operation sequence.
+    ///
+    /// The editor processes them as ordinary input, after already-buffered
+    /// bytes (including the rest of the current batch) and before requesting
+    /// more terminal input. Bytes still queued when the line is accepted are
+    /// available to the next read. An empty slice does nothing.
+    /// Whether this hook invocation has queued an explicit draft edit.
+    ///
+    /// Batch callers that invoke a hook repeatedly (for example once per
+    /// directory entry) check this after each call so the first edit stops
+    /// the batch instead of queuing one edit per invocation. Queued edits
+    /// are applied only when the hook returns.
+    pub(crate) fn has_queued_explicit_edit(&self) -> bool {
+        self.operations.iter().any(|operation| {
+            matches!(
+                operation,
+                StartupOperation::Shared(
+                    HookOperation::InsertText(_)
+                        | HookOperation::Apply(_)
+                        | HookOperation::Group(_)
+                        | HookOperation::Undo
+                )
+            )
+        })
+    }
+
+    /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
+    /// A completion dialog can consume answers before startup finishes.
+    /// Acceptance or read expiry leaves unconsumed bytes for the next read. Empty slices do nothing.
     pub fn queue_input(&mut self, bytes: &[u8]) {
         if !bytes.is_empty() {
             self.input.push(bytes.to_vec());

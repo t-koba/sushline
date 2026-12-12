@@ -674,19 +674,46 @@ on toolchain 1.89.0.
 
 ## Testing
 
-`cargo test --workspace` runs the unit tests and the PTY oracle suite. The
-oracle suite compares Sushline against GNU Bash 5.3 observed at runtime and
-requires GNU Bash 5.3 on `PATH`. If Bash is missing, is not GNU Bash, or has
-another version, the suite reports the mismatch once and stops. On GNU Bash
-5.3, a readable Readline release outside the scope documented in
-[`COMPATIBILITY.md`](https://github.com/t-koba/sushline/blob/main/COMPATIBILITY.md) also causes the suite to stop. If the
-Readline release cannot be read (for example, because the host executable is
-not an ELF image), the suite reports that limitation and continues without a
-Readline release scope.
+`cargo test --workspace` runs the unit tests and PTY oracle suite. The oracle
+requires GNU Bash 5.3 on `PATH`; a missing, non-GNU, or differently versioned
+host stops the suite. A readable Readline release outside the scope in
+[`COMPATIBILITY.md`](https://github.com/t-koba/sushline/blob/main/COMPATIBILITY.md)
+also stops it; if the release cannot be read (for example, on a non-ELF host),
+the suite reports that limitation and continues without a release scope. When
+Bash carries Readline 8.3, the host check also requires
+`READLINE_ORACLE_PATCHLEVEL=6`. This variable declares a baseline; it does not
+probe the library or turn an arbitrary distro Bash into the pinned oracle.
 
-The Bash-hosted test targets are behind the `oracle` feature of the `readline`
-crate, which is on by default. `cargo test --workspace --no-default-features`
-skips them and runs the remaining tests on any host.
+For the exact Readline 8.3-p6 library used by CI, run the checked-in installer
+with the pinned source digest and configuration:
+
+```sh
+READLINE_ORACLE_VERSION=8.3 \
+READLINE_ORACLE_PATCHLEVEL=6 \
+READLINE_ORACLE_SHA256=fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc \
+READLINE_ORACLE_CONFIGURE_FLAGS=--with-shared-termcap-library \
+bash .github/scripts/install-readline-oracle.sh
+```
+
+The [installer](.github/scripts/install-readline-oracle.sh) verifies that
+archive and the six official patch digests before installing the library under
+`$HOME/.cache/sushline/readline-oracle`. The oracle must use GNU Bash 5.3 linked
+to that library. For the reproducible host, follow the two pinned installation
+steps in the [`oracle` CI job](.github/workflows/ci.yml), which builds Bash 5.3
+from its pinned source and links it to the installed Readline. With that host
+installed, run:
+
+```sh
+PATH="$HOME/.cache/sushline/bash-oracle/bin:$PATH" \
+READLINE_ORACLE_PATCHLEVEL=6 \
+cargo test --workspace
+```
+
+Set the patch-level declaration only when the Bash host really loads the
+verified p6 library; it is not evidence by itself. The Bash-hosted test targets
+are behind the `oracle` feature of the `readline` crate, which is on by default.
+`cargo test --workspace --no-default-features` skips them and runs the
+remaining tests on any host.
 
 CI runs the following checks by event:
 

@@ -1317,6 +1317,14 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`; it
   does not establish general prompt, wrapping, resize, or redraw-byte
   parity.
+  A separate paired [bytewise-insertion fixture](readline/tests/oracle/editing.rs)
+  uses `LC_ALL=C.UTF-8` and `forward-byte` to insert ASCII `Z` between the
+  bytes of `ä` in `äb`; both editors accept raw bytes `c3 5a a4 62`. At the
+  pre-Enter checkpoint, pinned GNU Readline 8.3-p6 emits a partial-byte patch
+  without painting `Z`, while Sushline's frame includes the invalid line and
+  `Z`. This records only this bytewise-insertion frame (source SHA-256
+  `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`), not
+  general Unicode-width or redraw-byte parity.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught

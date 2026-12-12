@@ -600,6 +600,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                         continue;
                     }
                     self.list_completions(state, None, hooks)?;
+                    posted_message = false;
                     frame.render = true;
                     if state.completion.display.is_some() {
                         state.input.defer_byte_count_auto_accept = true;
@@ -638,6 +639,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                         frame.render = false;
                     }
                     self.apply_display_operation(state, operation)?;
+                    // The operation rendered or reset the frame, so the
+                    // next message must move below the line again.
+                    posted_message = false;
                 }
                 StartupOperation::SetExactByteCountLimit(limit) => {
                     state.set_exact_byte_count_limit(limit);

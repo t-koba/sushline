@@ -436,6 +436,7 @@ where
                 CommandOperation::SetPrompt(prompt) => {
                     state.prompt = prompt;
                     self.render(state)?;
+                    posted_message = false;
                 }
                 CommandOperation::SetExactByteCountLimit(limit) => {
                     state.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
@@ -443,6 +444,7 @@ where
                 }
                 CommandOperation::ListCompletions(key) => {
                     self.list_completions(state, Some(&key), hooks)?;
+                    posted_message = false;
                     if state.completion.display.is_some() {
                         debug_assert!(state.input.completion_continuation.is_none());
                         state.input.completion_continuation =
@@ -455,7 +457,8 @@ where
                     break;
                 }
                 CommandOperation::Display(operation) => {
-                    self.apply_display_operation(state, operation)?
+                    self.apply_display_operation(state, operation)?;
+                    posted_message = false
                 }
                 CommandOperation::Shared(operation) => {
                     self.apply_hook_operation(state, operation)?;

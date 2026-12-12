@@ -454,6 +454,7 @@ fn hook_editor_message_writes_below_the_line_and_redisplays() {
             self.calls += 1;
             if self.calls == 1 {
                 editor.message("first note");
+                editor.force_display_update();
                 editor.message("second note");
             }
         }
@@ -474,8 +475,12 @@ fn hook_editor_message_writes_below_the_line_and_redisplays() {
     );
     let output = &editor.terminal().out;
     assert!(
-        output.contains("first note\r\nsecond note\r\n"),
-        "both queued messages must appear on consecutive lines below the prompt: {output:?}"
+        output.contains("first note\r\n"),
+        "the first message must appear below the prompt: {output:?}"
+    );
+    assert!(
+        output.contains("second note\r\n") && !output.contains("> second note"),
+        "after a forced redisplay the second message must move below the line again, not append to the prompt: {output:?}"
     );
 }
 

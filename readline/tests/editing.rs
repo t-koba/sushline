@@ -677,6 +677,39 @@ fn bind_x_hook_can_update_line_point_and_mark() {
 }
 
 #[test]
+fn bound_command_message_after_forced_redisplay_writes_below_the_line() {
+    struct Widget;
+
+    impl Hooks for Widget {
+        fn on_command(&mut self, _context: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.message("first note");
+            editor.force_display_update();
+            editor.message("second note");
+            editor.accept_line();
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let config = Config {
+        auto_add_history: true,
+        ..isolated_config()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "widget")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut Widget).unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    let output = &line.terminal().out;
+    assert!(output.contains("first note\r\n"), "{output:?}");
+    assert!(
+        output.contains("second note\r\n") && !output.contains("> second note"),
+        "after a forced redisplay the second message must move below the line again, not append to the prompt: {output:?}"
+    );
+}
+
+#[test]
 fn bound_command_inserts_displays_and_accepts() {
     struct Widget;
 

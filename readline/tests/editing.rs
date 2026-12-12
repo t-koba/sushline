@@ -2948,6 +2948,31 @@ fn isearch_terminator_point_respects_search_ignore_case() {
 }
 
 #[test]
+fn accepting_incremental_search_remembers_query_without_moving_history() {
+    let mut history = History::new();
+    for entry in ["foo old", "bar old", "foo new", "bar new"] {
+        history.push(entry);
+    }
+    history.reset_cursor();
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"\x12foo\r".to_vec()),
+        TerminalEvent::Bytes(b"\x10\x10\x10\x0f\x0f\r".to_vec()),
+    ]);
+    let mut editor = Editor::new(isolated_config(), terminal, history);
+    editor
+        .load_inputrc_str(r#""\C-o": forward-search-history"#)
+        .unwrap();
+    // The second search starts on bar old, three steps from the draft.
+    for position in [4, 1] {
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+            ReadlineResult::Line(b"foo new".to_vec())
+        );
+        assert_eq!(editor.history().where_history(), position);
+    }
+}
+
+#[test]
 fn incremental_search_starts_from_history_cursor() {
     // Backward from the middle searches before the cursor (patch 0 Bash 5.3
     // PTY oracle): Up Up lands on `beta`, so `C-r alpha RET` finds

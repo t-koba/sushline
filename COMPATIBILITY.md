@@ -1215,7 +1215,11 @@ until the nearest of those deadlines and the idle tick. An
 idle tick or signal polling wait is not a timeout notification, and a terminal
 timeout event is advisory until an editor deadline is due.
 `Hooks::signal_event_hook` is Sushline's signal notification analogous to
-`rl_signal_event_hook`. For `TerminalEvent::Signal` and signals returned by
+`rl_signal_event_hook`. Signal catching itself is per-backend policy:
+`rl_catch_signals` and `rl_catch_sigwinch` map to `TerminalIo::set_catch_signals`
+and `TerminalIo::set_catch_sigwinch` (both default on), and the interrupt
+display below corresponds to `rl_echo_signal_char` under
+`echo-control-characters`. For `TerminalEvent::Signal` and signals returned by
 `Hooks::check_signals`, it runs before handling except for `SIGINT`, which follows
 the interrupt path without invoking the hook. The built-in Unix backend reports
 caught `SIGWINCH` as `TerminalEvent::SignalResize` after chaining the saved OS

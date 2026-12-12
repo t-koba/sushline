@@ -1331,8 +1331,13 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   SIGINT is redelivered to the saved disposition by default; the application can
   opt out for `SIG_DFL` as described in [README](README.md).
 - **Configuration and paths.** Recursive inputrc includes are bounded (default
-  depth 32) with a diagnostic. Home and tilde lookup use platform-specific
-  sources; named vi registers and `prefix-meta` are opt-in extensions.
+  depth 32) with a diagnostic. The [direct self-include fixture](readline/tests/oracle/inputrc.rs) shows
+  that pinned GNU Bash 5.3 with Readline 8.3-p6 (source SHA-256
+  `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`) exits
+  by SIGSEGV before its first prompt, while Sushline fails the load with
+  `inputrc include depth exceeded`; this result is limited to that fixture.
+  Home and tilde lookup use platform-specific sources; named vi registers and
+  `prefix-meta` are opt-in extensions.
 - **History persistence.** Full writes and truncation use atomic replacement,
   with Unix mode `0600` by default; this prioritizes safe replacement rather
   than reproducing GNU's update mechanism. On Unix and Windows, concurrent

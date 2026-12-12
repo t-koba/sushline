@@ -2851,6 +2851,10 @@ fn isearch_keeps_draft_and_recalled_undo_separate() {
 fn forward_isearch_selects_the_saved_draft_after_history() {
     for (keys, expected, bells) in [
         (b"czz\x10\x01\x13cz\0\nX\r".as_slice(), "cXzz", 1),
+        (b"qqczz\x10\x01\x13cz\x12\x12\x06X\r", "qXqczz", 1),
+        (b"qqczz\x10\x01\x13cz\x12\x12\nX\r", "Xqqczz", 1),
+        (b"qqczz\x10\x01\x13cz\x13\x02X\r", "qqcXzz", 1),
+        (b"qqczz\x10\x01\x13czx\x02X\r", "qqXczz", 1),
         (b"czz\x10\x01\x13cz\nX\r", "Xczz", 0),
         (b"czz\x10\x01\x13cz\x12z\nX\r", "Xczz", 0),
         (b"czz\x10\x01\x13cz\x12\x12\nX\r", "Xczz", 1),

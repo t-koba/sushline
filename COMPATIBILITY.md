@@ -409,6 +409,10 @@ entry. A hit there keeps the draft; otherwise a backward scan starts again
 from the newest entry. Here DEL then Ctrl-J `X` leaves `abXc` (one bell),
 while `z` then Ctrl-J `X` leaves `Xczz` (two bells). Inserting
 NUL alone before Ctrl-J in UTF-8 character mode rings once and leaves `cXzz`.
+Editing commands on the selected draft start at the same scan position as
+Ctrl-J, even after a failed forward repeat or extension. For example,
+`qqczz Ctrl-P Ctrl-A Ctrl-S cz Ctrl-R Ctrl-R Ctrl-F X` leaves `qXqczz`:
+Ctrl-F moves from byte zero, not from the earlier match at byte two.
 
 In UTF-8 character mode, an unquoted NUL freezes the incremental search
 unless configured as a terminator. Ctrl-J and editing commands resume on the

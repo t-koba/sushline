@@ -2661,11 +2661,13 @@ where
             || command_binding.is_some()
             || self.keymap.has_prefix(self.keymap.current(), bytes)
         {
-            if search.query.is_empty() {
+            // The draft is already live. Like Ctrl-J, resume at the scan
+            // point on exhaustion, not at the last successful occurrence.
+            if search.query.is_empty() || search.unsaved_line_match {
                 self.restore_isearch_line_for_editing(state, &mut search, false);
             } else {
-                // Unlike a terminator, an ordinary command does not accept
-                // a retained failed query.
+                // On stored entries an ordinary command, unlike a
+                // terminator, does not accept a retained failed query.
                 let accepted = accept_search_line(state, &search, false);
                 state.buffer = LineBuffer::from_bytes(accepted);
                 if let Some(line) = &search.match_line {

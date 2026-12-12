@@ -44,6 +44,16 @@ fn named_query_outputs(
     history: &[&str],
     row: &str,
 ) -> [(&'static str, String); 2] {
+    named_query_outputs_with_env(keys, inputrc, history, row, &[])
+}
+
+fn named_query_outputs_with_env(
+    keys: &[u8],
+    inputrc: &str,
+    history: &[&str],
+    row: &str,
+    env: &[(&str, &str)],
+) -> [(&'static str, String); 2] {
     let size = portable_pty::PtySize {
         rows: 24,
         cols: 80,
@@ -53,11 +63,11 @@ fn named_query_outputs(
     [
         (
             "Bash",
-            run_bash_readline_inputrc_until_screen_row(keys, inputrc, history, size, row),
+            run_bash_readline_inputrc_until_screen_row(keys, inputrc, history, size, row, env),
         ),
         (
             "Sushline",
-            run_sushline_harness_until_screen_row(keys, inputrc, history, size, row),
+            run_sushline_harness_until_screen_row(keys, inputrc, history, size, row, env),
         ),
     ]
 }
@@ -16685,11 +16695,11 @@ fn bash_readline_and_sushline_keep_named_command_query_on_one_row() {
         for (editor, output) in [
             (
                 "Bash",
-                run_bash_readline_inputrc_until_screen_row(keys, inputrc, &[], size, row),
+                run_bash_readline_inputrc_until_screen_row(keys, inputrc, &[], size, row, &[]),
             ),
             (
                 "Sushline",
-                run_sushline_harness_until_screen_row(keys, inputrc, &[], size, row),
+                run_sushline_harness_until_screen_row(keys, inputrc, &[], size, row, &[]),
             ),
         ] {
             let mut screen = Screen::new(24, 24);
@@ -16739,7 +16749,9 @@ fn bash_readline_and_sushline_keep_multibyte_named_command_query() {
             "SUSHLINE_READY>!c",
         ),
     ] {
-        for (editor, output) in named_query_outputs(keys, inputrc, &[], row) {
+        for (editor, output) in
+            named_query_outputs_with_env(keys, inputrc, &[], row, &[("LC_ALL", "C.UTF-8")])
+        {
             assert!(
                 output.contains(expected),
                 "keys={keys:?} {editor}: {output}"

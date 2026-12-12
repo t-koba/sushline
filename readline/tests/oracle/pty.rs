@@ -640,6 +640,7 @@ pub(super) fn run_bash_readline_inputrc_until_screen_row(
     history: &[&str],
     size: PtySize,
     row: &str,
+    env: &[(&str, &str)],
 ) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
@@ -664,7 +665,7 @@ pub(super) fn run_bash_readline_inputrc_until_screen_row(
             r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
-    lossy_output(&run_pty_until_screen_row_raw(command, keys, size, row))
+    lossy_output(&run_pty_until_screen_row_raw(command, keys, size, row, env))
 }
 
 pub(super) fn run_sushline_harness_until_screen_row(
@@ -673,12 +674,13 @@ pub(super) fn run_sushline_harness_until_screen_row(
     history: &[&str],
     size: PtySize,
     row: &str,
+    env: &[(&str, &str)],
 ) -> String {
     let mut command = sushline_harness_command();
     command.env("SUSHLINE_INPUTRC", inputrc);
     command.env("SUSHLINE_PROMPT", READY_PROMPT);
     command.env("SUSHLINE_HISTORY", history.join("\n"));
-    lossy_output(&run_pty_until_screen_row_raw(command, keys, size, row))
+    lossy_output(&run_pty_until_screen_row_raw(command, keys, size, row, env))
 }
 
 fn run_pty_until_screen_row_raw(
@@ -686,8 +688,12 @@ fn run_pty_until_screen_row_raw(
     keys: &[u8],
     size: PtySize,
     row: &str,
+    env: &[(&str, &str)],
 ) -> Vec<u8> {
     require_oracle_host();
+    for (name, value) in env {
+        command.env(name, value);
+    }
     command.env("TERM", "xterm-256color");
     command.cwd("/");
     let mut session = PtySession::spawn(command, size);

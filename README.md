@@ -315,7 +315,7 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-In startup, input, idle, timeout, signal, completion provider, picker, display and command hooks, `editor.timeout_remaining()`
+In startup, input, idle, timeout, signal, completion provider, filter, picker, display and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
@@ -357,7 +357,7 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-In startup, input, idle, timeout, signal, completion provider, picker and display hooks, `editor.snapshot()` returns a
+In startup, input, idle, timeout, signal, completion provider, filter, picker and display hooks, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by
@@ -599,8 +599,11 @@ prompt after the host output.
 An explicit draft edit, even moving point, takes precedence over the return
 value and stops this completion before further fallback, filtering, insertion,
 listing, export or menu creation. Feedback and configuration leave completion
-active. Return
-`None` when the application has no matches for that request, leaving Sushline's
+active. `Hooks::filter_completion_candidates` receives the same editor after
+its context and mutable candidate list. A draft edit discards the list;
+changing only the candidates lets completion proceed.
+
+Return `None` from a provider when the application has no matches for that request, leaving Sushline's
 built-in fallback paths available; return a `CompletionResponse` to provide
 application candidates. The default Emacs map invokes completion with Tab. This
 example matches fixed command names by byte prefix and deliberately does not

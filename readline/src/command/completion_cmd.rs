@@ -263,7 +263,9 @@ where
             key: key.to_vec(),
             completion_type: CompletionType::DynamicHistory,
         };
-        hooks.filter_completion_candidates(&context, &mut matches);
+        if self.run_completion_filter(state, &context, &mut matches, hooks)? {
+            return Ok(());
+        }
         if matches.is_empty() {
             return self.ding();
         }

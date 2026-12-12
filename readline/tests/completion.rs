@@ -850,6 +850,7 @@ fn completion_candidate_filter_can_remove_builtin_filename_match() {
             &mut self,
             context: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             assert_eq!(self.0.take().as_ref(), Some(context));
             assert_eq!(candidates.len(), 1);
@@ -1091,6 +1092,7 @@ fn completion_word_rewrite_only_changes_application_context_word() {
             &mut self,
             context: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             self.calls.push(("filter", context.clone()));
             assert_eq!(candidates.len(), 1);
@@ -1781,6 +1783,7 @@ fn menu_complete_reuses_initial_completion_response() {
             &mut self,
             _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             self.filter_calls += 1;
             let replacements: Vec<_> = candidates
@@ -3623,6 +3626,7 @@ fn application_file_kinds_follow_surviving_rows_and_reject_replacement_edits() {
             &mut self,
             _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             candidates.retain(|candidate| candidate.display_text() != Some("drop"));
             candidates.reverse(); // Put the executable ahead of the directory with the same bytes.
@@ -5210,6 +5214,7 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
             &mut self,
             _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             // Put the unchanged directory first regardless of read_dir order.
             assert_eq!(candidates.len(), 2);
@@ -5301,6 +5306,7 @@ fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
             &mut self,
             _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             // Put the unchanged directory first regardless of read_dir order.
             assert_eq!(candidates.len(), 2);
@@ -5565,6 +5571,7 @@ fn rewritten_directory_alias_keeps_metadata_for_insertion_listing_and_export() {
             &mut self,
             _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             if let Some(replacement) = &self.replacement {
                 for candidate in candidates {
@@ -5754,6 +5761,7 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
             &mut self,
             _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             // Export computes its common prefix before sorting and deduplication.
             candidates.retain(|candidate| candidate.replacement_bytes() != b"algae");
@@ -6853,6 +6861,7 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
             &mut self,
             _context: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             self.filter_saw = Some(
                 candidates
@@ -7005,6 +7014,7 @@ fn completion_provider_edits_consume_generation_before_fallback_and_filtering() 
             &mut self,
             _: &CompletionContext,
             _: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             panic!("stale filter")
         }
@@ -7056,4 +7066,61 @@ fn completion_provider_feedback_and_configuration_preserve_fallback_and_insertio
         completion_line_with_inputrc_and_terminal("", terminal, &mut Provider),
         ReadlineResult::Line(b"!abc ".to_vec())
     );
+}
+
+#[test]
+fn completion_filter_edits_discard_matches_but_feedback_preserves_insertion() {
+    struct Filter(bool);
+    impl Hooks for Filter {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            listing_candidates().complete(request, editor)
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            editor: &mut HookEditor<'_>,
+        ) {
+            assert_eq!(editor.snapshot().line, context.line);
+            candidates.truncate(1);
+            editor.ring_bell();
+            if self.0 {
+                editor.apply_edit(readline::Edit {
+                    point: Some(0),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    for (command, edit, expected) in [
+        ("complete", false, "az !"),
+        ("menu-complete", true, "!a"),
+        ("export-completions", true, "!a"),
+    ] {
+        let terminal =
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\x0f!\r".to_vec())]);
+        let mut editor = Editor::new(
+            Config {
+                inputrc_path: readline::InputrcPath::Disabled,
+                ..Config::default()
+            },
+            terminal,
+            History::new(),
+        );
+        editor
+            .load_inputrc_str(&format!(r#""\C-o": {command}"#))
+            .unwrap();
+        let result = editor
+            .read_line(Prompt::new(""), &mut Filter(edit))
+            .unwrap();
+        assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
+        let output = &editor.terminal().out;
+        assert_eq!(output.matches('\x07').count(), 1);
+        assert!(!edit || !output.contains("az"), "{output:?}");
+    }
 }

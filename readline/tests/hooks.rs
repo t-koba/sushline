@@ -621,6 +621,7 @@ fn dynamic_history_uses_application_quoted_break_predicate() {
             &mut self,
             context: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             assert!(candidates.is_empty());
             self.context = Some(context.clone());
@@ -907,6 +908,7 @@ fn primary_and_default_completion_rewrite_candidates_before_filtering() {
             &mut self,
             _: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
         ) {
             assert_eq!(candidates.len(), 1);
             assert_eq!(candidates[0].replacement_bytes(), b"alpha.rs");
@@ -950,6 +952,7 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
             &mut self,
             context: &CompletionContext,
             candidates: &mut Vec<CompletionCandidate>,
+            editor: &mut HookEditor<'_>,
         ) {
             assert_eq!(
                 *context,
@@ -973,12 +976,17 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
                     .collect::<Vec<_>>(),
                 [b"alpine".as_slice(), b"alpha".as_slice()]
             );
-            candidates.clear();
+            if self.calls == 0 {
+                candidates.clear();
+            } else {
+                editor.insert_text(b"!");
+            }
             self.calls += 1;
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\x0f\r".to_vec())]);
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\x0f\x0f\r".to_vec())]);
     let config = Config {
         inputrc_path: readline::InputrcPath::Disabled,
         ..Config::default()
@@ -992,8 +1000,8 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
         .unwrap();
     let mut hooks = FilterHook { calls: 0 };
     let result = editor.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(hooks.calls, 1);
-    assert_eq!(result, ReadlineResult::Line(b"al".to_vec()));
+    assert_eq!(hooks.calls, 2);
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
     assert_eq!(editor.terminal().out.matches('\x07').count(), 1);
 }
 

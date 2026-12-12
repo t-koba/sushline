@@ -6,8 +6,8 @@ use crate::completion::filename::{
 };
 use crate::completion::quoting::*;
 use crate::completion::{
-    CompletionAction, CompletionContext, CompletionPickerContext, CompletionRequest,
-    CompletionResponse, CompletionType, CompletionWordScope,
+    CompletionAction, CompletionCandidate, CompletionContext, CompletionPickerContext,
+    CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
@@ -436,8 +436,22 @@ where
             edit.select_builtin_filename(&filename_context, segment);
         }
         apply_extended_completion_options(&mut response);
-        hooks.filter_completion_candidates(&request.context, &mut response.candidates);
-        Ok(Some(response))
+        let edited =
+            self.run_completion_filter(state, &request.context, &mut response.candidates, hooks)?;
+        Ok((!edited).then_some(response))
+    }
+
+    pub(crate) fn run_completion_filter(
+        &mut self,
+        state: &mut EditorState,
+        context: &CompletionContext,
+        candidates: &mut Vec<CompletionCandidate>,
+        hooks: &mut impl Hooks,
+    ) -> Result<bool, ReadlineError> {
+        let ((), edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.filter_completion_candidates(context, candidates, editor)
+        })?;
+        Ok(edited)
     }
 
     fn resolve_completion_response(

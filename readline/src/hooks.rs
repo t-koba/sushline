@@ -692,7 +692,7 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle, completion provider, picker and display hooks.
+/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle, completion provider, filter, picker and display hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
@@ -1287,12 +1287,16 @@ pub trait Hooks {
     /// inserts only a common extension of the typed prefix; an empty filtered
     /// list is treated as no match.
     ///
+    /// Editor operations replay before candidate use. An explicit draft edit
+    /// (even moving point) discards the matches, including for export and
+    /// dynamic history. Feedback and configuration alone keep them active.
     /// The default leaves candidates unchanged; response options, quoting, and
     /// insertion remain under editor control.
     fn filter_completion_candidates(
         &mut self,
         _context: &CompletionContext,
         _candidates: &mut Vec<CompletionCandidate>,
+        _editor: &mut HookEditor<'_>,
     ) {
     }
 

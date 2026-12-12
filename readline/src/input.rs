@@ -1808,7 +1808,7 @@ where
             ignore_case,
             locale_lowercase.as_ref(),
         );
-        search.prompt_failed = search.match_line.is_none() && (!repeat || !search.query.is_empty());
+        search.prompt_failed = search.match_line.is_none();
         // A failed query edit leaves the last displayed match in the buffer;
         // accept and termination keep it. The query prompt still reports the
         // failure, and Ctrl-G restores the original line independently.
@@ -2700,6 +2700,13 @@ where
             && let Some(previous) = state.search.last_incremental_search.clone()
         {
             search.query = previous;
+        }
+        // With no previous query to recall, a same-direction repeat is a
+        // no-op: keep either the fresh prompt or the failure left by DEL.
+        // A direction switch still searches and fails on the empty query.
+        if !switched && search.query.is_empty() {
+            state.search.reverse_search = Some(search);
+            return Ok(EditorOutcome::Continue);
         }
         // A failed search leaves GNU's `sline` at the exhausted line with
         // `sline_index` clamped to its end. Repeating cannot advance that

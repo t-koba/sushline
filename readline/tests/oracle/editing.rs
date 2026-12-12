@@ -18967,42 +18967,44 @@ fn search_delete_to_empty_marks_the_retained_match_failed() {
     if !host_carries_measured_release() {
         return;
     }
+    // Bind Ctrl-T to the Ctrl-S command so PTY flow control cannot eat it.
+    let bindings = r#""\C-t": forward-search-history"#;
     let history = &["alpha", "abc"];
-    let prompt = "(failed reverse-i-search)`': ";
-    for (query, offset) in [(b'a', 0), (b'b', 1)] {
-        // The next DEL rings three times on the already empty query. Its
-        // first bell fences the preceding redraw, including cursor motion
-        // that may arrive in a separate PTY read after the row text.
-        let keys = &[0x12, query, 0x7f, 0x7f, b'\r'];
+    let reverse = "(failed reverse-i-search)`': ";
+    let forward = "(failed i-search)`': ";
+    for (suffix, prompt, line, offset, bells) in [
+        (b"a\x7f".as_slice(), reverse, "abc", 0, 2),
+        (b"b\x7f", reverse, "abc", 1, 2),
+        (b"a\x7f\x12", reverse, "abc", 0, 2),
+        (b"a\x7f\x14", forward, "abc", 0, 3),
+        (b"\x12", "(reverse-i-search)`': ", "", 0, 0),
+        (b"\x14", forward, "", 0, 1),
+    ] {
+        // The final empty DEL rings three times. Its first bell fences the
+        // settled redraw, not the earlier failed frame before the repeat.
+        let keys = &[b"\x12".as_slice(), suffix, b"\x7f\r"].concat();
         for (editor, output) in [
             (
                 "Bash",
-                run_bash_readline_with_bindings_and_history(keys, "", history),
+                run_bash_readline_with_bindings_and_history(keys, bindings, history),
             ),
             (
                 "Sushline",
-                run_sushline_harness_with_inputrc_and_history(keys, "", history),
+                run_sushline_harness_with_inputrc_and_history(keys, bindings, history),
             ),
         ] {
-            let (frame, _) = output.split_once("\x07\x07\x07").expect("empty DEL bells");
+            let context = format!("{editor} {keys:?}: {output:?}");
+            assert_eq!(bell_count(&output), bells + 3, "{context}");
+            let fence = output.match_indices('\x07').nth(bells).unwrap().0;
             let mut screen = Screen::new(24, 80);
-            screen.feed(frame.as_bytes());
+            screen.feed(&output.as_bytes()[..fence]);
             assert_eq!(
                 screen.rows_text()[0],
-                format!("{prompt}abc"),
-                "{editor}: {output:?}"
+                format!("{prompt}{line}").trim_end(),
+                "{context}"
             );
-            assert_eq!(
-                screen.cursor(),
-                (0, prompt.len() + offset),
-                "{editor}: {output:?}"
-            );
-            assert_eq!(bell_count(frame), 2, "{editor}: {output:?}");
-            assert_eq!(
-                accepted_line(&output).as_deref(),
-                Some("abc"),
-                "{editor}: {output:?}"
-            );
+            assert_eq!(screen.cursor(), (0, prompt.len() + offset), "{context}");
+            assert_eq!(accepted_line(&output).as_deref(), Some(line), "{context}");
         }
     }
 }

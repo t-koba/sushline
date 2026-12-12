@@ -18,6 +18,13 @@ use std::ops::ControlFlow;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+struct HookBatch {
+    frame: HookFrame,
+    input: Vec<Vec<u8>>,
+    byte_count_limit: Option<NonZeroUsize>,
+    history_before: Option<(usize, Option<usize>)>,
+}
+
 /// An active line read driven by a host event loop.
 ///
 /// Create it with [`Editor::start_read_line`] or
@@ -464,6 +471,16 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         stage: HookStage,
         hooks: &mut impl Hooks,
     ) -> Result<bool, ReadlineError> {
+        let batch = self.collect_editor_hook(state, stage, hooks);
+        self.replay_editor_hook(state, batch, hooks)
+    }
+
+    fn collect_editor_hook(
+        &mut self,
+        state: &EditorState,
+        stage: HookStage,
+        hooks: &mut impl Hooks,
+    ) -> HookBatch {
         let mut context = crate::EventEditor {
             shared: crate::StartupEditor {
                 state,
@@ -482,35 +499,37 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             HookStage::PreInput => hooks.pre_input(&mut context),
             HookStage::Idle => hooks.event_hook(&mut context),
         }
-        let accept = context.accept;
-        let crate::StartupEditor {
-            operations,
-            input,
-            byte_count_limit,
-            history_before,
-            ..
-        } = context.shared;
-        if let Some(before) = history_before {
+        HookBatch {
+            frame: HookFrame {
+                stage,
+                operations: context.shared.operations.into_iter(),
+                message: None,
+                render: false,
+                accept: context.accept,
+            },
+            input: context.shared.input,
+            byte_count_limit: context.shared.byte_count_limit,
+            history_before: context.shared.history_before,
+        }
+    }
+
+    fn replay_editor_hook(
+        &mut self,
+        state: &mut EditorState,
+        batch: HookBatch,
+        hooks: &mut impl Hooks,
+    ) -> Result<bool, ReadlineError> {
+        if let Some(before) = batch.history_before {
             self.finish_active_configuration(state, before)?;
         }
-        if let Some(limit) = byte_count_limit {
+        if let Some(limit) = batch.byte_count_limit {
             state.set_exact_byte_count_limit(limit);
         }
         // Answers must be available even if a listing suspends this hook.
-        for bytes in input {
+        for bytes in batch.input {
             self.queue_input_after_buffered(bytes);
         }
-        self.run_hook_frame(
-            state,
-            HookFrame {
-                stage,
-                operations: operations.into_iter(),
-                message: None,
-                render: false,
-                accept,
-            },
-            hooks,
-        )
+        self.run_hook_frame(state, batch.frame, hooks)
     }
 
     /// Returns true only when a completed idle hook requested acceptance.
@@ -1500,8 +1519,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             && now().saturating_duration_since(*started) >= *interval
         {
             let editor = &mut *self.cleanup.editor;
-            let accept = editor.run_editor_hook(&mut self.state, HookStage::Idle, hooks)?;
+            let batch = editor.collect_editor_hook(&self.state, HookStage::Idle, hooks);
             *started = now();
+            let accept = editor.replay_editor_hook(&mut self.state, batch, hooks)?;
             if accept || self.state.byte_count_auto_accept_reached() {
                 return self.accept_line().map(ControlFlow::Break);
             }

@@ -547,3 +547,42 @@ fn ctrl_c_byte_aborts_reverse_search_before_the_next_key() {
         ReadlineResult::Line(b"X".to_vec())
     );
 }
+
+#[test]
+fn idle_interval_counts_completion_replay_but_not_callback_time() {
+    use std::cell::Cell;
+
+    struct SlowListing<'a>(&'a Cell<Instant>);
+    impl Hooks for SlowListing<'_> {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(10))
+        }
+
+        fn event_hook(&mut self, editor: &mut crate::EventEditor<'_>) {
+            self.0.set(self.0.get() + Duration::from_millis(3));
+            editor.list_completions();
+        }
+
+        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+            self.0.set(self.0.get() + Duration::from_millis(4));
+            Some(CompletionResponse::default())
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Timeout,
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let start = Instant::now();
+    let now = Cell::new(start + Duration::from_millis(10));
+    let mut hooks = SlowListing(&now);
+    let mut initial = Some(start);
+    let clock = || initial.take().unwrap_or_else(|| now.get());
+    line.read_line_with_clock(Prompt::new("> "), &mut hooks, clock)
+        .unwrap();
+    assert_eq!(
+        line.terminal.read_timeouts[1],
+        Some(Duration::from_millis(6))
+    );
+}

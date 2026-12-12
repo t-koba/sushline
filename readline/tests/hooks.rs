@@ -678,7 +678,11 @@ fn spell_correction_uses_application_quoted_break_predicate() {
             byte_index > 0 && line[byte_index - 1] == b'^'
         }
 
-        fn spell_correct(&mut self, context: SpellCorrectionContext<'_>) -> Option<Vec<u8>> {
+        fn spell_correct(
+            &mut self,
+            context: SpellCorrectionContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             self.context = Some((context.word_start, context.word_end, context.word.to_vec()));
             None
         }
@@ -771,7 +775,7 @@ fn shell_words_only_affects_history_words_not_shell_word_motion() {
     }
 
     impl Hooks for WordsOnlyHook {
-        fn shell_words(&mut self, _: &[u8]) -> Option<Vec<Vec<u8>>> {
+        fn shell_words(&mut self, _: &[u8], _editor: &mut HookEditor<'_>) -> Option<Vec<Vec<u8>>> {
             self.words_called.set(true);
             Some(vec![b"HOOKWORD".to_vec()])
         }
@@ -811,7 +815,11 @@ fn shell_words_only_affects_history_words_not_shell_word_motion() {
 fn invalid_shell_word_spans_fall_back_to_builtin_parser() {
     struct InvalidSpanHook;
     impl Hooks for InvalidSpanHook {
-        fn shell_word_spans(&mut self, _: &[u8]) -> Option<Vec<(usize, usize)>> {
+        fn shell_word_spans(
+            &mut self,
+            _: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<(usize, usize)>> {
             Some(vec![(2, 2), (1, 4)])
         }
     }

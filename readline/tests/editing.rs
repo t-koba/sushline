@@ -2,8 +2,8 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CommandContext, CommandEditor, Config, Edit, EditingMode, Editor, History, Hooks, InputrcPath,
-    KeyMapName, LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext,
+    CommandContext, CommandEditor, Config, Edit, EditingMode, Editor, History, HookEditor, Hooks,
+    InputrcPath, KeyMapName, LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext,
     TerminalEvent,
 };
 
@@ -37,11 +37,15 @@ impl Hooks for EditingHook {
         })
     }
 
-    fn tty_status(&mut self) -> Option<String> {
+    fn tty_status(&mut self, _editor: &mut HookEditor<'_>) -> Option<String> {
         Some("speed 9600 baud".to_string())
     }
 
-    fn spell_correct(&mut self, context: SpellCorrectionContext<'_>) -> Option<Vec<u8>> {
+    fn spell_correct(
+        &mut self,
+        context: SpellCorrectionContext<'_>,
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         (context.word == b"teh").then(|| b"the".to_vec())
     }
 }
@@ -925,7 +929,11 @@ fn shell_word_commands_use_hook_token_spans() {
     struct ColonTokenHook;
 
     impl Hooks for ColonTokenHook {
-        fn shell_word_spans(&mut self, line: &[u8]) -> Option<Vec<(usize, usize)>> {
+        fn shell_word_spans(
+            &mut self,
+            line: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<(usize, usize)>> {
             let mut spans = Vec::new();
             let mut start = None;
             for (idx, byte) in line.iter().copied().enumerate() {
@@ -989,7 +997,11 @@ fn shell_transpose_words_uses_counted_hook_spans() {
     struct ColonTokenHook;
 
     impl Hooks for ColonTokenHook {
-        fn shell_word_spans(&mut self, line: &[u8]) -> Option<Vec<(usize, usize)>> {
+        fn shell_word_spans(
+            &mut self,
+            line: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<(usize, usize)>> {
             let mut spans = Vec::new();
             let mut start = None;
             for (idx, byte) in line.iter().copied().enumerate() {
@@ -1112,7 +1124,7 @@ fn editing_word_breaks_hook_controls_word_commands() {
     struct WordBreakHook;
 
     impl Hooks for WordBreakHook {
-        fn editing_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn editing_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" \t\n".to_vec())
         }
     }
@@ -1133,7 +1145,7 @@ fn editing_word_breaks_hook_preserves_non_utf8_break_byte() {
     struct NonUtf8BreakHook;
 
     impl Hooks for NonUtf8BreakHook {
-        fn editing_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn editing_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(vec![0xff])
         }
     }
@@ -1156,7 +1168,7 @@ fn editing_word_breaks_hook_preserves_multibyte_break() {
     struct MultibyteBreakHook;
 
     impl Hooks for MultibyteBreakHook {
-        fn editing_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn editing_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some("é".as_bytes().to_vec())
         }
     }
@@ -1172,6 +1184,97 @@ fn editing_word_breaks_hook_preserves_multibyte_break() {
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line(vec![b'a', 0xc3, 0xa9]));
+}
+
+#[test]
+fn editing_word_breaks_edit_cancels_word_motion() {
+    struct EditingBreaksHook;
+    impl Hooks for EditingBreaksHook {
+        fn editing_word_breaks(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            editor.insert_text(b"!");
+            Some(b" ".to_vec())
+        }
+    }
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"one two\x1bbX\r".to_vec())]);
+    let mut hooks = EditingBreaksHook;
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"one two!X".to_vec()));
+}
+
+#[test]
+fn spell_correct_edit_cancels_replacement() {
+    struct EditingSpellHook;
+    impl Hooks for EditingSpellHook {
+        fn spell_correct(
+            &mut self,
+            _context: SpellCorrectionContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            editor.insert_text(b"!");
+            Some(b"the".to_vec())
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"teh".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingSpellHook;
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": spell-correct-word")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"teh!".to_vec()));
+}
+
+#[test]
+fn tty_status_edit_cancels_status_display() {
+    struct EditingTtyHook;
+    impl Hooks for EditingTtyHook {
+        fn tty_status(&mut self, editor: &mut HookEditor<'_>) -> Option<String> {
+            editor.insert_text(b"!");
+            Some("speed 9600 baud".to_string())
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"abc".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingTtyHook;
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": tty-status").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"abc!".to_vec()));
+    assert!(!line.terminal().out.contains("speed 9600 baud"));
+}
+
+#[test]
+fn shell_word_spans_edit_cancels_shell_word_motion() {
+    struct EditingSpansHook;
+    impl Hooks for EditingSpansHook {
+        fn shell_word_spans(
+            &mut self,
+            _line: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<(usize, usize)>> {
+            editor.insert_text(b"!");
+            Some(vec![(0, 3), (4, 7)])
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"one two".to_vec()),
+        TerminalEvent::Bytes(vec![0x01, 0x0f]),
+        TerminalEvent::Bytes(b"X\r".to_vec()),
+    ]);
+    let mut hooks = EditingSpansHook;
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": shell-forward-word")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"!Xone two".to_vec()));
 }
 
 #[test]
@@ -1312,7 +1415,11 @@ fn contextual_spell_correct_hook_receives_line_and_word_range() {
     }
 
     impl Hooks for ContextSpellHook {
-        fn spell_correct(&mut self, context: SpellCorrectionContext<'_>) -> Option<Vec<u8>> {
+        fn spell_correct(
+            &mut self,
+            context: SpellCorrectionContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             assert_eq!(context.line, b"say teh");
             assert_eq!(context.point, 7);
             assert_eq!(context.word_start, 4);

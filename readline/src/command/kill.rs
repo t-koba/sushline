@@ -60,7 +60,9 @@ where
             EditCommand::BackwardKillWord => {
                 record_kill_undo(state);
                 let mut killed = Vec::new();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 let direction = repeat_signed_collect_bytes(
                     state,
@@ -128,7 +130,9 @@ where
             EditCommand::KillWord => {
                 record_kill_undo(state);
                 let mut killed = Vec::new();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 let direction = repeat_signed_collect_bytes(
                     state,
@@ -203,7 +207,9 @@ where
                 let argument = state.take_numeric_arg().unwrap_or(1);
                 let count = argument.unsigned_abs();
                 let backward = (command == "copy-backward-word") != argument.is_negative();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 let (text, direction) = if backward {
                     (
@@ -249,44 +255,90 @@ where
             }
             "shell-backward-kill-word" => {
                 record_kill_undo(state);
-                let mut killed = Vec::new();
                 let arg = state.take_numeric_arg().unwrap_or(1);
                 let direction = if arg < 0 {
-                    for _ in 0..arg.unsigned_abs() {
-                        killed.extend(shell_words::kill_shell_forward_word(
-                            &mut state.buffer,
-                            hooks,
-                        ));
-                    }
                     KillDirection::Forward
                 } else {
-                    for _ in 0..arg.unsigned_abs() {
-                        let part = shell_words::kill_shell_backward_word(&mut state.buffer, hooks);
-                        killed.splice(0..0, part);
-                    }
                     KillDirection::Backward
                 };
+                let ((buffer, killed), edited) =
+                    self.completion_hook(state, hooks, |hooks, editor| {
+                        let mut buffer = editor.state.buffer.clone();
+                        let mut killed = Vec::new();
+                        if arg < 0 {
+                            for _ in 0..arg.unsigned_abs() {
+                                killed.extend(shell_words::kill_shell_forward_word(
+                                    &mut buffer,
+                                    hooks,
+                                    editor,
+                                ));
+                                if editor.has_queued_explicit_edit() {
+                                    break;
+                                }
+                            }
+                        } else {
+                            for _ in 0..arg.unsigned_abs() {
+                                let part = shell_words::kill_shell_backward_word(
+                                    &mut buffer,
+                                    hooks,
+                                    editor,
+                                );
+                                killed.splice(0..0, part);
+                                if editor.has_queued_explicit_edit() {
+                                    break;
+                                }
+                            }
+                        }
+                        (buffer, killed)
+                    })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                state.buffer = buffer;
                 state.push_kill(killed, direction, self.kill_append_allowed());
             }
             "shell-kill-word" => {
                 record_kill_undo(state);
-                let mut killed = Vec::new();
                 let arg = state.take_numeric_arg().unwrap_or(1);
                 let direction = if arg < 0 {
-                    for _ in 0..arg.unsigned_abs() {
-                        let part = shell_words::kill_shell_backward_word(&mut state.buffer, hooks);
-                        killed.splice(0..0, part);
-                    }
                     KillDirection::Backward
                 } else {
-                    for _ in 0..arg.unsigned_abs() {
-                        killed.extend(shell_words::kill_shell_forward_word(
-                            &mut state.buffer,
-                            hooks,
-                        ));
-                    }
                     KillDirection::Forward
                 };
+                let ((buffer, killed), edited) =
+                    self.completion_hook(state, hooks, |hooks, editor| {
+                        let mut buffer = editor.state.buffer.clone();
+                        let mut killed = Vec::new();
+                        if arg < 0 {
+                            for _ in 0..arg.unsigned_abs() {
+                                let part = shell_words::kill_shell_backward_word(
+                                    &mut buffer,
+                                    hooks,
+                                    editor,
+                                );
+                                killed.splice(0..0, part);
+                                if editor.has_queued_explicit_edit() {
+                                    break;
+                                }
+                            }
+                        } else {
+                            for _ in 0..arg.unsigned_abs() {
+                                killed.extend(shell_words::kill_shell_forward_word(
+                                    &mut buffer,
+                                    hooks,
+                                    editor,
+                                ));
+                                if editor.has_queued_explicit_edit() {
+                                    break;
+                                }
+                            }
+                        }
+                        (buffer, killed)
+                    })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                state.buffer = buffer;
                 state.push_kill(killed, direction, self.kill_append_allowed());
             }
             "unix-filename-rubout" => {

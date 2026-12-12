@@ -402,7 +402,9 @@ where
         match command {
             "vi-bWord" | "vi-backward-bigword" => {
                 let bytewise = self.char_motion_is_bytewise();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 self.apply_vi_motion_with_operator(state, key, false, |state| {
                     repeat(state, |state| {
                         if bytewise {
@@ -420,7 +422,9 @@ where
             }
             "vi-backward-word" | "vi-bword" | "vi-prev-word" => {
                 let bytewise = self.char_motion_is_bytewise();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 // GNU rings when b/B fails on its first step from column zero,
                 // including counted motions and pending change operators;
                 // later steps that run out of line after a successful first
@@ -499,7 +503,9 @@ where
                     });
                     return Ok(EditorOutcome::Continue);
                 }
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let bytewise = self.char_motion_is_bytewise();
                 self.apply_vi_motion_with_operator(state, key, true, |state| {
                     repeat(state, |state| {
@@ -553,7 +559,9 @@ where
                     }
                     return Ok(EditorOutcome::Continue);
                 }
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let change_operator = matches!(state.vi.vi_operator, Some(ViOperator::Change));
                 let change_count =
                     change_operator.then(|| state.take_numeric_arg().unwrap_or(1).unsigned_abs());

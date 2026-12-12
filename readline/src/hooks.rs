@@ -1163,7 +1163,9 @@ pub trait Hooks {
 
     /// Returns tty status text when the bound `tty-status` command runs during
     /// command dispatch.
-    fn tty_status(&mut self) -> Option<String> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the surrounding command; feedback and configuration do not.
+    fn tty_status(&mut self, _editor: &mut HookEditor<'_>) -> Option<String> {
         None
     }
 
@@ -1228,7 +1230,13 @@ pub trait Hooks {
 
     /// Returns a corrected spelling when `spell-correct-word` runs during
     /// command dispatch, before the editor replaces the word at point.
-    fn spell_correct(&mut self, _context: SpellCorrectionContext<'_>) -> Option<Vec<u8>> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the surrounding command; feedback and configuration do not.
+    fn spell_correct(
+        &mut self,
+        _context: SpellCorrectionContext<'_>,
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
         None
     }
 
@@ -1718,7 +1726,9 @@ pub trait Hooks {
 
     /// Returns editing word-break bytes when an editing word command determines
     /// the word around point; it does not affect completion boundaries.
-    fn editing_word_breaks(&mut self) -> Option<Vec<u8>> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the surrounding command; feedback and configuration do not.
+    fn editing_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         None
     }
 
@@ -1729,7 +1739,13 @@ pub trait Hooks {
     /// Ranges must be non-empty, sorted, non-overlapping, and within `line`.
     /// Invalid ranges are ignored and Sushline falls back to its built-in
     /// command-word parser.
-    fn shell_word_spans(&mut self, _line: &[u8]) -> Option<Vec<(usize, usize)>> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the surrounding command; feedback and configuration do not.
+    fn shell_word_spans(
+        &mut self,
+        _line: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<(usize, usize)>> {
         None
     }
 
@@ -1738,8 +1754,10 @@ pub trait Hooks {
     ///
     /// The default derives words from `shell_word_spans` when the embedder
     /// provides byte ranges.
-    fn shell_words(&mut self, line: &[u8]) -> Option<Vec<Vec<u8>>> {
-        derive_words_from_spans(line, self.shell_word_spans(line)?)
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the surrounding command; feedback and configuration do not.
+    fn shell_words(&mut self, line: &[u8], editor: &mut HookEditor<'_>) -> Option<Vec<Vec<u8>>> {
+        derive_words_from_spans(line, self.shell_word_spans(line, editor)?)
     }
 }
 

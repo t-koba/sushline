@@ -683,10 +683,17 @@ where
         FilenameOptions::from_variables(&self.variables)
     }
 
-    pub(crate) fn editing_word_breaks(&self, hooks: &mut impl Hooks) -> Option<String> {
-        hooks
-            .editing_word_breaks()
-            .map(|bytes| crate::buffer::bytes_decoded_lossless(&bytes))
+    pub(crate) fn editing_word_breaks(
+        &mut self,
+        state: &mut EditorState,
+        hooks: &mut impl Hooks,
+    ) -> Result<Option<Option<String>>, ReadlineError> {
+        let (breaks, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks
+                .editing_word_breaks(editor)
+                .map(|bytes| crate::buffer::bytes_decoded_lossless(&bytes))
+        })?;
+        Ok(if edited { None } else { Some(breaks) })
     }
 
     // The boolean identifies the built-in filename provider, not merely a

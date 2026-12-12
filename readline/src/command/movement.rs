@@ -71,7 +71,9 @@ where
             }
             EditCommand::BackwardWord => {
                 let _ = take_vi_motion_operator(state, command, key);
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 repeat_signed(
                     state,
@@ -143,7 +145,9 @@ where
             }
             EditCommand::ForwardWord => {
                 let _ = take_vi_motion_operator(state, command, key);
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 repeat_signed(
                     state,
@@ -230,24 +234,46 @@ where
             }
             "shell-backward-word" => {
                 let arg = state.take_numeric_arg().unwrap_or(1);
-                for _ in 0..arg.unsigned_abs() {
-                    if arg < 0 {
-                        shell_words::move_shell_forward_word(&mut state.buffer, hooks);
-                    } else {
-                        shell_words::move_shell_backward_word(&mut state.buffer, hooks);
+                let (buffer, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    let mut buffer = editor.state.buffer.clone();
+                    for _ in 0..arg.unsigned_abs() {
+                        if arg < 0 {
+                            shell_words::move_shell_forward_word(&mut buffer, hooks, editor);
+                        } else {
+                            shell_words::move_shell_backward_word(&mut buffer, hooks, editor);
+                        }
+                        if editor.has_queued_explicit_edit() {
+                            break;
+                        }
                     }
+                    buffer
+                })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
                 }
+                state.buffer = buffer;
                 state.after_cursor_motion();
             }
             "shell-forward-word" => {
                 let arg = state.take_numeric_arg().unwrap_or(1);
-                for _ in 0..arg.unsigned_abs() {
-                    if arg < 0 {
-                        shell_words::move_shell_backward_word(&mut state.buffer, hooks);
-                    } else {
-                        shell_words::move_shell_forward_word(&mut state.buffer, hooks);
+                let (buffer, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    let mut buffer = editor.state.buffer.clone();
+                    for _ in 0..arg.unsigned_abs() {
+                        if arg < 0 {
+                            shell_words::move_shell_backward_word(&mut buffer, hooks, editor);
+                        } else {
+                            shell_words::move_shell_forward_word(&mut buffer, hooks, editor);
+                        }
+                        if editor.has_queued_explicit_edit() {
+                            break;
+                        }
                     }
+                    buffer
+                })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
                 }
+                state.buffer = buffer;
                 state.after_cursor_motion();
             }
             _ => unreachable!("named command group mismatch"),

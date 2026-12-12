@@ -1,13 +1,21 @@
 use crate::buffer::LineBuffer;
-use crate::hooks::{Hooks, validate_token_spans};
+use crate::hooks::{HookEditor, Hooks, validate_token_spans};
 
-fn hook_token_spans(line: &[u8], hooks: &mut impl Hooks) -> Option<Vec<(usize, usize)>> {
-    let spans = hooks.shell_word_spans(line)?;
+fn hook_token_spans(
+    line: &[u8],
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor<'_>,
+) -> Option<Vec<(usize, usize)>> {
+    let spans = hooks.shell_word_spans(line, editor)?;
     validate_token_spans(line, &spans).then_some(spans)
 }
 
-pub(super) fn move_shell_forward_word(buffer: &mut LineBuffer, hooks: &mut impl Hooks) -> bool {
-    let Some(spans) = hook_token_spans(buffer.as_bytes(), hooks) else {
+pub(super) fn move_shell_forward_word(
+    buffer: &mut LineBuffer,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor<'_>,
+) -> bool {
+    let Some(spans) = hook_token_spans(buffer.as_bytes(), hooks, editor) else {
         return buffer.forward_command_word();
     };
     let point = buffer.point();
@@ -18,8 +26,12 @@ pub(super) fn move_shell_forward_word(buffer: &mut LineBuffer, hooks: &mut impl 
     buffer.point() != point
 }
 
-pub(super) fn move_shell_backward_word(buffer: &mut LineBuffer, hooks: &mut impl Hooks) -> bool {
-    let Some(spans) = hook_token_spans(buffer.as_bytes(), hooks) else {
+pub(super) fn move_shell_backward_word(
+    buffer: &mut LineBuffer,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor<'_>,
+) -> bool {
+    let Some(spans) = hook_token_spans(buffer.as_bytes(), hooks, editor) else {
         return buffer.backward_command_word();
     };
     let point = buffer.point();
@@ -30,26 +42,38 @@ pub(super) fn move_shell_backward_word(buffer: &mut LineBuffer, hooks: &mut impl
     buffer.point() != point
 }
 
-pub(super) fn kill_shell_forward_word(buffer: &mut LineBuffer, hooks: &mut impl Hooks) -> Vec<u8> {
+pub(super) fn kill_shell_forward_word(
+    buffer: &mut LineBuffer,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor<'_>,
+) -> Vec<u8> {
     let start = buffer.point();
-    if move_shell_forward_word(buffer, hooks) {
+    if move_shell_forward_word(buffer, hooks, editor) {
         buffer.delete_range_bytes(start, buffer.point())
     } else {
         Vec::new()
     }
 }
 
-pub(super) fn kill_shell_backward_word(buffer: &mut LineBuffer, hooks: &mut impl Hooks) -> Vec<u8> {
+pub(super) fn kill_shell_backward_word(
+    buffer: &mut LineBuffer,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor<'_>,
+) -> Vec<u8> {
     let end = buffer.point();
-    if move_shell_backward_word(buffer, hooks) {
+    if move_shell_backward_word(buffer, hooks, editor) {
         buffer.delete_range_bytes(buffer.point(), end)
     } else {
         Vec::new()
     }
 }
 
-pub(super) fn transpose_shell_words(buffer: &mut LineBuffer, hooks: &mut impl Hooks) -> bool {
-    let Some(spans) = hook_token_spans(buffer.as_bytes(), hooks) else {
+pub(super) fn transpose_shell_words(
+    buffer: &mut LineBuffer,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor<'_>,
+) -> bool {
+    let Some(spans) = hook_token_spans(buffer.as_bytes(), hooks, editor) else {
         return buffer.transpose_command_words();
     };
     let Some((left_index, &(left_start, left_end))) = spans
@@ -79,15 +103,16 @@ pub(super) fn transpose_shell_words_by_count(
     buffer: &mut LineBuffer,
     hooks: &mut impl Hooks,
     count: i32,
+    editor: &mut HookEditor<'_>,
 ) -> bool {
     if count == 0 {
         return false;
     }
     if count == 1 {
-        return transpose_shell_words(buffer, hooks);
+        return transpose_shell_words(buffer, hooks, editor);
     }
-    let spans =
-        hook_token_spans(buffer.as_bytes(), hooks).unwrap_or_else(|| buffer.command_word_spans());
+    let spans = hook_token_spans(buffer.as_bytes(), hooks, editor)
+        .unwrap_or_else(|| buffer.command_word_spans());
     transpose_word_spans_by_count(buffer, &spans, count)
 }
 

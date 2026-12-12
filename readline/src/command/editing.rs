@@ -83,7 +83,9 @@ where
             }
             EditCommand::CapitalizeWord => {
                 state.record_undo();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 repeat_case_word(
                     state,
@@ -130,7 +132,9 @@ where
             }
             EditCommand::DowncaseWord => {
                 state.record_undo();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 repeat_case_word(
                     state,
@@ -318,7 +322,9 @@ where
             }
             EditCommand::TransposeWords => {
                 state.record_undo();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 let count = state.take_numeric_arg().unwrap_or(1);
                 // The count selects one target pair rather than repeating
@@ -335,7 +341,9 @@ where
             }
             EditCommand::UpcaseWord => {
                 state.record_undo();
-                let word_breaks = self.editing_word_breaks(hooks);
+                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let unicode = !self.char_motion_is_bytewise();
                 repeat_case_word(
                     state,
@@ -539,7 +547,15 @@ where
             "shell-transpose-words" => {
                 state.record_undo();
                 let count = state.take_numeric_arg().unwrap_or(1);
-                shell_words::transpose_shell_words_by_count(&mut state.buffer, hooks, count);
+                let (buffer, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    let mut buffer = editor.state.buffer.clone();
+                    shell_words::transpose_shell_words_by_count(&mut buffer, hooks, count, editor);
+                    buffer
+                })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                state.buffer = buffer;
                 state.after_non_kill_command();
             }
             "spell-correct-word" => {
@@ -565,13 +581,23 @@ where
                 }
                 let end = state.buffer.point();
                 let start = end.saturating_sub(word.len());
-                if let Some(corrected) = hooks.spell_correct(SpellCorrectionContext {
-                    line: state.buffer.as_bytes(),
-                    point: state.buffer.byte_point(),
-                    word_start: start,
-                    word_end: end,
-                    word: &word,
-                }) {
+                let (corrected, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    let state_ref = editor.state;
+                    hooks.spell_correct(
+                        SpellCorrectionContext {
+                            line: state_ref.buffer.as_bytes(),
+                            point: state_ref.buffer.byte_point(),
+                            word_start: start,
+                            word_end: end,
+                            word: &word,
+                        },
+                        editor,
+                    )
+                })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                if let Some(corrected) = corrected {
                     state.buffer.replace_range_bytes(start, end, &corrected);
                 } else {
                     self.ding()?;

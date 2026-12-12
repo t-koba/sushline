@@ -373,7 +373,12 @@ where
                 state.after_non_kill_command();
             }
             "tty-status" => {
-                if let Some(status) = hooks.tty_status() {
+                let (status, edited) =
+                    self.completion_hook(state, hooks, |hooks, editor| hooks.tty_status(editor))?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                if let Some(status) = status {
                     self.write_below_rendered_line(state, &status)?;
                     self.write_tracked_newline(state)?;
                 } else {

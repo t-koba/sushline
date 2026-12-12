@@ -2,6 +2,7 @@ use super::*;
 use crate::completion::display::common_prefix_bytes;
 use crate::completion::quoting::completion_quote_state;
 use crate::completion::{CompletionCandidate, CompletionContext, CompletionType};
+use crate::hooks::HookEditor;
 use history::expansion::{HistoryExpansionPolicy, command_words};
 
 #[derive(Clone, Copy)]
@@ -246,11 +247,27 @@ where
         if prefix.is_empty() {
             return Ok(());
         }
-        let mut matches: Vec<CompletionCandidate> = Vec::new();
-        for word in (0..self.history.len())
+        let lines: Vec<Vec<u8>> = (0..self.history.len())
             .rev()
             .filter_map(|index| self.history.get(index))
-            .flat_map(|entry| self.shell_words(&entry.line_bytes, hooks))
+            .map(|entry| entry.line_bytes.clone())
+            .collect();
+        let (words, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            let mut words = Vec::new();
+            for line in &lines {
+                words.extend(Self::shell_words_at(line, hooks, editor));
+                if editor.has_queued_explicit_edit() {
+                    break;
+                }
+            }
+            words
+        })?;
+        if edited {
+            return Ok(());
+        }
+        let mut matches: Vec<CompletionCandidate> = Vec::new();
+        for word in words
+            .into_iter()
             .filter(|word| word.starts_with(&prefix) && word.as_slice() != prefix.as_slice())
         {
             if !matches.iter().any(|seen| seen.replacement == word) {
@@ -338,7 +355,13 @@ where
             self.ding()?;
             return Ok(());
         };
-        let words = self.shell_words(&entry.line_bytes, hooks);
+        let entry_line = entry.line_bytes.clone();
+        let (words, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            Self::shell_words_at(&entry_line, hooks, editor)
+        })?;
+        if edited {
+            return Ok(());
+        }
         if words.is_empty() {
             self.ding()?;
             return Ok(());
@@ -370,9 +393,13 @@ where
         Ok(())
     }
 
-    fn shell_words(&self, line: &[u8], hooks: &mut impl Hooks) -> Vec<Vec<u8>> {
+    fn shell_words_at(
+        line: &[u8],
+        hooks: &mut impl Hooks,
+        editor: &mut HookEditor<'_>,
+    ) -> Vec<Vec<u8>> {
         hooks
-            .shell_words(line)
+            .shell_words(line, editor)
             .unwrap_or_else(|| command_words(line, &HistoryExpansionPolicy::default()))
     }
 }

@@ -1751,6 +1751,13 @@ fn bash_and_sushline_paired_automatic_widenings_pin_p6_prompt_rendering() {
                 initial,
                 first,
                 second,
+                // At 12 columns the input ends exactly on the margin. Bash
+                // forces the wrap with space/CR; Sushline positions explicitly.
+                if bash {
+                    (b" \r", b"")
+                } else {
+                    (b"\r\r\n\x1b[K\x1b[1G", b"\x1b[K\x1b[25G")
+                },
             );
         let mut screen = Screen::new(8, 12);
         screen.feed(&initial_frame);

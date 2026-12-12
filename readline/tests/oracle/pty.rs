@@ -3113,8 +3113,9 @@ pub(super) fn run_pty_automatic_resize_frames(
 /// intervening edits.
 ///
 /// The driver types `partial`, widens `initial` to `first` and then to
-/// `second` back-to-back, waiting only for the typed suffix to reappear after
-/// each SIGWINCH. Only after the second automatic redisplay does it send the
+/// `second` back-to-back. Before each resize wait for the input suffix and
+/// its cursor-placement tail, which can arrive in separate reads. Only
+/// after the second automatic redisplay does the driver send the
 /// Ctrl-G/BEL barrier, so the two frames split at the second resize with no
 /// redraw or edit between them. The accepted-line marker confirms Enter
 /// reached the editor after the barrier.
@@ -3126,6 +3127,7 @@ pub(super) fn run_pty_paired_automatic_resize_frames(
     initial: PtySize,
     first: PtySize,
     second: PtySize,
+    (initial_tail, first_tail): (&[u8], &[u8]),
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>, String) {
     require_oracle_host();
     command.env("TERM", "xterm-256color");
@@ -3139,6 +3141,8 @@ pub(super) fn run_pty_paired_automatic_resize_frames(
             && find_bytes(partial, b"SUSHLINE_ACCEPTED:").is_none(),
         "resize prompt/input must not synchronize on the input suffix or accepted marker"
     );
+    let initial_end = [input_suffix, initial_tail].concat();
+    let first_end = [input_suffix, first_tail].concat();
     let mut output = Vec::new();
     let mut input_start = 0;
     let mut first_start = 0;
@@ -3166,22 +3170,12 @@ pub(super) fn run_pty_paired_automatic_resize_frames(
                 session.write(partial);
                 stage = Stage::InitialInput;
             }
-            Stage::InitialInput
-                if contains_bytes_ignoring_carriage_returns(
-                    &output[input_start..],
-                    input_suffix,
-                ) =>
-            {
+            Stage::InitialInput if output[input_start..].ends_with(&initial_end) => {
                 first_start = output.len();
                 session.master.resize(first).expect("resize active PTY");
                 stage = Stage::AutomaticFirst;
             }
-            Stage::AutomaticFirst
-                if contains_bytes_ignoring_carriage_returns(
-                    &output[first_start..],
-                    input_suffix,
-                ) =>
-            {
+            Stage::AutomaticFirst if output[first_start..].ends_with(&first_end) => {
                 second_start = output.len();
                 session.master.resize(second).expect("resize active PTY");
                 stage = Stage::AutomaticSecond;

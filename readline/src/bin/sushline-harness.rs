@@ -1,6 +1,6 @@
 use readline::{
     CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, Config, Editor,
-    History, HistoryExpansion, HistoryExpansionContext, Hooks, Prompt, PromptEscapes,
+    History, HistoryExpansion, HistoryExpansionContext, HookEditor, Hooks, Prompt, PromptEscapes,
     ReadlineResult, SigintPolicy, Terminal, TerminalIo, expand_history_with_status_with_state,
 };
 use std::cell::LazyCell;
@@ -11,7 +11,11 @@ use std::{fs, path::Path};
 struct HarnessApplication;
 
 impl Hooks for HarnessApplication {
-    fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _request: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         // The export oracle supplies newline-separated raw filename candidates.
         let candidates = std::env::var_os("SUSHLINE_FILENAME_COMPLETIONS")?;
         Some(CompletionResponse {

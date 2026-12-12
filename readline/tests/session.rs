@@ -305,7 +305,11 @@ const TEN_COMPLETION_NAMES: [&str; 10] = [
 
 struct TenCompletion;
 impl Hooks for TenCompletion {
-    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         Some(CompletionResponse {
             candidates: TEN_COMPLETION_NAMES
                 .into_iter()
@@ -4363,7 +4367,11 @@ fn host_can_wait_for_a_partial_key_and_cancel_or_finish_the_stream() {
 
 struct Completions;
 impl Hooks for Completions {
-    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         Some(CompletionResponse {
             common_prefix: None,
             candidates: ["first", "second"]

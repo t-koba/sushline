@@ -1,4 +1,5 @@
 use super::*;
+use crate::HookEditor;
 
 fn list_completions(
     line: &mut Editor<MemoryTerminal>,
@@ -10,7 +11,11 @@ fn list_completions(
         check_signals: F,
     }
     impl<F: FnMut() -> Option<i32>> Hooks for ListHook<'_, F> {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(self.response.clone())
         }
 
@@ -68,7 +73,11 @@ fn export_completions_uses_duplicates_to_compute_the_prefix() {
 
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: [
@@ -113,7 +122,11 @@ fn export_completions_uses_response_common_prefix_override() {
 
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"./match-alpha".as_slice(), b"./match-alphabet"]
                     .into_iter()
@@ -152,7 +165,11 @@ fn export_completions_can_preserve_duplicate_replacements() {
 
     struct Hook(bool);
     impl Hooks for Hook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"./match-alpha".as_slice(), b"./match-alpha"]
                     .into_iter()
@@ -355,7 +372,11 @@ fn default_completion_leaves_application_context_to_hook() {
 
     struct CompletionApplicationHook;
     impl Hooks for CompletionApplicationHook {
-        fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            request: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![crate::completion::CompletionCandidate::plain(
@@ -380,15 +401,20 @@ fn default_completion_leaves_application_context_to_hook() {
         },
     };
     let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    let mut state = EditorState::new(Prompt::new(""), None);
     let command = request(b"sushline-c", 0);
     let mut command_scope =
         crate::completion::engine::FilenameLookupScope::new(&command.context, true, None);
-    let (command_response, _) = line.default_completion(
-        &command,
-        &command.context.word,
-        &mut command_scope,
-        &mut CompletionApplicationHook,
-    );
+    let (command_response, _) = line
+        .default_completion(
+            &mut state,
+            &command,
+            &command.context.word,
+            &mut command_scope,
+            &mut CompletionApplicationHook,
+        )
+        .unwrap()
+        .unwrap();
     assert_eq!(
         command_response.candidates[0].replacement.as_slice(),
         b"app:sushline-c"
@@ -397,12 +423,16 @@ fn default_completion_leaves_application_context_to_hook() {
     let filename = request(format!("{}/alp", dir.path().display()).as_bytes(), 0);
     let mut filename_scope =
         crate::completion::engine::FilenameLookupScope::new(&filename.context, true, None);
-    let (filename_response, _) = line.default_completion(
-        &filename,
-        &filename.context.word,
-        &mut filename_scope,
-        &mut (),
-    );
+    let (filename_response, _) = line
+        .default_completion(
+            &mut state,
+            &filename,
+            &filename.context.word,
+            &mut filename_scope,
+            &mut (),
+        )
+        .unwrap()
+        .unwrap();
     assert!(
         filename_response
             .candidates
@@ -412,8 +442,16 @@ fn default_completion_leaves_application_context_to_hook() {
     let bare = request(b"sudo sushline-c", 5);
     let mut bare_scope =
         crate::completion::engine::FilenameLookupScope::new(&bare.context, true, None);
-    let (bare_response, _) =
-        line.default_completion(&bare, &bare.context.word, &mut bare_scope, &mut ());
+    let (bare_response, _) = line
+        .default_completion(
+            &mut state,
+            &bare,
+            &bare.context.word,
+            &mut bare_scope,
+            &mut (),
+        )
+        .unwrap()
+        .unwrap();
     assert!(
         !bare_response
             .candidates
@@ -1166,13 +1204,21 @@ fn windows_paths_complete_repeatedly_through_editor_with_shell_escapes() {
             self.request = Some(context.clone());
             Some([b"app:", context.word.as_slice()].concat())
         }
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             let original = self.request.as_ref().unwrap();
             assert!(request.context.word.strip_prefix(b"app:") == Some(original.word.as_slice()));
             self.words.push(request.context.word);
             None
         }
-        fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            request: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.defaults.push(request.context.word.clone());
             None
         }

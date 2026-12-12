@@ -315,7 +315,7 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-In startup, input, idle, timeout, signal, completion picker, display and command hooks, `editor.timeout_remaining()`
+In startup, input, idle, timeout, signal, completion provider, picker, display and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
@@ -357,7 +357,7 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-In startup, input, idle, timeout, signal and completion picker and display hooks, `editor.snapshot()` returns a
+In startup, input, idle, timeout, signal, completion provider, picker and display hooks, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by
@@ -594,7 +594,12 @@ prompt after the host output.
 
 ### Programmable completion
 
-`Hooks::complete` receives the selected completion word as bytes. Return
+`Hooks::complete` receives the selected completion word as bytes. Both it and
+`Hooks::default_complete` receive `&mut HookEditor<'_>` after the request.
+An explicit draft edit, even moving point, takes precedence over the return
+value and stops this completion before further fallback, filtering, insertion,
+listing, export or menu creation. Feedback and configuration leave completion
+active. Return
 `None` when the application has no matches for that request, leaving Sushline's
 built-in fallback paths available; return a `CompletionResponse` to provide
 application candidates. The default Emacs map invokes completion with Tab. This
@@ -604,13 +609,17 @@ parse shell syntax:
 ```rust,no_run
 use sushline::readline::{
     CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse,
-    Config, Editor, History, Hooks, Prompt, Terminal,
+    Config, Editor, History, HookEditor, Hooks, Prompt, Terminal,
 };
 
 struct CommandCompletion;
 
 impl Hooks for CommandCompletion {
-    fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        request: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         let candidates = ["build", "check", "clean"]
             .into_iter()
             .filter(|name| name.as_bytes().starts_with(&request.context.word))

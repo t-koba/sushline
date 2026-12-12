@@ -23,13 +23,16 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         let mut edit = self.completion_edit(state, hooks);
-        let mut response = self.generate_completion_response(
+        let Some(mut response) = self.generate_completion_response(
             state,
             key,
             CompletionType::Complete,
             &mut edit,
             hooks,
-        );
+        )?
+        else {
+            return Ok(());
+        };
         // Readline computes the prefix from generation order, including duplicates.
         let prefix = (response.candidates.len() > 1).then(|| {
             exported_common_prefix_bytes(

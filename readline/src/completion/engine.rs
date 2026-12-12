@@ -214,7 +214,11 @@ where
         } else {
             completion_type
         };
-        let response = self.completion_response(state, key, provider_mode, &mut edit, hooks);
+        let Some(response) =
+            self.completion_response(state, key, provider_mode, &mut edit, hooks)?
+        else {
+            return Ok(());
+        };
         if self.try_picker(state, &response, &edit, completion_type, hooks)? {
             return Ok(());
         }
@@ -323,13 +327,16 @@ where
         }
 
         let mut edit = self.completion_edit(state, hooks);
-        let response = self.completion_response(
+        let Some(response) = self.completion_response(
             state,
             command_key.unwrap_or_default(),
             CompletionType::PossibleCompletions,
             &mut edit,
             hooks,
-        );
+        )?
+        else {
+            return Ok(());
+        };
         let edited = if command_key.is_none() {
             self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?
         } else if self.try_picker(
@@ -356,29 +363,32 @@ where
 
     pub(super) fn completion_response(
         &mut self,
-        state: &EditorState,
+        state: &mut EditorState,
         key: &[u8],
         completion_type: CompletionType,
         edit: &mut CompletionEdit,
         hooks: &mut impl Hooks,
-    ) -> CompletionResponse {
+    ) -> Result<Option<CompletionResponse>, ReadlineError> {
         // Owned filename metadata moves with each row through filtering,
         // sorting, and deduplication, so no side map is finalized here.
-        let mut response =
-            self.generate_completion_response(state, key, completion_type, edit, hooks);
+        let Some(mut response) =
+            self.generate_completion_response(state, key, completion_type, edit, hooks)?
+        else {
+            return Ok(None);
+        };
         sort_completion_response(&mut response);
         dedup_completion_response(&mut response);
-        response
+        Ok(Some(response))
     }
 
     pub(super) fn generate_completion_response(
         &mut self,
-        state: &EditorState,
+        state: &mut EditorState,
         key: &[u8],
         completion_type: CompletionType,
         edit: &mut CompletionEdit,
         hooks: &mut impl Hooks,
-    ) -> CompletionResponse {
+    ) -> Result<Option<CompletionResponse>, ReadlineError> {
         let mut request = CompletionRequest {
             context: CompletionContext {
                 line: state.buffer.as_bytes().to_vec(),
@@ -412,29 +422,40 @@ where
             filename_scope_matches,
             dequoted_word.as_deref(),
         );
-        let (mut response, builtin_filenames) = self.resolve_completion_response(
+        let Some((mut response, builtin_filenames)) = self.resolve_completion_response(
+            state,
             &request,
             &edit.word_bytes,
             &mut filename_scope,
             hooks,
-        );
+        )?
+        else {
+            return Ok(None);
+        };
         if builtin_filenames {
             edit.select_builtin_filename(&filename_context, segment);
         }
         apply_extended_completion_options(&mut response);
         hooks.filter_completion_candidates(&request.context, &mut response.candidates);
-        response
+        Ok(Some(response))
     }
 
     fn resolve_completion_response(
         &mut self,
+        state: &mut EditorState,
         request: &CompletionRequest,
         original_word: &[u8],
         filename_scope: &mut FilenameLookupScope<'_>,
         hooks: &mut impl Hooks,
-    ) -> (CompletionResponse, bool) {
-        let Some(mut response) = hooks.complete(request.clone()) else {
-            return self.default_completion(request, original_word, filename_scope, hooks);
+    ) -> Result<Option<(CompletionResponse, bool)>, ReadlineError> {
+        let (attempt, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.complete(request.clone(), editor)
+        })?;
+        if edited {
+            return Ok(None);
+        }
+        let Some(mut response) = attempt else {
+            return self.default_completion(state, request, original_word, filename_scope, hooks);
         };
         let mut empty_application_response = false;
         let mut builtin_filename_fallback = false;
@@ -445,10 +466,16 @@ where
                 || response.options.plusdirs)
         {
             let options = std::mem::take(&mut response.options);
-            if options.bashdefault
-                && let Some(application_response) = hooks.default_complete(request)
-            {
-                response = application_response;
+            if options.bashdefault {
+                let (fallback, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    hooks.default_complete(request, editor)
+                })?;
+                if edited {
+                    return Ok(None);
+                }
+                if let Some(application_response) = fallback {
+                    response = application_response;
+                }
             }
             empty_application_response = response.candidates.is_empty();
             if empty_application_response {
@@ -486,7 +513,7 @@ where
             );
             builtin_filename_fallback |= empty_application_response;
         }
-        (response, builtin_filename_fallback)
+        Ok(Some((response, builtin_filename_fallback)))
     }
 
     pub(super) fn completion_edit(
@@ -545,11 +572,12 @@ where
     // response whose candidates an application marked as filenames.
     pub(crate) fn default_completion(
         &mut self,
+        state: &mut EditorState,
         request: &CompletionRequest,
         original_word: &[u8],
         filename_scope: &mut FilenameLookupScope<'_>,
         hooks: &mut impl Hooks,
-    ) -> (CompletionResponse, bool) {
+    ) -> Result<Option<(CompletionResponse, bool)>, ReadlineError> {
         let kind = request.context.completion_type;
         let mut builtin_filenames = false;
         let response = match kind {
@@ -572,7 +600,13 @@ where
             | CompletionType::MenuCompleteBackward
             | CompletionType::InsertCompletions
             | CompletionType::PossibleCompletions => {
-                if let Some(response) = hooks.default_complete(request) {
+                let (fallback, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    hooks.default_complete(request, editor)
+                })?;
+                if edited {
+                    return Ok(None);
+                }
+                if let Some(response) = fallback {
                     response
                 } else {
                     builtin_filenames = true;
@@ -591,6 +625,6 @@ where
             CompletionType::DynamicHistory => CompletionResponse::default(),
             CompletionType::ViComplete => unreachable!("vi-complete is normalized before dispatch"),
         };
-        (response, builtin_filenames)
+        Ok(Some((response, builtin_filenames)))
     }
 }

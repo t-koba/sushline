@@ -692,7 +692,7 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle and completion picker and display hooks.
+/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle, completion provider, picker and display hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
@@ -1245,21 +1245,33 @@ pub trait Hooks {
         None
     }
 
-    /// Performs programmable completion. `None` means there is no compspec for
-    /// this request and sushline should continue with built-in default paths.
-    fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+    /// Performs programmable completion. Return `None` to try the default paths.
+    /// Operations replay before the response is used. An explicit draft edit
+    /// (including a point move) consumes the request, skipping fallback,
+    /// filtering and candidate use. Feedback and configuration do not.
+    fn complete(
+        &mut self,
+        _request: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         None
     }
 
     /// Performs application-owned default completion, including
-    /// `bashdefault` fallback and command-position completion.
-    fn default_complete(&mut self, _request: &CompletionRequest) -> Option<CompletionResponse> {
+    /// `bashdefault` fallback and command-position completion. As in
+    /// [`Self::complete`], an explicit edit supersedes the return value
+    /// and stops further fallback.
+    fn default_complete(
+        &mut self,
+        _request: &CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         None
     }
 
     /// Filters the candidates for a completion request, including built-in matches.
     ///
-    /// In the regular completion pipeline, called once for each new response
+    /// In the regular completion pipeline, called once for each unconsumed response
     /// (even if empty), with the same context as the application providers,
     /// including any [`Self::dequote_completion_word`] and
     /// [`Self::rewrite_completion_word`] results. This runs after

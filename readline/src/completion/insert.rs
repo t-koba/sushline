@@ -620,8 +620,11 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         let mut edit = self.completion_edit(state, hooks);
-        let response =
-            self.completion_response(state, key, CompletionType::Complete, &mut edit, hooks);
+        let Some(response) =
+            self.completion_response(state, key, CompletionType::Complete, &mut edit, hooks)?
+        else {
+            return Ok(());
+        };
         if response.candidates.is_empty() {
             self.ding()?;
             return Ok(());

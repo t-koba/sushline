@@ -6,8 +6,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionContext, CompletionOptions,
     CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor, History,
-    HistoryExpansion, HistoryExpansionContext, Hooks, KeyMapName, LineExpansionContext, Prompt,
-    QuoteContext, ReadlineResult, SpellCorrectionContext, StartupEditor, TerminalEvent,
+    HistoryExpansion, HistoryExpansionContext, HookEditor, Hooks, KeyMapName, LineExpansionContext,
+    Prompt, QuoteContext, ReadlineResult, SpellCorrectionContext, StartupEditor, TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -703,7 +703,11 @@ fn quote_completion_controls_hook_quoting_and_builtin_fallback() {
     }
 
     impl Hooks for QuoteHook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![CompletionCandidate::plain(b"alpha file".to_vec())],
@@ -816,7 +820,11 @@ fn complete_none_and_bashdefault_use_default_complete() {
     }
 
     impl Hooks for DefaultHook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.complete_empty_with_bashdefault
                 .then(|| CompletionResponse {
                     common_prefix: None,
@@ -828,7 +836,11 @@ fn complete_none_and_bashdefault_use_default_complete() {
                 })
         }
 
-        fn default_complete(&mut self, _: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            _: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.default_called.set(true);
             Some(CompletionResponse {
                 common_prefix: None,
@@ -875,11 +887,19 @@ fn primary_and_default_completion_rewrite_candidates_before_filtering() {
     }
 
     impl Hooks for CompletionHook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             (!self.use_default).then(response)
         }
 
-        fn default_complete(&mut self, _: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            _: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.use_default.then(response)
         }
 
@@ -918,7 +938,11 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
     }
 
     impl Hooks for FilterHook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             panic!("dynamic history completion must not call complete");
         }
 
@@ -1016,13 +1040,21 @@ fn reopened_filename_segment_preserves_full_callback_context_and_quote_override(
     }
 
     impl Hooks for SegmentHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.check_request(&request);
             self.saw_complete = true;
             None
         }
 
-        fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            request: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.check_request(request);
             self.saw_default = true;
             None
@@ -1106,11 +1138,19 @@ fn reopened_quote_does_not_rescope_application_completion_candidates() {
     }
 
     impl Hooks for ApplicationHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             (!self.use_default).then(|| self.response(&request))
         }
 
-        fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            request: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert!(self.use_default);
             Some(self.response(request))
         }
@@ -1140,7 +1180,11 @@ fn fullquote_ansi_c_completion_reuses_existing_closer() {
         called: bool,
     }
     impl Hooks for FullquoteHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf'");
             assert_eq!(request.context.point, request.context.line.len() - 1);
             self.called = true;
@@ -1191,7 +1235,11 @@ fn quote_completion_reports_single_and_multiple_matches() {
     }
 
     impl Hooks for MatchTypeHook {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: self
                     .candidates
@@ -1264,7 +1312,11 @@ fn fullquote_calls_quote_completion_for_non_filename_candidates() {
             Some(b"Q".to_vec())
         }
 
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.called = true;
             Some(CompletionResponse {
                 candidates: vec![CompletionCandidate::plain(b"a#b".to_vec())],
@@ -1306,7 +1358,11 @@ fn fullquote_ansi_c_completion_overrides_noquote() {
         called: bool,
     }
     impl Hooks for FullquoteHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf");
             assert_eq!(request.context.point, request.context.line.len());
             self.called = true;
@@ -1356,7 +1412,11 @@ fn menu_nospace_ansi_c_completion_inserts_without_separator() {
         called: bool,
     }
     impl Hooks for MenuHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf");
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.word, b"saf");
@@ -1416,7 +1476,11 @@ fn ambiguous_nospace_ansi_c_completion_keeps_common_prefix_open() {
         called: bool,
     }
     impl Hooks for AmbiguousHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf");
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.word, b"saf");
@@ -1468,7 +1532,11 @@ fn fullquote_ansi_c_completion_respects_skip_completed_text_suffix() {
         called: bool,
     }
     impl Hooks for FullquoteSuffixHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf file'");
             assert_eq!(request.context.point, request.context.line.len() - 5);
             assert_eq!(request.context.completion_type, CompletionType::Complete);
@@ -1524,7 +1592,11 @@ fn fullquote_closed_ansi_c_safe_candidate_replaces_the_quoted_word() {
         expected_type: CompletionType,
     }
     impl Hooks for SafeCandidateHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.called = true;
             assert_eq!(request.context.line, b"echo $'\\x61'");
             assert_eq!(request.context.point, request.context.line.len());
@@ -1577,7 +1649,11 @@ fn closed_ansi_c_safe_candidate_without_filename_option_is_unquoted() {
         fullquote: bool,
     }
     impl Hooks for SafeCandidateHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'\\x61'");
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.completion_type, self.expected_type);
@@ -1632,7 +1708,11 @@ fn fullquote_escaped_ansi_c_suffix_preserves_raw_overlap_behavior() {
         called: bool,
     }
     impl Hooks for EscapedSuffixHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             let input = b"echo $'saf\\'file'";
             assert_eq!(request.context.line, input);
             assert_eq!(request.context.point, input.len() - 7);
@@ -1692,7 +1772,11 @@ fn fullquote_ansi_c_completion_preserves_radix_escape_suffixes_at_cursor_splits(
         called: bool,
     }
     impl Hooks for RadixSuffixHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.input);
             assert_eq!(request.context.point, self.point);
             assert_eq!(request.context.completion_type, self.completion_type);
@@ -1832,7 +1916,11 @@ fn fullquote_ansi_c_completion_preserves_radix_suffix_before_closer() {
         called: bool,
     }
     impl Hooks for RadixCloserHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.input);
             assert_eq!(request.context.point, self.point);
             assert_eq!(request.context.completion_type, self.completion_type);
@@ -1943,7 +2031,11 @@ fn fullquote_ansi_c_completion_replaces_radix_prefix_boundaries() {
         called: bool,
     }
     impl Hooks for RadixPrefixHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.input);
             assert_eq!(request.context.point, self.input.len());
             assert_eq!(request.context.completion_type, CompletionType::Complete);
@@ -2013,7 +2105,11 @@ fn fullquote_ansi_c_directory_completion_marks_radix_split_suffixes() {
         called: bool,
     }
     impl Hooks for RadixDirectoryHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.input);
             assert_eq!(request.context.point, self.point);
             assert_eq!(request.context.completion_type, self.completion_type);
@@ -2146,7 +2242,11 @@ fn fullquote_ansi_c_symlink_directory_avoids_duplicate_typed_slash_at_radix_spli
         called: bool,
     }
     impl Hooks for SymlinkDirectoryHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.input);
             assert_eq!(request.context.point, self.point);
             assert_eq!(request.context.completion_type, self.completion_type);
@@ -2282,7 +2382,11 @@ fn fullquote_ansi_c_directory_marking_preserves_incomplete_radix_suffixes() {
         called: bool,
     }
     impl Hooks for RadixDirectoryHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.input);
             assert_eq!(request.context.point, self.point);
             assert_eq!(request.context.completion_type, self.completion_type);
@@ -2408,7 +2512,11 @@ fn fullquote_ansi_c_menu_completion_replaces_radix_prefix_boundaries() {
         called: bool,
     }
     impl Hooks for RadixMenuHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.input);
             assert_eq!(request.context.point, self.input.len());
             assert_eq!(
@@ -2481,7 +2589,11 @@ fn nospace_ansi_c_completion_respects_skip_completed_text_suffix() {
         called: bool,
     }
     impl Hooks for SkipHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
             assert_eq!(request.context.point, self.line.len() - 5);
             self.called = true;
@@ -2553,7 +2665,11 @@ fn nospace_ansi_c_filename_completion_suppresses_trailing_space() {
         called: bool,
     }
     impl Hooks for FilenameHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
             assert_eq!(request.context.point, self.line.len());
             self.called = true;
@@ -2617,7 +2733,11 @@ fn nospace_ansi_c_filename_completion_preserves_existing_closer() {
         called: bool,
     }
     impl Hooks for FilenameHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
             assert_eq!(request.context.point, self.line.len() - 1);
             self.called = true;
@@ -2681,7 +2801,11 @@ fn noquote_nospace_ansi_c_directory_completion_preserves_closer() {
         called: bool,
     }
     impl Hooks for DirectoryHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
             assert_eq!(request.context.point, self.line.len() - 1);
             self.called = true;
@@ -2741,7 +2865,11 @@ fn noquote_ansi_c_directory_completion_stays_open() {
         called: bool,
     }
     impl Hooks for DirectoryHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
             assert_eq!(request.context.point, self.line.len());
             self.called = true;
@@ -2800,7 +2928,11 @@ fn unquoted_completion_preserves_existing_ansi_c_closer() {
         called: bool,
     }
     impl Hooks for ContextHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf'");
             assert_eq!(request.context.point, request.context.line.len() - 1);
             assert_eq!(request.context.word, b"saf");
@@ -2850,7 +2982,11 @@ fn noquote_ansi_c_completion_preserves_existing_closer_and_suffix() {
         called: bool,
     }
     impl Hooks for NoquoteCloserHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf' X");
             assert_eq!(request.context.point, request.context.line.len() - 3);
             assert_eq!(request.context.word, b"saf");
@@ -2927,7 +3063,11 @@ fn plain_application_completion_preserves_ansi_c_quote_context() {
         called: bool,
     }
     impl Hooks for PlainHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf");
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.word, b"saf");
@@ -2967,7 +3107,11 @@ fn noquote_filename_completion_preserves_ansi_c_quote_context() {
         called: bool,
     }
     impl Hooks for NoquoteHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, b"echo $'saf");
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.word, b"saf");
@@ -3033,7 +3177,11 @@ fn reopened_plusdirs_supplements_nonempty_full_word_candidates() {
     }
 
     impl Hooks for MixedPlusdirsHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
             assert_eq!(request.context.point, self.line.len());
             assert_eq!(request.context.word_start, 5);
@@ -3152,7 +3300,11 @@ fn reopened_segment_scopes_builtin_directory_fallbacks() {
     }
 
     impl Hooks for EmptyApplicationHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
             assert_eq!(request.context.point, self.line.len());
             assert_eq!(request.context.word_start, 5);
@@ -3221,7 +3373,11 @@ fn fullquote_only_changes_quoted_match_listing_for_ordinary_quotes() {
     }
 
     impl Hooks for QuotedMatchHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.expected_line);
             self.called = true;
             Some(CompletionResponse {
@@ -3297,7 +3453,11 @@ fn show_all_if_unmodified_lists_candidates_without_common_prefix() {
     }
 
     impl Hooks for NoCommonPrefixHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.word, b"");
             self.called = true;
             Some(CompletionResponse {

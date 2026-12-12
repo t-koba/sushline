@@ -6,8 +6,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
     CompletionOptions, CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor,
-    History, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult, SavedPrompt, SigintPolicy,
-    TerminalEvent, TerminalSize, UndoRecord,
+    History, HookEditor, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult, SavedPrompt,
+    SigintPolicy, TerminalEvent, TerminalSize, UndoRecord,
 };
 use std::num::NonZeroUsize;
 use std::task::Poll;
@@ -919,7 +919,11 @@ impl Hooks for ListCompletions {
         editor.insert_text(b"!");
     }
 
-    fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        request: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         assert_eq!(request.context.line, b"a");
         assert_eq!(request.context.point, 1);
         assert_eq!(request.context.key, b"\x0f");
@@ -1878,7 +1882,11 @@ fn hook_completion_listing_resumes_before_trailing_input() {
                 editor.list_completions(); // Must not replace the pending dialog.
             }
         }
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             let c = request.context;
             assert_eq!(c.line, b"go a end");
             assert_eq!(c.point, 4);
@@ -1992,7 +2000,11 @@ fn canceling_pre_prompt_listing_keeps_pre_input_due() {
             editor.list_completions();
             editor.insert_text(b"discard");
         }
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(completion_response(&["amber", "azure"]))
         }
         fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
@@ -2090,7 +2102,11 @@ fn idle_accept_waits_for_pending_listings_and_their_continuations() {
             editor.list_completions();
             editor.insert_text(b"b");
         }
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(completion_response(&["abc", "abd"]))
         }
         fn event_hook_interval(&self) -> Option<Duration> {

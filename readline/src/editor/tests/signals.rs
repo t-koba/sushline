@@ -1,4 +1,5 @@
 use super::*;
+use crate::HookEditor;
 use std::time::Instant;
 
 #[test]
@@ -651,7 +652,11 @@ fn idle_interval_counts_completion_replay_but_not_callback_time() {
             editor.list_completions();
         }
 
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.0.set(self.0.get() + Duration::from_millis(4));
             Some(CompletionResponse::default())
         }

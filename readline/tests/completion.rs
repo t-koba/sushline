@@ -5,7 +5,7 @@ use readline::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
     CompletionFileKind, CompletionOptions, CompletionPickerContext, CompletionQuoteState,
     CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope, Config, Editor,
-    History, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent, TerminalSize,
+    History, HookEditor, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent, TerminalSize,
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
@@ -45,7 +45,11 @@ fn completion_context_exposes_editor_quote_metadata() {
     struct Capture(Option<CompletionContext>);
 
     impl Hooks for Capture {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.0 = Some(request.context);
             Some(CompletionResponse::default())
         }
@@ -85,7 +89,11 @@ fn completion_quote_delimiters_select_word_without_changing_shell_dequoting() {
             self.delimiters.map(<[u8]>::to_vec)
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.context = Some(request.context);
             Some(CompletionResponse::default())
         }
@@ -153,7 +161,11 @@ fn completion_retains_only_the_immediately_preceding_configured_break() {
             self.prefixes.map(<[u8]>::to_vec)
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             let mut replacement = request.context.word.clone();
             replacement.push(b'b');
             self.context = Some(request.context);
@@ -222,7 +234,11 @@ fn filename_quote_bytes_extend_unquoted_completions_when_quoting_is_desired() {
             self.override_quoting.then(|| b"custom\xff".to_vec())
         }
 
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![CompletionCandidate::plain(b"#a:\xff b".to_vec())],
                 options: self.options.clone(),
@@ -276,7 +292,11 @@ fn filename_quote_bytes_prevent_unquoting_a_closed_ansi_c_filename() {
             Some(vec![0xff])
         }
 
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![CompletionCandidate::plain(b"safe\xff".to_vec())],
                 options: CompletionOptions {
@@ -300,7 +320,11 @@ fn completion_response_common_prefix_override_controls_lcd() {
     struct Override(Option<Vec<u8>>);
 
     impl Hooks for Override {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate::plain(b"alpha".to_vec()),
@@ -341,7 +365,11 @@ fn completion_response_common_prefix_override_controls_brace_completion() {
     struct Override;
 
     impl Hooks for Override {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate::plain(b"alpha".to_vec()),
@@ -370,7 +398,11 @@ fn completion_response_common_prefix_override_controls_list_abbreviation() {
     struct Override;
 
     impl Hooks for Override {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate::plain(b"alphabet".to_vec()),
@@ -405,7 +437,11 @@ fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
             Some(b" ".to_vec())
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.0 = Some(request.context);
             Some(CompletionResponse::default())
         }
@@ -423,7 +459,11 @@ fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
             byte_index > 0 && line[byte_index - 1] == b'^'
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.0 = Some(request.context);
             Some(CompletionResponse::default())
         }
@@ -500,7 +540,11 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
             None
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.context = Some(request.context);
             Some(CompletionResponse {
                 candidates: vec![CompletionCandidate::plain(b"pre\xff fix-X".to_vec())],
@@ -563,7 +607,11 @@ fn application_quote_metadata_survives_builtin_filename_fallback() {
             Some(CompletionQuoteState::new(Vec::new(), Some('^'), true))
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.context = Some(request.context);
             Some(CompletionResponse {
                 options: CompletionOptions {
@@ -630,7 +678,11 @@ fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook(
             byte_index == 13 && line.get(byte_index) == Some(&b' ')
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.context = Some(request.context);
             Some(CompletionResponse::default())
         }
@@ -785,7 +837,11 @@ fn completion_candidate_filter_can_remove_builtin_filename_match() {
     struct RemoveMatch(Option<CompletionContext>);
 
     impl Hooks for RemoveMatch {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.0 = Some(request.context);
             None
         }
@@ -848,7 +904,11 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
             Some([b"application:".as_slice(), context.word.as_slice()].concat())
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.contexts.push(request.context);
             Some(CompletionResponse {
                 common_prefix: None,
@@ -860,7 +920,11 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
             })
         }
 
-        fn default_complete(&mut self, _: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            _: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             panic!("default_complete is not requested without bashdefault")
         }
     }
@@ -994,7 +1058,11 @@ fn completion_word_rewrite_only_changes_application_context_word() {
             self.replacement_word.map(<[u8]>::to_vec)
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.calls.push(("complete", request.context));
             match self.provider {
                 Provider::Programmable => Some(response()),
@@ -1010,7 +1078,11 @@ fn completion_word_rewrite_only_changes_application_context_word() {
             }
         }
 
-        fn default_complete(&mut self, request: &CompletionRequest) -> Option<CompletionResponse> {
+        fn default_complete(
+            &mut self,
+            request: &CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.calls.push(("default", request.context.clone()));
             Some(response())
         }
@@ -1109,7 +1181,11 @@ struct StaticCompletion {
 }
 
 impl Hooks for StaticCompletion {
-    fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        request: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         if let Some(expected_type) = self.expected_type {
             assert_eq!(request.context.completion_type, expected_type);
         }
@@ -1136,7 +1212,11 @@ struct OptionCompletion {
 }
 
 impl Hooks for OptionCompletion {
-    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         Some(CompletionResponse {
             common_prefix: None,
             candidates: self.candidates.clone(),
@@ -1276,12 +1356,16 @@ fn listing_candidates() -> OptionCompletion {
 fn display_hook_point_edit_cancels_menu_insertion_and_retry() {
     struct MovePoint(CompletionType, usize);
     impl Hooks for MovePoint {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.completion_type, self.0);
             assert_eq!(request.context.line, b"a");
             assert_eq!(request.context.point, 1 - self.1);
             self.1 += 1;
-            let mut response = listing_candidates().complete(request)?;
+            let mut response = listing_candidates().complete(request, editor)?;
             response.options.action =
                 (self.1 == 2).then_some(readline::CompletionAction::DisplayOnly);
             Some(response)
@@ -1334,8 +1418,12 @@ fn completion_listing_hook_overrides_confirmation_or_defers_to_builtin() {
     }
 
     impl Hooks for ListingHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
-            listing_candidates().complete(request)
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            listing_candidates().complete(request, editor)
         }
 
         fn display_completion_matches(
@@ -1450,7 +1538,11 @@ struct AnsiCQuoteCompletion {
 }
 
 impl Hooks for AnsiCQuoteCompletion {
-    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         Some(CompletionResponse {
             common_prefix: None,
             candidates: self
@@ -1481,7 +1573,11 @@ struct ThreeCompletion {
 }
 
 impl Hooks for ThreeCompletion {
-    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         Some(CompletionResponse {
             common_prefix: None,
             candidates: vec![
@@ -1501,7 +1597,11 @@ fn menu_complete_reports_single_match_to_quote_hook() {
     }
 
     impl Hooks for MenuMatchTypeHook {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate::plain(b"alpha".to_vec()),
@@ -1656,7 +1756,11 @@ fn menu_complete_reuses_initial_completion_response() {
             Some(b"app:a".to_vec())
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.calls += 1;
             assert_eq!(request.context.word, b"app:a");
             Some(CompletionResponse {
@@ -1936,7 +2040,11 @@ fn menu_complete_empty_common_prefix_preserves_original_word() {
     struct EmptyPrefixCompletion;
 
     impl Hooks for EmptyPrefixCompletion {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate::plain(b"alpha".to_vec()),
@@ -1995,7 +2103,11 @@ fn menu_complete_single_match_completes_without_starting_menu_state() {
     }
 
     impl Hooks for SingleCompletion {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.calls += 1;
             Some(CompletionResponse {
                 common_prefix: None,
@@ -2144,7 +2256,11 @@ fn completion_sort_removes_duplicate_replacements_even_when_display_differs() {
 fn completion_can_preserve_duplicate_replacements_with_distinct_display_text() {
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![
                     CompletionCandidate::new(b"same".to_vec(), Some("first label".to_string())),
@@ -2265,7 +2381,11 @@ fn menu_completion_preserves_ansi_c_tail_for_case_insensitive_prefix_match() {
     struct CaseInsensitiveCompletion;
 
     impl Hooks for CaseInsensitiveCompletion {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.word.as_slice(), b"safe-al");
             Some(CompletionResponse {
                 common_prefix: None,
@@ -2409,7 +2529,11 @@ fn insert_completions_does_not_mark_directories() {
 fn completion_dequotes_and_requotes_current_word() {
     struct OneCompletion;
     impl Hooks for OneCompletion {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert!(matches!(
                 request.context.word.as_slice(),
                 b"al" | b"foo bar"
@@ -2468,7 +2592,11 @@ fn quote_completion_hook_receives_completion_context_inside_quotes() {
     }
 
     impl Hooks for ContextQuoteHook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line.as_slice(), b"cat \"alp");
             assert_eq!(request.context.point, b"cat \"alp".len());
             assert_eq!(request.context.word_start, 4);
@@ -2522,7 +2650,11 @@ fn quote_completion_hook_can_quote_unquoted_filename_completions() {
     struct LegacyQuoteHook;
 
     impl Hooks for LegacyQuoteHook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![CompletionCandidate::plain(b"alpha file".to_vec())],
@@ -2779,7 +2911,11 @@ fn application_mark_symlinked_directories_override_controls_symlink_insertion() 
     }
 
     impl Hooks for Override {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![CompletionCandidate::with_file_kind(
                     b"link".to_vec(),
@@ -2849,7 +2985,11 @@ fn application_mark_symlinked_directories_override_controls_symlink_insertion() 
     // the symlink override disabled.
     struct RealDir;
     impl Hooks for RealDir {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![CompletionCandidate::directory(b"real".to_vec(), None)],
                 options: CompletionOptions {
@@ -2878,7 +3018,11 @@ fn application_mark_directories_override_controls_directory_listing_markers() {
     }
 
     impl Hooks for Override {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![self.candidate.clone()],
                 options: CompletionOptions {
@@ -3095,7 +3239,11 @@ fn filename_stat_path_rewrite_changes_classification_not_the_candidate() {
     }
 
     impl Hooks for StatPath {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![self.candidate.clone()],
                 options: CompletionOptions {
@@ -3225,7 +3373,11 @@ fn filename_stat_path_rewrite_does_not_change_dirnames_matches() {
     }
 
     impl Hooks for StatPath {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 options: CompletionOptions {
                     dirnames: true,
@@ -3459,8 +3611,12 @@ fn application_file_kinds_follow_surviving_rows_and_reject_replacement_edits() {
 
     struct Transform(OptionCompletion);
     impl Hooks for Transform {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
-            self.0.complete(request)
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.0.complete(request, editor)
         }
 
         fn filter_completion_candidates(
@@ -3794,7 +3950,11 @@ fn programmable_completion_options_filter_transform_and_display_only() {
 fn completion_variables_display_and_skip_completed_text() {
     struct AlpineCompletion;
     impl Hooks for AlpineCompletion {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![CompletionCandidate::plain(b"alpine".to_vec())],
@@ -3873,7 +4033,11 @@ fn completion_retry_inserts_unique_matches_but_only_lists_ambiguous_matches() {
         requests: Vec<(CompletionType, Vec<u8>)>,
     }
     impl Hooks for Dynamic {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             let context = request.context;
             self.requests.push((context.completion_type, context.key));
             let mut response = CompletionResponse::default();
@@ -3931,7 +4095,11 @@ fn completion_retry_vi_complete_consumes_but_never_primes() {
 
     struct Capture(Vec<CompletionType>);
     impl Hooks for Capture {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.0.push(request.context.completion_type);
             Some(CompletionResponse {
                 candidates: vec![
@@ -3987,7 +4155,11 @@ fn repeated_tab_lists_unmodified_directory_completions() {
 fn repeated_tab_uses_default_screen_size_when_terminal_reports_zero() {
     struct AlphaCompletion;
     impl Hooks for AlphaCompletion {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
@@ -4046,7 +4218,11 @@ fn complete_into_braces_uses_default_completion_fallbacks() {
 fn completion_prefix_display_length_abbreviates_common_prefix() {
     struct LongPrefixCompletion;
     impl Hooks for LongPrefixCompletion {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
@@ -4080,7 +4256,11 @@ fn completion_prefix_display_length_abbreviates_common_prefix() {
 fn filename_listing_renders_control_bytes_as_caret_notation() {
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
@@ -4153,7 +4333,11 @@ struct FilenameRewrite {
 }
 
 impl Hooks for FilenameRewrite {
-    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         self.response.clone()
     }
 
@@ -4372,7 +4556,11 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
             Some(b"application-only".to_vec())
         }
 
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.directories_only.then(|| CompletionResponse {
                 options: CompletionOptions {
                     dirnames: true,
@@ -4460,7 +4648,11 @@ fn filename_directory_rewrite_dequotes_reopened_filename_scope() {
             )
         }
 
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.application_contexts.push(request.context);
             Some(CompletionResponse {
                 options: CompletionOptions {
@@ -4771,7 +4963,11 @@ fn filename_directory_rewrite_respects_builtin_fallback() {
     }
 
     impl Hooks for RewriteDirectory {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.response.clone()
         }
 
@@ -4988,7 +5184,11 @@ fn filename_entry_rewrite_collision_tracks_filtered_and_duplicate_rows() {
         file_first: Option<bool>,
     }
     impl Hooks for RewriteFile {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 options: CompletionOptions {
                     default: true,
@@ -5075,7 +5275,11 @@ fn filename_entry_rewrite_hook_created_rows_fall_back_to_spelling_stats() {
         file_first: Option<bool>,
     }
     impl Hooks for Hook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 options: CompletionOptions {
                     default: true,
@@ -5185,12 +5389,20 @@ impl Hooks for FilenameLookupRewrite {
         self.application_word.clone()
     }
 
-    fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        request: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         self.context = Some(request.context);
         self.complete_response.clone()
     }
 
-    fn default_complete(&mut self, _: &CompletionRequest) -> Option<CompletionResponse> {
+    fn default_complete(
+        &mut self,
+        _: &CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         self.default_response.clone()
     }
 
@@ -5522,7 +5734,11 @@ fn export_completions_redraws_wrapped_prompt_without_erasing_records() {
 fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.word.as_slice(), b"al");
             Some(CompletionResponse {
                 common_prefix: None,
@@ -5567,7 +5783,11 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
 fn export_completions_sorts_before_deduplicating_replacements() {
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.word.as_slice(), b"al");
             Some(CompletionResponse {
                 common_prefix: None,
@@ -5605,7 +5825,11 @@ fn export_completions_sorts_before_deduplicating_replacements() {
 fn export_completions_reports_byte_offsets() {
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             assert_eq!(request.context.point, "é a".len());
             assert_eq!(request.context.word_start, "é ".len());
             assert_eq!(request.context.word_end, "é a".len());
@@ -5736,7 +5960,11 @@ fn completion_query_interrupt_preserves_suffix_for_next_read() {
 struct ManyCompletion;
 
 impl Hooks for ManyCompletion {
-    fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
         Some(CompletionResponse {
             common_prefix: None,
             candidates: [
@@ -5764,7 +5992,11 @@ fn completion_display_uses_editor_screen_size_override() {
     struct WidthHook(Option<usize>);
 
     impl Hooks for WidthHook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: vec![CompletionCandidate::plain(b"candidate".to_vec())],
                 ..Default::default()
@@ -5897,7 +6129,11 @@ fn a_private_use_character_in_a_completion_display_is_written_as_itself() {
     // its own bytes.
     struct Hook;
     impl Hooks for Hook {
-        fn complete(&mut self, _: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 common_prefix: None,
                 candidates: vec![
@@ -6031,7 +6267,11 @@ fn completion_picker_sees_default_sorted_deduplicated_candidates() {
     }
 
     impl Hooks for Picker {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"ccc".as_slice(), b"aaa", b"bbb", b"aaa"]
                     .into_iter()
@@ -6092,7 +6332,11 @@ fn completion_picker_respects_unsorted_and_duplicate_options() {
     }
 
     impl Hooks for Picker {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"ccc".as_slice(), b"aaa", b"bbb", b"aaa"]
                     .into_iter()
@@ -6144,8 +6388,12 @@ fn completion_picker_respects_unsorted_and_duplicate_options() {
 fn completion_picker_edits_supersede_selection_prefix_and_listing() {
     struct Picker(Option<usize>);
     impl Hooks for Picker {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
-            listing_candidates().complete(request)
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            listing_candidates().complete(request, editor)
         }
         fn select_completion_candidate(
             &mut self,
@@ -6188,9 +6436,13 @@ fn completion_picker_edits_supersede_selection_prefix_and_listing() {
 fn completion_picker_edit_clears_retry_even_when_point_returns() {
     struct Picker(Vec<CompletionType>);
     impl Hooks for Picker {
-        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             self.0.push(request.context.completion_type);
-            listing_candidates().complete(request)
+            listing_candidates().complete(request, editor)
         }
         fn select_completion_candidate(
             &mut self,
@@ -6226,7 +6478,11 @@ fn completion_picker_selection_inserts_exact_final_replacement() {
     struct SelectSecond;
 
     impl Hooks for SelectSecond {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"ccc".as_slice(), b"aaa", b"bbb"]
                     .into_iter()
@@ -6268,7 +6524,11 @@ fn completion_picker_selection_for_list_operation_uses_normal_insertion() {
     struct SelectFirst;
 
     impl Hooks for SelectFirst {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"bbb".as_slice(), b"aaa"]
                     .into_iter()
@@ -6326,7 +6586,11 @@ fn completion_picker_insertion_uses_filename_quoting_and_quote_hooks() {
     }
 
     impl Hooks for QuotedPicker {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"zz top".as_slice(), b"aa top"]
                     .into_iter()
@@ -6373,7 +6637,11 @@ fn completion_picker_insertion_uses_filename_quoting_and_quote_hooks() {
     struct FilenamePicker;
 
     impl Hooks for FilenamePicker {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"zz top".as_slice(), b"aa top"]
                     .into_iter()
@@ -6411,7 +6679,11 @@ fn completion_picker_none_keeps_display_hook_override() {
     }
 
     impl Hooks for DisplayOnlyPicker {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"bbb".as_slice(), b"aaa"]
                     .into_iter()
@@ -6479,7 +6751,11 @@ fn completion_picker_invalid_index_rings_bell_without_inserting() {
     }
 
     impl Hooks for InvalidPicker {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"aaa".as_slice(), b"bbb"]
                     .into_iter()
@@ -6559,7 +6835,11 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
     }
 
     impl Hooks for FilteredPicker {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"bbb".as_slice(), b"aaa", b"ccc", b"aaa"]
                     .into_iter()
@@ -6628,7 +6908,11 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
     }
 
     impl Hooks for DisplayOnlySkip {
-        fn complete(&mut self, _request: CompletionRequest) -> Option<CompletionResponse> {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
             Some(CompletionResponse {
                 candidates: [b"bbb".as_slice(), b"aaa"]
                     .into_iter()
@@ -6671,4 +6955,105 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
         ReadlineResult::Line(b"cmd ".to_vec())
     );
     assert_eq!(hooks.picker_calls, 0);
+}
+
+#[test]
+fn completion_provider_edits_consume_generation_before_fallback_and_filtering() {
+    struct Provider;
+    impl Hooks for Provider {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            assert_eq!(editor.snapshot().line, request.context.line);
+            match request.context.word.as_slice() {
+                b"a" => {
+                    editor.insert_text(b"b");
+                    None
+                }
+                b"ab" => None,
+                b"abc" => Some(CompletionResponse {
+                    options: CompletionOptions {
+                        bashdefault: true,
+                        default: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                _ => panic!("unexpected completion"),
+            }
+        }
+        fn default_complete(
+            &mut self,
+            request: &CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            match request.context.word.as_slice() {
+                b"ab" => {
+                    editor.insert_text(b"c");
+                    listing_candidates().complete(request.clone(), editor)
+                }
+                b"abc" => {
+                    editor.insert_text(b"d");
+                    None
+                }
+                _ => panic!("stale default"),
+            }
+        }
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            _: &mut Vec<CompletionCandidate>,
+        ) {
+            panic!("stale filter")
+        }
+    }
+    for command in [
+        "complete",
+        "possible-completions",
+        "menu-complete",
+        "complete-into-braces",
+        "export-completions",
+    ] {
+        assert_eq!(
+            completion_line(b"a\x0f\x0f", command, &mut Provider),
+            ReadlineResult::Line(b"abcd".to_vec()),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn completion_provider_feedback_and_configuration_preserve_fallback_and_insertion() {
+    struct Provider;
+    impl Hooks for Provider {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            editor
+                .bind_api()
+                .apply_line(r#""x": beginning-of-line"#)
+                .unwrap();
+            None
+        }
+        fn default_complete(
+            &mut self,
+            _: &CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            editor.ring_bell();
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"abc".to_vec())],
+                ..Default::default()
+            })
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\tx!\r".to_vec())]);
+    assert_eq!(
+        completion_line_with_inputrc_and_terminal("", terminal, &mut Provider),
+        ReadlineResult::Line(b"!abc ".to_vec())
+    );
 }

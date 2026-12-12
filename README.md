@@ -331,6 +331,12 @@ offsets. Each `apply_edit` queues one undo group. Edits apply in order when the
 hook returns, so another snapshot in the same hook still shows the original
 line, while `pre_input` sees edits from `pre_prompt`.
 
+For temporary feedback in these hooks, call `editor.set_message("Working… ")`
+then `editor.clear_message()` in a later hook to reveal the current prompt.
+The last message operation in each hook wins. A visible change redraws on
+return, even in `pre_input`, without editing the draft. Search feedback and
+completion prompts stay in front.
+
 Use `editor.save_prompt()` in any of these hooks to keep the application prompt
 as it was at hook entry. For example, save it in `pre_prompt`, set a temporary
 prompt, then call `editor.restore_prompt(saved)` on an idle tick. Restoration

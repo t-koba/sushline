@@ -183,12 +183,8 @@ where
         ends_at_wrap_boundary: bool,
     ) -> Option<(String, usize)> {
         if self.flag(BoolVariable::HorizontalScrollMode)
-            || state.line_is_hidden()
+            || !state.application_prompt_active()
             || state.display.message.is_some()
-            || state.numeric_arg.is_some()
-            || active_search_prompt(state).is_some()
-            || state.search.non_incremental_search.is_some()
-            || state.input.named_command.is_some()
             || state.prompt.visible().contains(['\n', '\r'])
             || output.contains(['\n', '\r'])
             || measured_rows != 0

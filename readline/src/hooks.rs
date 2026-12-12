@@ -612,6 +612,7 @@ pub struct StartupEditor<'a> {
     pub(crate) original_map: Option<KeyMapName>,
     pub(crate) edits: Vec<Edit>,
     pub(crate) prompt: Option<Prompt>,
+    pub(crate) message: Option<Option<Prompt>>,
     pub(crate) byte_count_limit: Option<NonZeroUsize>,
     pub(crate) history_before: Option<(usize, Option<usize>)>,
     pub(crate) runtime: ActiveReadConfiguration<'a>,
@@ -648,10 +649,23 @@ impl<'a> StartupEditor<'a> {
     }
 
     /// Replace the prompt for the first render in [`Hooks::pre_prompt`].
-    /// In [`Hooks::pre_input`], the replacement appears with a queued edit
+    /// In [`Hooks::pre_input`], the replacement appears with an edit or message change
     /// or on the next normal redraw. Idle replacements request redisplay immediately.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
+    }
+
+    /// Queue temporary feedback in place of the prompt, without editing the line.
+    /// Only the final message change in this hook requests redisplay, even in
+    /// [`Hooks::pre_input`]. Search and completion prompts take precedence.
+    pub fn set_message(&mut self, text: &str) {
+        self.message = Some(Some(Prompt::new(text)));
+    }
+
+    /// Remove the message to reveal the current application prompt. Clearing
+    /// an absent message does not trigger redisplay.
+    pub fn clear_message(&mut self) {
+        self.message = Some(None);
     }
 
     /// Save the application prompt at hook entry, ignoring queued replacements.
@@ -916,7 +930,8 @@ pub trait Hooks {
     fn pre_prompt(&mut self, _editor: &mut StartupEditor<'_>) {}
 
     /// Runs once after the prompt is shown, before macro replay or terminal
-    /// input. Edits trigger redisplay; a prompt replacement alone does not.
+    /// input. Edits and message changes trigger redisplay; replacing only the
+    /// application prompt does not.
     fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {}
 
     /// Performs application-owned whole-line expansion when `shell-expand-line`

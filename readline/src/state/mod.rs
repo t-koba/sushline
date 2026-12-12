@@ -133,6 +133,10 @@ pub(crate) fn shifted_history_index(index: Option<usize>, removed: usize) -> Opt
 }
 
 impl EditorState {
+    pub(crate) fn application_prompt_active(&self) -> bool {
+        !self.line_is_hidden() && self.search.reverse_search.is_none() && self.numeric_arg.is_none()
+    }
+
     pub(crate) fn line_is_hidden(&self) -> bool {
         self.search.non_incremental_search.is_some() || self.input.named_command.is_some()
     }

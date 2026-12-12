@@ -470,6 +470,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 original_map: None,
                 edits: Vec::new(),
                 prompt: None,
+                message: None,
                 byte_count_limit: None,
                 history_before: None,
                 runtime: self.active_read_configuration(),
@@ -481,6 +482,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         let crate::StartupEditor {
             edits,
             prompt,
+            message,
             byte_count_limit,
             history_before,
             ..
@@ -491,7 +493,13 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         if let Some(limit) = byte_count_limit {
             state.set_exact_byte_count_limit(limit);
         }
-        let render = !edits.is_empty() || (!defer_prompt && prompt.is_some());
+        let mut render = !edits.is_empty() || (!defer_prompt && prompt.is_some());
+        if let Some(message) = message
+            && message != state.display.message
+        {
+            state.display.message = message;
+            render |= state.application_prompt_active();
+        }
         if let Some(prompt) = prompt {
             state.prompt = prompt;
         }

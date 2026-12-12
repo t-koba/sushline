@@ -3503,6 +3503,81 @@ fn application_message_does_not_hide_search_feedback() {
 }
 
 #[test]
+fn hook_messages_redraw_only_on_visible_changes_and_preserve_the_draft() {
+    struct Status(Option<&'static str>);
+    impl Hooks for Status {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"ab".to_vec()),
+                point: Some(1),
+                mark: Some(Some(0)),
+            });
+            editor.set_message("starting> ");
+        }
+
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.set_prompt(Prompt::new("new> "));
+            editor.clear_message();
+        }
+
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            match self.0 {
+                Some(text) => editor.set_message(text),
+                None => editor.clear_message(),
+            }
+        }
+    }
+
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = Status(None);
+    let mut read = editor
+        .start_read_line(Prompt::new("old> "), &mut hooks)
+        .unwrap();
+    let initial = std::mem::take(&mut *output.lock().unwrap());
+    assert_eq!(initial.matches("starting> ab").count(), 1);
+    assert!(!initial.contains("old> "));
+    assert!(initial.contains("new> ab"));
+    let undo = read.snapshot().unwrap().undo_list.to_vec();
+    let mut tick = |message| {
+        hooks.0 = message;
+        output.lock().unwrap().clear();
+        std::thread::sleep(read.next_timeout().unwrap());
+        assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+        std::mem::take(&mut *output.lock().unwrap())
+    };
+    assert!(tick(None).is_empty());
+    assert!(tick(Some("busy> ")).contains("busy> ab"));
+    assert!(tick(Some("busy> ")).is_empty());
+    assert!(tick(None).contains("new> ab"));
+    let draft = read.snapshot().unwrap();
+    assert_eq!((draft.point, draft.mark), (1, Some(0)));
+    assert_eq!(draft.undo_list, undo);
+    assert_eq!(
+        read.feed(bytes(b"X\x12"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    hooks.0 = Some("ready> ");
+    output.lock().unwrap().clear();
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert!(output.lock().unwrap().is_empty());
+    assert_eq!(
+        read.feed(bytes(b"\x07"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert!(output.lock().unwrap().contains("ready> aXb"));
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"aXb".to_vec()))
+    );
+}
+
+#[test]
 fn startup_and_idle_hooks_restore_the_prompt_without_rewinding_the_draft() {
     struct Swap(Option<SavedPrompt>);
     impl Hooks for Swap {
@@ -3513,6 +3588,8 @@ fn startup_and_idle_hooks_restore_the_prompt_without_rewinding_the_draft() {
 
         fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             editor.restore_prompt(self.0.take().unwrap());
+            editor.set_message("discarded");
+            editor.clear_message();
             self.0 = Some(editor.save_prompt());
         }
 

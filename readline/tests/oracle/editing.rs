@@ -17285,6 +17285,32 @@ fn bash_readline_and_sushline_ctrl_w_measured_separators_and_no_match() {
     }
 }
 
+// Even for ASCII queries, bytewise search in the C locale handles NUL
+// differently. These fixtures measure the multibyte search path.
+fn utf8_nul_search_outputs(
+    keys: &[u8],
+    inputrc: &str,
+    history: &[&str],
+) -> [(&'static str, String); 2] {
+    let env = [("LC_ALL", "C.UTF-8")];
+    let size = portable_pty::PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    [
+        (
+            "Bash",
+            run_bash_readline_with_size_and_env(keys, inputrc, history, size, &env),
+        ),
+        (
+            "Sushline",
+            run_sushline_harness_with_inputrc_and_history_and_env(keys, inputrc, history, &env),
+        ),
+    ]
+}
+
 /// An unquoted NUL freezes the incremental-search query on the measured
 /// Readline 8.3 host: the selected line and query stay as they were, later
 /// printable bytes are ignored, and a failed freeze rings for each ignored
@@ -17336,16 +17362,7 @@ fn bash_readline_and_sushline_freeze_search_query_on_nul() {
             false,
         ),
     ] {
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(keys, "", &["alpha", "abc"]),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(keys, "", &["alpha", "abc"]),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(keys, "", &["alpha", "abc"]) {
             let context = format!("{editor} {name} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -17420,16 +17437,7 @@ fn bash_readline_and_sushline_nul_freeze_uses_match_end_and_empty_query_point() 
             false,
         ),
     ] {
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(keys, "", history),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(keys, "", history),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(keys, "", history) {
             let context = format!("{editor} {name} keys={keys:?} history={history:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -17549,16 +17557,12 @@ fn bash_readline_and_sushline_freeze_all_following_search_input() {
             Some("abd"),
         ),
     ] {
+        let [(_, bash), (_, sushline)] = utf8_nul_search_outputs(keys, "", history);
         for (editor, output, accepted, expected_bells) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(keys, "", history),
-                bash_accepted,
-                bells,
-            ),
+            ("Bash", bash, bash_accepted, bells),
             (
                 "Sushline",
-                run_sushline_harness_with_inputrc_and_history(keys, "", history),
+                sushline,
                 sushline_accepted,
                 // The ESC terminate-without-execute path already rings once
                 // in Sushline and twice in GNU before the NUL freeze; this
@@ -19656,16 +19660,7 @@ fn bash_readline_and_sushline_apply_cursor_commands_after_nul_freeze() {
             Some("zQzabc zz"),
         ),
     ] {
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(keys, "", history),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(keys, "", history),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(keys, "", history) {
             let context = format!("{editor} {name} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -20240,16 +20235,7 @@ fn bash_readline_and_sushline_apply_more_key_sequences_after_search_nul_freeze()
         let mut keys = b"\x12abc\x00".to_vec();
         keys.extend_from_slice(seq);
         keys.extend_from_slice(b"X\r\r");
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(&keys, "", history),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(&keys, "", history),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(&keys, "", history) {
             let context = format!("{name} {editor} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -20280,16 +20266,7 @@ fn bash_readline_and_sushline_apply_bound_actions_after_search_nul_freeze() {
             Some("Xabc"),
         ),
     ] {
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(keys, inputrc, history),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(keys, inputrc, history),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(keys, inputrc, history) {
             let context = format!("{name} {editor} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -20316,16 +20293,7 @@ fn bash_readline_and_sushline_apply_arrow_keys_after_search_nul_freeze() {
         let mut keys = b"\x12abc\x00".to_vec();
         keys.extend_from_slice(seq);
         keys.extend_from_slice(b"X\r\r");
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(&keys, "", history),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(&keys, "", history),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(&keys, "", history) {
             let context = format!("{name} {editor} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -20360,16 +20328,7 @@ fn bash_readline_and_sushline_apply_control_commands_after_search_nul_freeze() {
     ] {
         let mut keys = b"\x12abc\x00".to_vec();
         keys.extend_from_slice(&[control, b'X', b'\r', b'\r']);
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(&keys, "", &["abc", "abd"]),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(&keys, "", &["abc", "abd"]),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(&keys, "", &["abc", "abd"]) {
             let context = format!("{name} {editor} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -20400,16 +20359,7 @@ fn bash_readline_and_sushline_apply_control_prefixes_after_search_nul_freeze() {
         let mut keys = b"\x12abc\x00".to_vec();
         keys.extend_from_slice(seq);
         keys.extend_from_slice(b"Y\r\r");
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(&keys, "", &["abc", "abd"]),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(&keys, "", &["abc", "abd"]),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(&keys, "", &["abc", "abd"]) {
             let context = format!("{name} {editor} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");
@@ -20448,16 +20398,7 @@ fn bash_readline_and_sushline_decode_multibyte_char_search_after_search_nul_free
         let mut keys = b"\x12a\x00\x1d".to_vec();
         keys.extend_from_slice(target);
         keys.extend_from_slice(b"Y\r\r");
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_bindings_and_history(&keys, "", history),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history(&keys, "", history),
-            ),
-        ] {
+        for (editor, output) in utf8_nul_search_outputs(&keys, "", history) {
             let context = format!("{name} {editor} keys={keys:?}: {output:?}");
             assert_eq!(bell_count(&output), bells, "{context}");
             assert_eq!(accepted_line(&output).as_deref(), accepted, "{context}");

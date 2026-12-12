@@ -2339,7 +2339,7 @@ fn disabled_or_ignored_line_hint_keeps_default_output() {
 struct AcceptLineHint(Option<Edit>);
 
 impl Hooks for AcceptLineHint {
-    fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+    fn named_command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         vec![b"take-hint".to_vec()]
     }
 
@@ -2544,7 +2544,7 @@ fn line_hint_is_discarded_after_source_changes_even_if_the_line_is_restored() {
     struct RestoreSource;
 
     impl Hooks for RestoreSource {
-        fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+        fn named_command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
             vec![b"restore-source".to_vec()]
         }
 

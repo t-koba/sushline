@@ -459,7 +459,7 @@ fn named_command_preserves_argument_and_reports_its_invocation_key() {
     }
 
     impl Hooks for Probe {
-        fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+        fn named_command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
             vec![b"ask".to_vec()]
         }
 

@@ -224,15 +224,21 @@ where
         key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        let word_breaks = self.completion_word_breaks(hooks);
-        let prefix = {
+        let (prefix, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            let word_breaks = hooks
+                .completion_word_breaks(editor)
+                .unwrap_or_else(|| b" \t\n".to_vec());
+            let state_ref = editor.state;
             let mut is_quoted = |line: &[u8], byte_index: usize| {
-                hooks.completion_word_break_is_quoted(line, byte_index)
+                hooks.completion_word_break_is_quoted(line, byte_index, editor)
             };
-            state
+            state_ref
                 .buffer
                 .word_before_point_with_quoted_breaks(Some(&word_breaks), &mut is_quoted)
-        };
+        })?;
+        if edited {
+            return Ok(());
+        }
         if prefix.is_empty() {
             return Ok(());
         }

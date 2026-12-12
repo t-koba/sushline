@@ -22,7 +22,9 @@ where
         key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        let mut edit = self.completion_edit(state, hooks);
+        let Some(mut edit) = self.completion_edit(state, hooks)? else {
+            return Ok(());
+        };
         let Some(mut response) = self.generate_completion_response(
             state,
             key,

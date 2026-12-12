@@ -3296,12 +3296,17 @@ where
                 .filter(|name| name.starts_with(&prefix))
                 .map(<[u8]>::to_vec)
                 .collect();
-        candidates.extend(
+        let (named, edited) = self.completion_hook(state, hooks, |hooks, editor| {
             hooks
-                .named_command_names()
+                .named_command_names(editor)
                 .into_iter()
-                .filter(|name| name.starts_with(&prefix)),
-        );
+                .filter(|name| name.starts_with(&prefix))
+                .collect::<Vec<_>>()
+        })?;
+        if edited {
+            return Ok(());
+        }
+        candidates.extend(named);
         // GNU rings once for a completion with no candidate, as ordinary
         // completion does. An empty query has every name as a candidate, so
         // it stays silent.

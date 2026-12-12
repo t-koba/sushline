@@ -40,11 +40,12 @@ pub(super) fn complete_commands_bytes(word: &[u8]) -> CompletionResponse {
 pub(crate) fn complete_commands_with_hooks_bytes(
     word: &[u8],
     hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
 ) -> CompletionResponse {
     let mut response = complete_commands_bytes(word);
     response.candidates.extend(
         hooks
-            .command_names()
+            .command_names(editor)
             .into_iter()
             .filter(|name| name.starts_with(word))
             .map(CompletionCandidate::plain),
@@ -52,11 +53,15 @@ pub(crate) fn complete_commands_with_hooks_bytes(
     response
 }
 
-pub(super) fn complete_variables(word: &[u8], hooks: &mut impl Hooks) -> CompletionResponse {
+pub(super) fn complete_variables(
+    word: &[u8],
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
+) -> CompletionResponse {
     let has_sigil = word.first() == Some(&b'$');
     let prefix = word.strip_prefix(b"$").unwrap_or(word);
     let candidates = hooks
-        .variable_names()
+        .variable_names(editor)
         .into_iter()
         .filter(|name| name.starts_with(prefix))
         .map(|name| {
@@ -77,7 +82,11 @@ pub(super) fn complete_variables(word: &[u8], hooks: &mut impl Hooks) -> Complet
     }
 }
 
-pub(super) fn complete_users(word: &[u8], hooks: &mut impl Hooks) -> CompletionResponse {
+pub(super) fn complete_users(
+    word: &[u8],
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
+) -> CompletionResponse {
     let prefix = word.strip_prefix(b"~").unwrap_or(word);
     let mut names = Vec::new();
     if let Ok(passwd) = fs::read("/etc/passwd") {
@@ -88,7 +97,7 @@ pub(super) fn complete_users(word: &[u8], hooks: &mut impl Hooks) -> CompletionR
         }
     }
     names.extend(system_user_names_bytes());
-    names.extend(hooks.user_names());
+    names.extend(hooks.user_names(editor));
     let candidates = prefixed_byte_candidates(names, prefix, |name| join_user_completion(&name));
     CompletionResponse {
         common_prefix: None,
@@ -101,7 +110,11 @@ pub(super) fn complete_users(word: &[u8], hooks: &mut impl Hooks) -> CompletionR
     }
 }
 
-pub(super) fn complete_hosts(word: &[u8], hooks: &mut impl Hooks) -> CompletionResponse {
+pub(super) fn complete_hosts(
+    word: &[u8],
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
+) -> CompletionResponse {
     let prefix = word.strip_prefix(b"@").unwrap_or(word);
     let mut hosts = Vec::new();
     if let Ok(hosts_source) = fs::read("/etc/hosts") {
@@ -116,7 +129,7 @@ pub(super) fn complete_hosts(word: &[u8], hooks: &mut impl Hooks) -> CompletionR
     }
     hosts.extend(system_host_names_bytes());
     hosts.extend(known_host_names_bytes());
-    hosts.extend(hooks.host_names());
+    hosts.extend(hooks.host_names(editor));
     let candidates = prefixed_byte_candidates(hosts, prefix, |name| name);
     CompletionResponse {
         common_prefix: None,

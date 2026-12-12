@@ -384,11 +384,16 @@ where
             _ => {
                 // A name offered by the embedder for M-x completion must be
                 // executable; built-in names are resolved before this arm.
-                if hooks
-                    .named_command_names()
-                    .iter()
-                    .any(|name| name.as_slice() == command.as_bytes())
-                {
+                let (found, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    hooks
+                        .named_command_names(editor)
+                        .iter()
+                        .any(|name| name.as_slice() == command.as_bytes())
+                })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                if found {
                     return self.apply_application_command(state, command, application_key, hooks);
                 }
                 self.ding()?;

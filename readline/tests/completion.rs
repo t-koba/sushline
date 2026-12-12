@@ -149,7 +149,7 @@ fn completion_retains_only_the_immediately_preceding_configured_break() {
     }
 
     impl Hooks for Capture<'_> {
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(self.breaks.to_vec())
         }
 
@@ -437,7 +437,7 @@ fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
     struct Capture(Option<CompletionContext>);
 
     impl Hooks for Capture {
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" ".to_vec())
         }
 
@@ -454,11 +454,16 @@ fn application_can_keep_a_raw_quoted_break_inside_completion_word() {
     struct CaretCapture(Option<CompletionContext>);
 
     impl Hooks for CaretCapture {
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" ".to_vec())
         }
 
-        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+        fn completion_word_break_is_quoted(
+            &mut self,
+            line: &[u8],
+            byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
             assert_eq!(line.get(byte_index), Some(&b' '));
             byte_index > 0 && line[byte_index - 1] == b'^'
         }
@@ -502,7 +507,7 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
     }
 
     impl Hooks for Capture {
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" ".to_vec())
         }
 
@@ -524,7 +529,12 @@ fn application_quote_state_supplies_raw_byte_ranges_and_metadata() {
             ))
         }
 
-        fn completion_word_break_is_quoted(&mut self, _line: &[u8], _byte_index: usize) -> bool {
+        fn completion_word_break_is_quoted(
+            &mut self,
+            _line: &[u8],
+            _byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
             self.legacy_break_queries += 1;
             false
         }
@@ -666,7 +676,7 @@ fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook(
     }
 
     impl Hooks for Capture {
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" ".to_vec())
         }
 
@@ -686,7 +696,12 @@ fn invalid_application_quote_state_falls_back_to_existing_parser_and_break_hook(
             ))
         }
 
-        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+        fn completion_word_break_is_quoted(
+            &mut self,
+            line: &[u8],
+            byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
             self.legacy_break_queries += 1;
             byte_index == 13 && line.get(byte_index) == Some(&b' ')
         }
@@ -740,7 +755,12 @@ fn application_quote_state_does_not_change_dynamic_history_completion() {
             Some(CompletionQuoteState::new(Vec::new(), Some('^'), true))
         }
 
-        fn completion_word_break_is_quoted(&mut self, _line: &[u8], _byte_index: usize) -> bool {
+        fn completion_word_break_is_quoted(
+            &mut self,
+            _line: &[u8],
+            _byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
             self.break_queries += 1;
             false
         }
@@ -4073,7 +4093,7 @@ fn variable_completion_uses_hook_names_with_original_word() {
             Some(b"$SUSH_O".to_vec())
         }
 
-        fn variable_names(&mut self) -> Vec<Vec<u8>> {
+        fn variable_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
             vec![b"SUSH_LOCAL".to_vec(), b"SUSH_OTHER".to_vec()]
         }
     }
@@ -4092,6 +4112,70 @@ fn variable_completion_uses_hook_names_with_original_word() {
         result,
         ReadlineResult::Line("$SUSH_LOCAL ".as_bytes().to_vec())
     );
+}
+
+#[test]
+fn variable_names_edit_cancels_completion() {
+    struct EditingVariableHook {
+        edited: bool,
+    }
+    impl Hooks for EditingVariableHook {
+        fn variable_names(&mut self, editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
+            self.edited = true;
+            editor.insert_text(b"!");
+            vec![b"SUSH_LOCAL".to_vec()]
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"$SU".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingVariableHook { edited: false };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": complete-variable")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"$SU!".to_vec()));
+}
+
+#[test]
+fn completion_word_breaks_edit_cancels_completion() {
+    struct EditingBreaksHook {
+        edited: bool,
+    }
+    impl Hooks for EditingBreaksHook {
+        fn completion_word_breaks(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            self.edited = true;
+            editor.insert_text(b"!");
+            None
+        }
+
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"al".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingBreaksHook { edited: false };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": complete").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
 }
 
 #[test]

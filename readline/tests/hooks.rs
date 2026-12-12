@@ -608,11 +608,16 @@ fn dynamic_history_uses_application_quoted_break_predicate() {
     }
 
     impl Hooks for QuotedBreakFilter {
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" ".to_vec())
         }
 
-        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+        fn completion_word_break_is_quoted(
+            &mut self,
+            line: &[u8],
+            byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
             assert_eq!(line.get(byte_index), Some(&b' '));
             byte_index > 0 && line[byte_index - 1] == b'^'
         }
@@ -658,11 +663,16 @@ fn spell_correction_uses_application_quoted_break_predicate() {
     }
 
     impl Hooks for QuotedBreakSpellCorrection {
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" ".to_vec())
         }
 
-        fn completion_word_break_is_quoted(&mut self, line: &[u8], byte_index: usize) -> bool {
+        fn completion_word_break_is_quoted(
+            &mut self,
+            line: &[u8],
+            byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
             assert_eq!(line.get(byte_index), Some(&b' '));
             byte_index > 0 && line[byte_index - 1] == b'^'
         }

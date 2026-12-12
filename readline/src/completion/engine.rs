@@ -191,7 +191,9 @@ where
             return Ok(());
         }
 
-        let mut edit = self.completion_edit(state, hooks);
+        let Some(mut edit) = self.completion_edit(state, hooks)? else {
+            return Ok(());
+        };
         // GNU reports '?' on retry, but the command (including picker policy)
         // remains complete, not possible-completions.
         let provider_mode = if retry {
@@ -328,7 +330,9 @@ where
             return Ok(());
         }
 
-        let mut edit = self.completion_edit(state, hooks);
+        let Some(mut edit) = self.completion_edit(state, hooks)? else {
+            return Ok(());
+        };
         let Some(response) = self.completion_response(
             state,
             command_key.unwrap_or_default(),
@@ -606,21 +610,37 @@ where
     }
 
     pub(super) fn completion_edit(
-        &self,
+        &mut self,
+        state: &mut EditorState,
+        hooks: &mut impl Hooks,
+    ) -> Result<Option<CompletionEdit>, ReadlineError> {
+        let vi_command = matches!(self.keymap.current_builtin(), KeyMapName::ViCommand);
+        let (edit, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            let state_ref = editor.state;
+            Self::build_completion_edit(state_ref, hooks, editor, vi_command)
+        })?;
+        Ok((!edited).then_some(edit))
+    }
+
+    fn build_completion_edit(
         state: &EditorState,
         hooks: &mut impl Hooks,
+        editor: &mut crate::HookEditor<'_>,
+        vi_command: bool,
     ) -> CompletionEdit {
         let line = state.buffer.as_bytes();
         let point = state.buffer.byte_point();
         let quote_state = hooks
             .completion_quote_state(line, point)
             .filter(|quote_state| quote_state.is_valid_for_line(line.len()));
-        let word_breaks = self.completion_word_breaks(hooks);
+        let word_breaks = hooks
+            .completion_word_breaks(editor)
+            .unwrap_or_else(|| b" \t\n".to_vec());
         let quote_chars = hooks.completion_quote_characters();
         let special_prefixes = hooks.completion_special_prefixes();
         let mut is_quoted = |line: &[u8], byte_index: usize| {
             quote_state.as_ref().map_or_else(
-                || hooks.completion_word_break_is_quoted(line, byte_index),
+                || hooks.completion_word_break_is_quoted(line, byte_index, editor),
                 |quote_state| quote_state.is_quoted_at(byte_index),
             )
         };
@@ -629,7 +649,7 @@ where
             &word_breaks,
             quote_chars.as_deref(),
             special_prefixes.as_deref().unwrap_or_default(),
-            matches!(self.keymap.current_builtin(), KeyMapName::ViCommand),
+            vi_command,
             &mut is_quoted,
         );
         if let Some(quote_state) = quote_state {
@@ -643,12 +663,6 @@ where
 
     pub(super) fn filename_options(&self) -> FilenameOptions {
         FilenameOptions::from_variables(&self.variables)
-    }
-
-    pub(crate) fn completion_word_breaks(&self, hooks: &mut impl Hooks) -> Vec<u8> {
-        hooks
-            .completion_word_breaks()
-            .unwrap_or_else(|| b" \t\n".to_vec())
     }
 
     pub(crate) fn editing_word_breaks(&self, hooks: &mut impl Hooks) -> Option<String> {
@@ -671,13 +685,31 @@ where
         let mut builtin_filenames = false;
         let response = match kind {
             CompletionType::Command | CompletionType::PossibleCommandCompletions => {
-                complete_commands_with_hooks_bytes(original_word, hooks)
+                let (response, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    complete_commands_with_hooks_bytes(original_word, hooks, editor)
+                })?;
+                if edited {
+                    return Ok(None);
+                }
+                response
             }
             CompletionType::Username | CompletionType::PossibleUsernameCompletions => {
-                complete_users(original_word, hooks)
+                let (response, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    complete_users(original_word, hooks, editor)
+                })?;
+                if edited {
+                    return Ok(None);
+                }
+                response
             }
             CompletionType::Variable | CompletionType::PossibleVariableCompletions => {
-                complete_variables(original_word, hooks)
+                let (response, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    complete_variables(original_word, hooks, editor)
+                })?;
+                if edited {
+                    return Ok(None);
+                }
+                response
             }
             CompletionType::Filename
             | CompletionType::PossibleFilenameCompletions
@@ -734,7 +766,13 @@ where
                 }
             }
             CompletionType::Hostname | CompletionType::PossibleHostnameCompletions => {
-                complete_hosts(original_word, hooks)
+                let (response, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    complete_hosts(original_word, hooks, editor)
+                })?;
+                if edited {
+                    return Ok(None);
+                }
+                response
             }
             CompletionType::DynamicHistory => CompletionResponse::default(),
             CompletionType::ViComplete => unreachable!("vi-complete is normalized before dispatch"),

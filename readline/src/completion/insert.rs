@@ -644,7 +644,9 @@ where
         key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
-        let mut edit = self.completion_edit(state, hooks);
+        let Some(mut edit) = self.completion_edit(state, hooks)? else {
+            return Ok(());
+        };
         let Some(response) =
             self.completion_response(state, key, CompletionType::Complete, &mut edit, hooks)?
         else {

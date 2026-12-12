@@ -1576,7 +1576,9 @@ pub trait Hooks {
 
     /// Returns application command names when command-name completion builds
     /// candidates for a new completion request.
-    fn command_names(&mut self) -> Vec<Vec<u8>> {
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
+    fn command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
@@ -1584,33 +1586,44 @@ pub trait Hooks {
     /// `execute-named-command` prompt and when the user submits that prompt to
     /// resolve an application name. Submitting an exact match executes it
     /// through `Hooks::on_command`, like an application-command binding.
-    /// Built-in names take precedence and unknown names still ring.
-    fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+    /// Built-in names take precedence and unknown names still ring. Called
+    /// during completion or command-name resolution inside a read; explicit
+    /// draft edits cancel the surrounding operation; feedback and
+    /// configuration do not.
+    fn named_command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
     /// Returns user names when username completion builds candidates for a new
     /// completion request.
-    fn user_names(&mut self) -> Vec<Vec<u8>> {
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
+    fn user_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
     /// Returns host names when hostname completion builds candidates for a new
     /// completion request.
-    fn host_names(&mut self) -> Vec<Vec<u8>> {
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
+    fn host_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
     /// Returns variable names when variable completion builds candidates for a
     /// new completion request.
-    fn variable_names(&mut self) -> Vec<Vec<u8>> {
+    /// Called during completion inside a read; explicit draft edits cancel
+    /// the surrounding completion operation; feedback and configuration do not.
+    fn variable_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
     /// Returns completion word-break bytes while building a regular or
     /// dynamic-history completion word, or the word for `spell-correct-word`.
-    /// `None` uses space, tab, and newline.
-    fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+    /// `None` uses space, tab, and newline. Called inside a read; explicit
+    /// draft edits cancel the surrounding completion or command; feedback
+    /// and configuration do not.
+    fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         None
     }
 
@@ -1684,7 +1697,14 @@ pub trait Hooks {
     /// behavior. A valid [`Self::completion_quote_state`] replaces these
     /// answers for ordinary completion word selection; this callback remains
     /// active for dynamic-history and other paths that do not request that state.
-    fn completion_word_break_is_quoted(&mut self, _line: &[u8], _byte_index: usize) -> bool {
+    /// Called inside a read; explicit draft edits cancel the surrounding
+    /// completion or command; feedback and configuration do not.
+    fn completion_word_break_is_quoted(
+        &mut self,
+        _line: &[u8],
+        _byte_index: usize,
+        _editor: &mut HookEditor<'_>,
+    ) -> bool {
         false
     }
 

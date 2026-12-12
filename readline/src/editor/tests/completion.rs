@@ -464,19 +464,23 @@ fn default_completion_leaves_application_context_to_hook() {
 fn command_completion_gets_application_language_words_from_hooks() {
     struct CommandHook;
     impl Hooks for CommandHook {
-        fn command_names(&mut self) -> Vec<Vec<u8>> {
+        fn command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
             vec![b"while".to_vec(), b"echo".to_vec()]
         }
     }
     let mut hooks = CommandHook;
-    let response = complete_commands_with_hooks_bytes(b"wh", &mut hooks);
+    let response = crate::hooks::with_detached_hook_editor(|editor| {
+        complete_commands_with_hooks_bytes(b"wh", &mut hooks, editor)
+    });
     assert!(
         response
             .candidates
             .iter()
             .any(|candidate| candidate.replacement.as_slice() == b"while")
     );
-    let response = complete_commands_with_hooks_bytes(b"ech", &mut hooks);
+    let response = crate::hooks::with_detached_hook_editor(|editor| {
+        complete_commands_with_hooks_bytes(b"ech", &mut hooks, editor)
+    });
     assert!(
         response
             .candidates
@@ -489,7 +493,7 @@ fn command_completion_gets_application_language_words_from_hooks() {
 fn named_command_completion_uses_embedder_supplied_names() {
     struct AppCommands;
     impl Hooks for AppCommands {
-        fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+        fn named_command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
             let names: [&[u8]; 2] = [b"app-alpha", b"app-alpine"];
             names.iter().map(|name| name.to_vec()).collect()
         }
@@ -526,7 +530,7 @@ fn named_command_completion_then_embedder_execution() {
     }
 
     impl Hooks for NamedApplicationHook {
-        fn named_command_names(&mut self) -> Vec<Vec<u8>> {
+        fn named_command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
             vec![b"app-insert-X".to_vec()]
         }
 
@@ -1252,7 +1256,7 @@ fn windows_paths_complete_repeatedly_through_editor_with_shell_escapes() {
             self.defaults.push(request.context.word.clone());
             None
         }
-        fn completion_word_breaks(&mut self) -> Option<Vec<u8>> {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             Some(b" \t\n&".to_vec())
         }
         fn quote_completion(

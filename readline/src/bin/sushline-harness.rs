@@ -58,7 +58,7 @@ impl Hooks for HarnessApplication {
         Some(to.into_encoded_bytes())
     }
 
-    fn command_names(&mut self) -> Vec<Vec<u8>> {
+    fn command_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         let mut names = vec![b"echo".to_vec()];
         for dir in std::env::var_os("PATH")
             .into_iter()
@@ -81,7 +81,7 @@ impl Hooks for HarnessApplication {
         names
     }
 
-    fn variable_names(&mut self) -> Vec<Vec<u8>> {
+    fn variable_names(&mut self, _editor: &mut HookEditor<'_>) -> Vec<Vec<u8>> {
         environment_variable_names(std::env::vars_os())
     }
 

@@ -112,18 +112,31 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
     sushline.env("LC_ALL", "C");
     sushline.env("SUSHLINE_PROMPT", prompt);
     sushline.env("SUSHLINE_PROMPT_SHELL_ESCAPES", "1");
-    sushline.env("SUSHLINE_HISTORY", format!("{short_entry}\n{long_entry}"));
-    let sushline_steps = [("$ ", b"\x1b[A\x1b[A".as_slice())];
+    sushline.env("SUSHLINE_HISTORY", "");
+    sushline.env("SUSHLINE_READS", "3");
+    let sushline_steps = [
+        ("$ ", short_command.as_bytes()),
+        ("$ ", long_command.as_bytes()),
+        ("$ ", b"\x1b[A\x1b[A".as_slice()),
+    ];
     let sushline_output = run_pty_steps_until_screen_row(
         sushline,
         &sushline_steps,
         "White green $ true 1",
         b"\r",
         &[],
-        "SUSHLINE_ACCEPTED:",
+        "SUSHLINE_ACCEPTED_3:",
     );
     assert!(
-        sushline_output.contains("SUSHLINE_ACCEPTED:true 1"),
+        sushline_output.contains("SUSHLINE_ACCEPTED_1:true 1"),
+        "{sushline_output}"
+    );
+    assert!(
+        sushline_output.contains(&format!("SUSHLINE_ACCEPTED_2:{long_entry}")),
+        "{sushline_output}"
+    );
+    assert!(
+        sushline_output.contains("SUSHLINE_ACCEPTED_3:true 1"),
         "{sushline_output}"
     );
 }

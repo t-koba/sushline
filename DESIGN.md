@@ -256,7 +256,10 @@ cutoff. After each hook, the editor reconciles active-read configuration,
 installs any replacement prompt and applies each queued `Edit` as one undo
 group. The initial render includes all `pre_prompt` changes. `pre_input` runs
 after that display but before macro replay or input. Its edits trigger a redraw;
-`set_prompt` alone waits for the next normal redraw (typically the first key).
+a prompt change alone waits for the next normal redraw (typically the first key).
+Startup and idle hooks capture `SavedPrompt` on demand from the borrowed
+hook-entry state. `restore_prompt` uses the same pending replacement as
+`set_prompt`, so only the last prompt change in each hook takes effect.
 The measured GNU Readline 8.3 patchlevel 6 replacement bytes with
 source SHA-256
 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` are

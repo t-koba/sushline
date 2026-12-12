@@ -8,8 +8,8 @@ use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
     Config, Edit, EditingMode, Editor, EventEditor, HighlightSpan, History, Hooks, InputrcPath,
     KeyMapName, LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags,
-    ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState,
-    SigintPolicy, StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
+    ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedPrompt,
+    SavedReadLineState, SigintPolicy, StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -3500,6 +3500,61 @@ fn application_message_does_not_hide_search_feedback() {
         read.clear_message().unwrap();
         assert!(output.lock().unwrap().ends_with("> "));
     }
+}
+
+#[test]
+fn startup_and_idle_hooks_restore_the_prompt_without_rewinding_the_draft() {
+    struct Swap(Option<SavedPrompt>);
+    impl Hooks for Swap {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.set_prompt(Prompt::new("new> "));
+            self.0 = Some(editor.save_prompt());
+        }
+
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.restore_prompt(self.0.take().unwrap());
+            self.0 = Some(editor.save_prompt());
+        }
+
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            let original = editor.save_prompt();
+            editor.set_prompt(Prompt::new("ignored> "));
+            editor.restore_prompt(self.0.take().unwrap());
+            assert_eq!(editor.save_prompt(), original);
+        }
+    }
+
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = Swap(None);
+    let mut read = editor
+        .start_read_line(Prompt::new("old> "), &mut hooks)
+        .unwrap();
+    assert!(output.lock().unwrap().contains("new> "));
+    assert!(!output.lock().unwrap().contains("old> "));
+    read.apply_edit(Edit {
+        line: Some(b"ab".to_vec()),
+        point: Some(1),
+        mark: Some(Some(0)),
+    })
+    .unwrap();
+    assert!(output.lock().unwrap().contains("old> ab"));
+    let undo = read.snapshot().unwrap().undo_list.to_vec();
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert!(output.lock().unwrap().contains("new> ab"));
+    let draft = read.snapshot().unwrap();
+    assert_eq!(draft.line, b"ab");
+    assert_eq!((draft.point, draft.mark), (1, Some(0)));
+    assert_eq!(draft.undo_list, undo);
+    assert_eq!(
+        read.feed(bytes(b"X\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"aXb".to_vec()))
+    );
 }
 
 #[test]

@@ -38,8 +38,10 @@ pub enum PromptEscapes {
     Shell,
 }
 
-/// An owned prompt snapshot returned by [`crate::ReadLineSession::save_prompt`]
-/// or [`crate::CommandEditor::save_prompt`].
+/// An owned application prompt returned by [`crate::ReadLineSession::save_prompt`],
+/// [`crate::CommandEditor::save_prompt`] or [`crate::StartupEditor::save_prompt`]
+/// (also available through [`crate::EventEditor`]). Hook snapshots reflect entry
+/// state, not queued prompt changes.
 ///
 /// The token does not borrow or lock a session and can be stored while the
 /// host suspends a read or starts a nested read. Restoring it consumes the

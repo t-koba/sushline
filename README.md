@@ -242,7 +242,7 @@ text in place of the prompt and `clear_message` redraws the current prompt.
 While history-search feedback is active, Sushline shows its search prompt first;
 the application message remains stored and reappears when the search ends.
 `save_prompt` returns an owned `SavedPrompt` value; after changing the prompt,
-`restore_prompt` restores that value before clearing the message. The token does
+`restore_prompt` restores that value without clearing the message. The token does
 not borrow the session, so it can be kept while suspending a read or running a
 nested interaction. `write_message` remains the separate path for persistent
 host output below the line.
@@ -330,6 +330,11 @@ Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. Each `apply_edit` queues one undo group. Edits apply in order when the
 hook returns, so another snapshot in the same hook still shows the original
 line, while `pre_input` sees edits from `pre_prompt`.
+
+Use `editor.save_prompt()` in any of these hooks to keep the application prompt
+as it was at hook entry. For example, save it in `pre_prompt`, set a temporary
+prompt, then call `editor.restore_prompt(saved)` on an idle tick. Restoration
+has the same redraw timing as `set_prompt` and leaves the draft untouched.
 
 Either hook can set an exact per-read raw-byte cutoff with
 `set_exact_byte_count_limit` and configure bindings, keymap targets and inputrc

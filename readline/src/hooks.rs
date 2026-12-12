@@ -297,8 +297,7 @@ impl<'a> CommandEditor<'a> {
     /// overlay visible until cleared and preserving line bytes, byte point,
     /// mark, undo records, and acceptance state.
     pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
-        self.operations
-            .push(CommandOperation::SetPrompt(prompt.into_prompt()));
+        self.set_prompt(prompt.into_prompt());
     }
 
     /// Set or replace the active per-read raw-byte cutoff with bytewise semantics.
@@ -653,6 +652,18 @@ impl<'a> StartupEditor<'a> {
     /// or on the next normal redraw. Idle replacements request redisplay immediately.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
+    }
+
+    /// Save the application prompt at hook entry, ignoring queued replacements.
+    /// The owned token can be kept for a later startup or idle hook.
+    pub fn save_prompt(&self) -> SavedPrompt {
+        SavedPrompt::capture(&self.state.prompt)
+    }
+
+    /// Queue only the saved application prompt, with the same redraw timing as
+    /// [`Self::set_prompt`]. The last prompt queued in this hook wins.
+    pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
+        self.set_prompt(prompt.into_prompt());
     }
 
     /// Replace the current per-read cutoff with exact raw-byte semantics.

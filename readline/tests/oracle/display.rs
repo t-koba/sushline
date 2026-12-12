@@ -6,6 +6,13 @@ use super::pty::*;
 use portable_pty::PtySize;
 
 #[cfg(target_os = "linux")]
+// At 12 columns the input ends exactly on the margin. Bash forces the
+// wrap with space/CR; Sushline positions explicitly, with or without SGR.
+fn margin_tail(bash: bool) -> &'static [u8] {
+    if bash { b" \r" } else { b"\r\r\n\x1b[K\x1b[1G" }
+}
+
+#[cfg(target_os = "linux")]
 fn run_sgr_widen_fixture(root: &std::path::Path, bash: bool) -> (Vec<u8>, Vec<u8>, String) {
     use portable_pty::CommandBuilder;
 
@@ -53,7 +60,14 @@ fn run_sgr_widen_fixture(root: &std::path::Path, bash: bool) -> (Vec<u8>, Vec<u8
     command.env("LC_ALL", "C");
     command.env_remove("COLUMNS");
     command.env_remove("LINES");
-    run_pty_automatic_resize_frames(command, plain_prompt, b"abcdefghijklmnop", initial, widened)
+    let (initial, [automatic], output) = run_pty_automatic_resize_frames(
+        command,
+        plain_prompt,
+        b"abcdefghijklmnop",
+        initial,
+        [(widened, margin_tail(bash))],
+    );
+    (initial, automatic, output)
 }
 
 #[cfg(target_os = "linux")]
@@ -1636,12 +1650,12 @@ fn bash_and_sushline_automatic_widening_pins_p6_prompt_rendering() {
         command.env("LC_ALL", "C");
         command.env_remove("COLUMNS");
         command.env_remove("LINES");
-        let (initial_frame, automatic_frame, output) = run_pty_automatic_resize_frames(
+        let (initial_frame, [automatic_frame], output) = run_pty_automatic_resize_frames(
             command,
             "3456789>",
             b"abcdefghijklmnop",
             initial,
-            widened,
+            [(widened, margin_tail(bash))],
         );
         let mut screen = Screen::new(8, 12);
         screen.feed(&initial_frame);
@@ -1743,22 +1757,16 @@ fn bash_and_sushline_paired_automatic_widenings_pin_p6_prompt_rendering() {
         command.env("LC_ALL", "C");
         command.env_remove("COLUMNS");
         command.env_remove("LINES");
-        let (initial_frame, first_frame, second_frame, output) =
-            run_pty_paired_automatic_resize_frames(
-                command,
-                "3456789>",
-                b"abcdefghijklmnop",
-                initial,
-                first,
-                second,
-                // At 12 columns the input ends exactly on the margin. Bash
-                // forces the wrap with space/CR; Sushline positions explicitly.
-                if bash {
-                    (b" \r", b"")
-                } else {
-                    (b"\r\r\n\x1b[K\x1b[1G", b"\x1b[K\x1b[25G")
-                },
-            );
+        let (initial_frame, [first_frame, second_frame], output) = run_pty_automatic_resize_frames(
+            command,
+            "3456789>",
+            b"abcdefghijklmnop",
+            initial,
+            [
+                (first, margin_tail(bash)),
+                (second, if bash { b"" } else { b"\x1b[K\x1b[25G" }),
+            ],
+        );
         let mut screen = Screen::new(8, 12);
         screen.feed(&initial_frame);
         screen.resize(40);

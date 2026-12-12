@@ -3013,22 +3013,19 @@ pub(super) fn run_pty_resize_checkpoint(
     )
 }
 
-/// Captures the initial and the automatic resize redisplay frames, without
-/// forcing a full redraw.
-///
-/// The BEL barrier follows the typed input suffix reappearing after the resize,
-/// so the automatic frame contains only the renderer's own response. The caller
-/// renders the initial frame at the old width, widens the screen model without
-/// reflowing it, and then renders the automatic frame. The accepted-line marker
-/// confirms that Enter reached the editor after the barrier.
+/// Capture the initial frame and each automatic redisplay without intervening keys.
+/// Each resize specifies the cursor-placement tail of the preceding frame:
+/// the input suffix alone can arrive a read before the cursor reaches its row.
+/// Only the final redisplay uses a BEL barrier to collect its trailing bytes.
 #[cfg(target_os = "linux")]
-pub(super) fn run_pty_automatic_resize_frames(
+pub(super) fn run_pty_automatic_resize_frames<const N: usize>(
     mut command: CommandBuilder,
     prompt: &str,
     partial: &[u8],
     initial: PtySize,
-    resized: PtySize,
-) -> (Vec<u8>, Vec<u8>, String) {
+    resizes: [(PtySize, &[u8]); N],
+) -> (Vec<u8>, [Vec<u8>; N], String) {
+    assert!(N > 0);
     command.env("TERM", "xterm-256color");
     command.cwd("/");
     let mut session = PtySession::spawn(command, initial);
@@ -3040,16 +3037,17 @@ pub(super) fn run_pty_automatic_resize_frames(
             && find_bytes(partial, b"SUSHLINE_ACCEPTED:").is_none(),
         "resize prompt/input must not synchronize on the input suffix or accepted marker"
     );
+    let steps = resizes.map(|(size, tail)| (size, [input_suffix, tail].concat()));
     let mut output = Vec::new();
-    let mut input_start = 0;
-    let mut resize_start = 0;
+    let mut starts = [0; N];
+    let mut frame_start = 0;
     let mut barrier_start = 0;
-    let mut automatic_frame = None;
+    let mut frames = None;
     #[derive(Debug)]
     enum Stage {
         Prompt,
-        InitialInput,
-        Automatic,
+        BeforeResize(usize),
+        FinalRedisplay,
         Barrier,
         Accepted,
     }
@@ -3061,23 +3059,26 @@ pub(super) fn run_pty_automatic_resize_frames(
         }
         match stage {
             Stage::Prompt if find_bytes(&output, prompt.as_bytes()).is_some() => {
-                input_start = output.len();
+                frame_start = output.len();
                 session.write(partial);
-                stage = Stage::InitialInput;
+                stage = Stage::BeforeResize(0);
             }
-            Stage::InitialInput
-                if contains_bytes_ignoring_carriage_returns(
-                    &output[input_start..],
-                    input_suffix,
-                ) =>
-            {
-                resize_start = output.len();
-                session.master.resize(resized).expect("resize active PTY");
-                stage = Stage::Automatic;
+            Stage::BeforeResize(i) if output[frame_start..].ends_with(&steps[i].1) => {
+                frame_start = output.len();
+                starts[i] = frame_start;
+                session
+                    .master
+                    .resize(steps[i].0)
+                    .expect("resize active PTY");
+                stage = if i + 1 == N {
+                    Stage::FinalRedisplay
+                } else {
+                    Stage::BeforeResize(i + 1)
+                };
             }
-            Stage::Automatic
+            Stage::FinalRedisplay
                 if contains_bytes_ignoring_carriage_returns(
-                    &output[resize_start..],
+                    &output[frame_start..],
                     input_suffix,
                 ) =>
             {
@@ -3087,7 +3088,10 @@ pub(super) fn run_pty_automatic_resize_frames(
             }
             Stage::Barrier => {
                 if let Some(frame) = checkpoint_before_bell_raw(&mut output, barrier_start) {
-                    automatic_frame = Some(frame[resize_start..].to_vec());
+                    frames = Some(std::array::from_fn(|i| {
+                        let end = starts.get(i + 1).copied().unwrap_or(frame.len());
+                        frame[starts[i]..end].to_vec()
+                    }));
                     session.write(b"\r");
                     stage = Stage::Accepted;
                 }
@@ -3103,117 +3107,8 @@ pub(super) fn run_pty_automatic_resize_frames(
         lossy_output(&output)
     );
     (
-        output[..resize_start].to_vec(),
-        automatic_frame.expect("automatic resize accepted-line barrier"),
-        lossy_output(&output),
-    )
-}
-
-/// Captures two consecutive automatic resize redisplay frames without
-/// intervening edits.
-///
-/// The driver types `partial`, widens `initial` to `first` and then to
-/// `second` back-to-back. Before each resize wait for the input suffix and
-/// its cursor-placement tail, which can arrive in separate reads. Only
-/// after the second automatic redisplay does the driver send the
-/// Ctrl-G/BEL barrier, so the two frames split at the second resize with no
-/// redraw or edit between them. The accepted-line marker confirms Enter
-/// reached the editor after the barrier.
-#[cfg(target_os = "linux")]
-pub(super) fn run_pty_paired_automatic_resize_frames(
-    mut command: CommandBuilder,
-    prompt: &str,
-    partial: &[u8],
-    initial: PtySize,
-    first: PtySize,
-    second: PtySize,
-    (initial_tail, first_tail): (&[u8], &[u8]),
-) -> (Vec<u8>, Vec<u8>, Vec<u8>, String) {
-    require_oracle_host();
-    command.env("TERM", "xterm-256color");
-    command.cwd("/");
-    let mut session = PtySession::spawn(command, initial);
-    let deadline = Instant::now() + PTY_HANG_BOUND;
-    let input_suffix = unique_suffix(partial);
-    assert!(
-        find_bytes(prompt.as_bytes(), input_suffix).is_none()
-            && find_bytes(prompt.as_bytes(), b"SUSHLINE_ACCEPTED:").is_none()
-            && find_bytes(partial, b"SUSHLINE_ACCEPTED:").is_none(),
-        "resize prompt/input must not synchronize on the input suffix or accepted marker"
-    );
-    let initial_end = [input_suffix, initial_tail].concat();
-    let first_end = [input_suffix, first_tail].concat();
-    let mut output = Vec::new();
-    let mut input_start = 0;
-    let mut first_start = 0;
-    let mut second_start = 0;
-    let mut barrier_start = 0;
-    let mut frames: Option<(Vec<u8>, Vec<u8>)> = None;
-    #[derive(Debug)]
-    enum Stage {
-        Prompt,
-        InitialInput,
-        AutomaticFirst,
-        AutomaticSecond,
-        Barrier,
-        Accepted,
-    }
-    let mut stage = Stage::Prompt;
-    while Instant::now() < deadline {
-        match session.read(deadline.saturating_duration_since(Instant::now())) {
-            PtyOutput::Chunk(chunk) => output.extend_from_slice(&chunk),
-            PtyOutput::Timeout | PtyOutput::Closed => break,
-        }
-        match stage {
-            Stage::Prompt if find_bytes(&output, prompt.as_bytes()).is_some() => {
-                input_start = output.len();
-                session.write(partial);
-                stage = Stage::InitialInput;
-            }
-            Stage::InitialInput if output[input_start..].ends_with(&initial_end) => {
-                first_start = output.len();
-                session.master.resize(first).expect("resize active PTY");
-                stage = Stage::AutomaticFirst;
-            }
-            Stage::AutomaticFirst if output[first_start..].ends_with(&first_end) => {
-                second_start = output.len();
-                session.master.resize(second).expect("resize active PTY");
-                stage = Stage::AutomaticSecond;
-            }
-            Stage::AutomaticSecond
-                if contains_bytes_ignoring_carriage_returns(
-                    &output[second_start..],
-                    input_suffix,
-                ) =>
-            {
-                barrier_start = output.len();
-                session.write(b"\x07");
-                stage = Stage::Barrier;
-            }
-            Stage::Barrier => {
-                if let Some(frame) = checkpoint_before_bell_raw(&mut output, barrier_start) {
-                    let first_frame = frame[first_start..second_start].to_vec();
-                    let second_frame = frame[second_start..].to_vec();
-                    frames = Some((first_frame, second_frame));
-                    session.write(b"\r");
-                    stage = Stage::Accepted;
-                }
-            }
-            Stage::Accepted if stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:") => break,
-            _ => {}
-        }
-    }
-    session.finish();
-    assert!(
-        stop_marker_line_complete(&output, "SUSHLINE_ACCEPTED:"),
-        "paired automatic resize PTY stopped at {stage:?}: {:?}",
-        lossy_output(&output)
-    );
-    let (first_frame, second_frame) = frames.expect("paired automatic resize barrier");
-    (
-        output[..first_start].to_vec(),
-        first_frame,
-        second_frame,
+        output[..starts[0]].to_vec(),
+        frames.expect("automatic resize accepted-line barrier"),
         lossy_output(&output),
     )
 }

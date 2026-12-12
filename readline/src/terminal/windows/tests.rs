@@ -694,7 +694,7 @@ struct EditorKeys<'a> {
 }
 
 impl crate::Hooks for EditorKeys<'_> {
-    fn check_signals(&mut self) -> Option<i32> {
+    fn check_signals(&mut self, _editor: &mut crate::HookEditor<'_>) -> Option<i32> {
         let cursor = self.console.info().dwCursorPosition;
         self.samples.push(RedisplaySample {
             keys_sent: self.sent,

@@ -2829,22 +2829,34 @@ fn incremental_search_result(entries: &[&str], terminal: MemoryTerminal) -> (Vec
 }
 
 #[test]
-fn isearch_keeps_draft_and_recalled_undo_separate() {
-    for (keys, expected) in [
-        (b"czz\x12ab\n\x0e\r".as_slice(), "czz"),
-        (b"czz\x12ab\n\x0e\x1f\r", ""),
-        (b"czz\x12ab\n\x01\x13cz\n\x1f\r", ""),
-        // Unlike GNU, keep the recalled edit undoable after selecting
-        // the draft and navigating back.
-        (b"czz\x10\x05Q\x01\x13cz\n\x10\x1f\r", "abc"),
+fn isearch_keeps_draft_undo_and_discards_recalled_undo() {
+    for (keys, expected, bells) in [
+        (b"czz\x12ab\n\x0e\r".as_slice(), "czz", 0),
+        (b"czz\x12ab\n\x0e\x1f\r", "", 0),
+        (b"czz\x12ab\n\x01\x13cz\n\x1f\r", "", 0),
+        // GNU discards a recalled entry's undo when search starts there,
+        // even if the search aborts or returns to that entry.
+        (b"czz\x10\x05Q\x01\x13cz\n\x10\x1f\r", "abcQ", 1),
+        (b"czz\x10\x05Q\x01\x13ab\n\x1f\r", "abcQ", 1),
+        (b"czz\x10\x05Q\x01\x13ab\x07\x1f\r", "abcQ", 1),
+        // Plain history navigation keeps the recalled edit undoable.
+        (b"czz\x10\x05Q\x01\x0e\x10\x1f\r", "abc", 0),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
         assert_eq!(
             incremental_search_result(&["abc"], terminal),
-            (expected.as_bytes().to_vec(), 0),
+            (expected.as_bytes().to_vec(), bells),
             "{keys:?}"
         );
     }
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"czz\x10\x05Q\x01\x13cz\n\x1f\r".to_vec(),
+    )]);
+    assert_eq!(
+        incremental_search_result(&["abc"], terminal),
+        (Vec::new(), 0),
+        "the saved draft keeps its undo through the search"
+    );
 }
 
 #[test]

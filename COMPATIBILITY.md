@@ -392,10 +392,12 @@ editing resumes at the beginning of the original line. A fresh empty search
 leaves point unchanged.
 
 Selecting a history entry by incremental search saves the draft and its
-undo history for Ctrl-N or a later forward search. Sushline also keeps
-edits to a recalled entry undoable across searches. In the GNU oracle,
-editing `abc` to `abcQ`, searching forward to the draft and returning
-with Ctrl-P left `abcQ` and rang on undo; Sushline restores `abc`.
+undo history for Ctrl-N or a later forward search. Starting an incremental
+search on a recalled entry discards that entry's undo history, as GNU does:
+editing `abc` to `abcQ`, searching within it or forward to the draft,
+returning with Ctrl-P and undoing leaves `abcQ` and rings. Plain history
+navigation keeps the edit undoable, non-incremental searches keep the
+origin undo, and the saved draft keeps its own undo across the search.
 
 From a recalled entry, Ctrl-S searches newer entries and then the saved
 draft from byte zero. Selecting the draft restores its undo history and

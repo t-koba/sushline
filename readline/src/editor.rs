@@ -1204,6 +1204,18 @@ where
         }
     }
 
+    /// GNU's `_rl_isearch_init` discards the undo list of a recalled entry
+    /// where the search starts; aborting or accepting it keeps that loss. The
+    /// saved draft keeps its own undo list.
+    pub(crate) fn discard_recalled_entry_undo(&mut self, state: &mut EditorState) {
+        let Some(index) = state.history_entry_index else {
+            return;
+        };
+        state.commit_pending_undo();
+        self.history.set_undo_list(index, Vec::new());
+        state.clear_undo();
+    }
+
     /// GNU's _rl_isearch_init calls _rl_maybe_replace_line before copying the
     /// history list. Commit an edited recalled entry with its undo state. The
     /// point-aware first match still belongs to the displayed line, which the

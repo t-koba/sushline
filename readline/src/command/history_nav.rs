@@ -227,6 +227,7 @@ where
                 state.search.quoted_pending = false;
                 state.search.non_incremental_search = None;
                 let edited_entry = self.commit_history_edit_before_search(state);
+                self.discard_recalled_entry_undo(state);
                 let original_point = state.buffer.point();
                 let original_history_pos = self.history.where_history();
                 state.search.reverse_search = Some(ReverseSearchState {
@@ -339,6 +340,7 @@ where
                 state.search.quoted_pending = false;
                 state.search.non_incremental_search = None;
                 let edited_entry = self.commit_history_edit_before_search(state);
+                self.discard_recalled_entry_undo(state);
                 let original_point = state.buffer.point();
                 let original_history_pos = self.history.where_history();
                 state.search.reverse_search = Some(ReverseSearchState {

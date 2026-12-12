@@ -296,6 +296,7 @@ fn incremental_search_abort_restores_history_buffer_ownership() {
     let mut history = History::new();
     history.push("AAA");
     history.push("BBB");
+    history.reset_cursor();
     let mut editor = Editor::new(Config::default(), terminal, history);
     editor
         .load_inputrc_str("set revert-all-at-newline off")
@@ -307,7 +308,9 @@ fn incremental_search_abort_restores_history_buffer_ownership() {
         ReadlineResult::Line(b"BBB".to_vec())
     );
     assert_eq!(editor.history.entries()[0].line_bytes, b"AAA EDIT");
-    assert!(!editor.history.undo_list(0).unwrap().is_empty());
+    // GNU discards the recalled entry's undo when incremental search starts
+    // there; aborting the search does not bring it back.
+    assert!(editor.history.undo_list(0).unwrap().is_empty());
 }
 
 #[test]
@@ -466,17 +469,25 @@ fn history_navigation_preserves_edited_entry_and_undo_ownership() {
 
 #[test]
 fn history_search_restores_origin_undo_after_overlay_navigation() {
-    for (case, search_keys) in [
-        ("incremental", &b"\x1dBBB\n\x10"[..]),
-        ("nonincremental", &b"\x0fBBB\r\x0e\x10"[..]),
-        ("incremental abort", &b"\x1dBBB\x07\x0e\x10"[..]),
-        ("nonincremental abort", &b"\x0fBBB\x07\x0e\x10"[..]),
-        ("failed incremental command", &b"\x1dBBBZ\x06\x0e\x10"[..]),
+    // Search starts on the edited recalled entry. GNU discards that entry's
+    // undo when an incremental search starts there, so undo rings and keeps
+    // `AAA EDIT`; non-incremental searches keep the origin undo.
+    for (case, search_keys, expected) in [
+        ("incremental", &b"\x1dBBB\n\x10"[..], "AAA EDIT"),
+        ("nonincremental", &b"\x0fBBB\r\x1b<"[..], "AAA"),
+        ("incremental abort", &b"\x1dBBB\x07\x0e\x10"[..], "AAA EDIT"),
+        ("nonincremental abort", &b"\x0fBBB\x07\x0e\x10"[..], "AAA"),
+        (
+            "failed incremental command",
+            &b"\x1dBBBZ\x06\x1b<"[..],
+            "AAA EDIT",
+        ),
         // Clearing the query keeps BBB selected. Move back once to
         // exercise the same origin undo as the nonempty query above.
         (
             "erased incremental query",
             &b"\x1dBBB\x7f\x7f\x7f\n\x10"[..],
+            "AAA EDIT",
         ),
     ] {
         let keys = [b"\x10\x10\x05 EDIT".as_slice(), search_keys, b"\x1f\r"].concat();
@@ -484,6 +495,7 @@ fn history_search_restores_origin_undo_after_overlay_navigation() {
         let mut history = History::new();
         history.push("AAA");
         history.push("BBB");
+        history.reset_cursor();
         let mut editor = Editor::new(Config::default(), terminal, history);
         editor
             .load_inputrc_str(
@@ -494,7 +506,7 @@ fn history_search_restores_origin_undo_after_overlay_navigation() {
             editor
                 .read_line(Prompt::new("> "), &mut TestHistoryHook)
                 .unwrap(),
-            ReadlineResult::Line(b"AAA".to_vec()),
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
             "{case}"
         );
         assert_eq!(

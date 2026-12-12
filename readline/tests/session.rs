@@ -2610,6 +2610,56 @@ impl Hooks for IdleEdit {
     }
 }
 
+fn replace_externally(
+    read: &mut readline::ReadLineSession<'_, MemoryTerminal>,
+    hooks: &mut IdleEdit,
+    idle: bool,
+) {
+    if idle {
+        std::thread::sleep(read.next_timeout().unwrap());
+        assert_eq!(read.poll(hooks).unwrap(), Poll::Pending);
+    } else {
+        read.apply_edit(Edit {
+            line: Some(b"idle".to_vec()),
+            point: Some(4),
+            ..Edit::default()
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn external_edits_cancel_history_search() {
+    for idle in [false, true] {
+        let mut editor = editor(24);
+        editor.history_mut().push("previous needle");
+        editor.history_mut().reset_cursor();
+        let output = editor.terminal_mut().capture_output();
+        let mut hooks = IdleEdit { accept: false };
+        let mut read = editor
+            .start_read_line(Prompt::new("event> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            read.feed(bytes(b"draft\x12need"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        assert!(output.lock().unwrap().contains("`need': previous needle"));
+        output.lock().unwrap().clear();
+        replace_externally(&mut read, &mut hooks, idle);
+        let display = output.lock().unwrap().clone();
+        let accepted = read.feed(bytes(b"\x07!\r"), &mut hooks).unwrap();
+        assert_eq!(
+            accepted,
+            Poll::Ready(ReadlineResult::Line(b"idle!".to_vec())),
+            "idle={idle}, display={display:?}"
+        );
+        assert!(
+            display.contains("event> idle"),
+            "idle={idle}, display={display:?}"
+        );
+    }
+}
+
 #[test]
 fn external_edits_end_yank_cycles() {
     for idle in [false, true] {
@@ -2625,17 +2675,7 @@ fn external_edits_end_yank_cycles() {
             let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
             assert_eq!(read.feed(bytes(start), &mut hooks).unwrap(), Poll::Pending);
             assert_eq!(read.snapshot().unwrap().line, yanked);
-            if idle {
-                std::thread::sleep(read.next_timeout().unwrap());
-                assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
-            } else {
-                read.apply_edit(Edit {
-                    line: Some(b"idle".to_vec()),
-                    point: Some(4),
-                    ..Edit::default()
-                })
-                .unwrap();
-            }
+            replace_externally(&mut read, &mut hooks, idle);
             assert_eq!(read.feed(bytes(resume), &mut hooks).unwrap(), Poll::Pending);
             assert_eq!(read.snapshot().unwrap().line, expected, "idle={idle}");
         }

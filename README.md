@@ -213,7 +213,8 @@ byte point, and/or mark. Use `apply_edit_group` to apply several `Edit` values i
 order, redraw afterward, and make the net text change reversible with one
 built-in undo. Edits before and after the group are undone separately. Point
 and mark changes alone do not add an undo record. Both session edits and edits
-queued by `EventEditor` end yank cycling: `yank-pop` needs a fresh yank, and
+queued by `EventEditor` cancel active history searches without restoring the
+pre-search line. They also end yank cycling: `yank-pop` needs a fresh yank, and
 `yank-last-arg` starts again at the newest history entry at the edited point.
 Application command hooks can use
 `CommandEditor::apply_edit_group` to queue the same kind of edit as one operation.

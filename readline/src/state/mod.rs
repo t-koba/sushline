@@ -348,9 +348,7 @@ impl EditorState {
         self.input.csi_introducer_pending = false;
         self.input.arrow_key_prefix = false;
         self.take_numeric_arg();
-        self.search.reverse_search = None;
-        self.search.non_incremental_search = None;
-        self.search.quoted_pending = false;
+        self.search.cancel();
         self.input.named_command = None;
         self.input.pending_replace = false;
         self.input.replace_escape = None;
@@ -408,6 +406,7 @@ impl EditorState {
 
     // Discard positions tied to the old buffer, not partial input or a pager.
     pub(crate) fn after_external_edit(&mut self) {
+        self.search.cancel();
         self.overwrite_steps.clear();
         self.after_buffer_edit();
         if self.paste.bracketed_paste {

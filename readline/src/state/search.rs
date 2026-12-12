@@ -18,6 +18,14 @@ pub(crate) struct SearchState {
     pub(crate) quoted_pending: bool,
 }
 
+impl SearchState {
+    pub(super) fn cancel(&mut self) {
+        self.reverse_search = None;
+        self.non_incremental_search = None;
+        self.quoted_pending = false;
+    }
+}
+
 impl EditorState {
     pub(crate) fn history_navigation_needle(&mut self) -> Vec<u8> {
         self.search

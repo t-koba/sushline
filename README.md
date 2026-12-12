@@ -323,7 +323,10 @@ leading queued batches get this chance, never past a buffered remainder,
 macro replay or deferred terminal event. Dispatch cannot extend this grace by
 queueing more input. Ready terminal input waits for the next read.
 Interactive completion hooks (dequoting, application and filename lookup word
-rewrites, both providers, filter, picker and display) share `HookEditor` access.
+rewrites, filename directory and entry rewrites, glob expansion, quoting and
+quote-configuration callbacks, name providers, both providers, filter, picker
+and display) share `HookEditor` access, as do the editing-moment hooks named
+below.
 In startup, input, idle, timeout, signal, interactive completion and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,

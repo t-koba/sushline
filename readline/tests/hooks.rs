@@ -5,9 +5,10 @@ mod common;
 use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionContext, CompletionOptions,
-    CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor, History,
-    HistoryExpansion, HistoryExpansionContext, HookEditor, Hooks, KeyMapName, LineExpansionContext,
-    Prompt, QuoteContext, ReadlineResult, SpellCorrectionContext, StartupEditor, TerminalEvent,
+    CompletionQuoteState, CompletionRequest, CompletionResponse, CompletionType, Config, Edit,
+    Editor, History, HistoryExpansion, HistoryExpansionContext, HookEditor, Hooks, KeyMapName,
+    LineExpansionContext, Prompt, QuoteContext, ReadlineResult, SpellCorrectionContext,
+    StartupEditor, TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -1137,6 +1138,58 @@ fn completion_quote_characters_edit_cancels_completion() {
     let mut hooks = EditingQuoteCharsHook { edited: false };
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
+}
+
+#[test]
+fn completion_quote_state_edit_stops_later_word_selection_hooks() {
+    struct EditingQuoteStateHook {
+        edited: bool,
+        later_calls: usize,
+    }
+    impl Hooks for EditingQuoteStateHook {
+        fn completion_quote_state(
+            &mut self,
+            _line: &[u8],
+            _point: usize,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionQuoteState> {
+            self.edited = true;
+            editor.insert_text(b"!");
+            None
+        }
+
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            self.later_calls += 1;
+            None
+        }
+
+        fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            self.later_calls += 1;
+            None
+        }
+
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = EditingQuoteStateHook {
+        edited: false,
+        later_calls: 0,
+    };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(hooks.later_calls, 0, "no later hook may run after the edit");
     assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
 }
 

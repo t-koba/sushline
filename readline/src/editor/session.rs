@@ -1054,12 +1054,15 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// means it is already due), then recompute the wait. A line deadline
     /// returns [`ReadlineResult::TimedOut`]; a key-sequence deadline dispatches
     /// fallback; an idle deadline calls [`Hooks::event_hook`], which can accept. Returns
-    /// zero for buffered input or events, and `None` when nothing is due
+    /// zero for pending macro replay, input, or events, and `None` when nothing is due
     /// and no timer is active.
     pub fn next_timeout(&self) -> Option<Duration> {
         let read = self.active.as_ref()?;
         let editor = &read.cleanup.editor;
-        if !editor.pending_input.is_empty() || !editor.pending_events.is_empty() {
+        if !editor.pending_macro_replay.is_empty()
+            || !editor.pending_input.is_empty()
+            || !editor.pending_events.is_empty()
+        {
             return Some(Duration::ZERO);
         }
         let now = Instant::now();

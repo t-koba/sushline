@@ -1091,7 +1091,7 @@ with editor-owned session cleanup; there is no separate `rl_callback_sigcleanup`
 `Hooks::timeout_event_hook` is a notification before key-sequence fallback
 (`TimeoutEvent::KeySequence`) or the overall `TimedOut` result
 (`TimeoutEvent::ReadDeadline`, which takes precedence when both are due).
-`next_timeout` returns zero for buffered input or events, otherwise the wait
+`next_timeout` returns zero for pending macro replay, input, or events, otherwise the wait
 until the nearest of those deadlines and the idle tick. An
 idle tick or signal polling wait is not a timeout notification, and a terminal
 timeout event is advisory until an editor deadline is due.

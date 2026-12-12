@@ -296,7 +296,7 @@ runs at most one tick, starting the next interval when the callback returns.
 
 For an overall line deadline, use `Editor::read_line_with_timeout` or a
 session's `set_deadline`. `next_timeout()` reports the earliest line, partial-key,
-or idle deadline, or zero for buffered input or events.
+or idle deadline, or zero for pending macro replay, input, or events.
 `Hooks::timeout_event_hook` receives `TimeoutEvent::ReadDeadline`
 before the read returns `ReadlineResult::TimedOut`, or `TimeoutEvent::KeySequence`
 before a timed-out key prefix falls back. If both are due, the line deadline

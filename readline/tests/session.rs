@@ -623,6 +623,21 @@ fn empty_line_erasure_of_tall_prompt_does_not_scroll() {
 }
 
 #[test]
+fn pending_macro_replay_makes_the_next_session_ready() {
+    let mut editor = editor(24);
+    editor.load_inputrc_str(r#""\C-p": "a\rb\r""#).unwrap();
+    editor.queue_input(b"\x10");
+    for line in [b"a", b"b"] {
+        let mut read = editor.start_read_line(Prompt::new(""), &mut ()).unwrap();
+        assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+        assert_eq!(
+            read.poll(&mut ()).unwrap(),
+            Poll::Ready(ReadlineResult::Line(line.to_vec()))
+        );
+    }
+}
+
+#[test]
 fn host_and_queued_input_notify_but_macro_replay_does_not() {
     let mut editor = editor(24);
     editor

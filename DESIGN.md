@@ -169,7 +169,8 @@ restore stage with visible `old> ` and line `61626364`, and the accepted line
 
 `ReadLineSession::set_deadline` sets or clears an absolute deadline without
 resetting it on input. `next_timeout` reports the earliest line, partial-key,
-or idle callback deadline. When the line deadline is due, `poll` or `feed`
+or idle callback deadline, or zero for pending macro replay, input, or events.
+When the line deadline is due, `poll` or `feed`
 returns `ReadlineResult::TimedOut` before processing a later supplied event,
 which is kept for the next read. A terminal timeout event is advisory; the
 editor's clock determines which deadlines have expired. In the blocking driver,

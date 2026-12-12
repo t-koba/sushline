@@ -343,3 +343,21 @@ fn right_prompt_returns_after_the_edit_line_no_longer_overlaps() {
     // hidden once the sixth byte reaches it, then visible again after delete.
     assert_eq!(line.terminal.out.matches("STA").count(), 7);
 }
+
+#[test]
+fn right_prompt_preserves_genuine_marker_and_private_use_characters() {
+    for text in ["x\u{200b}\u{200b}y", "x\u{200b}\u{e041}y"] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.terminal.columns = 40;
+
+        line.read_line(Prompt::new("> ").with_right_prompt(text), &mut ())
+            .unwrap();
+
+        assert!(
+            line.terminal.out.contains(text),
+            "right prompt text {text:?} was corrupted in {:?}",
+            line.terminal.out
+        );
+    }
+}

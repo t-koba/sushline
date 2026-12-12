@@ -8,7 +8,7 @@ pub(crate) mod horizontal;
 
 use crate::buffer::{
     RenderOptions, SEARCH_TAB_CORRECTION, SEARCH_TAB_CORRECTIONS, bytes_lossless,
-    rendered_string_to_bytes, tab_expansion,
+    escape_raw_marker, rendered_string_to_bytes, tab_expansion,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::{HighlightSpan, LineHint, is_valid_sgr};
@@ -289,7 +289,7 @@ where
         if let Some((right_prompt, column)) = &frame.right_prompt {
             self.terminal.move_to_column(*column as u16)?;
             self.terminal
-                .write_bytes(&rendered_string_to_bytes(right_prompt))?;
+                .write_bytes(&rendered_string_to_bytes(&escape_raw_marker(right_prompt)))?;
             // Keep the right prompt's SGR state from leaking into the next
             // application write; each editor redraw establishes line styling.
             self.terminal.write("\x1b[0m")?;

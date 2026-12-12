@@ -75,6 +75,9 @@ where
                 ));
             }
             for candidate in &response.candidates {
+                if editor.has_queued_explicit_edit() {
+                    break;
+                }
                 matches.push(exported_candidate_bytes(
                     &edit.word_bytes,
                     candidate.replacement_bytes(),
@@ -168,6 +171,9 @@ fn exported_candidate_bytes(
     let marker = visible_stats
         .then(|| filename_visible_stats_marker(word, candidate, metadata, hooks, editor))
         .flatten();
+    if editor.has_queued_explicit_edit() {
+        return escape_filename_control_bytes(&exported);
+    }
     match marker {
         Some('/') => append_exported_slash(&mut exported),
         Some(marker) => exported.push(marker as u8),
@@ -270,6 +276,52 @@ mod tests {
                 [socket.as_os_str().as_bytes(), b"="].concat()
             );
         }
+    }
+
+    #[test]
+    fn exported_candidate_stops_after_first_stat_edit() {
+        use std::os::unix::ffi::OsStrExt;
+
+        struct EditingStat {
+            calls: usize,
+        }
+        impl crate::hooks::Hooks for EditingStat {
+            fn rewrite_filename_stat_path(
+                &mut self,
+                _path: &[u8],
+                editor: &mut crate::HookEditor<'_>,
+            ) -> Option<Vec<u8>> {
+                self.calls += 1;
+                editor.insert_text(b"!");
+                None
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let ordinary = root.path().join("match-file");
+        std::fs::write(&ordinary, b"").unwrap();
+        let mut variables = Variables::default();
+        variables.insert("mark-directories".to_owned(), "on".to_owned());
+        let options = FilenameOptions::from_variables(&variables);
+        let word = format!("{}/match-", root.path().display());
+        let mut hooks = EditingStat { calls: 0 };
+        let exported = crate::hooks::with_detached_hook_editor(|editor| {
+            exported_candidate_bytes(
+                word.as_bytes(),
+                ordinary.as_os_str().as_bytes(),
+                true,
+                &options,
+                true,
+                None,
+                &mut hooks,
+                editor,
+            )
+        });
+        assert_eq!(
+            hooks.calls, 1,
+            "the first edit must stop further classification"
+        );
+        assert_eq!(exported, ordinary.as_os_str().as_bytes().to_vec());
     }
 
     #[test]

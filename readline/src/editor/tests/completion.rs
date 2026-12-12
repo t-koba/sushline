@@ -674,7 +674,8 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
         format!("{}/*", dir.path().display()).as_bytes(),
         &mut hooks,
         line.variables(),
-    );
+    )
+    .unwrap();
     assert!(
         response
             .candidates
@@ -685,7 +686,8 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
         format!("{}/.*", dir.path().display()).as_bytes(),
         &mut hooks,
         line.variables(),
-    );
+    )
+    .unwrap();
     assert!(
         response
             .candidates

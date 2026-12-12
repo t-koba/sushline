@@ -1,6 +1,6 @@
 use crate::completion::filename::{
-    FilenameOptions, complete_filenames_bytes, filename_matches_response, filenames_response,
-    is_executable_file, join_display_dir, os_str_to_completion_bytes, split_word_path_bytes,
+    filename_matches_response, filenames_response, is_executable_file, join_display_dir,
+    os_str_to_completion_bytes, split_word_path_bytes,
 };
 use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
 use crate::hooks::Hooks;
@@ -252,19 +252,20 @@ pub(crate) fn glob_complete_bytes(
     word: &[u8],
     hooks: &mut impl Hooks,
     variables: &Variables,
-) -> CompletionResponse {
+) -> Option<CompletionResponse> {
     use crate::completion::filename::{
         glob_match_filename_bytes, os_str_to_completion_bytes, path_from_bytes,
     };
     if let Some(matches) = hooks.glob_expand(word) {
-        return filename_matches_response(matches);
+        return Some(filename_matches_response(matches));
     }
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
-        return complete_filenames_bytes(word, &FilenameOptions::from_variables(variables), hooks);
+        // Let the editor run interactive filename lookup without quote context.
+        return None;
     }
     let (dir_bytes, pattern, display_dir) = split_word_path_bytes(word);
     let Some(dir) = path_from_bytes(&dir_bytes) else {
-        return filenames_response(Vec::new());
+        return Some(filenames_response(Vec::new()));
     };
     let utf8_locale = variables.utf8_locale();
     let mut candidates = Vec::new();
@@ -284,7 +285,7 @@ pub(crate) fn glob_complete_bytes(
             candidates.push(CompletionCandidate::plain(replacement));
         }
     }
-    filenames_response(candidates)
+    Some(filenames_response(candidates))
 }
 
 #[cfg(test)]

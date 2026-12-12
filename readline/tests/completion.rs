@@ -4598,6 +4598,7 @@ fn filename_directory_rewrite_composes_with_completion_word_dequoting() {
             &mut self,
             word: &[u8],
             quote: Option<char>,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             self.lookup_calls += 1;
             assert_eq!(word, b"@/report f");
@@ -4694,6 +4695,7 @@ fn filename_directory_rewrite_dequotes_reopened_filename_scope() {
             &mut self,
             word: &[u8],
             quote: Option<char>,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             self.lookup_words.push(word.to_vec());
             assert_eq!(quote, Some('\''));
@@ -4768,6 +4770,7 @@ fn filename_directory_rewrite_dequotes_same_range_windows_filename_context() {
             &mut self,
             word: &[u8],
             _quote_character: Option<char>,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             assert_eq!(word, br"dir\mat");
             None
@@ -5085,6 +5088,7 @@ fn filename_entry_rewrite_matches_and_inserts_aliases_with_original_metadata() {
             &mut self,
             word: &[u8],
             _: Option<char>,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             let suffix = word.strip_prefix(b"@/")?;
             Some([self.0.as_bytes(), suffix].concat())
@@ -5444,6 +5448,7 @@ impl Hooks for FilenameLookupRewrite {
         &mut self,
         word: &[u8],
         quote_character: Option<char>,
+        _: &mut HookEditor<'_>,
     ) -> Option<Vec<u8>> {
         self.seen.push(word.to_vec());
         self.seen_quote_characters.push(quote_character);
@@ -5587,6 +5592,7 @@ fn rewritten_directory_alias_keeps_metadata_for_insertion_listing_and_export() {
             &mut self,
             word: &[u8],
             _quote_character: Option<char>,
+            _: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
             let suffix = word.strip_prefix(b"@/")?;
             let mut path = self.root.clone();
@@ -5679,6 +5685,126 @@ fn rewritten_directory_alias_keeps_metadata_for_insertion_listing_and_export() {
         &mut hooks,
     );
     assert!(output.contains("filtered-executable*"), "{output:?}");
+}
+
+#[test]
+fn filename_lookup_edits_stop_matching_and_export() {
+    struct Provider(Option<CompletionOptions>);
+    impl Hooks for Provider {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.0.take().map(|options| CompletionResponse {
+                options,
+                ..Default::default()
+            })
+        }
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            word: &[u8],
+            _: Option<char>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            assert_eq!(word, b"mat");
+            assert_eq!(editor.snapshot().line, b"mat");
+            editor.insert_text(b"ch");
+            Some(b"stale".to_vec())
+        }
+        fn rewrite_filename_directory(&mut self, _: &[u8]) -> Option<Vec<u8>> {
+            panic!("stale filesystem lookup")
+        }
+        fn filter_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            _: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
+        ) {
+            panic!("stale filter")
+        }
+    }
+    for (command, options) in [
+        ("complete-filename", None),
+        ("glob-complete-word", None),
+        (
+            "export-completions",
+            Some(CompletionOptions {
+                dirnames: true,
+                ..Default::default()
+            }),
+        ),
+        (
+            "complete",
+            Some(CompletionOptions {
+                plusdirs: true,
+                ..Default::default()
+            }),
+        ),
+    ] {
+        assert_eq!(
+            completion_line(b"mat", command, &mut Provider(options)),
+            ReadlineResult::Line(b"match".to_vec()),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn filename_lookup_configuration_applies_before_matching_even_for_glob_fallback() {
+    struct Provider {
+        path: Vec<u8>,
+        declined: bool,
+    }
+    impl Hooks for Provider {
+        fn dequote_completion_word(
+            &mut self,
+            _: &CompletionContext,
+            _: CompletionWordScope,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            Some(b"semantic".to_vec())
+        }
+        fn glob_expand(&mut self, pattern: &[u8]) -> Option<Vec<Vec<u8>>> {
+            assert_eq!(pattern, b"alias/ma");
+            self.declined = true;
+            None
+        }
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            word: &[u8],
+            quote: Option<char>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            if self.declined {
+                assert_eq!(word, b"alias/ma");
+                assert_eq!(quote, None);
+            } else {
+                assert_eq!(word, b"semantic");
+                assert_eq!(quote, Some('"'));
+            }
+            editor.ring_bell();
+            editor
+                .bind_api()
+                .apply_line("set completion-ignore-case on")
+                .unwrap();
+            Some(self.path.clone())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Match"), "").unwrap();
+    for command in ["complete", "glob-complete-word"] {
+        let mut hooks = Provider {
+            path: dir.path().join("ma").to_string_lossy().as_bytes().to_vec(),
+            declined: false,
+        };
+        assert_eq!(
+            completion_line(b"\"alias/ma", command, &mut hooks),
+            ReadlineResult::Line(b"\"alias/Match\" ".to_vec()),
+            "{command}"
+        );
+        assert_eq!(hooks.declined, command == "glob-complete-word");
+    }
 }
 
 #[test]
@@ -7121,7 +7247,12 @@ fn filename_dequote_edits_cancel_fallback_and_plusdirs_even_for_export() {
             }
             None
         }
-        fn rewrite_filename_lookup_word(&mut self, _: &[u8], _: Option<char>) -> Option<Vec<u8>> {
+        fn rewrite_filename_lookup_word(
+            &mut self,
+            _: &[u8],
+            _: Option<char>,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
             panic!("stale lookup")
         }
         fn filter_completion_candidates(

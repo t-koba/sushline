@@ -1396,10 +1396,16 @@ pub trait Hooks {
     /// affect path and prefix matching only; the original line, completion
     /// context, source range, quote metadata, and inserted directory spelling
     /// are unchanged. Return `None` to use the input word (the default).
+    ///
+    /// `plusdirs` skips this rewrite when supplementing application matches.
+    /// After [`Self::glob_expand`] declines a non-pattern, lookup uses the
+    /// original word with no quote context. Configuration applies before
+    /// matching; an explicit draft edit cancels generation and export.
     fn rewrite_filename_lookup_word(
         &mut self,
         _word: &[u8],
         _quote_character: Option<char>,
+        _editor: &mut HookEditor<'_>,
     ) -> Option<Vec<u8>> {
         None
     }

@@ -108,8 +108,8 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-Interactive completion hooks comprise the application word rewrite, both
-providers, candidate filter, picker and display hook. These and the command,
+Interactive completion hooks comprise dequoting, application and filename
+lookup word rewrites, both providers, candidate filter, picker and display hook. These and the command,
 startup, input, idle, timeout and signal hooks share an ordered edit queue. Hook insertion and
 self-insertion share one pending run, either active or paused by cursor motion.
 Committing the pending edit clears the run. Only a deferred vi change lets typed
@@ -620,7 +620,10 @@ dynamic-history prefixes bypass both hooks.
 Built-in filename lookup keeps the editor's filename context separate from the
 lookup bytes. `rewrite_filename_lookup_word` can rewrite the semantic word (or
 by default the platform's dequoted filename word) with the selected quote
-delimiter (`None` when unquoted). Its result selects the lookup directory and
+delimiter (`None` when unquoted) and `&mut HookEditor`. Replay precedes
+reading filename options; an edit cancels generation. Non-pattern glob fallback
+uses the same path without a filename context, taking both lookup input and
+display spelling from the original word. The rewrite result selects the lookup directory and
 basename prefix without changing the request, source range, quote metadata, or
 typed directory spelling. The `rewrite_filename_prefix` hook can then change
 only the basename prefix. The `rewrite_filename_entry` hook transforms each raw

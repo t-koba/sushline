@@ -278,81 +278,27 @@ impl FilenameOptions {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn complete_filenames_bytes(
     word: &[u8],
     opts: &FilenameOptions,
     hooks: &mut dyn Hooks,
 ) -> CompletionResponse {
-    let rewritten = hooks.rewrite_filename_lookup_word(word, None);
-    let lookup_word = rewritten.as_deref().unwrap_or(word);
-    complete_filenames_with_tilde_context(
-        lookup_word,
-        word,
-        opts,
-        LeadingTildeContext::Unquoted,
-        hooks,
-        false,
-    )
+    match_filenames(word, word, None, opts, hooks, false)
 }
 
-// The lookup word can come from the application, but the filename scope,
-// quote metadata, and display spelling always come from the editor.
-#[derive(Clone, Copy)]
-pub(crate) struct FilenameLookup<'a> {
-    source: &'a CompletionContext,
-    word: &'a [u8],
-}
-
-impl<'a> FilenameLookup<'a> {
-    pub(crate) fn new(source: &'a CompletionContext, dequoted_word: Option<&'a [u8]>) -> Self {
-        Self {
-            source,
-            word: dequoted_word.unwrap_or(&source.word),
-        }
-    }
-}
-
-pub(crate) fn complete_filenames_in_context(
-    lookup: FilenameLookup<'_>,
-    opts: &FilenameOptions,
-    hooks: &mut dyn Hooks,
-) -> CompletionResponse {
-    complete_filenames_in_context_with_rewrite(lookup, opts, hooks, true, false)
-}
-
-fn complete_filenames_in_context_with_rewrite(
-    lookup: FilenameLookup<'_>,
-    opts: &FilenameOptions,
-    hooks: &mut dyn Hooks,
-    allow_lookup_rewrite: bool,
-    directories_only: bool,
-) -> CompletionResponse {
-    let tilde_context = leading_tilde_context(lookup.source);
-    let rewritten = allow_lookup_rewrite
-        .then(|| hooks.rewrite_filename_lookup_word(lookup.word, lookup.source.quote_character))
-        .flatten();
-    let lookup_word = rewritten.as_deref().unwrap_or(lookup.word);
-    if lookup_word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
-        return filenames_response(Vec::new());
-    }
-    complete_filenames_with_tilde_context(
-        lookup_word,
-        &lookup.source.word,
-        opts,
-        tilde_context,
-        hooks,
-        directories_only,
-    )
-}
-
-fn complete_filenames_with_tilde_context(
+pub(crate) fn match_filenames(
     word: &[u8],
     display_word_source: &[u8],
+    context: Option<&CompletionContext>,
     opts: &FilenameOptions,
-    tilde_context: LeadingTildeContext,
     hooks: &mut dyn Hooks,
     directories_only: bool,
 ) -> CompletionResponse {
+    let tilde_context = context.map_or(LeadingTildeContext::Unquoted, leading_tilde_context);
+    if word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
+        return filenames_response(Vec::new());
+    }
     // In the measured Bash 5.3 cases, an unquoted ~/ resolves against HOME
     // for lookup regardless of expand-tilde, while the option controls whether
     // that expanded path is inserted. A quoted ~/ also resolves and inserts
@@ -554,23 +500,7 @@ pub(crate) fn complete_directories_bytes(
     word: &[u8],
     opts: &FilenameOptions,
 ) -> CompletionResponse {
-    complete_filenames_with_tilde_context(
-        word,
-        word,
-        opts,
-        LeadingTildeContext::Unquoted,
-        &mut (),
-        true,
-    )
-}
-
-pub(crate) fn complete_directories_in_context(
-    lookup: FilenameLookup<'_>,
-    opts: &FilenameOptions,
-    hooks: &mut dyn Hooks,
-    allow_lookup_rewrite: bool,
-) -> CompletionResponse {
-    complete_filenames_in_context_with_rewrite(lookup, opts, hooks, allow_lookup_rewrite, true)
+    match_filenames(word, word, None, opts, &mut (), true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

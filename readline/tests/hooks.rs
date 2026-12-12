@@ -444,6 +444,42 @@ fn pre_input_cutoff_accepts_prefilled_line_before_reading_input() {
 }
 
 #[test]
+fn hook_editor_message_writes_below_the_line_and_redisplays() {
+    struct MessageHook {
+        calls: usize,
+    }
+
+    impl Hooks for MessageHook {
+        fn input_available_hook(&mut self, editor: &mut HookEditor<'_>) {
+            self.calls += 1;
+            if self.calls == 1 {
+                editor.message("first note");
+                editor.message("second note");
+            }
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ab\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut MessageHook { calls: 0 })
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+    let output = &editor.terminal().out;
+    assert!(
+        output.contains("first note\r\nsecond note\r\n"),
+        "both queued messages must appear on consecutive lines below the prompt: {output:?}"
+    );
+}
+
+#[test]
 fn hook_editor_runtime_configuration_matches_command_editor() {
     use std::sync::{Arc, Mutex};
 

@@ -589,6 +589,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     ) -> Result<bool, ReadlineError> {
         use crate::hooks::{DisplayOperation, StartupOperation};
         let mut edited = false;
+        let mut posted_message = false;
         while let Some(operation) = frame.operations.next() {
             match operation {
                 StartupOperation::ListCompletions => {
@@ -613,6 +614,23 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 }
                 StartupOperation::Message(next) => frame.message = Some(next),
                 StartupOperation::Display(operation) => {
+                    if let DisplayOperation::Message(ref text) = operation {
+                        // Mirror the command-frame message path: move below
+                        // the rendered line once per frame, then write each
+                        // queued message on its own line. Display controls
+                        // have no effect while a completion dialog owns the
+                        // screen.
+                        if state.completion.display.is_none() {
+                            if !posted_message {
+                                self.move_below_rendered_line(state)?;
+                                posted_message = true;
+                            }
+                            self.write_tracked(state, text)?;
+                            self.write_tracked_newline(state)?;
+                            frame.render = true;
+                        }
+                        continue;
+                    }
                     if matches!(operation, DisplayOperation::ForceDisplayUpdate) {
                         if let Some(next) = frame.message.take() {
                             state.display.message = next;

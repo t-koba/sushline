@@ -100,6 +100,11 @@ where
                 DisplayOperation::OnNewLine => Self::reset_display_frame(state),
                 DisplayOperation::ForceDisplayUpdate => self.render(state)?,
                 DisplayOperation::Crlf => self.end_display_output(state)?,
+                DisplayOperation::Message(text) => {
+                    self.move_below_rendered_line(state)?;
+                    self.write_tracked(state, &text)?;
+                    self.write_tracked_newline(state)?;
+                }
             }
         }
         Ok(())

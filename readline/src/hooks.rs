@@ -643,6 +643,7 @@ pub(crate) enum DisplayOperation {
     OnNewLine,
     ForceDisplayUpdate,
     Crlf,
+    Message(String),
 }
 
 #[derive(Debug, Clone)]
@@ -931,6 +932,18 @@ impl<'a> HookEditor<'a> {
     /// an absent message does not trigger redisplay.
     pub fn clear_message(&mut self) {
         self.operations.push(StartupOperation::Message(None));
+    }
+
+    /// Write a message below the rendered line and let the editor redisplay
+    /// the line, as in [`CommandEditor::message`]. The editor appends a
+    /// newline; use `\r\n` for internal line breaks and omit cursor-moving
+    /// controls and the final newline. While a completion confirmation or
+    /// paging owns the screen the message is not written.
+    pub fn message(&mut self, text: &str) {
+        self.operations
+            .push(StartupOperation::Display(DisplayOperation::Message(
+                text.to_owned(),
+            )));
     }
 
     /// Save the application prompt at hook entry, ignoring queued replacements.

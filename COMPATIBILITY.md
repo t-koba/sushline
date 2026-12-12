@@ -891,8 +891,10 @@ startup exceeded a 50 ms timeout. Remaining time reached zero and pre-input
 still ran. Ready terminal `x` LF timed out with an empty draft, but stuffing
 `x` LF in startup accepted `x` without a timeout notification. The blocking
 [regression test](readline/src/editor/tests/signals.rs) uses a controlled clock.
-Only startup bytes at the head of the queue get this exception, not older
-buffered work, pending replay or input newly queued by commands.
+GNU also accepted `x` LF stuffed before the read when startup exceeded the
+budget. Leading `Editor::queue_input` bytes and startup-hook input get this
+exception, not buffered remainders, deferred terminal events, pending replay
+or input newly queued during dispatch.
 Both return `ReadlineResult::TimedOut` without accepting the line or adding it
 to history, finalize the display below the prompt, and restore editor-owned
 terminal state. A host-driven session preserves

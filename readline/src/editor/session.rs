@@ -1,4 +1,7 @@
-use super::{Editor, EditorOutcome, EditorState, Hooks, Prompt, ReadlineError, ReadlineResult};
+use super::{
+    Editor, EditorOutcome, EditorState, Hooks, PendingEvent, PendingInput, Prompt, ReadlineError,
+    ReadlineResult,
+};
 use crate::ActiveReadConfiguration;
 use crate::Edit;
 use crate::EditingMode;
@@ -53,8 +56,8 @@ pub struct SuspendedReadLine<'a, T: TerminalIo, H: HistoryBackend = History> {
     active: Option<ActiveRead<'a, T, H>>,
     current_keymap: crate::keymap::KeyMapName,
     editing_mode: Option<String>,
-    pending_input: Option<Vec<u8>>,
-    pending_events: Option<VecDeque<TerminalEvent>>,
+    pending_input: Option<PendingInput>,
+    pending_events: Option<VecDeque<PendingEvent>>,
     pending_macro_replay: Option<Vec<u8>>,
     pending_initial_line: Option<Vec<u8>>,
     history_cursor: Option<HistoryCursorState>,
@@ -286,9 +289,10 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     /// Read a line until it is accepted or `timeout` expires.
     ///
     /// The relative timeout includes startup hooks and initial prompt
-    /// rendering. If already expired after startup, bytes queued by
-    /// startup hooks can still accept the line before any terminal wait
-    /// if no older input, events or macro replay take priority.
+    /// rendering. If already expired after startup, leading bytes queued by
+    /// [`Editor::queue_input`] or startup hooks can still accept the line.
+    /// This stops at older input, deferred terminal events or macro replay
+    /// and excludes input added while dispatching those bytes.
     /// Otherwise expiration returns [`ReadlineResult::TimedOut`] without
     /// accepting the line or adding it to history. The display is finalized
     /// on a clean row before terminal modes are restored. The default
@@ -333,9 +337,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         already_prompted: bool,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        let startup_first = self.pending_events.is_empty()
-            && self.pending_input.is_empty()
-            && self.pending_macro_replay.is_empty();
         let mut read = self.begin_read(
             prompt,
             hooks,
@@ -344,19 +345,34 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             timeout,
             &mut now,
         )?;
-        // Startup hooks append byte events. Only drain their original count:
-        // commands may refill the queue, and older buffered work stays first.
-        let stuffed = read.cleanup.editor.pending_events.len();
-        if startup_first && stuffed != 0 && read.deadline_due(&mut now) {
-            for _ in 0..stuffed {
+        // Snapshot the budget before dispatch: hooks and commands can refill it.
+        let editor = &*read.cleanup.editor;
+        let batches =
+            editor.pending_events.len() + usize::from(editor.pending_input.stuffed_prefix != 0);
+        if batches != 0 && read.deadline_due(&mut now) {
+            for _ in 0..batches {
                 let editor = &mut *read.cleanup.editor;
-                if !editor.pending_input.is_empty() || !editor.pending_macro_replay.is_empty() {
+                if !editor.pending_macro_replay.is_empty() {
                     break;
                 }
-                let Some(event) = editor.pending_events.pop_front() else {
+                let (bytes, tail) = if editor.pending_input.stuffed_prefix != 0 {
+                    let mut pending = std::mem::take(&mut editor.pending_input);
+                    let tail = pending.bytes.split_off(pending.stuffed_prefix);
+                    (pending.bytes, tail)
+                } else if editor.pending_input.bytes.is_empty() {
+                    let Some(PendingEvent::Stuffed(bytes)) = editor.pending_events.front_mut()
+                    else {
+                        break;
+                    };
+                    let bytes = std::mem::take(bytes);
+                    editor.pending_events.pop_front();
+                    (bytes, Vec::new())
+                } else {
                     break;
                 };
-                if let Poll::Ready(result) = read.process(Ok(event), hooks, &mut now)? {
+                let result = read.process(Ok(TerminalEvent::Bytes(bytes)), hooks, &mut now);
+                read.cleanup.editor.pending_input.bytes.extend(tail);
+                if let Poll::Ready(result) = result? {
                     return read.finish(result, hooks);
                 }
             }
@@ -384,7 +400,10 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             match event {
                 Ok(event) if read.deadline_due(&mut now) => {
                     if !matches!(event, TerminalEvent::Timeout | TerminalEvent::Wakeup) {
-                        read.cleanup.editor.pending_events.push_back(event);
+                        read.cleanup
+                            .editor
+                            .pending_events
+                            .push_back(PendingEvent::Deferred(event));
                     }
                     break ReadlineResult::TimedOut;
                 }
@@ -1189,7 +1208,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         let editor = &read.cleanup.editor;
         if read.pre_input_due
             || !editor.pending_macro_replay.is_empty()
-            || !editor.pending_input.is_empty()
+            || !editor.pending_input.bytes.is_empty()
             || !editor.pending_events.is_empty()
         {
             return Some(Duration::ZERO);
@@ -1270,7 +1289,10 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         let result = match read.prepare(hooks, &mut Instant::now)? {
             ControlFlow::Break(result) => {
                 if let Some(event) = event {
-                    read.cleanup.editor.pending_events.push_back(event);
+                    read.cleanup
+                        .editor
+                        .pending_events
+                        .push_back(PendingEvent::Deferred(event));
                 }
                 Some(result)
             }
@@ -1431,14 +1453,14 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
 
     fn restore_queued_state(
         active: &mut ActiveRead<'a, T, H>,
-        pending_input: &mut Option<Vec<u8>>,
-        pending_events: &mut Option<VecDeque<TerminalEvent>>,
+        pending_input: &mut Option<PendingInput>,
+        pending_events: &mut Option<VecDeque<PendingEvent>>,
         pending_macro_replay: &mut Option<Vec<u8>>,
         pending_initial_line: &mut Option<Vec<u8>>,
     ) {
         let editor = &mut *active.cleanup.editor;
         if let Some(mut saved) = pending_input.take() {
-            saved.extend(std::mem::take(&mut editor.pending_input));
+            saved.bytes.append(&mut editor.pending_input.bytes);
             editor.pending_input = saved;
         }
         if let Some(mut saved) = pending_events.take() {
@@ -1703,7 +1725,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 }
                 continue;
             }
-            let pending = std::mem::take(&mut self.cleanup.editor.pending_input);
+            let pending = std::mem::take(&mut self.cleanup.editor.pending_input).bytes;
             if !pending.is_empty() {
                 if let Poll::Ready(result) =
                     self.process(Ok(TerminalEvent::Bytes(pending)), hooks, now)?
@@ -1713,6 +1735,10 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 continue;
             }
             if let Some(event) = self.cleanup.editor.pending_events.pop_front() {
+                let event = match event {
+                    PendingEvent::Stuffed(bytes) => TerminalEvent::Bytes(bytes),
+                    PendingEvent::Deferred(event) => event,
+                };
                 if let Poll::Ready(result) = self.process(Ok(event), hooks, now)? {
                     return Ok(ControlFlow::Break(result));
                 }
@@ -1805,8 +1831,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                     editor.dispatch_input_bytes(state, &bytes, hooks)?;
                 editor
                     .pending_input
+                    .bytes
                     .append(&mut state.input.key_dispatch_remainder);
-                editor.pending_input.extend(remainder);
+                editor.pending_input.bytes.extend(remainder);
                 if let Poll::Ready(result) = self.finish_if_done(outcome)? {
                     return Ok(Poll::Ready(result));
                 }
@@ -1862,6 +1889,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         let outcome = editor.handle_unbound(&mut self.state, pending.key(), hooks)?;
         editor
             .pending_input
+            .bytes
             .append(&mut self.state.input.key_dispatch_remainder);
         let result = self.finish_if_done(outcome)?;
         if result.is_pending() {

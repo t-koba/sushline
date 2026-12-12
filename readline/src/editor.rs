@@ -112,6 +112,18 @@ pub(crate) type LineHighlighter = dyn FnMut(&[u8], usize) -> Vec<HighlightSpan> 
 
 pub(crate) type LineHinter<H> = dyn FnMut(&[u8], usize, &H) -> Option<LineHint> + Send;
 
+#[derive(Default)]
+struct PendingInput {
+    bytes: Vec<u8>,
+    // A nested read can leave a terminal tail after the outer stuffed bytes.
+    stuffed_prefix: usize,
+}
+
+enum PendingEvent {
+    Stuffed(Vec<u8>),
+    Deferred(TerminalEvent),
+}
+
 /// Line editor with a synchronous history backend (in-memory [`History`] by default).
 ///
 /// Pass a custom [`HistoryBackend`] to [`Self::new`] or [`Self::try_new`].
@@ -156,10 +168,10 @@ where
     inputrc_diagnostics: Vec<InputrcDiagnostic>,
     inputrc_report_pending: bool,
     /// Unconsumed input bytes, including the remainder after an accepted line.
-    pending_input: Vec<u8>,
+    pending_input: PendingInput,
     /// Events drained after `pending_input` and before new terminal reads.
     /// Advisory wakeups and expired timers are session-local and are not kept.
-    pending_events: VecDeque<TerminalEvent>,
+    pending_events: VecDeque<PendingEvent>,
     /// Unique identity for checkpoint tokens; assigned once per editor.
     editor_id: u64,
     /// Monotonic per-read generation; each `begin_read` increments it.
@@ -232,7 +244,7 @@ where
             initial_inputrc_error: None,
             inputrc_diagnostics: Vec::new(),
             inputrc_report_pending: false,
-            pending_input: Vec::new(),
+            pending_input: PendingInput::default(),
             pending_events: VecDeque::new(),
             editor_id: next_editor_id(),
             read_seq: 0,
@@ -466,14 +478,18 @@ where
             return;
         }
         if self.pending_events.is_empty() {
-            self.pending_input.extend_from_slice(bytes);
+            let pending = &mut self.pending_input;
+            if pending.stuffed_prefix == pending.bytes.len() {
+                pending.stuffed_prefix += bytes.len();
+            }
+            pending.bytes.extend_from_slice(bytes);
         } else {
             self.queue_input_after_buffered(bytes.to_vec());
         }
     }
 
     pub(crate) fn queue_input_after_buffered(&mut self, bytes: Vec<u8>) {
-        self.pending_events.push_back(TerminalEvent::Bytes(bytes));
+        self.pending_events.push_back(PendingEvent::Stuffed(bytes));
     }
 
     /// Borrow this editor's concrete history backend.

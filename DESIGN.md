@@ -188,8 +188,9 @@ expiry when no prefix is pending.
 
 The blocking driver sets the absolute line deadline before startup. Hooks
 query the same deadline against the monotonic clock, not a cached interval.
-On startup overrun, only an initially empty queue can dispatch startup bytes
-before expiration. The driver snapshots the batch count so input hooks and commands cannot
+On startup overrun, the driver dispatches only leading application bytes
+queued before or during startup. Buffered remainders, macro replay and deferred
+terminal events block this exception. A batch count snapshot ensures hooks and commands cannot
 extend this grace period by queuing more input. Session deadlines have no
 such exception and restoring an editing checkpoint retains the live deadline.
 

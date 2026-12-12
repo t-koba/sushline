@@ -317,8 +317,11 @@ initial redisplay. Expiration does not interrupt a running hook. `pre_input`
 runs once `pre_prompt` operations finish, even after a slow startup. If a
 completion listing still needs an answer, the read can time out before
 `pre_input` runs.
-If startup runs over time, input queued by startup hooks can still submit a
-line when first in the queue; ready terminal input waits for the next read.
+If blocking startup runs over time, bytes queued between reads with
+`Editor::queue_input` or by startup hooks can still submit a line. Only the
+leading queued batches get this chance, never past a buffered remainder,
+macro replay or deferred terminal event. Dispatch cannot extend this grace by
+queueing more input. Ready terminal input waits for the next read.
 Interactive completion hooks (dequoting, application and filename lookup word
 rewrites, both providers, filter, picker and display) share `HookEditor` access.
 In startup, input, idle, timeout, signal, interactive completion and command hooks, `editor.timeout_remaining()`

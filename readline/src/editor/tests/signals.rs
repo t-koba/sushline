@@ -296,6 +296,11 @@ fn queued_input_follows_an_event_buffered_after_timeout_expiration() {
     assert!(line.terminal.out.ends_with("\r\n"));
     line.queue_input(b"queued\r");
     assert_eq!(
+        line.read_line_with_timeout(Prompt::new(""), Duration::ZERO, &mut ())
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!(
         line.read_line(Prompt::new("next> "), &mut ()).unwrap(),
         ReadlineResult::Line(b"late-queued".to_vec())
     );
@@ -339,7 +344,14 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
             self.expired = true;
         }
     }
-    for stuffed in [b"".as_slice(), b"x\n", b"!"] {
+    for (before, stuffed) in [
+        (b"".as_slice(), b"".as_slice()),
+        (b"", b"x\n"),
+        (b"x\n", b""),
+        (b"x", b"\n"),
+        (b"!", b""),
+        (b"", b"!"),
+    ] {
         // End the simulated startup at real now so live hook queries also
         // see an expired deadline without sleeping.
         let now = Cell::new(Instant::now() - Duration::from_millis(90));
@@ -355,6 +367,7 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
         line.bind_api()
             .bind_application_command(r#""!""#, "refill")
             .unwrap();
+        line.queue_input(before);
         let result = line
             .read_line_with_timeout_and_clock(
                 Prompt::new("timed> "),
@@ -364,8 +377,14 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
             )
             .unwrap();
         assert!(hooks.prepared);
-        assert_eq!(hooks.commands, usize::from(stuffed == b"!"));
-        assert_eq!(hooks.expired, stuffed != b"x\n");
+        assert_eq!(
+            hooks.commands,
+            usize::from(before == b"!" || stuffed == b"!")
+        );
+        assert_eq!(
+            hooks.expired,
+            !before.ends_with(b"\n") && !stuffed.ends_with(b"\n")
+        );
         if hooks.expired {
             assert_eq!(result, ReadlineResult::TimedOut);
             assert!(line.history().entries().is_empty());
@@ -375,13 +394,57 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
         assert!(line.terminal.out.contains("timed> "));
         assert!(line.terminal.out.ends_with("\r\n"));
         assert_eq!(line.terminal.events.len(), 1);
-        if !stuffed.is_empty() {
+        if !before.is_empty() || !stuffed.is_empty() {
             assert_eq!(
                 line.read_line(Prompt::new(""), &mut ()).unwrap(),
                 ReadlineResult::Line(b"later".to_vec())
             );
         }
     }
+}
+
+#[test]
+fn blocking_grace_preserves_nested_tail_and_host_deadline_order() {
+    use std::task::Poll;
+
+    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    line.queue_input(b"x\n");
+    let outer = line.start_read_line(Prompt::new(""), &mut ()).unwrap();
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line(Prompt::new(""), &mut ())
+        .unwrap();
+    assert_eq!(
+        nested
+            .feed(TerminalEvent::Bytes(b"n\ntail-".to_vec()), &mut ())
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"n".to_vec()))
+    );
+    drop(nested);
+    let mut outer = suspended.resume().unwrap();
+    outer.set_deadline(Some(Instant::now())).unwrap();
+    assert_eq!(
+        outer
+            .feed(TerminalEvent::Bytes(b"host-".to_vec()), &mut ())
+            .unwrap(),
+        Poll::Ready(ReadlineResult::TimedOut)
+    );
+    drop(outer);
+    line.queue_input(b"last\n");
+    for expected in [
+        ReadlineResult::Line(b"x".to_vec()),
+        ReadlineResult::TimedOut,
+    ] {
+        assert_eq!(
+            line.read_line_with_timeout(Prompt::new(""), Duration::ZERO, &mut ())
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        line.read_line(Prompt::new(""), &mut ()).unwrap(),
+        ReadlineResult::Line(b"tail-host-last".to_vec())
+    );
 }
 
 #[test]

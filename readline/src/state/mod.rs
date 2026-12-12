@@ -177,7 +177,7 @@ impl EditorState {
 
     pub(crate) fn set_exact_byte_count_limit(&mut self, limit: NonZeroUsize) {
         self.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
-        if self.input.command_key.is_some() || self.input.command_completion.is_some() {
+        if self.input.command_key.is_some() || self.input.completion_continuation.is_some() {
             self.input.defer_byte_count_auto_accept = true;
         }
     }
@@ -336,7 +336,7 @@ impl EditorState {
 
     pub(crate) fn cancel_pending_command(&mut self) {
         self.input.pending_key.clear();
-        self.input.command_completion = None;
+        self.input.completion_continuation = None;
         if self.input.command_key.is_none() {
             self.input.defer_byte_count_auto_accept = false;
         }

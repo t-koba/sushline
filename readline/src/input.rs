@@ -92,9 +92,8 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         // Command-key requests and completion displays consume input before
-        // keymap dispatch. Listing can suspend the remaining command frames
-        // behind a configured pager, so resume them in this same iterative
-        // loop when that display ends.
+        // keymap dispatch. Resume suspended commands or hooks
+        // in this same loop when confirmation and paging finish.
         loop {
             if state.input.command_key.is_some() {
                 let Some((&byte, rest)) = input.as_slice().split_first() else {
@@ -115,7 +114,7 @@ where
                 self.handle_completion_byte(state, byte, hooks)?;
                 if state.completion.display.is_none()
                     && !state.input.interrupted
-                    && let Some(outcome) = self.resume_command_after_completion(state, hooks)?
+                    && let Some(outcome) = self.resume_after_completion(state, hooks)?
                     && !matches!(outcome, EditorOutcome::Continue)
                 {
                     state.input.key_dispatch_remainder.extend_from_slice(rest);
@@ -127,7 +126,7 @@ where
                 input = input.suffix(1);
                 continue;
             }
-            if let Some(outcome) = self.resume_command_after_completion(state, hooks)?
+            if let Some(outcome) = self.resume_after_completion(state, hooks)?
                 && !matches!(outcome, EditorOutcome::Continue)
             {
                 state
@@ -138,7 +137,7 @@ where
             }
             if state.input.command_key.is_none()
                 && state.completion.display.is_none()
-                && state.input.command_completion.is_none()
+                && state.input.completion_continuation.is_none()
             {
                 break;
             }

@@ -1822,3 +1822,144 @@ fn command_key_continuation_snapshots_the_current_prompt() {
         "restore must redraw old> : {output:?}"
     );
 }
+
+#[test]
+fn hook_completion_listing_resumes_before_trailing_input() {
+    use readline::{EventEditor, StartupEditor};
+    use std::time::Duration;
+
+    enum Listing {
+        Startup,
+        PreInput,
+        Custom,
+        Idle,
+    }
+    impl Listing {
+        fn list(editor: &mut StartupEditor<'_>) {
+            editor.insert_text(b"go a end");
+            editor.apply_edit(Edit {
+                point: Some(4),
+                ..Edit::default()
+            });
+            editor.list_completions();
+            editor.insert_text(b"!");
+        }
+    }
+    impl Hooks for Listing {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            if matches!(self, Self::Startup | Self::Custom) {
+                Self::list(editor);
+                if matches!(self, Self::Startup) {
+                    editor.set_exact_byte_count_limit(NonZeroUsize::new(8).unwrap());
+                    editor.queue_input(b"ytail\r");
+                }
+            }
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            match self {
+                Self::Startup | Self::Custom => assert_eq!(editor.snapshot().line, b"go a! end"),
+                Self::PreInput => Self::list(editor),
+                Self::Idle => (),
+            }
+        }
+        fn event_hook_interval(&self) -> Option<Duration> {
+            matches!(self, Self::Idle).then_some(Duration::from_nanos(1))
+        }
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            if editor.snapshot().line.is_empty() {
+                Self::list(editor);
+                editor.accept_line();
+            } else {
+                editor.list_completions(); // Must not replace the pending dialog.
+            }
+        }
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            let c = request.context;
+            assert_eq!(c.line, b"go a end");
+            assert_eq!(c.point, 4);
+            assert_eq!(c.word, b"a");
+            assert_eq!(c.word_start..c.word_end, 3..4);
+            assert_eq!(c.completion_type, CompletionType::PossibleCompletions);
+            assert!(c.key.is_empty());
+            Some(completion_response(&["amber", "azure"]))
+        }
+        fn select_completion_candidate(
+            &mut self,
+            _: readline::CompletionPickerContext<'_>,
+        ) -> Option<usize> {
+            panic!("listing must not pick a candidate")
+        }
+        fn display_completion_matches(
+            &mut self,
+            c: CompletionDisplayContext<'_>,
+        ) -> Option<String> {
+            assert_eq!(c.candidates.len(), 2);
+            assert_eq!(c.longest_match_width, 5);
+            matches!(self, Self::Custom).then(|| "custom list".into())
+        }
+    }
+
+    for mut hook in [
+        Listing::Startup,
+        Listing::PreInput,
+        Listing::Custom,
+        Listing::Idle,
+    ] {
+        let mut terminal = MemoryTerminal::with_events(vec![]);
+        terminal.reject_reads = true;
+        if matches!(hook, Listing::Idle) {
+            terminal.columns = 10;
+            terminal.rows = 2;
+        }
+        let mut editor = editor(terminal);
+        editor
+            .load_inputrc_str("set completion-query-items 1\nset page-completions on")
+            .unwrap();
+        let mut read = editor
+            .start_read_line(Prompt::new("> "), &mut hook)
+            .unwrap();
+        let result = match hook {
+            Listing::Startup => {
+                assert_eq!(read.snapshot().unwrap().line, b"go a end");
+                read.poll(&mut hook)
+            }
+            Listing::PreInput => read.feed(bytes(b"n?\r"), &mut hook),
+            Listing::Custom => read.feed(bytes(b"\r"), &mut hook),
+            Listing::Idle => {
+                std::thread::sleep(read.next_timeout().unwrap());
+                assert_eq!(read.poll(&mut hook).unwrap(), Poll::Pending);
+                assert_eq!(read.feed(bytes(b"y"), &mut hook).unwrap(), Poll::Pending);
+                assert_eq!(read.snapshot().unwrap().line, b"go a end");
+                std::thread::sleep(read.next_timeout().unwrap());
+                assert_eq!(read.poll(&mut hook).unwrap(), Poll::Pending);
+                read.feed(bytes(b"qtail\r"), &mut hook)
+            }
+        }
+        .unwrap();
+        let expected: &[u8] = if matches!(hook, Listing::PreInput) {
+            b"go a!? end"
+        } else {
+            b"go a! end"
+        };
+        assert_eq!(result, Poll::Ready(ReadlineResult::Line(expected.to_vec())));
+        drop(read);
+        let out = &editor.terminal().out;
+        assert_eq!(
+            out.matches("Display all").count(),
+            usize::from(!matches!(hook, Listing::Custom)),
+            "{out:?}"
+        );
+        match hook {
+            Listing::Startup => assert!(out.find("azure").unwrap() < out.find("> ").unwrap()),
+            Listing::Custom => assert!(out.find("custom list").unwrap() < out.find("> ").unwrap()),
+            Listing::PreInput => assert!(!out.contains("amber")),
+            Listing::Idle => assert!(out.contains("--More--")),
+        }
+        if matches!(hook, Listing::Startup | Listing::Idle) {
+            assert_eq!(
+                editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+                ReadlineResult::Line(b"tail".to_vec())
+            );
+        }
+    }
+}

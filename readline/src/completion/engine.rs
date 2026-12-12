@@ -289,12 +289,12 @@ where
         Ok(())
     }
 
-    /// Generate and display possible completions without confirmation, as an
-    /// application-command list operation. Configured paging remains active.
+    /// Generate and display possible completions for a command (with key)
+    /// or a startup/idle hook (no key, normal confirmation, no picker).
     pub(crate) fn list_completions(
         &mut self,
         state: &mut EditorState,
-        key: &[u8],
+        command_key: Option<&[u8]>,
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         state.completion.menu_completion = None;
@@ -306,12 +306,14 @@ where
         let mut edit = self.completion_edit(state, hooks);
         let response = self.completion_response(
             state,
-            key,
+            command_key.unwrap_or_default(),
             CompletionType::PossibleCompletions,
             &mut edit,
             hooks,
         );
-        if let Some((index, insert_type)) = self.picker_selected_index(
+        if command_key.is_none() {
+            self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?;
+        } else if let Some((index, insert_type)) = self.picker_selected_index(
             &response,
             &edit,
             CompletionType::PossibleCompletions,
@@ -326,8 +328,14 @@ where
             self.insert_completion_response(state, single, &edit, insert_type, hooks)?;
             state.completion.last_completion = Some(stored);
             return Ok(());
+        } else {
+            self.display_completions_for_word_without_query(
+                state,
+                &response,
+                &edit.word_bytes,
+                hooks,
+            )?;
         }
-        self.display_completions_for_word_without_query(state, &response, &edit.word_bytes, hooks)?;
         state.completion.last_completion = Some(response);
         Ok(())
     }

@@ -14,9 +14,9 @@ pub(crate) struct InputState {
     pub(crate) pending_key: PendingKey,
     pub(crate) executing_key_sequence: Vec<u8>,
     pub(crate) command_key: Option<crate::command::CommandKeyRequest>,
-    /// Application-command operations suspended while a completion list is paged.
-    pub(crate) command_completion: Option<Vec<crate::command::CommandFrame>>,
-    /// Defer automatic byte-count acceptance while updated command operations are suspended.
+    /// Operations suspended for completion confirmation or paging.
+    pub(crate) completion_continuation: Option<crate::hooks::CompletionContinuation>,
+    /// Defer automatic byte-count acceptance while hook operations are suspended.
     pub(crate) defer_byte_count_auto_accept: bool,
     /// Bytes already buffered for key lookup but left over when a line ends.
     pub(crate) key_dispatch_remainder: Vec<u8>,

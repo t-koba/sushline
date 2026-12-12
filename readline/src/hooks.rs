@@ -649,7 +649,31 @@ impl HookOperation {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum CompletionContinuation {
+    Command(Vec<crate::command::CommandFrame>),
+    Hook(HookFrame),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HookStage {
+    PrePrompt { initial_render: bool },
+    PreInput,
+    Idle,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct HookFrame {
+    pub stage: HookStage,
+    pub operations: std::vec::IntoIter<StartupOperation>,
+    pub message: Option<Option<Prompt>>,
+    pub render: bool,
+    pub accept: bool,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum StartupOperation {
+    ListCompletions,
     Display(DisplayOperation),
     Shared(HookOperation),
     Prompt(Prompt),
@@ -694,9 +718,8 @@ impl<'a> StartupEditor<'a> {
     }
 
     /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
-    /// Dispatch starts only after both startup hooks or the current idle tick
-    /// return. Acceptance (including [`EventEditor::accept_line`]) leaves
-    /// unconsumed bytes for the next read. Empty slices do nothing.
+    /// A completion dialog can consume answers before startup finishes.
+    /// Acceptance leaves unconsumed bytes for the next read. Empty slices do nothing.
     pub fn queue_input(&mut self, bytes: &[u8]) {
         if !bytes.is_empty() {
             self.input.push(bytes.to_vec());
@@ -758,6 +781,14 @@ impl<'a> StartupEditor<'a> {
     /// change the draft, interrupt a search or request redisplay.
     pub fn ring_bell(&mut self) {
         self.queue(HookOperation::RingBell);
+    }
+
+    /// List possible completions at the point reached by earlier operations.
+    /// Uses an empty invocation key and never picks or inserts a candidate.
+    /// Confirmation and paging suspend later operations, not queued answers.
+    /// Ignored while another completion dialog or command key request is pending.
+    pub fn list_completions(&mut self) {
+        self.operations.push(StartupOperation::ListCompletions);
     }
 
     /// Queue clearing the visible edit rows without changing the draft.
@@ -875,7 +906,7 @@ impl std::ops::DerefMut for EventEditor<'_> {
 }
 
 impl EventEditor<'_> {
-    /// Accept the line after all edits from this tick, without waiting for input.
+    /// Accept the line after this tick’s edits and any completion listing finish.
     pub fn accept_line(&mut self) {
         self.accept = true;
     }
@@ -984,8 +1015,8 @@ pub trait Hooks {
         None
     }
 
-    /// Returns the idle callback interval for this read. Sampled once after
-    /// [`Self::pre_input`] and initial rendering, including for nested reads.
+    /// Returns the idle callback interval for this read. Sampled once when
+    /// startup finishes or pauses for completion input, even for nested reads.
     /// `None` (the default) adds no wakeups. `Some(Duration::ZERO)` fails read
     /// initialization with [`std::io::ErrorKind::InvalidInput`].
     fn event_hook_interval(&self) -> Option<Duration> {
@@ -1001,7 +1032,7 @@ pub trait Hooks {
     /// ends. This hook is for application work, not direct terminal output.
     /// Edits and prompt changes request redisplay before more input; a pending
     /// completion prompt stays in front. [`EventEditor::accept_line`] finishes
-    /// the read on this tick, including in a host-driven session.
+    /// the read when this tick’s queued operations finish.
     fn event_hook(&mut self, _editor: &mut EventEditor<'_>) {}
 
     /// Observes input already delivered to the editor. Runs once just before
@@ -1070,8 +1101,8 @@ pub trait Hooks {
     /// In already-prompted mode the caller has already displayed that prompt.
     fn pre_prompt(&mut self, _editor: &mut StartupEditor<'_>) {}
 
-    /// Runs once after the prompt is shown, before macro replay or terminal
-    /// input. Edits and message changes trigger redisplay; replacing only the
+    /// Runs after the prompt is shown, before ordinary key dispatch.
+    /// Edits and message changes trigger redisplay; replacing only the
     /// application prompt does not.
     fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {}
 

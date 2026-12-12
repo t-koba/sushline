@@ -282,11 +282,11 @@ operations below, plus `accept_line()`. For example, a tick can queue an
 binding via `bind_api`. The editor redraws edits and prompt changes before
 more input, leaving any completion question or pager in front. Acceptance
 uses the resulting bytes and finishes the blocking read or returns `Poll::Ready`
-from that same session poll. A notification-only implementation can ignore
+from that same session poll unless the tick suspends for completion input. A notification-only implementation can ignore
 the argument; it does not cause a redraw.
 
-The editor samples the interval once per read, after startup
-hooks and rendering. The default `None` adds no wakeups;
+The editor samples the interval once per read, after startup finishes or pauses
+for a completion dialog. The default `None` adds no wakeups;
 `Some(Duration::ZERO)` fails with `InvalidInput`. Blocking reads wake for idle
 ticks even without a line deadline. In a session, use `next_timeout()` to
 schedule `poll`; feed ready terminal events before polling the timer. The
@@ -321,8 +321,8 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
 - `Hooks::pre_prompt` runs after initialization. `set_prompt` and `apply_edit`
   determine the initial display unless you explicitly force an earlier redraw.
   In already-prompted mode the caller has already printed the original prompt.
-- `Hooks::pre_input` runs after the prompt is visible but before pending macro
-  replay or terminal input. An edit triggers redisplay with any replacement
+- `Hooks::pre_input` runs after the prompt is visible but before ordinary
+  key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
 In either startup hook or an idle `event_hook`, `editor.snapshot()` returns a
@@ -361,11 +361,19 @@ requesting redisplay. The editor uses `bell-style` and `prefer-visible-bell`
 as configured when the hook returns. A `pre_prompt` bell precedes the first
 render; a `pre_input` bell follows it.
 
+Call `editor.list_completions()` to show possible matches without picking or
+inserting one. The provider sees the draft after earlier edits and an empty
+invocation key. A custom display bypasses confirmation. Otherwise the normal
+`completion-query-items` and paging settings apply. A question or pager waits
+for answers (including queued bytes) before later operations, acceptance or a
+byte cutoff. In `pre_prompt` this also delays the first render and `pre_input`.
+An idle listing cannot replace a pending dialog or command key request.
+
 To send keys rather than edit the draft, call `editor.queue_input(b"abc\r")`.
 The bytes follow buffered input and run through normal key bindings after both
 startup hooks or the current idle callback return. An idle tick can thus finish
 that same `poll` without another terminal event. If the tick calls `accept_line`
-or an edit reaches the byte cutoff, queued bytes wait for the next read.
+or an edit reaches the byte cutoff, unused bytes wait for the next read.
 
 For temporary feedback in these hooks, call `editor.set_message("Working… ")`
 then `editor.clear_message()` in a later hook to reveal the current prompt.

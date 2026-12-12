@@ -6,6 +6,7 @@ use crate::KeyMapName;
 use crate::TimeoutEvent;
 use crate::UndoRecord;
 use crate::completion::display::CompletionDisplay;
+use crate::hooks::{CompletionContinuation, HookFrame, HookStage};
 use crate::prompt::SavedPrompt;
 use crate::state::ByteCountLimit;
 use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize, is_sigint_signal};
@@ -460,9 +461,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     fn run_editor_hook(
         &mut self,
         state: &mut EditorState,
-        defer_prompt: bool,
-        hook: impl FnOnce(&mut crate::EventEditor<'_>),
-    ) -> Result<HookEffect, ReadlineError> {
+        stage: HookStage,
+        hooks: &mut impl Hooks,
+    ) -> Result<bool, ReadlineError> {
         let mut context = crate::EventEditor {
             shared: crate::StartupEditor {
                 state,
@@ -476,7 +477,11 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             },
             accept: false,
         };
-        hook(&mut context);
+        match stage {
+            HookStage::PrePrompt { .. } => hooks.pre_prompt(&mut context),
+            HookStage::PreInput => hooks.pre_input(&mut context),
+            HookStage::Idle => hooks.event_hook(&mut context),
+        }
         let accept = context.accept;
         let crate::StartupEditor {
             operations,
@@ -491,43 +496,87 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         if let Some(limit) = byte_count_limit {
             state.set_exact_byte_count_limit(limit);
         }
+        // Answers must be available even if a listing suspends this hook.
+        for bytes in input {
+            self.queue_input_after_buffered(bytes);
+        }
+        self.run_hook_frame(
+            state,
+            HookFrame {
+                stage,
+                operations: operations.into_iter(),
+                message: None,
+                render: false,
+                accept,
+            },
+            hooks,
+        )
+    }
+
+    /// Returns true only when a completed idle hook requested acceptance.
+    pub(crate) fn run_hook_frame(
+        &mut self,
+        state: &mut EditorState,
+        mut frame: HookFrame,
+        hooks: &mut impl Hooks,
+    ) -> Result<bool, ReadlineError> {
         use crate::hooks::{DisplayOperation, StartupOperation};
-        let mut render = false;
-        let mut message = None;
-        for operation in operations {
+        while let Some(operation) = frame.operations.next() {
             match operation {
+                StartupOperation::ListCompletions => {
+                    if state.completion.display.is_some()
+                        || state.input.command_key.is_some()
+                        || state.input.completion_continuation.is_some()
+                    {
+                        continue;
+                    }
+                    self.list_completions(state, None, hooks)?;
+                    frame.render = true;
+                    if state.completion.display.is_some() {
+                        state.input.defer_byte_count_auto_accept = true;
+                        state.input.completion_continuation =
+                            Some(CompletionContinuation::Hook(frame));
+                        return Ok(false);
+                    }
+                }
                 StartupOperation::Prompt(prompt) => {
                     state.prompt = prompt;
-                    render |= !defer_prompt;
+                    frame.render |= !matches!(frame.stage, HookStage::PreInput);
                 }
-                StartupOperation::Message(next) => message = Some(next),
+                StartupOperation::Message(next) => frame.message = Some(next),
                 StartupOperation::Display(operation) => {
                     if matches!(operation, DisplayOperation::ForceDisplayUpdate) {
-                        if let Some(next) = message.take() {
+                        if let Some(next) = frame.message.take() {
                             state.display.message = next;
                         }
-                        render = false;
+                        frame.render = false;
                     }
                     self.apply_display_operation(state, operation)?;
                 }
                 StartupOperation::Shared(operation) => {
                     if self.apply_hook_operation(state, operation)? {
                         state.after_external_edit();
-                        render = true;
+                        frame.render = true;
                     }
                 }
             }
         }
-        if let Some(next) = message
+        if let Some(next) = frame.message
             && next != state.display.message
         {
             state.display.message = next;
-            render |= state.application_prompt_active();
+            frame.render |= state.application_prompt_active();
         }
-        for bytes in input {
-            self.queue_input_after_buffered(bytes);
+        if let HookStage::PrePrompt { initial_render } = frame.stage {
+            if initial_render || frame.render || !state.buffer.as_bytes().is_empty() {
+                self.render(state)?;
+            }
+            return self.run_editor_hook(state, HookStage::PreInput, hooks);
         }
-        Ok(HookEffect { render, accept })
+        if frame.render {
+            self.render(state)?;
+        }
+        Ok(frame.accept)
     }
 
     fn begin_read(
@@ -563,20 +612,13 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             editor.report_inputrc_diagnostics(None)?;
             false
         };
-        let initial = editor.run_editor_hook(&mut state, false, |ctx| hooks.pre_prompt(ctx))?;
-        if !already_prompted
-            || initial.render
-            || !state.buffer.as_bytes().is_empty()
-            || diagnostics_on_terminal
-        {
-            editor.render(&mut state)?;
-        }
-        if editor
-            .run_editor_hook(&mut state, true, |ctx| hooks.pre_input(ctx))?
-            .render
-        {
-            editor.render(&mut state)?;
-        }
+        editor.run_editor_hook(
+            &mut state,
+            HookStage::PrePrompt {
+                initial_render: !already_prompted || diagnostics_on_terminal,
+            },
+            hooks,
+        )?;
         let mut read = ActiveRead {
             cleanup,
             state,
@@ -1398,11 +1440,6 @@ fn earlier_timeout(first: Option<Duration>, second: Option<Duration>) -> Option<
     }
 }
 
-struct HookEffect {
-    render: bool,
-    accept: bool,
-}
-
 struct ActiveRead<'a, T: TerminalIo, H: HistoryBackend> {
     cleanup: ReadCleanup<'a, T, H>,
     state: EditorState,
@@ -1449,14 +1486,8 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             && now().saturating_duration_since(*started) >= *interval
         {
             let editor = &mut *self.cleanup.editor;
-            let HookEffect { render, accept } =
-                editor.run_editor_hook(&mut self.state, false, |ctx| {
-                    hooks.event_hook(ctx);
-                    *started = now();
-                })?;
-            if render {
-                editor.render(&mut self.state)?;
-            }
+            let accept = editor.run_editor_hook(&mut self.state, HookStage::Idle, hooks)?;
+            *started = now();
             if accept || self.state.byte_count_auto_accept_reached() {
                 return self.accept_line().map(ControlFlow::Break);
             }
@@ -1629,7 +1660,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                     editor.save_persistent_state(state);
                     return Ok(Poll::Ready(result));
                 }
-                if let Some(outcome) = editor.resume_command_after_completion(state, hooks)? {
+                if let Some(outcome) = editor.resume_after_completion(state, hooks)? {
                     if state.input.interrupted {
                         editor.save_persistent_state(state);
                         return Ok(Poll::Ready(ReadlineResult::Interrupted));

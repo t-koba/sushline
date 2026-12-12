@@ -269,8 +269,12 @@ leave the completion dialog and its cursor geometry alone.
 Insertions, single edits, groups and undo use the command dispatcher’s edit path,
 including mode-aware undo and bell handling. Explicit edits and successful
 undos count as external edits. The initial render includes all `pre_prompt`
-changes. `pre_input` runs
-after that display but before macro replay or input. Without a forced update, edits and visible changes
+changes. `pre_input` runs after that display but before ordinary key dispatch.
+A completion dialog retains either the command stack or the remaining hook
+operations with their stage, pending message, redraw and acceptance state.
+Queued input remains available to answer it. Dispatch resumes the continuation
+before trailing keys, so a startup listing also delays rendering and `pre_input`.
+Without a forced update, edits and visible changes
 to the shared application message trigger a single redraw on hook return;
 setting the same message or clearing an absent one does not. In `pre_input`,
 a prompt change alone waits for the next normal redraw (typically the first key).

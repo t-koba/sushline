@@ -389,15 +389,31 @@ where
         self.run_command_frames(state, frames, hooks)
     }
 
-    pub(crate) fn resume_command_after_completion(
+    pub(crate) fn resume_after_completion(
         &mut self,
         state: &mut EditorState,
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
-        let Some(frames) = state.input.command_completion.take() else {
+        use crate::hooks::CompletionContinuation;
+        let Some(next) = state.input.completion_continuation.take() else {
             return Ok(None);
         };
-        Ok(Some(self.run_command_frames(state, frames, hooks)?))
+        let outcome = match next {
+            CompletionContinuation::Command(frames) => {
+                self.run_command_frames(state, frames, hooks)?
+            }
+            CompletionContinuation::Hook(frame) => {
+                state.input.defer_byte_count_auto_accept = false;
+                if self.run_hook_frame(state, frame, hooks)?
+                    || state.byte_count_auto_accept_reached()
+                {
+                    EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+                } else {
+                    EditorOutcome::Continue
+                }
+            }
+        };
+        Ok(Some(outcome))
     }
 
     fn run_command_frames(
@@ -447,10 +463,11 @@ where
                     defer_byte_count_auto_accept = true;
                 }
                 CommandOperation::ListCompletions(key) => {
-                    self.list_completions(state, &key, hooks)?;
+                    self.list_completions(state, Some(&key), hooks)?;
                     if state.completion.display.is_some() {
-                        debug_assert!(state.input.command_completion.is_none());
-                        state.input.command_completion = Some(frames);
+                        debug_assert!(state.input.completion_continuation.is_none());
+                        state.input.completion_continuation =
+                            Some(crate::hooks::CompletionContinuation::Command(frames));
                         break;
                     }
                 }
@@ -503,7 +520,7 @@ where
         }
         // Like motion, returning from a hook leaves an insert run resumable.
         state.after_cursor_motion();
-        if state.input.command_key.is_some() || state.input.command_completion.is_some() {
+        if state.input.command_key.is_some() || state.input.completion_continuation.is_some() {
             state.input.defer_byte_count_auto_accept = defer_byte_count_auto_accept;
         }
         if accept {

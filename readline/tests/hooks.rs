@@ -82,7 +82,11 @@ fn print_last_keyboard_macro_uses_application_display_hook() {
     }
 
     impl Hooks for MacroDisplayHook {
-        fn display_keyboard_macro(&mut self, macro_bytes: &[u8]) -> Option<String> {
+        fn display_keyboard_macro(
+            &mut self,
+            macro_bytes: &[u8],
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<String> {
             self.seen = Some(macro_bytes.to_vec());
             Some("custom macro display".to_string())
         }
@@ -552,6 +556,7 @@ fn default_history_expansion_is_builtin_and_hooks_can_pass_through() {
         fn expand_history(
             &mut self,
             context: HistoryExpansionContext<'_>,
+            _editor: &mut HookEditor<'_>,
         ) -> Result<HistoryExpansion, String> {
             Ok(HistoryExpansion::unchanged(context.line))
         }
@@ -576,7 +581,11 @@ fn expand_line_receives_context_and_can_set_point() {
     }
 
     impl Hooks for ExpandHook {
-        fn expand_line(&mut self, context: LineExpansionContext<'_>) -> Option<Edit> {
+        fn expand_line(
+            &mut self,
+            context: LineExpansionContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Edit> {
             assert_eq!(context.line, b"abcd");
             assert_eq!(context.point, 2);
             self.seen = true;

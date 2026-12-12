@@ -4,7 +4,7 @@ use common::MemoryTerminal;
 use readline::{
     Config, Editor, History, HistoryBackend, HistoryChars, HistoryCursorState, HistoryDirection,
     HistoryEntry, HistoryExpansion, HistoryExpansionContext, HistoryExpansionPolicy,
-    HistorySearchMatch, HistoryUndoEntry, Hooks, InputrcPath, Prompt, ReadlineResult,
+    HistorySearchMatch, HistoryUndoEntry, HookEditor, Hooks, InputrcPath, Prompt, ReadlineResult,
     TerminalEvent, get_history_event, history_arg_extract, history_tokenize,
 };
 use std::task::Poll;
@@ -212,7 +212,7 @@ fn editor_uses_a_custom_backend_through_nested_reads() {
 struct AliasHook;
 
 impl Hooks for AliasHook {
-    fn expand_aliases(&mut self, line: &[u8]) -> Option<Vec<u8>> {
+    fn expand_aliases(&mut self, line: &[u8], _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         line.strip_prefix(b"ll").map(|rest| {
             let mut out = b"ls -l".to_vec();
             out.extend_from_slice(rest);
@@ -227,15 +227,16 @@ impl Hooks for HistoryHook {
     fn expand_history(
         &mut self,
         context: HistoryExpansionContext<'_>,
+        editor: &mut HookEditor<'_>,
     ) -> Result<HistoryExpansion, String> {
-        ().expand_history(context)
+        ().expand_history(context, editor)
     }
 }
 
 struct HistoryAndAliasHook;
 
 impl Hooks for HistoryAndAliasHook {
-    fn expand_aliases(&mut self, line: &[u8]) -> Option<Vec<u8>> {
+    fn expand_aliases(&mut self, line: &[u8], _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         line.strip_prefix(b"ll").map(|rest| {
             let mut out = b"ls -l".to_vec();
             out.extend_from_slice(rest);
@@ -246,8 +247,9 @@ impl Hooks for HistoryAndAliasHook {
     fn expand_history(
         &mut self,
         context: HistoryExpansionContext<'_>,
+        editor: &mut HookEditor<'_>,
     ) -> Result<HistoryExpansion, String> {
-        HistoryHook.expand_history(context)
+        HistoryHook.expand_history(context, editor)
     }
 }
 
@@ -383,6 +385,7 @@ fn history_expansion_hook_can_return_print_only_status() {
         fn expand_history(
             &mut self,
             context: HistoryExpansionContext<'_>,
+            _editor: &mut HookEditor<'_>,
         ) -> Result<HistoryExpansion, String> {
             assert_eq!(context.line, b"!!");
             Ok(HistoryExpansion {
@@ -452,6 +455,7 @@ fn history_expansion_hook_can_replace_core_expander() {
         fn expand_history(
             &mut self,
             context: HistoryExpansionContext<'_>,
+            _editor: &mut HookEditor<'_>,
         ) -> Result<HistoryExpansion, String> {
             assert_eq!(context.line, b"!!");
             Ok(HistoryExpansion {

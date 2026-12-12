@@ -19,7 +19,7 @@ fn list_completions(
             Some(self.response.clone())
         }
 
-        fn check_signals(&mut self) -> Option<i32> {
+        fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
             (self.check_signals)()
         }
     }

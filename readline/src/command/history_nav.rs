@@ -263,7 +263,14 @@ where
         match command {
             "alias-expand-line" => {
                 state.record_undo();
-                if let Some(expanded) = hooks.expand_aliases(state.buffer.as_bytes()) {
+                let line = state.buffer.as_bytes().to_vec();
+                let (expanded, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    hooks.expand_aliases(&line, editor)
+                })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                if let Some(expanded) = expanded {
                     state.buffer = LineBuffer::from_bytes(expanded);
                 }
                 state.after_non_kill_command();
@@ -273,7 +280,14 @@ where
                 let line = state.buffer.as_bytes().to_vec();
                 if let Some(expanded) = self.try_expand_history(state, &line, hooks)? {
                     let expanded = if command == "history-and-alias-expand-line" {
-                        hooks.expand_aliases(&expanded).unwrap_or(expanded)
+                        let (aliases, edited) =
+                            self.completion_hook(state, hooks, |hooks, editor| {
+                                hooks.expand_aliases(&expanded, editor)
+                            })?;
+                        if edited {
+                            return Ok(EditorOutcome::Continue);
+                        }
+                        aliases.unwrap_or(expanded)
                     } else {
                         expanded
                     };

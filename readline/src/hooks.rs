@@ -733,6 +733,13 @@ impl<'a> HookEditor<'a> {
         self.runtime.timeout_remaining()
     }
 
+    /// Read-only access to the resident history backend as it stands when
+    /// this hook runs. Queued history operations apply after the hook
+    /// returns, so they are not visible here.
+    pub fn history(&self) -> &dyn HistoryBackend {
+        self.runtime.history
+    }
+
     /// Borrow the draft and dispatch state as they were on entry to this hook.
     /// Queued edits are not visible until the hook returns: [`Hooks::pre_input`]
     /// sees edits made by [`Hooks::pre_prompt`]. The line is raw bytes, not
@@ -1006,8 +1013,9 @@ impl EventEditor<'_> {
 pub struct HistoryExpansionContext<'a> {
     /// Line.
     pub line: &'a [u8],
-    /// Read-only access to the editor's history backend.
-    pub history: &'a dyn HistoryBackend,
+    /// The resident history is read through the paired
+    /// [`HookEditor::history`] accessor, which reflects queued history
+    /// operations only after the hook returns and they are replayed.
     /// Histchars.
     pub histchars: HistoryChars,
     /// Policy.
@@ -1101,7 +1109,9 @@ pub trait Hooks {
     /// prepared, before the editor waits for terminal input or handles the next
     /// event. A reported signal goes through [`Self::signal_event_hook`] and the
     /// normal signal handling path.
-    fn check_signals(&mut self) -> Option<i32> {
+    /// Called while polling for signals during a read; queued edits are
+    /// replayed before the returned signal is handled.
+    fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
         None
     }
 
@@ -1157,7 +1167,9 @@ pub trait Hooks {
 
     /// Returns the embedding application's version string when the bound
     /// `display-shell-version` command runs during command dispatch.
-    fn version(&mut self) -> Option<String> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the returned value's effect; feedback and configuration do not.
+    fn version(&mut self, _editor: &mut HookEditor<'_>) -> Option<String> {
         None
     }
 
@@ -1174,7 +1186,13 @@ pub trait Hooks {
     ///
     /// The editor writes the text below the current line and appends its normal
     /// newline. Returning `None` uses the inputrc-escaped macro representation.
-    fn display_keyboard_macro(&mut self, _macro_bytes: &[u8]) -> Option<String> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the returned value's effect; feedback and configuration do not.
+    fn display_keyboard_macro(
+        &mut self,
+        _macro_bytes: &[u8],
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<String> {
         None
     }
 
@@ -1210,21 +1228,31 @@ pub trait Hooks {
     ///
     /// Returning `None` means the embedding program has no expansion result;
     /// sushline must not invent application semantics on its behalf.
-    fn expand_line(&mut self, _context: LineExpansionContext<'_>) -> Option<Edit> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the returned value's effect; feedback and configuration do not.
+    fn expand_line(
+        &mut self,
+        _context: LineExpansionContext<'_>,
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Edit> {
         None
     }
 
     /// Expands aliases when `alias-expand-line` runs, or after successful
     /// history expansion for `history-and-alias-expand-line`, during command
     /// dispatch.
-    fn expand_aliases(&mut self, _line: &[u8]) -> Option<Vec<u8>> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the returned value's effect; feedback and configuration do not.
+    fn expand_aliases(&mut self, _line: &[u8], _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         None
     }
 
     /// Supplies replacement text when `edit-and-execute-command` or its vi
     /// variant runs during command dispatch. The editor accepts the returned
     /// line; opening or running an external editor remains application-owned.
-    fn edit_and_execute(&mut self, _line: &[u8]) -> Option<Vec<u8>> {
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the returned value's effect; feedback and configuration do not.
+    fn edit_and_execute(&mut self, _line: &[u8], _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         None
     }
 
@@ -1243,13 +1271,16 @@ pub trait Hooks {
     /// Expands history references when `history-expand-line`,
     /// `history-and-alias-expand-line`, or `magic-space` runs during command
     /// dispatch.
+    /// Called during command dispatch inside a read; explicit draft edits
+    /// cancel the returned value's effect; feedback and configuration do not.
     fn expand_history(
         &mut self,
         context: HistoryExpansionContext<'_>,
+        editor: &mut HookEditor<'_>,
     ) -> Result<HistoryExpansion, String> {
         expand_history_with_status_with_state(
             context.line,
-            context.history,
+            editor.history(),
             context.histchars,
             context.policy,
             context.expansion_state,

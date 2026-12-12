@@ -17,17 +17,21 @@ fn isolated_config() -> Config {
 struct EditingHook;
 
 impl Hooks for EditingHook {
-    fn version(&mut self) -> Option<String> {
+    fn version(&mut self, _editor: &mut HookEditor<'_>) -> Option<String> {
         Some("GNU bash, version test".to_string())
     }
 
-    fn edit_and_execute(&mut self, line: &[u8]) -> Option<Vec<u8>> {
+    fn edit_and_execute(&mut self, line: &[u8], _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
         let mut out = line.to_vec();
         out.extend_from_slice(b" edited");
         Some(out)
     }
 
-    fn expand_line(&mut self, context: LineExpansionContext<'_>) -> Option<Edit> {
+    fn expand_line(
+        &mut self,
+        context: LineExpansionContext<'_>,
+        _editor: &mut HookEditor<'_>,
+    ) -> Option<Edit> {
         let mut out = b"expanded ".to_vec();
         out.extend_from_slice(context.line);
         Some(Edit {
@@ -1278,6 +1282,81 @@ fn shell_word_spans_edit_cancels_shell_word_motion() {
 }
 
 #[test]
+fn expand_line_edit_cancels_returned_edit() {
+    struct EditingExpandLineHook;
+    impl Hooks for EditingExpandLineHook {
+        fn expand_line(
+            &mut self,
+            _context: LineExpansionContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Edit> {
+            editor.insert_text(b"!");
+            Some(Edit {
+                line: Some(b"replaced".to_vec()),
+                point: None,
+                mark: None,
+            })
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"abc".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingExpandLineHook;
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": shell-expand-line")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"abc!".to_vec()));
+}
+
+#[test]
+fn version_edit_cancels_version_display() {
+    struct EditingVersionHook;
+    impl Hooks for EditingVersionHook {
+        fn version(&mut self, editor: &mut HookEditor<'_>) -> Option<String> {
+            editor.insert_text(b"!");
+            Some("version-nine".to_string())
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"abc".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingVersionHook;
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": display-shell-version")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"abc!".to_vec()));
+    assert!(!line.terminal().out.contains("version-nine"));
+}
+
+#[test]
+fn expand_aliases_edit_cancels_expansion() {
+    struct EditingAliasesHook;
+    impl Hooks for EditingAliasesHook {
+        fn expand_aliases(&mut self, _line: &[u8], editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            editor.insert_text(b"!");
+            Some(b"expanded".to_vec())
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"abc".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingAliasesHook;
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": alias-expand-line")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"abc!".to_vec()));
+}
+
+#[test]
 fn hook_backed_commands_use_application_supplied_behavior() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"echo".to_vec()),
@@ -1382,7 +1461,11 @@ fn contextual_shell_expand_hook_can_set_line_and_point() {
     }
 
     impl Hooks for ContextShellExpandHook {
-        fn expand_line(&mut self, context: LineExpansionContext<'_>) -> Option<Edit> {
+        fn expand_line(
+            &mut self,
+            context: LineExpansionContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Edit> {
             assert_eq!(context.line, b"abc");
             assert_eq!(context.point, 1);
             self.seen = true;

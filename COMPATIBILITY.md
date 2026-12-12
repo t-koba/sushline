@@ -1051,7 +1051,15 @@ shell-specific behavior. `Hooks::shell_word_spans` and
 `Hooks::shell_words` let embedders supply shell-aware word boundaries and words.
 `Hooks::version`, `Hooks::tty_status`, and `Hooks::display_keyboard_macro`
 provide application version and status text or custom macro-display text for
-their named commands.
+their named commands. `Hooks::expand_history`, `Hooks::expand_aliases`,
+`Hooks::expand_line`, `Hooks::edit_and_execute`, `Hooks::version`,
+`Hooks::display_keyboard_macro` and `Hooks::check_signals` also receive
+`&mut HookEditor` (after their context, line or byte arguments); an explicit
+draft edit cancels the returned expansion, edit or display, while a signal
+returned by `check_signals` is still handled after queued edits replay. The
+resident history reaches `expand_history` through `HookEditor::history`
+rather than a context field, so `HistoryExpansionContext` no longer carries
+one.
 The editor owns terminal output and redisplay; `Hooks::version` is not a runtime
 query for the Readline library version. Public tests: [hooks](readline/tests/hooks.rs),
 [history](readline/tests/history.rs), [editing](readline/tests/editing.rs), and

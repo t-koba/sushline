@@ -526,10 +526,20 @@ where
             }
             "shell-expand-line" => {
                 state.record_undo();
-                if let Some(edit) = hooks.expand_line(LineExpansionContext {
-                    line: state.buffer.as_bytes(),
-                    point: state.buffer.byte_point(),
-                }) {
+                let (edit, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    let state_ref = editor.state;
+                    hooks.expand_line(
+                        LineExpansionContext {
+                            line: state_ref.buffer.as_bytes(),
+                            point: state_ref.buffer.byte_point(),
+                        },
+                        editor,
+                    )
+                })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                if let Some(edit) = edit {
                     if let Some(line) = edit.line {
                         state.buffer = LineBuffer::from_bytes(line);
                     }

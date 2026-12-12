@@ -50,7 +50,7 @@ struct OnceSignalHook {
 }
 
 impl crate::hooks::Hooks for OnceSignalHook {
-    fn check_signals(&mut self) -> Option<i32> {
+    fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
         self.signal.take()
     }
 }
@@ -454,7 +454,7 @@ fn timeout_rechecks_embedder_signal_hook() {
     }
 
     impl Hooks for AfterTimeoutHook {
-        fn check_signals(&mut self) -> Option<i32> {
+        fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
             self.checks += 1;
             (self.checks == 2).then_some(libc::SIGINT)
         }
@@ -476,7 +476,7 @@ fn wakeup_preserves_pending_key_sequence_and_rechecks_hook() {
     struct CountingHook(usize);
 
     impl Hooks for CountingHook {
-        fn check_signals(&mut self) -> Option<i32> {
+        fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
             self.0 += 1;
             None
         }
@@ -623,7 +623,7 @@ fn sigint_policy_preserves_suffix_for_terminal_events_and_input_bytes() {
 fn hook_sigint_policy_preserves_partial_line_and_queued_suffix() {
     struct AfterPrefixHook(usize);
     impl Hooks for AfterPrefixHook {
-        fn check_signals(&mut self) -> Option<i32> {
+        fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
             self.0 += 1;
             (self.0 == 2).then_some(libc::SIGINT)
         }

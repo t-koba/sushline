@@ -12,8 +12,7 @@ use crate::state::*;
 use crate::terminal::{SigintPolicy, TerminalEvent, TerminalIo, TerminalSize, escape};
 use crate::variables::{BellKind, BoolVariable, Variables};
 use history::expansion::{
-    HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
-    HistoryExpansionStatus,
+    HistoryChars, HistoryExpansionPolicy, HistoryExpansionState, HistoryExpansionStatus,
 };
 use history::{History, HistoryBackend};
 use std::collections::VecDeque;
@@ -981,36 +980,38 @@ where
         self.ding()
     }
 
-    pub(crate) fn expand_history_line(
-        &mut self,
-        line: &[u8],
-        hooks: &mut impl Hooks,
-    ) -> Result<HistoryExpansion, String> {
-        let histchars = self.histchars();
-        let policy = self.history_expansion_policy();
-        // Split disjoint `Editor` fields so substitution memory persists
-        // across expansions and reads while history stays shared.
-        let Editor {
-            history,
-            history_expansion_state,
-            ..
-        } = self;
-        hooks.expand_history(HistoryExpansionContext {
-            line,
-            history,
-            histchars,
-            policy: &policy,
-            expansion_state: history_expansion_state,
-        })
-    }
-
     pub(crate) fn try_expand_history(
         &mut self,
         state: &mut EditorState,
         line: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<Option<Vec<u8>>, ReadlineError> {
-        match self.expand_history_line(line, hooks) {
+        let histchars = self.histchars();
+        let policy = self.history_expansion_policy();
+        // The expansion state must reach the hook while the editor is
+        // borrowed by the hook collection, so it travels as a taken
+        // local and is restored after replay; the resident history
+        // itself reaches the hook live through the editor. Substitution
+        // memory persists across expansions and reads while history
+        // stays shared.
+        let mut expansion_state = std::mem::take(&mut self.history_expansion_state);
+        let outcome = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.expand_history(
+                HistoryExpansionContext {
+                    line,
+                    histchars,
+                    policy: &policy,
+                    expansion_state: &mut expansion_state,
+                },
+                editor,
+            )
+        });
+        self.history_expansion_state = expansion_state;
+        let (result, edited) = outcome?;
+        if edited {
+            return Ok(None);
+        }
+        match result {
             Ok(expanded) if expanded.status == HistoryExpansionStatus::PrintOnly => {
                 // The print-only result is not error text, but GNU writes it
                 // to standard error as well, so it takes the same sink.

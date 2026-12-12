@@ -184,8 +184,9 @@ impl Hooks for TestHistoryHook {
     fn expand_history(
         &mut self,
         context: crate::hooks::HistoryExpansionContext<'_>,
+        editor: &mut crate::hooks::HookEditor<'_>,
     ) -> Result<HistoryExpansion, String> {
-        crate::hooks::Hooks::expand_history(&mut (), context)
+        crate::hooks::Hooks::expand_history(&mut (), context, editor)
     }
 }
 

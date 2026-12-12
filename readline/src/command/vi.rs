@@ -1129,7 +1129,15 @@ where
         match command {
             "edit-and-execute-command" | "vi-edit-and-execute-command" => {
                 state.record_undo();
-                if let Some(edited) = hooks.edit_and_execute(state.buffer.as_bytes()) {
+                let (edited_line, edited) =
+                    self.completion_hook(state, hooks, |hooks, editor| {
+                        let state_ref = editor.state;
+                        hooks.edit_and_execute(state_ref.buffer.as_bytes(), editor)
+                    })?;
+                if edited {
+                    return Ok(EditorOutcome::Continue);
+                }
+                if let Some(edited) = edited_line {
                     state.buffer = LineBuffer::from_bytes(edited);
                     return Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()));
                 }

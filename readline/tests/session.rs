@@ -2688,7 +2688,7 @@ impl Hooks for Notifications {
         self.timeouts.push(kind);
     }
 
-    fn check_signals(&mut self) -> Option<i32> {
+    fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
         self.pending_signal.take()
     }
 

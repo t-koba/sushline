@@ -3,7 +3,7 @@ mod common;
 use common::MemoryTerminal;
 #[cfg(unix)]
 use readline::ReadlineResult;
-use readline::{Config, Editor, History, Hooks, Prompt};
+use readline::{Config, Editor, History, HookEditor, Hooks, Prompt};
 #[cfg(unix)]
 use std::cell::Cell;
 
@@ -103,7 +103,7 @@ fn hook_panic_restores_terminal_while_editor_remains_alive() {
     struct PanickingHook;
 
     impl Hooks for PanickingHook {
-        fn check_signals(&mut self) -> Option<i32> {
+        fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
             std::panic::panic_any("application hook panic");
         }
     }
@@ -144,7 +144,7 @@ fn hooks_can_report_pending_sigint() {
     }
 
     impl Hooks for SignalHook {
-        fn check_signals(&mut self) -> Option<i32> {
+        fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
             self.pending.replace(false).then_some(libc::SIGINT)
         }
     }
@@ -1087,7 +1087,7 @@ mod builtin_sigint_policy {
     }
 
     impl Hooks for InputHook {
-        fn check_signals(&mut self) -> Option<i32> {
+        fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
             self.checks += 1;
             match self.checks {
                 1 => {

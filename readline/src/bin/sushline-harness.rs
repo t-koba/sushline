@@ -1,7 +1,8 @@
 use readline::{
     CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, Config, Editor,
-    History, HistoryExpansion, HistoryExpansionContext, HookEditor, Hooks, Prompt, PromptEscapes,
-    ReadlineResult, SigintPolicy, Terminal, TerminalIo, expand_history_with_status_with_state,
+    History, HistoryBackend, HistoryExpansion, HistoryExpansionContext, HookEditor, Hooks, Prompt,
+    PromptEscapes, ReadlineResult, SigintPolicy, Terminal, TerminalIo,
+    expand_history_with_status_with_state,
 };
 use std::cell::LazyCell;
 use std::ffi::OsString;
@@ -88,20 +89,22 @@ impl Hooks for HarnessApplication {
     fn expand_history(
         &mut self,
         context: HistoryExpansionContext<'_>,
+        editor: &mut HookEditor<'_>,
     ) -> Result<HistoryExpansion, String> {
-        expand_shell_history(context, classify_shell_bangs)
+        expand_shell_history(context, editor.history(), classify_shell_bangs)
     }
 }
 
 fn expand_shell_history(
     context: HistoryExpansionContext<'_>,
+    history: &dyn HistoryBackend,
     classify: impl FnOnce(&[u8]) -> ShellBangInhibitions,
 ) -> Result<HistoryExpansion, String> {
     let line = context.line;
     let inhibitions = LazyCell::new(|| classify(line));
     expand_history_with_status_with_state(
         line,
-        context.history,
+        history,
         context.histchars,
         context.policy,
         context.expansion_state,
@@ -661,11 +664,11 @@ mod tests {
             let result = expand_shell_history(
                 HistoryExpansionContext {
                     line: &line,
-                    history: &history,
                     histchars: HistoryChars::parse("!^#"),
                     policy: &HistoryExpansionPolicy::default(),
                     expansion_state: &mut Default::default(),
                 },
+                &history,
                 classify_shell_bangs,
             )
             .unwrap();
@@ -692,11 +695,11 @@ mod tests {
             let result = expand_shell_history(
                 HistoryExpansionContext {
                     line,
-                    history: &history,
                     histchars: HistoryChars::parse("!^#"),
                     policy: &HistoryExpansionPolicy::default(),
                     expansion_state: &mut Default::default(),
                 },
+                &history,
                 |line| {
                     classifications.set(classifications.get() + 1);
                     classify_shell_bangs(line)

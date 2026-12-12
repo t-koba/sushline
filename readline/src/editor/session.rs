@@ -1686,7 +1686,11 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 return Ok(ControlFlow::Break(result));
             }
             let editor = &mut *self.cleanup.editor;
-            if let Some(signal) = hooks.check_signals() {
+            let (signal, _edited) =
+                editor.completion_hook(&mut self.state, hooks, |hooks, editor| {
+                    hooks.check_signals(editor)
+                })?;
+            if let Some(signal) = signal {
                 if let Poll::Ready(result) =
                     self.process(Ok(TerminalEvent::Signal(signal)), hooks, now)?
                 {

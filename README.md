@@ -413,7 +413,7 @@ before output and before later startup or command operations. They leave the
 list intact but cancel pending menu insertion and clear menu and retry state.
 Return `Some(text)` to replace the list (use CRLF between lines, no trailing
 newline) or `None` for built-in layout, confirmation where applicable and paging.
-The display hook cannot start another listing, change the byte limit or accept.
+The display hook cannot start another listing or accept; an exact byte cutoff queues like other `HookEditor` operations.
 
 In startup or idle hooks, call `editor.list_completions()` to show possible matches without picking or
 inserting one. The provider sees the draft after earlier edits and an empty

@@ -1306,6 +1306,17 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   difference is a rendering improvement, not general prompt-color parity.
   These fixed prompt/input width cases are not general automatic-resize or
   Unicode-width parity, and redraw bytes are not compared.
+  A separate paired Linux PTY fixture uses `LC_ALL=C`, 80 columns, a
+  correctly bracketed green ANSI prompt, and a 90-byte ASCII line. Its
+  first four screen/cursor checkpoints match; at the final point-zero
+  checkpoint, GNU shows `IC PROMPT> ` followed by 69 `a`s, with cursor
+  `(0, 11)` and default foreground, while Sushline retains the full green
+  prompt with cursor `(0, 15)`. Both accept the same 90-byte line. This
+  fixture uses GNU Bash 5.3
+  with Readline 8.3 patch 6 source SHA-256
+  `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`; it
+  does not establish general prompt, wrapping, resize, or redraw-byte
+  parity.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught

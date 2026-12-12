@@ -295,7 +295,13 @@ idle callback. No callbacks run while the read is suspended, and a late wakeup
 runs at most one tick, starting the next interval when the callback returns.
 
 For an overall line deadline, use `Editor::read_line_with_timeout` or a
-session's `set_deadline`. `next_timeout()` reports the earliest line, partial-key,
+session's `set_deadline`. The blocking timeout includes startup hooks and
+initial redisplay. Expiration does not interrupt a hook or skip `pre_input`.
+If startup runs over time, input queued by startup hooks can still submit a
+line when first in the queue; ready terminal input waits for the next read.
+In startup, idle, timeout and command hooks, `editor.timeout_remaining()`
+reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
+`None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
 `Hooks::timeout_event_hook` receives the `TimeoutEvent` and a
 `&mut TimeoutEditor<'_>`. Use `snapshot()` to inspect the entry draft and

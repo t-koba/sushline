@@ -268,31 +268,76 @@ fn queued_input_follows_an_event_buffered_after_timeout_expiration() {
 }
 
 #[test]
-fn blocking_timeout_before_first_wait_cleans_display_without_consuming_input() {
-    let start = Instant::now();
-    let mut times = [start, start + Duration::from_millis(6)].into_iter();
-    let clock = move || times.next().unwrap_or(start + Duration::from_millis(6));
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"late\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
+fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
+    use crate::{CommandContext, CommandEditor, StartupEditor, TimeoutEditor, TimeoutEvent};
+    use std::cell::Cell;
 
-    assert_eq!(
-        line.read_line_with_timeout_and_clock(
-            Prompt::new("timed> "),
-            Duration::from_millis(5),
-            &mut (),
-            clock,
-        )
-        .unwrap(),
-        ReadlineResult::TimedOut
-    );
-    assert!(line.terminal.out.contains("timed> "));
-    assert!(line.terminal.out.ends_with("\r\n"));
-    assert!(line.history().entries().is_empty());
-    assert_eq!(line.terminal.events.len(), 1);
-    assert_eq!(
-        line.read_line(Prompt::new("next> "), &mut ()).unwrap(),
-        ReadlineResult::Line(b"late".to_vec())
-    );
+    struct Startup<'a> {
+        now: &'a Cell<Instant>,
+        stuffed: &'a [u8],
+        prepared: bool,
+        expired: bool,
+        commands: usize,
+    }
+    impl Hooks for Startup<'_> {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            assert!(editor.timeout_remaining().is_some());
+            self.now.set(self.now.get() + Duration::from_millis(90));
+            editor.queue_input(self.stuffed);
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            assert_eq!(editor.timeout_remaining(), Some(Duration::ZERO));
+            self.prepared = true;
+        }
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(editor.timeout_remaining(), Some(Duration::ZERO));
+            self.commands += 1;
+            assert_eq!(self.commands, 1);
+            editor.queue_input(b"!");
+        }
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut TimeoutEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            assert!(editor.snapshot().line.is_empty());
+            self.expired = true;
+        }
+    }
+    for stuffed in [b"".as_slice(), b"x\n", b"!"] {
+        // End the simulated startup at real now so live hook queries also
+        // see an expired deadline without sleeping.
+        let now = Cell::new(Instant::now() - Duration::from_millis(90));
+        let mut hooks = Startup {
+            now: &now,
+            stuffed,
+            prepared: false,
+            expired: false,
+            commands: 0,
+        };
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x\n".to_vec())]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.bind_api()
+            .bind_application_command(r#""!""#, "refill")
+            .unwrap();
+        let result = line
+            .read_line_with_timeout_and_clock(
+                Prompt::new("timed> "),
+                Duration::from_millis(50),
+                &mut hooks,
+                || now.get(),
+            )
+            .unwrap();
+        assert!(hooks.prepared);
+        assert_eq!(hooks.commands, usize::from(stuffed == b"!"));
+        assert_eq!(hooks.expired, stuffed != b"x\n");
+        if hooks.expired {
+            assert_eq!(result, ReadlineResult::TimedOut);
+            assert!(line.history().entries().is_empty());
+        } else {
+            assert_eq!(result, ReadlineResult::Line(b"x".to_vec()));
+        }
+        assert!(line.terminal.out.contains("timed> "));
+        assert!(line.terminal.out.ends_with("\r\n"));
+        assert_eq!(line.terminal.events.len(), 1);
+    }
 }
 
 #[test]

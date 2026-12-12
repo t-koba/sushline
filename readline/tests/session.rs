@@ -3326,6 +3326,7 @@ fn zero_duration_blocking_timeout_finalizes_the_prompt() {
 
         fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut TimeoutEditor<'_>) {
             assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            assert_eq!(editor.timeout_remaining(), Some(Duration::ZERO));
             editor.insert_text(b"!");
             let entry = editor.snapshot();
             assert_eq!((entry.line, entry.point), (&b"draft"[..], 4));
@@ -3400,8 +3401,10 @@ fn session_deadline_is_reported_and_can_be_cleared() {
     let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
 
     assert_eq!(read.next_timeout(), None);
+    let checkpoint = read.save_state().unwrap();
     let deadline = Instant::now() + Duration::from_secs(120);
     read.set_deadline(Some(deadline)).unwrap();
+    read.restore_state(checkpoint).unwrap();
     let timeout = read.next_timeout().unwrap();
     assert!(timeout <= Duration::from_secs(120));
 

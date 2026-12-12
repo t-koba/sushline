@@ -170,6 +170,7 @@ pub struct CommandEditor<'a> {
 /// for a host-driven session. Changes apply to the current read; the owner
 /// reports inputrc diagnostics and preserves active history state afterward.
 pub struct ActiveReadConfiguration<'a> {
+    pub(crate) read_deadline: Option<std::time::Instant>,
     pub(crate) keymap: &'a mut KeyMap,
     pub(crate) variables: &'a mut Variables,
     pub(crate) history: &'a mut dyn HistoryBackend,
@@ -198,6 +199,12 @@ pub(crate) enum CommandOperation {
 }
 
 impl<'a> CommandEditor<'a> {
+    /// Time left on the line deadline at this call, zero if expired or
+    /// `None` if unlimited. Excludes key-sequence and idle timers.
+    pub fn timeout_remaining(&self) -> Option<Duration> {
+        self.runtime.as_ref()?.timeout_remaining()
+    }
+
     /// Insert bytes at the current point and advance it past them.
     /// In Emacs mode a single byte inserted or typed at the end of a pending
     /// insertion joins its undo step if the run holds fewer than 20 bytes.
@@ -504,6 +511,11 @@ impl<'a> CommandEditor<'a> {
 }
 
 impl ActiveReadConfiguration<'_> {
+    fn timeout_remaining(&self) -> Option<Duration> {
+        self.read_deadline
+            .map(|deadline| deadline.saturating_duration_since(std::time::Instant::now()))
+    }
+
     /// Borrow the active keymap and variables through the Readline binding API.
     pub fn bind_api(&mut self) -> BindApi<'_> {
         BindApi::with_history(
@@ -695,6 +707,12 @@ pub struct TimeoutEditor<'a> {
 }
 
 impl<'a> TimeoutEditor<'a> {
+    /// Time left on the line deadline at this call, zero if expired or
+    /// `None` if unlimited. Excludes key-sequence and idle timers.
+    pub fn timeout_remaining(&self) -> Option<Duration> {
+        self.runtime.timeout_remaining()
+    }
+
     /// Borrow the draft and dispatch state as they were on entry to this hook.
     /// Queued edits are not visible until the hook returns: [`Hooks::pre_input`]
     /// sees edits made by [`Hooks::pre_prompt`]. The line is raw bytes, not

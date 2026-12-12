@@ -285,7 +285,7 @@ where
         let mut editor = CommandEditor {
             operations: Vec::new(),
             invocation_key: key.to_vec(),
-            runtime: Some(self.active_read_configuration()),
+            runtime: Some(self.active_read_configuration(state)),
             saved_prompt: SavedPrompt::capture(&state.prompt),
         };
         hooks.on_command(context, &mut editor);
@@ -320,7 +320,7 @@ where
         let mut editor = CommandEditor {
             operations: Vec::new(),
             invocation_key: Vec::new(),
-            runtime: Some(self.active_read_configuration()),
+            runtime: Some(self.active_read_configuration(state)),
             saved_prompt: SavedPrompt::capture(&state.prompt),
         };
         hooks.on_command_key(context, byte, &mut editor);
@@ -492,7 +492,7 @@ where
                     let mut nested = CommandEditor {
                         operations: Vec::new(),
                         invocation_key: Vec::new(),
-                        runtime: Some(self.active_read_configuration()),
+                        runtime: Some(self.active_read_configuration(state)),
                         saved_prompt: SavedPrompt::capture(&state.prompt),
                     };
                     hooks.on_command(context, &mut nested);

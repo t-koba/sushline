@@ -184,6 +184,13 @@ editor's clock determines which deadlines have expired. In the blocking driver,
 `keyseq-timeout` also paces signal checks, which do not notify key-sequence
 expiry when no prefix is pending.
 
+The blocking driver sets the absolute line deadline before startup. Hooks
+query the same deadline against the monotonic clock, not a cached interval.
+On startup overrun, only an initially empty queue can dispatch startup bytes
+before expiration. The driver snapshots the batch count so commands cannot
+extend this grace period by queuing more input. Session deadlines have no
+such exception and restoring an editing checkpoint retains the live deadline.
+
 `TimeoutEditor` is the shared non-suspending part of `StartupEditor` and
 `EventEditor`. Both timeout kinds use the same hook frame replay as startup
 and idle, without completion listing, byte cutoff changes or acceptance.

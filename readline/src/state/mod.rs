@@ -83,6 +83,7 @@ pub(crate) struct CommittedHistoryEdit {
 
 #[derive(Clone)]
 pub(crate) struct EditorState {
+    pub(crate) read_deadline: Option<std::time::Instant>,
     pub(crate) prompt: Prompt,
     pub(crate) buffer: LineBuffer,
     pub(crate) input: InputState,
@@ -162,6 +163,7 @@ impl EditorState {
             numeric_arg_universal: false,
             numeric_arg_composition: NumericArgComposition::None,
             numeric_arg_tail: NumericArgLiteralTail::None,
+            read_deadline: None,
             byte_count_limit: None,
             accepted_by_newline: false,
             mark: None,

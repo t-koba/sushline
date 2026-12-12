@@ -285,8 +285,11 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
 
     /// Read a line until it is accepted or `timeout` expires.
     ///
-    /// The relative timeout starts after startup hooks and initial prompt
-    /// rendering. Expiration returns [`ReadlineResult::TimedOut`] without
+    /// The relative timeout includes startup hooks and initial prompt
+    /// rendering. If already expired after startup, bytes queued by
+    /// startup hooks can still accept the line before any terminal wait
+    /// if no older input, events or macro replay take priority.
+    /// Otherwise expiration returns [`ReadlineResult::TimedOut`] without
     /// accepting the line or adding it to history. The display is finalized
     /// on a clean row before terminal modes are restored. The default
     /// [`Editor::read_line`] remains unlimited. An
@@ -330,18 +333,33 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         already_prompted: bool,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        let mut read = self.begin_read(prompt, hooks, byte_count, already_prompted, &mut now)?;
-        if let Some(timeout) = timeout {
-            let Some(deadline) = now().checked_add(timeout) else {
-                read.end_display()?;
-                read.cleanup.finish()?;
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "read timeout exceeds the platform clock range",
-                )
-                .into());
-            };
-            read.read_deadline = Some(deadline);
+        let startup_first = self.pending_events.is_empty()
+            && self.pending_input.is_empty()
+            && self.pending_macro_replay.is_empty();
+        let mut read = self.begin_read(
+            prompt,
+            hooks,
+            byte_count,
+            already_prompted,
+            timeout,
+            &mut now,
+        )?;
+        // Startup hooks append byte events. Only drain their original count:
+        // commands may refill the queue, and older buffered work stays first.
+        let stuffed = read.cleanup.editor.pending_events.len();
+        if startup_first && stuffed != 0 && read.deadline_due(&mut now) {
+            for _ in 0..stuffed {
+                let editor = &mut *read.cleanup.editor;
+                if !editor.pending_input.is_empty() || !editor.pending_macro_replay.is_empty() {
+                    break;
+                }
+                let Some(event) = editor.pending_events.pop_front() else {
+                    break;
+                };
+                if let Poll::Ready(result) = read.process(Ok(event), hooks, &mut now)? {
+                    return read.finish(result, hooks);
+                }
+            }
         }
         let mut idle = false;
         let result = loop {
@@ -364,7 +382,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             let timeout = earlier_timeout(timeout, read.remaining_event_timeout(&mut now));
             let event = read.cleanup.editor.terminal.read_event(timeout);
             match event {
-                Ok(event) if read.read_deadline.is_some_and(|deadline| now() >= deadline) => {
+                Ok(event) if read.deadline_due(&mut now) => {
                     if !matches!(event, TerminalEvent::Timeout | TerminalEvent::Wakeup) {
                         read.cleanup.editor.pending_events.push_back(event);
                     }
@@ -461,6 +479,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 hooks,
                 byte_count,
                 already_prompted,
+                None,
                 Instant::now,
             )?),
         })
@@ -492,7 +511,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     operations: Vec::new(),
                     input: Vec::new(),
                     history_before: None,
-                    runtime: self.active_read_configuration(),
+                    runtime: self.active_read_configuration(state),
                 },
             },
             accept: false,
@@ -608,7 +627,8 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         hooks: &mut impl Hooks,
         byte_count: Option<ByteCountLimit>,
         already_prompted: bool,
-        now: impl FnOnce() -> Instant,
+        timeout: Option<Duration>,
+        mut now: impl FnMut() -> Instant,
     ) -> Result<ActiveRead<'_, T, H>, ReadlineError> {
         self.bind_tty_special_chars();
         let cleanup = ReadCleanup {
@@ -620,7 +640,18 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         let read_id = editor.read_seq;
         editor.reset_after_signal()?;
         editor.reset_runtime_keymap_for_new_line();
+        let deadline = timeout
+            .map(|timeout| {
+                now().checked_add(timeout).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "read timeout exceeds the platform clock range",
+                    )
+                })
+            })
+            .transpose()?;
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
+        state.read_deadline = deadline;
         state.byte_count_limit = byte_count;
         state.display.initial_column = editor.pending_initial_column.take().unwrap_or(0);
         editor.restore_persistent_state(&mut state);
@@ -647,7 +678,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             state,
             pre_input_due: false,
             pending_key_timeout: None,
-            read_deadline: None,
             event_tick: None,
             read_id,
         };
@@ -795,7 +825,10 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         read.cleanup
             .editor
             .clear_current_display_frame(&mut read.state)?;
-        read.state = token.state;
+        read.state = EditorState {
+            read_deadline: read.state.read_deadline,
+            ..token.state
+        };
         read.state.display.rendered_rows = 0;
         read.state.display.rendered_cursor_row = 0;
         read.state.display.has_rendered_frame = false;
@@ -841,7 +874,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
             read.cleanup.editor.variables.history_size_limit(),
         );
         let result = {
-            let mut configuration = read.cleanup.editor.active_read_configuration();
+            let mut configuration = read.cleanup.editor.active_read_configuration(&read.state);
             configure(&mut configuration)
         };
         read.cleanup
@@ -1156,6 +1189,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         let now = Instant::now();
         let key_timeout = read.remaining_key_timeout(now);
         let line_timeout = read
+            .state
             .read_deadline
             .map(|deadline| deadline.saturating_duration_since(now));
         earlier_timeout(
@@ -1178,7 +1212,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// timeout. Passing `None` clears this session's deadline.
     pub fn set_deadline(&mut self, deadline: Option<Instant>) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
-        read.read_deadline = deadline;
+        read.state.read_deadline = deadline;
         self.active = Some(read);
         Ok(())
     }
@@ -1481,7 +1515,6 @@ struct ActiveRead<'a, T: TerminalIo, H: HistoryBackend> {
     state: EditorState,
     pre_input_due: bool,
     pending_key_timeout: Option<(Instant, Duration)>,
-    read_deadline: Option<Instant>,
     event_tick: Option<(Instant, Duration)>,
     read_id: u64,
 }
@@ -1566,6 +1599,12 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             };
     }
 
+    fn deadline_due(&self, now: &mut impl FnMut() -> Instant) -> bool {
+        self.state
+            .read_deadline
+            .is_some_and(|deadline| now() >= deadline)
+    }
+
     // Advance work that does not require new terminal input. The blocking
     // driver also uses the returned wait to periodically check signal hooks.
     fn prepare(
@@ -1573,7 +1612,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         hooks: &mut impl Hooks,
         now: &mut impl FnMut() -> Instant,
     ) -> Result<ControlFlow<ReadlineResult, Option<Duration>>, ReadlineError> {
-        if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
+        if self.deadline_due(now) {
             return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
         }
         if std::mem::take(&mut self.pre_input_due) {
@@ -1595,7 +1634,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             self.reset_key_timeout(now);
         }
         loop {
-            if self.read_deadline.is_some_and(|deadline| now() >= deadline) {
+            if self.deadline_due(now) {
                 return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
             }
             if let Some(result) = self.finish_if_auto_accept_ready()? {
@@ -1628,6 +1667,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 self.remaining_key_timeout(read_started)
             };
             let line_timeout = self
+                .state
                 .read_deadline
                 .map(|deadline| deadline.saturating_duration_since(now()));
             if line_timeout == Some(Duration::ZERO) {

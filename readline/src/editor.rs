@@ -1034,8 +1034,12 @@ where
         Ok(())
     }
 
-    pub(crate) fn active_read_configuration(&mut self) -> ActiveReadConfiguration<'_> {
+    pub(crate) fn active_read_configuration(
+        &mut self,
+        state: &EditorState,
+    ) -> ActiveReadConfiguration<'_> {
         ActiveReadConfiguration {
+            read_deadline: state.read_deadline,
             keymap: &mut self.keymap,
             variables: &mut self.variables,
             history: &mut self.history,

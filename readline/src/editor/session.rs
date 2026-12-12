@@ -507,14 +507,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         }
         let mut edited = false;
         for edit in edits {
-            use crate::hooks::HookEdit;
-            match edit {
-                HookEdit::Apply(edit) => {
-                    crate::command::apply_edit(state, edit);
-                    edited = true;
-                }
-                HookEdit::Undo => edited |= crate::command::undo_edits(self, state, 1)?,
-            }
+            edited |= self.apply_hook_edit(state, edit)?;
         }
         if edited {
             state.after_external_edit();

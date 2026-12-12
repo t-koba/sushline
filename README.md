@@ -328,8 +328,10 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
 In either startup hook or an idle `event_hook`, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
-offsets. Each `apply_edit` queues one undo group. Call `editor.undo()` to undo
-one group, just as in a command hook. Edits and undos run in call order on
+offsets. Use `apply_edit` for one edit or `apply_edit_group` for several edits
+that `editor.undo()` should reverse together. Only the net change to line bytes
+adds an undo record. Empty groups and groups containing only `Edit::default()`
+are ignored. Single edits, groups and undos run in call order on
 return, so another snapshot in the same hook still shows the original line,
 while `pre_input` sees the result of `pre_prompt`. A successful undo triggers
 the same redraw and idle search and yank reset as an edit. An empty undo

@@ -196,14 +196,12 @@ pub(crate) enum CommandOperation {
     AcceptLine,
     AcceptLineHint,
     RequestKey,
-    ApplyEdit(Edit),
-    ApplyEditGroup(Vec<Edit>),
+    Edit(HookEdit),
     RegisterUndoEdit {
         start: usize,
         removed: Vec<u8>,
         restored: Vec<u8>,
     },
-    Undo,
     SetPrompt(Prompt),
     SetExactByteCountLimit(NonZeroUsize),
     InvokeApplicationCommand(String),
@@ -374,7 +372,8 @@ impl<'a> CommandEditor<'a> {
     /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
     pub fn apply_edit(&mut self, edit: Edit) {
         if edit.is_explicit() {
-            self.operations.push(CommandOperation::ApplyEdit(edit));
+            self.operations
+                .push(CommandOperation::Edit(HookEdit::Apply(edit)));
         }
     }
 
@@ -382,10 +381,8 @@ impl<'a> CommandEditor<'a> {
     /// One undo reverses the group's net line change, separately from other edits.
     /// An empty group does nothing; a group with no text diff adds no undo record.
     pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
-        let edits: Vec<_> = edits.into_iter().filter(Edit::is_explicit).collect();
-        if !edits.is_empty() {
-            self.operations
-                .push(CommandOperation::ApplyEditGroup(edits));
+        if let Some(group) = HookEdit::group(edits) {
+            self.operations.push(CommandOperation::Edit(group));
         }
     }
 
@@ -395,7 +392,7 @@ impl<'a> CommandEditor<'a> {
     /// the configured bell if no undo action is available. This does not
     /// expose or mutate the undo stack directly.
     pub fn undo(&mut self) {
-        self.operations.push(CommandOperation::Undo);
+        self.operations.push(CommandOperation::Edit(HookEdit::Undo));
     }
 
     /// Queue one validated, editor-owned inverse edit at this point in the
@@ -613,9 +610,18 @@ impl ActiveReadConfiguration<'_> {
     }
 }
 
+#[derive(Debug, Clone)]
 pub(crate) enum HookEdit {
     Apply(Edit),
+    Group(Vec<Edit>),
     Undo,
+}
+
+impl HookEdit {
+    fn group(edits: impl IntoIterator<Item = Edit>) -> Option<Self> {
+        let edits: Vec<_> = edits.into_iter().filter(Edit::is_explicit).collect();
+        (!edits.is_empty()).then_some(Self::Group(edits))
+    }
 }
 
 /// Operations shared by startup hooks and the idle [`EventEditor`].
@@ -676,7 +682,16 @@ impl<'a> StartupEditor<'a> {
         }
     }
 
-    /// Queue one undo in order with [`Self::apply_edit`]. A successful undo
+    /// Queue edits in order with the same effects as [`Self::apply_edit`].
+    /// One undo reverses the group's net line change. An unchanged line adds
+    /// no undo record. Empty and all-default groups do nothing.
+    pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
+        if let Some(group) = HookEdit::group(edits) {
+            self.edits.push(group);
+        }
+    }
+
+    /// Queue one undo in order with single edits and groups. A successful undo
     /// has the same redisplay and idle-state effects as an edit. If nothing
     /// can be undone, only the configured bell rings.
     pub fn undo(&mut self) {

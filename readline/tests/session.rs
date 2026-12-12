@@ -2787,6 +2787,8 @@ fn empty_hook_edit_and_undo_preserve_search_and_only_ring_for_undo() {
 
         fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
             editor.apply_edit(Edit::default());
+            editor.apply_edit_group([]);
+            editor.apply_edit_group([Edit::default()]);
             editor.undo();
         }
     }
@@ -2814,22 +2816,28 @@ fn empty_hook_edit_and_undo_preserve_search_and_only_ring_for_undo() {
 
 #[test]
 fn hook_undo_follows_edit_order_and_redraws_before_acceptance() {
+    fn line(text: &str) -> Edit {
+        Edit {
+            line: Some(text.as_bytes().to_vec()),
+            ..Edit::default()
+        }
+    }
+
     struct Undo;
     impl Hooks for Undo {
         fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
             editor.undo(); // Empty stack: ring before applying the edits.
-            for line in ["base", "draft", "discard"] {
-                editor.apply_edit(Edit {
-                    line: Some(line.as_bytes().to_vec()),
-                    ..Edit::default()
-                });
-            }
+            editor.apply_edit(line("base"));
+            editor.apply_edit_group([line("baseAB"), Edit::default(), line("baseABCD")]);
+            editor.apply_edit(line("discard"));
             editor.undo();
         }
 
         fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit_group([line("temp"), line("remove")]);
             editor.undo();
-            assert_eq!(editor.snapshot().line, b"draft");
+            editor.undo();
+            assert_eq!(editor.snapshot().line, b"baseABCD");
         }
 
         fn event_hook_interval(&self) -> Option<Duration> {
@@ -2838,6 +2846,8 @@ fn hook_undo_follows_edit_order_and_redraws_before_acceptance() {
 
         fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
             assert_eq!(editor.snapshot().line, b"base");
+            editor.apply_edit_group([line("idle"), line("idle draft")]);
+            editor.undo();
             editor.undo();
             editor.accept_line();
         }

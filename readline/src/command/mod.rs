@@ -1,6 +1,6 @@
 use crate::buffer::LineBuffer;
 use crate::editor::{Editor, EditorOutcome, ReadlineError};
-use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, Hooks};
+use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, HookEdit, Hooks};
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::prompt::SavedPrompt;
 use crate::state::*;
@@ -37,10 +37,6 @@ pub(crate) struct CommandFrame {
 pub(crate) struct CommandKeyRequest {
     pub(crate) command: String,
     frames: Vec<CommandFrame>,
-}
-
-pub(crate) fn apply_edit(state: &mut EditorState, edit: Edit) {
-    apply_edits(state, [edit]);
 }
 
 // Both callers skip empty groups before applying them.
@@ -90,6 +86,19 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
+    pub(crate) fn apply_hook_edit(
+        &mut self,
+        state: &mut EditorState,
+        edit: HookEdit,
+    ) -> Result<bool, ReadlineError> {
+        match edit {
+            HookEdit::Apply(edit) => apply_edits(state, [edit]),
+            HookEdit::Group(edits) => apply_edit_group(state, edits),
+            HookEdit::Undo => return undo_edits(self, state, 1),
+        }
+        Ok(true)
+    }
+
     pub(crate) fn apply_key_binding(
         &mut self,
         state: &mut EditorState,
@@ -423,8 +432,9 @@ where
                     accept = true;
                     break;
                 }
-                CommandOperation::ApplyEdit(edit) => apply_edit(state, edit),
-                CommandOperation::ApplyEditGroup(edits) => apply_edit_group(state, edits),
+                CommandOperation::Edit(edit) => {
+                    self.apply_hook_edit(state, edit)?;
+                }
                 CommandOperation::RegisterUndoEdit {
                     start,
                     removed,
@@ -434,9 +444,6 @@ where
                     // or undo change; validation runs here so earlier queued
                     // edits are observed.
                     state.register_undo_edit(start, &removed, &restored);
-                }
-                CommandOperation::Undo => {
-                    undo_edits(self, state, 1)?;
                 }
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();

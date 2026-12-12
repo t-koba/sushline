@@ -108,8 +108,9 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-`CommandEditor::apply_edit_group` queues any number of `Edit` values as one
-operation. A nonempty group closes the preceding pending edit, applies each
+Command, startup and idle hooks share the same `apply_edit_group` queue
+operation. It filters out default edits and skips empty groups. A nonempty
+group closes the preceding pending edit, applies each
 change to line bytes, byte point, and/or mark in order, then commits one undo
 diff between the initial and final bytes. An unchanged line adds no record.
 Built-in undo uses the existing editor path, including its mode-specific point
@@ -255,8 +256,10 @@ and edit path. Each hook can configure bindings and variables with `bind_api`,
 select the dispatch map with `select_keymap`, and set the exact per-read byte
 cutoff. After each hook, the editor reconciles active-read configuration,
 installs any prompt and message changes and drains the ordered edit queue.
-Each `Edit` forms one undo group; an undo uses the command dispatcher’s
-mode-aware undo and bell handling. Both count as external edits. The initial render includes all `pre_prompt` changes. `pre_input` runs
+Single edits, groups and undo use the command dispatcher’s edit path,
+including mode-aware undo and bell handling. Explicit edits and successful
+undos count as external edits. The initial render includes all `pre_prompt`
+changes. `pre_input` runs
 after that display but before macro replay or input. Edits and visible changes
 to the shared application message trigger a single redraw on hook return;
 setting the same message or clearing an absent one does not. In `pre_input`,

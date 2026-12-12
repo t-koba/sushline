@@ -943,6 +943,84 @@ fn byte_count_session_accepts_prefilled_line_before_supplied_input() {
 }
 
 #[test]
+fn startup_queued_input_waits_for_both_hooks_and_preserves_the_tail() {
+    #[derive(Default)]
+    struct Stuff(usize);
+    impl Hooks for Stuff {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.queue_input(b"S");
+            editor.queue_input(b"");
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            assert_eq!(self.0, 0);
+            assert!(editor.snapshot().line.is_empty());
+            editor.queue_input(b"P\x01>\rT\r");
+        }
+        fn input_available_hook(&mut self) {
+            self.0 += 1;
+        }
+    }
+
+    let mut editor = editor(24);
+    editor.queue_input(b"B");
+    let mut hooks = Stuff::default();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+    assert_eq!(
+        read.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b">BSP".to_vec()))
+    );
+    assert_eq!(hooks.0, 3);
+    drop(read);
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+        ReadlineResult::Line(b"T".to_vec())
+    );
+}
+
+#[test]
+fn idle_queued_input_runs_in_the_same_poll_unless_accepted() {
+    struct Stuff(bool);
+    impl Hooks for Stuff {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            assert_eq!(editor.snapshot().line, b"B");
+            editor.queue_input(b"I");
+            if self.0 {
+                editor.accept_line();
+            }
+            editor.queue_input(b"\x01>\rT\r");
+        }
+    }
+
+    for accept in [false, true] {
+        let mut editor = editor(24);
+        let mut hooks = Stuff(accept);
+        let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+        assert_eq!(read.feed(bytes(b"B"), &mut hooks).unwrap(), Poll::Pending);
+        std::thread::sleep(read.next_timeout().unwrap());
+        let expected: &[u8] = if accept { b"B" } else { b">BI" };
+        assert_eq!(
+            read.poll(&mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(expected.to_vec()))
+        );
+        drop(read);
+        if accept {
+            assert_eq!(
+                editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+                ReadlineResult::Line(b">I".to_vec())
+            );
+        }
+        assert_eq!(
+            editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+            ReadlineResult::Line(b"T".to_vec())
+        );
+    }
+}
+
+#[test]
 fn queued_raw_bytes_are_consumed_by_a_later_blocking_read() {
     let mut editor = editor_with_utf8_byte_io(24);
     editor.queue_input(b"\xffx\r");
@@ -2769,22 +2847,19 @@ fn blocking_idle_acceptance_needs_no_further_terminal_read() {
 
 #[test]
 fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
-    use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-
     const INTERVAL: Duration = Duration::from_millis(5);
     struct IdleHook {
         calls: Vec<&'static str>,
-        input: Sender<TerminalEvent>,
     }
     impl Hooks for IdleHook {
         fn event_hook_interval(&self) -> Option<Duration> {
             Some(INTERVAL)
         }
 
-        fn event_hook(&mut self, _: &mut EventEditor<'_>) {
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
             self.calls.push("idle");
             if self.calls.len() == 2 {
-                self.input.send(bytes(b"ready\x0f\r")).unwrap();
+                editor.queue_input(b"ready\x0f\r");
             }
         }
 
@@ -2801,7 +2876,6 @@ fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
         }
     }
 
-    let (input, events) = mpsc::channel();
     let mut terminal = MemoryTerminal::with_events(Vec::new());
     let mut waits = 0;
     terminal.read_from = Some(Mutex::new(Box::new(move |timeout| {
@@ -2809,11 +2883,8 @@ fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
         assert!(timeout <= INTERVAL);
         waits += 1;
         assert!(waits <= 8, "idle callbacks failed to supply input");
-        match events.recv_timeout(timeout) {
-            Ok(event) => event,
-            Err(RecvTimeoutError::Timeout) => TerminalEvent::Timeout,
-            Err(error) => panic!("unexpected input source error: {error}"),
-        }
+        std::thread::sleep(timeout);
+        TerminalEvent::Timeout
     })));
     let config = Config {
         inputrc_path: InputrcPath::Disabled,
@@ -2825,10 +2896,7 @@ fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
         .bind_api()
         .bind_application_command(r#""\C-o""#, "observe-dispatch")
         .unwrap();
-    let mut hooks = IdleHook {
-        calls: Vec::new(),
-        input,
-    };
+    let mut hooks = IdleHook { calls: Vec::new() };
     assert_eq!(
         editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
         ReadlineResult::Line(b"ready".to_vec())

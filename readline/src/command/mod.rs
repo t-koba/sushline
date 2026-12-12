@@ -374,7 +374,7 @@ where
                     state.undo.pending_insert_undo_point = Some(state.buffer.point());
                     state.buffer.insert_bytes(&text);
                 }
-                CommandOperation::QueueInput(bytes) => self.queue_input_after_buffered(&bytes),
+                CommandOperation::QueueInput(bytes) => self.queue_input_after_buffered(bytes),
                 CommandOperation::AcceptLineHint => {
                     let suffix = state.display.take_matching_line_hint(&state.buffer);
                     if !state.line_is_hidden()

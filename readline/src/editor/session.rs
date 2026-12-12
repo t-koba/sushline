@@ -469,6 +469,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 editing_mode: self.effective_editing_mode(),
                 original_map: None,
                 edits: Vec::new(),
+                input: Vec::new(),
                 prompt: None,
                 message: None,
                 byte_count_limit: None,
@@ -481,6 +482,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         let accept = context.accept;
         let crate::StartupEditor {
             edits,
+            input,
             prompt,
             message,
             byte_count_limit,
@@ -508,6 +510,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 crate::command::apply_edit(state, edit);
             }
             state.after_external_edit();
+        }
+        for bytes in input {
+            self.queue_input_after_buffered(bytes);
         }
         Ok(HookEffect { render, accept })
     }
@@ -1045,9 +1050,14 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// means it is already due), then recompute the wait. A line deadline
     /// returns [`ReadlineResult::TimedOut`]; a key-sequence deadline dispatches
     /// fallback; an idle deadline calls [`Hooks::event_hook`], which can accept. Returns
-    /// `None` when none of these timers is active.
+    /// zero for buffered input or events, and `None` when nothing is due
+    /// and no timer is active.
     pub fn next_timeout(&self) -> Option<Duration> {
         let read = self.active.as_ref()?;
+        let editor = &read.cleanup.editor;
+        if !editor.pending_input.is_empty() || !editor.pending_events.is_empty() {
+            return Some(Duration::ZERO);
+        }
         let now = Instant::now();
         let key_timeout = read.remaining_key_timeout(now);
         let line_timeout = read
@@ -1128,9 +1138,16 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
                 Some(result)
             }
             ControlFlow::Continue(_) => match event {
-                None => read
-                    .run_event_hook_if_due(hooks, &mut Instant::now)?
-                    .break_value(),
+                None => match read.run_event_hook_if_due(hooks, &mut Instant::now)? {
+                    ControlFlow::Break(result) => Some(result),
+                    // Drain idle input without running another tick in this poll.
+                    ControlFlow::Continue(true)
+                        if !read.cleanup.editor.pending_events.is_empty() =>
+                    {
+                        read.prepare(hooks, &mut Instant::now)?.break_value()
+                    }
+                    ControlFlow::Continue(_) => None,
+                },
                 Some(event) => match read.process(Ok(event), hooks, &mut Instant::now)? {
                     Poll::Ready(result) => Some(result),
                     Poll::Pending => read.finish_if_byte_count_reached()?,

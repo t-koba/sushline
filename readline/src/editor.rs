@@ -458,7 +458,8 @@ where
     /// Queue raw input bytes on this editor between reads.
     /// A later read processes them as ordinary input, after buffered input and
     /// before requesting more terminal input. An empty slice does nothing.
-    /// This method performs no terminal I/O. In a command hook, use
+    /// This method performs no terminal I/O. In hooks, use
+    /// [`crate::StartupEditor::queue_input`] or
     /// [`CommandEditor::queue_input`](crate::CommandEditor::queue_input).
     pub fn queue_input(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
@@ -467,15 +468,12 @@ where
         if self.pending_events.is_empty() {
             self.pending_input.extend_from_slice(bytes);
         } else {
-            self.queue_input_after_buffered(bytes);
+            self.queue_input_after_buffered(bytes.to_vec());
         }
     }
 
-    pub(crate) fn queue_input_after_buffered(&mut self, bytes: &[u8]) {
-        if !bytes.is_empty() {
-            self.pending_events
-                .push_back(TerminalEvent::Bytes(bytes.to_vec()));
-        }
+    pub(crate) fn queue_input_after_buffered(&mut self, bytes: Vec<u8>) {
+        self.pending_events.push_back(TerminalEvent::Bytes(bytes));
     }
 
     /// Borrow this editor's concrete history backend.

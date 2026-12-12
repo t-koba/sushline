@@ -268,8 +268,8 @@ preserves queued order while the token restores the outer line.
 
 `Hooks::input_available_hook` reports input already delivered to the editor.
 It runs once before dispatching each nonempty `TerminalEvent::Bytes` batch,
-including host-fed bytes and bytes queued with `Editor::queue_input` or
-`CommandEditor::queue_input`. Empty batches, timeouts, wakeups, and macro or
+including host-fed bytes and bytes queued with `queue_input` between reads
+or in startup, idle and command hooks. Empty batches, timeouts, wakeups, and macro or
 replay bytes do not trigger it. It cannot consume or replace input and must not
 perform direct terminal I/O.
 
@@ -296,7 +296,8 @@ runs at most one tick, starting the next interval when the callback returns.
 
 For an overall line deadline, use `Editor::read_line_with_timeout` or a
 session's `set_deadline`. `next_timeout()` reports the earliest line, partial-key,
-or idle deadline. `Hooks::timeout_event_hook` receives `TimeoutEvent::ReadDeadline`
+or idle deadline, or zero for buffered input or events.
+`Hooks::timeout_event_hook` receives `TimeoutEvent::ReadDeadline`
 before the read returns `ReadlineResult::TimedOut`, or `TimeoutEvent::KeySequence`
 before a timed-out key prefix falls back. If both are due, the line deadline
 ends the read. Idle ticks and signal polling waits are not timeout events.
@@ -330,6 +331,12 @@ Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. Each `apply_edit` queues one undo group. Edits apply in order when the
 hook returns, so another snapshot in the same hook still shows the original
 line, while `pre_input` sees edits from `pre_prompt`.
+
+To send keys rather than edit the draft, call `editor.queue_input(b"abc\r")`.
+The bytes follow buffered input and run through normal key bindings after both
+startup hooks or the current idle callback return. An idle tick can thus finish
+that same `poll` without another terminal event. If the tick calls `accept_line`
+or an edit reaches the byte cutoff, queued bytes wait for the next read.
 
 For temporary feedback in these hooks, call `editor.set_message("Working… ")`
 then `editor.clear_message()` in a later hook to reveal the current prompt.

@@ -611,6 +611,7 @@ pub struct StartupEditor<'a> {
     pub(crate) editing_mode: EditingMode,
     pub(crate) original_map: Option<KeyMapName>,
     pub(crate) edits: Vec<Edit>,
+    pub(crate) input: Vec<Vec<u8>>,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) message: Option<Option<Prompt>>,
     pub(crate) byte_count_limit: Option<NonZeroUsize>,
@@ -638,6 +639,16 @@ impl<'a> StartupEditor<'a> {
         self.original_map
             .get_or_insert_with(|| self.runtime.keymap.current().clone());
         &mut self.runtime
+    }
+
+    /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
+    /// Dispatch starts only after both startup hooks or the current idle tick
+    /// return. Acceptance (including [`EventEditor::accept_line`]) leaves
+    /// unconsumed bytes for the next read. Empty slices do nothing.
+    pub fn queue_input(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.input.push(bytes.to_vec());
+        }
     }
 
     /// Queue a line, point or mark change as one undo group. Edits apply

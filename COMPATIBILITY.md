@@ -403,7 +403,11 @@ puts navigation at the end of history. Ctrl-G instead returns to the
 recalled entry and its original point. With `abc` in history, typing
 `czz Ctrl-P Ctrl-A Ctrl-S cz Ctrl-J X` leaves `Xczz`. Inserting Ctrl-R `z`
 before Ctrl-J extends the match on the draft silently. A second Ctrl-R
-instead of `z` searches earlier occurrences, then stored history. Inserting
+instead of `z` searches earlier occurrences, then stored history. If it fails,
+the draft stays selected but the scan resumes at byte zero of the oldest
+entry. A hit there keeps the draft; otherwise a backward scan starts again
+from the newest entry. Here DEL then Ctrl-J `X` leaves `abXc` (one bell),
+while `z` then Ctrl-J `X` leaves `Xczz` (two bells). Inserting
 NUL alone before Ctrl-J in UTF-8 character mode rings once and leaves `cXzz`.
 
 In UTF-8 character mode, an unquoted NUL freezes the incremental search

@@ -2891,6 +2891,27 @@ fn reversing_forward_isearch_checks_the_current_draft_before_history() {
 }
 
 #[test]
+fn exhausted_reverse_isearch_keeps_the_draft_but_scans_the_oldest_line() {
+    for (history, tail, expected, bells) in [
+        (&["abc"][..], b"\x7f".as_slice(), "abXc", 1),
+        (&["abc"], b"z", "Xczz", 2),
+        (&["abc"], b"\x13\x7f", "czXz", 2),
+        (&["old c", "abc"], b"\x12\x7f", "abXc", 2),
+        (&["cold", "abc"], b"\x7fo", "Xczz", 1),
+        (&["cold", "abc"], b"\x7f\x12", "abXc", 1),
+        (&["abc", "def"], b"z\x7f\x7f", "abXc", 3),
+    ] {
+        let keys = [b"czz\x10\x01\x13cz\x12\x12".as_slice(), tail, b"\nX\r"].concat();
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+        assert_eq!(
+            incremental_search_result(history, terminal),
+            (expected.as_bytes().to_vec(), bells),
+            "{history:?} {tail:?}"
+        );
+    }
+}
+
+#[test]
 fn isearch_nul_freeze_resumes_at_the_scan_boundary() {
     for (keys, expected, bells) in [
         (b"foo\x01\x13o\0\nX\r".as_slice(), "foXo", 1),

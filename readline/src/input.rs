@@ -1838,9 +1838,16 @@ where
     }
 
     /// A failed scan returns to the last selected history index, but leaves
-    /// the byte cursor on the draft. A subsequent scan can enter newer lines
+    /// the byte cursor on the last scan line. A subsequent scan can enter newer lines
     /// afresh only if they fit the whole query (including a freezing NUL).
     fn exhaust_forward_scan(&self, search: &mut ReverseSearchState, len: usize) {
+        let end = |bytes: usize| bytes.saturating_sub(len - 1);
+        if search.unsaved_line_match
+            && let Some(line) = &search.failed_search_line
+        {
+            search.scan_point = search.scan_point.max(end(line.len())).min(line.len());
+            return;
+        }
         let selected = if search.unsaved_line_match {
             self.history.len()
         } else {
@@ -1865,7 +1872,6 @@ where
             .find(|&bytes| bytes >= len);
         // One past the last possible start. On the current line the scan
         // cannot retreat; entering another line starts it at byte zero.
-        let end = |bytes: usize| bytes.saturating_sub(len - 1);
         let point = if let Some(bytes) = newer {
             end(bytes)
         } else if search.exhausted_draft_len.is_some() {
@@ -1952,7 +1958,9 @@ where
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
             }
             let point = if search.nul_pending
-                || (search.unsaved_line_match && search.exhausted_draft_len.is_some())
+                || (search.unsaved_line_match
+                    && (search.exhausted_draft_len.is_some()
+                        || search.failed_search_line.is_some()))
             {
                 search.scan_point
             } else if search.match_line.is_some() {
@@ -2737,7 +2745,9 @@ where
         if switched && search.query.is_empty() {
             self.ding()?;
         }
-        let was_unsaved = search.unsaved_line_match;
+        let stale_draft = search.unsaved_line_match
+            && search.original_history_entry_index.is_some()
+            && search.failed_search_line.is_some();
         // A forward query edit can ring a bell per byte yet leave a
         // `match_line` displayed when the scan falls back to the cursor
         // entry: no occurrence starts at or after `original_point`, but no
@@ -2762,7 +2772,7 @@ where
                 || failed_repeat_at_oldest)
             && (search.match_survived_switch || !forward_query_failed);
         search.direction = direction;
-        if switched && (was_unsaved || has_live_match) {
+        if switched && !stale_draft && (search.unsaved_line_match || has_live_match) {
             search.match_survived_switch = true;
             if search.query.is_empty()
                 && let Some(previous) = state.search.last_incremental_search.clone()
@@ -2773,7 +2783,7 @@ where
             state.search.reverse_search = Some(search);
             return Ok(EditorOutcome::Continue);
         }
-        if switched {
+        if switched && !stale_draft {
             search.unsaved_line_match = false;
         }
         if search.query.is_empty()
@@ -2792,8 +2802,13 @@ where
         // `sline_index` clamped to its end. Repeating cannot advance that
         // index, so GNU rings before the re-search fails and rings again for
         // the failure. Capture this before the re-search clears the marker.
-        let prior_failure = search.failed_search_line.is_some();
-        if self.refresh_reverse_search_match(state, &mut search, true) && !search.query.is_empty() {
+        let prior_failure = search
+            .failed_search_line
+            .as_ref()
+            .is_some_and(|line| !stale_draft || search.scan_point >= line.len());
+        if self.refresh_reverse_search_match(state, &mut search, !(switched && stale_draft))
+            && !search.query.is_empty()
+        {
             self.ding()?;
             if matches!(search.direction, SearchDirection::Forward) {
                 // A failed forward repeat from an unsaved current line rings

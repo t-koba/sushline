@@ -157,12 +157,51 @@ pub(crate) fn update_reverse_search_match(
     // forward search from the end of history also sees that virtual entry
     // (Bash 5.3 PTY oracle).
     let from_end = matches!(search.direction, SearchDirection::Backward);
-    let stale_line = search.failed_search_line.clone();
+    let stale_line = search.failed_search_line.as_deref();
     // A failed query edit keeps the reached index so the next extension
     // continues from the same match, even though its displayed line is
     // dropped for accept and point handling.
     let had_match = search.match_index.is_some() || search.unsaved_line_match;
     let on_draft = search.unsaved_line_match && search.original_history_entry_index.is_some();
+    // Exhaustion restores the selected index, not the scanner. Even a
+    // hit on the stale line redisplays the selected draft; only stepping
+    // into history below that virtual index replaces the selection.
+    if on_draft
+        && let Some(line) = stale_line
+        && !search.query.is_empty()
+    {
+        let point = search.scan_point;
+        let offset = if from_end {
+            point.checked_sub(usize::from(repeat)).and_then(|end| {
+                unsaved_initial_match_offset(
+                    line,
+                    &search.query,
+                    end,
+                    ignore_case,
+                    locale_lowercase,
+                )
+            })
+        } else {
+            let start = (point + usize::from(repeat)).min(line.len());
+            search.scan_point = start;
+            search_bytes_offset(
+                &line[start..],
+                &search.query,
+                ignore_case,
+                locale_lowercase,
+                false,
+            )
+            .map(|delta| start + delta)
+        };
+        if let Some(offset) = offset {
+            search.scan_point = offset;
+            search.match_offset = Some(offset);
+            search
+                .match_line
+                .get_or_insert_with(|| history.cursor_state().current_edit);
+            return true;
+        }
+    }
     let mut in_line = None;
     // From a recalled entry, the saved edit follows every stored line but
     // precedes fallback to an occurrence behind the initial point.
@@ -200,6 +239,9 @@ pub(crate) fn update_reverse_search_match(
     // Reversing on the saved draft keeps the current occurrence eligible
     // for query edits. Only a repeat steps past it before scanning backward.
     let current = search.match_line.as_ref().and_then(|line| {
+        if on_draft && stale_line.is_some() {
+            return None;
+        }
         let offset = if repeat && had_match {
             repeated_match_offset(search, ignore_case, locale_lowercase)?
         } else if from_end && on_draft {
@@ -248,7 +290,8 @@ pub(crate) fn update_reverse_search_match(
     // A committed edit still belongs to the entry the search started on, so
     // its first reverse match is chosen from the displayed line and the
     // original point, not from the last occurrence in the stored entry.
-    let edited_start = search.edited_entry_at_start
+    let edited_start = !on_draft
+        && search.edited_entry_at_start
         && !repeat
         && from_end
         && !search.exclude_cursor
@@ -296,7 +339,7 @@ pub(crate) fn update_reverse_search_match(
             // not restart the scan on the recalled entry. Repeats have
             // already tried the remaining occurrences above.
             (SearchDirection::Forward, _, _) if on_draft => {
-                if repeat {
+                if repeat || stale_line.is_some() {
                     None
                 } else {
                     saved_draft()
@@ -508,12 +551,22 @@ pub(crate) fn update_reverse_search_match(
         if !had_match {
             search.match_offset = None;
         }
-        search.unsaved_line_match = on_draft && !from_end;
+        search.unsaved_line_match = on_draft;
     }
     // GNU leaves `sline` at the line where the scan exhausted. A backward
     // scan over the history fails after examining the oldest entry, so that
     // is the stale line the next edit re-checks at offset 0.
-    search.failed_search_line = history.get(0).map(|e| e.line_bytes.clone());
+    if on_draft && !from_end {
+        if stale_line.is_none() {
+            search.failed_search_line = Some(history.cursor_state().current_edit);
+            search.scan_point = search.match_offset.unwrap_or(0) + usize::from(repeat);
+        }
+    } else {
+        search.failed_search_line = history.get(0).map(|e| e.line_bytes.clone());
+        if on_draft {
+            search.scan_point = 0;
+        }
+    }
     false
 }
 

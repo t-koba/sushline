@@ -2948,12 +2948,11 @@ fn isearch_terminator_point_respects_search_ignore_case() {
 }
 
 #[test]
-fn accepting_incremental_search_remembers_query_without_moving_history() {
+fn accepting_incremental_search_selects_match_and_remembers_query_across_prompts() {
     let mut history = History::new();
     for entry in ["foo old", "bar old", "foo new", "bar new"] {
         history.push(entry);
     }
-    history.reset_cursor();
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"\x12foo\r".to_vec()),
         TerminalEvent::Bytes(b"\x10\x10\x10\x0f\x0f\r".to_vec()),
@@ -2963,12 +2962,13 @@ fn accepting_incremental_search_remembers_query_without_moving_history() {
         .load_inputrc_str(r#""\C-o": forward-search-history"#)
         .unwrap();
     // The second search starts on bar old, three steps from the draft.
-    for position in [4, 1] {
+    for _ in 0..2 {
+        editor.history_mut().reset_cursor();
         assert_eq!(
             editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
             ReadlineResult::Line(b"foo new".to_vec())
         );
-        assert_eq!(editor.history().where_history(), position);
+        assert_eq!(editor.history().where_history(), 2);
     }
 }
 

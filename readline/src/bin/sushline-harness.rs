@@ -490,9 +490,6 @@ fn main() -> ExitCode {
             history.push_bytes(entry.to_vec());
         }
     }
-    // The harness models a shell prompt after history initialization; position
-    // the raw-byte seed at the end before starting the read.
-    history.reset_cursor();
 
     let mut hooks = HarnessApplication;
     let mut terminal = Terminal::new();
@@ -558,6 +555,8 @@ fn main() -> ExitCode {
         line.set_initial_column(initial_column);
     }
     for read_idx in 1..=reads {
+        // GNU readline calls using_history before each prompt, not on acceptance.
+        line.history_mut().reset_cursor();
         let read_prompt = if numbered_prompts {
             format!("{prompt}{read_idx}:")
         } else {

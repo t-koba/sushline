@@ -125,6 +125,12 @@ own methods (including the file methods on `History`). Persistence is host-owned
 files. Load, flush or otherwise persist the backend according to your host's
 policy, outside the editing operations.
 
+The editor honors the backend's current cursor. To start each prompt at the
+unsaved end like GNU `readline()`, call `editor.history_mut().reset_cursor()`
+before each `read_line` or `start_read_line`. With automatic history insertion
+and `revert-all-at-newline` off, you can inspect `editor.history().where_history()`
+after acceptance to see the selected entry before resetting it.
+
 ### Key bindings and inputrc
 
 `Config::default()` selects inputrc discovery, which `Editor::new` attempts to

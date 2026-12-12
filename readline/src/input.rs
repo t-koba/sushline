@@ -2416,9 +2416,9 @@ where
                 state.search.quoted_pending = false;
                 let accepted = accept_search_line(state, &search, true);
                 state.buffer = LineBuffer::from_bytes(accepted.clone());
-                // Direct acceptance returns the preview without navigating.
-                // Only resuming editing on a match needs its cursor and draft.
-                if !keep_search_match(&search, true) {
+                if keep_search_match(&search, true) {
+                    self.commit_isearch_cursor(state, &mut search);
+                } else {
                     state.history_entry_index = search.original_history_entry_index;
                     state.undo = search.original_undo.clone();
                 }

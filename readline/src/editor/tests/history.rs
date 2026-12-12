@@ -505,6 +505,37 @@ fn history_search_restores_origin_undo_after_overlay_navigation() {
 }
 
 #[test]
+fn failed_isearch_extension_keeps_displayed_history_entry() {
+    for (command, expected) in [(0x10, "older"), (0x1f, "before")] {
+        let keys = [b"\x10\x12alZ\n".as_slice(), &[command, b'\r']].concat();
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+        let mut history = History::new();
+        history.push("older");
+        history.push("alpha");
+        history.push("beta");
+        history.reset_cursor();
+        history.set_undo_list(
+            1,
+            vec![crate::HistoryUndoEntry {
+                start: 0,
+                deleted: b"before".to_vec(),
+                inserted: b"alpha".to_vec(),
+                undo_point: None,
+            }],
+        );
+        let mut editor = Editor::new(Config::default(), terminal, history);
+        editor
+            .load_inputrc_str("set revert-all-at-newline off")
+            .unwrap();
+        let result = editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap();
+        assert_eq!(editor.history.entries()[2].line_bytes, b"beta");
+        assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
+    }
+}
+
+#[test]
 fn incremental_history_search_keeps_the_edit_when_matching_its_own_entry() {
     for terminator in *b"\n\x06\r" {
         let keys = [b"\x10\x05 EDIT\x12A".as_slice(), &[terminator], b"\r"].concat();

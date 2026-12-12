@@ -1,4 +1,4 @@
-- Readline: Keep the last displayed match when a longer incremental search fails and you resume editing with Ctrl-J or Esc followed by Q.
+- Readline: Keep the last displayed match, its undo history and its position in history when a longer incremental search fails and you resume editing with Ctrl-J or Esc followed by Q.
 - Readline: Add an opt-in right-side prompt that hides when it would overlap or wrap.
 - History: Large per-line history files now load faster with less temporary memory.
 - Readline: Keep cursor placement accurate with wide prompt glyphs, redraw multiline prompts at the new width after consecutive terminal widenings, and retain the prompt tail SGR style during automatic widening.

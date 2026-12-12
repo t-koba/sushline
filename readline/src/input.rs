@@ -1839,14 +1839,13 @@ where
         keep_failed_display: bool,
         nul_frozen: bool,
     ) {
-        let accepted =
-            if keep_failed_display && search.match_line.is_none() && !search.query.is_empty() {
-                // Ctrl-U and frozen searches keep the display even without
-                // a retained query match.
-                state.buffer.as_bytes().to_vec()
-            } else {
-                accept_search_line(state, search, !search.query.is_empty())
-            };
+        let keep_match = keep_search_match(search, !search.query.is_empty());
+        // Ctrl-U and frozen searches keep the display even without a match.
+        let accepted = if keep_match || (keep_failed_display && !search.query.is_empty()) {
+            state.buffer.as_bytes().to_vec()
+        } else {
+            search.original_line.clone()
+        };
         let mut buffer = LineBuffer::from_bytes(accepted);
         if nul_frozen && !search.query.is_empty() {
             // A frozen nonempty search leaves point at the start of the
@@ -1865,18 +1864,15 @@ where
             buffer.set_point(0);
         }
         state.buffer = buffer;
-        state.history_entry_index = if search.match_line.is_some() {
-            search.match_index
+        // A retained display still owns the undo list loaded by apply_search_match,
+        // even though the failed query no longer has a match index.
+        if keep_match {
+            if let Some(index) = state.history_entry_index {
+                self.history.set_pos(index);
+            }
         } else {
-            search.original_history_entry_index
-        };
-        if search.match_line.is_none() {
+            state.history_entry_index = search.original_history_entry_index;
             state.undo = search.original_undo.clone();
-        }
-        if search.match_line.is_some()
-            && let Some(index) = search.match_index
-        {
-            self.history.set_pos(index);
         }
         save_incremental_search(state, search);
         state.after_non_kill_command();
@@ -3358,15 +3354,18 @@ fn char_search_key(bytes: &[u8]) -> Option<char> {
     }
 }
 
+fn keep_search_match(search: &ReverseSearchState, keep_failed_query: bool) -> bool {
+    search.match_line.is_some()
+        || search.retain_match_on_failure
+        || (keep_failed_query && search.retain_failed_query_line)
+}
+
 fn accept_search_line(
     state: &EditorState,
     search: &ReverseSearchState,
     keep_failed_query: bool,
 ) -> Vec<u8> {
-    if search.match_line.is_some()
-        || search.retain_match_on_failure
-        || (keep_failed_query && search.retain_failed_query_line)
-    {
+    if keep_search_match(search, keep_failed_query) {
         // A match on the buffer's own entry preserves its live edit, which
         // may be newer than the line stored in the search result. A failed
         // query extension likewise keeps the displayed line on accept;

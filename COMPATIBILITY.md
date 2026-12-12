@@ -1110,9 +1110,9 @@ their undo boundary when recalled again, with normal vi point clamping. See
 
 `Hooks::display_completion_matches` can replace the built-in match-list
 confirmation, layout, and pagination (`None` keeps those defaults).
-`CommandEditor::message` and `ReadLineSession::write_message` post UTF-8 text
-below the rendered line and redraw it without advancing input (the session
-appends CRLF). `CommandEditor::set_message`/`clear_message` and the matching
+`CommandEditor::message`, `HookEditor::message` and
+`ReadLineSession::write_message` post UTF-8 text below the rendered line and
+redraw it without advancing input (the session appends CRLF). `CommandEditor::set_message`/`clear_message` and the matching
 session methods instead control a temporary message displayed in place of the
 prompt; saved prompt tokens are owned values and restore only the application
 prompt. Public tests:
@@ -1121,7 +1121,7 @@ prompt. Public tests:
 
 `CommandEditor::clear_visible_line`,
 `CommandEditor::on_new_line`, `CommandEditor::force_display_update`, and
-`CommandEditor::crlf` queue those operations during a command callback. Startup, input, idle, timeout, signal and interactive completion hooks queue the same controls via `HookEditor`. The
+`CommandEditor::crlf` queue those operations during a command callback. Startup, input, idle, timeout, signal, interactive completion and editing-moment hooks queue the same controls via `HookEditor`. The
 equivalent `ReadLineSession` methods apply immediately between host events, so the host can
 clear the edit display, write to the same terminal, reset geometry, and redraw
 without an intervening editor render. An active resize, forced redraw, or state

@@ -19,6 +19,7 @@ static const char *const generated_matches[] = {
 
 static int miss_first;
 static const char *const unique_match[] = {"xyz", NULL};
+static const char *const ambiguous_matches[] = {"xyz", "xyw", NULL};
 static const char *const *candidates = generated_matches;
 
 static char *generate_match(const char *text, int state) {
@@ -33,7 +34,7 @@ static char *generate_match(const char *text, int state) {
 static char **attempted_completion(const char *text, int start, int end) {
     (void)start;
     (void)end;
-    if (candidates == unique_match) {
+    if (candidates != generated_matches) {
         fprintf(stderr, "attempt type=%d key=%d\n", rl_completion_type, rl_completion_invoking_key);
         rl_attempted_completion_over = 1;
         if (miss_first) {
@@ -72,8 +73,8 @@ int main(int argc, char **argv) {
         rl_completion_display_matches_hook = display_matches;
         rl_bind_key('\t', rl_possible_completions);
     } else {
-        candidates = unique_match;
-        miss_first = strcmp(argv[1], "retry") == 0;
+        candidates = strcmp(argv[1], "ambiguous") == 0 ? ambiguous_matches : unique_match;
+        miss_first = candidates == ambiguous_matches || strcmp(argv[1], "retry") == 0;
         if (!miss_first && strcmp(argv[1], "unique") != 0) return EXIT_FAILURE;
     }
 

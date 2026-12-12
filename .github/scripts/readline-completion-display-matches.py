@@ -136,6 +136,7 @@ def run():
         repeat = b"attempt type=63 key=9"
         listing = b"attempt type=63 key=63"
         for provider, keys, attempts, accepted in (
+            ("ambiguous", b"x\t\t\t", [tab, repeat, repeat], b"x"),
             ("retry", b"x\t\t", [tab, repeat], b"xyz "),
             ("retry", b"x\t\x1b?", [tab, listing], b"x"),
             ("unique", b"x\x1b?", [listing], b"x"),
@@ -145,6 +146,12 @@ def run():
                 result.stderr.splitlines() == attempts,
                 f"Unexpected completion attempts for {keys!r}: {result.stderr!r}",
             )
+            if provider == "ambiguous":
+                rows = [row.split() for row in result.stdout.splitlines()[2:]]
+                require(
+                    sum(sorted(row) == [b"xyw", b"xyz"] for row in rows) == 2,
+                    f"Expected two ambiguous listings: {result.stdout!r}",
+                )
             if keys.endswith(b"\x1b?"):
                 require(
                     b"xyz" in result.stdout.splitlines()[2:],

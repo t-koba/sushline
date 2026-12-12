@@ -56,7 +56,7 @@ impl<'a> FilenameLookupScope<'a> {
 }
 
 impl CompletionType {
-    pub(super) fn is_retry(self, state: &EditorState) -> bool {
+    fn is_retry(self, state: &EditorState) -> bool {
         self == Self::Complete
             && state
                 .completion
@@ -89,7 +89,7 @@ fn picker_insertion_type(completion_type: CompletionType) -> Option<CompletionTy
     }
 }
 
-fn is_picker_list_type(completion_type: CompletionType) -> bool {
+fn is_list_type(completion_type: CompletionType) -> bool {
     matches!(
         completion_type,
         CompletionType::PossibleCompletions
@@ -122,7 +122,7 @@ where
         if response.candidates.is_empty() {
             return Ok(None);
         }
-        if !is_picker_list_type(completion_type) && response.candidates.len() < 2 {
+        if !is_list_type(completion_type) && response.candidates.len() < 2 {
             return Ok(None);
         }
         let selected = hooks.select_completion_candidate(CompletionPickerContext {
@@ -186,7 +186,8 @@ where
         let mut edit = self.completion_edit(state, hooks);
         // GNU reports '?' on retry, but the command (including picker policy)
         // remains complete, not possible-completions.
-        let provider_mode = if completion_type.is_retry(state) {
+        let retry = completion_type.is_retry(state);
+        let provider_mode = if retry {
             CompletionType::PossibleCompletions
         } else {
             completion_type
@@ -203,20 +204,20 @@ where
             };
             let stored = single.clone();
             self.insert_completion_response(state, single, &edit, insert_type, hooks)?;
-            if is_picker_list_type(completion_type) {
+            if is_list_type(completion_type) {
                 state.completion.last_completion = Some(stored);
             }
             return Ok(());
         }
         match completion_type {
-            CompletionType::PossibleCompletions
-            | CompletionType::PossibleCommandCompletions
-            | CompletionType::PossibleFilenameCompletions
-            | CompletionType::PossibleHostnameCompletions
-            | CompletionType::PossibleUsernameCompletions
-            | CompletionType::PossibleVariableCompletions
-            | CompletionType::GlobListExpansions => {
-                self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?;
+            kind if is_list_type(kind) || (retry && response.candidates.len() > 1) => {
+                // Listing preserves the unchanged attempt for another Tab.
+                let word = if retry {
+                    edit.matching_word()
+                } else {
+                    &edit.word_bytes
+                };
+                self.display_completions_for_word(state, &response, word, hooks)?;
                 state.completion.last_completion = Some(response);
             }
             CompletionType::MenuComplete | CompletionType::MenuCompleteBackward => {

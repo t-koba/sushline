@@ -3805,11 +3805,12 @@ fn variable_completion_uses_hook_names_with_original_word() {
 }
 
 #[test]
-fn completion_retry_requests_possible_matches_but_still_inserts_a_unique_result() {
+fn completion_retry_inserts_unique_matches_but_only_lists_ambiguous_matches() {
     use CompletionType::{Complete, PossibleCompletions};
 
     struct Dynamic {
         miss_first: bool,
+        ambiguous: bool,
         requests: Vec<(CompletionType, Vec<u8>)>,
     }
     impl Hooks for Dynamic {
@@ -3821,36 +3822,45 @@ fn completion_retry_requests_possible_matches_but_still_inserts_a_unique_result(
                 response
                     .candidates
                     .push(CompletionCandidate::plain(b"xyz".to_vec()));
+                if self.ambiguous {
+                    response
+                        .candidates
+                        .push(CompletionCandidate::plain(b"xyw".to_vec()));
+                }
             }
             Some(response)
         }
     }
 
-    for (miss_first, key, expected) in [
-        (true, b"\t".as_slice(), "xyz "),
-        (true, b"\x1b?", "x"),
-        (false, b"\x1b?", "x"),
+    let tab = (Complete, b"\t".to_vec());
+    let retry = (PossibleCompletions, b"\t".to_vec());
+    let list = (PossibleCompletions, b"\x1b?".to_vec());
+    for (requests, ambiguous, expected, listings) in [
+        (vec![&tab, &retry], false, "xyz ", 0),
+        (vec![&tab, &retry, &retry], true, "x", 2),
+        (vec![&tab, &list], false, "x", 1),
+        (vec![&list], false, "x", 1),
     ] {
         let mut input = b"x".to_vec();
-        let mut requests = Vec::new();
-        if miss_first {
-            input.push(b'\t');
-            requests.push((Complete, b"\t".to_vec()));
+        for (_, key) in &requests {
+            input.extend_from_slice(key);
         }
-        input.extend_from_slice(key);
         input.push(b'\r');
-        requests.push((PossibleCompletions, key.to_vec()));
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input)]);
         let mut line = Editor::new(Config::default(), terminal, History::new());
         let mut hooks = Dynamic {
-            miss_first,
+            miss_first: requests[0] == &tab,
+            ambiguous,
             requests: Vec::new(),
         };
         let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        assert_eq!(hooks.requests, requests);
+        assert_eq!(hooks.requests.iter().collect::<Vec<_>>(), requests);
         assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
-        if expected == "x" {
-            assert!(line.terminal().out.contains("xyz"));
+        if listings > 0 {
+            assert_eq!(line.terminal().out.matches("xyz").count(), listings);
+            if ambiguous {
+                assert_eq!(line.terminal().out.matches("xyw").count(), listings);
+            }
         }
     }
 }

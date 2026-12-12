@@ -465,7 +465,6 @@ where
                 .buffer
                 .replace_range_bytes(edit.start, replacement_end, &replacement_bytes);
         } else {
-            let repeated_unmodified_completion = completion_type.is_retry(state);
             let standard_completion = matches!(
                 completion_type,
                 CompletionType::Complete
@@ -589,11 +588,9 @@ where
                     );
                 }
             }
-            let unmodified_after_prefix = state.buffer.as_bytes() == edit.line.as_slice();
-            let should_display = show_all_if_ambiguous
-                || (show_all_if_unmodified && !nontrivial_lcd)
-                || (repeated_unmodified_completion && unmodified_after_prefix);
-            if standard_completion && !listing_mode && !repeated_unmodified_completion {
+            let should_display =
+                show_all_if_ambiguous || (show_all_if_unmodified && !nontrivial_lcd);
+            if standard_completion && !listing_mode {
                 self.ding()?;
             }
             if should_display {

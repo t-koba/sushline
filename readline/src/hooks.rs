@@ -461,6 +461,13 @@ impl CommandEditor<'_> {
         self.runtime.variables()
     }
 
+    /// Read-only access to the resident history backend as it stands when
+    /// this hook runs. Queued history operations apply after the hook
+    /// returns, so they are not visible here.
+    pub fn history(&self) -> &dyn HistoryBackend {
+        self.runtime.history()
+    }
+
     /// Mutable runtime variables for the active read.
     pub fn variables_mut(&mut self) -> &mut Variables {
         self.runtime.variables_mut()
@@ -544,6 +551,13 @@ impl ActiveReadConfiguration<'_> {
     /// Mutable runtime variables for the active read.
     pub fn variables_mut(&mut self) -> &mut Variables {
         self.variables
+    }
+
+    /// Read-only access to the resident history backend as it stands when
+    /// this hook runs. Queued history operations apply after the hook
+    /// returns, so they are not visible here.
+    pub fn history(&self) -> &dyn HistoryBackend {
+        self.history
     }
 
     /// The application identity used by subsequent inputrc conditions.
@@ -737,7 +751,7 @@ impl<'a> HookEditor<'a> {
     /// this hook runs. Queued history operations apply after the hook
     /// returns, so they are not visible here.
     pub fn history(&self) -> &dyn HistoryBackend {
-        self.runtime.history
+        self.runtime.history()
     }
 
     /// Borrow the draft and dispatch state as they were on entry to this hook.

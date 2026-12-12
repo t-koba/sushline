@@ -1057,7 +1057,7 @@ their named commands. `Hooks::expand_history`, `Hooks::expand_aliases`,
 `&mut HookEditor` (after their context, line or byte arguments); an explicit
 draft edit cancels the returned expansion, edit or display, while a signal
 returned by `check_signals` is still handled after queued edits replay. The
-resident history reaches `expand_history` through `HookEditor::history`
+resident history reaches `expand_history` through `HookEditor::history`, and the same backend is available to application commands through `CommandEditor::history` and in a read through `ActiveReadConfiguration::history`
 rather than a context field, so `HistoryExpansionContext` no longer carries
 one.
 The editor owns terminal output and redisplay; `Hooks::version` is not a runtime

@@ -76,6 +76,40 @@ fn marker_maps(editor: &mut Editor<MemoryTerminal>, base: &KeyMapName) -> KeyMap
 }
 
 #[test]
+fn on_command_reads_resident_history_through_command_editor() {
+    struct HistoryReadingHook {
+        seen: Option<(usize, Option<Vec<u8>>)>,
+    }
+
+    impl Hooks for HistoryReadingHook {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "read-history");
+            let history = editor.history();
+            self.seen = Some((
+                history.len(),
+                history.get(0).map(|entry| entry.line_bytes.clone()),
+            ));
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\r".to_vec())]);
+    let mut history = History::new();
+    history.push("seeded");
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.bind_api()
+        .bind_application_command(r#""a""#, "read-history")
+        .unwrap();
+    let mut hooks = HistoryReadingHook { seen: None };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"".to_vec()));
+    assert_eq!(
+        hooks.seen,
+        Some((1, Some(b"seeded".to_vec()))),
+        "on_command must see the resident history through CommandEditor::history"
+    );
+}
+
+#[test]
 fn print_last_keyboard_macro_uses_application_display_hook() {
     struct MacroDisplayHook {
         seen: Option<Vec<u8>>,

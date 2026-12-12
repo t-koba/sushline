@@ -3867,6 +3867,45 @@ fn completion_retry_inserts_unique_matches_but_only_lists_ambiguous_matches() {
 }
 
 #[test]
+fn completion_retry_vi_complete_consumes_but_never_primes() {
+    use CompletionType::{Complete, PossibleCompletions};
+
+    struct Capture(Vec<CompletionType>);
+    impl Hooks for Capture {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.0.push(request.context.completion_type);
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"xa".to_vec()),
+                    CompletionCandidate::plain(b"xb".to_vec()),
+                ],
+                ..Default::default()
+            })
+        }
+    }
+
+    for (keys, expected) in [
+        ("\t\x14\t", vec![Complete, PossibleCompletions, Complete]),
+        ("\x14\t", vec![Complete, Complete]),
+        ("\t\x1b1\t", vec![Complete, PossibleCompletions]),
+    ] {
+        let input = format!("demo x{keys}\r").into_bytes();
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input)]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str(r#""\C-t": vi-complete"#).unwrap();
+        let mut hooks = Capture(Vec::new());
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(hooks.0, expected, "{keys:?}");
+        assert_eq!(result, ReadlineResult::Line(b"demo x".to_vec()));
+        let listings = usize::from(expected.contains(&PossibleCompletions));
+        let out = &line.terminal().out;
+        assert_eq!(out.matches("xa").count(), listings);
+        assert_eq!(out.matches("xb").count(), listings);
+        assert_eq!(out.matches('\x07').count(), expected.len() - listings);
+    }
+}
+
+#[test]
 fn repeated_tab_lists_unmodified_directory_completions() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha"), "").unwrap();

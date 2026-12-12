@@ -63,7 +63,11 @@ returns `xyz` and `xyw`, each consecutive Tab requests `PossibleCompletions`
 and lists both without inserting `xy`. Enter still accepts `x`. An intervening
 command ends the retry sequence even if the line and cursor return to their
 original state: `x Tab Ctrl-B Ctrl-F Tab` requests `Complete` twice and inserts
-`xy` for those two candidates instead of listing them. Explicit
+`xy` for those two candidates instead of listing them. A numeric prefix such as
+Meta-1 preserves the retry. With Ctrl-T bound to `vi-complete` in Emacs mode
+and matches `xa` and `xb`, `x Tab Ctrl-T` lists both, but `x Ctrl-T Tab` rings
+twice. Only `complete` primes a retry; `vi-complete` can use one when it
+delegates to `complete`. Explicit
 Esc-? lists `xyz` and leaves `x` unchanged, even if the match was available on the
 first request. `CompletionContext::key` retains the triggering sequence.
 

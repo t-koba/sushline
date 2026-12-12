@@ -158,6 +158,9 @@ where
             }
             return Ok(());
         }
+        // vi-complete can call complete, but GNU remembers the bound command,
+        // not the delegated operation, when deciding the next retry.
+        let primes_retry = completion_type == CompletionType::Complete;
         if completion_type == CompletionType::ViComplete {
             completion_type = match key {
                 b"*" => CompletionType::InsertCompletions,
@@ -165,7 +168,8 @@ where
                 _ => CompletionType::Complete,
             };
         }
-        if completion_type != CompletionType::Complete {
+        let retry = completion_type.is_retry(state);
+        if !primes_retry {
             state.completion.last_attempt = None;
         }
         if matches!(
@@ -186,7 +190,6 @@ where
         let mut edit = self.completion_edit(state, hooks);
         // GNU reports '?' on retry, but the command (including picker policy)
         // remains complete, not possible-completions.
-        let retry = completion_type.is_retry(state);
         let provider_mode = if retry {
             CompletionType::PossibleCompletions
         } else {
@@ -211,7 +214,7 @@ where
         }
         match completion_type {
             kind if is_list_type(kind) || (retry && response.candidates.len() > 1) => {
-                // Listing preserves the unchanged attempt for another Tab.
+                // Only a listing by complete retains the previous attempt.
                 let word = if retry {
                     edit.matching_word()
                 } else {
@@ -278,7 +281,7 @@ where
             }
             _ => {
                 self.insert_completion_response(state, response, &edit, completion_type, hooks)?;
-                state.completion.last_attempt = (completion_type == CompletionType::Complete
+                state.completion.last_attempt = (primes_retry
                     && state.buffer.as_bytes() == edit.line)
                     .then_some(CompletionAttemptState {
                         line: edit.line,

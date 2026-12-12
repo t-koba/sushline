@@ -192,7 +192,9 @@ where
             ) {
                 state.completion.last_yank_arg = None;
             }
-            if typed != Some(EditCommand::TabComplete) && named != Some("complete") {
+            if typed != Some(EditCommand::TabComplete)
+                && !matches!(named, Some("complete" | "vi-complete" | "bash-vi-complete"))
+            {
                 state.completion.last_attempt = None;
             }
         }

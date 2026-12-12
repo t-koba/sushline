@@ -606,8 +606,11 @@ impl ActiveReadConfiguration<'_> {
 
 /// Operations shared by startup hooks and the idle [`EventEditor`].
 /// Configuration takes effect before the next stage of the read. No hook
-/// exposes the terminal, line-state inspection, or the full editor.
+/// exposes the terminal or the full editor.
 pub struct StartupEditor<'a> {
+    pub(crate) state: &'a crate::state::EditorState,
+    pub(crate) editing_mode: EditingMode,
+    pub(crate) original_map: Option<KeyMapName>,
     pub(crate) edits: Vec<Edit>,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) byte_count_limit: Option<NonZeroUsize>,
@@ -616,6 +619,27 @@ pub struct StartupEditor<'a> {
 }
 
 impl<'a> StartupEditor<'a> {
+    /// Borrow the draft and dispatch state as they were on entry to this hook.
+    /// Queued edits are not visible until the hook returns: [`Hooks::pre_input`]
+    /// sees edits made by [`Hooks::pre_prompt`]. The line is raw bytes, not
+    /// necessarily UTF-8. Point and mark are byte offsets.
+    pub fn snapshot(&self) -> crate::ReadLineSnapshot<'_> {
+        crate::ReadLineSnapshot::new(
+            self.state,
+            self.editing_mode,
+            self.original_map
+                .as_ref()
+                .unwrap_or_else(|| self.runtime.keymap.current()),
+        )
+    }
+
+    // Preserve custom names only when configuration could change the active map.
+    fn runtime_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+        self.original_map
+            .get_or_insert_with(|| self.runtime.keymap.current().clone());
+        &mut self.runtime
+    }
+
     /// Queue a line, point or mark change as one undo group. Edits apply
     /// when the hook returns, before redisplay. Queuing an edit during an
     /// idle tick cancels active history searches and ends yank-pop and
@@ -648,7 +672,7 @@ impl<'a> StartupEditor<'a> {
                 self.runtime.variables.history_size_limit(),
             )
         });
-        self.runtime.bind_api()
+        self.runtime_mut().bind_api()
     }
 
     /// Select the active keymap for dispatch.
@@ -660,7 +684,7 @@ impl<'a> StartupEditor<'a> {
     /// only choose where later bindings are written without changing
     /// dispatch.
     pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
-        self.runtime.select_keymap(map)
+        self.runtime_mut().select_keymap(map)
     }
 }
 

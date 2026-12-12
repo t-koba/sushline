@@ -44,7 +44,9 @@ impl Hooks for SelectOnFirstRead {
     fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
         self.calls += 1;
         if self.calls == 1 {
+            let entry_map = editor.snapshot().keymap.clone();
             editor.select_keymap(&self.target).unwrap();
+            assert_eq!(editor.snapshot().keymap, &entry_map);
         }
     }
 
@@ -114,10 +116,19 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
                 point: Some(2),
                 mark: Some(Some(4)),
             });
+            assert!(editor.snapshot().line.is_empty());
         }
 
-        fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             self.pre_input_calls += 1;
+            let draft = editor.snapshot();
+            assert_eq!(draft.line, b"base");
+            assert_eq!((draft.point, draft.mark), (2, Some(4)));
+            editor.apply_edit(Edit {
+                point: draft.mark,
+                ..Edit::default()
+            });
+            assert_eq!(editor.snapshot().point, 2);
         }
     }
 
@@ -137,7 +148,7 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
         .unwrap();
     let snapshot = read.snapshot().unwrap();
     assert_eq!(snapshot.line, b"base");
-    assert_eq!(snapshot.point, 2);
+    assert_eq!(snapshot.point, 4);
     assert_eq!(snapshot.mark, Some(4));
     assert_eq!(hooks.before_prompt_calls, 1);
     assert_eq!(hooks.pre_input_calls, 1);

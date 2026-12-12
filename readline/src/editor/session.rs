@@ -87,6 +87,46 @@ pub struct ReadLineSnapshot<'a> {
     pub runtime_flags: ReadLineRuntimeFlags,
 }
 
+impl<'a> ReadLineSnapshot<'a> {
+    pub(crate) fn new(
+        state: &'a EditorState,
+        editing_mode: EditingMode,
+        keymap: &'a KeyMapName,
+    ) -> Self {
+        Self {
+            line: state.buffer.as_bytes(),
+            point: state.buffer.byte_point(),
+            mark: state.mark,
+            undo_list: &state.undo.undo_stack,
+            editing_mode,
+            keymap,
+            executing_key_sequence: &state.input.executing_key_sequence,
+            pending_key_sequence: state.input.pending_key_sequence(),
+            runtime_flags: ReadLineRuntimeFlags {
+                numeric_argument_pending: state.numeric_arg.is_some(),
+                keyboard_macro_definition_active: state.macro_state.keyboard_macro.is_some(),
+                overwrite_mode: state.overwrite_mode,
+                vi_motion_pending: state.vi.vi_operator.is_some(),
+                vi_character_search_pending: state.vi.pending_char_search.is_some(),
+                search_mode: if state.search.reverse_search.is_some() {
+                    ReadLineSearchMode::Incremental
+                } else if state.search.non_incremental_search.is_some() {
+                    ReadLineSearchMode::NonIncremental
+                } else {
+                    ReadLineSearchMode::None
+                },
+                completion_prompt: match state.completion.display.as_ref() {
+                    Some(CompletionDisplay::Confirm { .. }) => {
+                        ReadLineCompletionPrompt::Confirmation
+                    }
+                    Some(CompletionDisplay::More { .. }) => ReadLineCompletionPrompt::Pager,
+                    None => ReadLineCompletionPrompt::None,
+                },
+            },
+        }
+    }
+}
+
 /// Active search operation visible between input events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReadLineSearchMode {
@@ -425,6 +465,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     ) -> Result<HookEffect, ReadlineError> {
         let mut context = crate::EventEditor {
             shared: crate::StartupEditor {
+                state,
+                editing_mode: self.effective_editing_mode(),
+                original_map: None,
                 edits: Vec::new(),
                 prompt: None,
                 byte_count_limit: None,
@@ -583,37 +626,12 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// It is `None` after the read ends.
     pub fn snapshot(&self) -> Option<ReadLineSnapshot<'_>> {
         let read = self.active.as_ref()?;
-        Some(ReadLineSnapshot {
-            line: read.state.buffer.as_bytes(),
-            point: read.state.buffer.byte_point(),
-            mark: read.state.mark,
-            undo_list: &read.state.undo.undo_stack,
-            editing_mode: read.cleanup.editor.effective_editing_mode(),
-            keymap: read.cleanup.editor.keymap.current(),
-            executing_key_sequence: &read.state.input.executing_key_sequence,
-            pending_key_sequence: read.state.input.pending_key_sequence(),
-            runtime_flags: ReadLineRuntimeFlags {
-                numeric_argument_pending: read.state.numeric_arg.is_some(),
-                keyboard_macro_definition_active: read.state.macro_state.keyboard_macro.is_some(),
-                overwrite_mode: read.state.overwrite_mode,
-                vi_motion_pending: read.state.vi.vi_operator.is_some(),
-                vi_character_search_pending: read.state.vi.pending_char_search.is_some(),
-                search_mode: if read.state.search.reverse_search.is_some() {
-                    ReadLineSearchMode::Incremental
-                } else if read.state.search.non_incremental_search.is_some() {
-                    ReadLineSearchMode::NonIncremental
-                } else {
-                    ReadLineSearchMode::None
-                },
-                completion_prompt: match read.state.completion.display.as_ref() {
-                    Some(CompletionDisplay::Confirm { .. }) => {
-                        ReadLineCompletionPrompt::Confirmation
-                    }
-                    Some(CompletionDisplay::More { .. }) => ReadLineCompletionPrompt::Pager,
-                    None => ReadLineCompletionPrompt::None,
-                },
-            },
-        })
+        let editor = &read.cleanup.editor;
+        Some(ReadLineSnapshot::new(
+            &read.state,
+            editor.effective_editing_mode(),
+            editor.keymap.current(),
+        ))
     }
 
     /// Checkpoint the active read without consuming it.

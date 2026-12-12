@@ -2683,6 +2683,46 @@ fn external_edits_end_yank_cycles() {
 }
 
 #[test]
+fn idle_hook_inserts_at_the_draft_byte_point() {
+    struct Insert;
+    impl Hooks for Insert {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            let draft = editor.snapshot();
+            let mut line = draft.line.to_vec();
+            line.insert(draft.point, b'!');
+            let point = draft.point + 1;
+            editor.apply_edit(Edit {
+                line: Some(line),
+                point: Some(point),
+                ..Edit::default()
+            });
+            assert_eq!(editor.snapshot().line, b"\xffa");
+            editor.accept_line();
+        }
+    }
+
+    let mut editor = editor(24);
+    let mut read = editor
+        .start_read_line(Prompt::new(""), &mut Insert)
+        .unwrap();
+    read.apply_edit(Edit {
+        line: Some(b"\xffa".to_vec()),
+        point: Some(1),
+        ..Edit::default()
+    })
+    .unwrap();
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(
+        read.poll(&mut Insert).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"\xff!a".to_vec()))
+    );
+}
+
+#[test]
 fn idle_edit_redraws_before_input_and_can_finish_the_poll() {
     for accept in [false, true] {
         let mut editor = editor(24);

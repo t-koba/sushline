@@ -324,7 +324,13 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   replay or terminal input. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-Each `apply_edit` queues one undo group for line, point or mark changes.
+In either startup hook or an idle `event_hook`, `editor.snapshot()` returns a
+borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
+Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
+offsets. Each `apply_edit` queues one undo group. Edits apply in order when the
+hook returns, so another snapshot in the same hook still shows the original
+line, while `pre_input` sees edits from `pre_prompt`.
+
 Either hook can set an exact per-read raw-byte cutoff with
 `set_exact_byte_count_limit` and configure bindings, keymap targets and inputrc
 variables with `bind_api`. Targeting a map for binding does not change dispatch:

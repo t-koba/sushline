@@ -677,6 +677,42 @@ fn bind_x_hook_can_update_line_point_and_mark() {
 }
 
 #[test]
+fn bound_command_message_after_noop_listing_stays_adjacent() {
+    struct Widget;
+
+    impl Hooks for Widget {
+        fn on_command(&mut self, _context: CommandContext<'_>, editor: &mut CommandEditor) {
+            editor.message("first note");
+            editor.list_completions();
+            editor.message("second note");
+            editor.accept_line();
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let config = Config {
+        auto_add_history: true,
+        ..isolated_config()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.load_inputrc_str("set disable-completion on").unwrap();
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "widget")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut Widget).unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    let output = &line.terminal().out;
+    assert!(output.contains("first note\r\n"), "{output:?}");
+    assert!(
+        output.contains("second note\r\n")
+            && !output.contains("\x07\r\nsecond note")
+            && !output.contains("first note\r\n\r\n"),
+        "a no-op listing between messages must not insert a blank line: {output:?}"
+    );
+}
+
+#[test]
 fn bound_command_message_after_forced_redisplay_writes_below_the_line() {
     struct Widget;
 

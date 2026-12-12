@@ -444,6 +444,44 @@ fn pre_input_cutoff_accepts_prefilled_line_before_reading_input() {
 }
 
 #[test]
+fn startup_message_after_noop_listing_stays_adjacent() {
+    struct NoopListingMessages;
+
+    impl Hooks for NoopListingMessages {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.message("first note");
+            editor.list_completions();
+            editor.message("second note");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ab\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .load_inputrc_str("set disable-completion on")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut NoopListingMessages)
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+    let output = &editor.terminal().out;
+    assert!(output.contains("first note\r\n"), "{output:?}");
+    assert!(
+        output.contains("second note\r\n")
+            && !output.contains("\x07\r\nsecond note")
+            && !output.contains("first note\r\n\r\n"),
+        "a no-op listing between messages must not insert a blank line: {output:?}"
+    );
+}
+
+#[test]
 fn hook_editor_message_writes_below_the_line_and_redisplays() {
     struct MessageHook {
         calls: usize,

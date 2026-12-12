@@ -899,6 +899,17 @@ where
         Ok(())
     }
 
+    /// True when intervening output rendered the prompt frame again, so the
+    /// next posted message must move below the line instead of continuing
+    /// on the row after the previous message. A no-op intervening operation
+    /// (for example a disabled completion listing that only rings the bell)
+    /// leaves the tracked cursor below the frame and returns false.
+    pub(crate) fn frame_redrawn_before_message(state: &EditorState) -> bool {
+        state.completion.display.is_none()
+            && state.display.has_rendered_frame
+            && state.display.rendered_cursor_row <= state.display.rendered_rows
+    }
+
     pub(crate) fn move_below_rendered_line(&mut self, state: &mut EditorState) -> io::Result<()> {
         let rows_down = state
             .display

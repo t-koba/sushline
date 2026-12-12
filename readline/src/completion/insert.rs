@@ -8,7 +8,7 @@ use crate::completion::{
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::{Hooks, QuoteContext};
-use crate::state::{CompletionAttemptState, EditorState};
+use crate::state::EditorState;
 use crate::terminal::TerminalIo;
 use crate::variables::BoolVariable;
 use history::HistoryBackend;
@@ -465,19 +465,7 @@ where
                 .buffer
                 .replace_range_bytes(edit.start, replacement_end, &replacement_bytes);
         } else {
-            let before_line = state.buffer.as_bytes().to_vec();
-            let before_point = state.buffer.byte_point();
-            let repeated_unmodified_completion = state
-                .completion
-                .last_attempt
-                .as_ref()
-                .is_some_and(|attempt| {
-                    completion_type == CompletionType::Complete
-                        && attempt.completion_type == completion_type
-                        && attempt.unmodified
-                        && attempt.point == before_point
-                        && attempt.line == before_line
-                });
+            let repeated_unmodified_completion = completion_type.is_retry(state);
             let standard_completion = matches!(
                 completion_type,
                 CompletionType::Complete
@@ -601,7 +589,7 @@ where
                     );
                 }
             }
-            let unmodified_after_prefix = state.buffer.as_bytes() == before_line.as_slice();
+            let unmodified_after_prefix = state.buffer.as_bytes() == edit.line.as_slice();
             let should_display = show_all_if_ambiguous
                 || (show_all_if_unmodified && !nontrivial_lcd)
                 || (repeated_unmodified_completion && unmodified_after_prefix);
@@ -611,12 +599,6 @@ where
             if should_display {
                 self.display_completions_for_word(state, &response, edit.matching_word(), hooks)?;
             }
-            state.completion.last_attempt = Some(CompletionAttemptState {
-                completion_type,
-                line: state.buffer.as_bytes().to_vec(),
-                point: state.buffer.byte_point(),
-                unmodified: state.buffer.as_bytes() == before_line.as_slice(),
-            });
             state.completion.last_completion = Some(response);
         }
         Ok(())

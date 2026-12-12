@@ -24,7 +24,8 @@ pub enum CompletionType {
     Username,
     /// Variable.
     Variable,
-    /// PossibleCompletions.
+    /// List possible matches, or request them for a retry of `complete`.
+    /// See [`CompletionContext::completion_type`].
     PossibleCompletions,
     /// PossibleCommandCompletions.
     PossibleCommandCompletions,
@@ -147,9 +148,13 @@ pub struct CompletionContext {
     /// Application-supplied quoted byte ranges in the raw line. Empty when no
     /// valid [`CompletionQuoteState`] was supplied for this completion path.
     pub quoted_ranges: Vec<Range<usize>>,
-    /// Key.
+    /// Triggering key sequence, e.g. `b"\t"` or `b"\x1b?"` with default bindings.
     pub key: Vec<u8>,
-    /// Completion type.
+    /// Provider mode, not necessarily the action taken on the matches.
+    /// Repeating `complete` after an unchanged line (including no matches)
+    /// requests [`CompletionType::PossibleCompletions`] but can still insert a
+    /// unique match. Explicit `possible-completions` lists it instead, unless
+    /// a picker selects it.
     pub completion_type: CompletionType,
 }
 

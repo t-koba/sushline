@@ -12,7 +12,7 @@ use crate::completion::{
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
 use crate::keymap::KeyMapName;
-use crate::state::EditorState;
+use crate::state::{CompletionAttemptState, EditorState};
 use crate::terminal::TerminalIo;
 use history::HistoryBackend;
 
@@ -52,6 +52,20 @@ impl<'a> FilenameLookupScope<'a> {
                 .and_then(|word| word.as_deref())
         };
         FilenameLookup::new(self.context, word)
+    }
+}
+
+impl CompletionType {
+    pub(super) fn is_retry(self, state: &EditorState) -> bool {
+        self == Self::Complete
+            && state
+                .completion
+                .last_attempt
+                .as_ref()
+                .is_some_and(|attempt| {
+                    attempt.point == state.buffer.byte_point()
+                        && attempt.line == state.buffer.as_bytes()
+                })
     }
 }
 
@@ -151,6 +165,9 @@ where
                 _ => CompletionType::Complete,
             };
         }
+        if completion_type != CompletionType::Complete {
+            state.completion.last_attempt = None;
+        }
         if matches!(
             completion_type,
             CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
@@ -167,10 +184,18 @@ where
         }
 
         let mut edit = self.completion_edit(state, hooks);
-        let response = self.completion_response(state, key, completion_type, &mut edit, hooks);
+        // GNU reports '?' on retry, but the command (including picker policy)
+        // remains complete, not possible-completions.
+        let provider_mode = if completion_type.is_retry(state) {
+            CompletionType::PossibleCompletions
+        } else {
+            completion_type
+        };
+        let response = self.completion_response(state, key, provider_mode, &mut edit, hooks);
         if let Some((index, insert_type)) =
             self.picker_selected_index(&response, &edit, completion_type, hooks)?
         {
+            state.completion.last_attempt = None;
             let single = CompletionResponse {
                 candidates: vec![response.candidates[index].clone()],
                 common_prefix: response.common_prefix.clone(),
@@ -250,7 +275,15 @@ where
                 }
                 state.completion.last_completion = Some(response);
             }
-            _ => self.insert_completion_response(state, response, &edit, completion_type, hooks)?,
+            _ => {
+                self.insert_completion_response(state, response, &edit, completion_type, hooks)?;
+                state.completion.last_attempt = (completion_type == CompletionType::Complete
+                    && state.buffer.as_bytes() == edit.line)
+                    .then_some(CompletionAttemptState {
+                        line: edit.line,
+                        point: state.buffer.byte_point(),
+                    });
+            }
         }
         Ok(())
     }

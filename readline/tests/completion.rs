@@ -3805,6 +3805,57 @@ fn variable_completion_uses_hook_names_with_original_word() {
 }
 
 #[test]
+fn completion_retry_requests_possible_matches_but_still_inserts_a_unique_result() {
+    use CompletionType::{Complete, PossibleCompletions};
+
+    struct Dynamic {
+        miss_first: bool,
+        requests: Vec<(CompletionType, Vec<u8>)>,
+    }
+    impl Hooks for Dynamic {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            let context = request.context;
+            self.requests.push((context.completion_type, context.key));
+            let mut response = CompletionResponse::default();
+            if !self.miss_first || self.requests.len() > 1 {
+                response
+                    .candidates
+                    .push(CompletionCandidate::plain(b"xyz".to_vec()));
+            }
+            Some(response)
+        }
+    }
+
+    for (miss_first, key, expected) in [
+        (true, b"\t".as_slice(), "xyz "),
+        (true, b"\x1b?", "x"),
+        (false, b"\x1b?", "x"),
+    ] {
+        let mut input = b"x".to_vec();
+        let mut requests = Vec::new();
+        if miss_first {
+            input.push(b'\t');
+            requests.push((Complete, b"\t".to_vec()));
+        }
+        input.extend_from_slice(key);
+        input.push(b'\r');
+        requests.push((PossibleCompletions, key.to_vec()));
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input)]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut hooks = Dynamic {
+            miss_first,
+            requests: Vec::new(),
+        };
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(hooks.requests, requests);
+        assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
+        if expected == "x" {
+            assert!(line.terminal().out.contains("xyz"));
+        }
+    }
+}
+
+#[test]
 fn repeated_tab_lists_unmodified_directory_completions() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha"), "").unwrap();

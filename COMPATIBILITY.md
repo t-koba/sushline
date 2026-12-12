@@ -55,6 +55,13 @@ a general locale matrix.
 
 ### Completion
 
+With default bindings and no picker, a provider returning no matches without
+fallback and then `xyz` sees `Complete` (GNU type 9) followed by
+`PossibleCompletions` (`?`) for both `x Tab Tab` and `x Tab Esc-?`. As in
+GNU Readline 8.3, Enter accepts `xyz ` after the Tab retry. Explicit Esc-?
+lists `xyz` and leaves `x` unchanged, even if the match was available on the
+first request. `CompletionContext::key` retains the triggering sequence.
+
 The editor handles candidate insertion, listing and pagination, menu cycling,
 filename completion, and built-in quoting. Rust hooks can supply programmable
 and application-default candidates, name sources, word boundaries, and quoting

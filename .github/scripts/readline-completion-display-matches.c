@@ -17,10 +17,15 @@ static const char *const generated_matches[] = {
     NULL,
 };
 
+static int miss_first;
+static const char *const unique_match[] = {"xyz", NULL};
+static const char *const *candidates = generated_matches;
+
 static char *generate_match(const char *text, int state) {
     (void)text;
-    if (!generated_matches[state]) return NULL;
-    char *copy = strdup(generated_matches[state]);
+    const char *match = candidates[state];
+    if (!match) return NULL;
+    char *copy = strdup(match);
     if (!copy) exit(EXIT_FAILURE);
     return copy;
 }
@@ -28,6 +33,14 @@ static char *generate_match(const char *text, int state) {
 static char **attempted_completion(const char *text, int start, int end) {
     (void)start;
     (void)end;
+    if (candidates == unique_match) {
+        fprintf(stderr, "attempt type=%d key=%d\n", rl_completion_type, rl_completion_invoking_key);
+        rl_attempted_completion_over = 1;
+        if (miss_first) {
+            miss_first = 0;
+            return NULL;
+        }
+    }
     return rl_completion_matches(text, generate_match);
 }
 
@@ -42,7 +55,7 @@ static void display_matches(char **matches, int num_matches, int max_length) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     Dl_info library;
     if (!dladdr((void *)rl_filename_completion_function, &library)) {
         fputs("Could not locate the loaded Readline library\n", stderr);
@@ -55,8 +68,14 @@ int main(void) {
 
     rl_initialize();
     rl_attempted_completion_function = attempted_completion;
-    rl_completion_display_matches_hook = display_matches;
-    rl_bind_key('\t', rl_possible_completions);
+    if (argc == 1) {
+        rl_completion_display_matches_hook = display_matches;
+        rl_bind_key('\t', rl_possible_completions);
+    } else {
+        candidates = unique_match;
+        miss_first = strcmp(argv[1], "retry") == 0;
+        if (!miss_first && strcmp(argv[1], "unique") != 0) return EXIT_FAILURE;
+    }
 
     char *line = readline("probe> ");
     if (!line) return EXIT_FAILURE;

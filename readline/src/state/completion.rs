@@ -1,6 +1,6 @@
+use crate::completion::CompletionResponse;
 use crate::completion::display::CompletionDisplay;
 use crate::completion::quoting::CompletionEdit;
-use crate::completion::{CompletionResponse, CompletionType};
 
 use super::LastYankArgState;
 
@@ -8,6 +8,7 @@ use super::LastYankArgState;
 pub(crate) struct CompletionState {
     pub(crate) display: Option<CompletionDisplay>,
     pub(crate) last_completion: Option<CompletionResponse>,
+    // Only unchanged complete commands can turn the next complete into a retry.
     pub(crate) last_attempt: Option<CompletionAttemptState>,
     pub(crate) menu_completion: Option<MenuCompletionState>,
     pub(crate) last_yank_arg: Option<LastYankArgState>,
@@ -15,10 +16,8 @@ pub(crate) struct CompletionState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CompletionAttemptState {
-    pub(crate) completion_type: CompletionType,
     pub(crate) line: Vec<u8>,
     pub(crate) point: usize,
-    pub(crate) unmodified: bool,
 }
 
 #[derive(Debug, Clone)]

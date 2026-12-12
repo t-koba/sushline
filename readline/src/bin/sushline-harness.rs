@@ -499,7 +499,13 @@ fn main() -> ExitCode {
     if std::env::var("SUSHLINE_RERAISE_SIGINT_DEFAULT").as_deref() == Ok("false") {
         terminal.set_reraise_sigint_default(false);
     }
-    let mut line = Editor::new(Config::default(), terminal, history);
+    // Shell-oriented oracle cases can opt into accepted-line history without
+    // changing the library's explicit Config default.
+    let config = Config {
+        auto_add_history: std::env::var_os("SUSHLINE_AUTO_ADD_HISTORY").is_some(),
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, history);
     if std::env::var("SUSHLINE_SIGINT_POLICY").as_deref() == Ok("interrupted") {
         line.set_sigint_policy(SigintPolicy::Interrupted);
     }

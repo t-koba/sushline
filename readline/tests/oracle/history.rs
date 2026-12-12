@@ -114,6 +114,8 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
     sushline.env("SUSHLINE_PROMPT_SHELL_ESCAPES", "1");
     sushline.env("SUSHLINE_HISTORY", "");
     sushline.env("SUSHLINE_READS", "3");
+    // Match Bash, whose shell adds each accepted command to interactive history.
+    sushline.env("SUSHLINE_AUTO_ADD_HISTORY", "1");
     let sushline_steps = [
         ("$ ", short_command.as_bytes()),
         ("$ ", long_command.as_bytes()),

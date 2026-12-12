@@ -4149,11 +4149,17 @@ fn variable_names_edit_cancels_completion() {
 fn completion_word_breaks_edit_cancels_completion() {
     struct EditingBreaksHook {
         edited: bool,
+        quote_calls: usize,
     }
     impl Hooks for EditingBreaksHook {
         fn completion_word_breaks(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
             self.edited = true;
             editor.insert_text(b"!");
+            None
+        }
+
+        fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            self.quote_calls += 1;
             None
         }
 
@@ -4174,11 +4180,18 @@ fn completion_word_breaks_edit_cancels_completion() {
         TerminalEvent::Bytes(vec![0x0f]),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
-    let mut hooks = EditingBreaksHook { edited: false };
+    let mut hooks = EditingBreaksHook {
+        edited: false,
+        quote_calls: 0,
+    };
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": complete").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert!(hooks.edited);
+    assert_eq!(
+        hooks.quote_calls, 0,
+        "later word-selection hooks must not run"
+    );
     assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
 }
 

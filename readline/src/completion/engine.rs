@@ -619,7 +619,7 @@ where
             let state_ref = editor.state;
             Self::build_completion_edit(state_ref, hooks, editor, vi_command)
         })?;
-        Ok((!edited).then_some(edit))
+        Ok(if edited { None } else { edit })
     }
 
     fn build_completion_edit(
@@ -627,20 +627,38 @@ where
         hooks: &mut impl Hooks,
         editor: &mut crate::HookEditor<'_>,
         vi_command: bool,
-    ) -> CompletionEdit {
+    ) -> Option<CompletionEdit> {
         let line = state.buffer.as_bytes();
         let point = state.buffer.byte_point();
         let quote_state = hooks
             .completion_quote_state(line, point, editor)
             .filter(|quote_state| quote_state.is_valid_for_line(line.len()));
+        if editor.has_queued_explicit_edit() {
+            return None;
+        }
         let word_breaks = hooks
             .completion_word_breaks(editor)
             .unwrap_or_else(|| b" \t\n".to_vec());
+        if editor.has_queued_explicit_edit() {
+            return None;
+        }
         let quote_chars = hooks.completion_quote_characters(editor);
+        if editor.has_queued_explicit_edit() {
+            return None;
+        }
         let special_prefixes = hooks.completion_special_prefixes(editor);
+        if editor.has_queued_explicit_edit() {
+            return None;
+        }
         let mut is_quoted = |line: &[u8], byte_index: usize| {
             quote_state.as_ref().map_or_else(
-                || hooks.completion_word_break_is_quoted(line, byte_index, editor),
+                || {
+                    if editor.has_queued_explicit_edit() {
+                        false
+                    } else {
+                        hooks.completion_word_break_is_quoted(line, byte_index, editor)
+                    }
+                },
                 |quote_state| quote_state.is_quoted_at(byte_index),
             )
         };
@@ -658,7 +676,7 @@ where
             edit.quoted_ranges = quote_state.quoted_ranges;
             edit.quote_override = Some((edit.quote, edit.found_quote));
         }
-        edit
+        Some(edit)
     }
 
     pub(super) fn filename_options(&self) -> FilenameOptions {

@@ -230,7 +230,11 @@ where
                 .unwrap_or_else(|| b" \t\n".to_vec());
             let state_ref = editor.state;
             let mut is_quoted = |line: &[u8], byte_index: usize| {
-                hooks.completion_word_break_is_quoted(line, byte_index, editor)
+                if editor.has_queued_explicit_edit() {
+                    false
+                } else {
+                    hooks.completion_word_break_is_quoted(line, byte_index, editor)
+                }
             };
             state_ref
                 .buffer

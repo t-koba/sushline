@@ -1281,6 +1281,94 @@ fn shell_word_spans_edit_cancels_shell_word_motion() {
     assert_eq!(result, ReadlineResult::Line(b"!Xone two".to_vec()));
 }
 
+fn space_word_spans(line: &[u8]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (index, byte) in line.iter().enumerate() {
+        if *byte == b' ' {
+            if let Some(start) = start.take() {
+                spans.push((start, index));
+            }
+        } else if start.is_none() {
+            start = Some(index);
+        }
+    }
+    if let Some(start) = start {
+        spans.push((start, line.len()));
+    }
+    spans
+}
+
+#[test]
+fn counted_shell_kill_hook_sees_current_draft_per_step() {
+    struct RecordingSpansHook {
+        calls: Vec<(Vec<u8>, Vec<u8>, usize)>,
+    }
+    impl Hooks for RecordingSpansHook {
+        fn shell_word_spans(
+            &mut self,
+            line: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<(usize, usize)>> {
+            let snapshot = editor.snapshot();
+            self.calls
+                .push((line.to_vec(), snapshot.line.to_vec(), snapshot.point));
+            Some(space_word_spans(line))
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"one two three\x1b2\x0f\r".to_vec(),
+    )]);
+    let mut hooks = RecordingSpansHook { calls: Vec::new() };
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": shell-backward-kill-word")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"one ".to_vec()));
+    assert_eq!(
+        hooks.calls,
+        vec![
+            (b"one two three".to_vec(), b"one two three".to_vec(), 13),
+            (b"one two ".to_vec(), b"one two ".to_vec(), 8),
+        ]
+    );
+}
+
+#[test]
+fn counted_shell_motion_hook_sees_current_point_per_step() {
+    struct RecordingMotionHook {
+        calls: Vec<(Vec<u8>, Vec<u8>, usize)>,
+    }
+    impl Hooks for RecordingMotionHook {
+        fn shell_word_spans(
+            &mut self,
+            line: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<(usize, usize)>> {
+            let snapshot = editor.snapshot();
+            self.calls
+                .push((line.to_vec(), snapshot.line.to_vec(), snapshot.point));
+            Some(space_word_spans(line))
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"one two three\x01\x1b2\x0fX\r".to_vec(),
+    )]);
+    let mut hooks = RecordingMotionHook { calls: Vec::new() };
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": shell-forward-word")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"one twoX three".to_vec()));
+    assert_eq!(
+        hooks.calls,
+        vec![
+            (b"one two three".to_vec(), b"one two three".to_vec(), 0),
+            (b"one two three".to_vec(), b"one two three".to_vec(), 3),
+        ]
+    );
+}
+
 #[test]
 fn expand_line_edit_cancels_returned_edit() {
     struct EditingExpandLineHook;

@@ -261,40 +261,31 @@ where
                 } else {
                     KillDirection::Backward
                 };
-                let ((buffer, killed), edited) =
-                    self.completion_hook(state, hooks, |hooks, editor| {
-                        let mut buffer = editor.state.buffer.clone();
-                        let mut killed = Vec::new();
-                        if arg < 0 {
-                            for _ in 0..arg.unsigned_abs() {
-                                killed.extend(shell_words::kill_shell_forward_word(
-                                    &mut buffer,
-                                    hooks,
-                                    editor,
-                                ));
-                                if editor.has_queued_explicit_edit() {
-                                    break;
-                                }
-                            }
-                        } else {
-                            for _ in 0..arg.unsigned_abs() {
-                                let part = shell_words::kill_shell_backward_word(
-                                    &mut buffer,
-                                    hooks,
-                                    editor,
-                                );
-                                killed.splice(0..0, part);
-                                if editor.has_queued_explicit_edit() {
-                                    break;
-                                }
-                            }
+                let mut killed = Vec::new();
+                for _ in 0..arg.unsigned_abs() {
+                    let ((buffer, part), edited) =
+                        self.completion_hook(state, hooks, |hooks, editor| {
+                            let mut buffer = editor.state.buffer.clone();
+                            let part = if arg < 0 {
+                                shell_words::kill_shell_forward_word(&mut buffer, hooks, editor)
+                            } else {
+                                shell_words::kill_shell_backward_word(&mut buffer, hooks, editor)
+                            };
+                            (buffer, part)
+                        })?;
+                    if edited {
+                        if !killed.is_empty() {
+                            state.push_kill(killed, direction, self.kill_append_allowed());
                         }
-                        (buffer, killed)
-                    })?;
-                if edited {
-                    return Ok(EditorOutcome::Continue);
+                        return Ok(EditorOutcome::Continue);
+                    }
+                    state.buffer = buffer;
+                    if arg < 0 {
+                        killed.extend(part);
+                    } else {
+                        killed.splice(0..0, part);
+                    }
                 }
-                state.buffer = buffer;
                 state.push_kill(killed, direction, self.kill_append_allowed());
             }
             "shell-kill-word" => {
@@ -305,40 +296,31 @@ where
                 } else {
                     KillDirection::Forward
                 };
-                let ((buffer, killed), edited) =
-                    self.completion_hook(state, hooks, |hooks, editor| {
-                        let mut buffer = editor.state.buffer.clone();
-                        let mut killed = Vec::new();
-                        if arg < 0 {
-                            for _ in 0..arg.unsigned_abs() {
-                                let part = shell_words::kill_shell_backward_word(
-                                    &mut buffer,
-                                    hooks,
-                                    editor,
-                                );
-                                killed.splice(0..0, part);
-                                if editor.has_queued_explicit_edit() {
-                                    break;
-                                }
-                            }
-                        } else {
-                            for _ in 0..arg.unsigned_abs() {
-                                killed.extend(shell_words::kill_shell_forward_word(
-                                    &mut buffer,
-                                    hooks,
-                                    editor,
-                                ));
-                                if editor.has_queued_explicit_edit() {
-                                    break;
-                                }
-                            }
+                let mut killed = Vec::new();
+                for _ in 0..arg.unsigned_abs() {
+                    let ((buffer, part), edited) =
+                        self.completion_hook(state, hooks, |hooks, editor| {
+                            let mut buffer = editor.state.buffer.clone();
+                            let part = if arg < 0 {
+                                shell_words::kill_shell_backward_word(&mut buffer, hooks, editor)
+                            } else {
+                                shell_words::kill_shell_forward_word(&mut buffer, hooks, editor)
+                            };
+                            (buffer, part)
+                        })?;
+                    if edited {
+                        if !killed.is_empty() {
+                            state.push_kill(killed, direction, self.kill_append_allowed());
                         }
-                        (buffer, killed)
-                    })?;
-                if edited {
-                    return Ok(EditorOutcome::Continue);
+                        return Ok(EditorOutcome::Continue);
+                    }
+                    state.buffer = buffer;
+                    if arg < 0 {
+                        killed.extend(part);
+                    } else {
+                        killed.splice(0..0, part);
+                    }
                 }
-                state.buffer = buffer;
                 state.push_kill(killed, direction, self.kill_append_allowed());
             }
             "unix-filename-rubout" => {

@@ -17445,12 +17445,11 @@ fn bash_readline_and_sushline_nul_freeze_uses_match_end_and_empty_query_point() 
 /// An unquoted NUL freezes the incremental-search query on the measured
 /// Readline 8.3 host: after the freeze, further query-editing input is
 /// frozen; the fixture lists the measured printable, quoted and control
-/// bytes. Accept, abort, Ctrl-C and configured isearch terminators still
-/// take their normal paths. The
-/// unfrozen quoted case is a control: both editors keep the displayed match
-/// when the quoted extension fails; the unfrozen repeat case keeps the older
-/// match when the query grows. The ESC case pins the accepted line; its bell
-/// count differs before the freeze as well.
+/// bytes. Without NUL, `a DEL b c` rings four times instead of three
+/// and accepts the same line. A failed quoted extension retains the displayed
+/// match, and extending the query after a repeat keeps the older match.
+/// The ESC case pins the accepted line; its bell count differs before the
+/// freeze as well.
 #[test]
 fn bash_readline_and_sushline_freeze_all_following_search_input() {
     require_oracle_host();
@@ -17463,9 +17462,17 @@ fn bash_readline_and_sushline_freeze_all_following_search_input() {
     for (name, keys, history, bells, bash_accepted, sushline_accepted) in [
         (
             "del_then_bc",
-            b"\x12\x61\x00\x7f\x62\x63\x0d\x0d".as_slice(),
+            b"\x12a\x00\x7fbc\r\r".as_slice(),
             &["alpha", "abc"][..],
             3,
+            Some("abc"),
+            Some("abc"),
+        ),
+        (
+            "del_then_bc_without_freeze",
+            b"\x12a\x7fbc\r\r".as_slice(),
+            &["alpha", "abc"][..],
+            4,
             Some("abc"),
             Some("abc"),
         ),

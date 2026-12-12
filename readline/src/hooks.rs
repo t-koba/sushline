@@ -191,12 +191,11 @@ pub(crate) enum CommandOperation {
     OnNewLine,
     ForceDisplayUpdate,
     Crlf,
-    RingBell,
     ListCompletions(Vec<u8>),
     AcceptLine,
     AcceptLineHint,
     RequestKey,
-    Edit(HookEdit),
+    Shared(HookOperation),
     SetPrompt(Prompt),
     SetExactByteCountLimit(NonZeroUsize),
     InvokeApplicationCommand(String),
@@ -338,7 +337,8 @@ impl<'a> CommandEditor<'a> {
     /// The editor retains ownership of terminal output and applies the
     /// effective `bell-style` and `prefer-visible-bell` settings.
     pub fn ring_bell(&mut self) {
-        self.operations.push(CommandOperation::RingBell);
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::RingBell));
     }
 
     /// Accept the current line as with Enter, ignoring any later operations.
@@ -368,7 +368,7 @@ impl<'a> CommandEditor<'a> {
     pub fn apply_edit(&mut self, edit: Edit) {
         if edit.is_explicit() {
             self.operations
-                .push(CommandOperation::Edit(HookEdit::Apply(edit)));
+                .push(CommandOperation::Shared(HookOperation::Apply(edit)));
         }
     }
 
@@ -376,8 +376,8 @@ impl<'a> CommandEditor<'a> {
     /// One undo reverses the group's net line change, separately from other edits.
     /// An empty group does nothing; a group with no text diff adds no undo record.
     pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
-        if let Some(group) = HookEdit::group(edits) {
-            self.operations.push(CommandOperation::Edit(group));
+        if let Some(group) = HookOperation::group(edits) {
+            self.operations.push(CommandOperation::Shared(group));
         }
     }
 
@@ -387,7 +387,8 @@ impl<'a> CommandEditor<'a> {
     /// the configured bell if no undo action is available. This does not
     /// expose or mutate the undo stack directly.
     pub fn undo(&mut self) {
-        self.operations.push(CommandOperation::Edit(HookEdit::Undo));
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::Undo));
     }
 
     /// Queue one validated, editor-owned inverse edit at this point in the
@@ -403,7 +404,7 @@ impl<'a> CommandEditor<'a> {
     /// keeps the undo list editor-owned without exposing raw records.
     pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
         self.operations
-            .push(CommandOperation::Edit(HookEdit::register(
+            .push(CommandOperation::Shared(HookOperation::register(
                 start, removed, restored,
             )));
     }
@@ -605,7 +606,7 @@ impl ActiveReadConfiguration<'_> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum HookEdit {
+pub(crate) enum HookOperation {
     Apply(Edit),
     Group(Vec<Edit>),
     RegisterUndoEdit {
@@ -614,9 +615,10 @@ pub(crate) enum HookEdit {
         restored: Vec<u8>,
     },
     Undo,
+    RingBell,
 }
 
-impl HookEdit {
+impl HookOperation {
     fn register(start: usize, removed: &[u8], restored: &[u8]) -> Self {
         Self::RegisterUndoEdit {
             start,
@@ -638,7 +640,7 @@ pub struct StartupEditor<'a> {
     pub(crate) state: &'a crate::state::EditorState,
     pub(crate) editing_mode: EditingMode,
     pub(crate) original_map: Option<KeyMapName>,
-    pub(crate) edits: Vec<HookEdit>,
+    pub(crate) operations: Vec<HookOperation>,
     pub(crate) input: Vec<Vec<u8>>,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) message: Option<Option<Prompt>>,
@@ -685,7 +687,7 @@ impl<'a> StartupEditor<'a> {
     /// history argument cycling. Pending keys and completion prompts remain.
     pub fn apply_edit(&mut self, edit: Edit) {
         if edit.is_explicit() {
-            self.edits.push(HookEdit::Apply(edit));
+            self.operations.push(HookOperation::Apply(edit));
         }
     }
 
@@ -693,8 +695,8 @@ impl<'a> StartupEditor<'a> {
     /// One undo reverses the group's net line change. An unchanged line adds
     /// no undo record. Empty and all-default groups do nothing.
     pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
-        if let Some(group) = HookEdit::group(edits) {
-            self.edits.push(group);
+        if let Some(group) = HookOperation::group(edits) {
+            self.operations.push(group);
         }
     }
 
@@ -705,15 +707,22 @@ impl<'a> StartupEditor<'a> {
     /// replaces `removed` with `restored`. Registration alone does not edit
     /// the draft, request redisplay or interrupt an idle search.
     pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
-        self.edits
-            .push(HookEdit::register(start, removed, restored));
+        self.operations
+            .push(HookOperation::register(start, removed, restored));
     }
 
     /// Queue one undo in order with single edits and groups. A successful undo
     /// has the same redisplay and idle-state effects as an edit. If nothing
     /// can be undone, only the configured bell rings.
     pub fn undo(&mut self) {
-        self.edits.push(HookEdit::Undo);
+        self.operations.push(HookOperation::Undo);
+    }
+
+    /// Queue a bell in order with edits, using the effective `bell-style` and
+    /// `prefer-visible-bell` settings when the hook returns. Ringing does not
+    /// change the draft, interrupt a search or request redisplay.
+    pub fn ring_bell(&mut self) {
+        self.operations.push(HookOperation::RingBell);
     }
 
     /// Replace the prompt for the first render in [`Hooks::pre_prompt`].

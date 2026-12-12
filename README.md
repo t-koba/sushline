@@ -336,11 +336,16 @@ are ignored. To add an undo step without changing the draft, call
 `removed` at byte offset `start` with `restored`. Registration checks the line
 as it stands after earlier queued edits and ignores out-of-range offsets,
 mismatches and two empty slices. It leaves search and display alone.
-Edits, groups, registrations and undos run in call order on
+Edits, groups, registrations, undos and bells run in call order on
 return, so another snapshot in the same hook still shows the original line,
 while `pre_input` sees the result of `pre_prompt`. A successful undo triggers
 the same redraw and idle search and yank reset as an edit. An empty undo
 stack only rings the configured bell, leaving an active search intact.
+
+Call `editor.ring_bell()` for feedback without editing, cancelling a search or
+requesting redisplay. The editor uses `bell-style` and `prefer-visible-bell`
+as configured when the hook returns. A `pre_prompt` bell precedes the first
+render; a `pre_input` bell follows it.
 
 To send keys rather than edit the draft, call `editor.queue_input(b"abc\r")`.
 The bytes follow buffered input and run through normal key bindings after both

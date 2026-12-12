@@ -468,7 +468,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 state,
                 editing_mode: self.effective_editing_mode(),
                 original_map: None,
-                edits: Vec::new(),
+                operations: Vec::new(),
                 input: Vec::new(),
                 prompt: None,
                 message: None,
@@ -481,7 +481,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         hook(&mut context);
         let accept = context.accept;
         let crate::StartupEditor {
-            edits,
+            operations,
             input,
             prompt,
             message,
@@ -506,8 +506,8 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             state.prompt = prompt;
         }
         let mut edited = false;
-        for edit in edits {
-            edited |= self.apply_hook_edit(state, edit)?;
+        for operation in operations {
+            edited |= self.apply_hook_operation(state, operation)?;
         }
         if edited {
             state.after_external_edit();

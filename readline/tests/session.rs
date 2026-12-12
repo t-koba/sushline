@@ -2812,7 +2812,44 @@ fn hook_register_undo_edit_validates_in_queue_order() {
 }
 
 #[test]
-fn hook_register_undo_edit_and_empty_operations_preserve_search() {
+fn hook_bells_bracket_the_initial_render() {
+    struct Bell;
+    impl Hooks for Bell {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit_group([Edit {
+                line: Some(b"abc".to_vec()),
+                ..Edit::default()
+            }]);
+            editor.ring_bell();
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.ring_bell();
+        }
+    }
+
+    let render = |style: &str| {
+        let mut editor = editor(24);
+        editor
+            .load_inputrc_str(&format!("set bell-style {style}"))
+            .unwrap();
+        let output = editor.terminal_mut().capture_output();
+        let read = editor
+            .start_read_line(Prompt::new("> "), &mut Bell)
+            .unwrap();
+        let draft = read.snapshot().unwrap();
+        assert_eq!(draft.line, b"abc");
+        assert_eq!(draft.undo_list.len(), 1);
+        output.lock().unwrap().clone()
+    };
+    let silent = render("none");
+    assert!(silent.contains("> abc"));
+    assert!(!silent.contains('\x07'));
+    let flash = "\x1b[?5h\x1b[?5l";
+    assert_eq!(render("visible"), format!("{flash}{silent}{flash}"));
+}
+
+#[test]
+fn hook_register_undo_edit_and_bell_preserve_search() {
     struct Undo;
     impl Hooks for Undo {
         fn event_hook_interval(&self) -> Option<Duration> {
@@ -2823,7 +2860,8 @@ fn hook_register_undo_edit_and_empty_operations_preserve_search() {
             editor.apply_edit(Edit::default());
             editor.apply_edit_group([]);
             editor.apply_edit_group([Edit::default()]);
-            editor.undo(); // Empty stack: only this operation rings.
+            editor.undo(); // Empty stack: ring once.
+            editor.ring_bell();
             editor.register_undo_edit(0, b"previous", b"next");
         }
     }
@@ -2847,7 +2885,7 @@ fn hook_register_undo_edit_and_empty_operations_preserve_search() {
         ReadLineSearchMode::Incremental
     );
     assert_eq!(read.snapshot().unwrap().undo_list.len(), 1);
-    assert_eq!(*output.lock().unwrap(), "\x07");
+    assert_eq!(*output.lock().unwrap(), "\x07\x07");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::buffer::LineBuffer;
 use crate::editor::{Editor, EditorOutcome, ReadlineError};
-use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, HookEdit, Hooks};
+use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, HookOperation, Hooks};
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::prompt::SavedPrompt;
 use crate::state::*;
@@ -86,15 +86,15 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
-    pub(crate) fn apply_hook_edit(
+    pub(crate) fn apply_hook_operation(
         &mut self,
         state: &mut EditorState,
-        edit: HookEdit,
+        operation: HookOperation,
     ) -> Result<bool, ReadlineError> {
-        match edit {
-            HookEdit::Apply(edit) => apply_edits(state, [edit]),
-            HookEdit::Group(edits) => apply_edit_group(state, edits),
-            HookEdit::RegisterUndoEdit {
+        match operation {
+            HookOperation::Apply(edit) => apply_edits(state, [edit]),
+            HookOperation::Group(edits) => apply_edit_group(state, edits),
+            HookOperation::RegisterUndoEdit {
                 start,
                 removed,
                 restored,
@@ -102,7 +102,11 @@ where
                 state.register_undo_edit(start, &removed, &restored);
                 return Ok(false); // Only undo history can change.
             }
-            HookEdit::Undo => return undo_edits(self, state, 1),
+            HookOperation::RingBell => {
+                self.ding()?;
+                return Ok(false);
+            }
+            HookOperation::Undo => return undo_edits(self, state, 1),
         }
         Ok(true)
     }
@@ -427,7 +431,6 @@ where
                 CommandOperation::OnNewLine => Self::reset_display_frame(state),
                 CommandOperation::ForceDisplayUpdate => self.render(state)?,
                 CommandOperation::Crlf => self.end_display_output(state)?,
-                CommandOperation::RingBell => self.ding()?,
                 CommandOperation::ListCompletions(key) => {
                     self.list_completions(state, &key, hooks)?;
                     if state.completion.display.is_some() {
@@ -440,8 +443,8 @@ where
                     accept = true;
                     break;
                 }
-                CommandOperation::Edit(edit) => {
-                    self.apply_hook_edit(state, edit)?;
+                CommandOperation::Shared(operation) => {
+                    self.apply_hook_operation(state, operation)?;
                 }
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();

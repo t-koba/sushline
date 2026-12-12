@@ -258,7 +258,7 @@ and edit path. Each hook can configure bindings and variables with `bind_api`,
 select the dispatch map with `select_keymap`, and set the exact per-read byte
 cutoff. After each hook, the editor reconciles active-read configuration,
 installs any prompt and message changes and drains the ordered edit queue.
-Single edits, groups and undo use the command dispatcher’s edit path,
+Insertions, single edits, groups and undo use the command dispatcher’s edit path,
 including mode-aware undo and bell handling. Explicit edits and successful
 undos count as external edits. The initial render includes all `pre_prompt`
 changes. `pre_input` runs

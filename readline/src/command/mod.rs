@@ -92,6 +92,11 @@ where
         operation: HookOperation,
     ) -> Result<bool, ReadlineError> {
         match operation {
+            HookOperation::InsertText(text) => {
+                state.record_undo();
+                state.undo.pending_insert_undo_point = Some(state.buffer.point());
+                state.buffer.insert_bytes(&text);
+            }
             HookOperation::Apply(edit) => apply_edits(state, [edit]),
             HookOperation::Group(edits) => apply_edit_group(state, edits),
             HookOperation::RegisterUndoEdit {
@@ -392,11 +397,6 @@ where
                 continue;
             };
             match operation {
-                CommandOperation::InsertText(text) => {
-                    state.record_undo();
-                    state.undo.pending_insert_undo_point = Some(state.buffer.point());
-                    state.buffer.insert_bytes(&text);
-                }
                 CommandOperation::QueueInput(bytes) => self.queue_input_after_buffered(bytes),
                 CommandOperation::AcceptLineHint => {
                     let suffix = state.display.take_matching_line_hint(&state.buffer);

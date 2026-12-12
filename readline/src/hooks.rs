@@ -182,7 +182,6 @@ pub struct ActiveReadConfiguration<'a> {
 
 #[derive(Debug, Clone)]
 pub(crate) enum CommandOperation {
-    InsertText(Vec<u8>),
     QueueInput(Vec<u8>),
     Message(String),
     SetMessage(String),
@@ -205,9 +204,8 @@ impl<'a> CommandEditor<'a> {
     /// Insert bytes at the current point and advance it past them, as one undoable edit.
     /// Does nothing for an empty slice.
     pub fn insert_text(&mut self, text: &[u8]) {
-        if !text.is_empty() {
-            self.operations
-                .push(CommandOperation::InsertText(text.to_vec()));
+        if let Some(insert) = HookOperation::insert(text) {
+            self.operations.push(CommandOperation::Shared(insert));
         }
     }
 
@@ -607,6 +605,7 @@ impl ActiveReadConfiguration<'_> {
 
 #[derive(Debug, Clone)]
 pub(crate) enum HookOperation {
+    InsertText(Vec<u8>),
     Apply(Edit),
     Group(Vec<Edit>),
     RegisterUndoEdit {
@@ -619,6 +618,10 @@ pub(crate) enum HookOperation {
 }
 
 impl HookOperation {
+    fn insert(text: &[u8]) -> Option<Self> {
+        (!text.is_empty()).then(|| Self::InsertText(text.to_vec()))
+    }
+
     fn register(start: usize, removed: &[u8], restored: &[u8]) -> Self {
         Self::RegisterUndoEdit {
             start,
@@ -678,6 +681,16 @@ impl<'a> StartupEditor<'a> {
     pub fn queue_input(&mut self, bytes: &[u8]) {
         if !bytes.is_empty() {
             self.input.push(bytes.to_vec());
+        }
+    }
+
+    /// Insert raw bytes at the point reached by earlier queued operations.
+    /// Like [`CommandEditor::insert_text`], this advances point past the bytes
+    /// as one undoable edit. Empty slices do nothing. Nonempty insertions
+    /// have the same idle effects as [`Self::apply_edit`].
+    pub fn insert_text(&mut self, text: &[u8]) {
+        if let Some(insert) = HookOperation::insert(text) {
+            self.operations.push(insert);
         }
     }
 

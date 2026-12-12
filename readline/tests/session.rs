@@ -2860,6 +2860,7 @@ fn hook_register_undo_edit_and_bell_preserve_search() {
             editor.apply_edit(Edit::default());
             editor.apply_edit_group([]);
             editor.apply_edit_group([Edit::default()]);
+            editor.insert_text(b"");
             editor.undo(); // Empty stack: ring once.
             editor.ring_bell();
             editor.register_undo_edit(0, b"previous", b"next");
@@ -2944,24 +2945,36 @@ fn hook_undo_follows_edit_order_and_redraws_before_acceptance() {
 }
 
 #[test]
-fn idle_hook_inserts_at_the_draft_byte_point() {
+fn hook_insert_text_uses_the_queued_byte_point_and_undo_order() {
     struct Insert;
     impl Hooks for Insert {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"ab".to_vec()),
+                point: Some(1),
+                ..Edit::default()
+            });
+            editor.insert_text(b"\xffX");
+        }
+
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            let draft = editor.snapshot();
+            assert_eq!(draft.line, b"a\xffXb");
+            assert_eq!(draft.point, 3);
+            editor.undo();
+            editor.insert_text(b"\xfeY");
+        }
+
         fn event_hook_interval(&self) -> Option<Duration> {
             Some(Duration::from_millis(1))
         }
 
         fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
-            let draft = editor.snapshot();
-            let mut line = draft.line.to_vec();
-            line.insert(draft.point, b'!');
-            let point = draft.point + 1;
-            editor.apply_edit(Edit {
-                line: Some(line),
-                point: Some(point),
-                ..Edit::default()
-            });
-            assert_eq!(editor.snapshot().line, b"\xffa");
+            editor.undo();
+            editor.insert_text(b"discard");
+            editor.undo();
+            editor.insert_text(b"\xff!");
+            assert_eq!(editor.snapshot().line, b"a\xfeYb");
             editor.accept_line();
         }
     }
@@ -2970,16 +2983,10 @@ fn idle_hook_inserts_at_the_draft_byte_point() {
     let mut read = editor
         .start_read_line(Prompt::new(""), &mut Insert)
         .unwrap();
-    read.apply_edit(Edit {
-        line: Some(b"\xffa".to_vec()),
-        point: Some(1),
-        ..Edit::default()
-    })
-    .unwrap();
     std::thread::sleep(read.next_timeout().unwrap());
     assert_eq!(
         read.poll(&mut Insert).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"\xff!a".to_vec()))
+        Poll::Ready(ReadlineResult::Line(b"a\xff!b".to_vec()))
     );
 }
 

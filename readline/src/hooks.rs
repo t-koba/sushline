@@ -963,6 +963,14 @@ impl<'a> HookEditor<'a> {
         self.configuration_access().bind_api()
     }
 
+    /// Borrow the bindings for `map` without selecting it.
+    ///
+    /// This only chooses where later bindings land and never changes dispatch;
+    /// use [`Self::select_keymap`] for the `rl_set_keymap` dispatch outcome.
+    pub fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.configuration_access().bind_api_for_keymap(map)
+    }
+
     /// Select the active keymap for dispatch.
     ///
     /// This is the `rl_set_keymap` outcome: it changes which map dispatches

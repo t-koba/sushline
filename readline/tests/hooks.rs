@@ -389,6 +389,59 @@ fn pre_input_select_keymap_resets_between_vi_reads() {
 }
 
 #[test]
+fn pre_input_bind_api_for_keymap_leaves_dispatch_in_base_map() {
+    struct BindOtherMap {
+        second: KeyMapName,
+        unknown_rejected: bool,
+    }
+
+    impl Hooks for BindOtherMap {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor
+                .bind_api_for_keymap(&self.second)
+                .unwrap()
+                .bind_application_command(r#""b""#, "second-marker")
+                .unwrap();
+            let unknown = KeyMapName::Custom("no-such-map".into());
+            assert!(matches!(
+                editor.bind_api_for_keymap(&unknown),
+                Err(readline::KeyMapError::UnknownName(_))
+            ));
+            self.unknown_rejected = true;
+        }
+
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            match context.command {
+                "first-marker" => {
+                    editor.select_keymap(&self.second.clone()).unwrap();
+                    editor.insert_text(b"FIRST");
+                }
+                "second-marker" => editor.insert_text(b"SECOND"),
+                other => panic!("unexpected command {other}"),
+            }
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ab\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let second = marker_maps(&mut editor, &KeyMapName::EmacsStandard);
+    let mut hooks = BindOtherMap {
+        second,
+        unknown_rejected: false,
+    };
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"FIRSTSECOND".to_vec())
+    );
+    assert!(hooks.unknown_rejected);
+}
+
+#[test]
 fn pre_input_can_set_exact_byte_count_before_input() {
     struct ExactCutoff;
 

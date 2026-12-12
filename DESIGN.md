@@ -108,7 +108,7 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-Command, startup, input, idle, timeout, signal and completion display hooks share an ordered edit queue. Hook insertion and
+Command, startup, input, idle, timeout, signal and completion picker and display hooks share an ordered edit queue. Hook insertion and
 self-insertion share one pending run, either active or paused by cursor motion.
 Committing the pending edit clears the run. Only a deferred vi change lets typed
 replacement text join a pending non-insert edit; an explicit hook edit stays
@@ -192,7 +192,7 @@ extend this grace period by queuing more input. Session deadlines have no
 such exception and restoring an editing checkpoint retains the live deadline.
 
 `HookEditor` is the shared non-suspending part of `StartupEditor` and
-`EventEditor`. Input delivery, timeout, signal and completion display hooks
+`EventEditor`. Input delivery, timeout, signal and completion picker and display hooks
 use the same hook frame replay as startup and idle, without completion
 listing, byte cutoff changes or acceptance.
 A read deadline replays operations before ending the display, retaining
@@ -281,7 +281,7 @@ and edit path. Each hook can configure bindings and variables with `bind_api`,
 select the dispatch map with `select_keymap`, and set the exact per-read byte
 cutoff. After each hook, the editor reconciles active-read configuration,
 then drains edits, prompt and message changes and display controls in order.
-Commands and startup/input/idle/timeout/signal/completion display hooks share display operations. A forced update
+Commands and startup/input/idle/timeout/signal/completion picker and display hooks share display operations. A forced update
 applies pending feedback and satisfies outstanding redraw requests at that
 point, without replacing the normal initial render. Idle display controls
 leave the completion dialog and its cursor geometry alone.
@@ -297,7 +297,7 @@ Without a forced update, edits and visible changes
 to the shared application message trigger a single redraw on hook return;
 setting the same message or clearing an absent one does not. In `pre_input`,
 a prompt change alone waits for the next normal redraw (typically the first key).
-Startup, input, idle, timeout, signal and completion display hooks capture `SavedPrompt` on demand from the borrowed
+Startup, input, idle, timeout, signal and completion picker and display hooks capture `SavedPrompt` on demand from the borrowed
 hook-entry state. `restore_prompt` uses the same pending replacement as
 `set_prompt`, so each redraw uses the latest prompt change.
 The measured GNU Readline 8.3 patchlevel 6 replacement bytes with
@@ -316,6 +316,11 @@ completion-option rewriting but before sorting, deduplication, display,
 insertion, common-prefix selection, or menu setup. Cycling a saved menu uses
 the already-filtered matches. The default is a no-op; the hook cannot change
 response options, and the editor still owns quoting and insertion.
+
+`select_completion_candidate` shares `HookEditor` collection and replay with
+`display_completion_matches`. The picker runs before insertion or listing;
+an edit consumes the request even if the picker returns an index. Otherwise
+feedback and configuration replay before index validation and normal quoting.
 
 `display_completion_matches` receives the finalized candidates and layout widths
 before any built-in large-list confirmation, without a terminal handle. For

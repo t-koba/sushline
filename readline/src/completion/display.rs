@@ -416,15 +416,14 @@ where
         let items = self.completion_display_items(response, word, hooks);
         let display_items = CompletionDisplayItems::new(&items);
         let terminal_width = self.completion_display_width(state);
-        let (text, edited) = self.completion_display_hook(
-            state,
-            CompletionDisplayContext {
-                candidates: &response.candidates,
-                longest_match_width: display_items.longest_match_width,
-                terminal_width,
-            },
-            hooks,
-        )?;
+        let context = CompletionDisplayContext {
+            candidates: &response.candidates,
+            longest_match_width: display_items.longest_match_width,
+            terminal_width,
+        };
+        let (text, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.display_completion_matches(context, editor)
+        })?;
         if let Some(text) = text {
             self.move_below_rendered_line(state)?;
             self.terminal.write(&text)?;

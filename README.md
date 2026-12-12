@@ -309,7 +309,7 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-In startup, input, idle, timeout, signal, completion display and command hooks, `editor.timeout_remaining()`
+In startup, input, idle, timeout, signal, completion picker, display and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
@@ -351,7 +351,7 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-In startup, input, idle, timeout, signal and completion display hooks, `editor.snapshot()` returns a
+In startup, input, idle, timeout, signal and completion picker and display hooks, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by
@@ -632,19 +632,22 @@ let _ = editor.read_line(Prompt::new("command> "), &mut hooks);
 ```
 
 To select one finalized candidate without editing bytes, implement
-`Hooks::select_completion_candidate`. It sees the candidates after configured
+`Hooks::select_completion_candidate(context, editor)`. It sees the candidates after configured
 sorting and duplicate handling, with the original line, point, matched word,
 and completion type. By default candidates are sorted and duplicate
 replacements are removed; `CompletionOptions::nosort` preserves post-filter
 order, and `CompletionOptions::preserve_duplicates` keeps repeated
 replacements.
-Return the finalized index to insert or `None` to keep the normal behavior.
+Use `editor.snapshot()` to inspect the entry draft. Queued edits, including
+point moves, override any returned index, skip default insertion and listing,
+and clear retry and menu state. Feedback and configuration still allow selection.
+Without edits, return the finalized index to insert or `None` for normal behavior.
 The editor inserts a valid selection through the normal quoting path, maps
 list operations to their normal insertion type, skips `DisplayOnly` and menu
 cycling, and rings the bell on an out-of-range index:
 
 ```rust,no_run
-use sushline::readline::{CompletionPickerContext, Hooks};
+use sushline::readline::{CompletionPickerContext, HookEditor, Hooks};
 
 struct PickFirst;
 
@@ -652,6 +655,7 @@ impl Hooks for PickFirst {
     fn select_completion_candidate(
         &mut self,
         context: CompletionPickerContext<'_>,
+        _editor: &mut HookEditor<'_>,
     ) -> Option<usize> {
         (!context.candidates.is_empty()).then_some(0)
     }

@@ -6044,6 +6044,7 @@ fn completion_picker_sees_default_sorted_deduplicated_candidates() {
         fn select_completion_candidate(
             &mut self,
             context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             self.seen = Some(
                 context
@@ -6109,6 +6110,7 @@ fn completion_picker_respects_unsorted_and_duplicate_options() {
         fn select_completion_candidate(
             &mut self,
             context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             self.seen = Some(
                 context
@@ -6139,6 +6141,87 @@ fn completion_picker_respects_unsorted_and_duplicate_options() {
 }
 
 #[test]
+fn completion_picker_edits_supersede_selection_prefix_and_listing() {
+    struct Picker(Option<usize>);
+    impl Hooks for Picker {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            listing_candidates().complete(request)
+        }
+        fn select_completion_candidate(
+            &mut self,
+            context: CompletionPickerContext<'_>,
+            editor: &mut readline::HookEditor<'_>,
+        ) -> Option<usize> {
+            editor.apply_edit(readline::Edit {
+                point: Some(0),
+                ..Default::default()
+            });
+            assert_eq!(editor.snapshot().point, context.point);
+            assert_eq!(editor.snapshot().line, context.line);
+            self.0
+        }
+        fn display_completion_matches(
+            &mut self,
+            _: CompletionDisplayContext<'_>,
+            _: &mut readline::HookEditor<'_>,
+        ) -> Option<String> {
+            panic!("stale listing")
+        }
+    }
+    for command in ["complete", "possible-completions"] {
+        for index in [None, Some(0)] {
+            let terminal =
+                MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"cmd \x0f!\r".to_vec())]);
+            assert_eq!(
+                completion_line_with_inputrc_and_terminal(
+                    &format!(r#""\C-o": {command}"#),
+                    terminal,
+                    &mut Picker(index)
+                ),
+                ReadlineResult::Line(b"!cmd ".to_vec())
+            );
+        }
+    }
+}
+
+#[test]
+fn completion_picker_edit_clears_retry_even_when_point_returns() {
+    struct Picker(Vec<CompletionType>);
+    impl Hooks for Picker {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            self.0.push(request.context.completion_type);
+            listing_candidates().complete(request)
+        }
+        fn select_completion_candidate(
+            &mut self,
+            _: CompletionPickerContext<'_>,
+            editor: &mut readline::HookEditor<'_>,
+        ) -> Option<usize> {
+            if self.0.len() == 2 {
+                editor.apply_edit_group([0, 1].map(|point| readline::Edit {
+                    point: Some(point),
+                    ..Default::default()
+                }));
+            }
+            None
+        }
+    }
+    let mut picker = Picker(Vec::new());
+    assert_eq!(
+        complete_line(b"a\x0f\x0f", &mut picker),
+        ReadlineResult::Line(b"a".to_vec())
+    );
+    assert_eq!(
+        picker.0,
+        [
+            CompletionType::Complete,
+            CompletionType::PossibleCompletions,
+            CompletionType::Complete
+        ]
+    );
+}
+
+#[test]
 fn completion_picker_selection_inserts_exact_final_replacement() {
     struct SelectSecond;
 
@@ -6156,7 +6239,10 @@ fn completion_picker_selection_inserts_exact_final_replacement() {
         fn select_completion_candidate(
             &mut self,
             context: CompletionPickerContext<'_>,
+            editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
+            editor.bind_api().apply_line("set bell-style none").unwrap();
+            editor.ring_bell();
             assert_eq!(
                 context
                     .candidates
@@ -6195,6 +6281,7 @@ fn completion_picker_selection_for_list_operation_uses_normal_insertion() {
         fn select_completion_candidate(
             &mut self,
             context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             assert_eq!(context.completion_type, CompletionType::PossibleCompletions);
             assert_eq!(
@@ -6256,6 +6343,7 @@ fn completion_picker_insertion_uses_filename_quoting_and_quote_hooks() {
         fn select_completion_candidate(
             &mut self,
             context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             assert_eq!(
                 context
@@ -6302,6 +6390,7 @@ fn completion_picker_insertion_uses_filename_quoting_and_quote_hooks() {
         fn select_completion_candidate(
             &mut self,
             _context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             Some(1)
         }
@@ -6335,6 +6424,7 @@ fn completion_picker_none_keeps_display_hook_override() {
         fn select_completion_candidate(
             &mut self,
             _context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             self.picker_calls += 1;
             None
@@ -6402,6 +6492,7 @@ fn completion_picker_invalid_index_rings_bell_without_inserting() {
         fn select_completion_candidate(
             &mut self,
             context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             assert_eq!(context.completion_type, self.completion_type);
             Some(context.candidates.len())
@@ -6495,6 +6586,7 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
         fn select_completion_candidate(
             &mut self,
             context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             self.picker_saw = Some(
                 context
@@ -6553,6 +6645,7 @@ fn completion_picker_sees_filtered_candidates_and_skips_display_only() {
         fn select_completion_candidate(
             &mut self,
             _context: CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             self.picker_calls += 1;
             Some(0)

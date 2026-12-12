@@ -106,40 +106,59 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
-    fn picker_selected_index(
+    /// An explicit hook edit or a selection consumes the request.
+    fn try_picker(
         &mut self,
+        state: &mut EditorState,
         response: &CompletionResponse,
         edit: &CompletionEdit,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
-    ) -> Result<Option<(usize, CompletionType)>, ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         let Some(insertion_type) = picker_insertion_type(completion_type) else {
-            return Ok(None);
+            return Ok(false);
         };
         if response.options.action == Some(CompletionAction::DisplayOnly) {
-            return Ok(None);
+            return Ok(false);
         }
         if response.candidates.is_empty() {
-            return Ok(None);
+            return Ok(false);
         }
         if !is_list_type(completion_type) && response.candidates.len() < 2 {
-            return Ok(None);
+            return Ok(false);
         }
-        let selected = hooks.select_completion_candidate(CompletionPickerContext {
+        let context = CompletionPickerContext {
             candidates: &response.candidates,
             line: &edit.line,
             point: edit.point,
             word: edit.matching_word(),
             completion_type,
-        });
-        match selected {
-            None => Ok(None),
-            Some(index) if index < response.candidates.len() => Ok(Some((index, insertion_type))),
-            Some(_) => {
-                self.ding()?;
-                Ok(None)
-            }
+        };
+        let (selected, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.select_completion_candidate(context, editor)
+        })?;
+        if edited {
+            return Ok(true);
         }
+        let Some(index) = selected else {
+            return Ok(false);
+        };
+        let Some(candidate) = response.candidates.get(index) else {
+            self.ding()?;
+            return Ok(false);
+        };
+        state.completion.last_attempt = None;
+        let single = CompletionResponse {
+            candidates: vec![candidate.clone()],
+            common_prefix: response.common_prefix.clone(),
+            options: response.options.clone(),
+        };
+        let stored = is_list_type(completion_type).then(|| single.clone());
+        self.insert_completion_response(state, single, edit, insertion_type, hooks)?;
+        if stored.is_some() {
+            state.completion.last_completion = stored;
+        }
+        Ok(true)
     }
 
     pub(crate) fn complete(
@@ -196,20 +215,7 @@ where
             completion_type
         };
         let response = self.completion_response(state, key, provider_mode, &mut edit, hooks);
-        if let Some((index, insert_type)) =
-            self.picker_selected_index(&response, &edit, completion_type, hooks)?
-        {
-            state.completion.last_attempt = None;
-            let single = CompletionResponse {
-                candidates: vec![response.candidates[index].clone()],
-                common_prefix: response.common_prefix.clone(),
-                options: response.options.clone(),
-            };
-            let stored = single.clone();
-            self.insert_completion_response(state, single, &edit, insert_type, hooks)?;
-            if is_list_type(completion_type) {
-                state.completion.last_completion = Some(stored);
-            }
+        if self.try_picker(state, &response, &edit, completion_type, hooks)? {
             return Ok(());
         }
         match completion_type {
@@ -326,20 +332,13 @@ where
         );
         let edited = if command_key.is_none() {
             self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?
-        } else if let Some((index, insert_type)) = self.picker_selected_index(
+        } else if self.try_picker(
+            state,
             &response,
             &edit,
             CompletionType::PossibleCompletions,
             hooks,
         )? {
-            let single = CompletionResponse {
-                candidates: vec![response.candidates[index].clone()],
-                common_prefix: response.common_prefix.clone(),
-                options: response.options.clone(),
-            };
-            let stored = single.clone();
-            self.insert_completion_response(state, single, &edit, insert_type, hooks)?;
-            state.completion.last_completion = Some(stored);
             return Ok(());
         } else {
             self.display_completions_for_word_without_query(

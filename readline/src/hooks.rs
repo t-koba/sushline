@@ -672,7 +672,7 @@ pub(crate) enum HookStage {
     PrePrompt { initial_render: bool },
     PreInput,
     Active,
-    CompletionDisplay,
+    Completion,
 }
 
 #[derive(Debug, Clone)]
@@ -692,7 +692,7 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle and completion display hooks.
+/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle and completion picker and display hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
@@ -1304,7 +1304,7 @@ pub trait Hooks {
         None
     }
 
-    /// Selects one finalized candidate for insertion, without editing bytes.
+    /// Selects one finalized candidate for insertion or edits the draft directly.
     ///
     /// Receives the finalized candidates after the response's
     /// [`CompletionOptions`](crate::completion::CompletionOptions) are applied.
@@ -1322,9 +1322,14 @@ pub trait Hooks {
     /// normal insertion type. The hook is skipped for `DisplayOnly` responses
     /// and menu cycling; an out-of-range index rings the bell and falls back
     /// to the normal list or complete behavior.
+    ///
+    /// Operations replay before interpreting the index. Feedback and configuration
+    /// allow selection. An edit, even a point move, cancels selection and default
+    /// insertion or listing and clears retry and menu state.
     fn select_completion_candidate(
         &mut self,
         _context: CompletionPickerContext<'_>,
+        _editor: &mut HookEditor<'_>,
     ) -> Option<usize> {
         None
     }

@@ -1891,6 +1891,7 @@ fn hook_completion_listing_resumes_before_trailing_input() {
         fn select_completion_candidate(
             &mut self,
             _: readline::CompletionPickerContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<usize> {
             panic!("listing must not pick a candidate")
         }

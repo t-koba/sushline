@@ -496,18 +496,16 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         self.replay_editor_hook(state, batch, hooks).map(drop)
     }
 
-    pub(crate) fn completion_display_hook(
+    pub(crate) fn completion_hook<A: Hooks, R>(
         &mut self,
         state: &mut EditorState,
-        context: crate::CompletionDisplayContext<'_>,
-        hooks: &mut impl Hooks,
-    ) -> Result<(Option<String>, bool), ReadlineError> {
-        let (batch, text) =
-            self.collect_editor_hook(state, HookStage::CompletionDisplay, |editor| {
-                hooks.display_completion_matches(context, editor)
-            });
+        hooks: &mut A,
+        invoke: impl FnOnce(&mut A, &mut crate::HookEditor<'_>) -> R,
+    ) -> Result<(R, bool), ReadlineError> {
+        let (batch, result) =
+            self.collect_editor_hook(state, HookStage::Completion, |editor| invoke(hooks, editor));
         let edited = self.replay_editor_hook(state, batch, hooks)?;
-        Ok((text, edited))
+        Ok((result, edited))
     }
 
     fn collect_editor_hook<R>(
@@ -629,7 +627,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 self.render(state)?;
             }
             self.run_editor_hook(state, HookStage::PreInput, hooks, |h, e| h.pre_input(e))?;
-        } else if frame.render && !matches!(frame.stage, HookStage::CompletionDisplay) {
+        } else if frame.render && !matches!(frame.stage, HookStage::Completion) {
             // Completion output owns the following redraw, even before the first prompt.
             self.render(state)?;
         }

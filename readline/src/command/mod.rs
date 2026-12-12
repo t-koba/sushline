@@ -69,7 +69,7 @@ fn apply_edits(state: &mut EditorState, edits: impl IntoIterator<Item = Edit>) {
     }
 }
 
-fn undo_edits<T: TerminalIo, H: HistoryBackend>(
+pub(crate) fn undo_edits<T: TerminalIo, H: HistoryBackend>(
     editor: &mut Editor<T, H>,
     state: &mut EditorState,
     count: i32,

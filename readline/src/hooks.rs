@@ -603,6 +603,11 @@ impl ActiveReadConfiguration<'_> {
     }
 }
 
+pub(crate) enum HookEdit {
+    Apply(Edit),
+    Undo,
+}
+
 /// Operations shared by startup hooks and the idle [`EventEditor`].
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor.
@@ -610,7 +615,7 @@ pub struct StartupEditor<'a> {
     pub(crate) state: &'a crate::state::EditorState,
     pub(crate) editing_mode: EditingMode,
     pub(crate) original_map: Option<KeyMapName>,
-    pub(crate) edits: Vec<Edit>,
+    pub(crate) edits: Vec<HookEdit>,
     pub(crate) input: Vec<Vec<u8>>,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) message: Option<Option<Prompt>>,
@@ -656,7 +661,14 @@ impl<'a> StartupEditor<'a> {
     /// idle tick cancels active history searches and ends yank-pop and
     /// history argument cycling. Pending keys and completion prompts remain.
     pub fn apply_edit(&mut self, edit: Edit) {
-        self.edits.push(edit);
+        self.edits.push(HookEdit::Apply(edit));
+    }
+
+    /// Queue one undo in order with [`Self::apply_edit`], with the same
+    /// redisplay and idle-state effects. As with [`CommandEditor::undo`],
+    /// the configured bell rings if nothing can be undone.
+    pub fn undo(&mut self) {
+        self.edits.push(HookEdit::Undo);
     }
 
     /// Replace the prompt for the first render in [`Hooks::pre_prompt`].

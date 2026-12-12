@@ -253,8 +253,9 @@ programmable result requests `bashdefault`.
 and edit path. Each hook can configure bindings and variables with `bind_api`,
 select the dispatch map with `select_keymap`, and set the exact per-read byte
 cutoff. After each hook, the editor reconciles active-read configuration,
-installs any prompt and message changes and applies each queued `Edit` as one undo
-group. The initial render includes all `pre_prompt` changes. `pre_input` runs
+installs any prompt and message changes and drains the ordered edit queue.
+Each `Edit` forms one undo group; an undo uses the command dispatcher’s
+mode-aware undo and bell handling. Both count as external edits. The initial render includes all `pre_prompt` changes. `pre_input` runs
 after that display but before macro replay or input. Edits and visible changes
 to the shared application message trigger a single redraw on hook return;
 setting the same message or clearing an absent one does not. In `pre_input`,

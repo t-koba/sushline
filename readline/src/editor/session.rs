@@ -506,8 +506,12 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             state.prompt = prompt;
         }
         if !edits.is_empty() {
+            use crate::hooks::HookEdit;
             for edit in edits {
-                crate::command::apply_edit(state, edit);
+                match edit {
+                    HookEdit::Apply(edit) => crate::command::apply_edit(state, edit),
+                    HookEdit::Undo => crate::command::undo_edits(self, state, 1)?,
+                }
             }
             state.after_external_edit();
         }

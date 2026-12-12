@@ -2761,6 +2761,53 @@ fn external_edits_end_yank_cycles() {
 }
 
 #[test]
+fn hook_undo_follows_edit_order_and_redraws_before_acceptance() {
+    struct Undo;
+    impl Hooks for Undo {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.undo(); // Empty stack: ring before applying the edits.
+            for line in ["base", "draft", "discard"] {
+                editor.apply_edit(Edit {
+                    line: Some(line.as_bytes().to_vec()),
+                    ..Edit::default()
+                });
+            }
+            editor.undo();
+        }
+
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.undo();
+            assert_eq!(editor.snapshot().line, b"draft");
+        }
+
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            assert_eq!(editor.snapshot().line, b"base");
+            editor.undo();
+            editor.accept_line();
+        }
+    }
+
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut Undo)
+        .unwrap();
+    assert_eq!(output.lock().unwrap().matches('\x07').count(), 1);
+    assert!(output.lock().unwrap().contains("> base"));
+    output.lock().unwrap().clear();
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(
+        read.poll(&mut Undo).unwrap(),
+        Poll::Ready(ReadlineResult::Line(Vec::new()))
+    );
+    assert!(output.lock().unwrap().contains("> "));
+}
+
+#[test]
 fn idle_hook_inserts_at_the_draft_byte_point() {
     struct Insert;
     impl Hooks for Insert {

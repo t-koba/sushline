@@ -847,10 +847,11 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// A change to the line is a separate undo group. See [`Self::apply_edit_group`]
     /// for effects on pending input and display. An all-default edit does nothing.
     pub fn apply_edit(&mut self, edit: Edit) -> Result<(), ReadlineError> {
-        self.apply_edit_group((edit != Edit::default()).then_some(edit))
+        self.apply_edit_group([edit])
     }
 
-    /// Apply edits in order and redraw synchronously. One undo reverses the
+    /// Ignore all-default edits, then apply the rest in order and redraw
+    /// synchronously. One undo reverses the
     /// group's net line change, separately from other edits. An empty group
     /// does nothing; a group with no text diff adds no undo record.
     /// A nonempty group ends yank-pop and history argument cycling.
@@ -871,7 +872,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         edits: impl IntoIterator<Item = Edit>,
     ) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
-        let mut edits = edits.into_iter().peekable();
+        let mut edits = edits.into_iter().filter(Edit::is_explicit).peekable();
         if edits.peek().is_none() {
             self.active = Some(read);
             return Ok(());

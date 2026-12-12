@@ -67,6 +67,9 @@ fn application_command_group_is_visible_in_order_and_undoes_as_one_edit() {
                         line: Some(b"base!".to_vec()),
                         ..Edit::default()
                     });
+                    editor.apply_edit(Edit::default());
+                    editor.apply_edit_group([Edit::default()]);
+                    editor.invoke_application_command("pending");
                     editor.apply_edit_group([
                         Edit {
                             line: Some(b"bore!".to_vec()),
@@ -96,6 +99,7 @@ fn application_command_group_is_visible_in_order_and_undoes_as_one_edit() {
                         ..Edit::default()
                     });
                 }
+                "pending" => assert!(ctx.undo_list.is_empty()),
                 "inspect" => {
                     assert_eq!((ctx.line, ctx.point, ctx.mark), (&b"bone!"[..], 1, Some(2)));
                     let [first, group] = ctx.undo_list else {

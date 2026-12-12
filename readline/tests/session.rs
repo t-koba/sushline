@@ -2098,8 +2098,9 @@ fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
             });
         }
 
-        fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             self.0.push("pre_input");
+            editor.apply_edit(Edit::default());
         }
     }
 
@@ -2113,6 +2114,7 @@ fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
         .unwrap();
 
     assert_eq!(hooks.0, ["pre_prompt", "pre_input"]);
+    assert!(read.snapshot().unwrap().undo_list.is_empty());
     assert_eq!(read.snapshot().unwrap().line, b"ready");
     assert_eq!(read.snapshot().unwrap().point, 5);
     assert!(output.lock().unwrap().contains("host> ready"));
@@ -2776,7 +2778,7 @@ fn external_edits_end_yank_cycles() {
 }
 
 #[test]
-fn empty_hook_undo_rings_without_interrupting_search_or_redrawing() {
+fn empty_hook_edit_and_undo_preserve_search_and_only_ring_for_undo() {
     struct Undo;
     impl Hooks for Undo {
         fn event_hook_interval(&self) -> Option<Duration> {
@@ -2784,6 +2786,7 @@ fn empty_hook_undo_rings_without_interrupting_search_or_redrawing() {
         }
 
         fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            editor.apply_edit(Edit::default());
             editor.undo();
         }
     }
@@ -3457,9 +3460,12 @@ fn host_edit_group_commits_one_raw_diff_between_separate_edits() {
     assert_eq!(read.feed(bytes(b"abc!"), &mut ()).unwrap(), Poll::Pending);
     assert!(read.snapshot().unwrap().undo_list.is_empty());
     read.apply_edit_group([]).unwrap();
+    read.apply_edit_group([Edit::default(), Edit::default()])
+        .unwrap();
     assert!(read.snapshot().unwrap().undo_list.is_empty());
 
     read.apply_edit_group([
+        Edit::default(),
         Edit {
             line: Some(b"aXc!".to_vec()),
             mark: Some(Some(1)),

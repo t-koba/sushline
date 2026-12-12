@@ -85,14 +85,22 @@ pub(crate) fn is_valid_sgr(sgr: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-/// Edit.
+/// A partial update to the editing buffer. Hooks and sessions ignore edits
+/// with all fields absent, even inside a group. Explicit values count as
+/// edits even when they match the current state.
 pub struct Edit {
-    /// Line.
+    /// Replacement line bytes.
     pub line: Option<Vec<u8>>,
-    /// Point.
+    /// Byte offset of the cursor.
     pub point: Option<usize>,
-    /// Mark.
+    /// Byte offset of the mark, or `Some(None)` to clear it.
     pub mark: Option<Option<usize>>,
+}
+
+impl Edit {
+    pub(crate) fn is_explicit(&self) -> bool {
+        self.line.is_some() || self.point.is_some() || self.mark.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,14 +373,16 @@ impl<'a> CommandEditor<'a> {
 
     /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
     pub fn apply_edit(&mut self, edit: Edit) {
-        self.operations.push(CommandOperation::ApplyEdit(edit));
+        if edit.is_explicit() {
+            self.operations.push(CommandOperation::ApplyEdit(edit));
+        }
     }
 
     /// Queue a group of edits to apply in order as one operation.
     /// One undo reverses the group's net line change, separately from other edits.
     /// An empty group does nothing; a group with no text diff adds no undo record.
     pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
-        let edits: Vec<_> = edits.into_iter().collect();
+        let edits: Vec<_> = edits.into_iter().filter(Edit::is_explicit).collect();
         if !edits.is_empty() {
             self.operations
                 .push(CommandOperation::ApplyEditGroup(edits));
@@ -657,11 +667,13 @@ impl<'a> StartupEditor<'a> {
     }
 
     /// Queue a line, point or mark change as one undo group. Edits apply
-    /// when the hook returns, before redisplay. Queuing an edit during an
-    /// idle tick cancels active history searches and ends yank-pop and
+    /// when the hook returns, before redisplay. Queuing an explicit edit
+    /// during an idle tick cancels active history searches and ends yank-pop and
     /// history argument cycling. Pending keys and completion prompts remain.
     pub fn apply_edit(&mut self, edit: Edit) {
-        self.edits.push(HookEdit::Apply(edit));
+        if edit.is_explicit() {
+            self.edits.push(HookEdit::Apply(edit));
+        }
     }
 
     /// Queue one undo in order with [`Self::apply_edit`]. A successful undo

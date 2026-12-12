@@ -745,7 +745,10 @@ or non-incremental search, and completion confirmation or pager prompt. Existing
 key-sequence fields cover the corresponding mode and pending-key states.
 
 `ReadLineSession::apply_edit` and `apply_edit_group` apply
-[`Edit`](readline/src/hooks.rs) values to the line fields. `CommandContext`
+[`Edit`](readline/src/hooks.rs) values to the line fields. Sessions and startup,
+idle and command hooks skip edits with all fields absent, including in groups.
+An explicit value, even `mark: Some(None)` to clear the mark, still counts
+as an edit. `CommandContext`
 gives application commands the same read-only line state. The mode is separate
 from the active keymap, which identifies vi insert versus command state. Public tests:
 [variables](readline/tests/variables.rs),

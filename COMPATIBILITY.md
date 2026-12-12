@@ -1325,6 +1325,14 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   `Z`. This records only this bytewise-insertion frame (source SHA-256
   `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`), not
   general Unicode-width or redraw-byte parity.
+  A separate [quoted-ESC incremental-search fixture](readline/tests/oracle/editing.rs)
+  sends Ctrl-R, Ctrl-V, ESC under `LC_ALL=C.UTF-8`: pinned GNU Readline 8.3-p6
+  emits the quoted ESC as a raw byte followed by cursor-right in its search
+  query, while Sushline renders `^[` and emits no raw ESC byte in that query
+  (source SHA-256
+  `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`). This
+  note is limited to that sequence, not general terminal-output or redraw-byte
+  parity.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught

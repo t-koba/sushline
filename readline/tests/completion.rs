@@ -4363,6 +4363,55 @@ fn repeated_tab_uses_default_screen_size_when_terminal_reports_zero() {
 }
 
 #[test]
+fn complete_into_braces_prefix_quote_edit_stops_candidate_requoting() {
+    struct EditingBracedQuoteHook {
+        quote_calls: usize,
+    }
+
+    impl Hooks for EditingBracedQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            self.quote_calls += 1;
+            editor.insert_text(b"!");
+            None
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"al".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EditingBracedQuoteHook { quote_calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
+    assert_eq!(
+        hooks.quote_calls, 1,
+        "only the prefix requote may run after its edit cancels the insertion"
+    );
+}
+
+#[test]
 fn complete_into_braces_uses_default_completion_fallbacks() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha"), "").unwrap();

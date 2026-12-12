@@ -7,9 +7,9 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
     Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
-    LineHint, PreInputEditor, PrePromptEditor, Prompt, ReadLineCompletionPrompt,
-    ReadLineRuntimeFlags, ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult,
-    SavedReadLineState, SigintPolicy, TerminalEvent, TimeoutEvent, UndoRecord,
+    LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode,
+    ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState, SigintPolicy,
+    StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -1341,7 +1341,7 @@ fn blocking_byte_count_read_renders_the_accepted_line() {
 struct RawPrefill;
 
 impl Hooks for RawPrefill {
-    fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+    fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
         editor.apply_edit(Edit {
             line: Some(vec![0xff, b'a']),
             point: Some(2),
@@ -1996,7 +1996,7 @@ fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
     struct StartupHooks(Vec<&'static str>);
 
     impl Hooks for StartupHooks {
-        fn pre_prompt(&mut self, editor: &mut PrePromptEditor) {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
             self.0.push("pre_prompt");
             editor.apply_edit(Edit {
                 line: Some(b"ready".to_vec()),
@@ -2005,7 +2005,7 @@ fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
             });
         }
 
-        fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {
             self.0.push("pre_input");
         }
     }
@@ -2684,7 +2684,7 @@ fn session_polls_idle_hooks_at_the_interval_sampled_after_startup() {
         ticks: usize,
     }
     impl Hooks for IdleHook {
-        fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {
             self.initialized = true;
         }
 

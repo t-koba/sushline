@@ -45,8 +45,8 @@ pub use history::{
 };
 pub use hooks::{
     ActiveReadConfiguration, CommandContext, CommandEditor, Edit, HighlightSpan,
-    HistoryExpansionContext, Hooks, LineExpansionContext, LineHint, PreInputEditor,
-    PrePromptEditor, QuoteContext, SpellCorrectionContext, TimeoutEvent,
+    HistoryExpansionContext, Hooks, LineExpansionContext, LineHint, QuoteContext,
+    SpellCorrectionContext, StartupEditor, TimeoutEvent,
 };
 pub use inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
 pub use keymap::{EditCommand, KeyBinding, KeyMapError, KeyMapName, KeySequence};

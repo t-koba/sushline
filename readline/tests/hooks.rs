@@ -6,9 +6,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionContext, CompletionOptions,
     CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor, History,
-    HistoryExpansion, HistoryExpansionContext, Hooks, KeyMapName, LineExpansionContext,
-    PreInputEditor, PrePromptEditor, Prompt, QuoteContext, ReadlineResult, SpellCorrectionContext,
-    TerminalEvent,
+    HistoryExpansion, HistoryExpansionContext, Hooks, KeyMapName, LineExpansionContext, Prompt,
+    QuoteContext, ReadlineResult, SpellCorrectionContext, StartupEditor, TerminalEvent,
 };
 use std::cell::Cell;
 
@@ -42,7 +41,7 @@ struct SelectOnFirstRead {
 }
 
 impl Hooks for SelectOnFirstRead {
-    fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+    fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
         self.calls += 1;
         if self.calls == 1 {
             editor.select_keymap(&self.target).unwrap();
@@ -108,7 +107,7 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
     }
 
     impl Hooks for PrefillHook {
-        fn pre_prompt(&mut self, editor: &mut PrePromptEditor) {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
             self.before_prompt_calls += 1;
             editor.apply_edit(Edit {
                 line: Some(b"base".to_vec()),
@@ -117,7 +116,7 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
             });
         }
 
-        fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {
             self.pre_input_calls += 1;
         }
     }
@@ -151,10 +150,40 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
 }
 
 #[test]
+fn pre_prompt_replaces_the_first_prompt_and_binds_before_dispatch() {
+    struct Startup;
+    impl Hooks for Startup {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.set_prompt(Prompt::new("new> "));
+            editor
+                .bind_api()
+                .apply_line(r#""x": beginning-of-line"#)
+                .unwrap();
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abxc\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("old> "), &mut Startup)
+            .unwrap(),
+        ReadlineResult::Line(b"cab".to_vec())
+    );
+    let output = &editor.terminal().out;
+    assert!(output.starts_with("new> "), "{output:?}");
+    assert!(!output.contains("old>"), "{output:?}");
+}
+
+#[test]
 fn pre_prompt_edit_is_undoable() {
     struct PrefillHook;
     impl Hooks for PrefillHook {
-        fn pre_prompt(&mut self, editor: &mut PrePromptEditor) {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
             editor.apply_edit(Edit {
                 line: Some(b"base".to_vec()),
                 point: Some(4),
@@ -185,7 +214,7 @@ fn pre_input_hook_initializes_line_before_first_key() {
     }
 
     impl Hooks for PrefillHook {
-        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             self.calls += 1;
             editor.apply_edit(Edit {
                 line: Some(b"base".to_vec()),
@@ -222,7 +251,7 @@ fn pre_input_can_bind_key_before_first_dispatch() {
     }
 
     impl Hooks for BindCtrlA {
-        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             self.calls += 1;
             editor
                 .bind_api()
@@ -313,7 +342,7 @@ fn pre_input_can_set_exact_byte_count_before_input() {
     struct ExactCutoff;
 
     impl Hooks for ExactCutoff {
-        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
         }
     }
@@ -338,7 +367,7 @@ fn pre_input_cutoff_accepts_prefilled_line_before_reading_input() {
     struct PrefilledCutoff;
 
     impl Hooks for PrefilledCutoff {
-        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             editor.apply_edit(Edit {
                 line: Some(b"already long".to_vec()),
                 point: Some(12),
@@ -373,7 +402,7 @@ fn pre_input_deferred_prompt_appears_on_next_redisplay() {
     }
 
     impl Hooks for ReplacePrompt {
-        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             self.pre_input_calls += 1;
             self.prompt_replacement_calls += 1;
             editor
@@ -441,7 +470,7 @@ fn pre_input_single_context_binds_edits_and_replaces_prompt_together() {
     }
 
     impl Hooks for CombinedInput {
-        fn pre_input(&mut self, editor: &mut PreInputEditor<'_>) {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             self.calls += 1;
             editor
                 .bind_api()

@@ -1,19 +1,8 @@
 #!/usr/bin/env python3
-"""Measure pre-input-hook binding with pinned GNU Readline 8.3-p6.
+"""Check startup prompt and binding, then measure pre-input with Readline 8.3-p6.
 
-Line-outcome-neutral probe: the C fixture installs ``rl_pre_input_hook`` before
-the first ``readline()`` call. The hook attempts to bind Ctrl-A (0x01) to a
-marker command that inserts ``QQ`` and calls ``rl_set_prompt`` with a new
-prompt. Ctrl-A is beginning-of-line under the default emacs map, a safe no-op
-on an empty line, so the driver's first key is harmless whether or not the
-hook's binding took effect before first dispatch. The driver captures terminal
-bytes after the hook and before input, then types ``ab`` and accepts, recording
-whether the new prompt appeared before the first key or on the first redisplay.
-A ``QQab`` accepted line
-with a command marker shows the binding took effect before first dispatch.
-Missing hook/bind/command/prompt-set markers are recorded as null/false, never
-as a timeout or failure. Only probe setup/linkage/identity errors, PTY
-timeouts, child failures, or missing version/acceptance data fail.
+Startup must show only the new prompt and accept cab for abxc LF.
+Pre-input hook outcomes are observational; missing markers are recorded.
 """
 
 import errno
@@ -83,13 +72,14 @@ def read_optional_hex(report, name):
     return value.decode("ascii")
 
 
-def measure(probe, expected_library, env):
+def measure(probe, expected_library, env, *, startup=False):
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         with selectors.DefaultSelector() as streams:
+            args = [probe, "startup"] if startup else [probe]
             child = subprocess.Popen(
-                [probe], stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
+                args, stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
             )
             os.close(slave)
             slave = -1
@@ -148,30 +138,34 @@ def measure(probe, expected_library, env):
             def feed(data, stage):
                 require(os.write(master, data) == len(data), f"Incomplete PTY input during {stage}")
 
-            wait_until(
-                lambda: b"hook> " in terminal or b"pre-input> " in terminal,
-                "initial prompt",
-            )
-            initial_prompt = bytes(terminal)
-            prompt_update_start = len(terminal)
-            # The hook is called before input. Capture any redisplay caused by
-            # its rl_set_prompt call without waiting on optional hook markers.
-            drain_quiet("pre-input prompt update")
-            pre_input_prompt_stage = bytes(terminal[prompt_update_start:])
-            hook_start = len(terminal)
-            # Safe no-op first key under the normal map (beginning-of-line on
-            # an empty line). Do not wait for any hook/bind/command marker:
-            # absence is the negative outcome to record, not a timeout.
-            feed(b"\x01", "safe no-op first key")
-            drain_quiet("first-key redisplay")
-            hook_stage = bytes(terminal[hook_start:])
+            if startup:
+                wait_until(lambda: b"new> " in terminal or b"old> " in terminal, "initial prompt")
+                initial_prompt = bytes(terminal)
+                feed(b"abxc\n", "startup binding and acceptance")
+            else:
+                wait_until(
+                    lambda: b"hook> " in terminal or b"pre-input> " in terminal,
+                    "initial prompt",
+                )
+                initial_prompt = bytes(terminal)
+                prompt_update_start = len(terminal)
+                # The hook is called before input. Capture any redisplay caused by
+                # its rl_set_prompt call without waiting on optional hook markers.
+                drain_quiet("pre-input prompt update")
+                pre_input_prompt_stage = bytes(terminal[prompt_update_start:])
+                hook_start = len(terminal)
+                # Safe no-op first key under the normal map (beginning-of-line on
+                # an empty line). Do not wait for any hook/bind/command marker:
+                # absence is the negative outcome to record, not a timeout.
+                feed(b"\x01", "safe no-op first key")
+                drain_quiet("first-key redisplay")
+                hook_stage = bytes(terminal[hook_start:])
 
-            continue_start = len(terminal)
-            feed(b"ab\r", "ordinary input and acceptance")
+                continue_start = len(terminal)
+                feed(b"ab\r", "ordinary input and acceptance")
             wait_until(lambda: b"accepted_hex=" in report, "line acceptance")
             child.wait(timeout=STAGE_TIMEOUT)
             drain_quiet("final redisplay")
-            continued_stage = bytes(terminal[continue_start:])
             require(child.returncode == 0, f"Readline probe failed with status {child.returncode}")
     finally:
         # Popen's context manager waits before cleanup can kill a stalled child.
@@ -194,7 +188,6 @@ def measure(probe, expected_library, env):
     require(library_line is not None, "The probe did not report its loaded library")
     loaded_library = Path(os.fsdecode(library_line.partition(b"=")[2])).resolve(strict=True)
     require(loaded_library == expected_library, "The probe did not load the pinned Readline library")
-    require(b"pre_input_installed=1" in lines, "The probe did not install its pre-input hook")
 
     header_line = next((line for line in lines if line.startswith(b"header_version=")), None)
     require(header_line is not None, "The probe did not report its header version")
@@ -203,6 +196,23 @@ def measure(probe, expected_library, env):
     require(header_line.partition(b"=")[2] == b"0x0803", "The probe did not use Readline 8.3 headers")
     require(runtime_line.partition(b"=")[2] == b"0x0803", "The probe did not use Readline 8.3 runtime")
 
+    accepted = read_marker(report_bytes, "accepted_hex")
+    if startup:
+        result = {
+            "initial_prompt_hex": initial_prompt.hex(),
+            "terminal_hex": terminal.hex(),
+            "accepted_hex": accepted,
+        }
+        require(
+            lines.count(b"startup_prompt=0") == lines.count(b"startup_bind=0") == 1
+            and initial_prompt == b"new> " and b"old> " not in terminal
+            and accepted == b"cab".hex(),
+            f"Unexpected startup outcome: {result}, report={report_bytes!r}",
+        )
+        return result
+
+    require(b"pre_input_installed=1" in lines, "The probe did not install its pre-input hook")
+    continued_stage = bytes(terminal[continue_start:])
     # Optional hook/bind/command evidence: missing means the negative
     # outcome, not a failure. Present but malformed still fails.
     hook_calls = read_optional_marker(report_bytes, "hook_called", rb"[0-9]+")
@@ -240,7 +250,7 @@ def measure(probe, expected_library, env):
         "terminal_hex": (
             initial_prompt + pre_input_prompt_stage + hook_stage + continued_stage
         ).hex(),
-        "accepted_hex": read_marker(report_bytes, "accepted_hex"),
+        "accepted_hex": accepted,
         "header_version": header_line.partition(b"=")[2].decode("ascii"),
         "runtime_version": runtime_line.partition(b"=")[2].decode("ascii"),
         "loaded_library_path_check": "exact-cache-realpath",
@@ -294,7 +304,10 @@ def main():
             timeout=15,
             env=env,
         )
-        result = measure(probe, library.resolve(strict=True), env)
+        expected = library.resolve(strict=True)
+        startup = measure(probe, expected, env, startup=True)
+        result = measure(probe, expected, env)
+        result["startup"] = startup
 
     result.update({
         "readline_release": "8.3",

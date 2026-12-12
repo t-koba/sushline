@@ -1,19 +1,7 @@
-/* Line-outcome-neutral pre-input-hook probe for pinned GNU Readline 8.3.
- *
- * The probe installs rl_pre_input_hook before the first readline() call.
- * The hook attempts to bind Ctrl-A (0x01) to marker_command and changes the
- * active prompt with rl_set_prompt. Ctrl-A is beginning-of-line under the
- * default emacs map, a safe no-op on an empty line, so a first keystroke of
- * Ctrl-A is harmless when the binding has not
- * taken effect before first dispatch. When the binding has taken effect,
- * the same keystroke dispatches marker_command, which inserts "QQ".
- *
- * The C probe itself never fails on a missing hook, bind, command, or
- * prompt-set outcome: it always reports library identity and versions,
- * optionally reports hook/bind/command/prompt markers when they occur, and
- * always reports the accepted line. The Python driver treats those markers
- * as optional evidence and fails only on setup, linkage, identity, PTY,
- * child, or required version/acceptance capture problems.
+/* Startup replaces the first prompt and binds x to beginning-of-line.
+ * In the separate pre-input case, Ctrl-A is harmless on an empty line
+ * unless the hook binds it to the QQ marker. The driver records that
+ * case without requiring a particular binding or redisplay outcome.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -63,7 +51,15 @@ static int pre_input(void) {
     return 0;
 }
 
-int main(void) {
+static int startup(void) {
+    int prompt = rl_set_prompt("new> ");
+    int bound = rl_bind_key('x', rl_beg_of_line);
+    fprintf(stderr, "startup_prompt=%d\nstartup_bind=%d\n", prompt, bound);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    (void)argv;
     Dl_info library;
     if (rl_readline_version != RL_READLINE_VERSION ||
         !dladdr((void *)readline, &library)) {
@@ -75,11 +71,16 @@ int main(void) {
     fprintf(stderr, "runtime_version=0x%04x\n", rl_readline_version);
     fflush(stderr);
 
-    rl_pre_input_hook = pre_input;
-    fputs("pre_input_installed=1\n", stderr);
-    fflush(stderr);
-
-    char *line = readline("hook> ");
+    char *line;
+    if (argc == 2) {
+        rl_startup_hook = startup;
+        line = readline("old> ");
+    } else {
+        rl_pre_input_hook = pre_input;
+        fputs("pre_input_installed=1\n", stderr);
+        fflush(stderr);
+        line = readline("hook> ");
+    }
     if (!line) {
         fputs("readline returned no accepted line\n", stderr);
         return EXIT_FAILURE;

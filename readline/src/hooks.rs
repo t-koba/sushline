@@ -604,54 +604,26 @@ impl ActiveReadConfiguration<'_> {
     }
 }
 
-/// Mutable startup context for [`Hooks::pre_prompt`].
-///
-/// The hook calls [`Self::apply_edit`] to queue initial line edits. The editor
-/// applies them through the editor-owned undo and mark path before the first
-/// render. The context exposes no terminal, editor internals, configuration,
-/// or prompt replacement.
-pub struct PrePromptEditor {
-    pub(crate) edits: Vec<Edit>,
-}
-
-impl PrePromptEditor {
-    /// Queue one initial [`Edit`] to set the line bytes, point, and/or mark.
-    pub fn apply_edit(&mut self, edit: Edit) {
-        self.edits.push(edit);
-    }
-}
-
-/// Mutable startup context for [`Hooks::pre_input`].
-///
-/// The hook calls [`Self::apply_edit`] to queue an initial line edit,
-/// [`Self::set_prompt`] to store a deferred prompt replacement,
-/// [`Self::set_exact_byte_count_limit`] to set a per-read raw-byte cutoff,
-/// [`Self::bind_api`] for binding, keymap-target, and inputrc-variable
-/// configuration, and [`Self::select_keymap`] to select the active dispatch
-/// map (the `rl_set_keymap` outcome). In configured Emacs mode the selection
-/// remains current for later reads, as in GNU Readline; vi mode starts each
-/// read in the insertion map. Binding through [`Self::bind_api`] only changes
-/// where later bindings land and does not change dispatch; only
-/// [`Self::select_keymap`] changes which map handles the first key. The
-/// context exposes no terminal or editor internals.
-pub struct PreInputEditor<'a> {
+/// Startup operations shared by [`Hooks::pre_prompt`] and [`Hooks::pre_input`].
+/// Configuration takes effect before the next stage of the read. Neither hook
+/// exposes the terminal, line-state inspection, or the full editor.
+pub struct StartupEditor<'a> {
     pub(crate) edits: Vec<Edit>,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) byte_count_limit: &'a mut Option<ByteCountLimit>,
     pub(crate) runtime: ActiveReadConfiguration<'a>,
 }
 
-impl<'a> PreInputEditor<'a> {
-    /// Queue one [`Edit`] to apply as an editor-owned undo group after the
-    /// prompt is shown. The editor redisplays the line when at least one edit
-    /// was queued.
+impl<'a> StartupEditor<'a> {
+    /// Queue a line, point or mark change as one undo group. Edits apply
+    /// when the hook returns, before the initial render or a pre-input redraw.
     pub fn apply_edit(&mut self, edit: Edit) {
         self.edits.push(edit);
     }
 
-    /// Store a deferred prompt replacement without forcing an immediate
-    /// redraw. An accompanying edit redisplays with the replacement,
-    /// otherwise it appears on the next normal redraw.
+    /// Replace the prompt for the first render in [`Hooks::pre_prompt`].
+    /// In [`Hooks::pre_input`], the replacement appears with a queued edit
+    /// or on the next normal redraw.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
     }
@@ -864,36 +836,14 @@ pub trait Hooks {
     ) {
     }
 
-    /// Initializes the line before the editor renders its initial prompt.
-    ///
-    /// Called once for each new read after editor state is initialized and
-    /// before the first prompt render. Call [`PrePromptEditor::apply_edit`] to
-    /// queue an [`Edit`]; the editor applies it through the editor-owned undo
-    /// and mark path and the initial render shows that state. This does not
-    /// grant terminal access. Doing nothing preserves the initial line.
-    fn pre_prompt(&mut self, _editor: &mut PrePromptEditor) {}
+    /// Runs once after state initialization. The first render includes any
+    /// prompt replacement and edits, without showing the original prompt first.
+    /// In already-prompted mode the caller has already displayed that prompt.
+    fn pre_prompt(&mut self, _editor: &mut StartupEditor<'_>) {}
 
-    /// Initializes the line after its prompt is shown and before input is read.
-    ///
-    /// Called once for each new read, before pending keyboard-macro replay or
-    /// terminal input. The single [`PreInputEditor`] context exposes the
-    /// operations valid at this moment: [`PreInputEditor::bind_api`] configures
-    /// bindings, keymap targets, and inputrc variables;
-    /// [`PreInputEditor::select_keymap`] selects the active dispatch map
-    /// (the `rl_set_keymap` outcome, unlike keymap-targeted binding; in
-    /// Emacs mode it remains current for later reads, while vi mode starts
-    /// each read in the insertion map);
-    /// [`PreInputEditor::set_exact_byte_count_limit`] sets the exact raw-byte
-    /// cutoff for this read; [`PreInputEditor::apply_edit`] queues one
-    /// editor-owned undo group; and [`PreInputEditor::set_prompt`] stores a
-    /// deferred prompt replacement. It exposes neither the full editor nor
-    /// terminal access or line-state inspection. Configuration updates apply
-    /// before pending macro replay and terminal input dispatch. A queued edit
-    /// redisplays the line; an accompanying edit redisplays with the replacement
-    /// prompt, otherwise the replacement becomes visible on the next normal
-    /// redraw (typically the first key). Doing nothing preserves the initial
-    /// line and prompt.
-    fn pre_input(&mut self, _editor: &mut PreInputEditor<'_>) {}
+    /// Runs once after the prompt is shown, before macro replay or terminal
+    /// input. Edits trigger redisplay; a prompt replacement alone does not.
+    fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {}
 
     /// Performs application-owned whole-line expansion when `shell-expand-line`
     /// reaches its expansion stage during command dispatch.

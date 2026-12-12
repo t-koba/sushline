@@ -302,26 +302,22 @@ editor still owns redisplay and terminal modes.
 
 ### Startup and command hook contexts
 
-`Hooks::pre_prompt` runs once per read after editor state is initialized and
-before the initial prompt render. It receives a `PrePromptEditor`; call
-`apply_edit` to queue an initial line, point, or mark change for the first
-render. In already-prompted mode, the caller has displayed the prompt before
-this hook runs.
+Both startup hooks receive `&mut StartupEditor<'_>` once per read:
 
-`Hooks::pre_input` runs once after the prompt is shown and before pending macro
-replay or terminal input. Its single `PreInputEditor` context combines the
-capabilities valid at that moment: `bind_api()` configures bindings, keymap
-targets, and inputrc variables, `select_keymap()` selects the active dispatch
-map (the `rl_set_keymap` outcome; in Emacs mode it stays current for later
-reads, while vi mode starts each read in the insertion map), `apply_edit()`
-queues an editor-owned line change, `set_exact_byte_count_limit()` sets an exact
-per-read raw-byte cutoff, and `set_prompt()` stores a deferred replacement.
-Binding through `bind_api()` only chooses where later bindings land, while
-`select_keymap()` changes which map handles the first key; keymap-targeted
-binding without selection never changes dispatch. Configuration is finalized
-before replay and input. A queued edit triggers redisplay with the replacement
-prompt; without an edit, the replacement appears on the next normal redraw.
-Neither startup context exposes the terminal or editor internals.
+- `Hooks::pre_prompt` runs after initialization. `set_prompt` and `apply_edit`
+  determine the first display, so the original prompt never flashes on screen.
+  In already-prompted mode the caller has already printed the original prompt.
+- `Hooks::pre_input` runs after the prompt is visible but before pending macro
+  replay or terminal input. An edit triggers redisplay with any replacement
+  prompt. A prompt change alone waits for the next normal redraw.
+
+Each `apply_edit` queues one undo group for line, point or mark changes.
+Either hook can set an exact per-read raw-byte cutoff with
+`set_exact_byte_count_limit` and configure bindings, keymap targets and inputrc
+variables with `bind_api`. Targeting a map for binding does not change dispatch:
+use `select_keymap` to choose the map that handles the first key. Emacs mode
+retains the selection across reads; vi mode starts each read in the insertion
+map. Neither hook exposes the terminal or editor internals.
 
 During command dispatch, `Hooks::on_command` and `Hooks::on_command_key` receive
 a read-only `CommandContext` and a `CommandEditor` for ordered editor-owned

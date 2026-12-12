@@ -1,3 +1,4 @@
+- Readline: Update both `Hooks::pre_prompt` and `Hooks::pre_input` implementations to take `&mut StartupEditor<'_>`. Both can now configure bindings, select the keymap, set the byte cutoff, edit the line and replace the prompt. Use `pre_prompt` to show the replacement from the first render.
 - Readline: Keep the failed search prompt and cursor on the last match after deleting the final query character, even when repeating or reversing an empty search with no previous query.
 - Readline: Pass host-supplied resize dimensions to redisplay callbacks even when the terminal backend still reports the old size.
 - Readline: Keep the last displayed match, its undo history and its position in history when a longer incremental search fails and you resume editing with Ctrl-J or Esc followed by Q.

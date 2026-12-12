@@ -326,8 +326,8 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         read.finish(result, hooks)
     }
 
-    /// Enter raw mode, run [`Hooks::pre_prompt`] with a `PrePromptEditor`, draw the
-    /// prompt, then run [`Hooks::pre_input`] once with a `PreInputEditor`. Use
+    /// Enter raw mode, run [`Hooks::pre_prompt`], draw the
+    /// prompt, then run [`Hooks::pre_input`] once. Both receive a `StartupEditor`. Use
     /// [`Editor::start_read_line_already_prompted`] when the caller has already
     /// displayed the prompt.
     ///
@@ -411,6 +411,33 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         })
     }
 
+    // Return whether the hook requires a render at this stage.
+    fn run_startup_hook(
+        &mut self,
+        state: &mut EditorState,
+        defer_prompt: bool,
+        hook: impl FnOnce(&mut crate::StartupEditor<'_>),
+    ) -> Result<bool, ReadlineError> {
+        let history_before = (self.history.len(), self.variables.history_size_limit());
+        let mut startup = crate::StartupEditor {
+            edits: Vec::new(),
+            prompt: None,
+            byte_count_limit: &mut state.byte_count_limit,
+            runtime: self.active_read_configuration(),
+        };
+        hook(&mut startup);
+        let crate::StartupEditor { edits, prompt, .. } = startup;
+        self.finish_active_configuration(state, history_before)?;
+        let render = !edits.is_empty() || (!defer_prompt && prompt.is_some());
+        if let Some(prompt) = prompt {
+            state.prompt = prompt;
+        }
+        for edit in edits {
+            crate::command::apply_edit(state, edit);
+        }
+        Ok(render)
+    }
+
     fn begin_read(
         &mut self,
         prompt: Prompt,
@@ -444,42 +471,15 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             editor.report_inputrc_diagnostics(None)?;
             false
         };
-        let mut pre_prompt_editor = crate::PrePromptEditor { edits: Vec::new() };
-        hooks.pre_prompt(&mut pre_prompt_editor);
-        let has_pre_prompt_edit = !pre_prompt_editor.edits.is_empty();
-        for edit in std::mem::take(&mut pre_prompt_editor.edits) {
-            crate::command::apply_edit(&mut state, edit);
-        }
+        let changed = editor.run_startup_hook(&mut state, false, |ctx| hooks.pre_prompt(ctx))?;
         if !already_prompted
-            || has_pre_prompt_edit
+            || changed
             || !state.buffer.as_bytes().is_empty()
             || diagnostics_on_terminal
         {
             editor.render(&mut state)?;
         }
-        let history_before = (editor.history.len(), editor.variables.history_size_limit());
-        let (pre_input_edits, prompt_replacement) = {
-            let configuration = editor.active_read_configuration();
-            let mut pre_input_editor = crate::PreInputEditor {
-                edits: Vec::new(),
-                prompt: None,
-                byte_count_limit: &mut state.byte_count_limit,
-                runtime: configuration,
-            };
-            hooks.pre_input(&mut pre_input_editor);
-            let edits = std::mem::take(&mut pre_input_editor.edits);
-            let prompt = pre_input_editor.prompt.take();
-            drop(pre_input_editor);
-            (edits, prompt)
-        };
-        editor.finish_active_configuration(&mut state, history_before)?;
-        if let Some(replacement) = prompt_replacement {
-            state.prompt = replacement;
-        }
-        if !pre_input_edits.is_empty() {
-            for edit in pre_input_edits {
-                crate::command::apply_edit(&mut state, edit);
-            }
+        if editor.run_startup_hook(&mut state, true, |ctx| hooks.pre_input(ctx))? {
             editor.render(&mut state)?;
         }
         let mut read = ActiveRead {

@@ -18960,6 +18960,19 @@ fn bash_readline_and_sushline_delete_unmatched_search_query() {
     }
 }
 
+#[test]
+fn search_delete_to_empty_marks_the_retained_match_failed() {
+    require_oracle_host();
+    if !host_carries_measured_release() {
+        return;
+    }
+    let row = "(failed reverse-i-search)`': abc";
+    for (editor, output) in named_query_outputs(b"\x12a\x7f", "", &["alpha", "abc"], row) {
+        assert_screen_row(editor, &output, row);
+        assert_eq!(bell_count(&output), 2, "{editor}: {output:?}");
+    }
+}
+
 /// Deleting a failed extension back to a shorter query reproduces GNU's
 /// stale-search-line behavior: the re-search first probes the query at offset
 /// zero of the exhausted oldest entry, then steps below the retained match.

@@ -1808,6 +1808,7 @@ where
             ignore_case,
             locale_lowercase.as_ref(),
         );
+        search.prompt_failed = search.match_line.is_none() && (!repeat || !search.query.is_empty());
         // A failed query edit leaves the last displayed match in the buffer;
         // accept and termination keep it. The query prompt still reports the
         // failure, and Ctrl-G restores the original line independently.
@@ -2172,7 +2173,7 @@ where
                 .search
                 .reverse_search
                 .as_ref()
-                .is_some_and(|search| search.nul_failed)
+                .is_some_and(|search| search.prompt_failed)
             {
                 self.ding()?;
             }
@@ -2205,7 +2206,7 @@ where
                 .search
                 .reverse_search
                 .as_ref()
-                .is_some_and(|search| search.nul_failed);
+                .is_some_and(|search| search.prompt_failed);
             // GNU rings once for each of these frozen query-editing control
             // bytes unless the NUL freeze itself already failed and rang. C-r
             // rings in either case.
@@ -2273,7 +2274,7 @@ where
                     search.match_offset.unwrap_or(0) + search.query.len() != line.len()
                 });
             search.nul_pending = true;
-            search.nul_failed = failed;
+            search.prompt_failed = failed;
             state.search.reverse_search = Some(search);
             state.input.changed_display = true;
             if failed {
@@ -2375,6 +2376,7 @@ where
                 if !has_separator {
                     let no_match = search.match_line.is_none();
                     search.query.clear();
+                    search.prompt_failed = false;
                     self.ding()?;
                     if no_match {
                         self.ding()?;

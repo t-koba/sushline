@@ -1108,11 +1108,7 @@ fn active_search_prompt(state: &EditorState) -> Option<(String, usize)> {
         SearchDirection::Backward => "reverse-i-search",
         SearchDirection::Forward => "i-search",
     };
-    let failed = if search.query.is_empty() || (search.match_line.is_some() && !search.nul_failed) {
-        ""
-    } else {
-        "failed "
-    };
+    let failed = if search.prompt_failed { "failed " } else { "" };
     let prefix = format!("({failed}{direction})");
     // The backtick separating the prefix from the query occupies one cell,
     // so the first query byte is drawn one column past the prefix.

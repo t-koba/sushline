@@ -48,9 +48,9 @@ pub(crate) struct ReverseSearchState {
     /// NUL (set-mark) froze the query: later printable, quoted and control
     /// query-editing bytes are ignored.
     pub(crate) nul_pending: bool,
-    /// The frozen search was marked failed, so ignored printable and quoted
-    /// literal bytes ring the bell.
-    pub(crate) nul_failed: bool,
+    /// An unsuccessful query edit (even deletion to empty) or failed NUL
+    /// freeze marks the prompt failed. A fresh empty search starts clear.
+    pub(crate) prompt_failed: bool,
     /// A multi-word Ctrl-W kept the query and a selected match; accepting a
     /// later failing query keeps the displayed line instead of restoring the
     /// pre-search line.
@@ -1159,7 +1159,7 @@ mod tests {
             original_undo: UndoState::default(),
             exclude_cursor: false,
             nul_pending: false,
-            nul_failed: false,
+            prompt_failed: false,
             retain_match_on_failure: false,
             retain_failed_query_line: false,
             failed_search_line: None,
@@ -1188,7 +1188,7 @@ mod tests {
             original_undo: UndoState::default(),
             exclude_cursor,
             nul_pending: false,
-            nul_failed: false,
+            prompt_failed: false,
             retain_match_on_failure: false,
             retain_failed_query_line: false,
             failed_search_line: None,

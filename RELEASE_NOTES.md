@@ -1,3 +1,4 @@
+- Readline: Unquoted NUL ends incremental search in the C locale or with `byte-oriented` enabled. In UTF-8 character mode, a search terminator after NUL resumes editing at the start of the line if the freeze failed, or at the match if it succeeded.
 - Readline: Update both `Hooks::pre_prompt` and `Hooks::pre_input` implementations to take `&mut StartupEditor<'_>`. Both can now configure bindings, select the keymap, set the byte cutoff, edit the line and replace the prompt. Use `pre_prompt` to show the replacement from the first render.
 - Readline: Keep the failed search prompt and cursor on the last match after deleting the final query character, even when repeating or reversing an empty search with no previous query.
 - Readline: Pass host-supplied resize dimensions to redisplay callbacks even when the terminal backend still reports the old size.

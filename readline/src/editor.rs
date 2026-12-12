@@ -1196,7 +1196,16 @@ where
         true
     }
 
+    pub(crate) fn multibyte_isearch(&self) -> bool {
+        self.variables.utf8_locale() && !self.variables.is_on("byte-oriented")
+    }
+
     pub(crate) fn is_isearch_terminator(&self, bytes: &[u8]) -> bool {
+        // Bytewise search recognizes the terminating NUL of even the
+        // default terminator string. Multibyte search freezes instead.
+        if bytes == [0] {
+            return !self.multibyte_isearch();
+        }
         let terminators = self
             .variables
             .get_bytes("isearch-terminators")

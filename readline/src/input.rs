@@ -1661,8 +1661,7 @@ where
                 .reverse_search
                 .as_ref()
                 .is_some_and(|search| search.nul_pending)
-            || self.variables.is_on("byte-oriented")
-            || !self.variables.utf8_locale()
+            || !self.multibyte_isearch()
         {
             return self.handle_reverse_search_single(state, KeyBytes::new(bytes), hooks);
         }
@@ -1718,10 +1717,7 @@ where
                 continue;
             }
             let suffix = &bytes[pos..];
-            if !self.variables.is_on("byte-oriented")
-                && self.variables.utf8_locale()
-                && first_unit_len(suffix) > 1
-            {
+            if self.multibyte_isearch() && first_unit_len(suffix) > 1 {
                 // Match split reads: a UTF-8 query byte group is one
                 // extension, not several failing invalid-byte queries.
                 let pending = state.input.pending_char_bytes.clone();
@@ -1838,7 +1834,7 @@ where
         state: &mut EditorState,
         search: &ReverseSearchState,
         keep_failed_display: bool,
-        nul_frozen: bool,
+        reset_point: bool,
     ) {
         let keep_match = keep_search_match(search, !search.query.is_empty());
         // Ctrl-U and frozen searches keep the display even without a match.
@@ -1848,9 +1844,7 @@ where
             search.original_line.clone()
         };
         let mut buffer = LineBuffer::from_bytes(accepted);
-        if nul_frozen && !search.query.is_empty() {
-            // A frozen nonempty search leaves point at the start of the
-            // established line; an empty query keeps the pre-search point.
+        if reset_point && !search.query.is_empty() {
             buffer.set_point(0);
         } else if search.query.is_empty() {
             buffer.set_point(search.original_point.min(buffer.len_chars()));
@@ -2152,7 +2146,7 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let bytes = input.as_slice();
-        // An unquoted NUL freezes the query: after the freeze, following
+        // In multibyte mode an unquoted NUL freezes the query: after the freeze, following
         // query-editing input is ignored, whether printable, quoted or
         // control. Accept, abort, Ctrl-C, Ctrl-U and configured isearch
         // terminators keep their normal paths. The measured cursor commands
@@ -2259,13 +2253,13 @@ where
             state.search.quoted_pending = true;
             return Ok(EditorOutcome::Continue);
         }
-        // NUL is set-mark in the default keymap. Inside a search GNU leaves
+        // In multibyte mode NUL is not a terminator. GNU leaves
         // the query and the selected match in place and freezes the query.
         // The measured freeze is failed when a nonempty query has no match or
         // its selected match ends before the line does; a match reaching the
         // end of the line succeeds even if it starts at an interior column or
         // other occurrences exist. An empty query never fails.
-        if bytes == [0x00] {
+        if bytes == [0x00] && !self.is_isearch_terminator(bytes) {
             let Some(mut search) = state.search.reverse_search.take() else {
                 return Ok(EditorOutcome::Continue);
             };
@@ -2303,7 +2297,11 @@ where
                 // C-J + `!` yields `draft!`, while the same query from a
                 // history line yields `!beta`). The history cursor stays on
                 // the match so a later `n`/`N` steps past it.
-                self.restore_isearch_line_for_editing(state, &search, false, false);
+                // A failed freeze retains the selected line and its history
+                // ownership, but not the match offset. A successful freeze
+                // resumes at the match, even for an interior start.
+                let reset_point = search.nul_pending && search.prompt_failed;
+                self.restore_isearch_line_for_editing(state, &search, false, reset_point);
                 // Emacs already belled per failed query keystroke.
                 if search.match_line.is_none() && !search.query.is_empty() && search.exclude_cursor
                 {

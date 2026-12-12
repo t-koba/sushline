@@ -4039,30 +4039,35 @@ fn bash_and_sushline_pin_nul_before_custom_isearch_terminator() {
     require_oracle_host();
     assert!(c_utf8_locale_available(), "search controls require C.UTF-8");
     let history = ["abcdef"];
-    let inputrc = "set isearch-terminators @";
-    // Without NUL, both editors consume @ and insert X at the match.
-    // With NUL, Bash in C inserts both bytes; in UTF-8 it inserts X at
-    // point zero. Sushline rings but keeps point at the match in both.
-    let control = b"\x12cd@X\r".as_slice();
-    let nul = b"\x12cd\x00@X\r".as_slice();
-    for (locale, keys, bash, sushline) in [
-        ("C", control, ("abXcdef", 0), ("abXcdef", 0)),
-        ("C", nul, ("ab@Xcdef", 0), ("abXcdef", 1)),
-        ("C.UTF-8", control, ("abXcdef", 0), ("abXcdef", 0)),
-        ("C.UTF-8", nul, ("Xabcdef", 1), ("abXcdef", 1)),
+    let at = "set isearch-terminators @";
+    let z = "set isearch-terminators z";
+    // Bytewise NUL ends search before the next key. In multibyte mode
+    // `cd` freezes with failure, while `ef` reaches the end of the line.
+    for (locale, inputrc, keys, expected) in [
+        ("C", at, b"\x12cd@X\r".as_slice(), ("abXcdef", 0)),
+        ("C.UTF-8", at, b"\x12cd@X\r", ("abXcdef", 0)),
+        ("C", at, b"\x12cd\x00@X\r", ("ab@Xcdef", 0)),
+        ("C.UTF-8", at, b"\x12cd\x00@X\r", ("Xabcdef", 1)),
+        ("C", "", b"\x12cd\x00X\r", ("abXcdef", 0)),
+        ("C.UTF-8", "", b"\x12cd\x00\nX\r", ("Xabcdef", 1)),
+        ("C.UTF-8", z, b"\x12ef\x00zX\r", ("abcdXef", 0)),
+        (
+            "C.UTF-8",
+            "set byte-oriented on",
+            b"\x12ef\x00zX\r",
+            ("abcdzXef", 0),
+        ),
     ] {
         let env = [("LC_ALL", locale)];
-        for (editor, expected, output) in [
+        for (editor, output) in [
             (
                 "bash",
-                bash,
                 run_bash_readline_with_inputrc_file_and_history_and_env(
                     keys, inputrc, &history, &env,
                 ),
             ),
             (
                 "sushline",
-                sushline,
                 run_sushline_harness_with_inputrc_and_history_and_env(
                     keys, inputrc, &history, &env,
                 ),

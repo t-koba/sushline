@@ -303,6 +303,10 @@ fn exercise_native_console_lifecycle(console: &TestConsole) {
             },
         },
     ]);
+    assert_eq!(
+        terminal.read_event(Some(Duration::ZERO)).unwrap(),
+        TerminalEvent::Wakeup
+    );
     let timeout = Some(Duration::from_secs(1));
     assert_eq!(
         terminal.read_event(timeout).unwrap(),

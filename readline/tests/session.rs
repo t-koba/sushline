@@ -3279,6 +3279,28 @@ fn session_polls_idle_hooks_at_the_interval_sampled_after_startup() {
 }
 
 #[test]
+fn startup_can_disable_initial_zero_idle_interval() {
+    struct Disabled;
+    impl Hooks for Disabled {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::ZERO)
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.set_event_hook_interval(None);
+        }
+        fn event_hook(&mut self, _: &mut EventEditor<'_>) {
+            panic!("startup disabled idle callbacks");
+        }
+    }
+    let mut editor = editor(24);
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut Disabled)
+        .unwrap();
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(read.poll(&mut Disabled).unwrap(), Poll::Pending);
+}
+
+#[test]
 fn zero_idle_polls_once_per_call_and_restores_terminal() {
     struct Idle(usize);
     impl Hooks for Idle {

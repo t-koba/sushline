@@ -1166,8 +1166,9 @@ queued input, host-fed input and tails delivered on a later read. Empty byte
 events, timeouts, wakeups and internal macro replay do not trigger it.
 The hook can inspect the entry snapshot, configure dispatch and queue edits
 before the first byte. It cannot consume or replace input, report readiness,
-perform direct terminal I/O, request acceptance, change the cutoff or pause
-for completion. Edits reaching the existing cutoff leave unused bytes for the
+perform direct terminal I/O, request acceptance or pause for completion; an
+exact byte cutoff queues in operation order like other `HookEditor`
+operations. Edits reaching the existing cutoff leave unused bytes for the
 next read, respecting suspended continuations. `queue_input` follows buffered
 bytes and cannot extend the startup deadline exception.
 

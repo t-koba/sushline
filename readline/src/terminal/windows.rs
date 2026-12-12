@@ -239,7 +239,8 @@ impl Console {
                 _ => {} // Key-up, mouse, menu and focus records are not editor input.
             }
             if timeout.is_some_and(|d| start.elapsed() >= d) {
-                return Ok(TerminalEvent::Timeout);
+                // An ignored record says nothing about readiness behind it.
+                return Ok(TerminalEvent::Wakeup);
             }
         }
     }

@@ -1002,7 +1002,7 @@ fn idle_queued_input_runs_in_the_same_poll_unless_accepted() {
     struct Stuff(bool);
     impl Hooks for Stuff {
         fn event_hook_interval(&self) -> Option<Duration> {
-            Some(Duration::from_millis(1))
+            Some(Duration::ZERO)
         }
         fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
             assert_eq!(editor.snapshot().line, b"B");
@@ -1019,7 +1019,7 @@ fn idle_queued_input_runs_in_the_same_poll_unless_accepted() {
         let mut hooks = Stuff(accept);
         let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
         assert_eq!(read.feed(bytes(b"B"), &mut hooks).unwrap(), Poll::Pending);
-        std::thread::sleep(read.next_timeout().unwrap());
+        assert_eq!(read.next_timeout(), Some(Duration::ZERO));
         let expected: &[u8] = if accept { b"B" } else { b">BI" };
         assert_eq!(
             read.poll(&mut hooks).unwrap(),
@@ -3279,18 +3279,43 @@ fn session_polls_idle_hooks_at_the_interval_sampled_after_startup() {
 }
 
 #[test]
-fn zero_idle_hook_interval_is_invalid_and_restores_terminal() {
-    struct ZeroInterval;
-    impl Hooks for ZeroInterval {
+fn zero_idle_polls_once_per_call_and_restores_terminal() {
+    struct Idle(usize);
+    impl Hooks for Idle {
         fn event_hook_interval(&self) -> Option<Duration> {
             Some(Duration::ZERO)
         }
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            self.0 += 1;
+            assert!(self.0 <= 2);
+            if self.0 == 2 {
+                assert_eq!(editor.set_event_hook_interval(None), Some(Duration::ZERO));
+                assert_eq!(editor.event_hook_interval(), None);
+            }
+        }
+        fn input_available_hook(&mut self, editor: &mut HookEditor<'_>) {
+            assert_eq!(editor.set_event_hook_interval(Some(Duration::ZERO)), None);
+        }
     }
     let mut editor = editor(24);
-    assert!(matches!(
-        editor.start_read_line(Prompt::new("> "), &mut ZeroInterval),
-        Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
-    ));
+    let mut hooks = Idle(0);
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    for tick in 1..=2 {
+        assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+        assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+        assert_eq!(hooks.0, tick);
+    }
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(read.feed(bytes(b"x"), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+    read.set_deadline(Some(Instant::now())).unwrap();
+    assert_eq!(
+        read.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::TimedOut)
+    );
+    drop(read);
     assert!(editor.terminal().out.ends_with("\r\n"));
     assert_eq!(editor.terminal().restores, 1);
 }
@@ -3943,7 +3968,7 @@ fn hook_display_controls_leave_completion_in_front() {
     struct Tick(usize);
     impl Hooks for Tick {
         fn event_hook_interval(&self) -> Option<Duration> {
-            Some(Duration::from_millis(1))
+            Some(Duration::ZERO)
         }
         fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
             self.0 += 1;
@@ -3965,7 +3990,7 @@ fn hook_display_controls_leave_completion_in_front() {
             Poll::Pending
         );
         output.lock().unwrap().clear();
-        std::thread::sleep(read.next_timeout().unwrap());
+        assert_eq!(read.next_timeout(), Some(Duration::ZERO));
         assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
         assert!(output.lock().unwrap().is_empty());
     }

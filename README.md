@@ -298,9 +298,13 @@ uses the resulting bytes and finishes the blocking read or returns `Poll::Ready`
 from that same session poll unless the tick suspends for completion input. A notification-only implementation can ignore
 the argument; it does not cause a redraw.
 
-The editor samples the interval once per read, after startup finishes or pauses
-for a completion dialog. The default `None` adds no wakeups;
-`Some(Duration::ZERO)` fails with `InvalidInput`. Blocking reads wake for idle
+The editor samples the initial interval once per read, after startup finishes
+or pauses for a completion dialog. Both `HookEditor` and `CommandEditor`
+(including `on_command_key`) let you inspect `editor.event_hook_interval()`
+and call `editor.set_event_hook_interval(Some(Duration::from_millis(30)))`
+to back off, saving the returned previous value. A startup override wins over
+the initial sample. `None` disables ticks (the default). `Some(Duration::ZERO)`
+polls without sleeping and can consume a CPU if left enabled. Blocking reads wake for idle
 ticks even without a line deadline. In a session, use `next_timeout()` to
 schedule `poll`; feed ready terminal events before polling the timer. The
 editor handles queued input, signals, and expired deadlines before running an

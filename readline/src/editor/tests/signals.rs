@@ -641,13 +641,27 @@ fn ctrl_c_byte_aborts_reverse_search_before_the_next_key() {
 fn idle_interval_counts_completion_replay_but_not_callback_time() {
     use std::cell::Cell;
 
+    const INITIAL: Duration = Duration::from_millis(20);
+    const BACKOFF: Duration = Duration::from_millis(30);
     struct SlowListing<'a>(&'a Cell<Instant>);
     impl Hooks for SlowListing<'_> {
         fn event_hook_interval(&self) -> Option<Duration> {
-            Some(Duration::from_millis(10))
+            Some(INITIAL)
         }
 
         fn event_hook(&mut self, editor: &mut crate::EventEditor<'_>) {
+            if editor.event_hook_interval() == Some(INITIAL) {
+                assert_eq!(
+                    editor.set_event_hook_interval(Some(Duration::ZERO)),
+                    Some(INITIAL)
+                );
+                return;
+            }
+            assert_eq!(editor.snapshot().line, b"x");
+            assert_eq!(
+                editor.set_event_hook_interval(Some(BACKOFF)),
+                Some(Duration::ZERO)
+            );
             self.0.set(self.0.get() + Duration::from_millis(3));
             editor.list_completions();
         }
@@ -664,18 +678,24 @@ fn idle_interval_counts_completion_replay_but_not_callback_time() {
 
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Timeout,
+        TerminalEvent::Bytes(b"x".to_vec()),
+        TerminalEvent::Timeout,
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
     let start = Instant::now();
-    let now = Cell::new(start + Duration::from_millis(10));
+    let now = Cell::new(start + INITIAL);
     let mut hooks = SlowListing(&now);
     let mut initial = Some(start);
     let clock = || initial.take().unwrap_or_else(|| now.get());
     line.read_line_with_clock(Prompt::new("> "), &mut hooks, clock)
         .unwrap();
     assert_eq!(
-        line.terminal.read_timeouts[1],
-        Some(Duration::from_millis(6))
+        &line.terminal.read_timeouts[1..],
+        &[
+            Some(Duration::ZERO),
+            Some(Duration::ZERO),
+            Some(Duration::from_millis(26))
+        ]
     );
 }

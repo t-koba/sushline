@@ -494,7 +494,13 @@ through `Hooks::check_signals`.
 Both read drivers use `ActiveRead` for queued work, editor deadlines, and
 hook dispatch. Blocking reads fold the optional idle interval into the
 backend wait; session hosts supply events and schedule their own poll using
-the same timer state. Key and line expiration notify before fallback or
+the same timer state. Each read samples its initial cadence after startup;
+an explicit startup setting (including disabled) takes precedence. Hook
+changes are visible before replay. Idle return resets the timer using the
+read clock before replay; other interval changes rearm at scheduling time.
+Suspension and draft restoration do not rewind it. Zero still requires a
+backend readiness check or a host poll, with at most one tick per poll.
+Key and line expiration notify before fallback or
 completion; terminal and application signals other than SIGINT replay hook
 operations before handling. Signal cleanup and redelivery or application of
 resize dimensions precede propagation of a replay error. Idle callbacks run only after ready work and do not expire editor

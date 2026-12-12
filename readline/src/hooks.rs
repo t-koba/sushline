@@ -151,14 +151,16 @@ pub struct CommandContext<'a> {
 /// Configuration accessors ([`Self::bind_api`], [`Self::bind_api_for_keymap`],
 /// [`Self::variables`], [`Self::variables_mut`], [`Self::load_inputrc_str`],
 /// [`Self::load_inputrc_file`], [`Self::select_keymap`],
-/// [`Self::set_redisplay_callback`], [`Self::clear_redisplay_callback`])
+/// [`Self::set_event_hook_interval`], [`Self::set_redisplay_callback`],
+/// [`Self::clear_redisplay_callback`])
 /// act synchronously on the editor's runtime configuration while the hook
 /// runs; the normal post-command redraw observes them. Queued edit and output
 /// operations keep their existing order.
 pub struct CommandEditor<'a> {
     pub(crate) operations: Vec<CommandOperation>,
-    pub(crate) invocation_key: Vec<u8>,
-    pub(crate) runtime: Option<ActiveReadConfiguration<'a>>,
+    pub(crate) invocation_key: &'a [u8],
+    pub(crate) event_interval: Option<Option<Duration>>,
+    pub(crate) runtime: ActiveReadConfiguration<'a>,
     pub(crate) saved_prompt: SavedPrompt,
 }
 
@@ -198,11 +200,24 @@ pub(crate) enum CommandOperation {
     InvokeApplicationCommand(String),
 }
 
-impl<'a> CommandEditor<'a> {
+impl CommandEditor<'_> {
+    /// Current idle interval for this read, or `None` when disabled.
+    pub fn event_hook_interval(&self) -> Option<Duration> {
+        self.event_interval.flatten()
+    }
+
+    /// Replace this read's idle interval and return its previous value.
+    /// Like [`HookEditor::set_event_hook_interval`], `None` disables ticks
+    /// and zero polls without sleeping. Changes are visible before queued
+    /// operations run, including to nested commands and key continuations.
+    pub fn set_event_hook_interval(&mut self, interval: Option<Duration>) -> Option<Duration> {
+        self.event_interval.replace(interval).flatten()
+    }
+
     /// Time left on the line deadline at this call, zero if expired or
     /// `None` if unlimited. Excludes key-sequence and idle timers.
     pub fn timeout_remaining(&self) -> Option<Duration> {
-        self.runtime.as_ref()?.timeout_remaining()
+        self.runtime.timeout_remaining()
     }
 
     /// Insert bytes at the current point and advance it past them.
@@ -338,7 +353,7 @@ impl<'a> CommandEditor<'a> {
     /// Listing does not ask for confirmation before displaying a large candidate set.
     pub fn list_completions(&mut self) {
         self.operations.push(CommandOperation::ListCompletions(
-            self.invocation_key.clone(),
+            self.invocation_key.to_vec(),
         ));
     }
 
@@ -431,56 +446,44 @@ impl<'a> CommandEditor<'a> {
             .push(CommandOperation::InvokeApplicationCommand(name.to_owned()));
     }
 
-    fn runtime(&self) -> &ActiveReadConfiguration<'a> {
-        self.runtime
-            .as_ref()
-            .expect("CommandEditor runtime unavailable outside a read")
-    }
-
-    fn runtime_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
-        self.runtime
-            .as_mut()
-            .expect("CommandEditor runtime unavailable outside a read")
-    }
-
     /// Borrow the runtime keymap and variables for the active keymap.
     pub fn bind_api(&mut self) -> BindApi<'_> {
-        self.runtime_mut().bind_api()
+        self.runtime.bind_api()
     }
 
     /// Borrow the runtime keymap and variables for `map` without selecting it.
     pub fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
-        self.runtime_mut().bind_api_for_keymap(map)
+        self.runtime.bind_api_for_keymap(map)
     }
 
     /// Read-only runtime variables for the active read.
     pub fn variables(&self) -> &Variables {
-        self.runtime().variables()
+        self.runtime.variables()
     }
 
     /// Mutable runtime variables for the active read.
     pub fn variables_mut(&mut self) -> &mut Variables {
-        self.runtime_mut().variables_mut()
+        self.runtime.variables_mut()
     }
 
     /// The application identity used by subsequent inputrc conditions.
     pub fn application_name(&self) -> &str {
-        self.runtime().application_name()
+        self.runtime.application_name()
     }
 
     /// Replace the application identity used by subsequent inputrc loads.
     pub fn set_application_name(&mut self, name: impl Into<String>) {
-        self.runtime_mut().set_application_name(name);
+        self.runtime.set_application_name(name);
     }
 
     /// Load inputrc text into the active read's keymap and variables.
     pub fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
-        self.runtime_mut().load_inputrc_str(source)
+        self.runtime.load_inputrc_str(source)
     }
 
     /// Load an inputrc file into the active read's keymap and variables.
     pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
-        self.runtime_mut().load_inputrc_file(path)
+        self.runtime.load_inputrc_file(path)
     }
 
     /// Select the active keymap for dispatch.
@@ -491,7 +494,7 @@ impl<'a> CommandEditor<'a> {
     /// remains current for later reads, as in GNU Readline; vi mode starts
     /// each read in the insertion map.
     pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
-        self.runtime_mut().select_keymap(map)
+        self.runtime.select_keymap(map)
     }
 
     /// Install a per-editor redisplay replacement for the current read.
@@ -501,12 +504,12 @@ impl<'a> CommandEditor<'a> {
         + Send
         + 'static,
     ) {
-        self.runtime_mut().set_redisplay_callback(callback);
+        self.runtime.set_redisplay_callback(callback);
     }
 
     /// Clear the per-editor redisplay replacement for the current read.
     pub fn clear_redisplay_callback(&mut self) {
-        self.runtime_mut().clear_redisplay_callback();
+        self.runtime.clear_redisplay_callback();
     }
 }
 
@@ -698,6 +701,7 @@ pub(crate) enum StartupOperation {
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
 pub struct HookEditor<'a> {
+    pub(crate) event_interval: Option<Option<Duration>>,
     pub(crate) state: &'a crate::state::EditorState,
     pub(crate) editing_mode: EditingMode,
     pub(crate) original_map: Option<KeyMapName>,
@@ -708,6 +712,21 @@ pub struct HookEditor<'a> {
 }
 
 impl<'a> HookEditor<'a> {
+    /// Current idle interval, or `None` when disabled or not yet initialized.
+    pub fn event_hook_interval(&self) -> Option<Duration> {
+        self.event_interval.flatten()
+    }
+
+    /// Replace this read's idle interval and return its previous value.
+    /// `None` disables ticks. Zero polls for ready input without sleeping and
+    /// can busy-loop in blocking reads. Startup calls override the initial
+    /// [`Hooks::event_hook_interval`], even when explicitly disabling ticks.
+    /// During an idle callback the new interval starts on return; other
+    /// changes take effect when the driver next schedules idle work.
+    pub fn set_event_hook_interval(&mut self, interval: Option<Duration>) -> Option<Duration> {
+        self.event_interval.replace(interval).flatten()
+    }
+
     /// Time left on the line deadline at this call, zero if expired or
     /// `None` if unlimited. Excludes key-sequence and idle timers.
     pub fn timeout_remaining(&self) -> Option<Duration> {
@@ -1059,8 +1078,9 @@ pub trait Hooks {
 
     /// Returns the idle callback interval for this read. Sampled once when
     /// startup finishes or pauses for completion input, even for nested reads.
-    /// `None` (the default) adds no wakeups. `Some(Duration::ZERO)` fails read
-    /// initialization with [`std::io::ErrorKind::InvalidInput`].
+    /// `None` (the default) adds no wakeups. Zero polls without sleeping.
+    /// [`HookEditor::set_event_hook_interval`] and
+    /// [`CommandEditor::set_event_hook_interval`] override this initial value.
     fn event_hook_interval(&self) -> Option<Duration> {
         None
     }

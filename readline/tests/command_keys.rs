@@ -492,6 +492,36 @@ fn named_command_preserves_argument_and_reports_its_invocation_key() {
 }
 
 #[test]
+fn command_can_enable_idle_ticks_until_its_extra_key_arrives() {
+    use std::time::Duration;
+
+    struct Ask;
+    impl Hooks for Ask {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(editor.set_event_hook_interval(Some(Duration::ZERO)), None);
+            editor.request_key();
+        }
+
+        fn on_command_key(
+            &mut self,
+            _: CommandContext<'_>,
+            _: Option<u8>,
+            editor: &mut CommandEditor,
+        ) {
+            assert_eq!(editor.event_hook_interval(), Some(Duration::ZERO));
+            assert_eq!(editor.set_event_hook_interval(None), Some(Duration::ZERO));
+        }
+    }
+
+    let mut editor = host_editor();
+    let mut read = editor.start_read_line(Prompt::new(""), &mut Ask).unwrap();
+    assert_eq!(read.feed(bytes(b"\x0f"), &mut Ask).unwrap(), Poll::Pending);
+    assert_eq!(read.next_timeout(), Some(Duration::ZERO));
+    assert_eq!(read.feed(bytes(b"x"), &mut Ask).unwrap(), Poll::Pending);
+    assert_eq!(read.next_timeout(), None);
+}
+
+#[test]
 fn session_exposes_nested_requests_and_acceptance_discards_all_suspended_operations() {
     struct Chain;
     impl Hooks for Chain {

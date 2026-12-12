@@ -282,26 +282,11 @@ where
     ) -> Result<EditorOutcome, ReadlineError> {
         state.completion.menu_completion = None;
         let argument = state.take_numeric_arg();
-        let context = self.command_context(state, command, argument, key);
-        let history_before = (self.history.len(), self.variables.history_size_limit());
-        let mut editor = CommandEditor {
-            operations: Vec::new(),
-            invocation_key: key.to_vec(),
-            runtime: Some(self.active_read_configuration(state)),
-            saved_prompt: SavedPrompt::capture(&state.prompt),
-        };
-        hooks.on_command(context, &mut editor);
-        let operations = std::mem::take(&mut editor.operations);
-        let invocation_key = std::mem::take(&mut editor.invocation_key);
-        drop(editor);
-        self.finish_active_configuration(state, history_before)?;
-        let editor = CommandEditor {
-            operations,
-            invocation_key,
-            runtime: None,
-            saved_prompt: SavedPrompt::capture(&state.prompt),
-        };
-        self.run_command_operations(state, Vec::new(), command.to_owned(), editor, hooks)
+        let frame =
+            self.collect_command_frame(state, command.to_owned(), argument, key, |ctx, editor| {
+                hooks.on_command(ctx, editor)
+            })?;
+        self.run_command_frames(state, vec![frame], hooks)
     }
 
     pub(crate) fn resume_application_command(
@@ -313,42 +298,31 @@ where
         if let Some(byte) = byte {
             state.record_macro_raw_key(byte);
         }
-        let CommandKeyRequest { command, frames } =
-            state.input.command_key.take().expect("pending key request");
+        let CommandKeyRequest {
+            command,
+            mut frames,
+        } = state.input.command_key.take().expect("pending key request");
         let defer_byte_count_auto_accept =
             std::mem::take(&mut state.input.defer_byte_count_auto_accept);
-        let context = self.command_context(state, &command, None, &[]);
-        let history_before = (self.history.len(), self.variables.history_size_limit());
-        let mut editor = CommandEditor {
-            operations: Vec::new(),
-            invocation_key: Vec::new(),
-            runtime: Some(self.active_read_configuration(state)),
-            saved_prompt: SavedPrompt::capture(&state.prompt),
-        };
-        hooks.on_command_key(context, byte, &mut editor);
-        let operations = std::mem::take(&mut editor.operations);
-        let invocation_key = std::mem::take(&mut editor.invocation_key);
-        drop(editor);
-        self.finish_active_configuration(state, history_before)?;
+        frames.push(
+            self.collect_command_frame(state, command, None, &[], |ctx, editor| {
+                hooks.on_command_key(ctx, byte, editor)
+            })?,
+        );
         state.input.defer_byte_count_auto_accept = defer_byte_count_auto_accept;
-        let editor = CommandEditor {
-            operations,
-            invocation_key,
-            runtime: None,
-            saved_prompt: SavedPrompt::capture(&state.prompt),
-        };
-        self.run_command_operations(state, frames, command, editor, hooks)
+        self.run_command_frames(state, frames, hooks)
     }
 
-    fn command_context<'a>(
-        &self,
-        state: &'a EditorState,
-        command: &'a str,
+    fn collect_command_frame(
+        &mut self,
+        state: &mut EditorState,
+        command: String,
         argument: Option<i32>,
-        key: &'a [u8],
-    ) -> CommandContext<'a> {
-        CommandContext {
-            command,
+        key: &[u8],
+        invoke: impl FnOnce(CommandContext<'_>, &mut CommandEditor<'_>),
+    ) -> Result<CommandFrame, ReadlineError> {
+        let context = CommandContext {
+            command: &command,
             line: state.buffer.as_bytes(),
             point: state.buffer.point(),
             mark: state.mark,
@@ -357,7 +331,23 @@ where
             key,
             editing_mode: self.effective_editing_mode(),
             keymap: self.keymap.current().clone(),
-        }
+        };
+        let history_before = (self.history.len(), self.variables.history_size_limit());
+        let mut editor = CommandEditor {
+            operations: Vec::new(),
+            invocation_key: key,
+            event_interval: state.event_interval,
+            runtime: self.active_read_configuration(state),
+            saved_prompt: SavedPrompt::capture(&state.prompt),
+        };
+        invoke(context, &mut editor);
+        state.event_interval = editor.event_interval;
+        let operations = editor.operations.into_iter();
+        self.finish_active_configuration(state, history_before)?;
+        Ok(CommandFrame {
+            command,
+            operations,
+        })
     }
 
     pub(crate) fn finish_active_configuration(
@@ -374,21 +364,6 @@ where
         }
         self.report_inputrc_diagnostics(Some(state))?;
         Ok(())
-    }
-
-    fn run_command_operations(
-        &mut self,
-        state: &mut EditorState,
-        mut frames: Vec<CommandFrame>,
-        command: String,
-        editor: CommandEditor<'_>,
-        hooks: &mut impl Hooks,
-    ) -> Result<EditorOutcome, ReadlineError> {
-        frames.push(CommandFrame {
-            command,
-            operations: editor.operations.into_iter(),
-        });
-        self.run_command_frames(state, frames, hooks)
     }
 
     pub(crate) fn resume_after_completion(
@@ -489,25 +464,16 @@ where
                     break;
                 }
                 CommandOperation::InvokeApplicationCommand(command) => {
-                    let context = self.command_context(state, &command, None, &[]);
-                    let history_before = (self.history.len(), self.variables.history_size_limit());
-                    let mut nested = CommandEditor {
-                        operations: Vec::new(),
-                        invocation_key: Vec::new(),
-                        runtime: Some(self.active_read_configuration(state)),
-                        saved_prompt: SavedPrompt::capture(&state.prompt),
-                    };
-                    hooks.on_command(context, &mut nested);
-                    let nested_operations = std::mem::take(&mut nested.operations);
-                    drop(nested);
-                    self.finish_active_configuration(state, history_before)?;
                     if frame.operations.len() == 0 {
                         frames.pop();
                     }
-                    frames.push(CommandFrame {
+                    frames.push(self.collect_command_frame(
+                        state,
                         command,
-                        operations: nested_operations.into_iter(),
-                    });
+                        None,
+                        &[],
+                        |ctx, editor| hooks.on_command(ctx, editor),
+                    )?);
                 }
             }
         }

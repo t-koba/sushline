@@ -83,6 +83,8 @@ pub(crate) struct CommittedHistoryEdit {
 
 #[derive(Clone)]
 pub(crate) struct EditorState {
+    // Outer None until startup sets an override or the read samples Hooks.
+    pub(crate) event_interval: Option<Option<std::time::Duration>>,
     pub(crate) read_deadline: Option<std::time::Instant>,
     pub(crate) prompt: Prompt,
     pub(crate) buffer: LineBuffer,
@@ -166,6 +168,7 @@ impl EditorState {
             numeric_arg_universal: false,
             numeric_arg_composition: NumericArgComposition::None,
             numeric_arg_tail: NumericArgLiteralTail::None,
+            event_interval: None,
             read_deadline: None,
             byte_count_limit: None,
             accepted_by_newline: false,

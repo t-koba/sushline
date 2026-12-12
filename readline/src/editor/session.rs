@@ -510,7 +510,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
 
     fn collect_editor_hook<R>(
         &mut self,
-        state: &EditorState,
+        state: &mut EditorState,
         stage: HookStage,
         invoke: impl FnOnce(&mut crate::EventEditor<'_>) -> R,
     ) -> (HookBatch, R) {
@@ -518,6 +518,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             startup: crate::StartupEditor {
                 byte_count_limit: None,
                 shared: crate::HookEditor {
+                    event_interval: state.event_interval,
                     state,
                     editing_mode: self.effective_editing_mode(),
                     original_map: None,
@@ -531,21 +532,21 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         };
         let result = invoke(&mut context);
         let shared = context.startup.shared;
-        (
-            HookBatch {
-                frame: HookFrame {
-                    stage,
-                    operations: shared.operations.into_iter(),
-                    message: None,
-                    render: false,
-                },
-                accept: context.accept,
-                input: shared.input,
-                byte_count_limit: context.startup.byte_count_limit,
-                history_before: shared.history_before,
+        let interval = shared.event_interval;
+        let batch = HookBatch {
+            frame: HookFrame {
+                stage,
+                operations: shared.operations.into_iter(),
+                message: None,
+                render: false,
             },
-            result,
-        )
+            accept: context.accept,
+            input: shared.input,
+            byte_count_limit: context.startup.byte_count_limit,
+            history_before: shared.history_before,
+        };
+        state.event_interval = interval;
+        (batch, result)
     }
 
     fn replay_editor_hook(
@@ -695,18 +696,10 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             event_tick: None,
             read_id,
         };
-        if let Some(interval) = hooks.event_hook_interval() {
-            if interval.is_zero() {
-                read.end_display()?;
-                read.cleanup.finish()?;
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "event hook interval must be positive",
-                )
-                .into());
-            }
-            read.event_tick = Some((now(), interval));
-        }
+        read.state
+            .event_interval
+            .get_or_insert(hooks.event_hook_interval());
+        read.schedule_event(now);
         Ok(read)
     }
 }
@@ -840,6 +833,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
             .editor
             .clear_current_display_frame(&mut read.state)?;
         read.state = EditorState {
+            event_interval: read.state.event_interval,
             read_deadline: read.state.read_deadline,
             ..token.state
         };
@@ -1300,6 +1294,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         if let Some(result) = result {
             read.finish(result, hooks).map(Poll::Ready)
         } else {
+            read.schedule_event(Instant::now);
             self.active = Some(read);
             Ok(Poll::Pending)
         }
@@ -1560,6 +1555,13 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         Ok(())
     }
 
+    fn schedule_event(&mut self, now: impl FnOnce() -> Instant) {
+        let interval = self.state.event_interval.flatten();
+        if self.event_tick.map(|(_, duration)| duration) != interval {
+            self.event_tick = interval.map(|duration| (now(), duration));
+        }
+    }
+
     fn remaining_event_timeout(&self, now: impl FnOnce() -> Instant) -> Option<Duration> {
         self.event_tick.map(|(started, interval)| {
             interval.saturating_sub(now().saturating_duration_since(started))
@@ -1571,13 +1573,15 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         hooks: &mut impl Hooks,
         now: &mut impl FnMut() -> Instant,
     ) -> Result<ControlFlow<ReadlineResult, bool>, ReadlineError> {
-        if let Some((started, interval)) = &mut self.event_tick
-            && now().saturating_duration_since(*started) >= *interval
-        {
+        if self.remaining_event_timeout(&mut *now) == Some(Duration::ZERO) {
             let editor = &mut *self.cleanup.editor;
-            let (batch, ()) =
-                editor.collect_editor_hook(&self.state, HookStage::Active, |e| hooks.event_hook(e));
-            *started = now();
+            let (batch, ()) = editor
+                .collect_editor_hook(&mut self.state, HookStage::Active, |e| hooks.event_hook(e));
+            self.event_tick = self
+                .state
+                .event_interval
+                .flatten()
+                .map(|interval| (now(), interval));
             let accept = batch.accept;
             editor.replay_editor_hook(&mut self.state, batch, hooks)?;
             if accept && self.state.completion.display.is_some() {
@@ -1714,6 +1718,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 }
                 continue;
             }
+            self.schedule_event(now);
             return Ok(ControlFlow::Continue(timeout));
         }
     }

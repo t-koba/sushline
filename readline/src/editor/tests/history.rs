@@ -76,9 +76,12 @@ fn history_beginning_loads_entry_for_fresh_state_at_current_cursor() {
 
 #[test]
 fn history_navigation_does_not_replace_an_entry_from_a_fresh_read() {
+    // GNU readline() starts every read at the unsaved end: the second read
+    // needs two Ups to reach `alpha old` (end -> `alpha new` -> `alpha old`).
+    // Its first motion from the fresh line must not overwrite that entry.
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"\x10\x05 EDIT\r".to_vec()),
-        TerminalEvent::Bytes(b"\x10\r".to_vec()),
+        TerminalEvent::Bytes(b"\x10\x10\r".to_vec()),
     ]);
     let mut history = History::new();
     history.push("alpha old");

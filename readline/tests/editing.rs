@@ -4,7 +4,7 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, Config, Edit, EditingMode, Editor, History, HookEditor, Hooks,
     InputrcPath, KeyMapName, LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext,
-    TerminalEvent,
+    StartupEditor, TerminalEvent,
 };
 
 fn isolated_config() -> Config {
@@ -3310,13 +3310,50 @@ fn accepting_incremental_search_selects_match_and_remembers_query_across_prompts
         .unwrap();
     // The second search starts on bar old, three steps from the draft.
     for _ in 0..2 {
-        editor.history_mut().reset_cursor();
         assert_eq!(
             editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
             ReadlineResult::Line(b"foo new".to_vec())
         );
         assert_eq!(editor.history().where_history(), 2);
     }
+}
+
+#[test]
+fn consecutive_reads_start_history_navigation_at_the_unsaved_end() {
+    // GNU readline() starts every read at the unsaved end, before startup
+    // hooks run: the second read sees position 4 in pre_input and Ctrl-P
+    // selects the newest entry even though the first read left the cursor
+    // on entry 2. No manual cursor reset between the reads.
+    struct CursorRecorder {
+        positions: Vec<usize>,
+    }
+    impl Hooks for CursorRecorder {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            self.positions.push(editor.history().where_history());
+        }
+    }
+    let mut history = History::new();
+    for entry in ["foo old", "bar old", "foo new", "bar new"] {
+        history.push(entry);
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"\x12foo\r".to_vec()),
+        TerminalEvent::Bytes(b"\x10\r".to_vec()),
+    ]);
+    let mut editor = Editor::new(isolated_config(), terminal, history);
+    let mut hooks = CursorRecorder {
+        positions: Vec::new(),
+    };
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"foo new".to_vec())
+    );
+    assert_eq!(editor.history().where_history(), 2);
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"bar new".to_vec())
+    );
+    assert_eq!(hooks.positions, vec![4, 4]);
 }
 
 #[test]

@@ -692,6 +692,11 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         let read_id = editor.read_seq;
         editor.reset_after_signal()?;
         editor.reset_runtime_keymap_for_new_line();
+        // Ordinary initialization like GNU readline(): a new read starts at the
+        // unsaved end regardless of where the previous read left the cursor or
+        // any between-read placement. Suspended/nested outer reads separately
+        // save and restore their cursor through suspend/resume.
+        editor.history.reset_cursor();
         let deadline = timeout
             .map(|timeout| {
                 now().checked_add(timeout).ok_or_else(|| {

@@ -570,8 +570,6 @@ fn main() -> ExitCode {
         line.set_initial_column(initial_column);
     }
     for read_idx in 1..=reads {
-        // GNU readline calls using_history before each prompt, not on acceptance.
-        line.history_mut().reset_cursor();
         let read_prompt = if numbered_prompts {
             format!("{prompt}{read_idx}:")
         } else {

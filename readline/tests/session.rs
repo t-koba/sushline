@@ -6,11 +6,10 @@ mod screen;
 use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
-    Config, Edit, EditingMode, Editor, EventEditor, HighlightSpan, History, Hooks, InputrcPath,
-    KeyMapName, LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags,
+    Config, Edit, EditingMode, Editor, EventEditor, HighlightSpan, History, HookEditor, Hooks,
+    InputrcPath, KeyMapName, LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags,
     ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedPrompt,
-    SavedReadLineState, SigintPolicy, StartupEditor, TerminalEvent, TimeoutEditor, TimeoutEvent,
-    UndoRecord,
+    SavedReadLineState, SigintPolicy, StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -972,7 +971,7 @@ fn startup_queued_input_waits_for_both_hooks_and_preserves_the_tail() {
             assert!(editor.snapshot().line.is_empty());
             editor.queue_input(b"P\x01>\rT\r");
         }
-        fn input_available_hook(&mut self) {
+        fn input_available_hook(&mut self, _: &mut HookEditor<'_>) {
             self.0 += 1;
         }
     }
@@ -1085,8 +1084,23 @@ fn queued_input_follows_buffered_remainder_and_precedes_new_terminal_reads() {
 fn accepted_session_keeps_hook_input_between_the_batch_tail_and_later_queueing() {
     struct Inject;
     impl Hooks for Inject {
+        fn input_available_hook(&mut self, editor: &mut HookEditor<'_>) {
+            match editor.snapshot().line {
+                b"" => editor
+                    .bind_api()
+                    .bind_application_command(r#""\C-o""#, "inject")
+                    .unwrap(),
+                b"first" => {
+                    editor.insert_text(b"+"); // Reach the cutoff while waiting for a key.
+                    assert_eq!(editor.snapshot().line, b"first");
+                    editor.queue_input(b"input-");
+                }
+                _ => {}
+            }
+        }
         fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor) {
             editor.request_key();
+            editor.insert_text(b"done");
             editor.accept_line();
             editor.queue_input(b"ignored");
         }
@@ -1103,16 +1117,20 @@ fn accepted_session_keeps_hook_input_between_the_batch_tail_and_later_queueing()
     }
 
     let mut editor = editor(24);
-    editor
-        .bind_api()
-        .bind_application_command(r#""\C-o""#, "inject")
-        .unwrap();
     let mut read = editor
-        .start_read_line(Prompt::new(""), &mut Inject)
+        .start_read_line_with_exact_byte_count(
+            Prompt::new(""),
+            NonZeroUsize::new(6).unwrap(),
+            &mut Inject,
+        )
         .unwrap();
     assert_eq!(
-        read.feed(bytes(b"first\x0f!tail-"), &mut Inject).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"first".to_vec()))
+        read.feed(bytes(b"first\x0f"), &mut Inject).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.feed(bytes(b"!tail-"), &mut Inject).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"first+done".to_vec()))
     );
     drop(read);
 
@@ -1122,7 +1140,7 @@ fn accepted_session_keeps_hook_input_between_the_batch_tail_and_later_queueing()
         .unwrap();
     assert_eq!(
         read.poll(&mut Inject).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"tail-hook-later".to_vec()))
+        Poll::Ready(ReadlineResult::Line(b"tail-input-hook-later".to_vec()))
     );
 }
 
@@ -2658,11 +2676,11 @@ struct Notifications {
 }
 
 impl Hooks for Notifications {
-    fn input_available_hook(&mut self) {
+    fn input_available_hook(&mut self, _: &mut HookEditor<'_>) {
         self.input_batches += 1;
     }
 
-    fn timeout_event_hook(&mut self, kind: TimeoutEvent, _: &mut TimeoutEditor<'_>) {
+    fn timeout_event_hook(&mut self, kind: TimeoutEvent, _: &mut HookEditor<'_>) {
         self.timeouts.push(kind);
     }
 
@@ -3128,7 +3146,7 @@ fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
             }
         }
 
-        fn input_available_hook(&mut self) {
+        fn input_available_hook(&mut self, _: &mut HookEditor<'_>) {
             self.calls.push("input");
         }
 
@@ -3136,7 +3154,7 @@ fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
             self.calls.push("command");
         }
 
-        fn timeout_event_hook(&mut self, kind: TimeoutEvent, _: &mut TimeoutEditor<'_>) {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, _: &mut HookEditor<'_>) {
             panic!("idle wakeup is not an editor timeout: {kind:?}");
         }
     }
@@ -3324,7 +3342,7 @@ fn zero_duration_blocking_timeout_finalizes_the_prompt() {
             });
         }
 
-        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut TimeoutEditor<'_>) {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
             assert_eq!(kind, TimeoutEvent::ReadDeadline);
             assert_eq!(editor.timeout_remaining(), Some(Duration::ZERO));
             editor.insert_text(b"!");
@@ -4609,7 +4627,7 @@ fn host_timeout_resolves_a_partial_key_sequence() {
         .unwrap();
     struct Fallback;
     impl Hooks for Fallback {
-        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut TimeoutEditor<'_>) {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
             assert_eq!(kind, TimeoutEvent::KeySequence);
             assert_eq!(editor.snapshot().pending_key_sequence, b"a");
             editor.insert_text(b"!");

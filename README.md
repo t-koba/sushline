@@ -266,12 +266,19 @@ preserves queued order while the token restores the outer line.
 
 ### Input, idle, timeout, and signal hooks
 
-`Hooks::input_available_hook` reports input already delivered to the editor.
-It runs once before dispatching each nonempty `TerminalEvent::Bytes` batch,
-including host-fed bytes and bytes queued with `queue_input` between reads
-or in startup, idle and command hooks. Empty batches, timeouts, wakeups, and macro or
-replay bytes do not trigger it. It cannot consume or replace input and must not
-perform direct terminal I/O.
+`Hooks::input_available_hook` receives `&mut HookEditor<'_>` once before
+dispatching each nonempty `TerminalEvent::Bytes` batch, including host-fed
+and queued bytes. Unlike GNU's readiness query, it reports input already
+delivered. Empty batches, timeouts, wakeups and internal macro replay do not
+trigger it. It cannot consume or replace input or perform direct terminal I/O.
+
+Use `snapshot()` to inspect the draft before the batch. Bindings, keymap
+selection and queued edits take effect before its first key. The hook shares
+the timeout editor operations below, not acceptance, cutoff changes or
+completion listing. If an edit reaches the existing cutoff, unused input
+waits for the next read. A suspended command still gets its requested key or
+completion answer first. `queue_input` appends after buffered input; each new
+batch triggers the hook again, so avoid unconditional queueing.
 
 For periodic application work while waiting for input, implement
 `Hooks::event_hook` and return a positive `Duration` from
@@ -302,12 +309,12 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-In startup, idle, timeout and command hooks, `editor.timeout_remaining()`
+In startup, input, idle, timeout and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
 `Hooks::timeout_event_hook` receives the `TimeoutEvent` and a
-`&mut TimeoutEditor<'_>`. Use `snapshot()` to inspect the entry draft and
+`&mut HookEditor<'_>`. Use `snapshot()` to inspect the entry draft and
 `insert_text`, edits, undo, prompt, message, bell and display operations to
 update it on return. Bindings and keymaps can be configured too. It cannot
 list completions, set a byte cutoff or request acceptance.
@@ -341,7 +348,7 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-In either startup hook or an idle `event_hook`, `editor.snapshot()` returns a
+In startup, input, idle and timeout hooks, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by

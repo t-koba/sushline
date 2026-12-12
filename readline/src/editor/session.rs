@@ -504,7 +504,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         let mut context = crate::EventEditor {
             startup: crate::StartupEditor {
                 byte_count_limit: None,
-                shared: crate::TimeoutEditor {
+                shared: crate::HookEditor {
                     state,
                     editing_mode: self.effective_editing_mode(),
                     original_map: None,
@@ -519,6 +519,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         match stage {
             HookStage::PrePrompt { .. } => hooks.pre_prompt(&mut context),
             HookStage::PreInput => hooks.pre_input(&mut context),
+            HookStage::InputAvailable => hooks.input_available_hook(&mut context),
             HookStage::Idle => hooks.event_hook(&mut context),
             HookStage::Timeout(kind) => hooks.timeout_event_hook(kind, &mut context),
         }
@@ -1764,7 +1765,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             }
             TerminalEvent::Bytes(bytes) if bytes.is_empty() => {}
             TerminalEvent::Bytes(bytes) => {
-                hooks.input_available_hook();
+                editor.run_editor_hook(state, HookStage::InputAvailable, hooks)?;
                 let (outcome, remainder, drawn) =
                     editor.dispatch_input_bytes(state, &bytes, hooks)?;
                 editor

@@ -672,6 +672,7 @@ pub(crate) enum HookStage {
     PrePrompt { initial_render: bool },
     PreInput,
     Idle,
+    InputAvailable,
     Timeout(TimeoutEvent),
 }
 
@@ -692,11 +693,11 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Non-suspending operations shared by timeout, startup and idle hooks.
+/// Non-suspending operations shared by input delivery, timeout, startup and idle hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
-pub struct TimeoutEditor<'a> {
+pub struct HookEditor<'a> {
     pub(crate) state: &'a crate::state::EditorState,
     pub(crate) editing_mode: EditingMode,
     pub(crate) original_map: Option<KeyMapName>,
@@ -706,7 +707,7 @@ pub struct TimeoutEditor<'a> {
     pub(crate) runtime: ActiveReadConfiguration<'a>,
 }
 
-impl<'a> TimeoutEditor<'a> {
+impl<'a> HookEditor<'a> {
     /// Time left on the line deadline at this call, zero if expired or
     /// `None` if unlimited. Excludes key-sequence and idle timers.
     pub fn timeout_remaining(&self) -> Option<Duration> {
@@ -750,7 +751,7 @@ impl<'a> TimeoutEditor<'a> {
     /// Insert raw bytes at the point reached by earlier queued operations.
     /// This advances point and groups undo like [`CommandEditor::insert_text`].
     /// Empty slices do nothing. Nonempty insertions
-    /// have the same idle effects as [`Self::apply_edit`].
+    /// have the same effects as [`Self::apply_edit`].
     pub fn insert_text(&mut self, text: &[u8]) {
         if let Some(insert) = HookOperation::insert(text) {
             self.queue(insert);
@@ -759,7 +760,7 @@ impl<'a> TimeoutEditor<'a> {
 
     /// Queue a line, point or mark change as one undo group. Edits apply
     /// when the hook returns, before redisplay. Queuing an explicit edit
-    /// during an idle tick or timeout cancels active history searches and ends yank-pop and
+    /// cancels active history searches and ends yank-pop and
     /// history argument cycling. Pending keys and completion prompts remain.
     pub fn apply_edit(&mut self, edit: Edit) {
         if edit.is_explicit() {
@@ -830,7 +831,7 @@ impl<'a> TimeoutEditor<'a> {
 
     /// Replace the prompt for the next render in [`Hooks::pre_prompt`].
     /// In [`Hooks::pre_input`], the replacement appears with an edit or message change
-    /// or on the next normal redraw. Idle and timeout replacements request redisplay immediately.
+    /// or on the next normal redraw. Input, idle and timeout replacements request redisplay immediately.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.operations.push(StartupOperation::Prompt(prompt));
     }
@@ -850,7 +851,7 @@ impl<'a> TimeoutEditor<'a> {
     }
 
     /// Save the application prompt at hook entry, ignoring queued replacements.
-    /// The owned token can be kept for a later startup, idle or timeout hook.
+    /// The owned token can be kept for a later startup, input, idle or timeout hook.
     pub fn save_prompt(&self) -> SavedPrompt {
         SavedPrompt::capture(&self.state.prompt)
     }
@@ -885,15 +886,15 @@ impl<'a> TimeoutEditor<'a> {
     }
 }
 
-/// Startup access: all [`TimeoutEditor`] operations plus completion listing
+/// Startup access: all [`HookEditor`] operations plus completion listing
 /// and control over the active byte cutoff.
 pub struct StartupEditor<'a> {
-    pub(crate) shared: TimeoutEditor<'a>,
+    pub(crate) shared: HookEditor<'a>,
     pub(crate) byte_count_limit: Option<NonZeroUsize>,
 }
 
 impl<'a> std::ops::Deref for StartupEditor<'a> {
-    type Target = TimeoutEditor<'a>;
+    type Target = HookEditor<'a>;
 
     fn deref(&self) -> &Self::Target {
         &self.shared
@@ -1080,8 +1081,11 @@ pub trait Hooks {
     /// dispatching each nonempty [`crate::TerminalEvent::Bytes`] event,
     /// including host-fed and previously queued input, but not macro or
     /// replay bytes. This hook cannot consume or replace the input and must
-    /// not perform direct terminal I/O.
-    fn input_available_hook(&mut self) {}
+    /// not perform direct terminal I/O. Unlike GNU's readiness query, this
+    /// callback returns no availability decision. Configuration and queued
+    /// edits take effect before dispatch. Input queued here follows buffered
+    /// input and triggers another callback when delivered.
+    fn input_available_hook(&mut self, _editor: &mut HookEditor<'_>) {}
 
     /// Runs before final display cleanup on a read deadline, or before
     /// Sushline's key-sequence fallback with the prefix still in the snapshot.
@@ -1089,7 +1093,7 @@ pub trait Hooks {
     /// a read deadline still returns [`crate::ReadlineResult::TimedOut`].
     /// Idle ticks, signal polling waits, and early terminal wakeups are not
     /// expirations.
-    fn timeout_event_hook(&mut self, _kind: TimeoutEvent, _editor: &mut TimeoutEditor<'_>) {}
+    fn timeout_event_hook(&mut self, _kind: TimeoutEvent, _editor: &mut HookEditor<'_>) {}
 
     /// Observes a [`crate::TerminalEvent::Signal`] or a signal returned by
     /// [`Self::check_signals`] before handling, except that `SIGINT` follows the

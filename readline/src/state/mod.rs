@@ -182,6 +182,12 @@ impl EditorState {
 
     pub(crate) fn set_exact_byte_count_limit(&mut self, limit: NonZeroUsize) {
         self.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
+        self.defer_cutoff_during_continuation();
+    }
+
+    // An edit can reach the limit just as lowering the limit can reach the
+    // draft. Neither should preempt a requested key or completion answer.
+    fn defer_cutoff_during_continuation(&mut self) {
         if self.input.command_key.is_some() || self.input.completion_continuation.is_some() {
             self.input.defer_byte_count_auto_accept = true;
         }
@@ -421,6 +427,7 @@ impl EditorState {
 
     // Discard positions tied to the old buffer, not partial input or a pager.
     pub(crate) fn after_external_edit(&mut self) {
+        self.defer_cutoff_during_continuation();
         self.search.cancel();
         self.overwrite_steps.clear();
         self.after_buffer_edit();

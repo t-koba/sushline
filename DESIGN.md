@@ -108,7 +108,7 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-Command, startup, idle and timeout hooks share an ordered edit queue. Hook insertion and
+Command, startup, input, idle and timeout hooks share an ordered edit queue. Hook insertion and
 self-insertion share one pending run, either active or paused by cursor motion.
 Committing the pending edit clears the run. Only a deferred vi change lets typed
 replacement text join a pending non-insert edit; an explicit hook edit stays
@@ -187,12 +187,12 @@ expiry when no prefix is pending.
 The blocking driver sets the absolute line deadline before startup. Hooks
 query the same deadline against the monotonic clock, not a cached interval.
 On startup overrun, only an initially empty queue can dispatch startup bytes
-before expiration. The driver snapshots the batch count so commands cannot
+before expiration. The driver snapshots the batch count so input hooks and commands cannot
 extend this grace period by queuing more input. Session deadlines have no
 such exception and restoring an editing checkpoint retains the live deadline.
 
-`TimeoutEditor` is the shared non-suspending part of `StartupEditor` and
-`EventEditor`. Both timeout kinds use the same hook frame replay as startup
+`HookEditor` is the shared non-suspending part of `StartupEditor` and
+`EventEditor`. Input delivery and both timeout kinds use the same hook frame replay as startup
 and idle, without completion listing, byte cutoff changes or acceptance.
 A read deadline replays operations before ending the display, retaining
 `TimedOut` and leaving queued input for a later read. The Rust key-sequence
@@ -222,7 +222,11 @@ Blocking reads and sessions share an event dispatch path. It calls
 `TerminalEvent::Bytes` event, including host-fed and queued input. Empty byte
 events, timeout and wakeup events, and internal macro replay do not trigger it.
 The notification observes input already delivered; it cannot consume or replace
-that input and must not perform direct terminal I/O. The separate
+that input and must not perform direct terminal I/O. Replay finishes before
+byte dispatch, leaving the batch in place. Input queued by the callback goes
+to the event tail, behind any undispatched suffix. An external edit reaching
+the cutoff defers acceptance across suspended command and hook frames just
+like a lowered cutoff. The separate
 `Hooks::event_hook` runs on its interval when idle, even with no input.
 `EventEditor` borrows the startup hook capabilities and adds a request to
 accept after applying the tick's edits. Both drivers redraw changes through
@@ -276,7 +280,7 @@ and edit path. Each hook can configure bindings and variables with `bind_api`,
 select the dispatch map with `select_keymap`, and set the exact per-read byte
 cutoff. After each hook, the editor reconciles active-read configuration,
 then drains edits, prompt and message changes and display controls in order.
-Commands and startup/idle/timeout hooks share display operations. A forced update
+Commands and startup/input/idle/timeout hooks share display operations. A forced update
 applies pending feedback and satisfies outstanding redraw requests at that
 point, without replacing the normal initial render. Idle display controls
 leave the completion dialog and its cursor geometry alone.
@@ -292,7 +296,7 @@ Without a forced update, edits and visible changes
 to the shared application message trigger a single redraw on hook return;
 setting the same message or clearing an absent one does not. In `pre_input`,
 a prompt change alone waits for the next normal redraw (typically the first key).
-Startup, idle and timeout hooks capture `SavedPrompt` on demand from the borrowed
+Startup, input, idle and timeout hooks capture `SavedPrompt` on demand from the borrowed
 hook-entry state. `restore_prompt` uses the same pending replacement as
 `set_prompt`, so each redraw uses the latest prompt change.
 The measured GNU Readline 8.3 patchlevel 6 replacement bytes with

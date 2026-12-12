@@ -269,7 +269,7 @@ fn queued_input_follows_an_event_buffered_after_timeout_expiration() {
 
 #[test]
 fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
-    use crate::{CommandContext, CommandEditor, StartupEditor, TimeoutEditor, TimeoutEvent};
+    use crate::{CommandContext, CommandEditor, HookEditor, StartupEditor, TimeoutEvent};
     use std::cell::Cell;
 
     struct Startup<'a> {
@@ -289,13 +289,17 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
             assert_eq!(editor.timeout_remaining(), Some(Duration::ZERO));
             self.prepared = true;
         }
+        fn input_available_hook(&mut self, editor: &mut HookEditor<'_>) {
+            assert_eq!(editor.timeout_remaining(), Some(Duration::ZERO));
+            editor.queue_input(b"later\n");
+        }
         fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
             assert_eq!(editor.timeout_remaining(), Some(Duration::ZERO));
             self.commands += 1;
             assert_eq!(self.commands, 1);
             editor.queue_input(b"!");
         }
-        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut TimeoutEditor<'_>) {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
             assert_eq!(kind, TimeoutEvent::ReadDeadline);
             assert!(editor.snapshot().line.is_empty());
             self.expired = true;
@@ -337,6 +341,12 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
         assert!(line.terminal.out.contains("timed> "));
         assert!(line.terminal.out.ends_with("\r\n"));
         assert_eq!(line.terminal.events.len(), 1);
+        if !stuffed.is_empty() {
+            assert_eq!(
+                line.read_line(Prompt::new(""), &mut ()).unwrap(),
+                ReadlineResult::Line(b"later".to_vec())
+            );
+        }
     }
 }
 

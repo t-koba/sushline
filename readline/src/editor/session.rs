@@ -25,7 +25,6 @@ struct HookBatch {
     frame: HookFrame,
     accept: bool,
     input: Vec<Vec<u8>>,
-    byte_count_limit: Option<NonZeroUsize>,
     history_before: Option<(usize, Option<usize>)>,
 }
 
@@ -535,7 +534,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     ) -> (HookBatch, R) {
         let mut context = crate::EventEditor {
             startup: crate::StartupEditor {
-                byte_count_limit: None,
                 shared: crate::HookEditor {
                     event_interval: state.event_interval,
                     state,
@@ -561,7 +559,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             },
             accept: context.accept,
             input: shared.input,
-            byte_count_limit: context.startup.byte_count_limit,
             history_before: shared.history_before,
         };
         state.event_interval = interval;
@@ -576,9 +573,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
     ) -> Result<bool, ReadlineError> {
         if let Some(before) = batch.history_before {
             self.finish_active_configuration(state, before)?;
-        }
-        if let Some(limit) = batch.byte_count_limit {
-            state.set_exact_byte_count_limit(limit);
         }
         // Answers must be available even if a listing suspends this hook.
         for bytes in batch.input {
@@ -626,6 +620,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                         frame.render = false;
                     }
                     self.apply_display_operation(state, operation)?;
+                }
+                StartupOperation::SetExactByteCountLimit(limit) => {
+                    state.set_exact_byte_count_limit(limit);
                 }
                 StartupOperation::Shared(operation) => {
                     if self.apply_hook_operation(state, operation)? {

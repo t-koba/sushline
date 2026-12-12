@@ -444,6 +444,113 @@ fn pre_input_cutoff_accepts_prefilled_line_before_reading_input() {
 }
 
 #[test]
+fn hook_editor_runtime_configuration_matches_command_editor() {
+    use std::sync::{Arc, Mutex};
+
+    struct ParityHook {
+        calls: usize,
+        redisplay_calls: Arc<Mutex<usize>>,
+        observed: Vec<(Option<String>, String, bool)>,
+    }
+
+    impl Hooks for ParityHook {
+        fn input_available_hook(&mut self, editor: &mut HookEditor<'_>) {
+            self.calls += 1;
+            if self.calls == 1 {
+                editor
+                    .variables_mut()
+                    .insert("parity-probe".to_owned(), "on".to_owned());
+                editor.set_application_name("parity-app");
+                editor
+                    .load_inputrc_str("set completion-query-items 7\n")
+                    .unwrap();
+                let counter = self.redisplay_calls.clone();
+                editor.set_redisplay_callback(move |ctx, mut io: readline::RedisplayIo<'_>| {
+                    *counter.lock().unwrap() += 1;
+                    io.write_bytes(ctx.line)?;
+                    Ok(readline::RedisplayFrame::single_line())
+                });
+                editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+            }
+            self.observed.push((
+                editor.variables().get("parity-probe").cloned(),
+                editor.application_name().to_owned(),
+                editor
+                    .variables()
+                    .get("completion-query-items")
+                    .is_some_and(|v| v == "7"),
+            ));
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abcd".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = ParityHook {
+        calls: 0,
+        redisplay_calls: Arc::new(Mutex::new(0)),
+        observed: Vec::new(),
+    };
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"ab".to_vec()),
+        "the queued exact cutoff must accept at two raw bytes"
+    );
+    assert!(
+        hooks
+            .observed
+            .iter()
+            .all(|(probe, app, query)| *probe == Some("on".to_owned())
+                && app == "parity-app"
+                && *query),
+        "later HookEditor calls must observe variables, application name, and inputrc state: {:?}",
+        hooks.observed
+    );
+    assert!(
+        *hooks.redisplay_calls.lock().unwrap() > 0,
+        "the replacement redisplay installed through HookEditor must render this read"
+    );
+}
+
+#[test]
+fn completion_hook_exact_cutoff_applies_in_queue_order() {
+    struct CompletionCutoff {
+        calls: usize,
+    }
+
+    impl Hooks for CompletionCutoff {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.calls += 1;
+            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+            None
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ab\t".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = CompletionCutoff { calls: 0 };
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"ab".to_vec()),
+        "a cutoff queued by a completion hook must accept before more input"
+    );
+    assert_eq!(hooks.calls, 1);
+}
+
+#[test]
 fn pre_input_deferred_prompt_appears_on_next_redisplay() {
     use std::task::Poll;
 

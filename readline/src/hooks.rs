@@ -707,6 +707,7 @@ pub(crate) enum StartupOperation {
     Shared(HookOperation),
     Prompt(Prompt),
     Message(Option<Prompt>),
+    SetExactByteCountLimit(NonZeroUsize),
 }
 
 /// Non-suspending operations shared by input delivery, timeout, signal, startup, idle,
@@ -773,6 +774,19 @@ impl<'a> HookEditor<'a> {
         self.original_map
             .get_or_insert_with(|| self.runtime.keymap.current().clone());
         &mut self.runtime
+    }
+
+    /// Record resident history state, then borrow the runtime configuration.
+    /// Mutating configuration through this helper has the same history-size
+    /// and inputrc-diagnostic reconciliation as [`Self::bind_api`].
+    fn configuration_access(&mut self) -> &mut ActiveReadConfiguration<'a> {
+        self.history_before.get_or_insert_with(|| {
+            (
+                self.runtime.history.len(),
+                self.runtime.variables.history_size_limit(),
+            )
+        });
+        self.runtime_mut()
     }
 
     /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
@@ -933,13 +947,7 @@ impl<'a> HookEditor<'a> {
 
     /// Borrow the runtime keymap and variables for the active keymap.
     pub fn bind_api(&mut self) -> BindApi<'_> {
-        self.history_before.get_or_insert_with(|| {
-            (
-                self.runtime.history.len(),
-                self.runtime.variables.history_size_limit(),
-            )
-        });
-        self.runtime_mut().bind_api()
+        self.configuration_access().bind_api()
     }
 
     /// Select the active keymap for dispatch.
@@ -953,13 +961,68 @@ impl<'a> HookEditor<'a> {
     pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
         self.runtime_mut().select_keymap(map)
     }
+
+    /// Read-only runtime variables for the active read.
+    pub fn variables(&self) -> &Variables {
+        self.runtime.variables()
+    }
+
+    /// Mutable runtime variables for the active read.
+    pub fn variables_mut(&mut self) -> &mut Variables {
+        self.configuration_access().variables_mut()
+    }
+
+    /// The application identity used by subsequent inputrc conditions.
+    pub fn application_name(&self) -> &str {
+        self.runtime.application_name()
+    }
+
+    /// Replace the application identity used by subsequent inputrc loads.
+    pub fn set_application_name(&mut self, name: impl Into<String>) {
+        self.configuration_access().set_application_name(name);
+    }
+
+    /// Load inputrc text into the active read's keymap and variables.
+    pub fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
+        self.configuration_access().load_inputrc_str(source)
+    }
+
+    /// Load an inputrc file into the active read's keymap and variables.
+    pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
+        self.configuration_access().load_inputrc_file(path)
+    }
+
+    /// Install a per-editor redisplay replacement for the current read.
+    pub fn set_redisplay_callback(
+        &mut self,
+        callback: impl FnMut(RedisplayContext<'_>, RedisplayIo<'_>) -> io::Result<RedisplayFrame>
+        + Send
+        + 'static,
+    ) {
+        self.runtime.set_redisplay_callback(callback);
+    }
+
+    /// Clear the per-editor redisplay replacement for the current read.
+    pub fn clear_redisplay_callback(&mut self) {
+        self.runtime.clear_redisplay_callback();
+    }
+
+    /// Replace the active read's per-read raw-byte cutoff.
+    ///
+    /// The operation applies in queue order, after the hook returns and
+    /// before new input is consumed, with the same exact bytewise semantics
+    /// as [`CommandEditor::set_exact_byte_count_limit`]: the editor checks
+    /// the new limit after queued operations and any suspended requested-key
+    /// or paged-completion continuation finish.
+    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
+        self.operations
+            .push(StartupOperation::SetExactByteCountLimit(byte_count));
+    }
 }
 
-/// Startup access: all [`HookEditor`] operations plus completion listing
-/// and control over the active byte cutoff.
+/// Startup access: all [`HookEditor`] operations plus completion listing.
 pub struct StartupEditor<'a> {
     pub(crate) shared: HookEditor<'a>,
-    pub(crate) byte_count_limit: Option<NonZeroUsize>,
 }
 
 impl<'a> std::ops::Deref for StartupEditor<'a> {
@@ -983,15 +1046,6 @@ impl StartupEditor<'_> {
     /// Ignored while another completion dialog or command key request is pending.
     pub fn list_completions(&mut self) {
         self.operations.push(StartupOperation::ListCompletions);
-    }
-
-    /// Replace the current per-read cutoff with exact raw-byte semantics.
-    ///
-    /// This is equivalent to [`crate::Editor::read_line_with_exact_byte_count`] and
-    /// [`CommandEditor::set_exact_byte_count_limit`]. A line that already
-    /// reaches the cutoff is accepted before the editor reads new input.
-    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
-        self.byte_count_limit = Some(byte_count);
     }
 }
 

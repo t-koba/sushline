@@ -17632,6 +17632,28 @@ fn bash_readline_and_sushline_delete_query_after_repeat_keeps_reached_match() {
     }
     for (name, keys, history, accepted, bells) in [
         (
+            "empty_at_match",
+            &b"\x12b\x7f\nX\r"[..],
+            &["abc"][..],
+            "aXbc",
+            2,
+        ),
+        (
+            "empty_before_command",
+            b"foo\x12c\x08\x02X\r",
+            &["abc"],
+            "aXbc",
+            2,
+        ),
+        (
+            "empty_after_failure",
+            b"foo\x12z\x7f\nX\r",
+            &["abc"],
+            "Xfoo",
+            3,
+        ),
+        ("fresh_empty", b"foo\x02\x12\nX\r", &["abc"], "foXo", 0),
+        (
             "initial_match_control",
             &b"\x12abc\x7f\r\r"[..],
             &["alpha", "abc"][..],

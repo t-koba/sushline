@@ -1825,6 +1825,26 @@ where
         byte.is_ascii_whitespace() || matches!(byte, b'-' | b',' | b'_' | b'.')
     }
 
+    // Clearing a query leaves GNU's scan point on the displayed line. Save it
+    // before the empty search fails and drops the match. An already empty
+    // query (including a fresh search) does not move point.
+    fn clear_isearch_query(&self, state: &mut EditorState, search: &mut ReverseSearchState) {
+        if search.query.is_empty() {
+            return;
+        }
+        let point = if search.match_line.is_some() {
+            search.match_offset.unwrap_or(0)
+        } else if matches!(search.direction, SearchDirection::Forward)
+            && search.original_history_pos >= self.history.len()
+        {
+            state.buffer.as_bytes().len()
+        } else {
+            0
+        };
+        state.buffer.set_point(point);
+        search.query.clear();
+    }
+
     /// Restore the selected incremental-search line for ordinary editing.
     /// Both the terminator and Ctrl-U leave search state with the line
     /// established here; their bell and execute decisions stay separate.
@@ -1835,29 +1855,25 @@ where
         keep_failed_display: bool,
         reset_point: bool,
     ) {
-        let keep_match = keep_search_match(search, !search.query.is_empty());
-        // Ctrl-U and frozen searches keep the display even without a match.
-        let accepted = if keep_match || (keep_failed_display && !search.query.is_empty()) {
-            state.buffer.as_bytes().to_vec()
-        } else {
-            search.original_line.clone()
-        };
-        let mut buffer = LineBuffer::from_bytes(accepted);
-        if reset_point && !search.query.is_empty() {
-            buffer.set_point(0);
-        } else if search.query.is_empty() {
-            buffer.set_point(search.original_point.min(buffer.len_chars()));
-        } else if search.match_line.is_some() {
-            let point = self.isearch_terminate_point(buffer.as_bytes(), search, buffer.point());
-            buffer.set_point(point);
-        } else if matches!(search.direction, SearchDirection::Forward)
-            && search.original_history_pos >= self.history.len()
-        {
-            buffer.set_point(search.original_point.min(buffer.len_chars()));
-        } else {
-            buffer.set_point(0);
+        // An empty search already has the selected line, point and undo.
+        let keep_match = search.query.is_empty() || keep_search_match(search, true);
+        if !search.query.is_empty() {
+            if !keep_match && !keep_failed_display {
+                state.buffer = LineBuffer::from_bytes(search.original_line.clone());
+            }
+            let point = if reset_point {
+                0
+            } else if search.match_line.is_some() {
+                self.isearch_terminate_point(state.buffer.as_bytes(), search)
+            } else if matches!(search.direction, SearchDirection::Forward)
+                && search.original_history_pos >= self.history.len()
+            {
+                search.original_point.min(state.buffer.len_chars())
+            } else {
+                0
+            };
+            state.buffer.set_point(point);
         }
-        state.buffer = buffer;
         // A retained display still owns the undo list loaded by apply_search_match,
         // even though the failed query no longer has a match index.
         if keep_match {
@@ -1877,19 +1893,7 @@ where
     /// only when accept established that exact line. A match on the buffer's
     /// own entry keeps its live edit instead; carry the selected occurrence's
     /// rank from the end into that text, falling back to its first occurrence.
-    fn isearch_terminate_point(
-        &self,
-        line: &[u8],
-        search: &ReverseSearchState,
-        current_point: usize,
-    ) -> usize {
-        if search.query.is_empty() {
-            return if search.match_line.as_deref() == Some(line) {
-                search.match_offset.unwrap_or(0)
-            } else {
-                current_point
-            };
-        }
+    fn isearch_terminate_point(&self, line: &[u8], search: &ReverseSearchState) -> usize {
         let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
         let locale_lowercase = self.search_locale_lowercase(ignore_case);
         if matches!(search.direction, SearchDirection::Forward) {
@@ -2287,7 +2291,7 @@ where
             bytes if self.is_isearch_terminator(bytes) => {
                 state.search.quoted_pending = false;
                 // GNU point after terminate-without-execute (patch 0 Bash 5.3
-                // PTY oracle): empty query restores the original point;
+                // PTY oracle): a fresh search keeps the original point;
                 // a match leaves point at the match start (`alpha` + C-J +
                 // `!` yields `!alpha two`, `two` + C-J + `!` yields
                 // `alpha !two`); a non-empty query with no match leaves
@@ -2372,7 +2376,7 @@ where
                     .any(Self::isearch_ctrl_w_separator);
                 if !has_separator {
                     let no_match = search.match_line.is_none();
-                    search.query.clear();
+                    self.clear_isearch_query(state, &mut search);
                     search.prompt_failed = false;
                     self.ding()?;
                     if no_match {
@@ -2477,7 +2481,11 @@ where
                     .ok()
                     .and_then(|query| query.char_indices().next_back().map(|(index, _)| index))
                     .unwrap_or_else(|| search.query.len().saturating_sub(1));
-                search.query.truncate(cut);
+                if cut == 0 {
+                    self.clear_isearch_query(state, &mut search);
+                } else {
+                    search.query.truncate(cut);
+                }
                 // A deletion keeps the reached search position, like an
                 // ordinary query extension: a shortened query that matches
                 // the displayed entry must not jump back to the cursor entry.
@@ -2556,41 +2564,31 @@ where
             || command_binding.is_some()
             || self.keymap.has_prefix(self.keymap.current(), bytes)
         {
-            // Unlike a terminator, an ordinary command does not accept
-            // a retained failed query.
-            let accepted = accept_search_line(state, &search, false);
-            let current_point = state.buffer.point();
-            state.buffer = LineBuffer::from_bytes(accepted);
-            if search.match_line.is_some() {
-                // Any bound command terminating a successful isearch leaves
-                // point at the stored match offset: GNU's _rl_isearch_fini
-                // restores rl_point = sline_index after executing the command.
-                let point = search
-                    .match_line
-                    .as_deref()
-                    .filter(|line| *line == state.buffer.as_bytes())
-                    .zip(search.match_offset)
-                    .map(|(_, offset)| offset)
-                    .unwrap_or_else(|| {
-                        self.isearch_terminate_point(
-                            state.buffer.as_bytes(),
-                            &search,
-                            current_point,
-                        )
-                    });
-                state.buffer.set_point(point);
+            if search.query.is_empty() {
+                self.restore_isearch_line_for_editing(state, &search, false, false);
+            } else {
+                // Unlike a terminator, an ordinary command does not accept
+                // a retained failed query.
+                let accepted = accept_search_line(state, &search, false);
+                state.buffer = LineBuffer::from_bytes(accepted);
+                if let Some(line) = &search.match_line {
+                    let point = search
+                        .match_offset
+                        .filter(|_| line == state.buffer.as_bytes())
+                        .unwrap_or_else(|| {
+                            self.isearch_terminate_point(state.buffer.as_bytes(), &search)
+                        });
+                    state.buffer.set_point(point);
+                    if let Some(index) = search.match_index {
+                        self.history.set_pos(index);
+                    }
+                } else {
+                    state.history_entry_index = search.original_history_entry_index;
+                    state.undo = search.original_undo.clone();
+                }
+                save_incremental_search(state, &search);
+                state.after_non_kill_command();
             }
-            if search.match_line.is_none() {
-                state.history_entry_index = search.original_history_entry_index;
-                state.undo = search.original_undo.clone();
-            }
-            if search.match_line.is_some()
-                && let Some(index) = search.match_index
-            {
-                self.history.set_pos(index);
-            }
-            save_incremental_search(state, &search);
-            state.after_non_kill_command();
             if let Some(binding) = command_binding {
                 return self.apply_key_binding(state, binding, input, hooks);
             }

@@ -2775,6 +2775,25 @@ fn non_incremental_search_remapped_quote_does_not_quote() {
 }
 
 #[test]
+fn isearch_empty_query_resumes_at_the_reached_point() {
+    for (keys, expected) in [
+        (&b"\x12c\x7f\nX\r"[..], "abXc"),
+        (b"foo\x12b\x08\x7f\x06X\r", "abXc"),
+        (b"foo\x12o\x7f\nX\r", "foXo"),
+        (b"foo\x12z\x7f\nX\r", "Xfoo"),
+        (b"foo\x02\x12\x7f\nX\r", "foXo"),
+    ] {
+        let mut history = History::new();
+        history.push("abc");
+        history.reset_cursor();
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        let mut editor = Editor::new(isolated_config(), terminal, history);
+        let result = editor.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(expected.into()), "{keys:?}");
+    }
+}
+
+#[test]
 fn isearch_terminators_terminate_without_execute_and_cr_accepts() {
     // Default C-J (LF) terminates the search without executing; RET (CR)
     // accepts. Verified against the patch 0 baseline (Bash 5.3 PTY oracle):

@@ -381,7 +381,13 @@ they do not measure filename quoting, tilde expansion, or display-cell width.
 ### History expansion and storage
 
 The editor supports history navigation, prefix and substring search, and
-incremental and non-incremental search. `HistoryBackend` is a synchronous,
+incremental and non-incremental search. In reverse incremental search, deleting
+the last query character with Ctrl-H or DEL keeps the displayed match and its
+start point for Ctrl-J or a following editing command. If nothing matched,
+editing resumes at the beginning of the original line. A fresh empty search
+leaves point unchanged.
+
+`HistoryBackend` is a synchronous,
 byte-oriented Rust embedding contract; `Editor<T, H = History>` accepts custom
 live backends, while the built-in `History` remains the default and canonical
 implementation. The trait exposes borrowed resident entries, cursor/draft

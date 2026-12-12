@@ -746,16 +746,7 @@ where
         highlights: &[HighlightSpan],
         suffix: &[u8],
     ) -> io::Result<()> {
-        let mut display_buffer = state.buffer.display_buffer(suffix);
-        // Deleting the last query byte leaves the cursor on the retained
-        // match. This is a display position, not the editing point.
-        if let Some(search) = &state.search.reverse_search
-            && search.prompt_failed
-            && search.query.is_empty()
-            && let Some(offset) = search.match_offset
-        {
-            display_buffer.point = offset.min(state.buffer.as_bytes().len());
-        }
+        let display_buffer = state.buffer.display_buffer(suffix);
         let options = self.render_options();
         let origin = self.origin_column(state);
         if self.flag(BoolVariable::HorizontalScrollMode) {

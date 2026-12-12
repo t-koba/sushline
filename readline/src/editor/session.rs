@@ -482,15 +482,17 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         hooks: &mut impl Hooks,
     ) -> HookBatch {
         let mut context = crate::EventEditor {
-            shared: crate::StartupEditor {
-                state,
-                editing_mode: self.effective_editing_mode(),
-                original_map: None,
-                operations: Vec::new(),
-                input: Vec::new(),
+            startup: crate::StartupEditor {
                 byte_count_limit: None,
-                history_before: None,
-                runtime: self.active_read_configuration(),
+                shared: crate::TimeoutEditor {
+                    state,
+                    editing_mode: self.effective_editing_mode(),
+                    original_map: None,
+                    operations: Vec::new(),
+                    input: Vec::new(),
+                    history_before: None,
+                    runtime: self.active_read_configuration(),
+                },
             },
             accept: false,
         };
@@ -498,18 +500,20 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             HookStage::PrePrompt { .. } => hooks.pre_prompt(&mut context),
             HookStage::PreInput => hooks.pre_input(&mut context),
             HookStage::Idle => hooks.event_hook(&mut context),
+            HookStage::Timeout(kind) => hooks.timeout_event_hook(kind, &mut context),
         }
+        let shared = context.startup.shared;
         HookBatch {
             frame: HookFrame {
                 stage,
-                operations: context.shared.operations.into_iter(),
+                operations: shared.operations.into_iter(),
                 message: None,
                 render: false,
                 accept: context.accept,
             },
-            input: context.shared.input,
-            byte_count_limit: context.shared.byte_count_limit,
-            history_before: context.shared.history_before,
+            input: shared.input,
+            byte_count_limit: context.startup.byte_count_limit,
+            history_before: shared.history_before,
         }
     }
 
@@ -1489,7 +1493,11 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         hooks: &mut impl Hooks,
     ) -> Result<ReadlineResult, ReadlineError> {
         if result == ReadlineResult::TimedOut {
-            hooks.timeout_event_hook(TimeoutEvent::ReadDeadline);
+            self.cleanup.editor.run_editor_hook(
+                &mut self.state,
+                HookStage::Timeout(TimeoutEvent::ReadDeadline),
+                hooks,
+            )?;
             self.end_display()?;
         }
         self.cleanup.finish()?;
@@ -1762,13 +1770,17 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         hooks: &mut impl Hooks,
         now: &mut impl FnMut() -> Instant,
     ) -> Result<Poll<ReadlineResult>, ReadlineError> {
-        let pending = std::mem::take(&mut self.state.input.pending_key);
         self.pending_key_timeout = None;
-        if pending.is_empty() {
+        if self.state.input.pending_key.is_empty() {
             return Ok(Poll::Pending);
         }
-        hooks.timeout_event_hook(TimeoutEvent::KeySequence);
         let editor = &mut *self.cleanup.editor;
+        editor.run_editor_hook(
+            &mut self.state,
+            HookStage::Timeout(TimeoutEvent::KeySequence),
+            hooks,
+        )?;
+        let pending = std::mem::take(&mut self.state.input.pending_key);
         let outcome = editor.handle_unbound(&mut self.state, pending.key(), hooks)?;
         editor
             .pending_input

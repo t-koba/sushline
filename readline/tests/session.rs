@@ -9,7 +9,8 @@ use readline::{
     Config, Edit, EditingMode, Editor, EventEditor, HighlightSpan, History, Hooks, InputrcPath,
     KeyMapName, LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags,
     ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedPrompt,
-    SavedReadLineState, SigintPolicy, StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
+    SavedReadLineState, SigintPolicy, StartupEditor, TerminalEvent, TimeoutEditor, TimeoutEvent,
+    UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -2661,7 +2662,7 @@ impl Hooks for Notifications {
         self.input_batches += 1;
     }
 
-    fn timeout_event_hook(&mut self, kind: TimeoutEvent) {
+    fn timeout_event_hook(&mut self, kind: TimeoutEvent, _: &mut TimeoutEditor<'_>) {
         self.timeouts.push(kind);
     }
 
@@ -3135,7 +3136,7 @@ fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
             self.calls.push("command");
         }
 
-        fn timeout_event_hook(&mut self, kind: TimeoutEvent) {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, _: &mut TimeoutEditor<'_>) {
             panic!("idle wakeup is not an editor timeout: {kind:?}");
         }
     }
@@ -3313,17 +3314,45 @@ fn zero_duration_blocking_timeout_finalizes_the_prompt() {
     };
     let mut editor = Editor::new(config, terminal, History::new());
 
-    let mut hooks = Notifications::default();
+    struct Deadline;
+    impl Hooks for Deadline {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"draft".to_vec()),
+                point: Some(4),
+                mark: None,
+            });
+        }
+
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut TimeoutEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            editor.insert_text(b"!");
+            let entry = editor.snapshot();
+            assert_eq!((entry.line, entry.point), (&b"draft"[..], 4));
+            editor.queue_input(b"next\r");
+        }
+    }
+    editor.set_redisplay_callback(|ctx, mut io| {
+        io.write(&format!(
+            "{}:{}",
+            std::str::from_utf8(ctx.line).unwrap(),
+            ctx.point
+        ))?;
+        Ok(readline::RedisplayFrame::single_line())
+    });
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut Deadline)
             .unwrap(),
         ReadlineResult::TimedOut
     );
-    assert_eq!(hooks.timeouts, [TimeoutEvent::ReadDeadline]);
-    assert!(editor.terminal().out.ends_with("\r\n"));
+    assert!(editor.terminal().out.ends_with("draf!t:5\r\n"));
     assert!(editor.history().entries().is_empty());
     assert_eq!(editor.terminal().restores, 1);
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+        ReadlineResult::Line(b"next".to_vec())
+    );
 }
 
 #[test]
@@ -4575,7 +4604,15 @@ fn host_timeout_resolves_a_partial_key_sequence() {
     editor
         .load_inputrc_str("set keyseq-timeout 1\n\"ab\": accept-line")
         .unwrap();
-    let mut hooks = Notifications::default();
+    struct Fallback;
+    impl Hooks for Fallback {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut TimeoutEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::KeySequence);
+            assert_eq!(editor.snapshot().pending_key_sequence, b"a");
+            editor.insert_text(b"!");
+        }
+    }
+    let mut hooks = Fallback;
     let mut read = editor
         .start_read_line(Prompt::new("> "), &mut hooks)
         .unwrap();
@@ -4587,12 +4624,10 @@ fn host_timeout_resolves_a_partial_key_sequence() {
         Poll::Pending
     );
     assert_eq!(read.next_timeout(), None);
-    assert_eq!(hooks.timeouts, [TimeoutEvent::KeySequence]);
     assert_eq!(
         read.feed(bytes(b"\r"), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"a".to_vec()))
+        Poll::Ready(ReadlineResult::Line(b"!a".to_vec()))
     );
-    assert_eq!(hooks.timeouts, [TimeoutEvent::KeySequence]);
 }
 
 #[test]

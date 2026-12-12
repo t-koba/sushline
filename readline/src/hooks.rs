@@ -660,6 +660,7 @@ pub(crate) enum HookStage {
     PrePrompt { initial_render: bool },
     PreInput,
     Idle,
+    Timeout(TimeoutEvent),
 }
 
 #[derive(Debug, Clone)]
@@ -680,22 +681,21 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Operations shared by startup hooks and the idle [`EventEditor`].
+/// Non-suspending operations shared by timeout, startup and idle hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
-pub struct StartupEditor<'a> {
+pub struct TimeoutEditor<'a> {
     pub(crate) state: &'a crate::state::EditorState,
     pub(crate) editing_mode: EditingMode,
     pub(crate) original_map: Option<KeyMapName>,
     pub(crate) operations: Vec<StartupOperation>,
     pub(crate) input: Vec<Vec<u8>>,
-    pub(crate) byte_count_limit: Option<NonZeroUsize>,
     pub(crate) history_before: Option<(usize, Option<usize>)>,
     pub(crate) runtime: ActiveReadConfiguration<'a>,
 }
 
-impl<'a> StartupEditor<'a> {
+impl<'a> TimeoutEditor<'a> {
     /// Borrow the draft and dispatch state as they were on entry to this hook.
     /// Queued edits are not visible until the hook returns: [`Hooks::pre_input`]
     /// sees edits made by [`Hooks::pre_prompt`]. The line is raw bytes, not
@@ -719,7 +719,7 @@ impl<'a> StartupEditor<'a> {
 
     /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
     /// A completion dialog can consume answers before startup finishes.
-    /// Acceptance leaves unconsumed bytes for the next read. Empty slices do nothing.
+    /// Acceptance or read expiry leaves unconsumed bytes for the next read. Empty slices do nothing.
     pub fn queue_input(&mut self, bytes: &[u8]) {
         if !bytes.is_empty() {
             self.input.push(bytes.to_vec());
@@ -742,7 +742,7 @@ impl<'a> StartupEditor<'a> {
 
     /// Queue a line, point or mark change as one undo group. Edits apply
     /// when the hook returns, before redisplay. Queuing an explicit edit
-    /// during an idle tick cancels active history searches and ends yank-pop and
+    /// during an idle tick or timeout cancels active history searches and ends yank-pop and
     /// history argument cycling. Pending keys and completion prompts remain.
     pub fn apply_edit(&mut self, edit: Edit) {
         if edit.is_explicit() {
@@ -783,14 +783,6 @@ impl<'a> StartupEditor<'a> {
         self.queue(HookOperation::RingBell);
     }
 
-    /// List possible completions at the point reached by earlier operations.
-    /// Uses an empty invocation key and never picks or inserts a candidate.
-    /// Confirmation and paging suspend later operations, not queued answers.
-    /// Ignored while another completion dialog or command key request is pending.
-    pub fn list_completions(&mut self) {
-        self.operations.push(StartupOperation::ListCompletions);
-    }
-
     /// Queue clearing the visible edit rows without changing the draft.
     pub fn clear_visible_line(&mut self) {
         self.operations.push(StartupOperation::Display(
@@ -821,7 +813,7 @@ impl<'a> StartupEditor<'a> {
 
     /// Replace the prompt for the next render in [`Hooks::pre_prompt`].
     /// In [`Hooks::pre_input`], the replacement appears with an edit or message change
-    /// or on the next normal redraw. Idle replacements request redisplay immediately.
+    /// or on the next normal redraw. Idle and timeout replacements request redisplay immediately.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.operations.push(StartupOperation::Prompt(prompt));
     }
@@ -841,7 +833,7 @@ impl<'a> StartupEditor<'a> {
     }
 
     /// Save the application prompt at hook entry, ignoring queued replacements.
-    /// The owned token can be kept for a later startup or idle hook.
+    /// The owned token can be kept for a later startup, idle or timeout hook.
     pub fn save_prompt(&self) -> SavedPrompt {
         SavedPrompt::capture(&self.state.prompt)
     }
@@ -850,15 +842,6 @@ impl<'a> StartupEditor<'a> {
     /// [`Self::set_prompt`]. Each redraw uses the latest queued prompt.
     pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
         self.set_prompt(prompt.into_prompt());
-    }
-
-    /// Replace the current per-read cutoff with exact raw-byte semantics.
-    ///
-    /// This is equivalent to [`crate::Editor::read_line_with_exact_byte_count`] and
-    /// [`CommandEditor::set_exact_byte_count_limit`]. A line that already
-    /// reaches the cutoff is accepted before the editor reads new input.
-    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
-        self.byte_count_limit = Some(byte_count);
     }
 
     /// Borrow the runtime keymap and variables for the active keymap.
@@ -885,9 +868,49 @@ impl<'a> StartupEditor<'a> {
     }
 }
 
+/// Startup access: all [`TimeoutEditor`] operations plus completion listing
+/// and control over the active byte cutoff.
+pub struct StartupEditor<'a> {
+    pub(crate) shared: TimeoutEditor<'a>,
+    pub(crate) byte_count_limit: Option<NonZeroUsize>,
+}
+
+impl<'a> std::ops::Deref for StartupEditor<'a> {
+    type Target = TimeoutEditor<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.shared
+    }
+}
+
+impl std::ops::DerefMut for StartupEditor<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.shared
+    }
+}
+
+impl StartupEditor<'_> {
+    /// List possible completions at the point reached by earlier operations.
+    /// Uses an empty invocation key and never picks or inserts a candidate.
+    /// Confirmation and paging suspend later operations, not queued answers.
+    /// Ignored while another completion dialog or command key request is pending.
+    pub fn list_completions(&mut self) {
+        self.operations.push(StartupOperation::ListCompletions);
+    }
+
+    /// Replace the current per-read cutoff with exact raw-byte semantics.
+    ///
+    /// This is equivalent to [`crate::Editor::read_line_with_exact_byte_count`] and
+    /// [`CommandEditor::set_exact_byte_count_limit`]. A line that already
+    /// reaches the cutoff is accepted before the editor reads new input.
+    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
+        self.byte_count_limit = Some(byte_count);
+    }
+}
+
 /// Idle callback access: all [`StartupEditor`] operations plus acceptance.
 pub struct EventEditor<'a> {
-    pub(crate) shared: StartupEditor<'a>,
+    pub(crate) startup: StartupEditor<'a>,
     pub(crate) accept: bool,
 }
 
@@ -895,13 +918,13 @@ impl<'a> std::ops::Deref for EventEditor<'a> {
     type Target = StartupEditor<'a>;
 
     fn deref(&self) -> &Self::Target {
-        &self.shared
+        &self.startup
     }
 }
 
 impl std::ops::DerefMut for EventEditor<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.shared
+        &mut self.startup
     }
 }
 
@@ -1042,10 +1065,13 @@ pub trait Hooks {
     /// not perform direct terminal I/O.
     fn input_available_hook(&mut self) {}
 
-    /// Observes expiry before key-sequence fallback or returning `TimedOut`.
+    /// Runs before final display cleanup on a read deadline, or before
+    /// Sushline's key-sequence fallback with the prefix still in the snapshot.
+    /// Changes replay on return. They cannot suspend or accept the read:
+    /// a read deadline still returns [`crate::ReadlineResult::TimedOut`].
     /// Idle ticks, signal polling waits, and early terminal wakeups are not
-    /// expirations. This notification cannot alter the editor's handling or result.
-    fn timeout_event_hook(&mut self, _kind: TimeoutEvent) {}
+    /// expirations.
+    fn timeout_event_hook(&mut self, _kind: TimeoutEvent, _editor: &mut TimeoutEditor<'_>) {}
 
     /// Observes a [`crate::TerminalEvent::Signal`] or a signal returned by
     /// [`Self::check_signals`] before handling, except that `SIGINT` follows the

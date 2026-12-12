@@ -108,7 +108,7 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-Command, startup and idle hooks share an ordered edit queue. Hook insertion and
+Command, startup, idle and timeout hooks share an ordered edit queue. Hook insertion and
 self-insertion share one pending run, either active or paused by cursor motion.
 Committing the pending edit clears the run. Only a deferred vi change lets typed
 replacement text join a pending non-insert edit; an explicit hook edit stays
@@ -183,6 +183,13 @@ which is kept for the next read. A terminal timeout event is advisory; the
 editor's clock determines which deadlines have expired. In the blocking driver,
 `keyseq-timeout` also paces signal checks, which do not notify key-sequence
 expiry when no prefix is pending.
+
+`TimeoutEditor` is the shared non-suspending part of `StartupEditor` and
+`EventEditor`. Both timeout kinds use the same hook frame replay as startup
+and idle, without completion listing, byte cutoff changes or acceptance.
+A read deadline replays operations before ending the display, retaining
+`TimedOut` and leaving queued input for a later read. The Rust key-sequence
+extension replays before taking the pending prefix for fallback dispatch.
 
 The per-read raw-byte cutoff starts with `*_with_byte_count` (complete-dispatch
 threshold) or `*_with_exact_byte_count` (bytewise default self-inserts, so the
@@ -262,7 +269,7 @@ and edit path. Each hook can configure bindings and variables with `bind_api`,
 select the dispatch map with `select_keymap`, and set the exact per-read byte
 cutoff. After each hook, the editor reconciles active-read configuration,
 then drains edits, prompt and message changes and display controls in order.
-Commands and startup/idle hooks share display operations. A forced update
+Commands and startup/idle/timeout hooks share display operations. A forced update
 applies pending feedback and satisfies outstanding redraw requests at that
 point, without replacing the normal initial render. Idle display controls
 leave the completion dialog and its cursor geometry alone.
@@ -278,7 +285,7 @@ Without a forced update, edits and visible changes
 to the shared application message trigger a single redraw on hook return;
 setting the same message or clearing an absent one does not. In `pre_input`,
 a prompt change alone waits for the next normal redraw (typically the first key).
-Startup and idle hooks capture `SavedPrompt` on demand from the borrowed
+Startup, idle and timeout hooks capture `SavedPrompt` on demand from the borrowed
 hook-entry state. `restore_prompt` uses the same pending replacement as
 `set_prompt`, so each redraw uses the latest prompt change.
 The measured GNU Readline 8.3 patchlevel 6 replacement bytes with

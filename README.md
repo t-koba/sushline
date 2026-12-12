@@ -297,10 +297,17 @@ runs at most one tick, starting the next interval when the callback returns.
 For an overall line deadline, use `Editor::read_line_with_timeout` or a
 session's `set_deadline`. `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
-`Hooks::timeout_event_hook` receives `TimeoutEvent::ReadDeadline`
-before the read returns `ReadlineResult::TimedOut`, or `TimeoutEvent::KeySequence`
-before a timed-out key prefix falls back. If both are due, the line deadline
-ends the read. Idle ticks and signal polling waits are not timeout events.
+`Hooks::timeout_event_hook` receives the `TimeoutEvent` and a
+`&mut TimeoutEditor<'_>`. Use `snapshot()` to inspect the entry draft and
+`insert_text`, edits, undo, prompt, message, bell and display operations to
+update it on return. Bindings and keymaps can be configured too. It cannot
+list completions, set a byte cutoff or request acceptance.
+
+For `ReadDeadline`, edits redraw before display cleanup but the result is
+still `ReadlineResult::TimedOut`; `queue_input` supplies a later read.
+For `KeySequence` (a Rust extension), the snapshot includes the pending
+prefix and fallback runs on the updated draft. If both are due, the line
+deadline wins. Idle ticks and signal polling waits are not timeout events.
 A host can just `poll` when the timer is due; feeding an early
 `TerminalEvent::Timeout` can't expire a prefix.
 
@@ -309,9 +316,9 @@ event or from `Hooks::check_signals` before the editor handles it. For a caught
 `SIGWINCH`, the built-in Unix backend reports a signal-origin resize
 (`TerminalEvent::SignalResize`) after chaining the saved OS action; the editor
 invokes the hook once before applying the new dimensions. An ordinary
-`TerminalEvent::Resize` never invokes signal hooks. The signal and timeout hooks
-are notifications, not overrides of results, `SigintPolicy`, or terminal
-cleanup and redelivery. These hooks do not grant terminal output access; the
+`TerminalEvent::Resize` never invokes signal hooks. The signal hook
+is a notification, not an override of `SigintPolicy`, cleanup or redelivery.
+Neither signal nor timeout hooks grant direct terminal output access; the
 editor still owns redisplay and terminal modes.
 
 ### Startup and command hook contexts

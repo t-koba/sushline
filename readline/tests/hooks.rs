@@ -124,8 +124,9 @@ fn pre_prompt_hook_initializes_line_before_the_first_render() {
             let draft = editor.snapshot();
             assert_eq!(draft.line, b"base");
             assert_eq!((draft.point, draft.mark), (2, Some(4)));
+            let point = draft.mark;
             editor.apply_edit(Edit {
-                point: draft.mark,
+                point,
                 ..Edit::default()
             });
             assert_eq!(editor.snapshot().point, 2);

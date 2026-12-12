@@ -112,50 +112,42 @@ where
         key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        // Navigation searches keep the original needle until another command
-        // runs. Argument/key prefixes and macro wrappers are not commands that
-        // end the sequence; their eventual dispatched command decides that.
-        let continues_history_search = match &binding {
-            KeyBinding::Command(
-                EditCommand::HistorySearchBackward
-                | EditCommand::HistorySearchForward
-                | EditCommand::DigitArgument
-                | EditCommand::UniversalArgument
-                | EditCommand::PrefixMeta,
-            )
-            | KeyBinding::Macro(_) => true,
-            KeyBinding::NamedCommand(command) => matches!(
-                command.as_str(),
-                "history-substring-search-backward"
-                    | "history-substring-search-forward"
-                    | "vi-arg-digit"
-            ),
-            _ => false,
+        // Prefixes and macro wrappers leave consecutive-command state to
+        // the command they eventually dispatch, not individual input bytes.
+        let (typed, named) = match &binding {
+            KeyBinding::Command(command) => (Some(*command), None),
+            KeyBinding::NamedCommand(name) => (None, Some(name.as_str())),
+            KeyBinding::Macro(_) | KeyBinding::ApplicationCommand(_) => (None, None),
         };
-        if !continues_history_search {
-            state.search.history_navigation_needle = None;
-        }
-        // Only consecutive history-argument yanks share a replacement range.
-        // Prefixes and macro wrappers leave that decision to their command.
-        let continues_yank_arg = match &binding {
-            KeyBinding::Command(
-                EditCommand::DigitArgument
-                | EditCommand::UniversalArgument
-                | EditCommand::PrefixMeta,
+        let prefix = matches!(binding, KeyBinding::Macro(_))
+            || matches!(
+                typed,
+                Some(
+                    EditCommand::DigitArgument
+                        | EditCommand::UniversalArgument
+                        | EditCommand::PrefixMeta
+                )
             )
-            | KeyBinding::Macro(_) => true,
-            KeyBinding::NamedCommand(command) => matches!(
-                command.as_str(),
-                "insert-last-argument"
-                    | "yank-last-arg"
-                    | "yank-nth-arg"
-                    | "vi-yank-arg"
-                    | "vi-arg-digit"
-            ),
-            _ => false,
-        };
-        if !continues_yank_arg {
-            state.completion.last_yank_arg = None;
+            || named == Some("vi-arg-digit");
+        if !prefix {
+            if !matches!(
+                typed,
+                Some(EditCommand::HistorySearchBackward | EditCommand::HistorySearchForward)
+            ) && !matches!(
+                named,
+                Some("history-substring-search-backward" | "history-substring-search-forward")
+            ) {
+                state.search.history_navigation_needle = None;
+            }
+            if !matches!(
+                named,
+                Some("insert-last-argument" | "yank-last-arg" | "yank-nth-arg" | "vi-yank-arg")
+            ) {
+                state.completion.last_yank_arg = None;
+            }
+            if typed != Some(EditCommand::TabComplete) && named != Some("complete") {
+                state.completion.last_attempt = None;
+            }
         }
         state.record_macro_binding(key, &binding);
         state.input.applied_command =

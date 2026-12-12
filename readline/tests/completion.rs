@@ -3835,19 +3835,20 @@ fn completion_retry_inserts_unique_matches_but_only_lists_ambiguous_matches() {
     let tab = (Complete, b"\t".to_vec());
     let retry = (PossibleCompletions, b"\t".to_vec());
     let list = (PossibleCompletions, b"\x1b?".to_vec());
-    for (requests, ambiguous, expected, listings) in [
-        (vec![&tab, &retry], false, "xyz ", 0),
-        (vec![&tab, &retry, &retry], true, "x", 2),
-        (vec![&tab, &list], false, "x", 1),
-        (vec![&list], false, "x", 1),
+    let multi_retry = (PossibleCompletions, b"\x1b[Z".to_vec());
+    for (keys, requests, ambiguous, expected, listings) in [
+        ("\t\t", vec![&tab, &retry], false, "xyz ", 0),
+        ("\t\t\t", vec![&tab, &retry, &retry], true, "x", 2),
+        ("\t\x02\x06\t", vec![&tab, &tab], false, "xyz ", 0),
+        ("\t\x02\x06\t", vec![&tab, &tab], true, "xy", 0),
+        ("\t\x1b[Z", vec![&tab, &multi_retry], true, "x", 1),
+        ("\t\x1b?", vec![&tab, &list], false, "x", 1),
+        ("\x1b?", vec![&list], false, "x", 1),
     ] {
-        let mut input = b"x".to_vec();
-        for (_, key) in &requests {
-            input.extend_from_slice(key);
-        }
-        input.push(b'\r');
+        let input = format!("x{keys}\r").into_bytes();
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input)]);
         let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\e[Z\": complete").unwrap();
         let mut hooks = Dynamic {
             miss_first: requests[0] == &tab,
             ambiguous,
@@ -3856,7 +3857,7 @@ fn completion_retry_inserts_unique_matches_but_only_lists_ambiguous_matches() {
         let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
         assert_eq!(hooks.requests.iter().collect::<Vec<_>>(), requests);
         assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
-        if listings > 0 {
+        if ambiguous || listings > 0 {
             assert_eq!(line.terminal().out.matches("xyz").count(), listings);
             if ambiguous {
                 assert_eq!(line.terminal().out.matches("xyw").count(), listings);

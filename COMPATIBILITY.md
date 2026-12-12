@@ -59,8 +59,11 @@ With default bindings and no picker, a provider returning no matches without
 fallback and then `xyz` sees `Complete` (GNU type 9) followed by
 `PossibleCompletions` (`?`) for both `x Tab Tab` and `x Tab Esc-?`. As in
 GNU Readline 8.3, Enter accepts `xyz ` after the Tab retry. If the provider instead
-returns `xyz` and `xyw`, each subsequent Tab requests `PossibleCompletions`
-and lists both without inserting `xy`. Enter still accepts `x`. Explicit
+returns `xyz` and `xyw`, each consecutive Tab requests `PossibleCompletions`
+and lists both without inserting `xy`. Enter still accepts `x`. An intervening
+command ends the retry sequence even if the line and cursor return to their
+original state: `x Tab Ctrl-B Ctrl-F Tab` requests `Complete` twice and inserts
+`xy` for those two candidates instead of listing them. Explicit
 Esc-? lists `xyz` and leaves `x` unchanged, even if the match was available on the
 first request. `CompletionContext::key` retains the triggering sequence.
 

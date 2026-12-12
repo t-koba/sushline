@@ -2812,6 +2812,37 @@ fn isearch_termination_after_an_appended_live_edit_and_one_repeat() {
     assert_eq!(state.buffer.as_bytes(), b"abc!abcabcX");
 }
 
+fn frozen_search_result(entry: &str, terminal: MemoryTerminal) -> (Vec<u8>, usize) {
+    let mut history = History::new();
+    history.push(entry);
+    let mut line = Editor::new_without_inputrc(Config::default(), terminal, history);
+    line.variables.use_utf8_io_defaults();
+    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+    let ReadlineResult::Line(accepted) = result else {
+        panic!("expected an accepted line, got {result:?}");
+    };
+    let bells = line.terminal.out.bytes().filter(|&byte| byte == 7).count();
+    (accepted, bells)
+}
+
+#[test]
+fn empty_isearch_nul_freeze_uses_the_selected_point() {
+    for (keys, expected, bells) in [
+        (b"foo\x12c\x7f\nX\r".as_slice(), "abXc", 2),
+        (b"foo\x12c\x7f\0\nX\r", "Xabc", 3),
+        (b"foo\x12c\x7f\0\x06X\r", "aXbc", 3),
+        (b"foo\x02\x12\0\nX\r", "Xfoo", 1),
+        (b"foo\x12\0\x02X\r", "foXo", 0),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        assert_eq!(
+            frozen_search_result("abc", terminal),
+            (expected.as_bytes().to_vec(), bells),
+            "{keys:?}"
+        );
+    }
+}
+
 /// A frozen-search C-] target that arrives as a split UTF-8 sequence must
 /// decode to one character, matching a batched read. The hit and miss cases
 /// pin the same accepted lines and bells as the paired C.UTF-8 oracle fixture;
@@ -2819,8 +2850,6 @@ fn isearch_termination_after_an_appended_live_edit_and_one_repeat() {
 #[test]
 fn frozen_char_search_target_survives_a_split_utf8_read() {
     fn run(entry: &str, split: bool) -> (Vec<u8>, usize) {
-        let mut history = History::new();
-        history.push(entry);
         let terminal = if split {
             MemoryTerminal::with_events(vec![
                 TerminalEvent::Bytes(b"\x12a\x00\x1d".to_vec()),
@@ -2837,14 +2866,7 @@ fn frozen_char_search_target_survives_a_split_utf8_read() {
             .concat();
             MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)])
         };
-        let mut line = Editor::new_without_inputrc(Config::default(), terminal, history);
-        line.variables.use_utf8_io_defaults();
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        let ReadlineResult::Line(accepted) = result else {
-            panic!("expected an accepted line, got {result:?}");
-        };
-        let bells = line.terminal.out.bytes().filter(|&byte| byte == 7).count();
-        (accepted, bells)
+        frozen_search_result(entry, terminal)
     }
 
     for (name, entry, expected, bells) in [

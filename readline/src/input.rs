@@ -1856,7 +1856,7 @@ where
     ) {
         // An empty search already has the selected line, point and undo.
         let keep_match = search.query.is_empty() || keep_search_match(search, true);
-        if !search.query.is_empty() {
+        if !search.query.is_empty() || (search.nul_pending && search.prompt_failed) {
             if !keep_match && !keep_failed_display {
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
             }
@@ -2257,18 +2257,20 @@ where
         }
         // In multibyte mode NUL is not a terminator. GNU leaves
         // the query and the selected match in place and freezes the query.
-        // The measured freeze is failed when a nonempty query has no match or
-        // its selected match ends before the line does; a match reaching the
-        // end of the line succeeds even if it starts at an interior column or
-        // other occurrences exist. An empty query never fails.
+        // A freeze succeeds only at the end of the line. For an empty
+        // query the selected point itself is the end of the match, including
+        // after deleting the last query character on a history entry.
         if bytes == [0x00] && !self.is_isearch_terminator(bytes) {
             let Some(mut search) = state.search.reverse_search.take() else {
                 return Ok(EditorOutcome::Continue);
             };
-            let failed = !search.query.is_empty()
-                && search.match_line.as_deref().is_none_or(|line| {
+            let failed = if search.query.is_empty() {
+                state.buffer.point() != state.buffer.len_chars()
+            } else {
+                search.match_line.as_deref().is_none_or(|line| {
                     search.match_offset.unwrap_or(0) + search.query.len() != line.len()
-                });
+                })
+            };
             search.nul_pending = true;
             search.prompt_failed = failed;
             state.search.reverse_search = Some(search);

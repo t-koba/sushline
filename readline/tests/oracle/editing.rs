@@ -17379,7 +17379,7 @@ fn bash_readline_and_sushline_freeze_search_query_on_nul() {
 /// the NUL freeze rule: a selected match ending at end-of-line freezes
 /// silently, while a match with trailing text or no match rings at NUL and
 /// again for an ignored printable byte, with the `failed ` prompt. An empty
-/// query keeps the pre-search point when a cursor command leaves the search.
+/// query at end of line keeps that point for the following cursor command.
 #[test]
 fn bash_readline_and_sushline_nul_freeze_uses_match_end_and_empty_query_point() {
     require_oracle_host();

@@ -1075,3 +1075,114 @@ fn sushline_unicode_width_probe_baseline_fixtures() {
         );
     }
 }
+
+/// Fixture-bounded oracle for the reported single-byte colored-prompt wrap case.
+///
+/// LC_ALL=C, 80 columns, a 90-byte ASCII line, and an ANSI green prompt with
+/// Readline's invisible markers. Move the cursor from end to start, across the
+/// wrapped-row boundary, back to start, then accept the unchanged line. Assert
+/// Sushline's screen/cursor and accepted line; print the paired GNU frames for
+/// exact-p6 CI measurement without assuming its behavior. CI pins Readline 8.3
+/// patch 6 to source SHA-256
+/// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
+#[test]
+fn bash_and_sushline_horizontal_scroll_green_prompt_wrap_motion_accepts() {
+    use super::host::require_oracle_host;
+    use super::host_readline::{MEASURED_RELEASE, host_carries};
+    use super::screen::{Foreground, Screen};
+    use std::path::Path;
+
+    require_oracle_host();
+    if !host_carries(MEASURED_RELEASE) {
+        eprintln!("the green-prompt wrap-motion fixture requires GNU Readline 8.3");
+        return;
+    }
+    let prompt = "\x01\x1b[32m\x02STATIC PROMPT> \x01\x1b[0m\x02";
+    let visible = "STATIC PROMPT> ";
+    let command_text = "a".repeat(90);
+    let size = PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let expected_row0 = format!("STATIC PROMPT> {}", "a".repeat(65));
+    let expected_row1 = "a".repeat(25);
+    let expected_cursors = [(1, 25), (0, 15), (0, 75), (1, 5), (0, 15)];
+    let checkpoint_steps = [
+        command_text.as_bytes().to_vec(),
+        vec![0x01],
+        vec![0x06; 60],
+        vec![0x06; 10],
+        vec![0x02; 70],
+    ];
+
+    for bash in [true, false] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let command = horizontal_scroll_command(bash, prompt, dir.path(), "C", false);
+        let frames = run_pty_checkpoints_raw(command, visible, &checkpoint_steps, size);
+        assert_eq!(frames.len(), checkpoint_steps.len(), "bash={bash}");
+        for (index, frame) in frames.iter().enumerate() {
+            let mut screen = Screen::new(24, 80);
+            screen.feed(frame);
+            let rows = screen.rows_text();
+            if bash {
+                eprintln!(
+                    "GNU wrap fixture step={index}: rows={:?}, cursor={:?}",
+                    &rows[..2],
+                    screen.cursor()
+                );
+                continue;
+            }
+            assert_eq!(rows[0], expected_row0, "step={index}");
+            assert_eq!(rows[1], expected_row1, "step={index}");
+            assert!(
+                rows[2..].iter().all(String::is_empty),
+                "step={index}: {rows:?}"
+            );
+            assert_eq!(
+                screen.cursor(),
+                expected_cursors[index],
+                "step={index}: {rows:?}"
+            );
+            for column in 0..visible.len() {
+                assert_eq!(
+                    screen.foreground_at(0, column),
+                    Foreground::Ansi(32),
+                    "step={index} column={column}"
+                );
+            }
+        }
+    }
+
+    let mut accepted_keys: Vec<u8> = checkpoint_steps.iter().flatten().copied().collect();
+    accepted_keys.push(0x02); // C-b at point zero rings the bell.
+    for bash in [true, false] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let command = horizontal_scroll_command(bash, prompt, dir.path(), "C", false);
+        let steps: &[(&str, &[u8])] = &[(visible, &accepted_keys), ("\x07", b"\r")];
+        let (output, before_enter) =
+            run_pty_steps_with_final_checkpoint(command, steps, Path::new("/"), size);
+        let text = String::from_utf8_lossy(&output);
+        assert_eq!(
+            accepted_line(&text).as_deref(),
+            Some(command_text.as_str()),
+            "bash={bash}"
+        );
+        let mut screen = Screen::new(24, 80);
+        screen.feed(&output[..before_enter]);
+        let rows = screen.rows_text();
+        if bash {
+            eprintln!(
+                "GNU wrap fixture before Enter: rows={:?}, cursor={:?}",
+                &rows[..2],
+                screen.cursor()
+            );
+        } else {
+            assert_eq!(rows[0], expected_row0);
+            assert_eq!(rows[1], expected_row1);
+            assert!(rows[2..].iter().all(String::is_empty), "{rows:?}");
+            assert_eq!(screen.cursor(), (0, 15));
+        }
+    }
+}

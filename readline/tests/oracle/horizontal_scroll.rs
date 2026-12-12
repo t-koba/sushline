@@ -1081,9 +1081,9 @@ fn sushline_unicode_width_probe_baseline_fixtures() {
 /// LC_ALL=C, 80 columns, a 90-byte ASCII line, and an ANSI green prompt with
 /// Readline's invisible markers. Move the cursor from end to start, across the
 /// wrapped-row boundary, back to start, then accept the unchanged line. Assert
-/// Sushline's screen/cursor and accepted line; print the paired GNU frames for
-/// exact-p6 CI measurement without assuming its behavior. CI pins Readline 8.3
-/// patch 6 to source SHA-256
+/// Sushline's expected geometry and compare its captured screen, cursor, and
+/// prompt color against Bash at every checkpoint. CI pins Readline 8.3 patch 6
+/// to source SHA-256
 /// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
 #[test]
 fn bash_and_sushline_horizontal_scroll_green_prompt_wrap_motion_accepts() {
@@ -1117,6 +1117,8 @@ fn bash_and_sushline_horizontal_scroll_green_prompt_wrap_motion_accepts() {
         vec![0x02; 70],
     ];
 
+    let mut bash_checkpoints = Vec::new();
+    let mut sushline_checkpoints = Vec::new();
     for bash in [true, false] {
         let dir = tempfile::tempdir().expect("tempdir");
         let command = horizontal_scroll_command(bash, prompt, dir.path(), "C", false);
@@ -1126,12 +1128,17 @@ fn bash_and_sushline_horizontal_scroll_green_prompt_wrap_motion_accepts() {
             let mut screen = Screen::new(24, 80);
             screen.feed(frame);
             let rows = screen.rows_text();
+            let cursor = screen.cursor();
+            let prompt_color: Vec<_> = (0..visible.len())
+                .map(|col| screen.foreground_at(0, col))
+                .collect();
+            let observation = (rows.clone(), cursor, prompt_color.clone());
             if bash {
                 eprintln!(
-                    "GNU wrap fixture step={index}: rows={:?}, cursor={:?}",
-                    &rows[..2],
-                    screen.cursor()
+                    "GNU wrap fixture step={index}: rows={:?}, cursor={cursor:?}, color={prompt_color:?}",
+                    &rows[..2]
                 );
+                bash_checkpoints.push(observation);
                 continue;
             }
             assert_eq!(rows[0], expected_row0, "step={index}");
@@ -1140,23 +1147,23 @@ fn bash_and_sushline_horizontal_scroll_green_prompt_wrap_motion_accepts() {
                 rows[2..].iter().all(String::is_empty),
                 "step={index}: {rows:?}"
             );
-            assert_eq!(
-                screen.cursor(),
-                expected_cursors[index],
-                "step={index}: {rows:?}"
+            assert_eq!(cursor, expected_cursors[index], "step={index}: {rows:?}");
+            assert!(
+                prompt_color
+                    .iter()
+                    .all(|&color| color == Foreground::Ansi(32))
             );
-            for column in 0..visible.len() {
-                assert_eq!(
-                    screen.foreground_at(0, column),
-                    Foreground::Ansi(32),
-                    "step={index} column={column}"
-                );
-            }
+            sushline_checkpoints.push(observation);
         }
     }
+    assert_eq!(
+        bash_checkpoints, sushline_checkpoints,
+        "GNU and Sushline must match on this fixture's captured wrap frames"
+    );
 
     let mut accepted_keys: Vec<u8> = checkpoint_steps.iter().flatten().copied().collect();
     accepted_keys.push(0x02); // C-b at point zero rings the bell.
+    let mut accepted_frames = Vec::new();
     for bash in [true, false] {
         let dir = tempfile::tempdir().expect("tempdir");
         let command = horizontal_scroll_command(bash, prompt, dir.path(), "C", false);
@@ -1172,17 +1179,31 @@ fn bash_and_sushline_horizontal_scroll_green_prompt_wrap_motion_accepts() {
         let mut screen = Screen::new(24, 80);
         screen.feed(&output[..before_enter]);
         let rows = screen.rows_text();
+        let cursor = screen.cursor();
+        let prompt_color: Vec<_> = (0..visible.len())
+            .map(|col| screen.foreground_at(0, col))
+            .collect();
+        let observation = (rows.clone(), cursor, prompt_color.clone());
         if bash {
             eprintln!(
-                "GNU wrap fixture before Enter: rows={:?}, cursor={:?}",
-                &rows[..2],
-                screen.cursor()
+                "GNU wrap fixture before Enter: rows={:?}, cursor={cursor:?}, color={prompt_color:?}",
+                &rows[..2]
             );
         } else {
             assert_eq!(rows[0], expected_row0);
             assert_eq!(rows[1], expected_row1);
             assert!(rows[2..].iter().all(String::is_empty), "{rows:?}");
-            assert_eq!(screen.cursor(), (0, 15));
+            assert_eq!(cursor, (0, 15));
+            assert!(
+                prompt_color
+                    .iter()
+                    .all(|&color| color == Foreground::Ansi(32))
+            );
         }
+        accepted_frames.push(observation);
     }
+    assert_eq!(
+        accepted_frames[0], accepted_frames[1],
+        "GNU and Sushline must match on this fixture before Enter"
+    );
 }

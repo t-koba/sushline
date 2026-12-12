@@ -1686,10 +1686,14 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 return Ok(ControlFlow::Break(result));
             }
             let editor = &mut *self.cleanup.editor;
-            let (signal, _edited) =
-                editor.completion_hook(&mut self.state, hooks, |hooks, editor| {
-                    hooks.check_signals(editor)
-                })?;
+            // Active-stage collection, like the signal-event hook: queued
+            // edits redraw before the loop waits again or handles the
+            // returned signal, unlike completion-owned frames.
+            let (batch, signal) =
+                editor.collect_editor_hook(&mut self.state, HookStage::Active, |e| {
+                    hooks.check_signals(e)
+                });
+            editor.replay_editor_hook(&mut self.state, batch, hooks)?;
             if let Some(signal) = signal {
                 if let Poll::Ready(result) =
                     self.process(Ok(TerminalEvent::Signal(signal)), hooks, now)?

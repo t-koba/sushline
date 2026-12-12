@@ -2747,6 +2747,44 @@ fn replace_externally(
 }
 
 #[test]
+fn check_signals_edit_redraws_before_waiting_for_input() {
+    struct EditingSignals {
+        pending_edit: bool,
+    }
+
+    impl Hooks for EditingSignals {
+        fn check_signals(&mut self, editor: &mut HookEditor<'_>) -> Option<i32> {
+            if self.pending_edit {
+                self.pending_edit = false;
+                editor.insert_text(b"x");
+            }
+            None
+        }
+    }
+
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = EditingSignals {
+        pending_edit: false,
+    };
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    output.lock().unwrap().clear();
+    hooks.pending_edit = true;
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    let display = output.lock().unwrap().clone();
+    assert!(
+        display.contains("> x"),
+        "the queued edit must redraw before the poll waits: {display:?}"
+    );
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"x".to_vec()))
+    );
+}
+
+#[test]
 fn external_edits_cancel_history_search() {
     for idle in [false, true] {
         let mut editor = editor(24);

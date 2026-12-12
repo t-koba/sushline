@@ -73,7 +73,9 @@ struct SignalEventHook {
 }
 
 impl Hooks for SignalEventHook {
-    fn signal_event_hook(&mut self, signal: i32) {
+    fn signal_event_hook(&mut self, signal: i32, editor: &mut crate::HookEditor<'_>) {
+        editor.insert_text(b"!");
+        assert!(editor.snapshot().line.is_empty());
         self.signals.push(signal);
     }
 }
@@ -123,7 +125,7 @@ fn signal_origin_resize_invokes_signal_event_hook_once() {
     let result = line
         .read_line(Prompt::new("x".repeat(45)), &mut hooks)
         .unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"hi".to_vec()));
+    assert_eq!(result, ReadlineResult::Line(b"!hi".to_vec()));
     assert_eq!(hooks.signals, vec![libc::SIGWINCH]);
     assert!(
         line.terminal.moved_up.contains(&1),
@@ -163,6 +165,12 @@ fn session_signal_resize_notifies_once_while_ordinary_resize_does_not() {
     // resize notifies once, an ordinary resize never does, and neither ends
     // the read.
     let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    line.set_redisplay_callback(|ctx, mut io| {
+        if ctx.line == b"!" {
+            io.write(&format!("[{}]", ctx.terminal_size.columns))?;
+        }
+        Ok(crate::RedisplayFrame::single_line())
+    });
     let mut hooks = SignalEventHook {
         signals: Vec::new(),
     };
@@ -204,9 +212,34 @@ fn session_signal_resize_notifies_once_while_ordinary_resize_does_not() {
         session
             .feed(TerminalEvent::Bytes(b"hi\r".to_vec()), &mut hooks)
             .unwrap(),
-        std::task::Poll::Ready(ReadlineResult::Line(b"hi".to_vec()))
+        std::task::Poll::Ready(ReadlineResult::Line(b"!hi".to_vec()))
     );
     assert_eq!(hooks.signals, vec![libc::SIGWINCH]);
+    drop(session);
+    // The edit redraw precedes application of the signal-origin dimensions.
+    let (_, resized) = line.terminal.out.split_once("[80]").unwrap();
+    assert!(resized.contains("[40]"));
+}
+
+#[cfg(unix)]
+#[test]
+fn signal_hook_replay_error_still_reenters_raw_mode_after_redelivery() {
+    // SIGCHLD is ignored by default; no process-wide handler changes needed.
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Signal(libc::SIGCHLD)]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_redisplay_callback(|ctx, _| {
+        if ctx.line == b"!" {
+            return Err(std::io::Error::other("signal redraw"));
+        }
+        Ok(crate::RedisplayFrame::single_line())
+    });
+    let mut hooks = SignalEventHook {
+        signals: Vec::new(),
+    };
+    let error = line.read_line(Prompt::new("> "), &mut hooks).unwrap_err();
+    assert!(error.to_string().contains("signal redraw"));
+    assert_eq!(hooks.signals, vec![libc::SIGCHLD]);
+    assert_eq!(line.terminal.input_meta_on_raw_entry.len(), 2);
 }
 
 #[test]

@@ -2688,7 +2688,7 @@ impl Hooks for Notifications {
         self.pending_signal.take()
     }
 
-    fn signal_event_hook(&mut self, signal: i32) {
+    fn signal_event_hook(&mut self, signal: i32, _: &mut HookEditor<'_>) {
         self.signals.push(signal);
     }
 }

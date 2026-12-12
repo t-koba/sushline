@@ -309,7 +309,7 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-In startup, input, idle, timeout and command hooks, `editor.timeout_remaining()`
+In startup, input, idle, timeout, signal and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
@@ -327,11 +327,14 @@ deadline wins. Idle ticks and signal polling waits are not timeout events.
 A host can just `poll` when the timer is due; feeding an early
 `TerminalEvent::Timeout` can't expire a prefix.
 
-`Hooks::signal_event_hook` receives the signal number from a terminal signal
-event or from `Hooks::check_signals` before the editor handles it. For a caught
+`Hooks::signal_event_hook` receives the signal number and `&mut HookEditor<'_>`
+for terminal signals and signals from `Hooks::check_signals`, except `SIGINT`,
+which goes straight to interrupt handling. Inspect the entry draft with
+`snapshot()` and queue changes for synchronous replay before handling.
+Even if replay fails, cleanup and redelivery still run. For a caught
 `SIGWINCH`, the built-in Unix backend reports a signal-origin resize
 (`TerminalEvent::SignalResize`) after chaining the saved OS action; the editor
-invokes the hook once before applying the new dimensions. An ordinary
+invokes the hook once and replays changes before applying the new dimensions. An ordinary
 `TerminalEvent::Resize` never invokes signal hooks. The signal hook
 is a notification, not an override of `SigintPolicy`, cleanup or redelivery.
 Neither signal nor timeout hooks grant direct terminal output access; the
@@ -348,7 +351,7 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-In startup, input, idle and timeout hooks, `editor.snapshot()` returns a
+In startup, input, idle, timeout and signal hooks, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by

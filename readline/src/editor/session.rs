@@ -522,6 +522,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             HookStage::InputAvailable => hooks.input_available_hook(&mut context),
             HookStage::Idle => hooks.event_hook(&mut context),
             HookStage::Timeout(kind) => hooks.timeout_event_hook(kind, &mut context),
+            HookStage::Signal(signal) => hooks.signal_event_hook(signal, &mut context),
         }
         let shared = context.startup.shared;
         HookBatch {
@@ -1737,18 +1738,24 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 // SIGWINCH. The built-in backend has already chained the saved OS
                 // action; notify here before applying the resize, without re-raising
                 // the signal or invoking the saved handler a second time.
-                hooks.signal_event_hook(signal);
+                let replay = editor.run_editor_hook(state, HookStage::Signal(signal), hooks);
                 apply_terminal_resize(editor, state, size)?;
+                replay?;
             }
             TerminalEvent::Signal(signal) => {
                 // The pinned Readline 8.3-p6 probe recorded zero calls during
                 // its bounded five-idle-tick SIGINT observation; SIGINT follows
                 // the interrupt path without this notification.
-                if !is_sigint_signal(signal) {
-                    hooks.signal_event_hook(signal);
-                }
+                let replay = if is_sigint_signal(signal) {
+                    Ok(())
+                } else {
+                    editor.run_editor_hook(state, HookStage::Signal(signal), hooks)
+                };
+                // A failed hook redraw must not skip mode restoration or redelivery.
                 state.completion.display = None;
-                if let Some(result) = editor.handle_terminal_signal(state, signal)? {
+                let result = editor.handle_terminal_signal(state, signal)?;
+                replay?;
+                if let Some(result) = result {
                     editor.save_persistent_state(state);
                     return Ok(Poll::Ready(result));
                 }

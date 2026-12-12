@@ -674,6 +674,7 @@ pub(crate) enum HookStage {
     Idle,
     InputAvailable,
     Timeout(TimeoutEvent),
+    Signal(i32),
 }
 
 #[derive(Debug, Clone)]
@@ -693,7 +694,7 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Non-suspending operations shared by input delivery, timeout, startup and idle hooks.
+/// Non-suspending operations shared by input delivery, timeout, signal, startup and idle hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
@@ -831,7 +832,7 @@ impl<'a> HookEditor<'a> {
 
     /// Replace the prompt for the next render in [`Hooks::pre_prompt`].
     /// In [`Hooks::pre_input`], the replacement appears with an edit or message change
-    /// or on the next normal redraw. Input, idle and timeout replacements request redisplay immediately.
+    /// or on the next normal redraw. Input, idle, timeout and signal replacements request redisplay immediately.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.operations.push(StartupOperation::Prompt(prompt));
     }
@@ -851,7 +852,7 @@ impl<'a> HookEditor<'a> {
     }
 
     /// Save the application prompt at hook entry, ignoring queued replacements.
-    /// The owned token can be kept for a later startup, input, idle or timeout hook.
+    /// The owned token can be kept for a later startup, input, idle, timeout or signal hook.
     pub fn save_prompt(&self) -> SavedPrompt {
         SavedPrompt::capture(&self.state.prompt)
     }
@@ -1100,11 +1101,11 @@ pub trait Hooks {
     /// interrupt path without invoking this hook. For a caught `SIGWINCH`, the
     /// built-in Unix backend reports [`crate::TerminalEvent::SignalResize`] after
     /// chaining the saved OS action; the editor calls this hook once before
-    /// applying the new dimensions. This is a notification, not a
-    /// terminal-output hook; it cannot change [`crate::SigintPolicy`], cleanup, or
+    /// applying the new dimensions. Queued operations replay synchronously
+    /// before handling. Even a replay error cannot suppress cleanup or
     /// redelivery. An ordinary [`crate::TerminalEvent::Resize`] (including host-fed
     /// resizes and Windows console resizes) never invokes this hook.
-    fn signal_event_hook(&mut self, _signal: i32) {}
+    fn signal_event_hook(&mut self, _signal: i32, _editor: &mut HookEditor<'_>) {}
 
     /// Returns the embedding application's version string when the bound
     /// `display-shell-version` command runs during command dispatch.

@@ -3933,6 +3933,32 @@ fn bash_readline_and_sushline_start_edits_at_the_first_byte_of_vi_recall() {
 }
 
 #[test]
+fn bash_readline_and_sushline_failed_isearch_exits() {
+    let history = ["abcdef"];
+    // After `cd` matched at byte two, `z` fails. Both C-J and a batched
+    // Meta prefix resume editing at byte zero; unbound M-Q also rings.
+    for (keys, expected, bells) in [
+        (b"\x12cdz\nX\r".as_slice(), "Xabcdef", 1),
+        (b"\x12cdz\x1bQX\r", "Xabcdef", 2),
+        (b"\x12cdz\r", "abcdef", 1),
+        (b"draft\x12z\nX\r", "Xdraft", 1),
+        (b"draft\x12cdz\x07\r", "draft", 1),
+    ] {
+        let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
+        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
+        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
+            let context = format!("{editor}: keys={keys:?}: {output:?}");
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{context}"
+            );
+            assert_eq!(bell_count(output), bells, "{context}");
+        }
+    }
+}
+
+#[test]
 fn bash_readline_and_sushline_isearch_terminators_terminate_without_execute() {
     let history = ["alpha one", "beta", "alpha two"];
     // Default C-J (LF) terminates without executing; the match becomes the

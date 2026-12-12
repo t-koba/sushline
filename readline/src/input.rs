@@ -1809,7 +1809,7 @@ where
             locale_lowercase.as_ref(),
         );
         // A failed query edit leaves the last displayed match in the buffer;
-        // only the accept path uses it. The query prompt still reports the
+        // accept and termination keep it. The query prompt still reports the
         // failure, and Ctrl-G restores the original line independently.
         if !found && !repeat && displayed && query_or_displayed_line_is_valid {
             search.retain_failed_query_line = true;
@@ -1841,11 +1841,11 @@ where
     ) {
         let accepted =
             if keep_failed_display && search.match_line.is_none() && !search.query.is_empty() {
-                // Ctrl-U keeps the line displayed by a failed query, unlike
-                // terminate-without-execute which restores the original line.
+                // Ctrl-U and frozen searches keep the display even without
+                // a retained query match.
                 state.buffer.as_bytes().to_vec()
             } else {
-                accept_search_line(state, search, false)
+                accept_search_line(state, search, !search.query.is_empty())
             };
         let mut buffer = LineBuffer::from_bytes(accepted);
         if nul_frozen && !search.query.is_empty() {
@@ -2307,8 +2307,7 @@ where
                 // history line yields `!beta`). The history cursor stays on
                 // the match so a later `n`/`N` steps past it.
                 self.restore_isearch_line_for_editing(state, &search, false, false);
-                // No-match terminate keeps the original line (no
-                // query-as-line); emacs already belled per keystroke.
+                // Emacs already belled per failed query keystroke.
                 if search.match_line.is_none() && !search.query.is_empty() && search.exclude_cursor
                 {
                     self.ding()?;
@@ -2562,8 +2561,8 @@ where
             || command_binding.is_some()
             || self.keymap.has_prefix(self.keymap.current(), bytes)
         {
-            // Leaving search with a command key still restores the original
-            // line after a failed query; only Enter keeps the displayed line.
+            // Unlike a terminator, an ordinary command does not accept
+            // a retained failed query.
             let accepted = accept_search_line(state, &search, false);
             let current_point = state.buffer.point();
             state.buffer = LineBuffer::from_bytes(accepted);

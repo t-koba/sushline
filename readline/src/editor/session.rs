@@ -485,22 +485,37 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         })
     }
 
-    fn run_editor_hook(
+    fn run_editor_hook<A: Hooks>(
         &mut self,
         state: &mut EditorState,
         stage: HookStage,
-        hooks: &mut impl Hooks,
+        hooks: &mut A,
+        invoke: impl FnOnce(&mut A, &mut crate::EventEditor<'_>),
     ) -> Result<(), ReadlineError> {
-        let batch = self.collect_editor_hook(state, stage, hooks);
-        self.replay_editor_hook(state, batch, hooks)
+        let (batch, ()) = self.collect_editor_hook(state, stage, |editor| invoke(hooks, editor));
+        self.replay_editor_hook(state, batch, hooks).map(drop)
     }
 
-    fn collect_editor_hook(
+    pub(crate) fn completion_display_hook(
+        &mut self,
+        state: &mut EditorState,
+        context: crate::CompletionDisplayContext<'_>,
+        hooks: &mut impl Hooks,
+    ) -> Result<(Option<String>, bool), ReadlineError> {
+        let (batch, text) =
+            self.collect_editor_hook(state, HookStage::CompletionDisplay, |editor| {
+                hooks.display_completion_matches(context, editor)
+            });
+        let edited = self.replay_editor_hook(state, batch, hooks)?;
+        Ok((text, edited))
+    }
+
+    fn collect_editor_hook<R>(
         &mut self,
         state: &EditorState,
         stage: HookStage,
-        hooks: &mut impl Hooks,
-    ) -> HookBatch {
+        invoke: impl FnOnce(&mut crate::EventEditor<'_>) -> R,
+    ) -> (HookBatch, R) {
         let mut context = crate::EventEditor {
             startup: crate::StartupEditor {
                 byte_count_limit: None,
@@ -516,27 +531,23 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             },
             accept: false,
         };
-        match stage {
-            HookStage::PrePrompt { .. } => hooks.pre_prompt(&mut context),
-            HookStage::PreInput => hooks.pre_input(&mut context),
-            HookStage::InputAvailable => hooks.input_available_hook(&mut context),
-            HookStage::Idle => hooks.event_hook(&mut context),
-            HookStage::Timeout(kind) => hooks.timeout_event_hook(kind, &mut context),
-            HookStage::Signal(signal) => hooks.signal_event_hook(signal, &mut context),
-        }
+        let result = invoke(&mut context);
         let shared = context.startup.shared;
-        HookBatch {
-            frame: HookFrame {
-                stage,
-                operations: shared.operations.into_iter(),
-                message: None,
-                render: false,
+        (
+            HookBatch {
+                frame: HookFrame {
+                    stage,
+                    operations: shared.operations.into_iter(),
+                    message: None,
+                    render: false,
+                },
+                accept: context.accept,
+                input: shared.input,
+                byte_count_limit: context.startup.byte_count_limit,
+                history_before: shared.history_before,
             },
-            accept: context.accept,
-            input: shared.input,
-            byte_count_limit: context.startup.byte_count_limit,
-            history_before: shared.history_before,
-        }
+            result,
+        )
     }
 
     fn replay_editor_hook(
@@ -544,7 +555,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         state: &mut EditorState,
         batch: HookBatch,
         hooks: &mut impl Hooks,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         if let Some(before) = batch.history_before {
             self.finish_active_configuration(state, before)?;
         }
@@ -563,8 +574,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         state: &mut EditorState,
         mut frame: HookFrame,
         hooks: &mut impl Hooks,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         use crate::hooks::{DisplayOperation, StartupOperation};
+        let mut edited = false;
         while let Some(operation) = frame.operations.next() {
             match operation {
                 StartupOperation::ListCompletions => {
@@ -580,7 +592,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                         state.input.defer_byte_count_auto_accept = true;
                         state.input.completion_continuation =
                             Some(CompletionContinuation::Hook(frame));
-                        return Ok(());
+                        return Ok(edited);
                     }
                 }
                 StartupOperation::Prompt(prompt) => {
@@ -600,6 +612,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 StartupOperation::Shared(operation) => {
                     if self.apply_hook_operation(state, operation)? {
                         state.after_external_edit();
+                        edited = true;
                         frame.render = true;
                     }
                 }
@@ -615,12 +628,12 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             if initial_render || frame.render || !state.buffer.as_bytes().is_empty() {
                 self.render(state)?;
             }
-            return self.run_editor_hook(state, HookStage::PreInput, hooks);
-        }
-        if frame.render {
+            self.run_editor_hook(state, HookStage::PreInput, hooks, |h, e| h.pre_input(e))?;
+        } else if frame.render && !matches!(frame.stage, HookStage::CompletionDisplay) {
+            // Completion output owns the following redraw, even before the first prompt.
             self.render(state)?;
         }
-        Ok(())
+        Ok(edited)
     }
 
     fn begin_read(
@@ -674,6 +687,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 initial_render: !already_prompted || diagnostics_on_terminal,
             },
             hooks,
+            |h, e| h.pre_prompt(e),
         )?;
         let mut read = ActiveRead {
             cleanup,
@@ -1530,8 +1544,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         if result == ReadlineResult::TimedOut {
             self.cleanup.editor.run_editor_hook(
                 &mut self.state,
-                HookStage::Timeout(TimeoutEvent::ReadDeadline),
+                HookStage::Active,
                 hooks,
+                |h, e| h.timeout_event_hook(TimeoutEvent::ReadDeadline, e),
             )?;
             self.end_display()?;
         }
@@ -1562,7 +1577,8 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             && now().saturating_duration_since(*started) >= *interval
         {
             let editor = &mut *self.cleanup.editor;
-            let batch = editor.collect_editor_hook(&self.state, HookStage::Idle, hooks);
+            let (batch, ()) =
+                editor.collect_editor_hook(&self.state, HookStage::Active, |e| hooks.event_hook(e));
             *started = now();
             let accept = batch.accept;
             editor.replay_editor_hook(&mut self.state, batch, hooks)?;
@@ -1618,9 +1634,12 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             return Ok(ControlFlow::Break(ReadlineResult::TimedOut));
         }
         if std::mem::take(&mut self.pre_input_due) {
-            self.cleanup
-                .editor
-                .run_editor_hook(&mut self.state, HookStage::PreInput, hooks)?;
+            self.cleanup.editor.run_editor_hook(
+                &mut self.state,
+                HookStage::PreInput,
+                hooks,
+                |h, e| h.pre_input(e),
+            )?;
         }
         if let Some(result) = self.finish_if_auto_accept_ready()? {
             return Ok(ControlFlow::Break(result));
@@ -1738,7 +1757,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 // SIGWINCH. The built-in backend has already chained the saved OS
                 // action; notify here before applying the resize, without re-raising
                 // the signal or invoking the saved handler a second time.
-                let replay = editor.run_editor_hook(state, HookStage::Signal(signal), hooks);
+                let replay = editor.run_editor_hook(state, HookStage::Active, hooks, |h, e| {
+                    h.signal_event_hook(signal, e)
+                });
                 apply_terminal_resize(editor, state, size)?;
                 replay?;
             }
@@ -1749,7 +1770,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 let replay = if is_sigint_signal(signal) {
                     Ok(())
                 } else {
-                    editor.run_editor_hook(state, HookStage::Signal(signal), hooks)
+                    editor.run_editor_hook(state, HookStage::Active, hooks, |h, e| {
+                        h.signal_event_hook(signal, e)
+                    })
                 };
                 // A failed hook redraw must not skip mode restoration or redelivery.
                 state.completion.display = None;
@@ -1772,7 +1795,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             }
             TerminalEvent::Bytes(bytes) if bytes.is_empty() => {}
             TerminalEvent::Bytes(bytes) => {
-                editor.run_editor_hook(state, HookStage::InputAvailable, hooks)?;
+                editor.run_editor_hook(state, HookStage::Active, hooks, |h, e| {
+                    h.input_available_hook(e)
+                })?;
                 let (outcome, remainder, drawn) =
                     editor.dispatch_input_bytes(state, &bytes, hooks)?;
                 editor
@@ -1827,11 +1852,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             return Ok(Poll::Pending);
         }
         let editor = &mut *self.cleanup.editor;
-        editor.run_editor_hook(
-            &mut self.state,
-            HookStage::Timeout(TimeoutEvent::KeySequence),
-            hooks,
-        )?;
+        editor.run_editor_hook(&mut self.state, HookStage::Active, hooks, |h, e| {
+            h.timeout_event_hook(TimeoutEvent::KeySequence, e)
+        })?;
         let pending = std::mem::take(&mut self.state.input.pending_key);
         let outcome = editor.handle_unbound(&mut self.state, pending.key(), hooks)?;
         editor

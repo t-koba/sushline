@@ -49,7 +49,9 @@ where
             return Ok(());
         }
         if response.options.action == Some(CompletionAction::DisplayOnly) {
-            self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?;
+            if self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)? {
+                return Ok(());
+            }
             state.completion.last_completion = Some(response);
             return Ok(());
         }
@@ -226,14 +228,16 @@ where
             }
             preserves_existing_ansi_c_quote = true;
         }
-        self.menu_complete_display(
+        if self.menu_complete_display(
             state,
             &response,
             &context.edit,
             context.previous_match_index,
             next_index,
             hooks,
-        )?;
+        )? {
+            return Ok(());
+        }
         let suffix_overlap = if (skip_completed_text && ansi_c_filename_completion)
             || preserves_existing_ansi_c_quote
         {
@@ -373,10 +377,12 @@ where
         previous_match_index: Option<usize>,
         next_index: usize,
         hooks: &mut impl Hooks,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         if previous_match_index.is_none() {
-            if self.flag(BoolVariable::ShowAllIfAmbiguous) {
-                self.display_completions_for_word(state, response, &edit.word_bytes, hooks)?;
+            if self.flag(BoolVariable::ShowAllIfAmbiguous)
+                && self.display_completions_for_word(state, response, &edit.word_bytes, hooks)?
+            {
+                return Ok(true);
             }
             if self.flag(BoolVariable::MenuCompleteDisplayPrefix) && next_index == 0 {
                 self.ding()?;
@@ -384,6 +390,6 @@ where
         } else if next_index == 0 {
             self.ding()?;
         }
-        Ok(())
+        Ok(false)
     }
 }

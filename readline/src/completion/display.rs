@@ -377,13 +377,14 @@ where
         }
     }
 
+    /// Returns true if hook edits invalidated the completion operation.
     pub(super) fn display_completions_for_word(
         &mut self,
         state: &mut EditorState,
         response: &CompletionResponse,
         word: &[u8],
         hooks: &mut impl Hooks,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         self.display_completions_for_word_impl(state, response, word, hooks, true)
     }
 
@@ -395,7 +396,7 @@ where
         response: &CompletionResponse,
         word: &[u8],
         hooks: &mut impl Hooks,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         self.display_completions_for_word_impl(state, response, word, hooks, false)
     }
 
@@ -406,23 +407,29 @@ where
         word: &[u8],
         hooks: &mut impl Hooks,
         confirm_many: bool,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         if response.candidates.is_empty() {
             self.ding()?;
-            return Ok(());
+            return Ok(false);
         }
 
         let items = self.completion_display_items(response, word, hooks);
         let display_items = CompletionDisplayItems::new(&items);
         let terminal_width = self.completion_display_width(state);
-        if let Some(text) = hooks.display_completion_matches(CompletionDisplayContext {
-            candidates: &response.candidates,
-            longest_match_width: display_items.longest_match_width,
-            terminal_width,
-        }) {
+        let (text, edited) = self.completion_display_hook(
+            state,
+            CompletionDisplayContext {
+                candidates: &response.candidates,
+                longest_match_width: display_items.longest_match_width,
+                terminal_width,
+            },
+            hooks,
+        )?;
+        if let Some(text) = text {
             self.move_below_rendered_line(state)?;
             self.terminal.write(&text)?;
-            return self.end_display_output(state).map_err(Into::into);
+            self.end_display_output(state)?;
+            return Ok(edited);
         }
 
         let query_items = self
@@ -444,9 +451,10 @@ where
             });
             state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
             self.show_completion_display(state)?;
-            return Ok(());
+        } else {
+            self.show_completion_items(state, display_items, terminal_width)?;
         }
-        self.show_completion_items(state, display_items, terminal_width)
+        Ok(edited)
     }
 
     /// Process one response byte without starting a nested terminal read.

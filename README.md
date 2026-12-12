@@ -309,7 +309,7 @@ completion listing still needs an answer, the read can time out before
 `pre_input` runs.
 If startup runs over time, input queued by startup hooks can still submit a
 line when first in the queue; ready terminal input waits for the next read.
-In startup, input, idle, timeout, signal and command hooks, `editor.timeout_remaining()`
+In startup, input, idle, timeout, signal, completion display and command hooks, `editor.timeout_remaining()`
 reports the time left on the line deadline (`Some(Duration::ZERO)` when due,
 `None` when unlimited). In contrast, session `next_timeout()` reports the earliest line, partial-key,
 or idle deadline, or zero for pending macro replay, input, or events.
@@ -351,7 +351,7 @@ Both startup hooks receive `&mut StartupEditor<'_>` once per read:
   key dispatch. An edit triggers redisplay with any replacement
   prompt. A prompt change alone waits for the next normal redraw.
 
-In startup, input, idle, timeout and signal hooks, `editor.snapshot()` returns a
+In startup, input, idle, timeout, signal and completion display hooks, `editor.snapshot()` returns a
 borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by
@@ -387,7 +387,17 @@ requesting redisplay. The editor uses `bell-style` and `prefer-visible-bell`
 as configured when the hook returns. A `pre_prompt` bell precedes the first
 render; a `pre_input` bell follows it.
 
-Call `editor.list_completions()` to show possible matches without picking or
+`Hooks::display_completion_matches(context, editor)` receives finalized candidates,
+layout widths and `&mut HookEditor<'_>` when matches are listed. A successful
+picker selection skips the listing. The snapshot shows the draft at display
+time, including any common prefix already inserted. Queued edits run on return,
+before output and before later startup or command operations. They leave the
+list intact but cancel pending menu insertion and clear menu and retry state.
+Return `Some(text)` to replace the list (use CRLF between lines, no trailing
+newline) or `None` for built-in layout, confirmation where applicable and paging.
+The display hook cannot start another listing, change the byte limit or accept.
+
+In startup or idle hooks, call `editor.list_completions()` to show possible matches without picking or
 inserting one. The provider sees the draft after earlier edits and an empty
 invocation key. A custom display bypasses confirmation. Otherwise the normal
 `completion-query-items` and paging settings apply. A question or pager waits

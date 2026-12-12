@@ -220,7 +220,9 @@ where
                 } else {
                     &edit.word_bytes
                 };
-                self.display_completions_for_word(state, &response, word, hooks)?;
+                if self.display_completions_for_word(state, &response, word, hooks)? {
+                    return Ok(());
+                }
                 state.completion.last_completion = Some(response);
             }
             CompletionType::MenuComplete | CompletionType::MenuCompleteBackward => {
@@ -280,7 +282,15 @@ where
                 state.completion.last_completion = Some(response);
             }
             _ => {
-                self.insert_completion_response(state, response, &edit, completion_type, hooks)?;
+                if self.insert_completion_response(
+                    state,
+                    response,
+                    &edit,
+                    completion_type,
+                    hooks,
+                )? {
+                    return Ok(());
+                }
                 state.completion.last_attempt = (primes_retry
                     && state.buffer.as_bytes() == edit.line)
                     .then_some(CompletionAttemptState {
@@ -314,8 +324,8 @@ where
             &mut edit,
             hooks,
         );
-        if command_key.is_none() {
-            self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?;
+        let edited = if command_key.is_none() {
+            self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?
         } else if let Some((index, insert_type)) = self.picker_selected_index(
             &response,
             &edit,
@@ -337,9 +347,11 @@ where
                 &response,
                 &edit.word_bytes,
                 hooks,
-            )?;
+            )?
+        };
+        if !edited {
+            state.completion.last_completion = Some(response);
         }
-        state.completion.last_completion = Some(response);
         Ok(())
     }
 

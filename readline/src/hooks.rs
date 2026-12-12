@@ -671,10 +671,8 @@ pub(crate) enum CompletionContinuation {
 pub(crate) enum HookStage {
     PrePrompt { initial_render: bool },
     PreInput,
-    Idle,
-    InputAvailable,
-    Timeout(TimeoutEvent),
-    Signal(i32),
+    Active,
+    CompletionDisplay,
 }
 
 #[derive(Debug, Clone)]
@@ -694,7 +692,7 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
 }
 
-/// Non-suspending operations shared by input delivery, timeout, signal, startup and idle hooks.
+/// Non-suspending operations shared by input delivery, timeout, signal, startup, idle and completion display hooks.
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
@@ -1294,10 +1292,14 @@ pub trait Hooks {
     /// writes the text below the editing line as returned, appends its normal
     /// newline, and redisplays the line. Use `\r\n` for internal line breaks
     /// and omit cursor-moving controls and the final newline.
-    /// The hook does not change the candidates, quoting, or insertion.
+    /// `editor.snapshot()` sees the draft at listing time. Queued operations
+    /// run before either display path. Edits leave the listed candidates intact
+    /// but cancel pending menu insertion and invalidate saved completion state.
+    /// The editor cannot accept the line or recursively request another listing.
     fn display_completion_matches(
         &mut self,
         _context: CompletionDisplayContext<'_>,
+        _editor: &mut HookEditor<'_>,
     ) -> Option<String> {
         None
     }

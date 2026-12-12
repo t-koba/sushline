@@ -930,10 +930,14 @@ impl Hooks for ListCompletions {
     fn display_completion_matches(
         &mut self,
         _context: CompletionDisplayContext<'_>,
+        editor: &mut readline::HookEditor<'_>,
     ) -> Option<String> {
         self.display_calls += 1;
-        self.custom_display
-            .then(|| "custom completion list".to_owned())
+        self.custom_display.then(|| {
+            assert_eq!(editor.snapshot().line, b"a");
+            editor.insert_text(b"+");
+            "custom completion list".to_owned()
+        })
     }
 }
 
@@ -992,7 +996,7 @@ fn application_command_uses_custom_completion_display_in_a_session() {
         read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
         Poll::Pending
     );
-    assert_eq!(read.snapshot().unwrap().line, b"a!");
+    assert_eq!(read.snapshot().unwrap().line, b"a+!");
     assert_eq!(hooks.types, [CompletionType::PossibleCompletions]);
     assert_eq!(hooks.display_calls, 1);
     let output = output.lock().unwrap();
@@ -1001,7 +1005,7 @@ fn application_command_uses_custom_completion_display_in_a_session() {
     drop(output);
     assert_eq!(
         read.feed(bytes(b"\r"), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
+        Poll::Ready(ReadlineResult::Line(b"a+!".to_vec()))
     );
 }
 
@@ -1857,7 +1861,8 @@ fn hook_completion_listing_resumes_before_trailing_input() {
         }
         fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
             match self {
-                Self::Startup | Self::Custom => assert_eq!(editor.snapshot().line, b"go a! end"),
+                Self::Startup => assert_eq!(editor.snapshot().line, b"go a! end"),
+                Self::Custom => assert_eq!(editor.snapshot().line, b"go a+! end"),
                 Self::PreInput => Self::list(editor),
                 Self::Idle => (),
             }
@@ -1892,10 +1897,16 @@ fn hook_completion_listing_resumes_before_trailing_input() {
         fn display_completion_matches(
             &mut self,
             c: CompletionDisplayContext<'_>,
+            editor: &mut readline::HookEditor<'_>,
         ) -> Option<String> {
             assert_eq!(c.candidates.len(), 2);
             assert_eq!(c.longest_match_width, 5);
-            matches!(self, Self::Custom).then(|| "custom list".into())
+            matches!(self, Self::Custom).then(|| {
+                assert_eq!(editor.snapshot().point, 4);
+                editor.insert_text(b"+");
+                editor.queue_input(b"?\r");
+                "custom list".into()
+            })
         }
     }
 
@@ -1924,7 +1935,7 @@ fn hook_completion_listing_resumes_before_trailing_input() {
                 read.poll(&mut hook)
             }
             Listing::PreInput => read.feed(bytes(b"n?\r"), &mut hook),
-            Listing::Custom => read.feed(bytes(b"\r"), &mut hook),
+            Listing::Custom => read.poll(&mut hook),
             Listing::Idle => {
                 std::thread::sleep(read.next_timeout().unwrap());
                 assert_eq!(read.poll(&mut hook).unwrap(), Poll::Pending);
@@ -1938,6 +1949,8 @@ fn hook_completion_listing_resumes_before_trailing_input() {
         .unwrap();
         let expected: &[u8] = if matches!(hook, Listing::PreInput) {
             b"go a!? end"
+        } else if matches!(hook, Listing::Custom) {
+            b"go a+!? end"
         } else {
             b"go a! end"
         };

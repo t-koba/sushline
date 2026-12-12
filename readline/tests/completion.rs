@@ -1273,6 +1273,60 @@ fn listing_candidates() -> OptionCompletion {
 }
 
 #[test]
+fn display_hook_point_edit_cancels_menu_insertion_and_retry() {
+    struct MovePoint(CompletionType, usize);
+    impl Hooks for MovePoint {
+        fn complete(&mut self, request: CompletionRequest) -> Option<CompletionResponse> {
+            assert_eq!(request.context.completion_type, self.0);
+            assert_eq!(request.context.line, b"a");
+            assert_eq!(request.context.point, 1 - self.1);
+            self.1 += 1;
+            let mut response = listing_candidates().complete(request)?;
+            response.options.action =
+                (self.1 == 2).then_some(readline::CompletionAction::DisplayOnly);
+            Some(response)
+        }
+        fn display_completion_matches(
+            &mut self,
+            _: CompletionDisplayContext<'_>,
+            editor: &mut readline::HookEditor<'_>,
+        ) -> Option<String> {
+            editor.apply_edit(readline::Edit {
+                point: Some(0),
+                ..Default::default()
+            });
+            Some("choices".into())
+        }
+    }
+    for (command, kind) in [
+        ("menu-complete", CompletionType::MenuComplete),
+        ("complete", CompletionType::Complete),
+    ] {
+        let terminal =
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"a\x0f\x0f!\r".to_vec())]);
+        let mut editor = Editor::new(
+            Config {
+                inputrc_path: readline::InputrcPath::Disabled,
+                ..Config::default()
+            },
+            terminal,
+            History::new(),
+        );
+        editor
+            .load_inputrc_str(&format!(
+                "\"\\C-o\": {command}\nset show-all-if-ambiguous on"
+            ))
+            .unwrap();
+        let mut hooks = MovePoint(kind, 0);
+        assert_eq!(
+            editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+            ReadlineResult::Line(b"!a".to_vec())
+        );
+        assert_eq!(hooks.1, 2);
+    }
+}
+
+#[test]
 fn completion_listing_hook_overrides_confirmation_or_defers_to_builtin() {
     struct ListingHook {
         custom: bool,
@@ -1287,8 +1341,13 @@ fn completion_listing_hook_overrides_confirmation_or_defers_to_builtin() {
         fn display_completion_matches(
             &mut self,
             context: CompletionDisplayContext<'_>,
+            editor: &mut readline::HookEditor<'_>,
         ) -> Option<String> {
             self.calls += 1;
+            assert_eq!(editor.snapshot().line, b"ax");
+            assert_eq!(editor.snapshot().point, 1);
+            editor.insert_text(b"+");
+            assert_eq!(editor.snapshot().line, b"ax");
             let replacements = context
                 .candidates
                 .iter()
@@ -1336,7 +1395,7 @@ fn completion_listing_hook_overrides_confirmation_or_defers_to_builtin() {
         };
         assert_eq!(
             editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-            ReadlineResult::Line(b"a!x".to_vec()),
+            ReadlineResult::Line(b"a+!x".to_vec()),
             "answer={answer:?}"
         );
         assert_eq!(hooks.calls, 1, "answer={answer:?}");
@@ -5715,6 +5774,7 @@ fn completion_display_uses_editor_screen_size_override() {
         fn display_completion_matches(
             &mut self,
             context: CompletionDisplayContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<String> {
             self.0 = Some(context.terminal_width);
             Some("listed".to_owned())
@@ -6283,6 +6343,7 @@ fn completion_picker_none_keeps_display_hook_override() {
         fn display_completion_matches(
             &mut self,
             _context: CompletionDisplayContext<'_>,
+            _editor: &mut readline::HookEditor<'_>,
         ) -> Option<String> {
             self.display_calls += 1;
             Some("Custom matches\r\nPick one".to_string())

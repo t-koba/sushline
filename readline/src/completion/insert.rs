@@ -224,6 +224,7 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
+    /// Returns true if a display hook edit invalidated the completion attempt.
     pub(super) fn insert_completion_response(
         &mut self,
         state: &mut EditorState,
@@ -231,14 +232,18 @@ where
         edit: &CompletionEdit,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
-    ) -> Result<(), ReadlineError> {
+    ) -> Result<bool, ReadlineError> {
         if response.candidates.is_empty() {
             self.ding()?;
-            return Ok(());
+            return Ok(false);
         }
         if response.options.action == Some(CompletionAction::DisplayOnly) {
-            self.display_completions_for_word(state, &response, edit.matching_word(), hooks)?;
-            return Ok(());
+            return self.display_completions_for_word(
+                state,
+                &response,
+                edit.matching_word(),
+                hooks,
+            );
         }
         let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
         if response.options.filenames
@@ -257,7 +262,7 @@ where
             // text in that segment. Bash runtime probes leave this boundary
             // unchanged, rather than requoting the preceding concatenation.
             self.ding()?;
-            return Ok(());
+            return Ok(false);
         }
         let skip_completed_text = self.variable_is_on("skip-completed-text");
         if response.candidates.len() == 1 {
@@ -593,12 +598,19 @@ where
             if standard_completion && !listing_mode {
                 self.ding()?;
             }
-            if should_display {
-                self.display_completions_for_word(state, &response, edit.matching_word(), hooks)?;
+            if should_display
+                && self.display_completions_for_word(
+                    state,
+                    &response,
+                    edit.matching_word(),
+                    hooks,
+                )?
+            {
+                return Ok(true);
             }
             state.completion.last_completion = Some(response);
         }
-        Ok(())
+        Ok(false)
     }
 
     pub(crate) fn complete_into_braces(
@@ -615,13 +627,9 @@ where
             return Ok(());
         }
         if response.candidates.len() == 1 {
-            return self.insert_completion_response(
-                state,
-                response,
-                &edit,
-                CompletionType::Complete,
-                hooks,
-            );
+            return self
+                .insert_completion_response(state, response, &edit, CompletionType::Complete, hooks)
+                .map(drop);
         }
 
         let prefix = response_common_prefix_bytes(&response).unwrap_or_default();

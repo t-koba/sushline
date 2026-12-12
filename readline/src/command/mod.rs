@@ -112,7 +112,7 @@ where
     ) -> Result<bool, ReadlineError> {
         match operation {
             HookOperation::InsertText(text) => {
-                state.record_hook_insert_undo(text.len());
+                state.record_insert_undo(text.len() == 1, false, false);
                 state.buffer.insert_bytes(&text);
                 state.after_self_insert();
             }

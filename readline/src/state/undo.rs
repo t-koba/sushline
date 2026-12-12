@@ -5,13 +5,22 @@ use super::EditorState;
 
 const MAX_PUT_UNDO_BYTES: usize = 20;
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PendingInsert {
+    Active(usize),
+    // Motion allows resuming a single-byte insertion at the old end only.
+    Paused(usize),
+    // A vi change keeps its deletion pending for the first typed replacement.
+    ViChange,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UndoState {
     pub(crate) undo_stack: Vec<UndoRecord>,
     pub(crate) pending_undo: Option<LineBuffer>,
     /// The pending insert run has written bytes identical to those it replaced.
     pub(crate) pending_noop_undo: bool,
-    pub(crate) last_undo_was_insert: bool,
+    pub(super) pending_insert: Option<PendingInsert>,
     /// Buffer before a vi put and its dot-replays, kept so their undo entries
     /// can be merged into the single GNU entry as each replay commits.
     pub(crate) vi_put_undo_before: Option<LineBuffer>,
@@ -25,9 +34,6 @@ pub(crate) struct UndoState {
     /// to where it began, even when the minimal diff places the inserted
     /// bytes after identical trailing text.
     pub(crate) pending_insert_undo_point: Option<usize>,
-    /// End of the pending insert run, kept across cursor motions so an
-    /// insert that resumes there joins the same undo entry.
-    pub(crate) pending_insert_group_end: Option<usize>,
     /// Yank length when the group started; GNU only merges one-byte yanks.
     pub(crate) vi_put_undo_yank_len: Option<usize>,
 }
@@ -69,33 +75,12 @@ impl EditorState {
         vi_insert_keymap: bool,
         overwrites: bool,
     ) {
-        if !self.undo.last_undo_was_insert {
-            // A cursor motion leaves the pending entry open. The run resumes
-            // only when point is back at its end; an insert elsewhere splits
-            // it, as GNU does when the insertion is not a continuation. An
-            // overwrite replaces bytes instead of extending the inserted run,
-            // so it starts its own entry even at the run's end.
-            if single_byte
-                && !overwrites
-                && self.undo.pending_undo.is_some()
-                && self.undo.pending_insert_group_end == Some(self.buffer.point())
-            {
-                self.undo.last_undo_was_insert = true;
-            } else {
-                // A motion-held insert away from its end is a separate entry;
-                // a deferred change has no recorded insert end and keeps its
-                // pending buffer so the insert can join that change.
-                if self.undo.pending_insert_group_end.is_some() {
-                    self.commit_pending_undo();
-                }
-                if self.undo.pending_undo.is_none() {
-                    self.undo.pending_insert_undo_point = Some(self.buffer.point());
-                }
-                self.undo
-                    .pending_undo
-                    .get_or_insert_with(|| self.buffer.clone());
-                return;
-            }
+        match self.undo.pending_insert {
+            Some(PendingInsert::Active(_)) => {}
+            Some(PendingInsert::Paused(end))
+                if single_byte && !overwrites && end == self.buffer.point() => {}
+            Some(PendingInsert::ViChange) if vi_insert_keymap => return,
+            _ => return self.restart_insert_undo_run(),
         }
         // GNU's 20-byte merge cap applies to emacs insertion and to the
         // initial vi buffer, but a vi insert/replace run entered with a
@@ -118,16 +103,6 @@ impl EditorState {
             .unwrap_or(false);
         if capped {
             self.restart_insert_undo_run();
-        }
-    }
-
-    pub(crate) fn record_hook_insert_undo(&mut self, len: usize) {
-        // A preceding explicit draft edit is not a deferred vi change:
-        // undo must restore that draft, not the buffer before it.
-        if self.undo.pending_insert_group_end.is_none() {
-            self.restart_insert_undo_run();
-        } else {
-            self.record_insert_undo(len == 1, false, false);
         }
     }
 
@@ -372,7 +347,7 @@ impl EditorState {
     }
 
     pub(crate) fn commit_pending_undo(&mut self) {
-        self.undo.pending_insert_group_end = None;
+        self.undo.pending_insert = None;
         let Some(before) = self.undo.pending_undo.take() else {
             self.undo.pending_insert_undo_point = None;
             return;
@@ -427,9 +402,8 @@ impl EditorState {
             inserted: removed.to_vec(),
             undo_point: None,
         });
-        // A later vi put or insert run must not coalesce across this boundary.
+        // A later vi put must not coalesce across this boundary.
         self.clear_vi_put_undo();
-        self.undo.last_undo_was_insert = false;
         true
     }
 }

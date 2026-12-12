@@ -2945,6 +2945,52 @@ fn hook_undo_follows_edit_order_and_redraws_before_acceptance() {
 }
 
 #[test]
+fn hook_undo_boundaries_separate_insert_text_from_typing() {
+    struct Boundary(fn(&mut StartupEditor<'_>, Edit));
+    impl Hooks for Boundary {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.insert_text(b"a");
+            (self.0)(
+                editor,
+                Edit {
+                    line: Some(b"AB".to_vec()),
+                    point: Some(2),
+                    ..Edit::default()
+                },
+            );
+        }
+    }
+
+    for (mut hooks, draft, previous) in [
+        (
+            Boundary(|e, edit| e.apply_edit_group([edit])),
+            &b"AB"[..],
+            &b"a"[..],
+        ),
+        (Boundary(|e, edit| e.apply_edit(edit)), b"AB", b"a"),
+        (
+            Boundary(|e, _| e.register_undo_edit(0, b"a", b"b")),
+            b"a",
+            b"b",
+        ),
+    ] {
+        let mut editor = editor(24);
+        let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+        assert_eq!(
+            read.feed(bytes(b"x\x1f"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        let snapshot = read.snapshot().unwrap();
+        assert_eq!((snapshot.line, snapshot.point), (draft, draft.len()));
+        assert_eq!(
+            read.feed(bytes(b"\x1f"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        assert_eq!(read.snapshot().unwrap().line, previous);
+    }
+}
+
+#[test]
 fn hook_insert_text_groups_a_following_byte_only_below_twenty_bytes() {
     struct Insert(usize);
     impl Hooks for Insert {

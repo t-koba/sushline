@@ -108,7 +108,11 @@ normal completion hooks and display path without a large-set confirmation or
 line edit. Acceptance stops the chain, while terminal output and redisplay
 remain editor-owned.
 
-Command, startup and idle hooks share an ordered edit queue. Its
+Command, startup and idle hooks share an ordered edit queue. Hook insertion and
+self-insertion share one pending run, either active or paused by cursor motion.
+Committing the pending edit clears the run. Only a deferred vi change lets typed
+replacement text join a pending non-insert edit; an explicit hook edit stays
+separate from subsequent typing. The queue’s
 `register_undo_edit` operation validates against the current draft at execution
 and changes only undo history, so it never triggers external-edit cleanup or
 redisplay. `apply_edit_group` filters out default edits and skips empty groups. A nonempty

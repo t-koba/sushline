@@ -23,7 +23,7 @@ pub(crate) use paste::*;
 pub(crate) use repeat::*;
 pub(crate) use search::*;
 pub use undo::UndoRecord;
-use undo::UndoState;
+use undo::{PendingInsert, UndoState};
 pub(crate) use vi::*;
 
 /// Per-read raw line-buffer byte threshold and input-boundary behavior.
@@ -422,8 +422,7 @@ impl EditorState {
         // Coalesced typed input can bypass command dispatch.
         self.after_buffer_edit();
         self.search.reverse_search = None;
-        self.undo.last_undo_was_insert = true;
-        self.undo.pending_insert_group_end = Some(self.buffer.point());
+        self.undo.pending_insert = Some(PendingInsert::Active(self.buffer.point()));
     }
 
     fn after_buffer_edit(&mut self) {
@@ -451,9 +450,13 @@ impl EditorState {
     /// A cursor motion leaves a pending insert run open: GNU keeps grouping
     /// inserts that resume at the end of the run after moving point.
     pub(crate) fn after_cursor_motion(&mut self) {
-        let keep_insert_run =
-            self.undo.pending_undo.is_some() && self.undo.pending_insert_group_end.is_some();
-        self.finish_non_kill_command(!keep_insert_run);
+        if let Some(PendingInsert::Active(end)) = self.undo.pending_insert {
+            self.undo.pending_insert = Some(PendingInsert::Paused(end));
+        }
+        self.finish_non_kill_command(!matches!(
+            self.undo.pending_insert,
+            Some(PendingInsert::Paused(_))
+        ));
     }
 
     pub(crate) fn after_non_kill_command(&mut self) {
@@ -464,6 +467,7 @@ impl EditorState {
         self.note_history_edit();
         if self.vi.defer_undo_commit {
             self.vi.defer_undo_commit = false;
+            self.undo.pending_insert = Some(PendingInsert::ViChange);
         } else if commit_undo {
             self.commit_pending_undo();
         }
@@ -471,7 +475,6 @@ impl EditorState {
         self.kill.last_yank = None;
         self.kill.last_was_vi_put = false;
         self.search.reverse_search = None;
-        self.undo.last_undo_was_insert = false;
     }
 }
 

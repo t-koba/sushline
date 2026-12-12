@@ -4035,6 +4035,50 @@ fn bash_readline_and_sushline_isearch_terminators_terminate_without_execute() {
 }
 
 #[test]
+fn bash_and_sushline_pin_nul_before_custom_isearch_terminator() {
+    require_oracle_host();
+    assert!(c_utf8_locale_available(), "search controls require C.UTF-8");
+    let history = ["abcdef"];
+    let inputrc = "set isearch-terminators @";
+    // Without NUL, both editors consume @ and insert X at the match.
+    // With NUL, Bash in C inserts both bytes; in UTF-8 it inserts X at
+    // point zero. Sushline rings but keeps point at the match in both.
+    let control = b"\x12cd@X\r".as_slice();
+    let nul = b"\x12cd\x00@X\r".as_slice();
+    for (locale, keys, bash, sushline) in [
+        ("C", control, ("abXcdef", 0), ("abXcdef", 0)),
+        ("C", nul, ("ab@Xcdef", 0), ("abXcdef", 1)),
+        ("C.UTF-8", control, ("abXcdef", 0), ("abXcdef", 0)),
+        ("C.UTF-8", nul, ("Xabcdef", 1), ("abXcdef", 1)),
+    ] {
+        let env = [("LC_ALL", locale)];
+        for (editor, expected, output) in [
+            (
+                "bash",
+                bash,
+                run_bash_readline_with_inputrc_file_and_history_and_env(
+                    keys, inputrc, &history, &env,
+                ),
+            ),
+            (
+                "sushline",
+                sushline,
+                run_sushline_harness_with_inputrc_and_history_and_env(
+                    keys, inputrc, &history, &env,
+                ),
+            ),
+        ] {
+            let line = accepted_line(&output);
+            assert_eq!(
+                (line.as_deref(), bell_count(&output)),
+                (Some(expected.0), expected.1),
+                "{editor}: LC_ALL={locale} keys={keys:?} inputrc={inputrc:?} history={history:?}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bash_and_sushline_pin_quoted_terminator_in_incremental_search() {
     let history = ["alpzone one", "alptwo"];
     let inputrc = "set isearch-terminators z";

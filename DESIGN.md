@@ -257,18 +257,22 @@ programmable result requests `bashdefault`.
 and edit path. Each hook can configure bindings and variables with `bind_api`,
 select the dispatch map with `select_keymap`, and set the exact per-read byte
 cutoff. After each hook, the editor reconciles active-read configuration,
-installs any prompt and message changes and drains the ordered edit queue.
+then drains edits, prompt and message changes and display controls in order.
+Commands and startup/idle hooks share display operations. A forced update
+applies pending feedback and satisfies outstanding redraw requests at that
+point, without replacing the normal initial render. Idle display controls
+leave the completion dialog and its cursor geometry alone.
 Insertions, single edits, groups and undo use the command dispatcher’s edit path,
 including mode-aware undo and bell handling. Explicit edits and successful
 undos count as external edits. The initial render includes all `pre_prompt`
 changes. `pre_input` runs
-after that display but before macro replay or input. Edits and visible changes
+after that display but before macro replay or input. Without a forced update, edits and visible changes
 to the shared application message trigger a single redraw on hook return;
 setting the same message or clearing an absent one does not. In `pre_input`,
 a prompt change alone waits for the next normal redraw (typically the first key).
 Startup and idle hooks capture `SavedPrompt` on demand from the borrowed
 hook-entry state. `restore_prompt` uses the same pending replacement as
-`set_prompt`, so only the last prompt change in each hook takes effect.
+`set_prompt`, so each redraw uses the latest prompt change.
 The measured GNU Readline 8.3 patchlevel 6 replacement bytes with
 source SHA-256
 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` are

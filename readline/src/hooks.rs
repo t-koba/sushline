@@ -186,14 +186,11 @@ pub(crate) enum CommandOperation {
     Message(String),
     SetMessage(String),
     ClearMessage,
-    ClearVisibleLine,
-    OnNewLine,
-    ForceDisplayUpdate,
-    Crlf,
     ListCompletions(Vec<u8>),
     AcceptLine,
     AcceptLineHint,
     RequestKey,
+    Display(DisplayOperation),
     Shared(HookOperation),
     SetPrompt(Prompt),
     SetExactByteCountLimit(NonZeroUsize),
@@ -246,7 +243,9 @@ impl<'a> CommandEditor<'a> {
     ///
     /// The editor may draw the line again during its normal post-command redisplay.
     pub fn clear_visible_line(&mut self) {
-        self.operations.push(CommandOperation::ClearVisibleLine);
+        self.operations.push(CommandOperation::Display(
+            DisplayOperation::ClearVisibleLine,
+        ));
     }
 
     /// Tell the editor that application output has moved the cursor to a new empty line.
@@ -254,14 +253,17 @@ impl<'a> CommandEditor<'a> {
     /// This updates display geometry without writing terminal output. Use it after output
     /// outside the hook has advanced the terminal; the editor owns subsequent redraws.
     pub fn on_new_line(&mut self) {
-        self.operations.push(CommandOperation::OnNewLine);
+        self.operations
+            .push(CommandOperation::Display(DisplayOperation::OnNewLine));
     }
 
     /// Redraw the current prompt and line immediately through the editor's terminal backend.
     ///
     /// The normal post-command redisplay may draw it again when the operation sequence ends.
     pub fn force_display_update(&mut self) {
-        self.operations.push(CommandOperation::ForceDisplayUpdate);
+        self.operations.push(CommandOperation::Display(
+            DisplayOperation::ForceDisplayUpdate,
+        ));
     }
 
     /// Replace the active prompt and redraw it through the editor-owned renderer.
@@ -316,7 +318,8 @@ impl<'a> CommandEditor<'a> {
 
     /// Write CRLF and start a fresh editor display frame.
     pub fn crlf(&mut self) {
-        self.operations.push(CommandOperation::Crlf);
+        self.operations
+            .push(CommandOperation::Display(DisplayOperation::Crlf));
     }
 
     /// Queue possible completions for the line at this point in the operation sequence.
@@ -604,6 +607,14 @@ impl ActiveReadConfiguration<'_> {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum DisplayOperation {
+    ClearVisibleLine,
+    OnNewLine,
+    ForceDisplayUpdate,
+    Crlf,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum HookOperation {
     InsertText(Vec<u8>),
     Apply(Edit),
@@ -636,17 +647,23 @@ impl HookOperation {
     }
 }
 
+pub(crate) enum StartupOperation {
+    Display(DisplayOperation),
+    Shared(HookOperation),
+    Prompt(Prompt),
+    Message(Option<Prompt>),
+}
+
 /// Operations shared by startup hooks and the idle [`EventEditor`].
 /// Configuration takes effect before the next stage of the read. No hook
-/// exposes the terminal or the full editor.
+/// exposes the terminal or the full editor. While completion confirmation or
+/// paging owns the screen, explicit display controls have no effect.
 pub struct StartupEditor<'a> {
     pub(crate) state: &'a crate::state::EditorState,
     pub(crate) editing_mode: EditingMode,
     pub(crate) original_map: Option<KeyMapName>,
-    pub(crate) operations: Vec<HookOperation>,
+    pub(crate) operations: Vec<StartupOperation>,
     pub(crate) input: Vec<Vec<u8>>,
-    pub(crate) prompt: Option<Prompt>,
-    pub(crate) message: Option<Option<Prompt>>,
     pub(crate) byte_count_limit: Option<NonZeroUsize>,
     pub(crate) history_before: Option<(usize, Option<usize>)>,
     pub(crate) runtime: ActiveReadConfiguration<'a>,
@@ -684,13 +701,17 @@ impl<'a> StartupEditor<'a> {
         }
     }
 
+    fn queue(&mut self, operation: HookOperation) {
+        self.operations.push(StartupOperation::Shared(operation));
+    }
+
     /// Insert raw bytes at the point reached by earlier queued operations.
     /// Like [`CommandEditor::insert_text`], this advances point past the bytes
     /// as one undoable edit. Empty slices do nothing. Nonempty insertions
     /// have the same idle effects as [`Self::apply_edit`].
     pub fn insert_text(&mut self, text: &[u8]) {
         if let Some(insert) = HookOperation::insert(text) {
-            self.operations.push(insert);
+            self.queue(insert);
         }
     }
 
@@ -700,7 +721,7 @@ impl<'a> StartupEditor<'a> {
     /// history argument cycling. Pending keys and completion prompts remain.
     pub fn apply_edit(&mut self, edit: Edit) {
         if edit.is_explicit() {
-            self.operations.push(HookOperation::Apply(edit));
+            self.queue(HookOperation::Apply(edit));
         }
     }
 
@@ -709,7 +730,7 @@ impl<'a> StartupEditor<'a> {
     /// no undo record. Empty and all-default groups do nothing.
     pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
         if let Some(group) = HookOperation::group(edits) {
-            self.operations.push(group);
+            self.queue(group);
         }
     }
 
@@ -720,42 +741,70 @@ impl<'a> StartupEditor<'a> {
     /// replaces `removed` with `restored`. Registration alone does not edit
     /// the draft, request redisplay or interrupt an idle search.
     pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
-        self.operations
-            .push(HookOperation::register(start, removed, restored));
+        self.queue(HookOperation::register(start, removed, restored));
     }
 
     /// Queue one undo in order with single edits and groups. A successful undo
     /// has the same redisplay and idle-state effects as an edit. If nothing
     /// can be undone, only the configured bell rings.
     pub fn undo(&mut self) {
-        self.operations.push(HookOperation::Undo);
+        self.queue(HookOperation::Undo);
     }
 
     /// Queue a bell in order with edits, using the effective `bell-style` and
     /// `prefer-visible-bell` settings when the hook returns. Ringing does not
     /// change the draft, interrupt a search or request redisplay.
     pub fn ring_bell(&mut self) {
-        self.operations.push(HookOperation::RingBell);
+        self.queue(HookOperation::RingBell);
     }
 
-    /// Replace the prompt for the first render in [`Hooks::pre_prompt`].
+    /// Queue clearing the visible edit rows without changing the draft.
+    pub fn clear_visible_line(&mut self) {
+        self.operations.push(StartupOperation::Display(
+            DisplayOperation::ClearVisibleLine,
+        ));
+    }
+
+    /// Forget the rendered frame without writing output.
+    pub fn on_new_line(&mut self) {
+        self.operations
+            .push(StartupOperation::Display(DisplayOperation::OnNewLine));
+    }
+
+    /// Queue a redraw through the configured renderer at this point in the
+    /// operation sequence. Later changes and the initial startup render can
+    /// draw again. Completion confirmation and paging retain the display.
+    pub fn force_display_update(&mut self) {
+        self.operations.push(StartupOperation::Display(
+            DisplayOperation::ForceDisplayUpdate,
+        ));
+    }
+
+    /// Queue CRLF and start a fresh display frame without editing the draft.
+    pub fn crlf(&mut self) {
+        self.operations
+            .push(StartupOperation::Display(DisplayOperation::Crlf));
+    }
+
+    /// Replace the prompt for the next render in [`Hooks::pre_prompt`].
     /// In [`Hooks::pre_input`], the replacement appears with an edit or message change
     /// or on the next normal redraw. Idle replacements request redisplay immediately.
     pub fn set_prompt(&mut self, prompt: Prompt) {
-        self.prompt = Some(prompt);
+        self.operations.push(StartupOperation::Prompt(prompt));
     }
 
     /// Queue temporary feedback in place of the prompt, without editing the line.
-    /// Only the final message change in this hook requests redisplay, even in
+    /// Only the final change since the last forced redraw requests redisplay, even in
     /// [`Hooks::pre_input`]. Search and completion prompts take precedence.
     pub fn set_message(&mut self, text: &str) {
-        self.message = Some(Some(Prompt::new(text)));
+        self.operations
+            .push(StartupOperation::Message(Some(Prompt::new(text))));
     }
 
     /// Remove the message to reveal the current application prompt. Clearing
     /// an absent message does not trigger redisplay.
     pub fn clear_message(&mut self) {
-        self.message = Some(None);
+        self.operations.push(StartupOperation::Message(None));
     }
 
     /// Save the application prompt at hook entry, ignoring queued replacements.
@@ -765,7 +814,7 @@ impl<'a> StartupEditor<'a> {
     }
 
     /// Queue only the saved application prompt, with the same redraw timing as
-    /// [`Self::set_prompt`]. The last prompt queued in this hook wins.
+    /// [`Self::set_prompt`]. Each redraw uses the latest queued prompt.
     pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
         self.set_prompt(prompt.into_prompt());
     }
@@ -1014,8 +1063,8 @@ pub trait Hooks {
     ) {
     }
 
-    /// Runs once after state initialization. The first render includes any
-    /// prompt replacement and edits, without showing the original prompt first.
+    /// Runs once after state initialization. The normal initial render includes
+    /// all replacements and edits. Explicit forced redraws can precede it.
     /// In already-prompted mode the caller has already displayed that prompt.
     fn pre_prompt(&mut self, _editor: &mut StartupEditor<'_>) {}
 

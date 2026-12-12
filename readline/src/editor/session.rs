@@ -470,8 +470,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 original_map: None,
                 operations: Vec::new(),
                 input: Vec::new(),
-                prompt: None,
-                message: None,
                 byte_count_limit: None,
                 history_before: None,
                 runtime: self.active_read_configuration(),
@@ -483,8 +481,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         let crate::StartupEditor {
             operations,
             input,
-            prompt,
-            message,
             byte_count_limit,
             history_before,
             ..
@@ -495,23 +491,38 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         if let Some(limit) = byte_count_limit {
             state.set_exact_byte_count_limit(limit);
         }
-        let mut render = !defer_prompt && prompt.is_some();
-        if let Some(message) = message
-            && message != state.display.message
-        {
-            state.display.message = message;
-            render |= state.application_prompt_active();
-        }
-        if let Some(prompt) = prompt {
-            state.prompt = prompt;
-        }
-        let mut edited = false;
+        use crate::hooks::{DisplayOperation, StartupOperation};
+        let mut render = false;
+        let mut message = None;
         for operation in operations {
-            edited |= self.apply_hook_operation(state, operation)?;
+            match operation {
+                StartupOperation::Prompt(prompt) => {
+                    state.prompt = prompt;
+                    render |= !defer_prompt;
+                }
+                StartupOperation::Message(next) => message = Some(next),
+                StartupOperation::Display(operation) => {
+                    if matches!(operation, DisplayOperation::ForceDisplayUpdate) {
+                        if let Some(next) = message.take() {
+                            state.display.message = next;
+                        }
+                        render = false;
+                    }
+                    self.apply_display_operation(state, operation)?;
+                }
+                StartupOperation::Shared(operation) => {
+                    if self.apply_hook_operation(state, operation)? {
+                        state.after_external_edit();
+                        render = true;
+                    }
+                }
+            }
         }
-        if edited {
-            state.after_external_edit();
-            render = true;
+        if let Some(next) = message
+            && next != state.display.message
+        {
+            state.display.message = next;
+            render |= state.application_prompt_active();
         }
         for bytes in input {
             self.queue_input_after_buffered(bytes);

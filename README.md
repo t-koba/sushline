@@ -319,7 +319,7 @@ editor still owns redisplay and terminal modes.
 Both startup hooks receive `&mut StartupEditor<'_>` once per read:
 
 - `Hooks::pre_prompt` runs after initialization. `set_prompt` and `apply_edit`
-  determine the first display, so the original prompt never flashes on screen.
+  determine the initial display unless you explicitly force an earlier redraw.
   In already-prompted mode the caller has already printed the original prompt.
 - `Hooks::pre_input` runs after the prompt is visible but before pending macro
   replay or terminal input. An edit triggers redisplay with any replacement
@@ -344,6 +344,14 @@ while `pre_input` sees the result of `pre_prompt`. A successful undo triggers
 the same redraw and idle search and yank reset as an edit. An empty undo
 stack only rings the configured bell, leaving an active search intact.
 
+Use `editor.force_display_update()` to draw through the configured renderer
+at a specific point in the queue. It sees earlier edits, prompts and messages,
+not later ones. `clear_visible_line()` erases the edit rows, `on_new_line()`
+resets geometry silently and `crlf()` writes CRLF and starts a fresh frame.
+These controls run on hook return, do not edit the draft and are ignored
+while a completion confirmation or pager owns the screen. The normal initial
+render still follows `pre_prompt` in a standard read.
+
 Call `editor.ring_bell()` for feedback without editing, cancelling a search or
 requesting redisplay. The editor uses `bell-style` and `prefer-visible-bell`
 as configured when the hook returns. A `pre_prompt` bell precedes the first
@@ -357,7 +365,7 @@ or an edit reaches the byte cutoff, queued bytes wait for the next read.
 
 For temporary feedback in these hooks, call `editor.set_message("Working… ")`
 then `editor.clear_message()` in a later hook to reveal the current prompt.
-The last message operation in each hook wins. A visible change redraws on
+The last message operation before each redraw wins. A visible change redraws on
 return, even in `pre_input`, without editing the draft. Search feedback and
 completion prompts stay in front.
 

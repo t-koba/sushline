@@ -1,6 +1,8 @@
 use crate::buffer::LineBuffer;
 use crate::editor::{Editor, EditorOutcome, ReadlineError};
-use crate::hooks::{CommandContext, CommandEditor, CommandOperation, Edit, HookOperation, Hooks};
+use crate::hooks::{
+    CommandContext, CommandEditor, CommandOperation, DisplayOperation, Edit, HookOperation, Hooks,
+};
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
 use crate::prompt::SavedPrompt;
 use crate::state::*;
@@ -86,6 +88,23 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
+    pub(crate) fn apply_display_operation(
+        &mut self,
+        state: &mut EditorState,
+        operation: DisplayOperation,
+    ) -> Result<(), ReadlineError> {
+        // The completion dialog owns both the screen and its geometry.
+        if state.completion.display.is_none() {
+            match operation {
+                DisplayOperation::ClearVisibleLine => self.erase_rendered_line(state)?,
+                DisplayOperation::OnNewLine => Self::reset_display_frame(state),
+                DisplayOperation::ForceDisplayUpdate => self.render(state)?,
+                DisplayOperation::Crlf => self.end_display_output(state)?,
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn apply_hook_operation(
         &mut self,
         state: &mut EditorState,
@@ -427,10 +446,6 @@ where
                     state.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
                     defer_byte_count_auto_accept = true;
                 }
-                CommandOperation::ClearVisibleLine => self.erase_rendered_line(state)?,
-                CommandOperation::OnNewLine => Self::reset_display_frame(state),
-                CommandOperation::ForceDisplayUpdate => self.render(state)?,
-                CommandOperation::Crlf => self.end_display_output(state)?,
                 CommandOperation::ListCompletions(key) => {
                     self.list_completions(state, &key, hooks)?;
                     if state.completion.display.is_some() {
@@ -442,6 +457,9 @@ where
                 CommandOperation::AcceptLine => {
                     accept = true;
                     break;
+                }
+                CommandOperation::Display(operation) => {
+                    self.apply_display_operation(state, operation)?
                 }
                 CommandOperation::Shared(operation) => {
                     self.apply_hook_operation(state, operation)?;

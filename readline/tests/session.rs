@@ -3764,6 +3764,91 @@ fn application_message_does_not_hide_search_feedback() {
 }
 
 #[test]
+fn hook_display_controls_draw_in_order_through_the_callback() {
+    struct Draw;
+    impl Hooks for Draw {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.insert_text(b"a");
+            editor.force_display_update();
+            editor.set_prompt(Prompt::new("Q"));
+        }
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.clear_visible_line();
+            editor.crlf();
+            editor.set_message("M");
+            editor.force_display_update();
+            editor.insert_text(b"b");
+            editor.clear_message();
+            editor.force_display_update();
+            editor.set_prompt(Prompt::new("R"));
+        }
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            editor.on_new_line();
+            editor.force_display_update();
+            editor.undo();
+        }
+    }
+    let mut editor = editor(24);
+    editor.set_redisplay_callback(|ctx, mut io| {
+        io.write(ctx.prompt)?;
+        io.write(std::str::from_utf8(ctx.line).unwrap())?;
+        Ok(readline::RedisplayFrame::single_line())
+    });
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor.start_read_line(Prompt::new("P"), &mut Draw).unwrap();
+    assert_eq!(*output.lock().unwrap(), "PaQa\r\nMaQab");
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(read.poll(&mut Draw).unwrap(), Poll::Pending);
+    assert_eq!(*output.lock().unwrap(), "PaQa\r\nMaQabRabRa");
+    assert_eq!(read.snapshot().unwrap().line, b"a");
+    drop(read);
+    // One explicit clear plus replacement of Pa, Ma and Rab. The idle
+    // on_new_line starts a fresh frame instead of clearing Qab.
+    assert_eq!(editor.terminal().cleared_lines, 4);
+}
+
+#[test]
+fn hook_display_controls_leave_completion_in_front() {
+    struct Tick(usize);
+    impl Hooks for Tick {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            self.0 += 1;
+            editor.clear_visible_line();
+            editor.crlf();
+            editor.force_display_update();
+        }
+    }
+    let mut editor = completion_editor();
+    editor.terminal_mut().trace_screen_ops = true;
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = Tick(0);
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    for key in [&b"\x1b?"[..], b"y"] {
+        assert_eq!(
+            read.feed(bytes(key), &mut Completions).unwrap(),
+            Poll::Pending
+        );
+        output.lock().unwrap().clear();
+        std::thread::sleep(read.next_timeout().unwrap());
+        assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+        assert!(output.lock().unwrap().is_empty());
+    }
+    assert_eq!(hooks.0, 2);
+    assert_eq!(
+        read.feed(bytes(b"qx\r"), &mut Completions).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"x".to_vec()))
+    );
+}
+
+#[test]
 fn hook_messages_redraw_only_on_visible_changes_and_preserve_the_draft() {
     struct Status(Option<&'static str>);
     impl Hooks for Status {

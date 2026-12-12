@@ -298,7 +298,7 @@ where
                     .reverse_search
                     .take()
                     .expect("NUL-frozen search state");
-                self.restore_isearch_line_for_editing(state, &search, true, true);
+                self.restore_isearch_line_for_editing(state, &search, true);
                 let outcome = self.apply_key_binding(
                     state,
                     binding,
@@ -329,7 +329,7 @@ where
                     .is_some_and(|search| search.nul_pending)
                 && let Some(search) = state.search.reverse_search.take()
             {
-                self.restore_isearch_line_for_editing(state, &search, true, true);
+                self.restore_isearch_line_for_editing(state, &search, true);
                 rest = &remaining[1..];
                 state.vi.pending_char_search = Some(CharSearchMode::Forward);
                 state.vi.pending_char_search_count = Some(1);
@@ -357,7 +357,7 @@ where
             {
                 state.input.changed_display = true;
                 state.search.quoted_pending = false;
-                self.restore_isearch_line_for_editing(state, &search, false, false);
+                self.restore_isearch_line_for_editing(state, &search, false);
             }
             let outcome = if state.search.non_incremental_search.is_some() {
                 self.handle_non_incremental_search(state, byte, hooks)?
@@ -1802,6 +1802,22 @@ where
             ignore_case,
             locale_lowercase.as_ref(),
         );
+        // Once a forward scan runs out of draft, extending the failed
+        // query (including with NUL) cannot move its scan point back.
+        search.scan_point = if !found
+            && matches!(search.direction, SearchDirection::Forward)
+            && search.original_history_entry_index.is_none()
+            && search.match_index.is_none()
+        {
+            search.scan_point.max(
+                search
+                    .original_line
+                    .len()
+                    .saturating_sub(search.query.len().saturating_sub(1)),
+            )
+        } else {
+            0
+        };
         search.prompt_failed = search.match_line.is_none();
         // A failed query edit leaves the last displayed match in the buffer;
         // accept and termination keep it. The query prompt still reports the
@@ -1844,35 +1860,56 @@ where
         search.query.clear();
     }
 
-    /// Restore the selected incremental-search line for ordinary editing.
-    /// Both the terminator and Ctrl-U leave search state with the line
-    /// established here; their bell and execute decisions stay separate.
+    /// Scan one extra byte without appending it to the visible query.
+    /// Backward search can compare the line terminator; forward search
+    /// stops just before that comparison, even for a suffix match.
+    fn freeze_isearch(&self, state: &EditorState, search: &mut ReverseSearchState) {
+        search.nul_pending = true;
+        let len = search.query.len();
+        match search.direction {
+            SearchDirection::Backward => {
+                let suffix = if len == 0 {
+                    (state.buffer.point() == state.buffer.len_chars())
+                        .then_some(state.buffer.point())
+                } else {
+                    search.match_offset.filter(|&offset| {
+                        search.failed_search_line.is_none()
+                            && search
+                                .match_line
+                                .as_ref()
+                                .is_some_and(|line| offset + len == line.len())
+                    })
+                };
+                search.prompt_failed = suffix.is_none();
+                search.scan_point = suffix.unwrap_or(0);
+            }
+            SearchDirection::Forward => {
+                let draft_len = if search.original_history_entry_index.is_none() {
+                    search.original_line.len()
+                } else {
+                    self.history.cursor_state().current_edit.len()
+                };
+                search.prompt_failed = true;
+                search.scan_point = search.scan_point.max(draft_len.saturating_sub(len));
+            }
+        }
+    }
+
+    /// Restore the selected line and scan position before running any
+    /// command that leaves incremental search without accepting the line.
     fn restore_isearch_line_for_editing(
         &mut self,
         state: &mut EditorState,
         search: &ReverseSearchState,
         keep_failed_display: bool,
-        reset_point: bool,
     ) {
-        // An empty search already has the selected line, point and undo.
         let keep_match = search.query.is_empty() || keep_search_match(search, true);
-        if !search.query.is_empty() || (search.nul_pending && search.prompt_failed) {
+        if !search.query.is_empty() || search.nul_pending {
             if !keep_match && !keep_failed_display {
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
             }
-            let point = if search.query.is_empty() {
-                // A failed empty NUL scan keeps the displayed line but leaves
-                // the scan offset at the start (backward) or draft end
-                // (forward), even after deleting the last query character.
-                match search.direction {
-                    SearchDirection::Backward => 0,
-                    SearchDirection::Forward if search.original_history_entry_index.is_none() => {
-                        search.original_line.len()
-                    }
-                    SearchDirection::Forward => self.history.cursor_state().current_edit.len(),
-                }
-            } else if reset_point {
-                0
+            let point = if search.nul_pending {
+                search.scan_point
             } else if search.match_line.is_some() {
                 self.isearch_terminate_point(state.buffer.as_bytes(), search)
             } else if matches!(search.direction, SearchDirection::Forward)
@@ -2206,7 +2243,7 @@ where
                     .reverse_search
                     .take()
                     .expect("NUL-frozen search state");
-                self.restore_isearch_line_for_editing(state, &search, true, true);
+                self.restore_isearch_line_for_editing(state, &search, true);
                 return self.apply_key_binding(state, binding, input, hooks);
             }
             let failed = state
@@ -2232,7 +2269,7 @@ where
             if bytes == [0x1e]
                 && let Some(search) = state.search.reverse_search.take()
             {
-                self.restore_isearch_line_for_editing(state, &search, true, true);
+                self.restore_isearch_line_for_editing(state, &search, true);
                 self.ding()?;
                 return Ok(EditorOutcome::Continue);
             }
@@ -2266,31 +2303,6 @@ where
             state.search.quoted_pending = true;
             return Ok(EditorOutcome::Continue);
         }
-        // In multibyte mode NUL is not a terminator. GNU leaves
-        // the query and the selected match in place and freezes the query.
-        // An empty backward scan can match the terminating NUL at point.
-        // A forward scan excludes the terminator, even at end of line.
-        if bytes == [0x00] && !self.is_isearch_terminator(bytes) {
-            let Some(mut search) = state.search.reverse_search.take() else {
-                return Ok(EditorOutcome::Continue);
-            };
-            let failed = if search.query.is_empty() {
-                matches!(search.direction, SearchDirection::Forward)
-                    || state.buffer.point() != state.buffer.len_chars()
-            } else {
-                search.match_line.as_deref().is_none_or(|line| {
-                    search.match_offset.unwrap_or(0) + search.query.len() != line.len()
-                })
-            };
-            search.nul_pending = true;
-            search.prompt_failed = failed;
-            state.search.reverse_search = Some(search);
-            state.input.changed_display = true;
-            if failed {
-                self.ding()?;
-            }
-            return Ok(EditorOutcome::Continue);
-        }
         let Some(mut search) = state.search.reverse_search.take() else {
             return Ok(EditorOutcome::Continue);
         };
@@ -2300,6 +2312,15 @@ where
         state.input.changed_display = true;
 
         let outcome = match bytes {
+            [0] if !self.is_isearch_terminator(bytes) => {
+                self.freeze_isearch(state, &mut search);
+                let failed = search.prompt_failed;
+                state.search.reverse_search = Some(search);
+                if failed {
+                    self.ding()?;
+                }
+                EditorOutcome::Continue
+            }
             bytes if self.is_isearch_terminator(bytes) => {
                 state.search.quoted_pending = false;
                 // GNU point after terminate-without-execute (patch 0 Bash 5.3
@@ -2312,10 +2333,7 @@ where
                 // C-J + `!` yields `draft!`, while the same query from a
                 // history line yields `!beta`). The history cursor stays on
                 // the match so a later `n`/`N` steps past it.
-                // Empty queries resume at the scan boundary on failure;
-                // for nonempty queries only successful freezes keep the match offset.
-                let reset_point = search.nul_pending && search.prompt_failed;
-                self.restore_isearch_line_for_editing(state, &search, false, reset_point);
+                self.restore_isearch_line_for_editing(state, &search, false);
                 // Emacs already belled per failed query keystroke.
                 if search.match_line.is_none() && !search.query.is_empty() && search.exclude_cursor
                 {
@@ -2366,7 +2384,7 @@ where
                 // from the match start; that command rings only when the
                 // range is empty, which is the measured negative control.
                 state.search.quoted_pending = false;
-                self.restore_isearch_line_for_editing(state, &search, true, false);
+                self.restore_isearch_line_for_editing(state, &search, true);
                 return match self.keymap.lookup(self.keymap.current(), bytes).cloned() {
                     Some(binding @ KeyBinding::Macro(_)) => {
                         self.apply_key_binding(state, binding, input, hooks)
@@ -2576,7 +2594,7 @@ where
             || self.keymap.has_prefix(self.keymap.current(), bytes)
         {
             if search.query.is_empty() {
-                self.restore_isearch_line_for_editing(state, &search, false, false);
+                self.restore_isearch_line_for_editing(state, &search, false);
             } else {
                 // Unlike a terminator, an ordinary command does not accept
                 // a retained failed query.

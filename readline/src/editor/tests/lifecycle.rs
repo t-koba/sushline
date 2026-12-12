@@ -2827,9 +2827,19 @@ fn frozen_search_result(entry: &str, terminal: MemoryTerminal) -> (Vec<u8>, usiz
 }
 
 #[test]
-fn empty_isearch_nul_freeze_resumes_at_the_scan_boundary() {
+fn isearch_nul_freeze_resumes_at_the_scan_boundary() {
     for (keys, expected, bells) in [
-        (b"foo\x12c\x7f\nX\r".as_slice(), "abXc", 2),
+        (b"foo\x01\x13o\0\nX\r".as_slice(), "foXo", 1),
+        (b"foo\x02\x13o\0\x02X\r", "fXoo", 1),
+        (b"foo\x01\x13oo\0\nX\r", "fXoo", 1),
+        (b"foo\x01\x13ozz\0\nX\r", "foXo", 3),
+        (b"foo\x01\x13z\0\nX\r", "fooX", 2),
+        (b"xy\x10\x01\x13c\0\nX\r", "aXbc", 1),
+        (b"x\x10\x01\x13ab\0\nX\r", "Xabc", 1),
+        ("féé\x01\x13é\0\nX\r".as_bytes(), "féXé", 1),
+        (b"foo\x12o\0\x02X\r", "fXoo", 0),
+        (b"foo\x02\x02\x12o\0\nX\r", "Xfoo", 1),
+        (b"foo\x12c\x7f\nX\r", "abXc", 2),
         (b"foo\x12c\x7f\0\nX\r", "Xabc", 3),
         (b"foo\x12c\x7f\0\x06X\r", "aXbc", 3),
         (b"foo\x02\x12\0\nX\r", "Xfoo", 1),

@@ -56,6 +56,9 @@ pub(crate) struct ReverseSearchState {
     /// NUL (set-mark) froze the query: later printable, quoted and control
     /// query-editing bytes are ignored.
     pub(crate) nul_pending: bool,
+    /// Byte position reached by an exhausted draft scan or a NUL freeze,
+    /// independent of the occurrence still displayed.
+    pub(crate) scan_point: usize,
     /// An unsuccessful query edit (even deletion to empty) or failed NUL
     /// freeze marks the prompt failed. A fresh empty search starts clear.
     pub(crate) prompt_failed: bool,
@@ -1166,6 +1169,7 @@ mod tests {
             original_history_entry_index: None,
             original_undo: UndoState::default(),
             exclude_cursor: false,
+            scan_point: 0,
             nul_pending: false,
             prompt_failed: false,
             retain_match_on_failure: false,
@@ -1195,6 +1199,7 @@ mod tests {
             original_history_entry_index: None,
             original_undo: UndoState::default(),
             exclude_cursor,
+            scan_point: 0,
             nul_pending: false,
             prompt_failed: false,
             retain_match_on_failure: false,

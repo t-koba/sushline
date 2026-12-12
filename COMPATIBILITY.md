@@ -387,6 +387,16 @@ start point for Ctrl-J or a following editing command. If nothing matched,
 editing resumes at the beginning of the original line. A fresh empty search
 leaves point unchanged.
 
+In UTF-8 character mode, an unquoted NUL freezes the incremental search
+unless configured as a terminator. Ctrl-J and editing commands resume on the
+selected line at the scan position. Backward search is silent at a suffix
+match (including an empty query at line end) and keeps its start; otherwise
+it rings and returns to byte zero. Forward search always rings, even for a
+suffix. Its scan stops at the draft byte length minus the query byte length,
+clamped to the selected line. Extending an already failed search on the draft
+cannot move the scan backward. For example, `foo Ctrl-A Ctrl-S o NUL Ctrl-J X`
+leaves `foXo`, not `fXoo` at the first match.
+
 `HistoryBackend` is a synchronous,
 byte-oriented Rust embedding contract; `Editor<T, H = History>` accepts custom
 live backends, while the built-in `History` remains the default and canonical

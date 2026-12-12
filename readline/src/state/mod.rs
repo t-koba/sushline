@@ -171,6 +171,13 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn set_exact_byte_count_limit(&mut self, limit: NonZeroUsize) {
+        self.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
+        if self.input.command_key.is_some() || self.input.command_completion.is_some() {
+            self.input.defer_byte_count_auto_accept = true;
+        }
+    }
+
     pub(crate) fn byte_count_reached(&self) -> bool {
         self.byte_count_limit
             .is_some_and(|limit| self.buffer.as_bytes().len() >= limit.count())
@@ -396,6 +403,19 @@ impl EditorState {
             && self.buffer.as_bytes() != self.original_line.as_slice()
         {
             self.history_modified = true;
+        }
+    }
+
+    // Discard positions tied to the old buffer, not partial input or a pager.
+    pub(crate) fn after_external_edit(&mut self) {
+        self.overwrite_steps.clear();
+        self.note_history_edit();
+        self.search.history_navigation_needle = None;
+        self.completion.last_completion = None;
+        self.completion.last_attempt = None;
+        self.completion.menu_completion = None;
+        if self.paste.bracketed_paste {
+            self.paste.bracketed_paste_start = Some(self.buffer.point());
         }
     }
 

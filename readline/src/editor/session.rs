@@ -302,9 +302,15 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             };
             // A zero-duration wait checks for ready terminal events before
             // running a due idle hook. Only a timeout indicates no ready event.
-            if idle && read.run_event_hook_if_due(hooks, &mut now) {
-                idle = false;
-                continue;
+            if idle {
+                match read.run_event_hook_if_due(hooks, &mut now)? {
+                    ControlFlow::Break(result) => break result,
+                    ControlFlow::Continue(true) => {
+                        idle = false;
+                        continue;
+                    }
+                    ControlFlow::Continue(false) => {}
+                }
             }
             let timeout = earlier_timeout(timeout, read.remaining_event_timeout(&mut now));
             let event = read.cleanup.editor.terminal.read_event(timeout);
@@ -411,31 +417,48 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         })
     }
 
-    // Return whether the hook requires a render at this stage.
-    fn run_startup_hook(
+    fn run_editor_hook(
         &mut self,
         state: &mut EditorState,
         defer_prompt: bool,
-        hook: impl FnOnce(&mut crate::StartupEditor<'_>),
-    ) -> Result<bool, ReadlineError> {
-        let history_before = (self.history.len(), self.variables.history_size_limit());
-        let mut startup = crate::StartupEditor {
-            edits: Vec::new(),
-            prompt: None,
-            byte_count_limit: &mut state.byte_count_limit,
-            runtime: self.active_read_configuration(),
+        hook: impl FnOnce(&mut crate::EventEditor<'_>),
+    ) -> Result<HookEffect, ReadlineError> {
+        let mut context = crate::EventEditor {
+            shared: crate::StartupEditor {
+                edits: Vec::new(),
+                prompt: None,
+                byte_count_limit: None,
+                history_before: None,
+                runtime: self.active_read_configuration(),
+            },
+            accept: false,
         };
-        hook(&mut startup);
-        let crate::StartupEditor { edits, prompt, .. } = startup;
-        self.finish_active_configuration(state, history_before)?;
+        hook(&mut context);
+        let accept = context.accept;
+        let crate::StartupEditor {
+            edits,
+            prompt,
+            byte_count_limit,
+            history_before,
+            ..
+        } = context.shared;
+        if let Some(before) = history_before {
+            self.finish_active_configuration(state, before)?;
+        }
+        if let Some(limit) = byte_count_limit {
+            state.set_exact_byte_count_limit(limit);
+        }
         let render = !edits.is_empty() || (!defer_prompt && prompt.is_some());
         if let Some(prompt) = prompt {
             state.prompt = prompt;
         }
-        for edit in edits {
-            crate::command::apply_edit(state, edit);
+        if !edits.is_empty() {
+            for edit in edits {
+                crate::command::apply_edit(state, edit);
+            }
+            state.after_external_edit();
         }
-        Ok(render)
+        Ok(HookEffect { render, accept })
     }
 
     fn begin_read(
@@ -471,15 +494,18 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             editor.report_inputrc_diagnostics(None)?;
             false
         };
-        let changed = editor.run_startup_hook(&mut state, false, |ctx| hooks.pre_prompt(ctx))?;
+        let initial = editor.run_editor_hook(&mut state, false, |ctx| hooks.pre_prompt(ctx))?;
         if !already_prompted
-            || changed
+            || initial.render
             || !state.buffer.as_bytes().is_empty()
             || diagnostics_on_terminal
         {
             editor.render(&mut state)?;
         }
-        if editor.run_startup_hook(&mut state, true, |ctx| hooks.pre_input(ctx))? {
+        if editor
+            .run_editor_hook(&mut state, true, |ctx| hooks.pre_input(ctx))?
+            .render
+        {
             editor.render(&mut state)?;
         }
         let mut read = ActiveRead {
@@ -814,15 +840,10 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         editor.dismiss_pending_completion(state)?;
         state.completion = Default::default();
         state.cancel_pending_command();
-        state.search.history_navigation_needle = None;
         read.pending_key_timeout = None;
 
         crate::command::apply_edit_group(state, edits);
-        state.overwrite_steps.clear();
-        state.note_history_edit();
-        if state.paste.bracketed_paste {
-            state.paste.bracketed_paste_start = Some(state.buffer.point());
-        }
+        state.after_external_edit();
         editor.render(state)?;
         self.active = Some(read);
         Ok(())
@@ -997,7 +1018,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// Schedule a call to [`Self::poll`] when this expires (`Duration::ZERO`
     /// means it is already due), then recompute the wait. A line deadline
     /// returns [`ReadlineResult::TimedOut`]; a key-sequence deadline dispatches
-    /// fallback; an idle deadline just calls [`Hooks::event_hook`]. Returns
+    /// fallback; an idle deadline calls [`Hooks::event_hook`], which can accept. Returns
     /// `None` when none of these timers is active.
     pub fn next_timeout(&self) -> Option<Duration> {
         let read = self.active.as_ref()?;
@@ -1052,10 +1073,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         byte_count: NonZeroUsize,
     ) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
-        read.state.byte_count_limit = Some(ByteCountLimit::Bytewise(byte_count));
-        if read.state.input.command_key.is_some() || read.state.input.command_completion.is_some() {
-            read.state.input.defer_byte_count_auto_accept = true;
-        }
+        read.state.set_exact_byte_count_limit(byte_count);
         self.active = Some(read);
         Ok(())
     }
@@ -1084,10 +1102,9 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
                 Some(result)
             }
             ControlFlow::Continue(_) => match event {
-                None => {
-                    read.run_event_hook_if_due(hooks, &mut Instant::now);
-                    None
-                }
+                None => read
+                    .run_event_hook_if_due(hooks, &mut Instant::now)?
+                    .break_value(),
                 Some(event) => match read.process(Ok(event), hooks, &mut Instant::now)? {
                     Poll::Ready(result) => Some(result),
                     Poll::Pending => read.finish_if_byte_count_reached()?,
@@ -1321,6 +1338,11 @@ fn earlier_timeout(first: Option<Duration>, second: Option<Duration>) -> Option<
     }
 }
 
+struct HookEffect {
+    render: bool,
+    accept: bool,
+}
+
 struct ActiveRead<'a, T: TerminalIo, H: HistoryBackend> {
     cleanup: ReadCleanup<'a, T, H>,
     state: EditorState,
@@ -1362,15 +1384,25 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         &mut self,
         hooks: &mut impl Hooks,
         now: &mut impl FnMut() -> Instant,
-    ) -> bool {
+    ) -> Result<ControlFlow<ReadlineResult, bool>, ReadlineError> {
         if let Some((started, interval)) = &mut self.event_tick
             && now().saturating_duration_since(*started) >= *interval
         {
-            hooks.event_hook();
-            *started = now();
-            return true;
+            let editor = &mut *self.cleanup.editor;
+            let HookEffect { render, accept } =
+                editor.run_editor_hook(&mut self.state, false, |ctx| {
+                    hooks.event_hook(ctx);
+                    *started = now();
+                })?;
+            if render {
+                editor.render(&mut self.state)?;
+            }
+            if accept || self.state.byte_count_auto_accept_reached() {
+                return self.accept_line().map(ControlFlow::Break);
+            }
+            return Ok(ControlFlow::Continue(true));
         }
-        false
+        Ok(ControlFlow::Continue(false))
     }
 
     fn remaining_key_timeout(&self, now: Instant) -> Option<Duration> {

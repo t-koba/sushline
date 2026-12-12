@@ -9,7 +9,7 @@ use crate::inputrc::{InputrcDiagnostic, InputrcParser};
 use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
 use crate::prompt::{Prompt, SavedPrompt};
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
-use crate::state::{ByteCountLimit, UndoRecord, shifted_history_index};
+use crate::state::{UndoRecord, shifted_history_index};
 use crate::variables::Variables;
 use history::HistoryBackend;
 use history::expansion::{
@@ -604,26 +604,27 @@ impl ActiveReadConfiguration<'_> {
     }
 }
 
-/// Startup operations shared by [`Hooks::pre_prompt`] and [`Hooks::pre_input`].
-/// Configuration takes effect before the next stage of the read. Neither hook
+/// Operations shared by startup hooks and the idle [`EventEditor`].
+/// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal, line-state inspection, or the full editor.
 pub struct StartupEditor<'a> {
     pub(crate) edits: Vec<Edit>,
     pub(crate) prompt: Option<Prompt>,
-    pub(crate) byte_count_limit: &'a mut Option<ByteCountLimit>,
+    pub(crate) byte_count_limit: Option<NonZeroUsize>,
+    pub(crate) history_before: Option<(usize, Option<usize>)>,
     pub(crate) runtime: ActiveReadConfiguration<'a>,
 }
 
 impl<'a> StartupEditor<'a> {
     /// Queue a line, point or mark change as one undo group. Edits apply
-    /// when the hook returns, before the initial render or a pre-input redraw.
+    /// when the hook returns, before redisplay.
     pub fn apply_edit(&mut self, edit: Edit) {
         self.edits.push(edit);
     }
 
     /// Replace the prompt for the first render in [`Hooks::pre_prompt`].
     /// In [`Hooks::pre_input`], the replacement appears with a queued edit
-    /// or on the next normal redraw.
+    /// or on the next normal redraw. Idle replacements request redisplay immediately.
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
     }
@@ -634,24 +635,57 @@ impl<'a> StartupEditor<'a> {
     /// [`CommandEditor::set_exact_byte_count_limit`]. A line that already
     /// reaches the cutoff is accepted before the editor reads new input.
     pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
-        *self.byte_count_limit = Some(ByteCountLimit::Bytewise(byte_count));
+        self.byte_count_limit = Some(byte_count);
     }
 
     /// Borrow the runtime keymap and variables for the active keymap.
     pub fn bind_api(&mut self) -> BindApi<'_> {
+        self.history_before.get_or_insert_with(|| {
+            (
+                self.runtime.history.len(),
+                self.runtime.variables.history_size_limit(),
+            )
+        });
         self.runtime.bind_api()
     }
 
     /// Select the active keymap for dispatch.
     ///
     /// This is the `rl_set_keymap` outcome: it changes which map dispatches
-    /// the first key. In configured Emacs mode the selection remains current
+    /// the next key. In configured Emacs mode the selection remains current
     /// for later reads, as in GNU Readline; vi mode starts each read in the
     /// insertion map. It differs from keymap-targeted binding APIs, which
     /// only choose where later bindings are written without changing
     /// dispatch.
     pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
         self.runtime.select_keymap(map)
+    }
+}
+
+/// Idle callback access: all [`StartupEditor`] operations plus acceptance.
+pub struct EventEditor<'a> {
+    pub(crate) shared: StartupEditor<'a>,
+    pub(crate) accept: bool,
+}
+
+impl<'a> std::ops::Deref for EventEditor<'a> {
+    type Target = StartupEditor<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.shared
+    }
+}
+
+impl std::ops::DerefMut for EventEditor<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.shared
+    }
+}
+
+impl EventEditor<'_> {
+    /// Accept the line after all edits from this tick, without waiting for input.
+    pub fn accept_line(&mut self) {
+        self.accept = true;
     }
 }
 
@@ -773,7 +807,10 @@ pub trait Hooks {
     /// initialization and the next starts on callback return; missed ticks
     /// are not replayed. No callback runs while suspended or after the read
     /// ends. This hook is for application work, not direct terminal output.
-    fn event_hook(&mut self) {}
+    /// Edits and prompt changes request redisplay before more input; a pending
+    /// completion prompt stays in front. [`EventEditor::accept_line`] finishes
+    /// the read on this tick, including in a host-driven session.
+    fn event_hook(&mut self, _editor: &mut EventEditor<'_>) {}
 
     /// Observes input already delivered to the editor. Runs once just before
     /// dispatching each nonempty [`crate::TerminalEvent::Bytes`] event,

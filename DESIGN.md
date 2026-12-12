@@ -202,6 +202,11 @@ events, timeout and wakeup events, and internal macro replay do not trigger it.
 The notification observes input already delivered; it cannot consume or replace
 that input and must not perform direct terminal I/O. The separate
 `Hooks::event_hook` runs on its interval when idle, even with no input.
+`EventEditor` borrows the startup hook capabilities and adds a request to
+accept after applying the tick's edits. Both drivers redraw changes through
+the normal renderer, preserving pending keys, deadlines and completion
+prompts, then use the same acceptance path as `ReadLineSession::accept_line`.
+A tick with no operations skips history reconciliation and redisplay.
 
 `ReadLineSession::suspend` moves the active read state into a `SuspendedReadLine`
 token and restores terminal mode so the host can perform terminal work, such as

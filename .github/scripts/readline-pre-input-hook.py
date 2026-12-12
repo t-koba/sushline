@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check startup prompt and binding, then measure pre-input with Readline 8.3-p6.
+"""Probe startup, pre-input and idle event hooks with Readline 8.3-p6.
 
+Idle hooks redraw before input, then yield to a rebound Ctrl-A or finish without input.
 Startup must show only the new prompt and accept cab for abxc LF.
 Pre-input hook outcomes are observational; missing markers are recorded.
 """
@@ -72,12 +73,12 @@ def read_optional_hex(report, name):
     return value.decode("ascii")
 
 
-def measure(probe, expected_library, env, *, startup=False):
+def measure(probe, expected_library, env, *, mode=None):
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         with selectors.DefaultSelector() as streams:
-            args = [probe, "startup"] if startup else [probe]
+            args = [probe, mode] if mode else [probe]
             child = subprocess.Popen(
                 args, stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
             )
@@ -138,10 +139,21 @@ def measure(probe, expected_library, env, *, startup=False):
             def feed(data, stage):
                 require(os.write(master, data) == len(data), f"Incomplete PTY input during {stage}")
 
-            if startup:
+            if mode == "startup":
                 wait_until(lambda: b"new> " in terminal or b"old> " in terminal, "initial prompt")
                 initial_prompt = bytes(terminal)
                 feed(b"abxc\n", "startup binding and acceptance")
+            elif mode in ("event", "event-done"):
+                done = mode == "event-done"
+                # Both streams may be coalesced or arrive in either order.
+                wait_until(
+                    lambda: b"event> idle" in terminal and b"event_done=" in report,
+                    f"{mode} redisplay before input",
+                )
+                before_input = bytes(terminal)
+                event_input = b"" if done else b"\x01ab\r"
+                if event_input:
+                    feed(event_input, "event binding and acceptance")
             else:
                 wait_until(
                     lambda: b"hook> " in terminal or b"pre-input> " in terminal,
@@ -197,7 +209,7 @@ def measure(probe, expected_library, env, *, startup=False):
     require(runtime_line.partition(b"=")[2] == b"0x0803", "The probe did not use Readline 8.3 runtime")
 
     accepted = read_marker(report_bytes, "accepted_hex")
-    if startup:
+    if mode == "startup":
         result = {
             "initial_prompt_hex": initial_prompt.hex(),
             "terminal_hex": terminal.hex(),
@@ -208,6 +220,25 @@ def measure(probe, expected_library, env, *, startup=False):
             and initial_prompt == b"new> " and b"old> " not in terminal
             and accepted == b"cab".hex(),
             f"Unexpected startup outcome: {result}, report={report_bytes!r}",
+        )
+        return result
+
+    if mode in ("event", "event-done"):
+        result = {
+            "before_input_hex": (terminal if done else before_input).hex(),
+            "input_hex": event_input.hex(),
+            "terminal_hex": terminal.hex(),
+            "accepted_hex": accepted,
+            "command_called": b"command_called=1" in lines,
+        }
+        markers = [b"event_insert=4", b"event_prompt=0", b"event_bind=0",
+                   b"event_done=1" if done else b"event_done=0"]
+        require(
+            all(lines.count(marker) == 1 for marker in markers)
+            and terminal.startswith(b"wait> ")
+            and lines.count(b"command_called=1") == lines.count(b"command_key=1") == int(not done)
+            and accepted == (b"idle" if done else b"idleQQab").hex(),
+            f"Unexpected {mode} outcome: {result}, report={report_bytes!r}",
         )
         return result
 
@@ -305,9 +336,11 @@ def main():
             env=env,
         )
         expected = library.resolve(strict=True)
-        startup = measure(probe, expected, env, startup=True)
+        startup = measure(probe, expected, env, mode="startup")
         result = measure(probe, expected, env)
         result["startup"] = startup
+        result["event"] = measure(probe, expected, env, mode="event")
+        result["event_done"] = measure(probe, expected, env, mode="event-done")
 
     result.update({
         "readline_release": "8.3",

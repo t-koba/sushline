@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <readline/readline.h>
 
 #if RL_READLINE_VERSION != 0x0803
@@ -51,6 +52,24 @@ static int pre_input(void) {
     return 0;
 }
 
+/* Retire the editing hook before normal key dispatch; test rl_done alone otherwise. */
+static int finish_on_event;
+
+static int on_event(void) {
+    if (!finish_on_event)
+        rl_event_hook = NULL;
+    int inserted = rl_insert_text("idle");
+    int prompt = rl_set_prompt("event> ");
+    int bound = rl_bind_key(0x01, marker_command);
+    rl_redisplay();
+    if (finish_on_event)
+        rl_done = 1;
+    fprintf(stderr, "event_insert=%d\nevent_prompt=%d\nevent_bind=%d\nevent_done=%d\n",
+            inserted, prompt, bound, rl_done);
+    fflush(stderr);
+    return 0;
+}
+
 static int startup(void) {
     int prompt = rl_set_prompt("new> ");
     int bound = rl_bind_key('x', rl_beg_of_line);
@@ -59,7 +78,6 @@ static int startup(void) {
 }
 
 int main(int argc, char **argv) {
-    (void)argv;
     Dl_info library;
     if (rl_readline_version != RL_READLINE_VERSION ||
         !dladdr((void *)readline, &library)) {
@@ -72,9 +90,15 @@ int main(int argc, char **argv) {
     fflush(stderr);
 
     char *line;
-    if (argc == 2) {
+    if (argc == 2 && strcmp(argv[1], "startup") == 0) {
         rl_startup_hook = startup;
         line = readline("old> ");
+    } else if (argc == 2) {
+        finish_on_event = strcmp(argv[1], "event-done") == 0;
+        if (!finish_on_event && strcmp(argv[1], "event") != 0)
+            return EXIT_FAILURE;
+        rl_event_hook = on_event;
+        line = readline("wait> ");
     } else {
         rl_pre_input_hook = pre_input;
         fputs("pre_input_installed=1\n", stderr);

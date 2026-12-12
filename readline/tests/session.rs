@@ -6,10 +6,10 @@ mod screen;
 use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
-    Config, Edit, EditingMode, Editor, HighlightSpan, History, Hooks, InputrcPath, KeyMapName,
-    LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode,
-    ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState, SigintPolicy,
-    StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
+    Config, Edit, EditingMode, Editor, EventEditor, HighlightSpan, History, Hooks, InputrcPath,
+    KeyMapName, LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags,
+    ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedReadLineState,
+    SigintPolicy, StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -2579,6 +2579,82 @@ impl Hooks for Notifications {
     }
 }
 
+struct IdleEdit {
+    accept: bool,
+}
+
+impl Hooks for IdleEdit {
+    fn event_hook_interval(&self) -> Option<Duration> {
+        Some(Duration::from_millis(1))
+    }
+
+    fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+        editor.apply_edit(Edit {
+            line: Some(b"idle".to_vec()),
+            point: Some(4),
+            ..Edit::default()
+        });
+        editor.set_prompt(Prompt::new("event> "));
+        editor
+            .bind_api()
+            .bind_application_command(r#""\C-a""#, "insert-qq")
+            .unwrap();
+        if self.accept {
+            editor.accept_line();
+        }
+    }
+
+    fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+        assert_eq!(context.command, "insert-qq");
+        editor.insert_text(b"QQ");
+    }
+}
+
+#[test]
+fn idle_edit_redraws_before_input_and_can_finish_the_poll() {
+    for accept in [false, true] {
+        let mut editor = editor(24);
+        let output = editor.terminal_mut().capture_output();
+        let mut hooks = IdleEdit { accept };
+        let mut read = editor
+            .start_read_line(Prompt::new("old> "), &mut hooks)
+            .unwrap();
+        std::thread::sleep(read.next_timeout().unwrap());
+        let result = read.poll(&mut hooks).unwrap();
+        assert!(output.lock().unwrap().contains("event> idle"));
+        if accept {
+            assert_eq!(result, Poll::Ready(ReadlineResult::Line(b"idle".to_vec())));
+        } else {
+            assert_eq!(result, Poll::Pending);
+            assert_eq!(
+                read.feed(bytes(b"\x01ab\r"), &mut hooks).unwrap(),
+                Poll::Ready(ReadlineResult::Line(b"idleQQab".to_vec()))
+            );
+        }
+        assert!(read.snapshot().is_none());
+        drop(read);
+        assert_eq!(editor.terminal().restores, 1);
+    }
+}
+
+#[test]
+fn blocking_idle_acceptance_needs_no_further_terminal_read() {
+    let mut editor = editor(24);
+    let terminal = editor.terminal_mut();
+    terminal.reject_reads = false;
+    let mut waited = false;
+    terminal.read_from = Some(Mutex::new(Box::new(move |timeout| {
+        assert!(!waited, "read again after idle acceptance");
+        waited = true;
+        std::thread::sleep(timeout.unwrap());
+        TerminalEvent::Timeout
+    })));
+    let result = editor
+        .read_line(Prompt::new("old> "), &mut IdleEdit { accept: true })
+        .unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"idle".to_vec()));
+}
+
 #[test]
 fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
     use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -2593,7 +2669,7 @@ fn blocking_read_wakes_for_idle_hooks_without_a_read_deadline() {
             Some(INTERVAL)
         }
 
-        fn event_hook(&mut self) {
+        fn event_hook(&mut self, _: &mut EventEditor<'_>) {
             self.calls.push("idle");
             if self.calls.len() == 2 {
                 self.input.send(bytes(b"ready\x0f\r")).unwrap();
@@ -2694,7 +2770,7 @@ fn session_polls_idle_hooks_at_the_interval_sampled_after_startup() {
             Some(self.interval)
         }
 
-        fn event_hook(&mut self) {
+        fn event_hook(&mut self, _: &mut EventEditor<'_>) {
             self.ticks += 1;
         }
     }

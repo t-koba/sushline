@@ -272,7 +272,16 @@ perform direct terminal I/O.
 For periodic application work while waiting for input, implement
 `Hooks::event_hook` and return a positive `Duration` from
 `Hooks::event_hook_interval`. Unlike the input notification, this callback can
-run with no input. The editor samples the interval once per read, after startup
+run with no input. Its `&mut EventEditor<'_>` supports the `StartupEditor`
+operations below, plus `accept_line()`. For example, a tick can queue an
+`apply_edit`, replace the prompt with `set_prompt`, and change the next
+binding via `bind_api`. The editor redraws edits and prompt changes before
+more input, leaving any completion question or pager in front. Acceptance
+uses the resulting bytes and finishes the blocking read or returns `Poll::Ready`
+from that same session poll. A notification-only implementation can ignore
+the argument; it does not cause a redraw.
+
+The editor samples the interval once per read, after startup
 hooks and rendering. The default `None` adds no wakeups;
 `Some(Duration::ZERO)` fails with `InvalidInput`. Blocking reads wake for idle
 ticks even without a line deadline. In a session, use `next_timeout()` to

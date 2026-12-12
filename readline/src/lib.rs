@@ -44,7 +44,7 @@ pub use history::{
     HistorySearchMatch, HistoryState, HistoryUndoEntry,
 };
 pub use hooks::{
-    ActiveReadConfiguration, CommandContext, CommandEditor, Edit, HighlightSpan,
+    ActiveReadConfiguration, CommandContext, CommandEditor, Edit, EventEditor, HighlightSpan,
     HistoryExpansionContext, Hooks, LineExpansionContext, LineHint, QuoteContext,
     SpellCorrectionContext, StartupEditor, TimeoutEvent,
 };

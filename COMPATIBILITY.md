@@ -1055,9 +1055,11 @@ shell-specific behavior. `Hooks::shell_word_spans` and
 provide application version and status text or custom macro-display text for
 their named commands. `Hooks::expand_history`, `Hooks::expand_aliases`,
 `Hooks::expand_line`, `Hooks::edit_and_execute`, `Hooks::version`,
-`Hooks::display_keyboard_macro` and `Hooks::check_signals` also receive
-`&mut HookEditor` (after their context, line or byte arguments); an explicit
-draft edit cancels the returned expansion, edit or display, while a signal
+`Hooks::display_keyboard_macro`, `Hooks::check_signals`, `Hooks::spell_correct`,
+`Hooks::tty_status`, `Hooks::shell_word_spans` and `Hooks::shell_words` also
+receive `&mut HookEditor` (after their context, line or byte arguments); an
+explicit draft edit cancels the returned expansion, edit, display, correction,
+status or word-boundary effect, while a signal
 returned by `check_signals` is still handled after queued edits replay. The
 resident history reaches `expand_history` through `HookEditor::history`, and the same backend is available to application commands through `CommandEditor::history` and in a read through `ActiveReadConfiguration::history`
 rather than a context field, so `HistoryExpansionContext` no longer carries

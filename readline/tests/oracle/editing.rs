@@ -18966,10 +18966,43 @@ fn search_delete_to_empty_marks_the_retained_match_failed() {
     if !host_carries_measured_release() {
         return;
     }
-    let row = "(failed reverse-i-search)`': abc";
-    for (editor, output) in named_query_outputs(b"\x12a\x7f", "", &["alpha", "abc"], row) {
-        assert_screen_row(editor, &output, row);
-        assert_eq!(bell_count(&output), 2, "{editor}: {output:?}");
+    let history = &["alpha", "abc"];
+    let prompt = "(failed reverse-i-search)`': ";
+    for (query, offset) in [(b'a', 0), (b'b', 1)] {
+        // The next DEL rings three times on the already empty query. Its
+        // first bell fences the preceding redraw, including cursor motion
+        // that may arrive in a separate PTY read after the row text.
+        let keys = &[0x12, query, 0x7f, 0x7f, b'\r'];
+        for (editor, output) in [
+            (
+                "Bash",
+                run_bash_readline_with_bindings_and_history(keys, "", history),
+            ),
+            (
+                "Sushline",
+                run_sushline_harness_with_inputrc_and_history(keys, "", history),
+            ),
+        ] {
+            let (frame, _) = output.split_once("\x07\x07\x07").expect("empty DEL bells");
+            let mut screen = Screen::new(24, 80);
+            screen.feed(frame.as_bytes());
+            assert_eq!(
+                screen.rows_text()[0],
+                format!("{prompt}abc"),
+                "{editor}: {output:?}"
+            );
+            assert_eq!(
+                screen.cursor(),
+                (0, prompt.len() + offset),
+                "{editor}: {output:?}"
+            );
+            assert_eq!(bell_count(frame), 2, "{editor}: {output:?}");
+            assert_eq!(
+                accepted_line(&output).as_deref(),
+                Some("abc"),
+                "{editor}: {output:?}"
+            );
+        }
     }
 }
 

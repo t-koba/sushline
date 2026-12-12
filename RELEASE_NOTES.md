@@ -1,4 +1,4 @@
-- Readline: Show the failed search prompt when Backspace deletes the last query character, keeping the last match visible.
+- Readline: Show the failed search prompt when Backspace deletes the last query character, keeping the cursor at the start of the last match.
 - Readline: Pass host-supplied resize dimensions to redisplay callbacks even when the terminal backend still reports the old size.
 - Readline: Keep the last displayed match, its undo history and its position in history when a longer incremental search fails and you resume editing with Ctrl-J or Esc followed by Q.
 - Readline: Add an opt-in right-side prompt that hides when it would overlap or wrap.

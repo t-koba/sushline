@@ -332,7 +332,11 @@ fn push_char_bytes(out: &mut Vec<u8>, ch: char) {
 
 impl LineBuffer {
     pub(crate) fn display_buffer<'a>(&'a self, suffix: &'a [u8]) -> DisplayBuffer<'a> {
-        DisplayBuffer { line: self, suffix }
+        DisplayBuffer {
+            line: self,
+            suffix,
+            point: self.point,
+        }
     }
 
     pub(crate) fn normalize_highlight_spans(
@@ -536,6 +540,7 @@ impl LineBuffer {
 /// inside a decoded scalar.
 pub(crate) struct DisplayBuffer<'a> {
     line: &'a LineBuffer,
+    pub(crate) point: usize,
     suffix: &'a [u8],
 }
 
@@ -673,10 +678,10 @@ impl DisplayBuffer<'_> {
                     current_highlight = Some(index);
                 }
             }
-            if idx == self.line.point {
+            if idx == self.point {
                 line.point = line.width;
             } else {
-                if self.line.point > idx && self.line.point < next {
+                if self.point > idx && self.point < next {
                     // Interior of a valid sequence: UTF-8 scalar mode keeps
                     // the cell start; byte-split mode advances by the rendered
                     // prefix so the cursor sits between the constituent bytes.
@@ -689,11 +694,7 @@ impl DisplayBuffer<'_> {
                                     options.utf8_locale,
                                 ) =>
                             {
-                                byte_split_prefix_width(
-                                    ch,
-                                    self.line.point - idx,
-                                    options.output_meta,
-                                )
+                                byte_split_prefix_width(ch, self.point - idx, options.output_meta)
                             }
                             _ => 0,
                         };
@@ -715,10 +716,10 @@ impl DisplayBuffer<'_> {
             let bytes = next - idx;
             line.push_buffer_cell(display, width, bytes);
         }
-        if self.line.point == self.len() {
+        if self.point == self.len() {
             line.point = line.width;
         }
-        line.point_bytes = self.line.point;
+        line.point_bytes = self.point;
         if region.is_some_and(|(_, end)| end == self.len()) {
             line.push_hidden(bytes_lossless(options.active_region_end.as_ref()));
         }
@@ -781,10 +782,10 @@ impl DisplayBuffer<'_> {
                     current_highlight = Some(index);
                 }
             }
-            if idx == self.line.point {
+            if idx == self.point {
                 point_width = width;
             } else {
-                if self.line.point > idx && self.line.point < next {
+                if self.point > idx && self.point < next {
                     // Interior of a valid sequence without changing rendered
                     // bytes: UTF-8 scalar mode keeps the unit start (only
                     // reachable via byte commands); byte-split mode advances
@@ -798,11 +799,7 @@ impl DisplayBuffer<'_> {
                                     options.utf8_locale,
                                 ) =>
                             {
-                                byte_split_prefix_width(
-                                    ch,
-                                    self.line.point - idx,
-                                    options.output_meta,
-                                )
+                                byte_split_prefix_width(ch, self.point - idx, options.output_meta)
                             }
                             _ => 0,
                         };
@@ -828,7 +825,7 @@ impl DisplayBuffer<'_> {
             tab_col += w;
             out.push_str(&display);
         }
-        if self.line.point == self.len() {
+        if self.point == self.len() {
             point_width = width;
         }
         if region.is_some_and(|(_, end)| end == self.len()) {
@@ -850,7 +847,7 @@ impl DisplayBuffer<'_> {
         let positions = self.screen_positions(prompt_width, columns.max(1), options);
         let (point_row, point_col) = positions
             .iter()
-            .find_map(|(idx, pos)| (*idx == self.line.point).then_some(*pos))
+            .find_map(|(idx, pos)| (*idx == self.point).then_some(*pos))
             .unwrap_or((0, 0));
         let total_row = positions.last().map(|(_, (row, _))| *row).unwrap_or(0);
         (total_row, point_row, point_col)

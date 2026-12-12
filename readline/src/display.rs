@@ -7,7 +7,7 @@
 pub(crate) mod horizontal;
 
 use crate::buffer::{
-    RenderOptions, SEARCH_TAB_CORRECTION, SEARCH_TAB_CORRECTIONS, bytes_lossless,
+    DisplayBuffer, RenderOptions, SEARCH_TAB_CORRECTION, SEARCH_TAB_CORRECTIONS, bytes_lossless,
     escape_raw_marker, rendered_string_to_bytes, tab_expansion,
 };
 use crate::editor::{Editor, ReadlineError};
@@ -141,9 +141,8 @@ where
         base: usize,
         columns: usize,
         highlights: &[HighlightSpan],
-        suffix: &[u8],
+        display_buffer: DisplayBuffer<'_>,
     ) -> PreparedWrappedFrame {
-        let display_buffer = state.buffer.display_buffer(suffix);
         let options = self.render_options();
         let (buffer_text, _) =
             display_buffer.render_text(state.mark, options.clone(), base, highlights);
@@ -751,7 +750,16 @@ where
         highlights: &[HighlightSpan],
         suffix: &[u8],
     ) -> io::Result<()> {
-        let display_buffer = state.buffer.display_buffer(suffix);
+        let mut display_buffer = state.buffer.display_buffer(suffix);
+        // Deleting the last query byte leaves the cursor on the retained
+        // match. This is a display position, not the editing point.
+        if let Some(search) = &state.search.reverse_search
+            && search.prompt_failed
+            && search.query.is_empty()
+            && let Some(offset) = search.match_offset
+        {
+            display_buffer.point = offset.min(state.buffer.as_bytes().len());
+        }
         let options = self.render_options();
         let origin = self.origin_column(state);
         if self.flag(BoolVariable::HorizontalScrollMode) {
@@ -771,8 +779,14 @@ where
                 .move_to_column(origin.saturating_add(column) as u16)?;
             return self.terminal.flush();
         }
-        let frame =
-            self.prepare_wrapped_buffer_frame(state, prompt, base, columns, highlights, suffix);
+        let frame = self.prepare_wrapped_buffer_frame(
+            state,
+            prompt,
+            base,
+            columns,
+            highlights,
+            display_buffer,
+        );
         self.emit_wrapped_buffer_frame(state, &frame)
     }
 

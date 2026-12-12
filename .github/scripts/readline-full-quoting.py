@@ -26,8 +26,6 @@ READLINE_SOURCE_SHA256 = "fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627
 STAGE_TIMEOUT = 10
 OUTPUT_LIMIT = 8192
 TIMEOUT_MESSAGE = "Timed out during first prompt"
-DRAIN_QUIET_SECONDS = 0.1
-DRAIN_MAX_SECONDS = 1
 
 
 def require(condition, message):
@@ -83,17 +81,21 @@ def measure(probe, expected_library, env):
                         raise
                     chunk = b""  # Linux PTY hangup
                 if not chunk:
-                    try:
-                        streams.unregister(key.fileobj)
-                    except KeyError:
-                        pass
+                    streams.unregister(key.fileobj)
                     return
                 key.data.extend(chunk)
                 require(len(key.data) <= OUTPUT_LIMIT, "Excess full-quoting probe output")
 
-            def wait_until(predicate, stage):
+            def read_stage(stage, prompt=None):
                 deadline = time.monotonic() + STAGE_TIMEOUT
-                while not predicate():
+                while True:
+                    if prompt is None:
+                        if not streams.get_map():
+                            return deadline
+                    elif prompt in report:
+                        return
+                    else:
+                        require(child.stderr.fileno() in streams.get_map(), f"Missing {stage}")
                     remaining = deadline - time.monotonic()
                     require(remaining > 0, f"Timed out during {stage}")
                     ready = streams.select(remaining)
@@ -101,34 +103,21 @@ def measure(probe, expected_library, env):
                     for key, _ in ready:
                         collect(key)
 
-            def feed(data, stage):
-                require(os.write(master, data) == len(data), f"Incomplete PTY input during {stage}")
-
-            def drain_quiet(stage):
-                deadline = time.monotonic() + DRAIN_MAX_SECONDS
-                quiet_until = time.monotonic() + DRAIN_QUIET_SECONDS
-                while streams.get_map() and time.monotonic() < deadline:
-                    until = min(deadline, quiet_until)
-                    ready = streams.select(max(0, until - time.monotonic()))
-                    if not ready:
-                        if time.monotonic() >= quiet_until:
-                            break
-                        continue
-                    for key, _ in ready:
-                        collect(key)
-                    quiet_until = time.monotonic() + DRAIN_QUIET_SECONDS
+            for ordinal in ("first", "second"):
+                read_stage(f"{ordinal} prompt", f"{ordinal}_prompt\n".encode("ascii"))
+                data = b"a\t\r"
                 require(
-                    len(terminal) <= OUTPUT_LIMIT and len(report) <= OUTPUT_LIMIT,
-                    f"Excess output during {stage}",
+                    os.write(master, data) == len(data),
+                    f"Incomplete PTY input during {ordinal} completion",
                 )
 
-            wait_until(lambda: b"first_prompt\n" in report, "first prompt")
-            feed(b"a\t\r", "first completion")
-            wait_until(lambda: b"second_prompt\n" in report, "second prompt")
-            feed(b"a\t\r", "second completion")
-            wait_until(lambda: child.poll() is not None, "probe exit")
+            # EOF can precede process exit. No descriptors remain to signal it.
+            deadline = read_stage("probe exit")
+            try:
+                child.wait(timeout=deadline - time.monotonic())
+            except subprocess.TimeoutExpired:
+                raise SystemExit("Timed out during probe exit") from None
             require(child.returncode == 0, "Readline full-quoting probe failed")
-            drain_quiet("probe exit")
     finally:
         if child is not None:
             if child.poll() is None:

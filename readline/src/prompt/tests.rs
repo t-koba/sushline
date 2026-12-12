@@ -18,6 +18,18 @@ fn the_prompt_text_is_kept_as_given_by_default() {
 }
 
 #[test]
+fn right_prompt_uses_the_primary_prompts_escape_spelling() {
+    let prompt = Prompt::with_escapes("> ", PromptEscapes::Shell)
+        .with_right_prompt(r"\[\e[31m\]status\[\e[0m\]");
+    let right = prompt.right_prompt().unwrap();
+
+    assert_eq!(right.visible(), "\x1b[31mstatus\x1b[0m");
+    assert_eq!(right.width(), 6);
+    assert_eq!(right.escapes(), PromptEscapes::Shell);
+    assert!(Prompt::new("> ").right_prompt().is_none());
+}
+
+#[test]
 fn the_shell_spelling_is_read_when_it_is_asked_for() {
     let p = shell("A\\[\\e[31m\\]C> ");
     assert_eq!(p.visible(), "A\x1b[31mC> ");

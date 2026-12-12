@@ -44,6 +44,24 @@ This example uses the facade crate. When depending on the individual crates,
 use `readline::` for `sushline-readline` and `history::` for
 `sushline-history`.
 
+### Right prompts
+
+`Prompt::with_right_prompt` adds an optional status prompt to the built-in
+renderer. It is drawn at the right side of the active input row only when the
+primary prompt and current line fit without overlap; it is omitted whenever
+the built-in renderer cannot place it unambiguously (including wrapping,
+multiline layout, or overlap) and can return when the line shortens. It does
+not change accepted input. A custom redisplay callback owns its whole frame
+and handles any right prompt itself.
+
+```rust,no_run
+use sushline::readline::{Config, Editor, History, Prompt, Terminal};
+
+let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
+let prompt = Prompt::new("shell> ").with_right_prompt("main • dirty");
+let _ = editor.read_line(prompt, &mut ());
+```
+
 ### History persistence
 
 Choose a path that fits your application; `.sushline_history` below is only an

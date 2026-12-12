@@ -284,3 +284,62 @@ fn prompt_base_column_uses_actual_prompt_cell_geometry() {
     state.display.initial_column = 0;
     assert_eq!(line.buffer_base_column(&state, &hidden), 1);
 }
+
+#[test]
+fn right_prompt_is_drawn_when_it_fits_without_changing_accepted_input() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 40;
+
+    let result = line
+        .read_line(Prompt::new("> ").with_right_prompt("status"), &mut ())
+        .unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(b"x".to_vec()));
+    assert!(line.terminal.out.contains("status"));
+    assert!(line.terminal.moved_columns.contains(&33));
+    assert_eq!(line.terminal.moved_columns.last(), Some(&3));
+}
+
+#[test]
+fn right_prompt_is_suppressed_when_it_overlaps_or_wraps() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 8;
+
+    let result = line
+        .read_line(Prompt::new("1234").with_right_prompt("abc"), &mut ())
+        .unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    assert!(!line.terminal.out.contains("abc"));
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 8;
+
+    line.read_line(Prompt::new("123456789").with_right_prompt("abc"), &mut ())
+        .unwrap();
+
+    assert!(!line.terminal.out.contains("abc"));
+}
+
+#[test]
+fn right_prompt_returns_after_the_edit_line_no_longer_overlaps() {
+    let events = b"abcdef\x7f\r"
+        .iter()
+        .map(|byte| TerminalEvent::Bytes(vec![*byte]))
+        .collect();
+    let terminal = MemoryTerminal::with_events(events);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 12;
+
+    let result = line
+        .read_line(Prompt::new("> ").with_right_prompt("STA"), &mut ())
+        .unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(b"abcde".to_vec()));
+    // It is visible on the initial frame and through five input bytes,
+    // hidden once the sixth byte reaches it, then visible again after delete.
+    assert_eq!(line.terminal.out.matches("STA").count(), 7);
+}

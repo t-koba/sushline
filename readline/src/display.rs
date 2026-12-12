@@ -31,6 +31,7 @@ use std::io;
 /// redraws.
 struct PreparedWrappedFrame {
     output: String,
+    right_prompt: Option<(String, usize)>,
     last_row: usize,
     point_row: usize,
     point_col: usize,
@@ -201,14 +202,68 @@ where
         let origin = self.origin_column(state);
         let (measured_rows, ends_at_wrap_boundary) =
             self.measure_terminal_output_from_origin(&output, columns, origin);
+        let right_prompt = self.right_prompt_for_frame(
+            state,
+            &output,
+            columns,
+            origin,
+            measured_rows,
+            ends_at_wrap_boundary,
+        );
         PreparedWrappedFrame {
             output,
+            right_prompt,
             last_row,
             point_row,
             point_col,
             measured_rows,
             ends_at_wrap_boundary,
         }
+    }
+
+    /// Find a safe position for the optional right prompt. It is deliberately
+    /// omitted for overlays, multiline text, wrapping, and horizontal scrolling.
+    fn right_prompt_for_frame(
+        &self,
+        state: &EditorState,
+        output: &str,
+        columns: usize,
+        origin: usize,
+        measured_rows: u16,
+        ends_at_wrap_boundary: bool,
+    ) -> Option<(String, usize)> {
+        if self.flag(BoolVariable::HorizontalScrollMode)
+            || state.line_is_hidden()
+            || state.display.message.is_some()
+            || state.numeric_arg.is_some()
+            || active_search_prompt(state).is_some()
+            || state.search.non_incremental_search.is_some()
+            || state.input.named_command.is_some()
+            || state.prompt.visible().contains(['\n', '\r'])
+            || output.contains(['\n', '\r'])
+            || measured_rows != 0
+            || ends_at_wrap_boundary
+        {
+            return None;
+        }
+        let right_prompt = state.prompt.right_prompt()?;
+        let text = right_prompt.visible();
+        // Tabs and line breaks depend on their physical origin, so omit them
+        // rather than guess a right edge. Prompt markers and terminal styling
+        // have already been resolved by `Prompt`.
+        if text.is_empty() || text.contains(['\n', '\r', '\t']) {
+            return None;
+        }
+        let tab_interval = (self.terminal.tab_stop_interval() as usize).max(1);
+        let width = last_line_width_for_output_with_tab_interval(text, columns, tab_interval);
+        let column = columns.checked_sub(width.checked_add(1)?)?;
+        let line_end = last_line_width_for_output_with_tab_interval_from(
+            output,
+            columns,
+            tab_interval,
+            origin,
+        );
+        (width > 0 && column > line_end).then(|| (text.to_owned(), column))
     }
 
     /// Emit a prepared wrapped frame: terminal writes, wrap handling, and
@@ -231,6 +286,14 @@ where
             self.terminal.write(self.wrap_sequence())?;
         }
         self.terminal.clear_after_cursor()?;
+        if let Some((right_prompt, column)) = &frame.right_prompt {
+            self.terminal.move_to_column(*column as u16)?;
+            self.terminal
+                .write_bytes(&rendered_string_to_bytes(right_prompt))?;
+            // Keep the right prompt's SGR state from leaking into the next
+            // application write; each editor redraw establishes line styling.
+            self.terminal.write("\x1b[0m")?;
+        }
         state.display.horizontal = horizontal::HorizontalViewport::default();
         state.display.rendered_rows = row_base.saturating_add(frame.measured_rows);
         let rows_back = frame.last_row.saturating_sub(frame.point_row) as u16;

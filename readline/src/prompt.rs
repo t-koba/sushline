@@ -59,7 +59,7 @@ impl SavedPrompt {
     }
 }
 
-/// Prompt.
+/// Primary prompt with an optional right-side prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     raw: String,
@@ -67,6 +67,7 @@ pub struct Prompt {
     width: usize,
     escapes: PromptEscapes,
     marked: bool,
+    right_prompt: Option<Box<Prompt>>,
 }
 
 impl Prompt {
@@ -91,6 +92,7 @@ impl Prompt {
             width,
             escapes,
             marked: false,
+            right_prompt: None,
         }
     }
 
@@ -107,7 +109,25 @@ impl Prompt {
             width,
             escapes: PromptEscapes::None,
             marked: true,
+            right_prompt: None,
         }
+    }
+
+    /// Set an optional right-side prompt for the built-in renderer.
+    ///
+    /// The right prompt is read using the same [`PromptEscapes`] spelling as
+    /// this prompt. The built-in renderer draws it only when it can fit on the
+    /// active input row without wrapping or overlapping the prompt and line.
+    /// Otherwise it is omitted for that redraw. A custom redisplay callback
+    /// owns the full frame and must draw any right prompt itself.
+    pub fn with_right_prompt(mut self, raw: impl Into<String>) -> Self {
+        self.right_prompt = Some(Box::new(Self::with_escapes(raw, self.escapes)));
+        self
+    }
+
+    /// The optional right-side prompt.
+    pub fn right_prompt(&self) -> Option<&Prompt> {
+        self.right_prompt.as_deref()
     }
 
     /// The escapes the prompt's text is read as.

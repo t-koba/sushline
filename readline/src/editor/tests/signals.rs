@@ -243,6 +243,51 @@ fn signal_hook_replay_error_still_reenters_raw_mode_after_redelivery() {
     assert_eq!(line.terminal.input_meta_on_raw_entry.len(), 2);
 }
 
+#[cfg(unix)]
+#[test]
+fn check_signals_replay_error_still_dispatches_reported_signal() {
+    // Mirrors `signal_hook_replay_error_still_reenters_raw_mode_after_redelivery`
+    // but drives the signal through `check_signals` polling instead of a
+    // terminal event. SIGCHLD is ignored by default; no process-wide handler
+    // changes needed.
+    struct CheckSignalsHook {
+        pending: bool,
+        signals: Vec<i32>,
+    }
+
+    impl Hooks for CheckSignalsHook {
+        fn check_signals(&mut self, editor: &mut HookEditor<'_>) -> Option<i32> {
+            if !self.pending {
+                return None;
+            }
+            self.pending = false;
+            editor.insert_text(b"!");
+            Some(libc::SIGCHLD)
+        }
+
+        fn signal_event_hook(&mut self, signal: i32, _editor: &mut HookEditor<'_>) {
+            self.signals.push(signal);
+        }
+    }
+
+    let terminal = MemoryTerminal::default();
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_redisplay_callback(|ctx, _| {
+        if ctx.line == b"!" {
+            return Err(std::io::Error::other("signal redraw"));
+        }
+        Ok(crate::RedisplayFrame::single_line())
+    });
+    let mut hooks = CheckSignalsHook {
+        pending: true,
+        signals: Vec::new(),
+    };
+    let error = line.read_line(Prompt::new("> "), &mut hooks).unwrap_err();
+    assert!(error.to_string().contains("signal redraw"));
+    assert_eq!(hooks.signals, vec![libc::SIGCHLD]);
+    assert_eq!(line.terminal.input_meta_on_raw_entry.len(), 2);
+}
+
 #[test]
 fn blocking_timeout_preserves_an_event_returned_after_expiration() {
     let start = Instant::now();

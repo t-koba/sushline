@@ -1707,20 +1707,24 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             let editor = &mut *self.cleanup.editor;
             // Active-stage collection, like the signal-event hook: queued
             // edits redraw before the loop waits again or handles the
-            // returned signal, unlike completion-owned frames.
+            // returned signal, unlike completion-owned frames. A replay
+            // error is deferred until after the reported signal is handled
+            // so it cannot suppress mode restoration or redelivery.
             let (batch, signal) =
                 editor.collect_editor_hook(&mut self.state, HookStage::Active, |e| {
                     hooks.check_signals(e)
                 });
-            editor.replay_editor_hook(&mut self.state, batch, hooks)?;
+            let replay = editor.replay_editor_hook(&mut self.state, batch, hooks);
             if let Some(signal) = signal {
-                if let Poll::Ready(result) =
-                    self.process(Ok(TerminalEvent::Signal(signal)), hooks, now)?
-                {
+                let outcome = self.process(Ok(TerminalEvent::Signal(signal)), hooks, now);
+                let outcome = outcome?;
+                replay?;
+                if let Poll::Ready(result) = outcome {
                     return Ok(ControlFlow::Break(result));
                 }
                 continue;
             }
+            replay?;
 
             let key_timeout = if self.state.completion.display.is_some() {
                 None

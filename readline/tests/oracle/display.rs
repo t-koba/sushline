@@ -1537,17 +1537,18 @@ fn sushline_signal_widen_restores_multiline_prompt_foreground() {
     );
 }
 
-/// Paired automatic 12→40 SIGWINCH pins this fixed multiline prompt against
-/// GNU Readline 8.3-p6, source SHA-256
+/// Pinned GNU side of the automatic 12→40 SIGWINCH multiline SGR prompt case.
+/// GNU leaves the eight prompt-tail cells at default foreground; Sushline's
+/// green-tail behavior is asserted once by
+/// `sushline_signal_widen_restores_multiline_prompt_foreground`. The expected
+/// foreground is pinned to Readline 8.3-p6 source SHA-256
 /// `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`.
-/// GNU leaves the eight tail cells at default foreground; Sushline restores
-/// green, and both leave the 16 input cells at default. This is one narrow
-/// rendering improvement, not general prompt-color or resize parity.
 #[cfg(target_os = "linux")]
 #[test]
-fn bash_and_sushline_signal_widen_pin_multiline_prompt_foreground_difference() {
+fn bash_signal_widen_keeps_multiline_prompt_tail_at_default_foreground() {
     use super::host::require_oracle_host;
     use super::host_readline::{MEASURED_RELEASE, host_carries};
+    use super::screen::Foreground;
 
     require_oracle_host();
     if !host_carries(MEASURED_RELEASE) {
@@ -1555,24 +1556,14 @@ fn bash_and_sushline_signal_widen_pin_multiline_prompt_foreground_difference() {
         return;
     }
 
-    use super::screen::Foreground;
-
-    for (bash, tail_foreground) in [(true, Foreground::Default), (false, Foreground::Ansi(32))] {
-        let root = tempfile::tempdir().expect("paired colored resize fixture root");
-        let (initial, automatic, output) = run_sgr_widen_fixture(root.path(), bash);
-        assert_sgr_widen_cells(
-            &initial,
-            &automatic,
-            if bash { "Bash" } else { "Sushline" },
-            tail_foreground,
-            &output,
-        );
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("abcdefghijklmnop"),
-            "bash={bash}: {output:?}"
-        );
-    }
+    let root = tempfile::tempdir().expect("paired colored resize fixture root");
+    let (initial, automatic, output) = run_sgr_widen_fixture(root.path(), true);
+    assert_sgr_widen_cells(&initial, &automatic, "Bash", Foreground::Default, &output);
+    assert_eq!(
+        accepted_line(&output).as_deref(),
+        Some("abcdefghijklmnop"),
+        "{output:?}"
+    );
 }
 
 /// Automatic 12→40 SIGWINCH keeps GNU Readline 8.3-p6's prior wrapped-prompt

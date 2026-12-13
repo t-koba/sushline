@@ -3576,3 +3576,60 @@ fn character_search_takes_a_whole_multibyte_character() {
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("abc".as_bytes().to_vec()));
 }
+
+#[test]
+fn vi_set_mark_followed_by_arrow_key_keeps_line_intact() {
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"hello\x1bm\x1b[C\r".to_vec())]);
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("set editing-mode vi").unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"hello".to_vec())
+    );
+}
+
+#[test]
+fn vi_register_and_char_search_followed_by_arrow_key_keep_line_intact() {
+    for keys in [&b"hello\x1b\"\x1b[C\r"[..], &b"hello\x1bf\x1b[C\r"[..]] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
+        line.load_inputrc_str("set editing-mode vi").unwrap();
+        assert_eq!(
+            line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
+            ReadlineResult::Line(b"hello".to_vec()),
+            "keys {keys:?}"
+        );
+    }
+}
+
+#[test]
+fn vi_goto_mark_followed_by_arrow_key_keeps_line_intact() {
+    // Set mark a (valid), move to line start, then goto-mark + arrow.
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"hello\x1bma0`\x1b[C\r".to_vec(),
+    )]);
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("set editing-mode vi").unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"hello".to_vec())
+    );
+}
+
+#[test]
+fn vi_set_mark_lone_escape_at_batch_end_keeps_invalid_mark_handling() {
+    // Fragmented delivery boundary: an ESC alone at the end of a batch is
+    // consumed as the (invalid) mark name, like GNU's ordinary handling,
+    // and the x in the next batch deletes the character under the point.
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"hello\x1bm\x1b".to_vec()),
+        TerminalEvent::Bytes(b"x\r".to_vec()),
+    ]);
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("set editing-mode vi").unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"hell".to_vec())
+    );
+}

@@ -359,6 +359,27 @@ where
                 state.search.quoted_pending = false;
                 self.restore_isearch_line_for_editing(state, &mut search, false);
             }
+            // An ESC with more input in this batch starts a key sequence,
+            // not the name a pending vi mark, register, or character search
+            // is waiting for. Consuming only the ESC there would redispatch
+            // the sequence tail as independent commands -- potentially
+            // destructive ones such as vi `C`. Drop the pending name
+            // command and let the ESC assemble into its sequence through
+            // ordinary dispatch. A lone ESC at a batch end keeps the
+            // ordinary pending-name handling.
+            if byte == b"\x1b"
+                && !rest.is_empty()
+                && (state.vi.pending_vi_mark.is_some()
+                    || state.vi.pending_vi_register
+                    || state.vi.pending_char_search.is_some())
+            {
+                state.vi.pending_vi_mark.take();
+                state.vi.pending_mark_operator.take();
+                state.vi.pending_vi_register = false;
+                state.vi.pending_char_search.take();
+                state.vi.pending_char_search_count.take();
+                state.vi.pending_char_search_operator.take();
+            }
             let outcome = if state.search.non_incremental_search.is_some() {
                 self.handle_non_incremental_search(state, byte, hooks)?
             } else if state.search.reverse_search.is_some() {
@@ -1309,7 +1330,18 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte answers the pending
         // mark; trailing bytes are separate input like split reads.
+        // Exception: an ESC that already has more input buffered behind it
+        // starts an escape sequence (for example an arrow key), not a mark
+        // name. Consuming only the ESC would redispatch the sequence tail
+        // as independent vi commands -- potentially destructive ones -- so
+        // push the whole sequence back to ordinary key dispatch and drop
+        // the pending mark. A lone ESC with nothing behind it keeps the
+        // ordinary invalid-mark handling.
         let (first, rest) = split_first_byte(input.as_slice());
+        if first == [0x1b] && !rest.is_empty() {
+            state.vi.pending_mark_operator.take();
+            return Ok(None);
+        }
         let outcome = self.handle_pending_vi_mark_single(state, action, first)?;
         if !rest.is_empty() {
             let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;
@@ -1374,7 +1406,12 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte selects the register;
         // trailing bytes are separate input like split reads.
+        // Exception: an ESC with more input buffered behind it starts an
+        // escape sequence, not a register name (see the vi mark handler).
         let (first, rest) = split_first_byte(input.as_slice());
+        if first == [0x1b] && !rest.is_empty() {
+            return Ok(None);
+        }
         let outcome = self.handle_pending_vi_register_single(state, first)?;
         if !rest.is_empty() {
             let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;
@@ -1413,6 +1450,16 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
         if state.vi.pending_char_search.is_none() {
+            return Ok(None);
+        }
+        // An ESC with more input buffered behind it starts an escape
+        // sequence, not a search target (see the vi mark handler): drop
+        // the pending search and let the sequence dispatch normally.
+        let pending = input.as_slice();
+        if pending.first() == Some(&0x1b) && pending.len() > 1 {
+            state.vi.pending_char_search.take();
+            state.vi.pending_char_search_count.take();
+            state.vi.pending_char_search_operator.take();
             return Ok(None);
         }
         // A byte-oriented search takes one raw byte; otherwise the bytes of

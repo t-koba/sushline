@@ -272,6 +272,16 @@ pub(crate) fn glob_complete_bytes(
     if let Some(matches) = hooks.glob_expand(word, editor) {
         return Some(filename_matches_response(matches));
     }
+    if editor.has_queued_explicit_edit() {
+        // The hook declined but queued an explicit draft edit, which cancels
+        // the surrounding completion once replayed. End the pass here without
+        // touching the filesystem: the directory just became irrelevant (and
+        // may be slow or unavailable). Return an explicit empty response
+        // rather than None so the pass ends even for callers that ignore the
+        // replay `edited` flag; the engine's completion_hook still discards
+        // via `edited`.
+        return Some(filenames_response(Vec::new()));
+    }
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
         // Let the editor run interactive filename lookup without quote context.
         return None;
@@ -369,6 +379,91 @@ mod tests {
         assert_eq!(
             known_hosts_in_line(b"@revoked plain,[10.0.0.1]:2222 ssh-rsa AAAAB3NzaC1"),
             vec![b"plain".to_vec(),]
+        );
+    }
+
+    struct GlobNoneWithEdit;
+    impl Hooks for GlobNoneWithEdit {
+        fn glob_expand(
+            &mut self,
+            _pattern: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
+            editor.insert_text(b"X");
+            None
+        }
+    }
+
+    struct GlobNoneWithBell;
+    impl Hooks for GlobNoneWithBell {
+        fn glob_expand(
+            &mut self,
+            _pattern: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
+            editor.ring_bell();
+            None
+        }
+    }
+
+    fn glob_pattern_in_temp_dir(dir: &tempfile::TempDir) -> String {
+        format!("{}/*", dir.path().display())
+    }
+
+    #[test]
+    fn glob_none_with_queued_edit_skips_directory_enumeration() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("matched"), "").unwrap();
+        let pattern = glob_pattern_in_temp_dir(&dir);
+        let mut hooks = GlobNoneWithEdit;
+        let response = crate::hooks::with_detached_hook_editor(|editor| {
+            glob_complete_bytes(pattern.as_bytes(), &mut hooks, false, editor)
+        })
+        .expect("glob pattern must yield a response when the hook declines");
+        assert!(
+            response.candidates.is_empty(),
+            "queued explicit edit must end the glob pass without enumerating, got {:?}",
+            response.candidates
+        );
+    }
+
+    #[test]
+    fn glob_none_without_edit_still_enumerates() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("matched"), "").unwrap();
+        let pattern = glob_pattern_in_temp_dir(&dir);
+        let mut hooks = ();
+        let response = crate::hooks::with_detached_hook_editor(|editor| {
+            glob_complete_bytes(pattern.as_bytes(), &mut hooks, false, editor)
+        })
+        .expect("plain None must still enumerate");
+        assert!(
+            response
+                .candidates
+                .iter()
+                .any(|candidate| candidate.replacement.ends_with(b"matched")),
+            "plain None must fall through to built-in enumeration, got {:?}",
+            response.candidates
+        );
+    }
+
+    #[test]
+    fn glob_none_with_feedback_only_still_enumerates() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("matched"), "").unwrap();
+        let pattern = glob_pattern_in_temp_dir(&dir);
+        let mut hooks = GlobNoneWithBell;
+        let response = crate::hooks::with_detached_hook_editor(|editor| {
+            glob_complete_bytes(pattern.as_bytes(), &mut hooks, false, editor)
+        })
+        .expect("feedback-only hook must still enumerate");
+        assert!(
+            response
+                .candidates
+                .iter()
+                .any(|candidate| candidate.replacement.ends_with(b"matched")),
+            "ring_bell must not suppress built-in enumeration, got {:?}",
+            response.candidates
         );
     }
 }

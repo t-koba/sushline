@@ -677,6 +677,19 @@ impl HookOperation {
         let edits: Vec<_> = edits.into_iter().filter(Edit::is_explicit).collect();
         (!edits.is_empty()).then_some(Self::Group(edits))
     }
+
+    /// Whether replay counts this operation as an explicit draft edit.
+    ///
+    /// Mirrors [`crate::command::Editor::apply_hook_operation`]: insert,
+    /// explicit apply, group and undo edit the draft, while undo-history
+    /// registration and the bell do not.
+    pub(crate) fn is_explicit_edit(&self) -> bool {
+        match self {
+            Self::InsertText(_) | Self::Group(_) | Self::Undo => true,
+            Self::Apply(edit) => edit.is_explicit(),
+            Self::RegisterUndoEdit { .. } | Self::RingBell => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -807,15 +820,7 @@ impl<'a> HookEditor<'a> {
     /// are applied only when the hook returns.
     pub(crate) fn has_queued_explicit_edit(&self) -> bool {
         self.operations.iter().any(|operation| {
-            matches!(
-                operation,
-                StartupOperation::Shared(
-                    HookOperation::InsertText(_)
-                        | HookOperation::Apply(_)
-                        | HookOperation::Group(_)
-                        | HookOperation::Undo
-                )
-            )
+            matches!(operation, StartupOperation::Shared(operation) if operation.is_explicit_edit())
         })
     }
 

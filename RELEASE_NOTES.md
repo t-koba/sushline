@@ -25,3 +25,4 @@
 - Readline: A signal reported by `check_signals` is now handled (including terminal-mode restoration and redelivery) even when redrawing the hook's queued edits fails; the redraw error is then returned, matching terminal-reported signals.
 - Readline: each read now starts history navigation and search at the newest entry (cursor reset at read start) instead of wherever the previous read left it, matching GNU `readline()`; embedders no longer need to reset the cursor between reads.
 - Stuffed input left over from an accepted line keeps its startup grace in the next read, so several queued lines accept across prompts like GNU.
+- Glob completion no longer enumerates the wildcard directory when the `glob_expand` hook queued an edit and declined, so a slow or unavailable directory is never touched after the edit.

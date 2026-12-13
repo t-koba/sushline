@@ -1364,6 +1364,35 @@ fn glob_expand_edit_cancels_insertion() {
 }
 
 #[test]
+fn glob_expand_none_with_edit_cancels_insertion() {
+    struct DecliningEditingGlobHook {
+        edited: bool,
+    }
+    impl Hooks for DecliningEditingGlobHook {
+        fn glob_expand(
+            &mut self,
+            _pattern: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
+            self.edited = true;
+            editor.insert_text(b"X");
+            None
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"pre*".to_vec()),
+        TerminalEvent::Bytes(vec![0x18, b'*']),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let mut hooks = DecliningEditingGlobHook { edited: false };
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"pre*X".to_vec()));
+}
+
+#[test]
 fn quote_completion_edit_cancels_insertion() {
     struct EditingQuoteHook {
         edited: bool,

@@ -676,62 +676,78 @@ where
             ..quote_options
         };
         let expand_tilde = self.variables.is_on("expand-tilde");
-        let (mut joined, braced_edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            if edit.quote.is_some() {
-                let mut braced = Vec::with_capacity(prefix.len() + 2);
-                braced.extend_from_slice(&prefix);
-                braced.push(b'{');
-                for (idx, candidate) in response.candidates.iter().enumerate() {
-                    if idx > 0 {
-                        braced.push(b',');
+        if edit.quote.is_some() {
+            let (mut joined, braced_edited) =
+                self.completion_hook(state, hooks, |hooks, editor| {
+                    let mut braced = Vec::with_capacity(prefix.len() + 2);
+                    braced.extend_from_slice(&prefix);
+                    braced.push(b'{');
+                    for (idx, candidate) in response.candidates.iter().enumerate() {
+                        if idx > 0 {
+                            braced.push(b',');
+                        }
+                        braced.extend_from_slice(candidate_suffix(candidate, &prefix));
                     }
-                    braced.extend_from_slice(candidate_suffix(candidate, &prefix));
-                }
-                braced.push(b'}');
+                    braced.push(b'}');
+                    Self::requote_completion_bytes(
+                        &braced,
+                        &edit,
+                        CompletionType::Complete,
+                        quote_options,
+                        hooks,
+                        editor,
+                        expand_tilde,
+                    )
+                })?;
+            if braced_edited {
+                return Ok(());
+            }
+            extend_with_trailing_char(&mut joined, &response.options);
+            state
+                .buffer
+                .replace_range_bytes(edit.start, edit.end, &joined);
+            return Ok(());
+        }
+        // Requote each braced piece in its own hook batch so a queued edit is
+        // judged by its replay outcome: only a batch that actually edits the
+        // draft stops the assembly. A queued no-op (such as an undo with an
+        // empty undo list) replays as unedited and keeps the remaining pieces.
+        let (mut joined, prefix_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            Self::requote_completion_bytes(
+                &prefix,
+                &edit,
+                CompletionType::Complete,
+                quote_options,
+                hooks,
+                editor,
+                expand_tilde,
+            )
+        })?;
+        if prefix_edited {
+            return Ok(());
+        }
+        joined.push(b'{');
+        for (idx, candidate) in response.candidates.iter().enumerate() {
+            let (suffix, suffix_edited) = self.completion_hook(state, hooks, |hooks, editor| {
                 Self::requote_completion_bytes(
-                    &braced,
+                    candidate_suffix(candidate, &prefix),
                     &edit,
                     CompletionType::Complete,
-                    quote_options,
+                    candidate_quote_options,
                     hooks,
                     editor,
                     expand_tilde,
                 )
-            } else {
-                let mut joined = Self::requote_completion_bytes(
-                    &prefix,
-                    &edit,
-                    CompletionType::Complete,
-                    quote_options,
-                    hooks,
-                    editor,
-                    expand_tilde,
-                );
-                joined.push(b'{');
-                for (idx, candidate) in response.candidates.iter().enumerate() {
-                    if editor.has_queued_explicit_edit() {
-                        break;
-                    }
-                    if idx > 0 {
-                        joined.push(b',');
-                    }
-                    joined.extend(Self::requote_completion_bytes(
-                        candidate_suffix(candidate, &prefix),
-                        &edit,
-                        CompletionType::Complete,
-                        candidate_quote_options,
-                        hooks,
-                        editor,
-                        expand_tilde,
-                    ));
-                }
-                joined.push(b'}');
-                joined
+            })?;
+            if suffix_edited {
+                return Ok(());
             }
-        })?;
-        if braced_edited {
-            return Ok(());
+            if idx > 0 {
+                joined.push(b',');
+            }
+            joined.extend_from_slice(&suffix);
         }
+        joined.push(b'}');
         extend_with_trailing_char(&mut joined, &response.options);
         state
             .buffer

@@ -4412,6 +4412,111 @@ fn complete_into_braces_prefix_quote_edit_stops_candidate_requoting() {
 }
 
 #[test]
+fn complete_into_braces_history_recall_identity_quote_keeps_candidates() {
+    struct IdentityBracedQuoteHook {
+        quote_calls: usize,
+    }
+
+    impl Hooks for IdentityBracedQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            self.quote_calls += 1;
+            None
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"al".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = IdentityBracedQuoteHook { quote_calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alp{ha,ine} ".to_vec()));
+    assert_eq!(
+        hooks.quote_calls, 3,
+        "prefix plus one requote per candidate suffix"
+    );
+}
+
+#[test]
+fn complete_into_braces_noop_undo_in_prefix_quote_keeps_candidates() {
+    struct NoopUndoBracedQuoteHook {
+        quote_calls: usize,
+    }
+
+    impl Hooks for NoopUndoBracedQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            // History recall leaves the undo list empty, so this undo is a
+            // no-op: replay reports unedited and the assembly must continue.
+            if self.quote_calls == 0 {
+                editor.undo();
+            }
+            self.quote_calls += 1;
+            None
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"al".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopUndoBracedQuoteHook { quote_calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alp{ha,ine} ".to_vec()));
+    assert_eq!(
+        hooks.quote_calls, 3,
+        "a no-op undo must not stop the braced assembly"
+    );
+}
+
+#[test]
 fn complete_into_braces_uses_default_completion_fallbacks() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha"), "").unwrap();

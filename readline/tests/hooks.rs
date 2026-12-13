@@ -4206,3 +4206,48 @@ fn hook_invoked_named_command_count_semantics() {
         ReadlineResult::Line(b"abXcd".to_vec())
     );
 }
+
+#[test]
+fn hook_invoked_yank_pop_uses_the_yank_it_just_made() {
+    struct YankThenPop {
+        armed: bool,
+    }
+
+    impl Hooks for YankThenPop {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            if self.armed {
+                assert!(editor.invoke_named_command("yank", 1));
+                assert!(editor.invoke_named_command("yank-pop", 1));
+            }
+        }
+    }
+
+    // Two reads kill "first" then "second", leaving a two-entry kill ring
+    // whose newest entry is "second". Keyed Ctrl-Y then M-y yanks "second"
+    // and pops it to "first"; the queued invocations must do the same.
+    let keyed_terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"first\x15\r".to_vec()),
+        TerminalEvent::Bytes(b"second\x15\r".to_vec()),
+        TerminalEvent::Bytes(b"\x19\x1by\r".to_vec()),
+    ]);
+    let mut keyed = Editor::new(Config::default(), keyed_terminal, History::new());
+    keyed.read_line(Prompt::new("> "), &mut ()).unwrap();
+    keyed.read_line(Prompt::new("> "), &mut ()).unwrap();
+    let keyed_result = keyed.read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(keyed_result, ReadlineResult::Line(b"first".to_vec()));
+
+    let hooked_terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"first\x15\r".to_vec()),
+        TerminalEvent::Bytes(b"second\x15\r".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooked = Editor::new(Config::default(), hooked_terminal, History::new());
+    let mut hooks = YankThenPop { armed: false };
+    hooked.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    hooked.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    hooks.armed = true;
+    assert_eq!(
+        hooked.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        keyed_result
+    );
+}

@@ -655,8 +655,18 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     state.set_exact_byte_count_limit(limit);
                 }
                 StartupOperation::Shared(operation) => {
+                    // A dispatched named command owns its follow-on state
+                    // (kill.last_yank, completion.last_yank_arg) exactly as
+                    // keyed dispatch does; only genuine external edits
+                    // invalidate that state.
+                    let dispatched = matches!(
+                        operation,
+                        crate::hooks::HookOperation::InvokeNamedCommand { .. }
+                    );
                     if self.apply_hook_operation(state, operation, hooks)? {
-                        state.after_external_edit();
+                        if !dispatched {
+                            state.after_external_edit();
+                        }
                         edited = true;
                         frame.render = true;
                     }

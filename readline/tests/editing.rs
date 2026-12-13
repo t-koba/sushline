@@ -3622,7 +3622,8 @@ fn vi_pending_name_survives_arrow_split_at_a_read_boundary() {
     // Fragmented delivery: ESC ends one terminal event and [C starts the
     // next. The ESC arms as a partial key sequence instead of answering
     // the pending name, so the arrow still dispatches whole for a set
-    // mark, a goto mark, a register, and a character search.
+    // mark, a goto mark, and a register. (A character search instead
+    // takes ESC as its literal target, matching GNU.)
     for events in [
         vec![
             TerminalEvent::Bytes(b"hello\x1bm\x1b".to_vec()),
@@ -3634,10 +3635,6 @@ fn vi_pending_name_survives_arrow_split_at_a_read_boundary() {
         ],
         vec![
             TerminalEvent::Bytes(b"hello\x1b\"\x1b".to_vec()),
-            TerminalEvent::Bytes(b"[C\r".to_vec()),
-        ],
-        vec![
-            TerminalEvent::Bytes(b"hello\x1bf\x1b".to_vec()),
             TerminalEvent::Bytes(b"[C\r".to_vec()),
         ],
     ] {

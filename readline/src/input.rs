@@ -359,8 +359,8 @@ where
                 state.search.quoted_pending = false;
                 self.restore_isearch_line_for_editing(state, &mut search, false);
             }
-            // An ESC while a vi mark, register, or character search waits
-            // for its name starts a key sequence, not that name -- whether
+            // An ESC while a vi mark or register waits for its name starts
+            // a key sequence, not that name -- whether
             // the sequence tail is in this batch or a later read splits it
             // there. Consuming only the ESC would redispatch the tail as
             // independent commands, potentially destructive ones such as
@@ -368,16 +368,11 @@ where
             // through ordinary dispatch, where pending-key handling arms
             // the key-sequence timeout for a standalone ESC.
             if byte == b"\x1b"
-                && (state.vi.pending_vi_mark.is_some()
-                    || state.vi.pending_vi_register
-                    || state.vi.pending_char_search.is_some())
+                && (state.vi.pending_vi_mark.is_some() || state.vi.pending_vi_register)
             {
                 state.vi.pending_vi_mark.take();
                 state.vi.pending_mark_operator.take();
                 state.vi.pending_vi_register = false;
-                state.vi.pending_char_search.take();
-                state.vi.pending_char_search_count.take();
-                state.vi.pending_char_search_operator.take();
             }
             let outcome = if state.search.non_incremental_search.is_some() {
                 self.handle_non_incremental_search(state, byte, hooks)?
@@ -1451,16 +1446,10 @@ where
         if state.vi.pending_char_search.is_none() {
             return Ok(None);
         }
-        // An ESC with more input buffered behind it starts an escape
-        // sequence, not a search target (see the vi mark handler): drop
-        // the pending search and let the sequence dispatch normally.
-        let pending = input.as_slice();
-        if pending.first() == Some(&0x1b) && pending.len() > 1 {
-            state.vi.pending_char_search.take();
-            state.vi.pending_char_search_count.take();
-            state.vi.pending_char_search_operator.take();
-            return Ok(None);
-        }
+        // An ESC target is a literal search target here, unlike the vi
+        // mark and register names: the search fails and rings, and any
+        // following sequence tail dispatches ordinarily (see the bash
+        // oracle fixtures for char search with an ESC target).
         // A byte-oriented search takes one raw byte; otherwise the bytes of
         // an incomplete character wait for the rest of it and the search
         // stays pending.

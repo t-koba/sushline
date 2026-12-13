@@ -3514,10 +3514,126 @@ fn read_deadline_hook_refuses_completion_invocation() {
             .unwrap(),
         ReadlineResult::TimedOut
     );
-    assert_eq!(hooks.complete_calls, 0);
+    // Invoked completions still dispatch and generate at the deadline; only
+    // their listing display is suppressed, so no confirmation starts.
+    assert_eq!(hooks.complete_calls, 2);
     assert!(
         !editor.terminal().out.contains("Display all"),
-        "refused completion must not prompt: {:?}",
+        "suppressed listing must not prompt: {:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn read_deadline_hook_preserves_noninteractive_completion() {
+    // Export lists through terminal writes, not the confirmation/pager
+    // display, so a deadline invocation still generates and exports.
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    struct ExportDeadline {
+        complete_calls: usize,
+    }
+    impl Hooks for ExportDeadline {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"a".to_vec()),
+                point: Some(1),
+                mark: None,
+            });
+        }
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            assert!(editor.invoke_named_command("export-completions", 1));
+        }
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.complete_calls += 1;
+            Some(CompletionResponse {
+                common_prefix: None,
+                candidates: ["alpha", "apricot"]
+                    .into_iter()
+                    .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
+                    .collect(),
+                ..Default::default()
+            })
+        }
+    }
+    let mut hooks = ExportDeadline { complete_calls: 0 };
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!(hooks.complete_calls, 1);
+    assert!(
+        editor.terminal().out.contains("alpha") && editor.terminal().out.contains("apricot"),
+        "export must still write candidates at ReadDeadline: {:?}",
+        editor.terminal().out
+    );
+
+    // A single-match `complete` inserts into the draft without starting a
+    // listing, so the deadline invocation still applies it.
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    struct SingleDeadline {
+        complete_calls: usize,
+    }
+    impl Hooks for SingleDeadline {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"a".to_vec()),
+                point: Some(1),
+                mark: None,
+            });
+        }
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            assert!(editor.invoke_named_command("complete", 1));
+        }
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.complete_calls += 1;
+            Some(CompletionResponse {
+                common_prefix: None,
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
+                ..Default::default()
+            })
+        }
+    }
+    editor.set_redisplay_callback(|ctx, mut io| {
+        io.write(&format!(
+            "{}:{}",
+            std::str::from_utf8(ctx.line).unwrap(),
+            ctx.point
+        ))?;
+        Ok(readline::RedisplayFrame::single_line())
+    });
+    let mut hooks = SingleDeadline { complete_calls: 0 };
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!(hooks.complete_calls, 1);
+    assert!(
+        editor.terminal().out.contains("alpha"),
+        "single-match insertion must apply at ReadDeadline: {:?}",
         editor.terminal().out
     );
 }

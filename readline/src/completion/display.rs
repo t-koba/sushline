@@ -412,6 +412,14 @@ where
             self.ding()?;
             return Ok(false);
         }
+        if state.input.read_deadline_hook {
+            // The timed-out read cannot service a confirmation or pager
+            // continuation, so the listing display does not start; generation
+            // and insertion effects already happened upstream. This covers
+            // both the Confirm prompt below and More paging in
+            // `show_completion_page`, which only start here.
+            return Ok(false);
+        }
 
         let (items, items_edited) = self.completion_display_items(state, response, word, hooks)?;
         if items_edited {

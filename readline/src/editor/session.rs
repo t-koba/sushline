@@ -1615,9 +1615,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         hooks: &mut impl Hooks,
     ) -> Result<ReadlineResult, ReadlineError> {
         if result == ReadlineResult::TimedOut {
-            // Guard completion entry points for this replay only: a queued
-            // completion invocation or listing would suspend for an answer
-            // the timed-out read never collects.
+            // Suppress completion listing display for this replay only: a queued
+            // listing would suspend for an answer the timed-out read never
+            // collects. Invoked completion commands still dispatch and generate.
             self.state.input.read_deadline_hook = true;
             let hook_result = self.cleanup.editor.run_editor_hook(
                 &mut self.state,

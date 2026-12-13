@@ -471,10 +471,9 @@ impl CommandEditor<'_> {
     /// invocation was queued. Unknown names, including application-command
     /// names and `vi-set-register` while `sushline-vi-registers` is off,
     /// return false and queue nothing. At the `ReadDeadline` timeout moment
-    /// a completion-dispatch invocation (`possible-completions`, the
-    /// `menu-complete` family, `complete-filename` and the rest, the
-    /// `Completion` group, and `complete`) is refused at replay like an
-    /// unknown name: bell, no dispatch, no numeric-argument leftovers.
+    /// invoked completion commands still dispatch and generate, but their
+    /// listing display does not start (no confirmation or pager
+    /// continuation); export and single-match insertion still apply.
     ///
     /// Hooks are responsible for terminating chains of invocations, just as
     /// they are for terminating their own callbacks.
@@ -968,10 +967,9 @@ impl<'a> HookEditor<'a> {
     /// invocation was queued. Unknown names, including application-command
     /// names and `vi-set-register` while `sushline-vi-registers` is off,
     /// return false and queue nothing. At the `ReadDeadline` timeout moment
-    /// a completion-dispatch invocation (`possible-completions`, the
-    /// `menu-complete` family, `complete-filename` and the rest, the
-    /// `Completion` group, and `complete`) is refused at replay like an
-    /// unknown name: bell, no dispatch, no numeric-argument leftovers.
+    /// invoked completion commands still dispatch and generate, but their
+    /// listing display does not start (no confirmation or pager
+    /// continuation); export and single-match insertion still apply.
     /// `StartupEditor` and `EventEditor` inherit this method through
     /// dereference.
     pub fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
@@ -1339,10 +1337,12 @@ pub trait Hooks {
     /// Sushline's key-sequence fallback with the prefix still in the snapshot.
     /// Changes replay on return. They cannot suspend or accept the read:
     /// a read deadline still returns [`crate::ReadlineResult::TimedOut`].
-    /// At `ReadDeadline` hook-queued completion invocations are refused and
-    /// listings skipped, so no confirmation or pager continuation starts;
-    /// at `KeySequence` they dispatch normally. Idle ticks, signal polling
-    /// waits, and early terminal wakeups are not expirations.
+    /// At `ReadDeadline` invoked completion commands still dispatch and
+    /// generate, but their listing display does not start, so no confirmation
+    /// or pager continuation starts; explicit listings stay skipped and
+    /// export/insertion still apply. At `KeySequence` they dispatch and list
+    /// normally. Idle ticks, signal polling waits, and early terminal wakeups
+    /// are not expirations.
     fn timeout_event_hook(&mut self, _kind: TimeoutEvent, _editor: &mut HookEditor<'_>) {}
 
     /// Observes a [`crate::TerminalEvent::Signal`] or a signal returned by

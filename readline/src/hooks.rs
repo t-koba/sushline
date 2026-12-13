@@ -470,7 +470,11 @@ impl CommandEditor<'_> {
     /// Returns true when `name` resolved to a built-in command and the
     /// invocation was queued. Unknown names, including application-command
     /// names and `vi-set-register` while `sushline-vi-registers` is off,
-    /// return false and queue nothing.
+    /// return false and queue nothing. At the `ReadDeadline` timeout moment
+    /// a completion-dispatch invocation (`possible-completions`, the
+    /// `menu-complete` family, `complete-filename` and the rest, the
+    /// `Completion` group, and `complete`) is refused at replay like an
+    /// unknown name: bell, no dispatch, no numeric-argument leftovers.
     ///
     /// Hooks are responsible for terminating chains of invocations, just as
     /// they are for terminating their own callbacks.
@@ -963,8 +967,13 @@ impl<'a> HookEditor<'a> {
     /// Returns true when `name` resolved to a built-in command and the
     /// invocation was queued. Unknown names, including application-command
     /// names and `vi-set-register` while `sushline-vi-registers` is off,
-    /// return false and queue nothing. `StartupEditor` and `EventEditor`
-    /// inherit this method through dereference.
+    /// return false and queue nothing. At the `ReadDeadline` timeout moment
+    /// a completion-dispatch invocation (`possible-completions`, the
+    /// `menu-complete` family, `complete-filename` and the rest, the
+    /// `Completion` group, and `complete`) is refused at replay like an
+    /// unknown name: bell, no dispatch, no numeric-argument leftovers.
+    /// `StartupEditor` and `EventEditor` inherit this method through
+    /// dereference.
     pub fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
         if !crate::command::is_hook_invokable_named_command(name, self.runtime.variables()) {
             return false;
@@ -1330,8 +1339,10 @@ pub trait Hooks {
     /// Sushline's key-sequence fallback with the prefix still in the snapshot.
     /// Changes replay on return. They cannot suspend or accept the read:
     /// a read deadline still returns [`crate::ReadlineResult::TimedOut`].
-    /// Idle ticks, signal polling waits, and early terminal wakeups are not
-    /// expirations.
+    /// At `ReadDeadline` hook-queued completion invocations are refused and
+    /// listings skipped, so no confirmation or pager continuation starts;
+    /// at `KeySequence` they dispatch normally. Idle ticks, signal polling
+    /// waits, and early terminal wakeups are not expirations.
     fn timeout_event_hook(&mut self, _kind: TimeoutEvent, _editor: &mut HookEditor<'_>) {}
 
     /// Observes a [`crate::TerminalEvent::Signal`] or a signal returned by

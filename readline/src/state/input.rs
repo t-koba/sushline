@@ -18,6 +18,12 @@ pub(crate) struct InputState {
     pub(crate) completion_continuation: Option<crate::hooks::CompletionContinuation>,
     /// Idle acceptance belongs to the whole listing, not an individual hook frame.
     pub(crate) idle_accept: bool,
+    /// Replay of a read-deadline timeout hook: refuse completion entry points.
+    ///
+    /// Set only around the `ReadDeadline` hook replay in `ActiveRead::finish`
+    /// so a hook-queued completion invocation or listing cannot start an
+    /// interactive continuation the timed-out read would abandon.
+    pub(crate) read_deadline_hook: bool,
     /// Defer automatic byte-count acceptance while hook operations are suspended.
     pub(crate) defer_byte_count_auto_accept: bool,
     /// Bytes already buffered for key lookup but left over when a line ends.

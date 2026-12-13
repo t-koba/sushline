@@ -601,6 +601,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         while let Some(operation) = frame.operations.next() {
             match operation {
                 StartupOperation::ListCompletions => {
+                    if state.input.read_deadline_hook {
+                        continue;
+                    }
                     if state.completion.display.is_some()
                         || state.input.command_key.is_some()
                         || state.input.completion_continuation.is_some()
@@ -1612,12 +1615,18 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         hooks: &mut impl Hooks,
     ) -> Result<ReadlineResult, ReadlineError> {
         if result == ReadlineResult::TimedOut {
-            self.cleanup.editor.run_editor_hook(
+            // Guard completion entry points for this replay only: a queued
+            // completion invocation or listing would suspend for an answer
+            // the timed-out read never collects.
+            self.state.input.read_deadline_hook = true;
+            let hook_result = self.cleanup.editor.run_editor_hook(
                 &mut self.state,
                 HookStage::Active,
                 hooks,
                 |h, e| h.timeout_event_hook(TimeoutEvent::ReadDeadline, e),
-            )?;
+            );
+            self.state.input.read_deadline_hook = false;
+            hook_result?;
             self.end_display()?;
         }
         self.cleanup.finish()?;

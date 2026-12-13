@@ -173,6 +173,32 @@ where
     }
 }
 
+/// Whether a hook-queued invocation would start an interactive completion
+/// continuation that must not run at the read deadline.
+///
+/// Covers the completion-dispatch table (`possible-completions`, the
+/// `menu-complete` family, `complete-filename`, and the rest), the
+/// `Completion` named-command group (`complete-into-braces`,
+/// `dabbrev-expand`, and the rest), the `complete` alias for `TabComplete`,
+/// which shares the same listing path through `EditCommand`, and
+/// `delete-char-or-list` at end of line, whose listing branch is the only
+/// completion entry point outside those families.
+fn is_read_deadline_completion_command(state: &EditorState, name: &str) -> bool {
+    if named_completion_command(name).is_some() {
+        return true;
+    }
+    if named_command_group(name) == NamedCommandGroup::Completion {
+        return true;
+    }
+    if matches!(
+        crate::keymap::EditCommand::parse(name),
+        Some(crate::keymap::EditCommand::TabComplete)
+    ) {
+        return true;
+    }
+    name == "delete-char-or-list" && state.buffer.point() >= state.buffer.len_chars()
+}
+
 /// Whether `name` resolves to a built-in command for hook invocation.
 ///
 /// This reuses the bind/inputrc function table (including the gated
@@ -222,6 +248,16 @@ where
             // Queue-time validation keeps this rare (a toggled vi-register
             // gate after queueing); stay keymap- and application-hook-free
             // like the queue check instead of falling back to M-x dispatch.
+            state.take_numeric_arg();
+            self.ding()?;
+            state.after_non_kill_command();
+            return Ok(false);
+        }
+        if state.input.read_deadline_hook && is_read_deadline_completion_command(state, command) {
+            // A read-deadline timeout ends the read right after this replay,
+            // so an interactive completion continuation would be abandoned
+            // with its confirmation prompt unanswered. Refuse like an
+            // unknown name: bell, no dispatch, no numeric-argument leftovers.
             state.take_numeric_arg();
             self.ding()?;
             state.after_non_kill_command();

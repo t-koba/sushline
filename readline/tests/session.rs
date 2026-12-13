@@ -3464,6 +3464,173 @@ fn zero_duration_blocking_timeout_finalizes_the_prompt() {
 }
 
 #[test]
+fn read_deadline_hook_refuses_completion_invocation() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .load_inputrc_str("set completion-query-items 1")
+        .unwrap();
+    struct Deadline {
+        complete_calls: usize,
+    }
+    impl Hooks for Deadline {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"a".to_vec()),
+                point: Some(1),
+                mark: None,
+            });
+        }
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            assert!(editor.invoke_named_command("possible-completions", 1));
+            // Point is at end of line, so this name takes its listing branch.
+            assert!(editor.invoke_named_command("delete-char-or-list", 1));
+        }
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.complete_calls += 1;
+            Some(CompletionResponse {
+                common_prefix: None,
+                candidates: ["alpha", "apricot"]
+                    .into_iter()
+                    .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
+                    .collect(),
+                ..Default::default()
+            })
+        }
+    }
+    let mut hooks = Deadline { complete_calls: 0 };
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!(hooks.complete_calls, 0);
+    assert!(
+        !editor.terminal().out.contains("Display all"),
+        "refused completion must not prompt: {:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn read_deadline_hook_preserves_noninteractive_invocation() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    struct Deadline;
+    impl Hooks for Deadline {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some(b"ab".to_vec()),
+                point: Some(2),
+                mark: None,
+            });
+        }
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            assert!(editor.invoke_named_command("backward-char", 1));
+        }
+    }
+    editor.set_redisplay_callback(|ctx, mut io| {
+        io.write(&format!(
+            "{}:{}",
+            std::str::from_utf8(ctx.line).unwrap(),
+            ctx.point
+        ))?;
+        Ok(readline::RedisplayFrame::single_line())
+    });
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut Deadline)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert!(
+        editor.terminal().out.ends_with("ab:1\r\n"),
+        "backward-char must dispatch at ReadDeadline: {:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn key_sequence_hook_allows_completion_invocation() {
+    let mut editor = editor(24);
+    editor
+        .load_inputrc_str("set keyseq-timeout 1\n\"ab\": accept-line\nset completion-query-items 1")
+        .unwrap();
+    struct KeySeq {
+        complete_calls: usize,
+    }
+    impl Hooks for KeySeq {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::KeySequence);
+            assert!(editor.invoke_named_command("possible-completions", 1));
+        }
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.complete_calls += 1;
+            Some(CompletionResponse {
+                common_prefix: None,
+                candidates: ["alpha", "apricot"]
+                    .into_iter()
+                    .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
+                    .collect(),
+                ..Default::default()
+            })
+        }
+    }
+    let mut hooks = KeySeq { complete_calls: 0 };
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"a"), &mut hooks).unwrap(), Poll::Pending);
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(
+        read.feed(TerminalEvent::Timeout, &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(hooks.complete_calls, 1);
+    assert!(
+        output
+            .lock()
+            .unwrap()
+            .contains("Display all 2 possibilities? (y or n)"),
+        "KeySequence completion must prompt: {:?}",
+        output.lock().unwrap().clone()
+    );
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::Confirmation
+    );
+    assert_eq!(read.feed(bytes(b"n"), &mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.snapshot().unwrap().runtime_flags.completion_prompt,
+        ReadLineCompletionPrompt::None
+    );
+    assert!(matches!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(_))
+    ));
+}
+
+#[test]
 fn unrepresentable_blocking_timeout_reports_invalid_input_and_cleans_up() {
     if Instant::now().checked_add(Duration::MAX).is_some() {
         return;

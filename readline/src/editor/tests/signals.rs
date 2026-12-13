@@ -289,6 +289,36 @@ fn check_signals_replay_error_still_dispatches_reported_signal() {
 }
 
 #[test]
+fn check_signals_replay_meeting_byte_cutoff_accepts_without_new_input() {
+    // A signal-free `check_signals` replay that reaches a newly queued exact
+    // byte-count cutoff must accept on the same poll without waiting for new
+    // terminal input.
+    struct CutoffHook {
+        pending: bool,
+    }
+
+    impl Hooks for CutoffHook {
+        fn check_signals(&mut self, editor: &mut HookEditor<'_>) -> Option<i32> {
+            if !self.pending {
+                return None;
+            }
+            self.pending = false;
+            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(1).unwrap());
+            editor.insert_text(b"x");
+            None
+        }
+    }
+
+    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    let mut hooks = CutoffHook { pending: true };
+    let mut session = line.start_read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(
+        session.poll(&mut hooks).unwrap(),
+        std::task::Poll::Ready(ReadlineResult::Line(b"x".to_vec()))
+    );
+}
+
+#[test]
 fn blocking_timeout_preserves_an_event_returned_after_expiration() {
     let start = Instant::now();
     let mut times = [start, start, start, start, start + Duration::from_secs(1)].into_iter();

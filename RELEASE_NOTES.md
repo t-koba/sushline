@@ -27,3 +27,4 @@
 - Stuffed input left over from an accepted line keeps its startup grace in the next read, so several queued lines accept across prompts like GNU.
 - Glob completion no longer enumerates the wildcard directory when the `glob_expand` hook queued an edit and declined, so a slow or unavailable directory is never touched after the edit.
 - Readline: `complete-into-braces` no longer drops brace alternatives when a completion quote hook queues an undo that changes nothing; only a hook edit that actually modifies the draft stops the brace assembly.
+- Readline: event-driven reads now accept immediately when a signal check queues a byte-count cutoff that its own inserted text already satisfies, instead of waiting for more input.

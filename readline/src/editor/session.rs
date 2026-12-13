@@ -1730,17 +1730,21 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             if let Some(result) = self.finish_if_auto_accept_ready()? {
                 return Ok(ControlFlow::Break(result));
             }
-            let editor = &mut *self.cleanup.editor;
             // Active-stage collection, like the signal-event hook: queued
             // edits redraw before the loop waits again or handles the
             // returned signal, unlike completion-owned frames. A replay
             // error is deferred until after the reported signal is handled
             // so it cannot suppress mode restoration or redelivery.
-            let (batch, signal) =
+            let (batch, signal) = {
+                let editor = &mut *self.cleanup.editor;
                 editor.collect_editor_hook(&mut self.state, HookStage::Active, |e| {
                     hooks.check_signals(e)
-                });
-            let replay = editor.replay_editor_hook(&mut self.state, batch, hooks);
+                })
+            };
+            let replay = {
+                let editor = &mut *self.cleanup.editor;
+                editor.replay_editor_hook(&mut self.state, batch, hooks)
+            };
             if let Some(signal) = signal {
                 let outcome = self.process(Ok(TerminalEvent::Signal(signal)), hooks, now);
                 let outcome = outcome?;
@@ -1751,7 +1755,11 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 continue;
             }
             replay?;
+            if let Some(result) = self.finish_if_auto_accept_ready()? {
+                return Ok(ControlFlow::Break(result));
+            }
 
+            let editor = &mut *self.cleanup.editor;
             let key_timeout = if self.state.completion.display.is_some() {
                 None
             } else if self.state.input.pending_key.is_empty()

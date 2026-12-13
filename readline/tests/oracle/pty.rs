@@ -724,12 +724,10 @@ fn run_pty_until_screen_row_raw(
     out
 }
 
-pub(super) fn run_bash_readline_with_inputrc_file_and_env_in_dir(
-    keys: &[u8],
+fn bash_readline_with_inputrc_and_env_command(
     inputrc: &str,
     env: &[(&str, &str)],
-    cwd: &std::path::Path,
-) -> String {
+) -> (CommandBuilder, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, inputrc).expect("write inputrc");
@@ -747,7 +745,39 @@ pub(super) fn run_bash_readline_with_inputrc_file_and_env_in_dir(
             r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
+    (command, dir)
+}
+
+pub(super) fn run_bash_readline_with_inputrc_file_and_env_in_dir(
+    keys: &[u8],
+    inputrc: &str,
+    env: &[(&str, &str)],
+    cwd: &std::path::Path,
+) -> String {
+    let (command, _guard) = bash_readline_with_inputrc_and_env_command(inputrc, env);
     run_pty_in_dir(command, keys, cwd)
+}
+
+/// Runs the same Bash fixture as the ordinary helper while retaining PTY failure evidence.
+pub(super) fn run_bash_readline_with_inputrc_file_and_env_in_dir_diagnostic(
+    keys: &[u8],
+    inputrc: &str,
+    env: &[(&str, &str)],
+    cwd: &std::path::Path,
+) -> PtyRunDiagnostics {
+    let (command, _guard) = bash_readline_with_inputrc_and_env_command(inputrc, env);
+    run_pty_in_dir_with_size_diagnostics(
+        command,
+        keys,
+        cwd,
+        PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        "SUSHLINE_ACCEPTED:",
+    )
 }
 
 pub(super) fn run_bash_programmable_completion_in_dir(

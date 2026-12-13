@@ -2,9 +2,13 @@ use crate::completion::{
     CompletionCandidate, CompletionContext, CompletionFileKind, CompletionResponse,
     SymlinkTargetKind,
 };
+use crate::editor::{Editor, ReadlineError};
 use crate::hooks::{HookEditor, Hooks};
 use crate::locale::LocaleLowercase;
+use crate::state::EditorState;
+use crate::terminal::TerminalIo;
 use crate::variables::Variables;
+use history::HistoryBackend;
 use std::borrow::Cow;
 use std::fs;
 use std::io::ErrorKind;
@@ -290,6 +294,10 @@ pub(crate) fn complete_filenames_bytes(
     })
 }
 
+/// Detached/test-only filename enumeration without a live read: there is no
+/// replay here, so the pre-replay predicate keeps its historical role for
+/// scratch editors. Live reads use [`Editor::match_filenames_batched`].
+#[cfg(test)]
 pub(crate) fn match_filenames(
     word: &[u8],
     display_word_source: &[u8],
@@ -430,6 +438,167 @@ pub(crate) fn match_filenames(
     let mut response = filenames_response(candidates);
     response.options.nospace = directory_candidate_count == 1 && response.candidates.len() == 1;
     response
+}
+
+impl<T, H: HistoryBackend> Editor<T, H>
+where
+    T: TerminalIo,
+{
+    /// Filesystem enumeration with each filename rewrite in its own hook batch.
+    /// A queued edit is judged by its replay outcome: only a batch that
+    /// actually edits the draft cancels the pass. A queued no-op (such as an
+    /// undo with an empty undo list) replays as unedited and keeps the
+    /// remaining rewrites and entries.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn match_filenames_batched(
+        &mut self,
+        state: &mut EditorState,
+        word: &[u8],
+        display_word_source: &[u8],
+        context: Option<&CompletionContext>,
+        opts: &FilenameOptions,
+        hooks: &mut impl Hooks,
+        directories_only: bool,
+    ) -> Result<Option<CompletionResponse>, ReadlineError> {
+        let tilde_context = context.map_or(LeadingTildeContext::Unquoted, leading_tilde_context);
+        if word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
+            return Ok(Some(filenames_response(Vec::new())));
+        }
+        let rewritten_lookup = word != display_word_source;
+        let lookup_word = expand_filename_lookup_word(word, opts, tilde_context);
+        let display_word = if opts.expand_tilde || tilde_context == LeadingTildeContext::Quoted {
+            if !rewritten_lookup {
+                Cow::Borrowed(lookup_word.as_slice())
+            } else {
+                Cow::Owned(expand_filename_lookup_word(
+                    display_word_source,
+                    opts,
+                    tilde_context,
+                ))
+            }
+        } else {
+            Cow::Borrowed(display_word_source)
+        };
+        let (dir_bytes, prefix_raw, _) = split_word_path_bytes(&lookup_word);
+        let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
+        let (rewritten_directory, directory_edited) =
+            self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.rewrite_filename_directory(&dir_bytes, editor)
+            })?;
+        if directory_edited {
+            return Ok(None);
+        }
+        let lookup_directory = rewritten_directory.as_deref().unwrap_or(&dir_bytes);
+        let Some(dir) = path_from_bytes(lookup_directory) else {
+            return Ok(Some(filenames_response(Vec::new())));
+        };
+        let (rewritten_display, display_edited) =
+            self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.rewrite_filename_display_directory(&display_dir, editor)
+            })?;
+        if display_edited {
+            return Ok(None);
+        }
+        let output_dir = rewritten_display.as_deref().unwrap_or(&display_dir);
+        let has_display_dir = !display_dir.is_empty() || !output_dir.is_empty();
+        let preserve_metadata =
+            rewritten_lookup || lookup_directory != dir_bytes || output_dir != display_dir;
+        let locale_lowercase = if opts.ignore_case && opts.utf8_locale {
+            opts.lc_ctype.as_deref().and_then(LocaleLowercase::new)
+        } else {
+            None
+        };
+        // Collect directory names before the prefix rewrite so the read itself
+        // needs no hook batch.
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return Ok(Some(filenames_response(Vec::new())));
+        };
+        let names: Vec<std::ffi::OsString> = entries
+            .flatten()
+            .map(|entry| entry.file_name())
+            .chain([".", ".."].map(std::ffi::OsString::from))
+            .collect();
+        let (rewritten_prefix, prefix_edited) =
+            self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.rewrite_filename_prefix(prefix_raw, editor)
+            })?;
+        if prefix_edited {
+            return Ok(None);
+        }
+        let prefix = rewritten_prefix.as_deref().unwrap_or(prefix_raw);
+        let mut candidates = Vec::new();
+        let mut directory_candidate_count = 0;
+        {
+            let output_dir_owned = output_dir.to_vec();
+            let display_word_owned = display_word.into_owned();
+            for os_name in names {
+                let (row, entry_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    let original = os_str_to_completion_bytes(&os_name)?;
+                    let rewritten = hooks.rewrite_filename_entry(&original, editor);
+                    let name = rewritten.as_deref().unwrap_or(&original);
+                    if (name.first() == Some(&b'.')
+                        && !opts.match_hidden_files
+                        && prefix.first() != Some(&b'.'))
+                        || (prefix.is_empty() && matches!(name, b"." | b".."))
+                        || !completion_prefix_matches_bytes(
+                            name,
+                            prefix,
+                            opts,
+                            locale_lowercase.as_ref(),
+                        )
+                    {
+                        return None;
+                    }
+                    let path = dir.join(&os_name);
+                    let kind = CompletionFileKind::read(&path);
+                    if directories_only && !kind.is_directory() {
+                        return None;
+                    }
+                    let replacement = join_display_dir(&output_dir_owned, name);
+                    let alias = name != original.as_slice();
+                    let metadata = FilenameMetadata::Filesystem { path, kind, alias };
+                    let classified_kind = if opts.mark_directories || alias {
+                        filename_stat_kind(
+                            &display_word_owned,
+                            &replacement,
+                            Some(&metadata),
+                            hooks,
+                            editor,
+                            std::convert::identity,
+                            CompletionFileKind::read,
+                        )
+                        .unwrap_or(kind)
+                    } else {
+                        kind
+                    };
+                    let is_directory = classified_kind.is_directory();
+                    let display = (is_directory || has_display_dir).then(|| {
+                        let mut label = filename_display_name(name);
+                        if is_directory && opts.mark_directories {
+                            label.push('/');
+                        }
+                        label
+                    });
+                    let candidate = if preserve_metadata || name != original {
+                        CompletionCandidate::filename_candidate(replacement, display, metadata)
+                    } else {
+                        CompletionCandidate::new(replacement, display)
+                    };
+                    Some((candidate, is_directory))
+                })?;
+                if entry_edited {
+                    return Ok(None);
+                }
+                if let Some((candidate, is_directory)) = row {
+                    directory_candidate_count += usize::from(is_directory);
+                    candidates.push(candidate);
+                }
+            }
+        }
+        let mut response = filenames_response(candidates);
+        response.options.nospace = directory_candidate_count == 1 && response.candidates.len() == 1;
+        Ok(Some(response))
+    }
 }
 
 fn expand_filename_lookup_word(

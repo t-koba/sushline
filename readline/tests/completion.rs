@@ -4517,6 +4517,377 @@ fn complete_into_braces_noop_undo_in_prefix_quote_keeps_candidates() {
 }
 
 #[test]
+fn insert_completions_noop_undo_in_first_quote_keeps_all_candidates() {
+    struct NoopUndoInsertQuoteHook {
+        quote_calls: usize,
+    }
+
+    impl Hooks for NoopUndoInsertQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            // History recall leaves the undo list empty, so this undo is a
+            // no-op: replay reports unedited and the assembly must continue.
+            if self.quote_calls == 0 {
+                editor.undo();
+            }
+            self.quote_calls += 1;
+            None
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"al".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopUndoInsertQuoteHook { quote_calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("\"\\C-o\": insert-completions")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alpha alpine ".to_vec()));
+    assert_eq!(
+        hooks.quote_calls, 2,
+        "a no-op undo must not stop the insert-completions assembly"
+    );
+}
+
+#[test]
+fn insert_completions_real_edit_in_first_quote_cancels_insertion() {
+    struct EditingInsertQuoteHook {
+        quote_calls: usize,
+    }
+
+    impl Hooks for EditingInsertQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            self.quote_calls += 1;
+            editor.insert_text(b"!");
+            None
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\x0f\r".to_vec())]);
+    let mut hooks = EditingInsertQuoteHook { quote_calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": insert-completions")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
+    assert_eq!(
+        hooks.quote_calls, 1,
+        "a real edit must still stop the insert-completions assembly"
+    );
+}
+
+#[test]
+fn dynamic_history_noop_undo_in_first_line_keeps_remaining_lines() {
+    struct NoopUndoShellWords {
+        calls: usize,
+    }
+
+    impl Hooks for NoopUndoShellWords {
+        fn shell_words(
+            &mut self,
+            _line: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
+            // The recalled draft leaves the undo list empty, so this undo is
+            // a no-op: replay reports unedited and the scan must continue.
+            if self.calls == 0 {
+                editor.undo();
+            }
+            self.calls += 1;
+            None
+        }
+    }
+
+    let mut history = History::new();
+    history.push("alpha-one");
+    history.push("alpha-two");
+    history.push("alpha");
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopUndoShellWords { calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("\"\\C-o\": dabbrev-expand").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(
+        result,
+        ReadlineResult::Line(b"alpha-".to_vec()),
+        "a no-op undo must not stop the history word scan"
+    );
+    assert_eq!(
+        hooks.calls, 3,
+        "every history line must be scanned after a no-op undo"
+    );
+}
+
+#[test]
+fn export_completions_noop_undo_in_first_row_keeps_remaining_rows() {
+    struct NoopUndoStatHook {
+        calls: usize,
+    }
+
+    impl Hooks for NoopUndoStatHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                options: CompletionOptions {
+                    filenames: true,
+                    ..Default::default()
+                },
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn rewrite_filename_stat_path(
+            &mut self,
+            _path: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            // The recalled draft leaves the undo list empty, so this undo is
+            // a no-op: replay reports unedited and the export must continue.
+            if self.calls == 0 {
+                editor.undo();
+            }
+            self.calls += 1;
+            None
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"vi".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopUndoStatHook { calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("\"\\C-o\": export-completions\nset visible-stats on")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"vi".to_vec()));
+    let out = line.terminal().out.clone();
+    assert!(
+        out.contains("\n3\n"),
+        "a no-op undo must not drop the second exported row, got {out:?}"
+    );
+    assert!(
+        out.contains("\nalpha\n") && out.contains("\nalpine\n"),
+        "both exported rows must survive a no-op undo, got {out:?}"
+    );
+}
+
+#[test]
+fn completion_word_breaks_noop_undo_keeps_completion() {
+    struct NoopUndoWordBreaks {
+        calls: usize,
+    }
+
+    impl Hooks for NoopUndoWordBreaks {
+        fn completion_word_breaks(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            // The recalled draft leaves the undo list empty, so this undo is
+            // a no-op: replay reports unedited and the completion must run.
+            if self.calls == 0 {
+                editor.undo();
+            }
+            self.calls += 1;
+            None
+        }
+
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"al".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(b"\t".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopUndoWordBreaks { calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(
+        result,
+        ReadlineResult::Line(b"alp".to_vec()),
+        "a no-op undo in word-break selection must not cancel completion"
+    );
+}
+
+#[test]
+fn filename_rewrite_directory_noop_undo_keeps_candidates() {
+    struct NoopUndoRewriteDir {
+        calls: usize,
+    }
+
+    impl Hooks for NoopUndoRewriteDir {
+        fn rewrite_filename_directory(
+            &mut self,
+            _dir: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            // The recalled draft leaves the undo list empty, so this undo is
+            // a no-op: replay reports unedited and the lookup must continue.
+            if self.calls == 0 {
+                editor.undo();
+            }
+            self.calls += 1;
+            None
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["alpha", "alpine", "alps"] {
+        std::fs::write(dir.path().join(name), b"").unwrap();
+    }
+    let input = format!("{}/al", dir.path().display());
+    let mut history = History::new();
+    history.push_bytes(input.as_bytes().to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(b"\t".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopUndoRewriteDir { calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    let expected = format!("{}/alp", dir.path().display()).into_bytes();
+    assert_eq!(
+        result,
+        ReadlineResult::Line(expected),
+        "a no-op undo in directory rewrite must not cancel filename lookup"
+    );
+}
+
+#[test]
+fn completion_word_break_is_quoted_keeps_hook_answer_after_noop_undo() {
+    struct NoopUndoBreaksQuoted {
+        breaks_calls: usize,
+        quoted_calls: usize,
+    }
+
+    impl Hooks for NoopUndoBreaksQuoted {
+        fn completion_word_breaks(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            // The recalled draft leaves the undo list empty, so this undo is
+            // a no-op: replay reports unedited and the quoted-break probe
+            // must still consult the hook.
+            if self.breaks_calls == 0 {
+                editor.undo();
+            }
+            self.breaks_calls += 1;
+            Some(b" ".to_vec())
+        }
+
+        fn completion_word_break_is_quoted(
+            &mut self,
+            _line: &[u8],
+            _byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
+            self.quoted_calls += 1;
+            true
+        }
+
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            // With the space treated as quoted the whole line is one word.
+            assert_eq!(request.context.word.as_slice(), b"a b");
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"a b-one".to_vec())],
+                ..CompletionResponse::default()
+            })
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"a b".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(b"\t".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopUndoBreaksQuoted {
+        breaks_calls: 0,
+        quoted_calls: 0,
+    };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(
+        result,
+        ReadlineResult::Line(b"a b-one ".to_vec()),
+        "a no-op undo must not suppress the quoted-break hook"
+    );
+    assert!(
+        hooks.quoted_calls > 0,
+        "the quoted-break hook must run after a no-op undo"
+    );
+}
+
+#[test]
 fn complete_into_braces_uses_default_completion_fallbacks() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha"), "").unwrap();

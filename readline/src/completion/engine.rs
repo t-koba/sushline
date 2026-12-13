@@ -1,7 +1,7 @@
 use super::insert::RequoteOptions;
 use crate::completion::builtin::*;
 use crate::completion::display::*;
-use crate::completion::filename::{FilenameOptions, match_filenames};
+use crate::completion::filename::FilenameOptions;
 use crate::completion::quoting::*;
 use crate::completion::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionPickerContext,
@@ -238,35 +238,37 @@ where
                     return Ok(());
                 }
                 let expand_tilde = self.variables.is_on("expand-tilde");
-                // Quote each candidate with the live editor; an explicit edit
-                // cancels the whole insertion.
-                let (quoted, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    let mut quoted = Vec::with_capacity(response.candidates.len());
-                    for candidate in &response.candidates {
-                        quoted.push(Self::requote_completion_bytes(
-                            candidate.replacement_bytes(),
-                            &edit,
-                            completion_type,
-                            RequoteOptions {
-                                quote_filename: response.options.quote_filename(),
-                                filename_candidates: response.options.filenames,
-                                close_quote: !response.options.suppress_quote,
-                                close_ansi_c_quote: !response.options.suppress_quote,
-                                slash_after_quote: false,
-                                multiple_matches: false,
-                            },
-                            hooks,
-                            editor,
-                            expand_tilde,
-                        ));
-                        if editor.has_queued_explicit_edit() {
-                            break;
-                        }
+                // Requote each candidate in its own hook batch so a queued edit is
+                // judged by its replay outcome: only a batch that actually edits the
+                // draft stops the assembly. A queued no-op (such as an undo with an
+                // empty undo list) replays as unedited and keeps the remaining
+                // candidates.
+                let quote_options = RequoteOptions {
+                    quote_filename: response.options.quote_filename(),
+                    filename_candidates: response.options.filenames,
+                    close_quote: !response.options.suppress_quote,
+                    close_ansi_c_quote: !response.options.suppress_quote,
+                    slash_after_quote: false,
+                    multiple_matches: false,
+                };
+                let mut quoted = Vec::with_capacity(response.candidates.len());
+                for candidate in &response.candidates {
+                    let (requoted, requote_edited) =
+                        self.completion_hook(state, hooks, |hooks, editor| {
+                            Self::requote_completion_bytes(
+                                candidate.replacement_bytes(),
+                                &edit,
+                                completion_type,
+                                quote_options,
+                                hooks,
+                                editor,
+                                expand_tilde,
+                            )
+                        })?;
+                    if requote_edited {
+                        return Ok(());
                     }
-                    quoted
-                })?;
-                if edited {
-                    return Ok(());
+                    quoted.push(requoted);
                 }
                 state.buffer.delete_range_bytes(edit.start, edit.end);
                 for replacement_bytes in &quoted {
@@ -520,21 +522,18 @@ where
             .map_or(word, |source| source.word.as_slice())
             .to_vec();
         let context_owned = context.cloned();
-        let (response, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            match_filenames(
-                &lookup_word,
-                &display_word,
-                context_owned.as_ref(),
-                &filename_options,
-                hooks,
-                directories_only,
-                editor,
-            )
-        })?;
-        if edited {
-            return Ok(None);
-        }
-        Ok(Some(response))
+        // Each filename rewrite runs in its own hook batch (see
+        // `match_filenames_batched`) so a queued no-op undo keeps the
+        // remaining rewrites and entries instead of truncating to empty.
+        self.match_filenames_batched(
+            state,
+            &lookup_word,
+            &display_word,
+            context_owned.as_ref(),
+            &filename_options,
+            hooks,
+            directories_only,
+        )
     }
 
     fn resolve_completion_response(
@@ -615,58 +614,88 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<Option<CompletionEdit>, ReadlineError> {
         let vi_command = matches!(self.keymap.current_builtin(), KeyMapName::ViCommand);
-        let (edit, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            let state_ref = editor.state;
-            Self::build_completion_edit(state_ref, hooks, editor, vi_command)
+        // Fetch each word-selection input in its own hook batch so a queued edit is
+        // judged by its replay outcome: only a batch that actually edits the
+        // draft aborts the edit. A queued no-op (such as an undo with an empty
+        // undo list) replays as unedited and keeps the remaining inputs.
+        let (quote_state_raw, quote_edited) =
+            self.completion_hook(state, hooks, |hooks, editor| {
+                let line = editor.state.buffer.as_bytes();
+                let point = editor.state.buffer.byte_point();
+                hooks.completion_quote_state(line, point, editor)
+            })?;
+        if quote_edited {
+            return Ok(None);
+        }
+        let line_len = state.buffer.as_bytes().len();
+        let quote_state =
+            quote_state_raw.filter(|quote_state| quote_state.is_valid_for_line(line_len));
+        let (word_breaks, breaks_edited) =
+            self.completion_hook(state, hooks, |hooks, editor| {
+                hooks
+                    .completion_word_breaks(editor)
+                    .unwrap_or_else(|| b" \t\n".to_vec())
+            })?;
+        if breaks_edited {
+            return Ok(None);
+        }
+        let (quote_chars, chars_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.completion_quote_characters(editor)
         })?;
-        Ok(if edited { None } else { edit })
+        if chars_edited {
+            return Ok(None);
+        }
+        let (special_prefixes, prefixes_edited) =
+            self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.completion_special_prefixes(editor)
+            })?;
+        if prefixes_edited {
+            return Ok(None);
+        }
+        let (edit, edit_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            let state_ref = editor.state;
+            Self::build_completion_edit_from_inputs(
+                state_ref,
+                hooks,
+                editor,
+                vi_command,
+                quote_state.clone(),
+                &word_breaks,
+                quote_chars.as_deref(),
+                special_prefixes.as_deref().unwrap_or_default(),
+            )
+        })?;
+        Ok(if edit_edited { None } else { edit })
     }
 
-    fn build_completion_edit(
+    #[allow(clippy::too_many_arguments)]
+    fn build_completion_edit_from_inputs(
         state: &EditorState,
         hooks: &mut impl Hooks,
         editor: &mut crate::HookEditor<'_>,
         vi_command: bool,
+        quote_state: Option<crate::completion::CompletionQuoteState>,
+        word_breaks: &[u8],
+        quote_chars: Option<&[u8]>,
+        special_prefixes: &[u8],
     ) -> Option<CompletionEdit> {
-        let line = state.buffer.as_bytes();
-        let point = state.buffer.byte_point();
-        let quote_state = hooks
-            .completion_quote_state(line, point, editor)
-            .filter(|quote_state| quote_state.is_valid_for_line(line.len()));
-        if editor.has_queued_explicit_edit() {
-            return None;
-        }
-        let word_breaks = hooks
-            .completion_word_breaks(editor)
-            .unwrap_or_else(|| b" \t\n".to_vec());
-        if editor.has_queued_explicit_edit() {
-            return None;
-        }
-        let quote_chars = hooks.completion_quote_characters(editor);
-        if editor.has_queued_explicit_edit() {
-            return None;
-        }
-        let special_prefixes = hooks.completion_special_prefixes(editor);
-        if editor.has_queued_explicit_edit() {
-            return None;
-        }
+        // The word-boundary inputs above already ran in their own replay-gated
+        // batches. Only the per-position quoted-break probe still runs here:
+        // with a valid quote state it needs no hook, otherwise a queued no-op
+        // keeps calling the hook and only a replayed edit discards the word.
+        // A valid quote state takes precedence over this callback, so the
+        // predicate below only matters when no state applies.
         let mut is_quoted = |line: &[u8], byte_index: usize| {
             quote_state.as_ref().map_or_else(
-                || {
-                    if editor.has_queued_explicit_edit() {
-                        false
-                    } else {
-                        hooks.completion_word_break_is_quoted(line, byte_index, editor)
-                    }
-                },
+                || hooks.completion_word_break_is_quoted(line, byte_index, editor),
                 |quote_state| quote_state.is_quoted_at(byte_index),
             )
         };
         let mut edit = completion_edit(
             state,
-            &word_breaks,
-            quote_chars.as_deref(),
-            special_prefixes.as_deref().unwrap_or_default(),
+            word_breaks,
+            quote_chars,
+            special_prefixes,
             vi_command,
             &mut is_quoted,
         );

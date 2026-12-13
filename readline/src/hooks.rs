@@ -726,6 +726,9 @@ impl HookOperation {
     /// Mirrors [`crate::command::Editor::apply_hook_operation`]: insert,
     /// explicit apply, group, undo and a resolved named invocation edit the
     /// draft, while undo-history registration and the bell do not.
+    /// Live reads decide from the replay outcome, since a queued undo on an
+    /// empty undo list reports unedited; retained for detached/test probes.
+    #[allow(dead_code)]
     pub(crate) fn is_explicit_edit(&self) -> bool {
         match self {
             Self::InsertText(_) | Self::Group(_) | Self::Undo | Self::InvokeNamedCommand { .. } => {
@@ -859,10 +862,12 @@ impl<'a> HookEditor<'a> {
     /// available to the next read. An empty slice does nothing.
     /// Whether this hook invocation has queued an explicit draft edit.
     ///
-    /// Batch callers that invoke a hook repeatedly (for example once per
-    /// directory entry) check this after each call so the first edit stops
-    /// the batch instead of queuing one edit per invocation. Queued edits
+    /// Live reads run one hook batch per step and decide from the replay
+    /// outcome instead of this pre-replay predicate, since a queued no-op
+    /// (such as an undo with an empty undo list) replays as unedited.
+    /// Retained for detached/test editors without a replay. Queued edits
     /// are applied only when the hook returns.
+    #[allow(dead_code)]
     pub(crate) fn has_queued_explicit_edit(&self) -> bool {
         self.operations.iter().any(|operation| {
             matches!(operation, StartupOperation::Shared(operation) if operation.is_explicit_edit())

@@ -575,12 +575,10 @@ where
                         .completion_word_breaks(editor)
                         .unwrap_or_else(|| b" \t\n".to_vec());
                     let state_ref = editor.state;
+                    // A queued no-op replays as unedited, so keep consulting the
+                    // hook; only a replayed edit discards this word.
                     let mut is_quoted = |line: &[u8], byte_index: usize| {
-                        if editor.has_queued_explicit_edit() {
-                            false
-                        } else {
-                            hooks.completion_word_break_is_quoted(line, byte_index, editor)
-                        }
+                        hooks.completion_word_break_is_quoted(line, byte_index, editor)
                     };
                     state_ref
                         .buffer

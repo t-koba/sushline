@@ -7,7 +7,9 @@ use crate::completion::filename::{
 };
 use crate::completion::{CompletionCandidate, CompletionType};
 use crate::editor::{Editor, ReadlineError};
-use crate::hooks::{HookEditor, Hooks};
+#[cfg(test)]
+use crate::hooks::HookEditor;
+use crate::hooks::Hooks;
 use crate::state::EditorState;
 use crate::terminal::TerminalIo;
 use history::HistoryBackend;
@@ -52,50 +54,49 @@ where
         let filename_options = FilenameOptions::from_variables(&self.variables);
         let visible_stats = self.variable_is_on("visible-stats");
         let filenames = response.options.filenames;
-        // Classify exported rows with the live editor; an explicit edit cancels export.
-        let (matches, export_edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            let mut matches = Vec::new();
-            if let Some(prefix) = prefix.filter(|_| response.candidates.len() > 1) {
-                // An exact match uses the first sorted row, not another alias
-                // with the same spelling. A synthetic prefix has no row metadata.
-                let prefix_metadata = response
-                    .candidates
-                    .iter()
-                    .find(|candidate| candidate.replacement_bytes() == prefix)
-                    .and_then(|candidate| candidate.filename_metadata());
-                matches.push(exported_candidate_bytes(
-                    &edit.word_bytes,
-                    &prefix,
-                    filenames,
-                    &filename_options,
-                    visible_stats,
-                    prefix_metadata,
-                    hooks,
-                    editor,
-                ));
-            }
-            for candidate in &response.candidates {
-                if editor.has_queued_explicit_edit() {
-                    break;
-                }
-                matches.push(exported_candidate_bytes(
-                    &edit.word_bytes,
-                    candidate.replacement_bytes(),
-                    filenames,
-                    &filename_options,
-                    visible_stats,
-                    candidate.filename_metadata(),
-                    hooks,
-                    editor,
-                ));
-                if editor.has_queued_explicit_edit() {
-                    break;
-                }
-            }
-            matches
-        })?;
-        if export_edited {
-            return Ok(());
+        // Classify each exported row in its own hook batch so a queued edit is
+        // judged by its replay outcome: only a batch that actually edits the
+        // draft stops the export. A queued no-op (such as an undo with an
+        // empty undo list) replays as unedited and keeps the remaining rows.
+        let mut matches = Vec::new();
+        if let Some(prefix_bytes) = prefix.filter(|_| response.candidates.len() > 1) {
+            // An exact match uses the first sorted row, not another alias
+            // with the same spelling. A synthetic prefix has no row metadata.
+            let prefix_metadata = response
+                .candidates
+                .iter()
+                .find(|candidate| candidate.replacement_bytes() == prefix_bytes)
+                .and_then(|candidate| candidate.filename_metadata());
+            let Some(prefix_match) = self.export_candidate_batched(
+                state,
+                &edit.word_bytes,
+                &prefix_bytes,
+                filenames,
+                &filename_options,
+                visible_stats,
+                prefix_metadata,
+                hooks,
+            )?
+            else {
+                return Ok(());
+            };
+            matches.push(prefix_match);
+        }
+        for candidate in &response.candidates {
+            let Some(row) = self.export_candidate_batched(
+                state,
+                &edit.word_bytes,
+                candidate.replacement_bytes(),
+                filenames,
+                &filename_options,
+                visible_stats,
+                candidate.filename_metadata(),
+                hooks,
+            )?
+            else {
+                return Ok(());
+            };
+            matches.push(row);
         }
         self.move_below_rendered_line(state)?;
         self.write_tracked_bytes(state, format!("{}\n", matches.len()).as_bytes())?;
@@ -112,6 +113,63 @@ where
         Self::reset_display_frame(state);
         state.completion.last_completion = Some(response);
         Ok(())
+    }
+}
+
+impl<T, H: HistoryBackend> Editor<T, H>
+where
+    T: TerminalIo,
+{
+    /// Classify one exported row with each hook in its own batch, so a queued
+    /// edit is judged by its replay outcome: only a batch that actually edits
+    /// the draft stops the export. A queued no-op (such as an undo with an
+    /// empty undo list) replays as unedited and keeps the row. Splitting the
+    /// marker from the suffix also preserves the pinned stop: a real edit in
+    /// the marker batch cancels before the suffix probe runs.
+    #[allow(clippy::too_many_arguments)]
+    fn export_candidate_batched(
+        &mut self,
+        state: &mut EditorState,
+        word: &[u8],
+        candidate: &[u8],
+        filenames: bool,
+        options: &FilenameOptions,
+        visible_stats: bool,
+        metadata: Option<&FilenameMetadata>,
+        hooks: &mut impl Hooks,
+    ) -> Result<Option<Vec<u8>>, ReadlineError> {
+        if !filenames {
+            return Ok(Some(candidate.to_vec()));
+        }
+        let (marker, marker_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            visible_stats
+                .then(|| filename_visible_stats_marker(word, candidate, metadata, hooks, editor))
+                .flatten()
+        })?;
+        if marker_edited {
+            return Ok(None);
+        }
+        let (row, row_edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            let mut exported = candidate.to_vec();
+            match marker {
+                Some('/') => append_exported_slash(&mut exported),
+                Some(marker) => exported.push(marker as u8),
+                None if options.mark_directories
+                    && filename_directory_completion(
+                        word, candidate, options, metadata, hooks, None, editor,
+                    )
+                    .is_some() =>
+                {
+                    append_exported_slash(&mut exported);
+                }
+                None => {}
+            }
+            escape_filename_control_bytes(&exported)
+        })?;
+        if row_edited {
+            return Ok(None);
+        }
+        Ok(Some(row))
     }
 }
 
@@ -153,6 +211,10 @@ fn exported_common_prefix_bytes(
     prefix
 }
 
+/// Detached/test-only row classification without a live read: there is no
+/// replay here, so the pre-replay predicate keeps its historical role for
+/// scratch editors. Live reads use [`Editor::export_candidate_batched`].
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn exported_candidate_bytes(
     word: &[u8],
@@ -168,6 +230,9 @@ fn exported_candidate_bytes(
     if !filenames {
         return exported;
     }
+    // Detached/test-only path without a replay: the pre-replay predicate keeps
+    // its historical role here. Live reads use `export_candidate_batched`,
+    // which decides from the replay outcome instead.
     let marker = visible_stats
         .then(|| filename_visible_stats_marker(word, candidate, metadata, hooks, editor))
         .flatten();

@@ -230,12 +230,10 @@ where
                 .completion_word_breaks(editor)
                 .unwrap_or_else(|| b" \t\n".to_vec());
             let state_ref = editor.state;
+            // A queued no-op replays as unedited, so keep consulting the
+            // hook; only a replayed edit discards this prefix.
             let mut is_quoted = |line: &[u8], byte_index: usize| {
-                if editor.has_queued_explicit_edit() {
-                    false
-                } else {
-                    hooks.completion_word_break_is_quoted(line, byte_index, editor)
-                }
+                hooks.completion_word_break_is_quoted(line, byte_index, editor)
             };
             state_ref
                 .buffer
@@ -252,18 +250,20 @@ where
             .filter_map(|index| self.history.get(index))
             .map(|entry| entry.line_bytes.clone())
             .collect();
-        let (words, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            let mut words = Vec::new();
-            for line in &lines {
-                words.extend(Self::shell_words_at(line, hooks, editor));
-                if editor.has_queued_explicit_edit() {
-                    break;
-                }
+        // Extract words per history line in its own hook batch so a queued edit is
+        // judged by its replay outcome: only a batch that actually edits the
+        // draft stops the scan. A queued no-op (such as an undo with an empty
+        // undo list) replays as unedited and keeps the remaining lines.
+        let mut words = Vec::new();
+        for line in &lines {
+            let (line_words, line_edited) =
+                self.completion_hook(state, hooks, |hooks, editor| {
+                    Self::shell_words_at(line, hooks, editor)
+                })?;
+            if line_edited {
+                return Ok(());
             }
-            words
-        })?;
-        if edited {
-            return Ok(());
+            words.extend(line_words);
         }
         let mut matches: Vec<CompletionCandidate> = Vec::new();
         for word in words

@@ -28,6 +28,7 @@ pub(crate) struct CharSearchBehavior {
 }
 
 use completion_cmd::named_completion_command;
+pub(crate) use named::is_hook_invokable_named_command;
 
 #[derive(Debug, Clone)]
 pub(crate) struct CommandFrame {
@@ -114,8 +115,12 @@ where
         &mut self,
         state: &mut EditorState,
         operation: HookOperation,
+        hooks: &mut impl Hooks,
     ) -> Result<bool, ReadlineError> {
         match operation {
+            HookOperation::InvokeNamedCommand { name, count } => {
+                return self.apply_invoked_named_command(state, &name, count, hooks);
+            }
             HookOperation::InsertText(text) => {
                 state.record_insert_undo(text.len() == 1, false, false);
                 state.buffer.insert_bytes(&text);
@@ -461,7 +466,7 @@ where
                     posted_message = posted_message && !Self::frame_redrawn_before_message(state)
                 }
                 CommandOperation::Shared(operation) => {
-                    self.apply_hook_operation(state, operation)?;
+                    self.apply_hook_operation(state, operation, hooks)?;
                 }
                 CommandOperation::RequestKey => {
                     let command = frame.command.clone();

@@ -446,6 +446,45 @@ impl CommandEditor<'_> {
             .push(CommandOperation::InvokeApplicationCommand(name.to_owned()));
     }
 
+    /// Invoke a built-in command by name with an explicit count at this
+    /// point in the operation sequence.
+    ///
+    /// `count` is the command's numeric argument, as if typed as an M-count
+    /// prefix: `2` behaves like `M-2`, a negative count reverses motions
+    /// that support reversal, and zero follows each command's existing
+    /// prefix handling (usually a bell with no draft change). Resolution
+    /// reuses named-command dispatch without consulting keymap bindings, so
+    /// an unbound name still runs; application commands never dispatch here
+    /// (use [`Self::invoke_application_command`] for those). The command
+    /// runs with an empty invocation key when the queued operations replay,
+    /// after earlier queued edits and before later ones.
+    ///
+    /// The replay keeps the command's draft, display and undo effects in
+    /// order and normalizes acceptance and macro control outcomes to
+    /// continuation; pair the invocation with [`Self::accept_line`] when
+    /// acceptance is wanted. A resolved invocation counts as an explicit
+    /// draft edit, whether or not it changed the draft.
+    ///
+    /// Returns true when `name` resolved to a built-in command and the
+    /// invocation was queued. Unknown names, including application-command
+    /// names and `vi-set-register` while `sushline-vi-registers` is off,
+    /// return false and queue nothing.
+    ///
+    /// Hooks are responsible for terminating chains of invocations, just as
+    /// they are for terminating their own callbacks.
+    pub fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
+        if !crate::command::is_hook_invokable_named_command(name, self.runtime.variables()) {
+            return false;
+        }
+        self.operations.push(CommandOperation::Shared(
+            HookOperation::InvokeNamedCommand {
+                name: name.to_owned(),
+                count,
+            },
+        ));
+        true
+    }
+
     /// Borrow the runtime keymap and variables for the active keymap.
     pub fn bind_api(&mut self) -> BindApi<'_> {
         self.runtime.bind_api()
@@ -651,6 +690,10 @@ pub(crate) enum HookOperation {
     InsertText(Vec<u8>),
     Apply(Edit),
     Group(Vec<Edit>),
+    InvokeNamedCommand {
+        name: String,
+        count: i32,
+    },
     RegisterUndoEdit {
         start: usize,
         removed: Vec<u8>,
@@ -681,11 +724,13 @@ impl HookOperation {
     /// Whether replay counts this operation as an explicit draft edit.
     ///
     /// Mirrors [`crate::command::Editor::apply_hook_operation`]: insert,
-    /// explicit apply, group and undo edit the draft, while undo-history
-    /// registration and the bell do not.
+    /// explicit apply, group, undo and a resolved named invocation edit the
+    /// draft, while undo-history registration and the bell do not.
     pub(crate) fn is_explicit_edit(&self) -> bool {
         match self {
-            Self::InsertText(_) | Self::Group(_) | Self::Undo => true,
+            Self::InsertText(_) | Self::Group(_) | Self::Undo | Self::InvokeNamedCommand { .. } => {
+                true
+            }
             Self::Apply(edit) => edit.is_explicit(),
             Self::RegisterUndoEdit { .. } | Self::RingBell => false,
         }
@@ -888,6 +933,38 @@ impl<'a> HookEditor<'a> {
     /// change the draft, interrupt a search or request redisplay.
     pub fn ring_bell(&mut self) {
         self.queue(HookOperation::RingBell);
+    }
+
+    /// Invoke a built-in command by name with an explicit count at this
+    /// point in the operation sequence, as in
+    /// [`CommandEditor::invoke_named_command`].
+    ///
+    /// `count` is the command's numeric argument (`2` behaves like `M-2`);
+    /// negative counts reverse motions that support reversal and zero
+    /// follows each command's existing prefix handling. Resolution reuses
+    /// named-command dispatch without consulting keymap bindings, so an
+    /// unbound name still runs; application commands never dispatch here.
+    /// The replay keeps the command's draft, display and undo effects in
+    /// order and normalizes acceptance and macro control outcomes to
+    /// continuation (`StartupEditor` has no accept operation; `EventEditor`
+    /// accepts through [`EventEditor::accept_line`]). A resolved invocation
+    /// counts as an explicit draft edit, whether or not it changed the
+    /// draft.
+    ///
+    /// Returns true when `name` resolved to a built-in command and the
+    /// invocation was queued. Unknown names, including application-command
+    /// names and `vi-set-register` while `sushline-vi-registers` is off,
+    /// return false and queue nothing. `StartupEditor` and `EventEditor`
+    /// inherit this method through dereference.
+    pub fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
+        if !crate::command::is_hook_invokable_named_command(name, self.runtime.variables()) {
+            return false;
+        }
+        self.queue(HookOperation::InvokeNamedCommand {
+            name: name.to_owned(),
+            count,
+        });
+        true
     }
 
     /// Queue clearing the visible edit rows without changing the draft.

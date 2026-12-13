@@ -4082,3 +4082,127 @@ fn show_all_if_unmodified_lists_candidates_without_common_prefix() {
         0
     );
 }
+
+#[test]
+fn hook_invoked_named_command_runs_in_order_with_count() {
+    struct InvokeBackward;
+
+    impl Hooks for InvokeBackward {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "outer");
+            assert!(editor.invoke_named_command("backward-char", 2));
+            editor.insert_text(b"X");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abc\x0f\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "outer")
+        .unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut InvokeBackward)
+            .unwrap(),
+        ReadlineResult::Line(b"aXbc".to_vec())
+    );
+}
+
+#[test]
+fn startup_hook_invoked_named_command_runs_in_order_with_count() {
+    struct InvokeBackward;
+
+    impl Hooks for InvokeBackward {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.insert_text(b"abc");
+            assert!(editor.invoke_named_command("backward-char", 2));
+            assert!(!editor.invoke_named_command("no-such-command", 1));
+            editor.insert_text(b"X");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut InvokeBackward)
+            .unwrap(),
+        ReadlineResult::Line(b"aXbc".to_vec())
+    );
+}
+
+#[test]
+fn unknown_named_command_queues_nothing() {
+    struct InvokeUnknown;
+
+    impl Hooks for InvokeUnknown {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "outer");
+            assert!(!editor.invoke_named_command("no-such-command", 2));
+            assert!(!editor.invoke_named_command("", 1));
+            editor.insert_text(b"X");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abc\x0f\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "outer")
+        .unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut InvokeUnknown)
+            .unwrap(),
+        ReadlineResult::Line(b"abcX".to_vec())
+    );
+}
+
+#[test]
+fn hook_invoked_named_command_counts_as_explicit_edit() {
+    struct CancelWithInvoke;
+
+    impl Hooks for CancelWithInvoke {
+        fn editing_word_breaks(&mut self, editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            assert!(editor.invoke_named_command("forward-char", 1));
+            None
+        }
+    }
+
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ab cd\x01\x1bfX\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut CancelWithInvoke)
+            .unwrap(),
+        ReadlineResult::Line(b"aXb cd".to_vec())
+    );
+}
+
+#[test]
+fn hook_invoked_named_command_count_semantics() {
+    struct InvokeCounts;
+
+    impl Hooks for InvokeCounts {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "outer");
+            // A zero count resolves but moves nothing, like a typed M-0 prefix.
+            assert!(editor.invoke_named_command("backward-char", 0));
+            editor.apply_edit(Edit {
+                line: None,
+                point: Some(1),
+                mark: None,
+            });
+            // A negative count reverses the motion, like a typed M-- prefix.
+            assert!(editor.invoke_named_command("backward-char", -1));
+            editor.insert_text(b"X");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abcd\x0f\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "outer")
+        .unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut InvokeCounts)
+            .unwrap(),
+        ReadlineResult::Line(b"abXcd".to_vec())
+    );
+}

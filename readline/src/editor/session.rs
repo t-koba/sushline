@@ -655,7 +655,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     state.set_exact_byte_count_limit(limit);
                 }
                 StartupOperation::Shared(operation) => {
-                    if self.apply_hook_operation(state, operation)? {
+                    if self.apply_hook_operation(state, operation, hooks)? {
                         state.after_external_edit();
                         edited = true;
                         frame.render = true;

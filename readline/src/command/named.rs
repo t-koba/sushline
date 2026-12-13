@@ -1,4 +1,6 @@
 use super::*;
+use crate::keymap::is_bindable_function_name_with_registers;
+use crate::variables::Variables;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NamedCommandGroup {
@@ -168,5 +170,54 @@ where
             state.consume_numeric_arg_unless_prefix();
         }
         outcome
+    }
+}
+
+/// Whether `name` resolves to a built-in command for hook invocation.
+///
+/// This reuses the bind/inputrc function table (including the gated
+/// `vi-set-register`) instead of duplicating a name list, so hook
+/// resolution stays in sync with `execute-named-command`'s built-in set.
+/// Application-command names supplied through
+/// [`crate::hooks::Hooks::named_command_names`] are not built-ins and
+/// return false here.
+pub(crate) fn is_hook_invokable_named_command(name: &str, variables: &Variables) -> bool {
+    is_bindable_function_name_with_registers(name, variables.is_on("sushline-vi-registers"))
+}
+
+impl<T, H: HistoryBackend> Editor<T, H>
+where
+    T: TerminalIo,
+{
+    /// Replay a hook-queued built-in invocation: deliver `count` as the
+    /// command's explicit numeric argument and dispatch without consulting
+    /// keymap bindings. Returns whether the invocation counted as an
+    /// explicit draft edit.
+    pub(crate) fn apply_invoked_named_command(
+        &mut self,
+        state: &mut EditorState,
+        command: &str,
+        count: i32,
+        hooks: &mut impl Hooks,
+    ) -> Result<bool, ReadlineError> {
+        // An explicit hook count replaces any pending prefix argument, like
+        // a freshly typed M-count prefix for the invoked command.
+        state.take_numeric_arg();
+        state.numeric_arg = Some(count);
+        if !is_hook_invokable_named_command(command, &self.variables) {
+            // Queue-time validation keeps this rare (a toggled vi-register
+            // gate after queueing); stay keymap- and application-hook-free
+            // like the queue check instead of falling back to M-x dispatch.
+            state.take_numeric_arg();
+            self.ding()?;
+            state.after_non_kill_command();
+            return Ok(false);
+        }
+        // Control-flow outcomes stay with key dispatch: the replay keeps the
+        // command's draft, display and undo effects in order and normalizes
+        // acceptance and macro unwinding to continuation. Hooks that want
+        // acceptance pair the invocation with their own accept operation.
+        let _ = self.apply_named_command(state, command, b"", b"", hooks)?;
+        Ok(true)
     }
 }

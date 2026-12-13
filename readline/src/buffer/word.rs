@@ -384,12 +384,91 @@ fn is_command_word_separator_byte(byte: u8) -> bool {
     byte.is_ascii_whitespace() || matches!(byte, b'|' | b'&' | b';' | b'<' | b'>' | b'(' | b')')
 }
 
-fn is_break_byte(ch: char, break_chars: &[u8]) -> bool {
-    ch.is_ascii() && break_chars.contains(&(ch as u8))
-}
-
 // Completion bounds use raw bytes and share the same scanner for ordinary words
 // and native filenames, which only differ in their unquoted backslash handling.
+//
+// The scan is resumable so hook-driven callers can probe each candidate break
+// in its own hook batch: `next_break` yields one candidate at a time and the
+// caller reports each verdict (or aborts the scan when a probe batch edits the
+// draft). Synchronous callers drive it to completion, as `completion_word_start`
+// does.
+pub(crate) struct CompletionWordStartScan<'a, F> {
+    line: &'a [u8],
+    end: usize,
+    break_chars: &'a [u8],
+    quote_chars: &'a [u8],
+    escapes_unquoted: F,
+    idx: usize,
+    quote: Option<u8>,
+    start: usize,
+}
+
+impl<'a, F> CompletionWordStartScan<'a, F>
+where
+    F: Fn(u8) -> bool,
+{
+    pub(crate) fn new(
+        line: &'a [u8],
+        end: usize,
+        break_chars: &'a [u8],
+        quote_chars: Option<&'a [u8]>,
+        escapes_unquoted: F,
+    ) -> Self {
+        Self {
+            line,
+            end: end.min(line.len()),
+            break_chars,
+            quote_chars: quote_chars.unwrap_or(b"'\""),
+            escapes_unquoted,
+            idx: 0,
+            quote: None,
+            start: 0,
+        }
+    }
+
+    /// Advance to the next candidate break, returning its byte index. Quote and
+    /// escape state is already past the candidate; report the probe verdict
+    /// with `observe_break` before asking for the next candidate.
+    pub(crate) fn next_break(&mut self) -> Option<usize> {
+        while self.idx < self.end {
+            let byte = self.line[self.idx];
+            self.idx += 1;
+            let quote = self.quote;
+            match quote {
+                Some(active) if byte == active => self.quote = None,
+                _ if byte == b'\\'
+                    && quote != Some(b'\'')
+                    && (quote.is_some() || !self.quote_chars.contains(&byte)) =>
+                {
+                    if self
+                        .line
+                        .get(self.idx)
+                        .is_some_and(|&next| quote.is_some() || (self.escapes_unquoted)(next))
+                    {
+                        self.idx += 1;
+                    }
+                }
+                None if self.quote_chars.contains(&byte) => self.quote = Some(byte),
+                None if self.break_chars.contains(&byte) => return Some(self.idx - 1),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Fold one probe verdict into the scan: an unquoted break restarts the word.
+    pub(crate) fn observe_break(&mut self, probe_index: usize, quoted: bool) {
+        if !quoted {
+            self.start = probe_index + 1;
+        }
+    }
+
+    /// Word start after the probes reported so far.
+    pub(crate) fn start(&self) -> usize {
+        self.start
+    }
+}
+
 pub(crate) fn completion_word_start(
     line: &[u8],
     end: usize,
@@ -398,32 +477,46 @@ pub(crate) fn completion_word_start(
     escapes_unquoted: impl Fn(u8) -> bool,
     is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
 ) -> usize {
-    let quote_chars = quote_chars.unwrap_or(b"'\"");
-    let raw = &line[..end];
-    let mut start = 0;
-    let mut quote = None;
-    let mut idx = 0;
-    while let Some(&byte) = raw.get(idx) {
-        idx += 1;
-        match quote {
-            Some(active) if byte == active => quote = None,
-            _ if byte == b'\\'
-                && quote != Some(b'\'')
-                && (quote.is_some() || !quote_chars.contains(&byte)) =>
-            {
-                if raw
-                    .get(idx)
-                    .is_some_and(|&next| quote.is_some() || escapes_unquoted(next))
-                {
-                    idx += 1;
-                }
-            }
-            None if quote_chars.contains(&byte) => quote = Some(byte),
-            None if break_chars.contains(&byte) && !is_quoted(line, idx - 1) => start = idx,
-            _ => {}
+    let mut scan =
+        CompletionWordStartScan::new(line, end, break_chars, quote_chars, escapes_unquoted);
+    while let Some(probe) = scan.next_break() {
+        scan.observe_break(probe, is_quoted(line, probe));
+    }
+    scan.start()
+}
+
+/// Resumable backward scan for the word before point. Unlike the forward
+/// completion scan this tracks no quote or escape state: every ASCII break
+/// byte is a candidate and the caller decides each probe, so hook-driven
+/// callers can run each probe in its own hook batch.
+pub(crate) struct WordBeforePointScan<'a> {
+    line: &'a [u8],
+    break_chars: &'a [u8],
+    idx: usize,
+}
+
+impl<'a> WordBeforePointScan<'a> {
+    pub(crate) fn new(line: &'a [u8], point: usize, break_chars: &'a [u8]) -> Self {
+        Self {
+            line,
+            break_chars,
+            idx: point.min(line.len()),
         }
     }
-    start
+
+    /// Next candidate break byte index scanning backward, or `None` when no
+    /// earlier break remains. Non-ASCII bytes never count as breaks.
+    pub(crate) fn next_break(&mut self) -> Option<usize> {
+        while self.idx > 0 {
+            self.idx -= 1;
+            let byte = self.line[self.idx];
+            if !byte.is_ascii() || !self.break_chars.contains(&byte) {
+                continue;
+            }
+            return Some(self.idx);
+        }
+        None
+    }
 }
 
 pub(super) fn command_word_end(bytes: &[u8], mut idx: usize) -> usize {
@@ -2017,15 +2110,23 @@ impl LineBuffer {
         break_chars: Option<&[u8]>,
         is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
     ) -> Vec<u8> {
+        if let Some(break_chars) = break_chars {
+            // Byte stepping agrees with the character walk below: only ASCII
+            // bytes can be breaks, and a break byte is its own character, so
+            // the probe index is the same either way.
+            let mut scan = WordBeforePointScan::new(self.as_bytes(), self.point, break_chars);
+            let mut start = 0;
+            while let Some(probe) = scan.next_break() {
+                if !is_quoted(self.as_bytes(), probe) {
+                    start = probe + 1;
+                    break;
+                }
+            }
+            return self.range_bytes(start, self.point);
+        }
         let mut start = self.point;
         while let Some((prev, ch)) = self.prev_char(start) {
-            let is_boundary = match break_chars {
-                Some(break_chars) => {
-                    is_break_byte(ch, break_chars) && !is_quoted(self.as_bytes(), prev)
-                }
-                None => !is_word_char(ch),
-            };
-            if is_boundary {
+            if !is_word_char(ch) {
                 break;
             }
             start = prev;

@@ -1,7 +1,5 @@
 use std::ops::Range;
 
-#[cfg(any(windows, test))]
-use crate::buffer::completion_word_start;
 use crate::state::EditorState;
 
 #[derive(Clone, Debug)]
@@ -134,51 +132,6 @@ fn contains_unescaped_double_quote(bytes: &[u8]) -> bool {
     false
 }
 
-#[allow(dead_code)]
-pub(super) fn completion_edit(
-    state: &EditorState,
-    break_chars: &[u8],
-    quote_chars: Option<&[u8]>,
-    special_prefixes: &[u8],
-    include_point_char: bool,
-    is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
-) -> CompletionEdit {
-    let (body_start, end) = state.buffer.completion_word_bounds_with_quoted_breaks(
-        Some(break_chars),
-        quote_chars,
-        include_point_char,
-        is_quoted,
-    );
-    let bytes = state.buffer.as_bytes();
-    let prefix = retained_completion_prefix(bytes, body_start, special_prefixes);
-    let start = prefix.start;
-    let ansi_c_quote = bytes[body_start..end].starts_with(b"$'");
-    let (word_bytes, quote, found_quote) = dequote_completion_prefix(bytes, prefix, end, false);
-    CompletionEdit {
-        start,
-        body_start,
-        end,
-        word_bytes,
-        quote,
-        found_quote,
-        quoted_ranges: Vec::new(),
-        quote_override: None,
-        ansi_c_quote,
-        line: bytes.to_vec(),
-        point: state.buffer.byte_point(),
-        filename_segment: None,
-        builtin_filename_completion: false,
-        #[cfg(windows)]
-        filename_prefix: retained_completion_prefix(
-            bytes,
-            windows_filename_word_start(bytes, end, break_chars, quote_chars, is_quoted),
-            special_prefixes,
-        ),
-        #[cfg(windows)]
-        hook_word: None,
-    }
-}
-
 pub(super) fn retained_completion_prefix(
     line: &[u8],
     start: usize,
@@ -243,24 +196,6 @@ pub(super) fn filename_completion_context(
 // component's leading space or metacharacter. Never opt the global scanner in.
 pub(super) fn native_filename_escape(next: u8) -> bool {
     next.is_ascii_whitespace() || b"\"'`$!&|;<>()[]{}*?~#".contains(&next)
-}
-
-#[cfg(any(windows, test))]
-fn windows_filename_word_start(
-    line: &[u8],
-    end: usize,
-    break_chars: &[u8],
-    quote_chars: Option<&[u8]>,
-    is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
-) -> usize {
-    completion_word_start(
-        line,
-        end,
-        break_chars,
-        quote_chars,
-        native_filename_escape,
-        is_quoted,
-    )
 }
 
 fn dequote_completion_word_with_opening(
@@ -526,6 +461,46 @@ mod tests {
         dequote_completion_word_bytes, quote_double_quoted_filename_bytes, quote_filename_bytes,
     };
 
+    use crate::buffer::CompletionWordStartScan;
+
+    /// Drive the shared production scan with the native escape policy, the
+    /// same pairing the Windows filename bound uses; synchronous probes stand
+    /// in for hook batches that report no edit.
+    fn native_word_start(
+        line: &[u8],
+        end: usize,
+        break_chars: &[u8],
+        quote_chars: Option<&[u8]>,
+        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+    ) -> usize {
+        let mut scan = CompletionWordStartScan::new(
+            line,
+            end,
+            break_chars,
+            quote_chars,
+            super::native_filename_escape,
+        );
+        while let Some(probe) = scan.next_break() {
+            scan.observe_break(probe, is_quoted(line, probe));
+        }
+        scan.start()
+    }
+
+    /// Drive the shared production scan with the ordinary shell escape policy.
+    fn generic_word_start(
+        line: &[u8],
+        end: usize,
+        break_chars: &[u8],
+        quote_chars: Option<&[u8]>,
+        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+    ) -> usize {
+        let mut scan = CompletionWordStartScan::new(line, end, break_chars, quote_chars, |_| true);
+        while let Some(probe) = scan.next_break() {
+            scan.observe_break(probe, is_quoted(line, probe));
+        }
+        scan.start()
+    }
+
     #[test]
     fn native_filename_bounds_honor_application_quoted_breaks() {
         let line = b"run pre^ fix";
@@ -534,13 +509,40 @@ mod tests {
             raw.get(byte_index) == Some(&b' ') && byte_index > 0 && raw[byte_index - 1] == b'^'
         };
         assert_eq!(
-            super::windows_filename_word_start(line, line.len(), b" ", None, &mut is_caret_quoted,),
+            native_word_start(line, line.len(), b" ", None, &mut is_caret_quoted,),
             4
         );
         assert_eq!(
-            super::windows_filename_word_start(line, line.len(), b" ", None, &mut |_, _| false,),
+            native_word_start(line, line.len(), b" ", None, &mut |_, _| false,),
             9
         );
+    }
+
+    #[test]
+    fn native_filename_bounds_cover_escaped_separators() {
+        // Same fixtures as the Windows bound below: a backslash before a
+        // separator is literal under the native policy, so the native bound
+        // stays at the first break while the generic bound splits later.
+        for (raw, expected) in [
+            (
+                br"run C:\dir\\ space\\child".as_slice(),
+                br"C:\dir\ space\\child".as_slice(),
+            ),
+            (br"run C:\dir\\&break\child", br"C:\dir\&break\child"),
+        ] {
+            assert_eq!(
+                native_word_start(raw, raw.len(), b" \t\n&", None, &mut |_, _| false),
+                4
+            );
+            assert!(
+                generic_word_start(raw, raw.len(), b" \t\n&", None, &mut |_, _| false) > 4,
+                "fixture must split under generic bounds"
+            );
+            assert_eq!(
+                super::dequote_completion_word_with_opening(&raw[4..], true).0,
+                expected
+            );
+        }
     }
 
     #[test]
@@ -571,23 +573,53 @@ mod tests {
         }
     }
 
+    /// Assemble what the batched production builder computes, with synchronous
+    /// probes standing in for hook batches that report no edit. Both bounds
+    /// drive the shared scan, so this exercises the production scanner.
+    #[cfg(windows)]
+    fn windows_test_edit(
+        raw: &[u8],
+        break_chars: &[u8],
+        quote_chars: Option<&[u8]>,
+        special_prefixes: &[u8],
+        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
+    ) -> super::CompletionEdit {
+        let end = raw.len();
+        let body_start = generic_word_start(raw, end, break_chars, quote_chars, &mut *is_quoted);
+        let native_start = native_word_start(raw, end, break_chars, quote_chars, &mut *is_quoted);
+        let prefix = super::retained_completion_prefix(raw, body_start, special_prefixes);
+        let (word_bytes, quote, found_quote) =
+            super::dequote_completion_prefix(raw, prefix.clone(), end, false);
+        super::CompletionEdit {
+            start: prefix.start,
+            body_start,
+            end,
+            word_bytes,
+            quote,
+            found_quote,
+            quoted_ranges: Vec::new(),
+            quote_override: None,
+            ansi_c_quote: raw[body_start..end].starts_with(b"$'"),
+            line: raw.to_vec(),
+            point: end,
+            filename_segment: None,
+            builtin_filename_completion: false,
+            filename_prefix: super::retained_completion_prefix(raw, native_start, special_prefixes),
+            hook_word: None,
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_paths_honor_application_completion_boundaries() {
-        use crate::{
-            completion::{CompletionContext, CompletionType},
-            prompt::Prompt,
-            state::EditorState,
-        };
+        use crate::completion::{CompletionContext, CompletionType};
 
         let raw = br"run @^C:\dir two^~ fix";
-        let state = EditorState::new(Prompt::new(""), Some(raw.to_vec()));
         let mut is_tilde_quoted = |line: &[u8], byte_index: usize| {
             assert_eq!(line, raw);
             raw.get(byte_index) == Some(&b' ') && byte_index > 0 && line[byte_index - 1] == b'~'
         };
-        let edit =
-            super::completion_edit(&state, b" @", Some(b"^"), b"@", false, &mut is_tilde_quoted);
+        let edit = windows_test_edit(raw, b" @", Some(b"^"), b"@", &mut is_tilde_quoted);
         let context = CompletionContext {
             line: raw.to_vec(),
             point: raw.len(),
@@ -609,11 +641,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_paths_bounds_keep_escaped_leading_component_bytes() {
-        use crate::{
-            completion::{CompletionContext, CompletionType},
-            prompt::Prompt,
-            state::EditorState,
-        };
+        use crate::completion::{CompletionContext, CompletionType};
         for (raw, expected) in [
             (
                 br"run C:\dir\\ space\\child".as_slice(),
@@ -621,9 +649,7 @@ mod tests {
             ),
             (br"run C:\dir\\&break\child", br"C:\dir\&break\child"),
         ] {
-            let state = EditorState::new(Prompt::new(""), Some(raw.to_vec()));
-            let mut edit =
-                super::completion_edit(&state, b" \t\n&", None, b"", false, &mut |_, _| false);
+            let mut edit = windows_test_edit(raw, b" \t\n&", None, b"", &mut |_, _| false);
             let generic_start = edit.start;
             assert!(generic_start > 4, "fixture must split under generic bounds");
             let context = CompletionContext {

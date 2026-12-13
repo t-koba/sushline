@@ -260,28 +260,28 @@ pub(super) fn known_host_names_bytes() -> Vec<Vec<u8>> {
     hosts
 }
 
-pub(crate) fn glob_complete_bytes(
+/// Run only the `glob_expand` hook. A `None` return means the hook
+/// declined; whether a queued edit cancels the pass is decided by the engine
+/// after replaying the hook batch, where the true `edited` flag is known. A
+/// queued `Undo` with an empty undo list, for example, rings the bell without
+/// editing, so the engine must still fall through to [`glob_enumerate`].
+pub(crate) fn glob_expand_matches(
     word: &[u8],
     hooks: &mut impl Hooks,
-    utf8_locale: bool,
     editor: &mut HookEditor,
 ) -> Option<CompletionResponse> {
+    hooks
+        .glob_expand(word, editor)
+        .map(filename_matches_response)
+}
+
+/// Built-in filesystem enumeration for glob patterns. Returns `None` for
+/// non-pattern words so the caller falls through to interactive filename
+/// lookup without quote context.
+pub(crate) fn glob_enumerate(word: &[u8], utf8_locale: bool) -> Option<CompletionResponse> {
     use crate::completion::filename::{
         glob_match_filename_bytes, os_str_to_completion_bytes, path_from_bytes,
     };
-    if let Some(matches) = hooks.glob_expand(word, editor) {
-        return Some(filename_matches_response(matches));
-    }
-    if editor.has_queued_explicit_edit() {
-        // The hook declined but queued an explicit draft edit, which cancels
-        // the surrounding completion once replayed. End the pass here without
-        // touching the filesystem: the directory just became irrelevant (and
-        // may be slow or unavailable). Return an explicit empty response
-        // rather than None so the pass ends even for callers that ignore the
-        // replay `edited` flag; the engine's completion_hook still discards
-        // via `edited`.
-        return Some(filenames_response(Vec::new()));
-    }
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
         // Let the editor run interactive filename lookup without quote context.
         return None;
@@ -406,25 +406,58 @@ mod tests {
         }
     }
 
+    struct GlobNoneWithUndo;
+    impl Hooks for GlobNoneWithUndo {
+        fn glob_expand(
+            &mut self,
+            _pattern: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
+            editor.undo();
+            None
+        }
+    }
+
     fn glob_pattern_in_temp_dir(dir: &tempfile::TempDir) -> String {
         format!("{}/*", dir.path().display())
     }
 
+    fn assert_enumerates_match(pattern: &str) {
+        let response = glob_enumerate(pattern.as_bytes(), false)
+            .expect("glob pattern must yield a response when the hook declines");
+        assert!(
+            response
+                .candidates
+                .iter()
+                .any(|candidate| candidate.replacement.ends_with(b"matched")),
+            "built-in enumeration must find the temp file, got {:?}",
+            response.candidates
+        );
+    }
+
     #[test]
-    fn glob_none_with_queued_edit_skips_directory_enumeration() {
+    fn glob_none_with_queued_edit_defers_to_engine_gate() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("matched"), "").unwrap();
         let pattern = glob_pattern_in_temp_dir(&dir);
         let mut hooks = GlobNoneWithEdit;
-        let response = crate::hooks::with_detached_hook_editor(|editor| {
-            glob_complete_bytes(pattern.as_bytes(), &mut hooks, false, editor)
-        })
-        .expect("glob pattern must yield a response when the hook declines");
+        let (hook_response, queued_edit) = crate::hooks::with_detached_hook_editor(|editor| {
+            let response = glob_expand_matches(pattern.as_bytes(), &mut hooks, editor);
+            (response, editor.has_queued_explicit_edit())
+        });
         assert!(
-            response.candidates.is_empty(),
-            "queued explicit edit must end the glob pass without enumerating, got {:?}",
-            response.candidates
+            hook_response.is_none(),
+            "a declining hook must return None from the hook step"
         );
+        assert!(
+            queued_edit,
+            "InsertText must still queue an explicit edit so the engine's replay gate cancels"
+        );
+        // The builtin no longer suppresses enumeration here; the engine
+        // cancels via the replay `edited` flag instead. The end-to-end
+        // `glob_expand_none_with_edit_cancels_insertion` hook test proves the
+        // pass still ends without enumerating once replayed.
+        assert_enumerates_match(&pattern);
     }
 
     #[test]
@@ -433,18 +466,14 @@ mod tests {
         std::fs::write(dir.path().join("matched"), "").unwrap();
         let pattern = glob_pattern_in_temp_dir(&dir);
         let mut hooks = ();
-        let response = crate::hooks::with_detached_hook_editor(|editor| {
-            glob_complete_bytes(pattern.as_bytes(), &mut hooks, false, editor)
-        })
-        .expect("plain None must still enumerate");
+        let hook_response = crate::hooks::with_detached_hook_editor(|editor| {
+            glob_expand_matches(pattern.as_bytes(), &mut hooks, editor)
+        });
         assert!(
-            response
-                .candidates
-                .iter()
-                .any(|candidate| candidate.replacement.ends_with(b"matched")),
-            "plain None must fall through to built-in enumeration, got {:?}",
-            response.candidates
+            hook_response.is_none(),
+            "plain None must decline in the hook step"
         );
+        assert_enumerates_match(&pattern);
     }
 
     #[test]
@@ -453,17 +482,40 @@ mod tests {
         std::fs::write(dir.path().join("matched"), "").unwrap();
         let pattern = glob_pattern_in_temp_dir(&dir);
         let mut hooks = GlobNoneWithBell;
-        let response = crate::hooks::with_detached_hook_editor(|editor| {
-            glob_complete_bytes(pattern.as_bytes(), &mut hooks, false, editor)
-        })
-        .expect("feedback-only hook must still enumerate");
+        let (hook_response, queued_edit) = crate::hooks::with_detached_hook_editor(|editor| {
+            let response = glob_expand_matches(pattern.as_bytes(), &mut hooks, editor);
+            (response, editor.has_queued_explicit_edit())
+        });
         assert!(
-            response
-                .candidates
-                .iter()
-                .any(|candidate| candidate.replacement.ends_with(b"matched")),
-            "ring_bell must not suppress built-in enumeration, got {:?}",
-            response.candidates
+            hook_response.is_none(),
+            "feedback-only hook must decline in the hook step"
         );
+        assert!(!queued_edit, "ring_bell must not queue an explicit edit");
+        assert_enumerates_match(&pattern);
+    }
+
+    #[test]
+    fn glob_none_with_failed_undo_still_enumerates() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("matched"), "").unwrap();
+        let pattern = glob_pattern_in_temp_dir(&dir);
+        let mut hooks = GlobNoneWithUndo;
+        let (hook_response, queued_edit) = crate::hooks::with_detached_hook_editor(|editor| {
+            let response = glob_expand_matches(pattern.as_bytes(), &mut hooks, editor);
+            (response, editor.has_queued_explicit_edit())
+        });
+        assert!(
+            hook_response.is_none(),
+            "declining undo hook must return None from the hook step"
+        );
+        // The pre-replay predicate still sees the queued Undo, but replay on
+        // an empty undo list rings the bell and reports edited=false, so the
+        // engine must still enumerate. The end-to-end
+        // `glob_expand_failed_undo_still_expands` hook test proves it.
+        assert!(
+            queued_edit,
+            "queued Undo must look explicit pre-replay even when it cannot edit"
+        );
+        assert_enumerates_match(&pattern);
     }
 }

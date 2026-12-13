@@ -1,5 +1,6 @@
 use super::*;
 use crate::HookEditor;
+use crate::completion::builtin::glob_enumerate;
 
 fn list_completions(
     line: &mut Editor<MemoryTerminal>,
@@ -673,15 +674,10 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
     std::fs::write(dir.path().join(".secret"), "").unwrap();
     std::fs::write(dir.path().join("visible"), "").unwrap();
     let line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    let mut hooks = ();
-    let response = crate::hooks::with_detached_hook_editor(|editor| {
-        glob_complete_bytes(
-            format!("{}/*", dir.path().display()).as_bytes(),
-            &mut hooks,
-            line.variables().utf8_locale(),
-            editor,
-        )
-    })
+    let response = glob_enumerate(
+        format!("{}/*", dir.path().display()).as_bytes(),
+        line.variables().utf8_locale(),
+    )
     .unwrap();
     assert!(
         response
@@ -689,14 +685,10 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
             .iter()
             .all(|candidate| !candidate.replacement.ends_with(b".secret"))
     );
-    let response = crate::hooks::with_detached_hook_editor(|editor| {
-        glob_complete_bytes(
-            format!("{}/.*", dir.path().display()).as_bytes(),
-            &mut hooks,
-            line.variables().utf8_locale(),
-            editor,
-        )
-    })
+    let response = glob_enumerate(
+        format!("{}/.*", dir.path().display()).as_bytes(),
+        line.variables().utf8_locale(),
+    )
     .unwrap();
     assert!(
         response

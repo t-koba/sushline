@@ -770,15 +770,17 @@ where
             | CompletionType::GlobExpandWord
             | CompletionType::GlobListExpansions => {
                 let utf8_locale = self.variables.utf8_locale();
-                let (glob_response, edited) =
+                let (hook_response, edited) =
                     self.completion_hook(state, hooks, |hooks, editor| {
-                        glob_complete_bytes(original_word, hooks, utf8_locale, editor)
+                        glob_expand_matches(original_word, hooks, editor)
                     })?;
                 if edited {
                     return Ok(None);
                 }
-                if let Some(response) = glob_response {
+                if let Some(response) = hook_response {
                     response
+                } else if let Some(enumerated) = glob_enumerate(original_word, utf8_locale) {
+                    enumerated
                 } else {
                     return Ok(self
                         .filename_lookup(

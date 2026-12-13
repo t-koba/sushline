@@ -1393,6 +1393,44 @@ fn glob_expand_none_with_edit_cancels_insertion() {
 }
 
 #[test]
+fn glob_expand_failed_undo_still_expands() {
+    struct UndoOnlyGlobHook;
+    impl Hooks for UndoOnlyGlobHook {
+        fn glob_expand(
+            &mut self,
+            _pattern: &[u8],
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<Vec<u8>>> {
+            editor.undo();
+            None
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("matched"), "").unwrap();
+    let pattern = format!("{}/*", dir.path().display());
+    let mut history = History::new();
+    history.push(&pattern);
+    // Recall the pattern from history so the draft carries an empty undo
+    // list: typing the pattern would leave a pending undo entry that a
+    // queued undo could actually consume.
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"\x10".to_vec()),
+        TerminalEvent::Bytes(vec![0x18, b'*']),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, history);
+    let mut hooks = UndoOnlyGlobHook;
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    let expected = format!("{}/matched", dir.path().display()).into_bytes();
+    assert_eq!(
+        result,
+        ReadlineResult::Line(expected),
+        "a queued undo that cannot edit the draft must not suppress glob enumeration"
+    );
+}
+
+#[test]
 fn quote_completion_edit_cancels_insertion() {
     struct EditingQuoteHook {
         edited: bool,

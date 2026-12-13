@@ -1476,3 +1476,182 @@ fn windows_paths_complete_repeatedly_through_editor_with_shell_escapes() {
         }
     }
 }
+
+#[test]
+fn windows_paths_honor_application_completion_boundaries_through_editor() {
+    use crate::completion::{CompletionCandidate, CompletionContext, CompletionWordScope};
+
+    /// Custom boundaries on a Windows-path line: `@`/space breaks, `^`
+    /// delimiters, an `@` special prefix, and a `~`-quoted space. Every probe
+    /// runs through production hook batches in [`Editor::completion_edit`].
+    #[derive(Default)]
+    struct Boundaries {
+        application: Option<CompletionContext>,
+        filename: Option<CompletionContext>,
+    }
+
+    impl Hooks for Boundaries {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            Some(b" @".to_vec())
+        }
+
+        fn completion_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            Some(b"^".to_vec())
+        }
+
+        fn completion_special_prefixes(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            Some(b"@".to_vec())
+        }
+
+        fn completion_word_break_is_quoted(
+            &mut self,
+            line: &[u8],
+            byte_index: usize,
+            _editor: &mut HookEditor<'_>,
+        ) -> bool {
+            line.get(byte_index) == Some(&b' ') && byte_index > 0 && line[byte_index - 1] == b'~'
+        }
+
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            match scope {
+                CompletionWordScope::Application => self.application = Some(context.clone()),
+                CompletionWordScope::Filename => self.filename = Some(context.clone()),
+            }
+            None
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            _editor: &mut HookEditor<'_>,
+        ) {
+            candidates.clear();
+        }
+    }
+
+    let input = br"run @^C:\dir two^~ fix";
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(input.to_vec()),
+        TerminalEvent::Bytes(b"\t\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    assert!(line.load_inputrc_str("\"\\C-i\": complete").is_ok());
+    let mut hooks = Boundaries::default();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(input.to_vec()));
+    let application = hooks.application.expect("application completion context");
+    // The `~`-quoted space must not split the word, the `^` delimiters
+    // protect the inner space, and the `@` break stays as a special prefix.
+    assert_eq!(
+        (application.word_start, application.word_end),
+        (4, input.len())
+    );
+    assert_eq!(application.word, br"@^C:dir two^~ fix");
+    assert_eq!(
+        (application.quote_character, application.found_quote),
+        (None, false)
+    );
+    #[cfg(windows)]
+    {
+        let filename = hooks.filename.expect("filename completion context");
+        assert_eq!((filename.word_start, filename.word_end), (4, input.len()));
+        assert_eq!(filename.word, br"@^C:\dir two^~ fix");
+    }
+    #[cfg(not(windows))]
+    {
+        // Identical scopes share one dequote: the filename scope only
+        // re-dequotes when its context differs from the application one.
+        assert!(hooks.filename.is_none());
+    }
+}
+
+#[test]
+fn windows_paths_keep_escaped_leading_component_bytes_through_editor() {
+    use crate::completion::{CompletionCandidate, CompletionContext, CompletionWordScope};
+
+    /// Default-ish boundaries with `&` added, so the escaped separators in
+    /// these Windows-path lines split the generic word while the native
+    /// filename bound stays at the drive prefix.
+    #[derive(Default)]
+    struct EscapedBounds {
+        application: Option<CompletionContext>,
+        filename: Option<CompletionContext>,
+    }
+
+    impl Hooks for EscapedBounds {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            Some(b" \t\n&".to_vec())
+        }
+
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            match scope {
+                CompletionWordScope::Application => self.application = Some(context.clone()),
+                CompletionWordScope::Filename => self.filename = Some(context.clone()),
+            }
+            None
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            _context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            _editor: &mut HookEditor<'_>,
+        ) {
+            candidates.clear();
+        }
+    }
+
+    for (input, expected_word, expected_filename) in [
+        (
+            br"run C:\dir\\ space\\child".as_slice(),
+            br"space\child".as_slice(),
+            br"C:\dir\ space\\child".as_slice(),
+        ),
+        (
+            br"run C:\dir\\&break\child".as_slice(),
+            br"breakchild".as_slice(),
+            br"C:\dir\&break\child".as_slice(),
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(input.to_vec()),
+            TerminalEvent::Bytes(b"\t\r".to_vec()),
+        ]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        assert!(line.load_inputrc_str("\"\\C-i\": complete").is_ok());
+        let mut hooks = EscapedBounds::default();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(result, ReadlineResult::Line(input.to_vec()));
+        let application = hooks.application.expect("application completion context");
+        assert_eq!(application.word_end, input.len());
+        assert_eq!(application.word, expected_word);
+        assert!(
+            application.word_start > 4,
+            "generic word must split past the drive prefix"
+        );
+        #[cfg(windows)]
+        {
+            let filename = hooks.filename.expect("filename completion context");
+            assert_eq!((filename.word_start, filename.word_end), (4, input.len()));
+            assert_eq!(filename.word, expected_filename);
+        }
+        #[cfg(not(windows))]
+        {
+            // Identical scopes share one dequote: the filename scope only
+            // re-dequotes when its context differs from the application one.
+            assert!(hooks.filename.is_none());
+            let _ = expected_filename;
+        }
+    }
+}

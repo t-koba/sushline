@@ -726,10 +726,11 @@ impl HookOperation {
     /// Whether replay counts this operation as an explicit draft edit.
     ///
     /// Mirrors [`crate::command::Editor::apply_hook_operation`]: insert,
-    /// explicit apply, group, undo and a resolved named invocation edit the
-    /// draft, while undo-history registration and the bell do not.
+    /// explicit apply, group, undo and a named invocation count as explicit
+    /// before replay, while undo-history registration and the bell do not.
     /// Live reads decide from the replay outcome, since a queued undo on an
-    /// empty undo list reports unedited; retained for detached/test probes.
+    /// empty undo list — or a named invocation with no draft or point
+    /// change — reports unedited; retained for detached/test probes.
     #[allow(dead_code)]
     pub(crate) fn is_explicit_edit(&self) -> bool {
         match self {

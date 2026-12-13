@@ -359,16 +359,15 @@ where
                 state.search.quoted_pending = false;
                 self.restore_isearch_line_for_editing(state, &mut search, false);
             }
-            // An ESC with more input in this batch starts a key sequence,
-            // not the name a pending vi mark, register, or character search
-            // is waiting for. Consuming only the ESC there would redispatch
-            // the sequence tail as independent commands -- potentially
-            // destructive ones such as vi `C`. Drop the pending name
-            // command and let the ESC assemble into its sequence through
-            // ordinary dispatch. A lone ESC at a batch end keeps the
-            // ordinary pending-name handling.
+            // An ESC while a vi mark, register, or character search waits
+            // for its name starts a key sequence, not that name -- whether
+            // the sequence tail is in this batch or a later read splits it
+            // there. Consuming only the ESC would redispatch the tail as
+            // independent commands, potentially destructive ones such as
+            // vi `C`. Drop the pending name command and let the ESC go
+            // through ordinary dispatch, where pending-key handling arms
+            // the key-sequence timeout for a standalone ESC.
             if byte == b"\x1b"
-                && !rest.is_empty()
                 && (state.vi.pending_vi_mark.is_some()
                     || state.vi.pending_vi_register
                     || state.vi.pending_char_search.is_some())

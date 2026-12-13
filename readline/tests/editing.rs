@@ -3618,18 +3618,35 @@ fn vi_goto_mark_followed_by_arrow_key_keeps_line_intact() {
 }
 
 #[test]
-fn vi_set_mark_lone_escape_at_batch_end_keeps_invalid_mark_handling() {
-    // Fragmented delivery boundary: an ESC alone at the end of a batch is
-    // consumed as the (invalid) mark name, like GNU's ordinary handling,
-    // and the x in the next batch deletes the character under the point.
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"hello\x1bm\x1b".to_vec()),
-        TerminalEvent::Bytes(b"x\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    line.load_inputrc_str("set editing-mode vi").unwrap();
-    assert_eq!(
-        line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
-        ReadlineResult::Line(b"hell".to_vec())
-    );
+fn vi_pending_name_survives_arrow_split_at_a_read_boundary() {
+    // Fragmented delivery: ESC ends one terminal event and [C starts the
+    // next. The ESC arms as a partial key sequence instead of answering
+    // the pending name, so the arrow still dispatches whole for a set
+    // mark, a goto mark, a register, and a character search.
+    for events in [
+        vec![
+            TerminalEvent::Bytes(b"hello\x1bm\x1b".to_vec()),
+            TerminalEvent::Bytes(b"[C\r".to_vec()),
+        ],
+        vec![
+            TerminalEvent::Bytes(b"hello\x1bma0`\x1b".to_vec()),
+            TerminalEvent::Bytes(b"[C\r".to_vec()),
+        ],
+        vec![
+            TerminalEvent::Bytes(b"hello\x1b\"\x1b".to_vec()),
+            TerminalEvent::Bytes(b"[C\r".to_vec()),
+        ],
+        vec![
+            TerminalEvent::Bytes(b"hello\x1bf\x1b".to_vec()),
+            TerminalEvent::Bytes(b"[C\r".to_vec()),
+        ],
+    ] {
+        let terminal = MemoryTerminal::with_events(events);
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
+        line.load_inputrc_str("set editing-mode vi").unwrap();
+        assert_eq!(
+            line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
+            ReadlineResult::Line(b"hello".to_vec())
+        );
+    }
 }

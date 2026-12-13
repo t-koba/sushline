@@ -652,60 +652,237 @@ where
         if prefixes_edited {
             return Ok(None);
         }
-        let (edit, edit_edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            let state_ref = editor.state;
-            Self::build_completion_edit_from_inputs(
-                state_ref,
-                hooks,
-                editor,
-                vi_command,
-                quote_state.clone(),
-                &word_breaks,
-                quote_chars.as_deref(),
-                special_prefixes.as_deref().unwrap_or_default(),
-            )
-        })?;
-        Ok(if edit_edited { None } else { edit })
+        self.build_completion_edit_batched(
+            state,
+            hooks,
+            vi_command,
+            quote_state,
+            &word_breaks,
+            quote_chars.as_deref(),
+            special_prefixes.as_deref().unwrap_or_default(),
+        )
+    }
+
+    /// Backward word scan with every quoted-break probe in its own hook batch.
+    /// Returns `Ok(None)` when a probe batch edits the draft (the scan is
+    /// discarded like the pre-`ca2e7bd7` explicit-edit path); a no-op replay
+    /// keeps scanning. Shared by dynamic history and spell correction.
+    pub(crate) fn word_before_point_batched(
+        &mut self,
+        state: &mut EditorState,
+        hooks: &mut impl Hooks,
+        word_breaks: &[u8],
+    ) -> Result<Option<Vec<u8>>, ReadlineError> {
+        let line = state.buffer.as_bytes().to_vec();
+        let point = state.buffer.byte_point().min(line.len());
+        // Scan backwards for the nearest unquoted break; quoted breaks are
+        // skipped. No unquoted break leaves the word starting at zero.
+        let mut word_start = 0usize;
+        let mut idx = point;
+        while idx > 0 {
+            idx -= 1;
+            let byte = line[idx];
+            if !byte.is_ascii() || !word_breaks.contains(&byte) {
+                continue;
+            }
+            let (quoted, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.completion_word_break_is_quoted(&line, idx, editor)
+            })?;
+            if edited {
+                return Ok(None);
+            }
+            if !quoted {
+                word_start = idx + 1;
+                break;
+            }
+        }
+        Ok(Some(line[word_start..point].to_vec()))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn build_completion_edit_from_inputs(
-        state: &EditorState,
+    fn build_completion_edit_batched(
+        &mut self,
+        state: &mut EditorState,
         hooks: &mut impl Hooks,
-        editor: &mut crate::HookEditor<'_>,
         vi_command: bool,
         quote_state: Option<crate::completion::CompletionQuoteState>,
         word_breaks: &[u8],
         quote_chars: Option<&[u8]>,
         special_prefixes: &[u8],
-    ) -> Option<CompletionEdit> {
-        // The word-boundary inputs above already ran in their own replay-gated
-        // batches. Only the per-position quoted-break probe still runs here:
-        // with a valid quote state it needs no hook, otherwise a queued no-op
-        // keeps calling the hook and only a replayed edit discards the word.
-        // A valid quote state takes precedence over this callback, so the
-        // predicate below only matters when no state applies.
-        let mut is_quoted = |line: &[u8], byte_index: usize| {
-            quote_state.as_ref().map_or_else(
-                || hooks.completion_word_break_is_quoted(line, byte_index, editor),
-                |quote_state| quote_state.is_quoted_at(byte_index),
-            )
+    ) -> Result<Option<CompletionEdit>, ReadlineError> {
+        // Every quoted-break probe runs in its own hook batch: after each
+        // probe batch, a replay that edited the draft stops the scan
+        // immediately (the edit is discarded like the pre-`ca2e7bd7` guard),
+        // while a no-op replay keeps scanning with the hook's answer.
+        let line = state.buffer.as_bytes().to_vec();
+        let point = state.buffer.byte_point().min(line.len());
+        let mut end = point;
+        let mut point_break_quoted: Option<bool> = None;
+        if vi_command
+            && let Some(&byte) = line.get(point)
+            && word_breaks.contains(&byte)
+        {
+            let quoted = if let Some(state) = quote_state.as_ref() {
+                state.is_quoted_at(point)
+            } else {
+                let (answer, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                    hooks.completion_word_break_is_quoted(&line, point, editor)
+                })?;
+                if edited {
+                    return Ok(None);
+                }
+                answer
+            };
+            point_break_quoted = Some(quoted);
+        }
+        if vi_command && point_break_quoted != Some(false) {
+            end = state.buffer.next_char_boundary(point).min(line.len());
+        }
+        let quote_chars_resolved = quote_chars.unwrap_or(b"'\"");
+        let raw_end = end.min(line.len());
+        let mut body_start = 0usize;
+        let mut quote: Option<u8> = None;
+        let mut idx = 0usize;
+        while idx < raw_end {
+            let byte = line[idx];
+            idx += 1;
+            match quote {
+                Some(active) if byte == active => quote = None,
+                _ if byte == b'\\'
+                    && quote != Some(b'\'')
+                    && (quote.is_some() || !quote_chars_resolved.contains(&byte)) =>
+                {
+                    if idx < raw_end {
+                        idx += 1;
+                    }
+                }
+                None if quote_chars_resolved.contains(&byte) => quote = Some(byte),
+                None if word_breaks.contains(&byte) => {
+                    let probe_index = idx - 1;
+                    let quoted = if probe_index == point {
+                        if let Some(cached) = point_break_quoted {
+                            cached
+                        } else if let Some(state) = quote_state.as_ref() {
+                            state.is_quoted_at(probe_index)
+                        } else {
+                            let (answer, edited) =
+                                self.completion_hook(state, hooks, |hooks, editor| {
+                                    hooks.completion_word_break_is_quoted(
+                                        &line,
+                                        probe_index,
+                                        editor,
+                                    )
+                                })?;
+                            if edited {
+                                return Ok(None);
+                            }
+                            answer
+                        }
+                    } else if let Some(state) = quote_state.as_ref() {
+                        state.is_quoted_at(probe_index)
+                    } else {
+                        let (answer, edited) =
+                            self.completion_hook(state, hooks, |hooks, editor| {
+                                hooks.completion_word_break_is_quoted(&line, probe_index, editor)
+                            })?;
+                        if edited {
+                            return Ok(None);
+                        }
+                        answer
+                    };
+                    if !quoted {
+                        body_start = idx;
+                    }
+                }
+                _ => {}
+            }
+        }
+        #[cfg(windows)]
+        let filename_prefix = {
+            let mut start = 0usize;
+            let mut quote: Option<u8> = None;
+            let mut idx = 0usize;
+            while idx < raw_end {
+                let byte = line[idx];
+                idx += 1;
+                match quote {
+                    Some(active) if byte == active => quote = None,
+                    _ if byte == b'\\'
+                        && quote != Some(b'\'')
+                        && (quote.is_some() || !quote_chars_resolved.contains(&byte)) =>
+                    {
+                        if line.get(idx).is_some_and(|&next| {
+                            quote.is_some()
+                                || crate::completion::quoting::native_filename_escape(next)
+                        }) {
+                            idx += 1;
+                        }
+                    }
+                    None if quote_chars_resolved.contains(&byte) => quote = Some(byte),
+                    None if word_breaks.contains(&byte) => {
+                        let probe_index = idx - 1;
+                        let quoted = if let Some(state) = quote_state.as_ref() {
+                            state.is_quoted_at(probe_index)
+                        } else {
+                            let (answer, edited) =
+                                self.completion_hook(state, hooks, |hooks, editor| {
+                                    hooks.completion_word_break_is_quoted(
+                                        &line,
+                                        probe_index,
+                                        editor,
+                                    )
+                                })?;
+                            if edited {
+                                return Ok(None);
+                            }
+                            answer
+                        };
+                        if !quoted {
+                            start = idx;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            crate::completion::quoting::retained_completion_prefix(&line, start, special_prefixes)
         };
-        let mut edit = completion_edit(
-            state,
-            word_breaks,
-            quote_chars,
+        let prefix = crate::completion::quoting::retained_completion_prefix(
+            &line,
+            body_start,
             special_prefixes,
-            vi_command,
-            &mut is_quoted,
         );
+        let start = prefix.start;
+        let ansi_c_quote = line
+            .get(body_start..end)
+            .is_some_and(|raw| raw.starts_with(b"$'"));
+        let (word_bytes, quote, found_quote) =
+            crate::completion::quoting::dequote_completion_prefix(&line, prefix, end, false);
+        let mut edit = CompletionEdit {
+            start,
+            body_start,
+            end,
+            word_bytes,
+            quote,
+            found_quote,
+            quoted_ranges: Vec::new(),
+            quote_override: None,
+            ansi_c_quote,
+            line: line.clone(),
+            point,
+            filename_segment: None,
+            builtin_filename_completion: false,
+            #[cfg(windows)]
+            filename_prefix,
+            #[cfg(windows)]
+            hook_word: None,
+        };
         if let Some(quote_state) = quote_state {
             edit.quote = quote_state.quote_character;
             edit.found_quote = quote_state.found_quote;
             edit.quoted_ranges = quote_state.quoted_ranges;
             edit.quote_override = Some((edit.quote, edit.found_quote));
         }
-        Some(edit)
+        Ok(Some(edit))
     }
 
     pub(super) fn filename_options(&self) -> FilenameOptions {

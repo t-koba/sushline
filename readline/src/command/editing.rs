@@ -570,23 +570,21 @@ where
             }
             "spell-correct-word" => {
                 state.record_undo();
-                let (word, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    let word_breaks = hooks
-                        .completion_word_breaks(editor)
-                        .unwrap_or_else(|| b" \t\n".to_vec());
-                    let state_ref = editor.state;
-                    // A queued no-op replays as unedited, so keep consulting the
-                    // hook; only a replayed edit discards this word.
-                    let mut is_quoted = |line: &[u8], byte_index: usize| {
-                        hooks.completion_word_break_is_quoted(line, byte_index, editor)
-                    };
-                    state_ref
-                        .buffer
-                        .word_before_point_with_quoted_breaks(Some(&word_breaks), &mut is_quoted)
-                })?;
-                if edited {
+                // Fetch breaks in their own batch, then probe each break position
+                // in its own batch: a replayed edit discards this word, while
+                // a no-op replay keeps consulting the hook.
+                let (word_breaks, breaks_edited) =
+                    self.completion_hook(state, hooks, |hooks, editor| {
+                        hooks
+                            .completion_word_breaks(editor)
+                            .unwrap_or_else(|| b" \t\n".to_vec())
+                    })?;
+                if breaks_edited {
                     return Ok(EditorOutcome::Continue);
                 }
+                let Some(word) = self.word_before_point_batched(state, hooks, &word_breaks)? else {
+                    return Ok(EditorOutcome::Continue);
+                };
                 let end = state.buffer.point();
                 let start = end.saturating_sub(word.len());
                 let (corrected, edited) = self.completion_hook(state, hooks, |hooks, editor| {

@@ -7,7 +7,7 @@ use crate::state::EditorState;
 #[derive(Clone, Debug)]
 pub(crate) struct CompletionEdit {
     pub(crate) start: usize,
-    body_start: usize,
+    pub(super) body_start: usize,
     pub(crate) end: usize,
     pub(crate) word_bytes: Vec<u8>,
     pub(crate) quote: Option<char>,
@@ -22,7 +22,7 @@ pub(crate) struct CompletionEdit {
     pub(super) filename_segment: Option<FilenameSegment>,
     pub(super) builtin_filename_completion: bool,
     #[cfg(windows)]
-    filename_prefix: Range<usize>,
+    pub(super) filename_prefix: Range<usize>,
     // Native bounds apply only after callbacks decline. Retain their original
     // word for quote hooks, whose returned spelling still replaces that word.
     #[cfg(windows)]
@@ -134,6 +134,7 @@ fn contains_unescaped_double_quote(bytes: &[u8]) -> bool {
     false
 }
 
+#[allow(dead_code)]
 pub(super) fn completion_edit(
     state: &EditorState,
     break_chars: &[u8],
@@ -178,13 +179,17 @@ pub(super) fn completion_edit(
     }
 }
 
-fn retained_completion_prefix(line: &[u8], start: usize, special_prefixes: &[u8]) -> Range<usize> {
+pub(super) fn retained_completion_prefix(
+    line: &[u8],
+    start: usize,
+    special_prefixes: &[u8],
+) -> Range<usize> {
     // A nonzero start is always immediately after an actual, unquoted break.
     let retain = start > 0 && special_prefixes.contains(&line[start - 1]);
     start - usize::from(retain)..start
 }
 
-fn dequote_completion_prefix(
+pub(super) fn dequote_completion_prefix(
     line: &[u8],
     prefix: Range<usize>,
     end: usize,
@@ -236,7 +241,7 @@ pub(super) fn filename_completion_context(
 // Use the same unquoted escape policy for native bounds and dequoting: a
 // separator before another separator is literal, so the latter can escape a
 // component's leading space or metacharacter. Never opt the global scanner in.
-fn native_filename_escape(next: u8) -> bool {
+pub(super) fn native_filename_escape(next: u8) -> bool {
     next.is_ascii_whitespace() || b"\"'`$!&|;<>()[]{}*?~#".contains(&next)
 }
 

@@ -8274,3 +8274,62 @@ fn completion_filter_edits_discard_matches_but_feedback_preserves_insertion() {
         assert!(!edit || !output.contains("az"), "{output:?}");
     }
 }
+
+#[test]
+fn completion_word_break_is_quoted_probe_edit_applies_once() {
+    struct ProbeEdits {
+        calls: usize,
+        completed: bool,
+    }
+
+    impl Hooks for ProbeEdits {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            Some(b" ".to_vec())
+        }
+
+        fn completion_word_break_is_quoted(
+            &mut self,
+            _line: &[u8],
+            _byte_index: usize,
+            editor: &mut HookEditor<'_>,
+        ) -> bool {
+            self.calls += 1;
+            editor.insert_text(b"X");
+            true
+        }
+
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.completed = true;
+            Some(CompletionResponse::default())
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"a b c".to_vec()),
+        TerminalEvent::Bytes(b"\t".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = ProbeEdits {
+        calls: 0,
+        completed: false,
+    };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(
+        result,
+        ReadlineResult::Line(b"a b cX".to_vec()),
+        "each quoted-break probe must replay in its own batch so the first edit stops the scan"
+    );
+    assert_eq!(
+        hooks.calls, 1,
+        "a replayed edit must stop further quoted-break probes"
+    );
+    assert!(
+        !hooks.completed,
+        "a probe edit must cancel completion before the provider runs"
+    );
+}

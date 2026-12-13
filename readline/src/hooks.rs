@@ -463,7 +463,9 @@ impl CommandEditor<'_> {
     /// order and normalizes acceptance and macro control outcomes to
     /// continuation; pair the invocation with [`Self::accept_line`] when
     /// acceptance is wanted. A resolved invocation counts as an explicit
-    /// draft edit, whether or not it changed the draft.
+    /// draft edit only when it actually changes the draft line bytes, point,
+    /// or mark; a no-op replay (for example `forward-char` at end of line)
+    /// reports unedited.
     ///
     /// Returns true when `name` resolved to a built-in command and the
     /// invocation was queued. Unknown names, including application-command
@@ -953,8 +955,9 @@ impl<'a> HookEditor<'a> {
     /// order and normalizes acceptance and macro control outcomes to
     /// continuation (`StartupEditor` has no accept operation; `EventEditor`
     /// accepts through [`EventEditor::accept_line`]). A resolved invocation
-    /// counts as an explicit draft edit, whether or not it changed the
-    /// draft.
+    /// counts as an explicit draft edit only when it actually changes the
+    /// draft line bytes, point, or mark; a no-op replay (for example
+    /// `forward-char` at end of line) reports unedited.
     ///
     /// Returns true when `name` resolved to a built-in command and the
     /// invocation was queued. Unknown names, including application-command

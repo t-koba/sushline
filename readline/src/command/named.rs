@@ -191,8 +191,22 @@ where
 {
     /// Replay a hook-queued built-in invocation: deliver `count` as the
     /// command's explicit numeric argument and dispatch without consulting
-    /// keymap bindings. Returns whether the invocation counted as an
-    /// explicit draft edit.
+    /// keymap bindings. Returns whether the invocation visibly edited the
+    /// draft.
+    ///
+    /// An invocation counts as an edit exactly when it changes the draft
+    /// line bytes, the byte point, or the mark. The mark is included
+    /// because mark-setting commands (`set-mark`,
+    /// `exchange-point-and-mark`, and their vi counterparts) change
+    /// dispatch state through `state.mark` just as cheaply as a point move,
+    /// and `HookEditor::apply_edit` likewise treats a mark-only change as
+    /// an edit. Everything else the dispatch may touch is ignored:
+    /// undo-group registration without a byte change, kill-ring and yank
+    /// state, the bell, numeric-argument consumption, display and
+    /// completion bookkeeping, search state, and normalized
+    /// acceptance/macro outcomes. A net no-op (for example `forward-char`
+    /// at end of line, or `backward-char` with a zero count) therefore
+    /// replays as unedited even when it rings the bell.
     pub(crate) fn apply_invoked_named_command(
         &mut self,
         state: &mut EditorState,
@@ -217,7 +231,12 @@ where
         // command's draft, display and undo effects in order and normalizes
         // acceptance and macro unwinding to continuation. Hooks that want
         // acceptance pair the invocation with their own accept operation.
+        let before_bytes = state.buffer.as_bytes().to_vec();
+        let before_point = state.buffer.point();
+        let before_mark = state.mark;
         let _ = self.apply_named_command(state, command, b"", b"", hooks)?;
-        Ok(true)
+        Ok(state.buffer.as_bytes() != before_bytes.as_slice()
+            || state.buffer.point() != before_point
+            || state.mark != before_mark)
     }
 }

@@ -4517,6 +4517,118 @@ fn complete_into_braces_noop_undo_in_prefix_quote_keeps_candidates() {
 }
 
 #[test]
+fn complete_into_braces_noop_invoked_forward_char_in_prefix_quote_keeps_candidates() {
+    struct NoopInvokedBracedQuoteHook {
+        quote_calls: usize,
+    }
+
+    impl Hooks for NoopInvokedBracedQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            // Point is already at the end of the recalled `al`, so this
+            // forward motion changes neither bytes nor point: replay must
+            // report unedited and the assembly must continue.
+            if self.quote_calls == 0 {
+                assert!(editor.invoke_named_command("forward-char", 1));
+            }
+            self.quote_calls += 1;
+            None
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"al".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = NoopInvokedBracedQuoteHook { quote_calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alp{ha,ine} ".to_vec()));
+    assert_eq!(
+        hooks.quote_calls, 3,
+        "a no-op invoked motion must not stop the braced assembly"
+    );
+}
+
+#[test]
+fn complete_into_braces_effective_invoked_backward_char_in_prefix_quote_cancels() {
+    struct EffectiveInvokedBracedQuoteHook {
+        quote_calls: usize,
+    }
+
+    impl Hooks for EffectiveInvokedBracedQuoteHook {
+        fn complete(
+            &mut self,
+            _request: CompletionRequest,
+            _editor: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..CompletionResponse::default()
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            _context: QuoteContext<'_>,
+            editor: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            // Point starts at the end of the recalled `al`, so moving back
+            // one character is a real point change: replay must report
+            // edited and stop the braced assembly.
+            if self.quote_calls == 0 {
+                assert!(editor.invoke_named_command("backward-char", 1));
+            }
+            self.quote_calls += 1;
+            None
+        }
+    }
+
+    let mut history = History::new();
+    history.push_bytes(b"al".to_vec());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = EffectiveInvokedBracedQuoteHook { quote_calls: 0 };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"al".to_vec()));
+    assert_eq!(
+        hooks.quote_calls, 1,
+        "an effective invoked motion must stop the braced assembly"
+    );
+}
+
+#[test]
 fn insert_completions_noop_undo_in_first_quote_keeps_all_candidates() {
     struct NoopUndoInsertQuoteHook {
         quote_calls: usize,

@@ -1655,3 +1655,184 @@ fn windows_paths_keep_escaped_leading_component_bytes_through_editor() {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_paths_select_builtin_filename_through_editor() {
+    use crate::completion::{CompletionCandidate, CompletionContext, CompletionWordScope};
+
+    /// Successful built-in filename selection through the production
+    /// assembly for escaped leading-component Windows paths (`\\ ` and
+    /// `\\&`). Restores the `windows_paths_bounds_keep_...` coverage that
+    /// the dequote-only test cannot see: the native replacement start
+    /// (via the accepted line), the native matching word, and the saved
+    /// generic application word reused by later quote hooks.
+    #[derive(Default)]
+    struct SelectObserve {
+        application: Option<CompletionContext>,
+        filename: Option<CompletionContext>,
+        filter: Option<CompletionContext>,
+        quote_word: Option<Vec<u8>>,
+        quote_start: Option<usize>,
+        quote_end: Option<usize>,
+        quote_value: Option<Vec<u8>>,
+    }
+
+    impl Hooks for SelectObserve {
+        fn completion_word_breaks(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
+            Some(b" \t\n&".to_vec())
+        }
+
+        fn dequote_completion_word(
+            &mut self,
+            context: &CompletionContext,
+            scope: CompletionWordScope,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            match scope {
+                CompletionWordScope::Application => self.application = Some(context.clone()),
+                CompletionWordScope::Filename => self.filename = Some(context.clone()),
+            }
+            None
+        }
+
+        fn filter_completion_candidates(
+            &mut self,
+            context: &CompletionContext,
+            _candidates: &mut Vec<CompletionCandidate>,
+            _editor: &mut HookEditor<'_>,
+        ) {
+            self.filter = Some(context.clone());
+        }
+
+        fn quote_completion(
+            &mut self,
+            context: crate::hooks::QuoteContext<'_>,
+            _editor: &mut crate::hooks::HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            self.quote_word = Some(context.word.to_vec());
+            self.quote_start = Some(context.word_start);
+            self.quote_end = Some(context.word_end);
+            self.quote_value = Some(context.value.to_vec());
+            None
+        }
+    }
+
+    // Same shell-significant escaping as the repeated-completion fixture:
+    // whitespace and shell metacharacters get a backslash, so a separator
+    // before an escaped leading byte yields `\\ ` / `\\&` in the typed line.
+    let escape = |bytes: &[u8]| {
+        let escape_closing_brackets = bytes.contains(&b'[');
+        let escape_brace_expansion = bytes.contains(&b'{');
+        let mut out = Vec::new();
+        for (index, byte) in bytes.iter().enumerate() {
+            let needs_escape = byte.is_ascii_whitespace()
+                || b"\"'`$!&|;<>()[*?{".contains(byte)
+                || (*byte == b']' && escape_closing_brackets)
+                || (escape_brace_expansion && matches!(*byte, b'}' | b','))
+                || (index == 0 && matches!(*byte, b'~' | b'#'));
+            if needs_escape {
+                out.push(b'\\');
+            }
+            out.push(*byte);
+        }
+        out
+    };
+
+    let dir = tempfile::tempdir().expect("create selection fixture");
+    let parent = dir.path().join("native space");
+    std::fs::create_dir(&parent).expect("create fixture parent");
+    for name in [" space-report.txt", "&break-report.txt"] {
+        std::fs::write(parent.join(name), b"").expect("create fixture file");
+    }
+    let parent_native = parent
+        .to_str()
+        .expect("UTF-8 fixture path")
+        .replace('/', "\\");
+
+    for (name, prefix) in [(" space-report.txt", " spa"), ("&break-report.txt", "&br")] {
+        let candidate_native = format!("{parent_native}\\{name}").into_bytes();
+        let expected_native_word = format!("{parent_native}\\{prefix}").into_bytes();
+        for command in ["complete", "complete-filename"] {
+            let mut typed = b"run ".to_vec();
+            typed.extend_from_slice(&escape(parent_native.as_bytes()));
+            typed.push(b'\\');
+            typed.extend_from_slice(&escape(prefix.as_bytes()));
+            let mut expected = b"run ".to_vec();
+            expected.extend_from_slice(&escape(&candidate_native));
+            expected.push(b' ');
+
+            let terminal = MemoryTerminal::with_events(vec![
+                TerminalEvent::Bytes(typed.clone()),
+                TerminalEvent::Bytes(b"\t\r".to_vec()),
+            ]);
+            let mut line = Editor::new(Config::default(), terminal, History::new());
+            assert!(
+                line.load_inputrc_str(&format!("\"\\C-i\": {command}"))
+                    .is_ok()
+            );
+            let mut hooks = SelectObserve::default();
+            let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+            assert_eq!(
+                result,
+                ReadlineResult::Line(expected.clone()),
+                "wrong completed line for {name} via {command}"
+            );
+
+            // The generic word splits past the drive prefix while the native
+            // filename bound stays at the `run ` prefix.
+            let application = hooks.application.expect("application completion context");
+            assert!(
+                application.word_start > 4,
+                "generic word must split past the drive prefix for {name} via {command}"
+            );
+            assert_eq!(application.word_end, typed.len());
+            let filename = hooks.filename.expect("filename completion context");
+            assert_eq!(
+                (filename.word_start, filename.word_end),
+                (4, typed.len()),
+                "native filename bound must stay at the drive prefix for {name} via {command}"
+            );
+            assert_eq!(
+                filename.word, expected_native_word,
+                "wrong native matching word for {name} via {command}"
+            );
+
+            // The later filter still sees the generic application word ...
+            let filter = hooks.filter.expect("filter completion context");
+            assert_eq!(
+                (filter.word_start, filter.word_end),
+                (application.word_start, application.word_end),
+                "filter must see the generic application word for {name} via {command}"
+            );
+            assert_eq!(
+                filter.word, application.word,
+                "filter must see the generic application word for {name} via {command}"
+            );
+            // ... and the quote hook reuses the saved generic word even
+            // though the replacement started at the native bound.
+            assert_eq!(
+                hooks.quote_word.as_deref(),
+                Some(application.word.as_slice()),
+                "quote hook must reuse the saved application word for {name} via {command}"
+            );
+            assert_eq!(
+                hooks.quote_start,
+                Some(application.word_start),
+                "quote hook must reuse the generic start for {name} via {command}"
+            );
+            assert_eq!(
+                hooks.quote_end,
+                Some(application.word_end),
+                "quote hook must reuse the generic end for {name} via {command}"
+            );
+            // The built-in lookup itself used the native spelling: the quoted
+            // value is the full native candidate, not the generic suffix.
+            assert_eq!(
+                hooks.quote_value.as_deref(),
+                Some(candidate_native.as_slice()),
+                "wrong built-in lookup value for {name} via {command}"
+            );
+        }
+    }
+}

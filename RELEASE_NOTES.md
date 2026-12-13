@@ -24,3 +24,4 @@
 - Readline: `HookEditor::bind_api_for_keymap` lets startup, event and completion hooks bind keys into a named keymap (including custom maps) during a read without changing the dispatch map, matching `CommandEditor`.
 - Readline: A signal reported by `check_signals` is now handled (including terminal-mode restoration and redelivery) even when redrawing the hook's queued edits fails; the redraw error is then returned, matching terminal-reported signals.
 - Readline: each read now starts history navigation and search at the newest entry (cursor reset at read start) instead of wherever the previous read left it, matching GNU `readline()`; embedders no longer need to reset the cursor between reads.
+- Stuffed input left over from an accepted line keeps its startup grace in the next read, so several queued lines accept across prompts like GNU.

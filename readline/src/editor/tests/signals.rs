@@ -449,6 +449,46 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
 }
 
 #[test]
+fn unconsumed_stuffed_input_keeps_startup_grace_for_next_read() {
+    use crate::{HookEditor, TimeoutEvent};
+
+    struct NoDeadlineExpiry {
+        expiries: usize,
+    }
+
+    impl Hooks for NoDeadlineExpiry {
+        fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
+            assert_eq!(kind, TimeoutEvent::ReadDeadline);
+            assert!(editor.snapshot().line.is_empty());
+            self.expiries += 1;
+        }
+    }
+
+    let start = Instant::now();
+    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    line.queue_input(b"x\ny\n");
+    let mut hooks = NoDeadlineExpiry { expiries: 0 };
+    // Both deadlines are already due, yet each stuffed line still accepts in
+    // order instead of timing out.
+    for expected in [b"x".as_slice(), b"y".as_slice()] {
+        assert_eq!(
+            line.read_line_with_timeout_and_clock(
+                Prompt::new(""),
+                Duration::ZERO,
+                &mut hooks,
+                || start,
+            )
+            .unwrap(),
+            ReadlineResult::Line(expected.to_vec())
+        );
+    }
+    assert_eq!(
+        hooks.expiries, 0,
+        "stuffed lines accept before the read deadline can expire"
+    );
+}
+
+#[test]
 fn blocking_grace_preserves_nested_tail_and_host_deadline_order() {
     use std::task::Poll;
 

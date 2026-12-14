@@ -43,8 +43,10 @@ if [ ! -f "$prefix/lib/libreadline.so" ] ||
    [ "$(cat "$source_marker" 2>/dev/null)" != "$source_identity" ]; then
   rm -f "$source_marker"
   # The runner ships without package lists; refresh them before installing
-  # the terminal-capability headers needed by the build.
-  sudo apt-get update
+  # the terminal-capability headers needed by the build. An unrelated
+  # third-party repository that no longer answers must not fail the refresh:
+  # the install below still requires the packages this build needs.
+  sudo apt-get update || true
   sudo apt-get install -y libncurses-dev
   gnu=https://ftp.gnu.org/gnu/readline
   tarball="readline-$READLINE_ORACLE_VERSION.tar.gz"

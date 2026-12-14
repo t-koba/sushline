@@ -285,7 +285,9 @@ jobs:
           # headers the build needs come with that release and the runner
           # image's own library is not installed here. The terminal-capability
           # library used by the pinned Readline build is still needed.
-          sudo apt-get update
+          # An unrelated third-party repository that no longer answers must
+          # not fail the refresh; the install still requires its packages.
+          sudo apt-get update || true
           sudo apt-get install -y libncurses-dev
           # The linkage the configuration names is the linkage the build
           # carries, so the configuration decides the flags the configure
@@ -356,7 +358,7 @@ jobs:
           # library is not the one the oracle host loads: the host carries
           # the pinned release, and the row's claim is the one that was
           # measured on the image's release.
-          sudo apt-get update
+          sudo apt-get update || true
           sudo apt-get install -y libreadline-dev
           # The probe writes its report and its captured streams under the
           # prefix it is given, so the same program runs against the

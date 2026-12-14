@@ -1222,9 +1222,10 @@ fn bind_vi_insert_filtered_matches_gnu_readline_oracle() {
         let bash = String::from_utf8_lossy(&output.stdout).into_owned();
         let mut line = editor();
         let mut bind = line.bind_api();
-        bind.apply_builtin_args(&["-m", "vi-insert"]).unwrap();
         let parts: Vec<&str> = query.split_whitespace().collect();
-        let sushline = bind.apply_builtin_args(&parts).unwrap();
+        let mut args = vec!["-m", "vi-insert"];
+        args.extend(parts);
+        let sushline = bind.apply_builtin_args(&args).unwrap();
         assert_eq!(sushline, bash, "{query}");
     }
 }
@@ -1346,4 +1347,54 @@ fn bind_keymap_canonical_names_match_gnu_readline_oracle() {
             "args {args:?}"
         );
     }
+
+    // `-m` is invocation-local in Bash: a later `bind -v` without `-m`
+    // reports the stored map again.
+    let bash = bash_oracle_command()
+        .args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            "bind -m vi-insert -v; bind -v",
+        ])
+        .output()
+        .expect("bash must be available for bind oracle tests");
+    assert!(
+        bash.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bash.stderr)
+    );
+    let bash_keymaps: Vec<String> = String::from_utf8_lossy(&bash.stdout)
+        .lines()
+        .filter(|line| line.starts_with("set keymap "))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        bash_keymaps,
+        vec!["set keymap vi-insert", "set keymap emacs"],
+        "bash sequential -m then plain -v"
+    );
+
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    let first = bind.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
+    let second = bind.apply_builtin_args(&["-v"]).unwrap();
+    let first_keymaps: Vec<String> = first
+        .lines()
+        .filter(|line| line.starts_with("set keymap "))
+        .map(ToString::to_string)
+        .collect();
+    let second_keymaps: Vec<String> = second
+        .lines()
+        .filter(|line| line.starts_with("set keymap "))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(first_keymaps, vec!["set keymap vi-insert"]);
+    assert_eq!(second_keymaps, vec!["set keymap emacs"]);
+    assert_eq!(
+        [first_keymaps, second_keymaps].concat(),
+        bash_keymaps,
+        "sequential -m then plain -v"
+    );
 }

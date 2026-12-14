@@ -70,6 +70,8 @@ pub struct BindApi<'a> {
     config: Config,
     target_map: KeyMapName,
     target_explicit: bool,
+    base_target: KeyMapName,
+    invocation_explicit: bool,
 }
 
 impl<'a> BindApi<'a> {
@@ -106,6 +108,7 @@ impl<'a> BindApi<'a> {
         persistent_search_match_index: Option<&'a mut Option<usize>>,
     ) -> Self {
         let target_map = keymap.current().clone();
+        let base_target = target_map.clone();
         Self {
             keymap,
             variables,
@@ -114,11 +117,14 @@ impl<'a> BindApi<'a> {
             config: config.clone(),
             target_map,
             target_explicit: false,
+            base_target,
+            invocation_explicit: false,
         }
     }
 
     pub(crate) fn with_target(mut self, map: KeyMapName) -> Self {
-        self.target_map = map;
+        self.target_map = map.clone();
+        self.base_target = map;
         self.target_explicit = true;
         self
     }
@@ -149,8 +155,10 @@ impl<'a> BindApi<'a> {
                 && let Some(map) = KeyMapName::parse(value)
             {
                 self.target_map = map.canonical();
+                self.base_target = self.target_map.clone();
             } else if name.eq_ignore_ascii_case("editing-mode") {
                 self.target_map = self.keymap.current_builtin();
+                self.base_target = self.target_map.clone();
             }
             return Ok(());
         }
@@ -191,6 +199,14 @@ impl<'a> BindApi<'a> {
 
     /// Apply builtin args.
     pub fn apply_builtin_args(&mut self, args: &[&str]) -> Result<String, BindError> {
+        self.target_map = self.base_target.clone();
+        self.invocation_explicit = false;
+        let result = self.apply_builtin_args_inner(args);
+        self.invocation_explicit = false;
+        result
+    }
+
+    fn apply_builtin_args_inner(&mut self, args: &[&str]) -> Result<String, BindError> {
         let mut show_l = false;
         let mut show_p = false;
         let mut show_cap_p = false;
@@ -286,7 +302,7 @@ impl<'a> BindApi<'a> {
                                     message: format!("`{value}': invalid keymap name"),
                                 })?;
                                 self.target_map = map;
-                                self.target_explicit = true;
+                                self.invocation_explicit = true;
                             }
                             'q' => query_name = Some(value),
                             'u' => deferred.push(Deferred::UnbindCommand(value)),
@@ -647,7 +663,7 @@ impl<'a> BindApi<'a> {
         let mut lines = Vec::new();
         for name in READLINE_VARIABLE_NAMES {
             if let Some(value) = self.variables.get(name) {
-                if *name == "keymap" && self.target_explicit {
+                if *name == "keymap" && (self.target_explicit || self.invocation_explicit) {
                     lines.push(format_variable(
                         name,
                         self.target_map.variable_name(),

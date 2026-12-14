@@ -480,9 +480,9 @@ fn bind_p_filtered_in_vi_insert_reports_not_bound() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    api.apply_builtin_args(&["-m", "vi-insert"]).unwrap();
     assert_eq!(
-        api.apply_builtin_args(&["-p", "abort"]).unwrap(),
+        api.apply_builtin_args(&["-m", "vi-insert", "-p", "abort"])
+            .unwrap(),
         "# abort (not bound)\n"
     );
 }
@@ -796,4 +796,59 @@ fn bind_rejected_set_keeps_explicit_keymap_target() {
         output.contains("\"\\C-o\""),
         "rejected set must not move the -m target: {output:?}"
     );
+}
+
+#[test]
+fn bind_m_option_is_invocation_local_for_variables() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+
+    let first = api.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
+    assert!(
+        first.lines().any(|line| line == "set keymap vi-insert"),
+        "{first:?}"
+    );
+    let second = api.apply_builtin_args(&["-v"]).unwrap();
+    let keymap_lines: Vec<&str> = second
+        .lines()
+        .filter(|line| line.starts_with("set keymap "))
+        .collect();
+    assert_eq!(keymap_lines, vec!["set keymap emacs"], "{second:?}");
+}
+
+#[test]
+fn bind_set_keymap_line_persists_as_base_target() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    api.apply_line("set keymap vi-insert").unwrap();
+    let output = api.apply_builtin_args(&["-v"]).unwrap();
+    assert!(
+        output.lines().any(|line| line == "set keymap vi-insert"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn bind_with_target_survives_later_m_invocation() {
+    use crate::keymap::KeyMapName;
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api =
+        BindApi::with_config(&mut keymap, &mut vars, &config).with_target(KeyMapName::ViInsert);
+    let via_m = api.apply_builtin_args(&["-m", "emacs", "-v"]).unwrap();
+    assert!(
+        via_m.lines().any(|line| line == "set keymap emacs"),
+        "{via_m:?}"
+    );
+    let restored = api.apply_builtin_args(&["-v"]).unwrap();
+    let keymap_lines: Vec<&str> = restored
+        .lines()
+        .filter(|line| line.starts_with("set keymap "))
+        .collect();
+    assert_eq!(keymap_lines, vec!["set keymap vi-insert"], "{restored:?}");
 }

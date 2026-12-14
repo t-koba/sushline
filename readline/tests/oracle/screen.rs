@@ -255,6 +255,9 @@ impl Screen {
         }
         if self.column + width == self.columns {
             self.wrap_pending = true;
+            // The cursor rests on the rightmost cell while the wrap is
+            // pending, including for a wide character ending at the margin.
+            self.column = self.columns - 1;
         } else {
             self.column += width;
         }
@@ -529,6 +532,21 @@ mod tests {
 
         screen.feed(b"\x1b[6D");
         assert_eq!(screen.cursor(), (0, 13));
+    }
+
+    #[test]
+    fn wide_character_at_margin_leaves_cursor_on_rightmost_cell() {
+        let mut screen = Screen::new(2, 4);
+        screen.feed("ab\u{4e2d}".as_bytes());
+        assert_eq!(screen.cursor(), (0, 3));
+
+        screen.feed(b"\x1b[D");
+        assert_eq!(screen.cursor(), (0, 2));
+
+        let mut screen = Screen::new(2, 4);
+        screen.feed("ab\u{4e2d}c".as_bytes());
+        assert_eq!(screen.rows_text(), ["ab\u{4e2d}", "c"]);
+        assert_eq!(screen.cursor(), (1, 1));
     }
 
     #[test]

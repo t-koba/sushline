@@ -1313,8 +1313,8 @@ fn ls_color_class_value_separator(value: &str) -> Option<usize> {
 /// digits (mod 256), any other `\c` is `c` itself, and a trailing lone `\`
 /// contributes nothing. Escapes decode to raw bytes, so adjacent escapes
 /// spelling valid UTF-8 decode to that text (e.g. `\xC3\xA9` yields `"\u{e9}"`);
-/// decoded bytes that do not form valid UTF-8 (only from isolated `\x80`-`\xFF`
-/// escapes) become U+FFFD because listing items are text. Ordinary chars pass
+/// decoded bytes are encoded losslessly (marker scheme) so emission reproduces
+/// them verbatim, including isolated `\x80`-`\xFF` bytes. Ordinary chars pass
 /// through as their UTF-8 bytes.
 pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
     if !value.contains('\\') {
@@ -1399,7 +1399,7 @@ pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
             }
         }
     }
-    Cow::Owned(String::from_utf8_lossy(&decoded).into_owned())
+    Cow::Owned(crate::buffer::bytes_lossless(&decoded))
 }
 
 fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -2332,21 +2332,19 @@ mod tests {
             ls_color_type_code(r"di=3\x411", "di").as_deref(),
             Some("3\u{11}")
         );
-        // Adjacent hex escapes spelling valid UTF-8 decode to that text;
-        // isolated non-UTF-8 bytes become U+FFFD because items are text.
-        assert_eq!(
-            ls_color_type_code(r"di=\xC3\xA9", "di").as_deref(),
-            Some("\u{e9}")
-        );
+        // Adjacent escapes spelling valid UTF-8 and isolated high bytes both
+        // round-trip verbatim through the lossless marker encoding.
         assert_eq!(
             ls_color_type_code(r"di=\xC3\xA9", "di")
                 .as_deref()
-                .map(str::as_bytes),
-            Some([0xc3, 0xa9].as_slice())
+                .map(crate::buffer::rendered_string_to_bytes),
+            Some(vec![0xc3, 0xa9])
         );
         assert_eq!(
-            ls_color_type_code(r"di=\xE9", "di").as_deref(),
-            Some("\u{fffd}")
+            ls_color_type_code(r"di=\xE9", "di")
+                .as_deref()
+                .map(crate::buffer::rendered_string_to_bytes),
+            Some(vec![0xe9])
         );
         // Octal consumes all following octal digits, value mod 256.
         assert_eq!(ls_color_type_code(r"di=\1011", "di").as_deref(), Some("\t"));

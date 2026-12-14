@@ -177,7 +177,7 @@ consult the filesystem. Both annotations keep the `@` marker, and a `Directory`
 target follows the same slash rules as `Symlink { to_directory: true }` and the
 same absent/empty `di` distinction.
 For non-suffix class values, the guarded GNU Readline 8.3 p6 listing fixture
-asserts that `di=31\:1` uses SGR `31:1` and still accepts `probe ./mat`. Class and suffix values decode the same GNU escape set measured on the host PTY: `\a \b \e \f \n \r \t \v \\ \' \" \?` map to single bytes, `\x` consumes all following hex digits (mod 256, zero digits yield NUL), octal `\0`-`\7` consumes all following octal digits (mod 256), any other `\c` is `c` itself, and a trailing lone `\` is dropped; suffix values decode identically (e.g. `*file=\x33\x31` uses SGR `31`). Decoded bytes that do not form valid UTF-8 (only from isolated `\x80`-`\xFF` escapes) are replaced, because listing items are text. For filesystem candidates
+asserts that `di=31\:1` uses SGR `31:1` and still accepts `probe ./mat`. Class and suffix values decode the same GNU escape set measured on the host PTY: `\a \b \e \f \n \r \t \v \\ \' \" \?` map to single bytes, `\x` consumes all following hex digits (mod 256, zero digits yield NUL), octal `\0`-`\7` consumes all following octal digits (mod 256), any other `\c` is `c` itself, and a trailing lone `\` is dropped; suffix values decode identically (e.g. `*file=\x33\x31` uses SGR `31`). Decoded bytes are emitted verbatim, including isolated `\x80`-`\xFF` escapes. For filesystem candidates
 classified as `fi`, a literal, case-sensitive
 `*suffix` entry takes precedence over `fi`; the last matching suffix wins.
 Suffix keys match filesystem bytes: unit tests cover `^G`, `\a`, and `\007`

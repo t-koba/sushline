@@ -11950,6 +11950,55 @@ fn bash_readline_and_sushline_display_ls_color_value_escapes() {
         accepted_line(&bash),
         "value-escape accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
     );
+
+    // Isolated high byte: a single `\\xE9` escape decodes to one raw byte
+    // that both terminals emit verbatim inside the directory SGR. `\\xE9`
+    // followed by `1` would greedily consume the `1` (value `0x91`), so the
+    // map keeps exactly one escape in `di` with `fi=34` alongside it.
+    {
+        let ls_colors = "di=\\xE9:fi=34";
+        let env = [("LS_COLORS", ls_colors)];
+        let bash_run = run_bash_readline_with_inputrc_file_and_env_in_dir_diagnostic(
+            typed.as_bytes(),
+            inputrc,
+            &env,
+            std::path::Path::new("/"),
+        );
+        let sushline_run = run_sushline_harness_with_inputrc_and_env_in_dir_diagnostic(
+            typed.as_bytes(),
+            inputrc,
+            &env,
+            std::path::Path::new("/"),
+        );
+        let needle: Vec<u8> = [
+            b"\x1b[".as_slice(),
+            &[0xe9],
+            b"m".as_slice(),
+            b"match-dir".as_slice(),
+        ]
+        .concat();
+        for (run, implementation) in [(&bash_run, "Bash"), (&sushline_run, "Sushline")] {
+            assert!(
+                run.transcript
+                    .windows(needle.len())
+                    .any(|window| window == needle.as_slice()),
+                "missing raw isolated-byte dir color for {implementation}, LS_COLORS={ls_colors:?}: {:?}",
+                String::from_utf8_lossy(&run.transcript),
+            );
+        }
+        let bash = String::from_utf8_lossy(&bash_run.transcript).into_owned();
+        let sushline = String::from_utf8_lossy(&sushline_run.transcript).into_owned();
+        assert_eq!(
+            visible_completion_listing_tokens(&sushline, &listing_prompt, 80),
+            visible_completion_listing_tokens(&bash, &listing_prompt, 80),
+            "isolated-byte listing parity, LS_COLORS={ls_colors:?}:\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "isolated-byte accepted line differs, LS_COLORS={ls_colors:?}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
 }
 
 #[cfg(unix)]

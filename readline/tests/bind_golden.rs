@@ -346,6 +346,106 @@ fn bind_p_descriptive_output_matches_gnu_readline_oracle() {
 }
 
 #[test]
+fn bind_p_reusable_output_matches_gnu_readline_oracle() {
+    for (name, bash_command, keymap) in [
+        ("emacs", "bind -p", None),
+        (
+            "emacs-standard",
+            "bind -m emacs-standard -p",
+            Some(KeyMapName::EmacsStandard),
+        ),
+        (
+            "emacs-meta",
+            "bind -m emacs-meta -p",
+            Some(KeyMapName::EmacsMeta),
+        ),
+        (
+            "emacs-ctlx",
+            "bind -m emacs-ctlx -p",
+            Some(KeyMapName::EmacsCtlx),
+        ),
+        (
+            "vi-command",
+            "bind -m vi-command -p",
+            Some(KeyMapName::ViCommand),
+        ),
+        (
+            "vi-insert",
+            "bind -m vi-insert -p",
+            Some(KeyMapName::ViInsert),
+        ),
+    ] {
+        let output = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-i", "-c", bash_command])
+            .output()
+            .expect("bash must be available for bind oracle tests");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bash = String::from_utf8_lossy(&output.stdout);
+
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        if let Some(keymap) = keymap {
+            bind.apply_builtin_args(&["-m", keymap.as_str()]).unwrap();
+        }
+        let sushline = bind.print(BindQuery::PrintReusable);
+
+        assert_eq!(sushline, bash, "{name} bind -p output differs");
+    }
+}
+
+#[test]
+fn bind_macro_and_application_print_order_matches_gnu_readline_oracle() {
+    // GNU orders keys by raw bytes in `bind -s`/`-S`/`-X` output too:
+    // \C-h (0x08) and \ea (0x1b 0x61) precede \C-? (0x7f), unlike the
+    // formatted spellings' textual order.
+    let bash = bash_oracle_command()
+        .args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            r#"bind '"\C-h": "AB"'; bind '"\C-?": "CD"'; bind '"\ea": "EF"'; bind -x '"\C-h": echo a'; bind -x '"\C-?": echo b'; bind -x '"\ea": echo c'; bind -s; echo ---S; bind -S; echo ---X; bind -X"#,
+        ])
+        .output()
+        .expect("bash must be available for bind oracle tests");
+    assert!(
+        bash.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bash.stderr)
+    );
+    let bash = String::from_utf8_lossy(&bash.stdout);
+
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    let sushline = bind
+        .apply_builtin_args(&[
+            r#""\C-h": "AB""#,
+            r#""\C-?": "CD""#,
+            r#""\ea": "EF""#,
+            "-x",
+            r#""\C-h": echo a"#,
+            "-x",
+            r#""\C-?": echo b"#,
+            "-x",
+            r#""\ea": echo c"#,
+        ])
+        .unwrap();
+    assert_eq!(sushline, "");
+    let sushline = format!(
+        "{}---S\n{}---X\n{}",
+        bind.print(BindQuery::PrintMacrosReusable),
+        bind.print(BindQuery::PrintMacros),
+        bind.print(BindQuery::PrintApplicationCommandsReusable),
+    );
+
+    assert_eq!(sushline, bash);
+}
+
+#[test]
 fn bind_reusable_default_key_lines_match_gnu_readline_oracle() {
     let output = bash_oracle_command()
         .args(["--noprofile", "--norc", "-i", "-c", "bind -p"])
@@ -815,8 +915,9 @@ fn bind_nonreusable_macro_rendering_matches_bash_for_escaped_keys_and_payloads()
     let submap_reusable = bind
         .apply_builtin_args(&["-m", "emacs-meta", "-s"])
         .unwrap();
-    let mut reusable_lines = specs.map(str::to_owned).to_vec();
-    reusable_lines.sort();
+    // GNU `bind -s` orders keys by raw bytes: \C-a (0x01), \C-xa (0x18 0x61),
+    // \" (0x22), \\ (0x5c), a (0x61), m (0x6d) -- not by formatted text.
+    let reusable_lines = [specs[1], specs[2], specs[3], specs[4], specs[0], specs[5]];
     assert_eq!(reusable, reusable_lines.join("\n") + "\n");
 
     let rust = format!(

@@ -373,39 +373,42 @@ impl<'a> BindApi<'a> {
         for (seq, binding) in self.keymap.iter_map(&self.target_map) {
             match binding {
                 KeyBinding::Command(command) if filter.is_none_or(|f| f == *command) => {
-                    lines.push(format!("{}: {}", seq.display_inputrc(), command.as_str()));
+                    lines.push((
+                        seq.clone(),
+                        format!("{}: {}", seq.display_inputrc(), command.as_str()),
+                    ));
                 }
                 KeyBinding::NamedCommand(command)
                     if filter.is_none()
                         && (command != SUSHLINE_VI_REGISTER_COMMAND
                             || self.vi_registers_enabled()) =>
                 {
-                    lines.push(format!("{}: {command}", seq.display_inputrc()));
+                    lines.push((seq.clone(), format!("{}: {command}", seq.display_inputrc())));
                 }
                 KeyBinding::ApplicationCommand(command) if filter.is_none() => {
-                    lines.push(format!(
-                        "{}: \"{}\"",
-                        seq.display_inputrc(),
-                        escape(command)
+                    lines.push((
+                        seq.clone(),
+                        format!("{}: \"{}\"", seq.display_inputrc(), escape(command)),
                     ));
                 }
                 _ => {}
             }
         }
-        lines.sort();
+        // GNU lists keys in raw-byte order, not formatted-text order.
+        lines.sort_by(|left, right| left.0.cmp(&right.0));
+        let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
         lines.join("\n") + optional_newline(!lines.is_empty())
     }
 
     fn print_reusable_keymap(&self) -> String {
         let mut lines = Vec::new();
         for command in bind_function_names(self.vi_registers_enabled()) {
-            let mut bindings = self
+            let mut sequences = self
                 .keymap
-                .bindings_for_command_name_in_map(&self.target_map, command)
-                .into_iter()
-                .map(|seq| seq.display_inputrc())
-                .collect::<Vec<_>>();
-            bindings.sort();
+                .bindings_for_command_name_in_map(&self.target_map, command);
+            sequences.sort();
+            sequences.dedup();
+            let bindings: Vec<String> = sequences.iter().map(|seq| seq.display_inputrc()).collect();
             if bindings.is_empty() {
                 lines.push(format!("# {command} (not bound)"));
             } else {
@@ -432,7 +435,8 @@ impl<'a> BindApi<'a> {
                 _ => {}
             }
         }
-        lines.join("\n") + "\n"
+        // GNU `bind -p` begins its full listing with a blank line.
+        format!("\n{}\n", lines.join("\n"))
     }
 
     fn print_functions(&self) -> String {
@@ -523,13 +527,8 @@ impl<'a> BindApi<'a> {
                 }
             }
         }
-        if reusable {
-            // Reusable inputrc lines retain their established textual ordering.
-            lines.sort_by(|left, right| left.1.cmp(&right.1));
-        } else {
-            // `bind -S` orders unquoted key spellings by their underlying bytes.
-            lines.sort_by(|left, right| left.0.cmp(&right.0));
-        }
+        // Both `bind -s` and `bind -S` order keys by their underlying bytes.
+        lines.sort_by(|left, right| left.0.cmp(&right.0));
         let mut lines = lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>();
         lines.extend(fallback.map(|(_, line)| line));
         lines.join("\n") + optional_newline(!lines.is_empty())
@@ -539,18 +538,17 @@ impl<'a> BindApi<'a> {
         let mut lines = Vec::new();
         for (seq, binding) in self.keymap.iter_map(&self.target_map) {
             if let KeyBinding::ApplicationCommand(command) = binding {
-                if reusable {
-                    lines.push(format!("{} \"{}\"", seq.display_inputrc(), escape(command)));
+                let line = if reusable {
+                    format!("{} \"{}\"", seq.display_inputrc(), escape(command))
                 } else {
-                    lines.push(format!(
-                        "{} executes `{}`",
-                        seq.display_inputrc(),
-                        escape(command)
-                    ));
-                }
+                    format!("{} executes `{}`", seq.display_inputrc(), escape(command))
+                };
+                lines.push((seq.clone(), line));
             }
         }
-        lines.sort();
+        // GNU lists keys in raw-byte order, not formatted-text order.
+        lines.sort_by(|left, right| left.0.cmp(&right.0));
+        let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
         lines.join("\n") + optional_newline(!lines.is_empty())
     }
 }

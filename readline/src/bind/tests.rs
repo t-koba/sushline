@@ -373,3 +373,53 @@ fn bind_function_lines_list_keys_in_byte_order_and_truncate_after_five() {
         "abort can be found on \"\\C-a\", \"\\C-g\", \"\\C-x\\C-g\", \"\\C-z\", \"\\e\\C-g\", ..."
     ));
 }
+
+#[test]
+fn bind_print_modes_list_keys_in_raw_byte_order() {
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+
+    // Full `bind -p` begins with a blank line and orders each function's
+    // keys by raw bytes: \C-h (0x08) before \C-? (0x7f).
+    let printed = api.print(BindQuery::PrintReusable);
+    assert!(printed.starts_with("\n\"\\C-g\": abort\n"), "{printed:.40}");
+    let h = printed.find("\"\\C-h\": backward-delete-char").unwrap();
+    let q = printed.find("\"\\C-?\": backward-delete-char").unwrap();
+    assert!(h < q, "raw-byte order expected:\n{printed}");
+
+    // Macros: both forms order by underlying bytes (\C-h, \ea, \C-?).
+    api.apply_line("\"\\C-h\": \"AB\"").unwrap();
+    api.apply_line("\"\\C-?\": \"CD\"").unwrap();
+    api.apply_line("\"\\ea\": \"EF\"").unwrap();
+    assert_eq!(
+        api.print(BindQuery::PrintMacrosReusable),
+        "\"\\C-h\": \"AB\"\n\"\\ea\": \"EF\"\n\"\\C-?\": \"CD\"\n"
+    );
+    assert_eq!(
+        api.print(BindQuery::PrintMacros),
+        "\\C-h outputs AB\n\\ea outputs EF\n\\C-? outputs CD\n"
+    );
+
+    // Application commands: both forms order by underlying bytes.
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    api.apply_builtin_args(&[
+        "-x",
+        "\"\\C-h\": echo a",
+        "-x",
+        "\"\\C-?\": echo b",
+        "-x",
+        "\"\\ea\": echo c",
+    ])
+    .unwrap();
+    assert_eq!(
+        api.print(BindQuery::PrintApplicationCommandsReusable),
+        "\"\\C-h\" \"echo a\"\n\"\\ea\" \"echo c\"\n\"\\C-?\" \"echo b\"\n"
+    );
+    assert_eq!(
+        api.print(BindQuery::PrintApplicationCommands),
+        "\"\\C-h\" executes `echo a`\n\"\\ea\" executes `echo c`\n\"\\C-?\" executes `echo b`\n"
+    );
+}

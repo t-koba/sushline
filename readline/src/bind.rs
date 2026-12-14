@@ -203,6 +203,7 @@ impl<'a> BindApi<'a> {
         self.invocation_explicit = false;
         let result = self.apply_builtin_args_inner(args);
         self.invocation_explicit = false;
+        self.target_map = self.base_target.clone();
         result
     }
 

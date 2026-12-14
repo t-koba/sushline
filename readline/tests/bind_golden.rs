@@ -336,10 +336,12 @@ fn bind_p_descriptive_output_matches_gnu_readline_oracle() {
 
         let mut line = editor();
         let mut bind = line.bind_api();
-        if let Some(keymap) = keymap {
-            bind.apply_builtin_args(&["-m", keymap.as_str()]).unwrap();
-        }
-        let sushline = bind.print(BindQuery::PrintFunctions);
+        let sushline = if let Some(keymap) = keymap {
+            bind.apply_builtin_args(&["-m", keymap.as_str(), "-P"])
+                .unwrap()
+        } else {
+            bind.print(BindQuery::PrintFunctions)
+        };
 
         assert_eq!(sushline, bash, "{name} bind -P output differs");
     }
@@ -388,10 +390,12 @@ fn bind_p_reusable_output_matches_gnu_readline_oracle() {
 
         let mut line = editor();
         let mut bind = line.bind_api();
-        if let Some(keymap) = keymap {
-            bind.apply_builtin_args(&["-m", keymap.as_str()]).unwrap();
-        }
-        let sushline = bind.print(BindQuery::PrintReusable);
+        let sushline = if let Some(keymap) = keymap {
+            bind.apply_builtin_args(&["-m", keymap.as_str(), "-p"])
+                .unwrap()
+        } else {
+            bind.print(BindQuery::PrintReusable)
+        };
 
         assert_eq!(sushline, bash, "{name} bind -p output differs");
     }
@@ -517,10 +521,12 @@ fn bind_default_keymap_binding_lines_match_gnu_readline_oracle() {
 
         let mut line = editor();
         let mut bind = line.bind_api();
-        if let Some(keymap) = keymap {
-            bind.apply_builtin_args(&["-m", keymap.as_str()]).unwrap();
-        }
-        let sushline = bind.print(BindQuery::PrintReusable);
+        let sushline = if let Some(keymap) = keymap {
+            bind.apply_builtin_args(&["-m", keymap.as_str(), "-p"])
+                .unwrap()
+        } else {
+            bind.print(BindQuery::PrintReusable)
+        };
 
         assert_eq!(
             default_binding_lines(&sushline),
@@ -545,9 +551,9 @@ fn bind_vi_command_default_key_lines_match_gnu_readline_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
-    bind.apply_builtin_args(&["-m", KeyMapName::ViCommand.as_str()])
+    let sushline = bind
+        .apply_builtin_args(&["-m", KeyMapName::ViCommand.as_str(), "-p"])
         .unwrap();
-    let sushline = bind.print(BindQuery::PrintReusable);
 
     for line in [
         r#""\C-d": vi-eof-maybe"#,
@@ -603,9 +609,9 @@ fn bind_vi_insert_default_key_lines_match_gnu_readline_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
-    bind.apply_builtin_args(&["-m", KeyMapName::ViInsert.as_str()])
+    let sushline = bind
+        .apply_builtin_args(&["-m", KeyMapName::ViInsert.as_str(), "-p"])
         .unwrap();
-    let sushline = bind.print(BindQuery::PrintReusable);
 
     for line in [
         r#""\C-d": vi-eof-maybe"#,
@@ -1081,7 +1087,7 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
         let mut rust = bind
             .apply_builtin_args(&["-m", map, "-q", "abort"])
             .unwrap();
-        let printed = bind.print(BindQuery::PrintFunctions);
+        let printed = bind.apply_builtin_args(&["-m", map, "-P"]).unwrap();
         rust.push_str(
             printed
                 .lines()

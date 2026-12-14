@@ -6,7 +6,8 @@
 //! runs them.
 
 use readline::{
-    BindQuery, Config, EditCommand, Editor, History, InputrcPath, KeyBinding, KeySequence, Terminal,
+    BindQuery, Config, EditCommand, Editor, History, InputrcPath, KeyBinding, KeyMapName,
+    KeySequence, Terminal,
 };
 
 fn editor() -> Editor<Terminal> {
@@ -221,23 +222,30 @@ fn every_readline_command_name_can_be_bound() {
 #[test]
 fn bind_can_unbind_keys_and_commands() {
     let mut line = editor();
-    let mut bind = line.bind_api();
+    {
+        let mut bind = line.bind_api();
+        assert!(bind.unbind_key("\"\\C-y\"").unwrap());
+    }
+    {
+        let mut bind = line.bind_api_for_keymap(&KeyMapName::ViInsert).unwrap();
+        assert!(bind.unbind_key("\"\\C-y\"").unwrap());
+    }
+    {
+        let mut bind = line.bind_api_for_keymap(&KeyMapName::ViCommand).unwrap();
+        assert!(bind.unbind_key("\"\\C-y\"").unwrap());
+        assert_eq!(
+            bind.print(BindQuery::QueryFunction("yank".to_string())),
+            "yank is not bound to any keys.\n"
+        );
+    }
 
-    assert!(bind.unbind_key("\"\\C-y\"").unwrap());
-    bind.apply_builtin_args(&["-m", "vi-insert"]).unwrap();
-    assert!(bind.unbind_key("\"\\C-y\"").unwrap());
-    bind.apply_builtin_args(&["-m", "vi-command"]).unwrap();
-    assert!(bind.unbind_key("\"\\C-y\"").unwrap());
-    assert_eq!(
-        bind.print(BindQuery::QueryFunction("yank".to_string())),
-        "yank is not bound to any keys.\n"
-    );
-
-    bind.apply_builtin_args(&["-m", "emacs"]).unwrap();
-    assert!(bind.unbind_command("yank-pop").unwrap() > 0);
-    assert_eq!(
-        bind.print(BindQuery::QueryFunction("yank-pop".to_string())),
-        "yank-pop is not bound to any keys.\n"
-    );
-    assert!(bind.unbind_command("not-a-command").is_err());
+    {
+        let mut bind = line.bind_api_for_keymap(&KeyMapName::Emacs).unwrap();
+        assert!(bind.unbind_command("yank-pop").unwrap() > 0);
+        assert_eq!(
+            bind.print(BindQuery::QueryFunction("yank-pop".to_string())),
+            "yank-pop is not bound to any keys.\n"
+        );
+        assert!(bind.unbind_command("not-a-command").is_err());
+    }
 }

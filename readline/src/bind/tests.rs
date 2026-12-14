@@ -234,22 +234,25 @@ fn bind_builtin_args_reject_compound_options_that_need_arguments() {
 
 #[test]
 fn bind_api_emacs_submap_queries_and_mutations_use_relative_sequences() {
+    use crate::keymap::KeyMapName;
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default())
+        .with_target(KeyMapName::EmacsMeta);
     api.apply_builtin_args(&["-m", "emacs-meta", r#""a": "META""#])
         .unwrap();
     assert_eq!(
         api.print(BindQuery::PrintMacrosReusable),
         "\"a\": \"META\"\n"
     );
+    api = api.with_target(KeyMapName::Emacs);
     api.apply_builtin_args(&["-m", "emacs", r#""\ea": "ROOT""#])
         .unwrap();
     assert_eq!(
         api.print(BindQuery::PrintMacrosReusable),
         "\"\\ea\": \"ROOT\"\n"
     );
-    api.apply_builtin_args(&["-m", "emacs-meta"]).unwrap();
+    api = api.with_target(KeyMapName::EmacsMeta);
     assert_eq!(
         api.print(BindQuery::PrintMacrosReusable),
         "\"a\": \"ROOT\"\n"
@@ -276,8 +279,9 @@ fn bind_api_emacs_submap_queries_and_mutations_use_relative_sequences() {
         api.print(BindQuery::PrintApplicationCommandsReusable),
         "\"z\" \"app\"\n"
     );
-    api.apply_builtin_args(&["-m", "emacs"]).unwrap();
+    api = api.with_target(KeyMapName::Emacs);
     assert!(api.unbind_application_command(r#""\ez""#).unwrap());
+    api = api.with_target(KeyMapName::EmacsCtlx);
     api.apply_builtin_args(&["-m", "emacs-ctlx", r#""a": "CTLX""#])
         .unwrap();
     assert_eq!(
@@ -286,6 +290,7 @@ fn bind_api_emacs_submap_queries_and_mutations_use_relative_sequences() {
     );
     api.apply_builtin_args(&["-m", "emacs", "-r", r#""\C-xa""#])
         .unwrap();
+    api = api.with_target(KeyMapName::Emacs);
     assert_eq!(api.print(BindQuery::PrintMacrosReusable), "");
 }
 
@@ -303,12 +308,13 @@ fn bind_unbound_query_period_does_not_change_function_listing() {
         let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
         api.apply_builtin_args(&["-m", map, "-u", "abort"]).unwrap();
         assert_eq!(
-            api.print(BindQuery::QueryFunction("abort".into())),
+            api.apply_builtin_args(&["-m", map, "-q", "abort"]).unwrap(),
             "abort is not bound to any keys.\n",
             "{map}"
         );
         assert_eq!(
-            api.print(BindQuery::PrintFunctions)
+            api.apply_builtin_args(&["-m", map, "-P"])
+                .unwrap()
                 .lines()
                 .find(|line| line.starts_with("abort ")),
             Some("abort is not bound to any keys"),
@@ -335,12 +341,12 @@ fn bind_submap_macro_formats_keep_ordinary_order_and_put_fallback_last() {
         ])
         .unwrap();
         assert_eq!(
-            api.print(BindQuery::PrintMacrosReusable),
+            api.apply_builtin_args(&["-m", map, "-s"]).unwrap(),
             "\"\\C-xa\": \"CHILD\"\n\"a\": \"FIRST\"\n\"z\": \"LAST\"\n\"\": \"ROOT\"\n",
             "{map}"
         );
         assert_eq!(
-            api.print(BindQuery::PrintMacros),
+            api.apply_builtin_args(&["-m", map, "-S"]).unwrap(),
             "\\C-xa outputs CHILD\na outputs FIRST\nz outputs LAST\n outputs ROOT\n",
             "{map}"
         );
@@ -851,4 +857,39 @@ fn bind_with_target_survives_later_m_invocation() {
         .filter(|line| line.starts_with("set keymap "))
         .collect();
     assert_eq!(keymap_lines, vec!["set keymap vi-insert"], "{restored:?}");
+}
+
+#[test]
+fn bind_m_target_does_not_leak_into_direct_operations() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+
+    api.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
+    api.apply_line("\"\\C-x\\C-z\": abort").unwrap();
+    let emacs_query = api.apply_builtin_args(&["-q", "abort"]).unwrap();
+    assert!(
+        emacs_query.contains("\\C-x\\C-z"),
+        "direct apply_line after -m must bind in the base map: {emacs_query:?}"
+    );
+    let vi_query = api
+        .apply_builtin_args(&["-m", "vi-insert", "-q", "abort"])
+        .unwrap();
+    assert!(
+        !vi_query.contains("\\C-x\\C-z"),
+        "the -m map must not receive the direct binding: {vi_query:?}"
+    );
+
+    // The restore also holds when the -m invocation exits with an error.
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    assert!(api.apply_builtin_args(&["-m", "vi-insert", "-z"]).is_err());
+    api.apply_line("\"\\C-x\\C-z\": abort").unwrap();
+    let emacs_query = api.apply_builtin_args(&["-q", "abort"]).unwrap();
+    assert!(
+        emacs_query.contains("\\C-x\\C-z"),
+        "error-exit -m must not leak either: {emacs_query:?}"
+    );
 }

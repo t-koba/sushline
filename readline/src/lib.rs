@@ -26,7 +26,8 @@ pub use buffer::{LineBuffer, WordStyle};
 pub use completion::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
     CompletionFileKind, CompletionOptions, CompletionPickerContext, CompletionQuoteState,
-    CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope, SymlinkTargetKind,
+    CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope,
+    MenuCompletionEntryResult, SymlinkTargetKind,
 };
 pub use config::{Config, EditingMode, InputrcPath};
 pub use editor::{

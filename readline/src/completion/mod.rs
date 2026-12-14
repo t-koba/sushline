@@ -9,6 +9,17 @@ mod insert;
 mod menu;
 pub(crate) mod quoting;
 
+/// Result of requesting one entry from a menu-completion generator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuCompletionEntryResult {
+    /// Use the ordinary completion providers and built-in fallback.
+    UseDefault,
+    /// Return this candidate for the current generator state.
+    Entry(Vec<u8>),
+    /// End the generated candidate list.
+    End,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// CompletionType.
 pub enum CompletionType {

@@ -5,7 +5,8 @@ use readline::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
     CompletionFileKind, CompletionOptions, CompletionPickerContext, CompletionQuoteState,
     CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope, Config, Editor,
-    History, HookEditor, Hooks, Prompt, QuoteContext, ReadlineResult, TerminalEvent, TerminalSize,
+    History, HookEditor, Hooks, MenuCompletionEntryResult, Prompt, QuoteContext, ReadlineResult,
+    TerminalEvent, TerminalSize,
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {
@@ -1784,6 +1785,146 @@ fn menu_complete_keeps_state_after_wrapping_to_common_prefix() {
     line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line("alpha ".as_bytes().to_vec()));
+}
+
+#[derive(Default)]
+struct MenuCompletionEntryHooks {
+    entries: Vec<Vec<u8>>,
+    calls: Vec<(Vec<u8>, usize)>,
+    delegate_to_default: bool,
+    application_response: Option<CompletionResponse>,
+}
+
+impl Hooks for MenuCompletionEntryHooks {
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
+        self.application_response.clone()
+    }
+
+    fn menu_completion_entry(
+        &mut self,
+        text: &[u8],
+        state: usize,
+        _: &mut HookEditor<'_>,
+    ) -> MenuCompletionEntryResult {
+        self.calls.push((text.to_vec(), state));
+        if state == 0 && self.delegate_to_default {
+            return MenuCompletionEntryResult::UseDefault;
+        }
+        self.entries.get(state).cloned().map_or(
+            MenuCompletionEntryResult::End,
+            MenuCompletionEntryResult::Entry,
+        )
+    }
+}
+
+#[test]
+fn menu_completion_entry_generates_candidates_once_for_saved_cycles() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"al".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(vec![0x10]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = MenuCompletionEntryHooks {
+        entries: [b"alfa".to_vec(), b"alpine".to_vec(), b"alps".to_vec()].into(),
+        ..Default::default()
+    };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": menu-complete\n\"\\C-p\": menu-complete-backward")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alps ".to_vec()));
+    assert_eq!(
+        hooks.calls,
+        [
+            (b"al".to_vec(), 0),
+            (b"al".to_vec(), 1),
+            (b"al".to_vec(), 2),
+            (b"al".to_vec(), 3),
+        ]
+    );
+}
+
+#[test]
+fn menu_completion_entry_use_default_keeps_filename_fallback() {
+    let directory = tempfile::tempdir().expect("completion fixture directory");
+    std::fs::write(directory.path().join("alpha"), b"").unwrap();
+    let prefix = format!("{}/al", directory.path().display());
+    let candidate = format!("{}/alpha ", directory.path().display());
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = MenuCompletionEntryHooks {
+        delegate_to_default: true,
+        ..Default::default()
+    };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(candidate.into_bytes()));
+    assert_eq!(hooks.calls, [(prefix.into_bytes(), 0)]);
+}
+
+#[test]
+fn menu_completion_entry_inserts_a_unique_candidate() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"on".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = MenuCompletionEntryHooks {
+        entries: vec![b"only".to_vec()],
+        ..Default::default()
+    };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"only ".to_vec()));
+    assert_eq!(hooks.calls, [(b"on".to_vec(), 0), (b"on".to_vec(), 1)]);
+}
+
+#[test]
+fn possible_completions_do_not_call_the_menu_entry_generator() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"al".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut hooks = MenuCompletionEntryHooks {
+        entries: vec![b"unexpected".to_vec()],
+        ..Default::default()
+    };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": possible-completions")
+        .unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"al".to_vec()));
+    assert!(hooks.calls.is_empty());
+}
+
+#[test]
+fn menu_completion_entry_is_bypassed_by_application_candidates() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let mut hooks = MenuCompletionEntryHooks {
+        entries: vec![b"custom".to_vec()],
+        application_response: Some(CompletionResponse {
+            candidates: vec![CompletionCandidate::plain(b"standard".to_vec())],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"standard ".to_vec()));
+    assert!(hooks.calls.is_empty());
 }
 
 #[test]

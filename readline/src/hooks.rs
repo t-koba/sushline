@@ -2,7 +2,7 @@ use crate::bind::BindApi;
 use crate::completion::{
     CompletionCandidate, CompletionContext, CompletionDisplayContext, CompletionPickerContext,
     CompletionQuoteState, CompletionRequest, CompletionResponse, CompletionType,
-    CompletionWordScope,
+    CompletionWordScope, MenuCompletionEntryResult,
 };
 use crate::config::{Config, EditingMode, InputrcPath};
 use crate::inputrc::{InputrcDiagnostic, InputrcParser};
@@ -1583,6 +1583,25 @@ pub trait Hooks {
         _: &mut HookEditor<'_>,
     ) -> Option<CompletionResponse> {
         None
+    }
+
+    /// Supplies entries for menu completion when application completion and
+    /// application-owned default completion decline. `text` is the current
+    /// completion word after application dequoting and rewriting; `state`
+    /// starts at zero and advances for each subsequent entry request. Return
+    /// [`MenuCompletionEntryResult::Entry`] for a candidate,
+    /// then [`MenuCompletionEntryResult::End`] when exhausted. `UseDefault` at
+    /// state zero continues through ordinary completion; after entries have
+    /// started it ends the generated list. Saved menu cycles do not call this
+    /// hook again. Operations replay before each result is used; an explicit
+    /// draft edit consumes the operation.
+    fn menu_completion_entry(
+        &mut self,
+        _text: &[u8],
+        _state: usize,
+        _: &mut HookEditor<'_>,
+    ) -> MenuCompletionEntryResult {
+        MenuCompletionEntryResult::UseDefault
     }
 
     /// Performs application-owned default completion, including

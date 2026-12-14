@@ -7,6 +7,7 @@ use crate::completion::quoting::*;
 use crate::completion::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionPickerContext,
     CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope,
+    MenuCompletionEntryResult,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
@@ -878,6 +879,56 @@ where
         Ok(if edited { None } else { Some(breaks) })
     }
 
+    fn menu_completion_response(
+        &mut self,
+        state: &mut EditorState,
+        text: &[u8],
+        hooks: &mut impl Hooks,
+    ) -> Result<(Option<CompletionResponse>, bool), ReadlineError> {
+        let (first, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.menu_completion_entry(text, 0, editor)
+        })?;
+        if edited {
+            return Ok((None, true));
+        }
+        let mut candidates = Vec::new();
+        match first {
+            MenuCompletionEntryResult::UseDefault => return Ok((None, false)),
+            MenuCompletionEntryResult::End => {}
+            MenuCompletionEntryResult::Entry(entry) => {
+                candidates.push(CompletionCandidate::plain(entry));
+                let mut index = 1usize;
+                loop {
+                    let (next, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                        hooks.menu_completion_entry(text, index, editor)
+                    })?;
+                    if edited {
+                        return Ok((None, true));
+                    }
+                    match next {
+                        MenuCompletionEntryResult::Entry(entry) => {
+                            candidates.push(CompletionCandidate::plain(entry));
+                        }
+                        MenuCompletionEntryResult::UseDefault | MenuCompletionEntryResult::End => {
+                            break;
+                        }
+                    }
+                    let Some(next_index) = index.checked_add(1) else {
+                        break;
+                    };
+                    index = next_index;
+                }
+            }
+        }
+        Ok((
+            Some(CompletionResponse {
+                candidates,
+                ..CompletionResponse::default()
+            }),
+            false,
+        ))
+    }
+
     // The boolean identifies the built-in filename provider, not merely a
     // response whose candidates an application marked as filenames.
     pub(crate) fn default_completion(
@@ -937,6 +988,19 @@ where
                         return Ok(None);
                     }
                     if let Some(response) = fallback {
+                        return Ok(Some((response, false)));
+                    }
+                }
+                if matches!(
+                    kind,
+                    CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
+                ) {
+                    let (response, edited) =
+                        self.menu_completion_response(state, &request.context.word, hooks)?;
+                    if edited {
+                        return Ok(None);
+                    }
+                    if let Some(response) = response {
                         return Ok(Some((response, false)));
                     }
                 }

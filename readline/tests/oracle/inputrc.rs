@@ -550,6 +550,12 @@ fn bash_readline_and_sushline_match_inputrc_include_path_rules() {
         "abcQX",
     );
     check(
+        "literal non-HOME environment-variable include",
+        "$include $SUSHLINE_TEST_INCLUDE_DIR/home.inputrc",
+        &[("SUSHLINE_TEST_INCLUDE_DIR", home_path)],
+        "abcQX",
+    );
+    check(
         "missing include preserves prior binding",
         "$include missing.inputrc",
         &[],

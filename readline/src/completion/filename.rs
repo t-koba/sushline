@@ -1469,12 +1469,17 @@ fn ls_color_class_value_separator(value: &str) -> Option<usize> {
 /// (e.g. `\x5e`) is emitted directly and never rescanned as a caret start,
 /// while a caret operand is the next raw byte even when it is `\` (operand
 /// `\` yields `0x1c`). Ordinary chars pass through as their UTF-8 bytes.
+/// Literal marker chars are escaped (marker scheme) so emission reproduces
+/// them verbatim like their escaped spelling.
 /// This deliberately differs from the suffix-key caret parser
 /// (`ls_color_key_escape`), where `^?` consumes the `?`, the operand range is
 /// wider, and an invalid operand rejects the key instead of truncating.
 pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
     if !value.contains('\\') && !value.contains('^') {
-        return Cow::Borrowed(value);
+        if !value.contains(crate::buffer::RAW_BYTE_MARKER) {
+            return Cow::Borrowed(value);
+        }
+        return Cow::Owned(crate::buffer::escape_raw_marker(value));
     }
     let bytes = value.as_bytes();
     let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -2666,6 +2671,59 @@ mod tests {
         assert_eq!(
             ls_color_suffix_code(r"*file=3\_1", b"match-file").as_deref(),
             Some("3 1")
+        );
+    }
+
+    #[test]
+    fn ls_color_literal_markers_encode_like_escaped_bytes() {
+        // A literal U+200B pair must emit the same terminal bytes as the
+        // escaped spelling of the same raw byte sequence.
+        let literal = "3\u{200b}\u{200b}1";
+        // Trailing `1` is spelled `\x31`: `\x` consumes all following hex digits.
+        let escaped = r"3\xe2\x80\x8b\xe2\x80\x8b\x31";
+        // Ordinary values keep the borrowed fast path.
+        assert!(matches!(ls_color_value_decode("01;34"), Cow::Borrowed(_)));
+        assert_eq!(ls_color_value_decode("01;34").as_ref(), "01;34");
+        // Direct decode: both spellings render to the same terminal bytes.
+        let literal_decoded = ls_color_value_decode(literal);
+        assert!(matches!(literal_decoded, Cow::Owned(_)));
+        let escaped_decoded = ls_color_value_decode(escaped);
+        assert_eq!(
+            crate::buffer::rendered_string_to_bytes(literal_decoded.as_ref()),
+            crate::buffer::rendered_string_to_bytes(escaped_decoded.as_ref()),
+        );
+        assert_eq!(
+            crate::buffer::rendered_string_to_bytes(literal_decoded.as_ref()),
+            "3\u{200b}\u{200b}1".as_bytes(),
+        );
+        // Class path (`di=`).
+        let literal_spec = format!("di={literal}");
+        let escaped_spec = format!("di={escaped}");
+        let literal_color = ls_color_type_code(&literal_spec, "di").expect("literal di color");
+        let escaped_color = ls_color_type_code(&escaped_spec, "di").expect("escaped di color");
+        assert_eq!(
+            crate::buffer::rendered_string_to_bytes(&literal_color),
+            crate::buffer::rendered_string_to_bytes(&escaped_color),
+        );
+        // Suffix path (`*.txt=`).
+        let literal_suffix = format!("*.txt={literal}");
+        let escaped_suffix = format!("*.txt={escaped}");
+        let literal_suffix_color =
+            ls_color_suffix_code(&literal_suffix, b"file.txt").expect("literal suffix color");
+        let escaped_suffix_color =
+            ls_color_suffix_code(&escaped_suffix, b"file.txt").expect("escaped suffix color");
+        assert_eq!(
+            crate::buffer::rendered_string_to_bytes(&literal_suffix_color),
+            crate::buffer::rendered_string_to_bytes(&escaped_suffix_color),
+        );
+        // Ordinary class and suffix values stay verbatim.
+        assert_eq!(
+            ls_color_type_code("di=01;34", "di").as_deref(),
+            Some("01;34")
+        );
+        assert_eq!(
+            ls_color_suffix_code("*.txt=01;34", b"file.txt").as_deref(),
+            Some("01;34")
         );
     }
 

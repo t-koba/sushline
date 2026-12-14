@@ -14257,7 +14257,7 @@ fn bash_readline_and_sushline_measure_multihardlink_beyond_regular_files() {
             inactive_all,
         ),
     ];
-    let inputrc = "\"\\\\C-o\": possible-filename-completions\\nset completion-query-items 999\\nset colored-stats on\nset page-completions off";
+    let inputrc = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999\nset colored-stats on\nset page-completions off";
 
     for (case, colors, expected_styles) in cases {
         let env = [("LS_COLORS", colors)];
@@ -14270,14 +14270,14 @@ fn bash_readline_and_sushline_measure_multihardlink_beyond_regular_files() {
                 "complete multi-hard-link listing for {implementation}, {case}: {output:?}"
             );
             for (name, style) in expected_styles {
-                let colored = format!("\\x1b[{style}m{name}\\x1b[0m");
+                let colored = format!("\x1b[{style}m{name}\x1b[0m");
                 assert_eq!(
                     output.matches(&colored).count(),
                     1,
                     "expected exactly one {colored:?} for {implementation}, {case}: {output:?}"
                 );
                 assert!(
-                    !output.contains(&format!("\\x1b[m{name}\\x1b[0m")),
+                    !output.contains(&format!("\x1b[m{name}\x1b[0m")),
                     "empty SGR for {name} in {implementation}, {case}: {output:?}"
                 );
             }

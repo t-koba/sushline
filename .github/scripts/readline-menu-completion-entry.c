@@ -13,6 +13,7 @@ static const char *const completion_matches[] = {"alpha", "alpine", "alps", NULL
 static const char *const menu_matches[] = {"alfa", "alpine", "alps", NULL};
 static const char *const unique_match[] = {"only", NULL};
 static const char *const space_match[] = {"al fa", NULL};
+static const char *const dir_match[] = {"aldir", NULL};
 static const char *const *candidates = completion_matches;
 static const char *const *menu_candidates = menu_matches;
 static int menu_filename_desired = 0;
@@ -72,6 +73,14 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[1], "menu-filename") == 0) {
         menu_candidates = space_match;
         menu_filename_desired = 1;
+        rl_bind_key('\t', rl_menu_complete);
+    } else if (strcmp(argv[1], "menu-filename-dir") == 0) {
+        menu_candidates = dir_match;
+        menu_filename_desired = 1;
+        rl_bind_key('\t', rl_menu_complete);
+    } else if (strcmp(argv[1], "menu-plain-dir") == 0) {
+        menu_candidates = dir_match;
+        menu_filename_desired = 0;
         rl_bind_key('\t', rl_menu_complete);
     } else {
         return EXIT_FAILURE;

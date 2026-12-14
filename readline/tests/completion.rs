@@ -1896,7 +1896,7 @@ fn menu_completion_entry_inserts_a_unique_candidate() {
 }
 
 #[test]
-fn menu_completion_entry_filename_entry_quotes_candidate_with_space() {
+fn menu_completion_entry_filename_entry_inserts_space_candidate_raw_like_gnu() {
     let run = |filename: bool| {
         let terminal = MemoryTerminal::with_events(vec![
             TerminalEvent::Bytes(b"al".to_vec()),
@@ -1914,8 +1914,8 @@ fn menu_completion_entry_filename_entry_quotes_candidate_with_space() {
     };
     assert_eq!(
         run(true),
-        ReadlineResult::Line(b"al\\ fa ".to_vec()),
-        "a filename entry quotes the embedded space",
+        ReadlineResult::Line(b"al fa ".to_vec()),
+        "a filename entry inserts the embedded space raw, like GNU",
     );
     assert_eq!(
         run(false),
@@ -1958,6 +1958,39 @@ fn menu_completion_entry_filename_entry_marks_existing_directory() {
 }
 
 #[test]
+fn menu_completion_entry_filename_entry_inserts_directory_with_space_raw() {
+    let directory = tempfile::tempdir().expect("completion fixture directory");
+    std::fs::create_dir(directory.path().join("al dir")).unwrap();
+    let prefix = format!("{}/al", directory.path().display());
+    let candidate = format!("{}/al dir", directory.path().display());
+    let run = |filename: bool| {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut hooks = MenuCompletionEntryHooks {
+            entries: vec![candidate.as_bytes().to_vec()],
+            filename: vec![filename],
+            ..Default::default()
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap()
+    };
+    assert_eq!(
+        run(true),
+        ReadlineResult::Line(format!("{candidate}/").into_bytes()),
+        "a filename entry inserts an existing directory with a space raw plus a slash, like GNU",
+    );
+    assert_eq!(
+        run(false),
+        ReadlineResult::Line(format!("{candidate} ").into_bytes()),
+        "a plain entry inserts the same directory bytes with a space",
+    );
+}
+
+#[test]
 fn menu_completion_entry_filename_flag_applies_to_the_whole_response() {
     let run = |filename: Vec<bool>| {
         let terminal = MemoryTerminal::with_events(vec![
@@ -1976,13 +2009,13 @@ fn menu_completion_entry_filename_flag_applies_to_the_whole_response() {
     };
     assert_eq!(
         run(vec![false, true]),
-        ReadlineResult::Line(b"al\\ fa ".to_vec()),
-        "a later filename entry still marks the whole response as filenames",
+        ReadlineResult::Line(b"al fa ".to_vec()),
+        "a later filename entry still marks the whole response as filenames, inserted raw",
     );
     assert_eq!(
         run(vec![true, false]),
-        ReadlineResult::Line(b"al\\ fa ".to_vec()),
-        "a first filename entry marks the whole response as filenames",
+        ReadlineResult::Line(b"al fa ".to_vec()),
+        "a first filename entry marks the whole response as filenames, inserted raw",
     );
     assert_eq!(
         run(vec![false, false]),

@@ -16,11 +16,14 @@ pub enum MenuCompletionEntryResult {
     UseDefault,
     /// Return this candidate for the current generator state.
     Entry(Vec<u8>),
-    /// Return this candidate and request filename treatment for the whole
-    /// generated response, mirroring `rl_filename_completion_desired` set
-    /// inside `rl_menu_completion_entry_function`. Any `FilenameEntry` at
-    /// state zero or a later state sets `CompletionOptions::filenames` for
-    /// the response; the candidate bytes themselves are unchanged.
+    /// Return this candidate and request measured GNU filename treatment for
+    /// the whole generated response, mirroring `rl_filename_completion_desired`
+    /// set inside `rl_menu_completion_entry_function`. Any `FilenameEntry` at
+    /// state zero or a later state sets `CompletionOptions::filenames` (with
+    /// `noquote`) for the response: the prune hook still observes a filename
+    /// response and existing-directory candidates still take a trailing slash
+    /// on menu insertion, but the inserted bytes are never filename quoted.
+    /// The candidate bytes themselves are unchanged.
     FilenameEntry(Vec<u8>),
     /// End the generated candidate list.
     End,

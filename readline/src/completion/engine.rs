@@ -926,11 +926,20 @@ where
                 }
             }
         }
+        // Measured GNU behavior for `rl_filename_completion_desired` set inside
+        // `rl_menu_completion_entry_function`: the prune hook still observes a
+        // filename response and existing directories still take a trailing slash
+        // on menu insertion, but the inserted candidate bytes are never filename
+        // quoted. `noquote` keeps directory detection (which only reads
+        // `filenames`) while `quote_filename()` reports false so menu insertion
+        // stays raw.
+        let noquote = filenames;
         Ok((
             Some(CompletionResponse {
                 candidates,
                 options: CompletionOptions {
                     filenames,
+                    noquote,
                     ..CompletionOptions::default()
                 },
                 ..CompletionResponse::default()

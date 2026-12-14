@@ -13,7 +13,7 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def run_case(probe, env, expected_library, mode, keys):
+def run_case(probe, env, expected_library, mode, keys, cwd=None):
     master, slave = os.openpty()
     try:
         tty.setraw(slave)
@@ -24,6 +24,7 @@ def run_case(probe, env, expected_library, mode, keys):
             capture_output=True,
             timeout=10,
             env=env,
+            cwd=cwd,
         )
     except subprocess.TimeoutExpired as error:
         print(f"GNU Readline menu-entry {mode}: timeout\nstdout={error.stdout!r}\nstderr={error.stderr!r}")
@@ -140,18 +141,47 @@ def run():
             f"GNU did not observe filename completion desired: {filename_entries!r}",
         )
         require(
-            space_accepted != filename_accepted,
-            f"GNU filename menu insertion did not differ: {space_accepted!r}",
-        )
-        require(
-            b"\\" in filename_accepted
-            or b"'" in filename_accepted
-            or b'"' in filename_accepted,
-            f"GNU filename menu insertion is not quoted: {filename_accepted!r}",
+            filename_accepted == space_accepted == b"al fa ",
+            f"GNU menu-entry insertion stays raw with filename desired set: "
+            f"space={space_accepted!r} filename={filename_accepted!r}",
         )
         print(
             f"menu_filename_case=space accepted={space_accepted!r} "
             f"filename accepted={filename_accepted!r}"
+        )
+        dir_root = root / "menu-dirs"
+        dir_root.mkdir(exist_ok=True)
+        (dir_root / "aldir").mkdir(exist_ok=True)
+        filename_dir_accepted, filename_dir_entries = run_case(
+            probe, env, expected_library, "menu-filename-dir", b"al\t", cwd=dir_root
+        )
+        require(
+            filename_dir_entries,
+            "The filename directory menu-entry generator did not run",
+        )
+        require(
+            any(b"filename_desired=1" in line for line in filename_dir_entries),
+            f"GNU did not observe filename completion desired: {filename_dir_entries!r}",
+        )
+        require(
+            filename_dir_accepted == b"aldir/",
+            f"GNU filename menu insertion did not mark the directory: "
+            f"{filename_dir_accepted!r}",
+        )
+        plain_dir_accepted, plain_dir_entries = run_case(
+            probe, env, expected_library, "menu-plain-dir", b"al\t", cwd=dir_root
+        )
+        require(
+            plain_dir_entries,
+            "The plain directory menu-entry generator did not run",
+        )
+        require(
+            plain_dir_accepted == b"aldir ",
+            f"GNU plain menu insertion did not append a space: {plain_dir_accepted!r}",
+        )
+        print(
+            f"menu_dir_case=filename accepted={filename_dir_accepted!r} "
+            f"plain accepted={plain_dir_accepted!r}"
         )
     print("Readline 8.3-p6: pinned linkage verified; menu-completion generator calls recorded")
 

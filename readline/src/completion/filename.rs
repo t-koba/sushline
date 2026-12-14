@@ -1368,94 +1368,132 @@ fn ls_color_class_value_separator(value: &str) -> Option<usize> {
 ///
 /// Host PTY probes (directory/suffix color listings) show class and suffix
 /// values decoding the same escape set: `\a \b \e \f \n \r \t \v \\ \' \"`
-/// `\?` map to single bytes, `\x` consumes all following hex digits (value
-/// mod 256, zero digits yield NUL), `\0`-`\7` consumes all following octal
-/// digits (mod 256), any other `\c` is `c` itself, and a trailing lone `\`
-/// contributes nothing. Escapes decode to raw bytes, so adjacent escapes
-/// spelling valid UTF-8 decode to that text (e.g. `\xC3\xA9` yields `"\u{e9}"`);
+/// `\?` map to single bytes, `\_` maps to a space, `\x` consumes all
+/// following hex digits (value mod 256, zero digits yield NUL), `\0`-`\7`
+/// consumes all following octal digits (mod 256), any other `\c` is `c`
+/// itself, and a trailing lone `\` contributes nothing. GNU caret notation
+/// applies too: `^@`-`^_` (either case) emit `toupper(c) & 0x1f` consuming both
+/// bytes, `^?` emits DEL without consuming the `?` (it stays literal), and `^`
+/// before any other byte — or at the end of the value — truncates the decoded
+/// value there. Escapes decode to raw bytes, so adjacent escapes spelling
+/// valid UTF-8 decode to that text (e.g. `\xC3\xA9` yields `"\u{e9}"`);
 /// decoded bytes are encoded losslessly (marker scheme) so emission reproduces
-/// them verbatim, including isolated `\x80`-`\xFF` bytes. Ordinary chars pass
-/// through as their UTF-8 bytes.
+/// them verbatim, including isolated `\x80`-`\xFF` bytes. The scan is a
+/// single pass over the raw value bytes: a `^` byte produced by an escape
+/// (e.g. `\x5e`) is emitted directly and never rescanned as a caret start,
+/// while a caret operand is the next raw byte even when it is `\` (operand
+/// `\` yields `0x1c`). Ordinary chars pass through as their UTF-8 bytes.
+/// This deliberately differs from the suffix-key caret parser
+/// (`ls_color_key_escape`), where `^?` consumes the `?`, the operand range is
+/// wider, and an invalid operand rejects the key instead of truncating.
 pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
-    if !value.contains('\\') {
+    if !value.contains('\\') && !value.contains('^') {
         return Cow::Borrowed(value);
     }
-    let mut decoded: Vec<u8> = Vec::with_capacity(value.len());
-    let mut chars = value.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character != '\\' {
-            let mut buf = [0u8; 4];
-            decoded.extend_from_slice(character.encode_utf8(&mut buf).as_bytes());
+    let bytes = value.as_bytes();
+    let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'^' {
+            // GNU caret notation over the next raw byte.
+            let Some(&operand) = bytes.get(index + 1) else {
+                // A trailing lone caret truncates the value.
+                break;
+            };
+            if operand == b'?' {
+                // DEL is emitted but `?` stays literal for the next step.
+                decoded.push(0x7f);
+                index += 1;
+                continue;
+            }
+            if matches!(operand, b'@'..=b'_' | b'a'..=b'z') {
+                decoded.push(operand.to_ascii_uppercase() & 0x1f);
+                index += 2;
+                continue;
+            }
+            // Any other operand truncates the value at the caret.
+            break;
+        }
+        if bytes[index] != b'\\' {
+            decoded.push(bytes[index]);
+            index += 1;
             continue;
         }
-        let Some(&next) = chars.peek() else {
+        let Some(&next) = bytes.get(index + 1) else {
             // A trailing lone backslash contributes nothing on the host.
             break;
         };
         match next {
-            'a' => {
-                chars.next();
+            b'a' => {
                 decoded.push(7);
+                index += 2;
             }
-            'b' => {
-                chars.next();
+            b'b' => {
                 decoded.push(8);
+                index += 2;
             }
-            'e' => {
-                chars.next();
+            b'e' => {
                 decoded.push(27);
+                index += 2;
             }
-            'f' => {
-                chars.next();
+            b'f' => {
                 decoded.push(12);
+                index += 2;
             }
-            'n' => {
-                chars.next();
+            b'n' => {
                 decoded.push(b'\n');
+                index += 2;
             }
-            'r' => {
-                chars.next();
+            b'r' => {
                 decoded.push(b'\r');
+                index += 2;
             }
-            't' => {
-                chars.next();
+            b't' => {
                 decoded.push(b'\t');
+                index += 2;
             }
-            'v' => {
-                chars.next();
+            b'v' => {
                 decoded.push(11);
+                index += 2;
             }
-            '?' => {
-                chars.next();
+            b'?' => {
                 decoded.push(127);
+                index += 2;
             }
-            'x' | 'X' => {
-                chars.next();
+            b'_' => {
+                decoded.push(b' ');
+                index += 2;
+            }
+            b'x' | b'X' => {
+                index += 2;
                 let mut byte: u8 = 0;
-                while let Some(&hex) = chars.peek() {
-                    let Some(digit) = hex.to_digit(16) else {
+                while let Some(&hex) = bytes.get(index) {
+                    let Some(digit) = char::from(hex).to_digit(16) else {
                         break;
                     };
-                    chars.next();
+                    index += 1;
                     byte = byte.wrapping_mul(16).wrapping_add(digit as u8);
                 }
                 decoded.push(byte);
             }
-            '0'..='7' => {
+            b'0'..=b'7' => {
+                index += 1; // Step past the backslash; the loop takes the digits.
                 let mut byte: u8 = 0;
-                while let Some(&digit) = chars.peek() {
-                    if !matches!(digit, '0'..='7') {
+                while let Some(&digit) = bytes.get(index) {
+                    if !matches!(digit, b'0'..=b'7') {
                         break;
                     }
-                    chars.next();
-                    byte = byte.wrapping_mul(8).wrapping_add(digit as u8 - b'0');
+                    index += 1;
+                    byte = byte.wrapping_mul(8).wrapping_add(digit - b'0');
                 }
                 decoded.push(byte);
             }
             _ => {
-                chars.next();
+                let tail = &value[index + 1..];
+                let escaped = tail.chars().next().expect("byte index follows `\\`");
                 let mut buf = [0u8; 4];
-                decoded.extend_from_slice(next.encode_utf8(&mut buf).as_bytes());
+                decoded.extend_from_slice(escaped.encode_utf8(&mut buf).as_bytes());
+                index += 1 + escaped.len_utf8();
             }
         }
     }
@@ -2486,6 +2524,57 @@ mod tests {
         assert_eq!(
             ls_color_suffix_code(r"*file=3\a1", b"match-file").as_deref(),
             Some("3\x071")
+        );
+        // GNU caret notation measured on the host PTY: `^X` emits
+        // `toupper(X) & 0x1f` (lowercase included), `^?` emits DEL while the
+        // `?` stays literal, and `^` before anything else — or at the end of
+        // the value — truncates the decoded value there. Byte-exact checks go
+        // through `rendered_string_to_bytes` since NUL and DEL travel inside
+        // the lossless encoding.
+        for (spec, expected) in [
+            (r"di=3^A1", b"3\x011".as_slice()),
+            (r"di=3^G1", b"3\x071".as_slice()),
+            (r"di=3^@1", b"3\x001".as_slice()),
+            (r"di=3^[1", b"3\x1b1".as_slice()),
+            (r"di=3^\1", b"3\x1c1".as_slice()),
+            (r"di=3^]1", b"3\x1d1".as_slice()),
+            (r"di=3^^1", b"3\x1e1".as_slice()),
+            (r"di=3^_1", b"3\x1f1".as_slice()),
+            (r"di=3^a1", b"3\x011".as_slice()),
+            (r"di=3^z1", b"3\x1a1".as_slice()),
+            (r"di=3^?1", b"3\x7f?1".as_slice()),
+            (r"di=3^01", b"3".as_slice()),
+            (r"di=3^ 1", b"3".as_slice()),
+            ("di=3^", b"3".as_slice()),
+            // `\_` is a space, overriding the generic `\c` rule.
+            (r"di=3\_1", b"3 1".as_slice()),
+            (r"di=3a\_b1", b"3a b1".as_slice()),
+            // The backslash branch wins at its own position: `\^` stays
+            // literal, and sequential `^^A` decodes left to right.
+            (r"di=3\^A1", b"3^A1".as_slice()),
+            (r"di=3^^^A1", b"3\x1e\x011".as_slice()),
+            // An escape that produces `^` is emitted, never rescanned:
+            // `\x5e` stops at the caret, then the raw `^A` decodes to 0x01.
+            (r"di=\x5e^A", b"^\x01".as_slice()),
+            // A caret operand is the next raw byte even when it is `\`.
+            (r"di=3^\A1", b"3\x1cA1".as_slice()),
+        ] {
+            assert_eq!(
+                ls_color_type_code(spec, "di")
+                    .as_deref()
+                    .map(crate::buffer::rendered_string_to_bytes),
+                Some(expected.to_vec()),
+                "{spec:?}"
+            );
+        }
+        // Suffix values decode caret and `\_` escapes identically.
+        assert_eq!(
+            ls_color_suffix_code(r"*file=3^G1", b"match-file").as_deref(),
+            Some("3\x071")
+        );
+        assert_eq!(
+            ls_color_suffix_code(r"*file=3\_1", b"match-file").as_deref(),
+            Some("3 1")
         );
     }
 

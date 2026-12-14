@@ -163,13 +163,20 @@ Regular-file targets with no `fi` and the unmarked
 regular-file control stay unstyled. These target defaults are limited to the
 measured classes. A paired GNU Readline 8.3 p6 and Sushline oracle
 (`bash_readline_and_sushline_display_colored_orphan_symlink_stats`) checks a
-filesystem symlink with a missing target against a link to a regular file and
-an unmarked regular-file control: a present `or` value wins verbatim over `ln`
+filesystem symlink with an unresolvable target against a link to a regular file
+and an unmarked regular-file control: any `stat` failure counts as an orphan
+(missing target, symlink loop, not-a-directory path component, or denied
+access). A present `or` value wins verbatim over `ln`
 (`ln=36:or=31:fi=34` uses `31`, `ln=36:or=:fi=34` uses the empty SGR,
 `ln=36:or=0:fi=34` uses `0`, and `ln=target:or=31:fi=34` uses `31`); with no
 `or` entry a present `ln` value wins verbatim (`ln=36:fi=34` uses `36` and
 `ln=target:fi=34` emits the literal `\x1b[targetm` prefix); `or=31:fi=34` with
-no `ln` entry uses `31`, and an unset `LS_COLORS` uses built-in `01;36`. Both
+no `ln` entry uses `31`, and an unset `LS_COLORS` uses built-in `01;36`. A
+follow-up oracle
+(`bash_readline_and_sushline_display_colored_unresolvable_symlink_stats`)
+pins the same `or` treatment for a self-loop and a link through a regular file
+(`ln=36:or=31:fi=34`, `ln=target:or=31:fi=34`, and `ln=target:fi=34`, the last
+with raw-output parity for the literal `target` span). Both
 links keep `@` outside the color span and both accept the typed prefix. Portable
 annotations opt in with
 `CompletionFileKind::SymlinkWithTarget { target }` and a `SymlinkTargetKind`;

@@ -1122,14 +1122,15 @@ pub(super) fn filename_ls_color_code(
     }
     if kind == "ln"
         && !matches!(metadata, Some(FilenameMetadata::Annotated(_)))
-        && path.is_some_and(|path| {
-            fs::metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
-        })
+        && path.is_some_and(|path| fs::metadata(path).is_err())
     {
-        // Measured GNU resolves a filesystem symlink with a missing target
-        // as an orphan before the `ln=target` target-class path: a present
-        // `or` value wins verbatim (even empty, reset, or `target`), else a
-        // present `ln` value wins verbatim, else the built-in `01;36` applies.
+        // Measured GNU resolves a filesystem symlink with an unresolvable
+        // target as an orphan before the `ln=target` target-class path: any
+        // `stat` failure counts (missing target, loop, not-a-directory
+        // component, denied access, or even a mid-race write), keying off
+        // the failure itself. A present `or` value wins verbatim (even
+        // empty, reset, or `target`), else a present `ln` value wins
+        // verbatim, else the built-in `01;36` applies.
         if let Some(orphan) = ls_color_type_code(colors, "or") {
             return Some(orphan);
         }
@@ -2802,7 +2803,9 @@ mod tests {
             (Some("missing"), "match-missing", Some("35")),
             (Some("fifo"), "match-fifo", Some("37")),
             (Some("socket"), "match-socket", Some("38")),
-            (Some("match-loop"), "match-loop", None),
+            // A self-loop fails `stat` with ELOOP, so GNU styles it as an
+            // orphan like the dangling link above.
+            (Some("match-loop"), "match-loop", Some("35")),
             (None, "match-absent", None),
         ] {
             let path = dir.path().join(name);
@@ -2993,10 +2996,10 @@ mod tests {
     fn filesystem_orphan_symlink_colors_prefer_or_over_ln() {
         use std::os::unix::fs::symlink;
 
-        // Measured GNU resolves a filesystem symlink with a missing target
-        // as an orphan before the `ln=target` target-class path: a present
-        // `or` value wins verbatim, else a present `ln` value wins verbatim,
-        // else the built-in `01;36` applies. `mi` is ignored.
+        // Measured GNU resolves a filesystem symlink with an unresolvable
+        // target as an orphan before the `ln=target` target-class path: a
+        // present `or` value wins verbatim, else a present `ln` value wins
+        // verbatim, else the built-in `01;36` applies. `mi` is ignored.
         let dir = tempfile::tempdir().expect("temp dir");
         fs::write(dir.path().join("match-file"), b"").expect("write target");
         symlink("match-file", dir.path().join("match-link")).expect("link fixture");
@@ -3051,6 +3054,118 @@ mod tests {
                 "link with LS_COLORS={spec:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_unresolvable_symlink_targets_share_orphan_style() {
+        use std::os::unix::fs::symlink;
+
+        // Measured GNU treats any `stat` failure behind a symlink as an
+        // orphan, not just a missing target: a self-loop (ELOOP) and a link
+        // through a regular file (ENOTDIR) take the same `or` path as a
+        // dangling link.
+        let dir = tempfile::tempdir().expect("temp dir");
+        fs::write(dir.path().join("match-file"), b"").expect("write target");
+        symlink("match-file", dir.path().join("match-valid")).expect("link fixture");
+        symlink("missing-target", dir.path().join("match-dangling")).expect("dangling fixture");
+        symlink("match-loop", dir.path().join("match-loop")).expect("loop fixture");
+        fs::write(dir.path().join("hostfile"), b"").expect("write host file");
+        symlink("hostfile/inner", dir.path().join("match-notdir")).expect("notdir fixture");
+        assert_eq!(
+            fs::metadata(dir.path().join("match-dangling"))
+                .expect_err("dangling link must not resolve")
+                .kind(),
+            ErrorKind::NotFound,
+            "dangling link fails with ENOENT"
+        );
+        let mut orphans = Vec::new();
+        for name in ["match-dangling", "match-loop", "match-notdir"] {
+            let err = fs::metadata(dir.path().join(name)).expect_err("link must not resolve");
+            if name != "match-dangling" {
+                assert_ne!(
+                    err.kind(),
+                    ErrorKind::NotFound,
+                    "{name} must fail without ENOENT"
+                );
+            }
+            orphans.push(
+                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).expect("path bytes"),
+            );
+        }
+        let valid = os_str_to_completion_bytes(dir.path().join("match-valid").as_os_str())
+            .expect("path bytes");
+        for orphan in &orphans {
+            for (spec, expected) in [
+                ("ln=36:or=31", "31"),
+                ("or=31", "31"),
+                ("ln=target", "target"),
+                ("ln=target:or=31", "31"),
+            ] {
+                assert_eq!(
+                    filename_ls_color_code(b"mat", orphan, None, spec).as_deref(),
+                    Some(expected),
+                    "orphan with LS_COLORS={spec:?}"
+                );
+            }
+        }
+        // A resolvable link keeps the existing `ln`/target behavior.
+        for (spec, expected) in [
+            ("ln=36:or=31:fi=34", "36"),
+            ("or=31:fi=34", "01;36"),
+            ("ln=target:or=31:fi=34", "34"),
+        ] {
+            assert_eq!(
+                filename_ls_color_code(b"mat", &valid, None, spec).as_deref(),
+                Some(expected),
+                "valid link with LS_COLORS={spec:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_permission_denied_symlink_target_uses_orphan_style() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        // A link whose target `stat` fails with EACCES is an orphan too. The
+        // permission gate does not hold for privileged users, so detect that
+        // behaviorally and skip instead of asserting on a resolved link.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let denied = dir.path().join("denied-dir");
+        fs::create_dir(&denied).expect("denied dir");
+        fs::write(denied.join("target"), b"").expect("write target");
+        symlink("denied-dir/target", dir.path().join("match-eacces")).expect("eacces fixture");
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).expect("chmod denied dir");
+        let restore = || fs::set_permissions(&denied, fs::Permissions::from_mode(0o700));
+        if fs::metadata(denied.join("target")).is_ok() {
+            restore().expect("restore denied dir");
+            eprintln!(
+                "Skipping EACCES orphan fixture: permission gate does not hold (privileged user?)"
+            );
+            return;
+        }
+        assert_eq!(
+            fs::metadata(dir.path().join("match-eacces"))
+                .expect_err("link must not resolve")
+                .kind(),
+            ErrorKind::PermissionDenied,
+            "denied link must fail with EACCES"
+        );
+        let link = os_str_to_completion_bytes(dir.path().join("match-eacces").as_os_str())
+            .expect("path bytes");
+        for (spec, expected) in [
+            ("ln=36:or=31", "31"),
+            ("ln=target", "target"),
+            ("ln=target:or=31", "31"),
+        ] {
+            assert_eq!(
+                filename_ls_color_code(b"mat", &link, None, spec).as_deref(),
+                Some(expected),
+                "EACCES orphan with LS_COLORS={spec:?}"
+            );
+        }
+        restore().expect("restore denied dir");
     }
 
     #[test]

@@ -11852,6 +11852,107 @@ fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_display_ls_color_value_escapes() {
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("LS_COLORS value escapes were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("match-file"), b"").expect("write fixture");
+    fs::create_dir(dir.path().join("match-dir")).expect("mkdir fixture");
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+    // (LS_COLORS, directory SGR, file SGR or None when the file stays unstyled).
+    // BEL/ESC bytes inside SGR params pass through the screen emulator
+    // unreliably, so those cases compare raw SGR spans and listing parity
+    // instead of exact token rows, like the literal-`target` map does.
+    let cases: [(&str, &str, Option<&str>); 3] = [
+        ("di=3\\a1", "3\x071", None),
+        ("di=\\x33", "3", None),
+        ("*file=3\\a1", "01;34", Some("3\x071")),
+    ];
+    for (ls_colors, dir_code, file_code) in cases {
+        let env = [("LS_COLORS", ls_colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+            let colored_dir = format!("\x1b[{dir_code}mmatch-dir\x1b[0m");
+            assert!(
+                output.contains(&colored_dir),
+                "missing {colored_dir:?} for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+            match file_code {
+                Some(code) => {
+                    let colored_file = format!("\x1b[{code}mmatch-file\x1b[0m");
+                    assert!(
+                        output.contains(&colored_file),
+                        "missing {colored_file:?} for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+                    );
+                }
+                None => {
+                    assert!(
+                        output.contains("match-file\x1b[0m"),
+                        "regular file must stay unstyled for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                accepted_line(output),
+                Some(expected_line.clone()),
+                "accepted line for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+        }
+        assert_eq!(
+            visible_completion_listing_tokens(&sushline, &listing_prompt, 80),
+            visible_completion_listing_tokens(&bash, &listing_prompt, 80),
+            "listing parity, LS_COLORS={ls_colors:?}:\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "accepted line differs, LS_COLORS={ls_colors:?}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+
+    // A plain SGR value keeps exact screen rows on both implementations.
+    let env = [("LS_COLORS", "di=\\x33:fi=34")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            vec![vec!["match-dir/".to_owned(), "match-file".to_owned()]],
+            "complete value-escape listing for {implementation}: {output:?}"
+        );
+        assert!(
+            output.contains("\x1b[3mmatch-dir\x1b[0m"),
+            "missing hex-decoded dir color for {implementation}: {output:?}"
+        );
+        assert!(
+            output.contains("\x1b[34mmatch-file\x1b[0m"),
+            "missing file color for {implementation}: {output:?}"
+        );
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "value-escape accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_colored_character_device_stats() {
     use std::os::unix::fs::FileTypeExt;
 

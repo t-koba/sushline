@@ -1165,7 +1165,18 @@ fn ls_color_suffix_code(mut colors: &str, path: &[u8]) -> Option<String> {
         let key = colors.strip_prefix('*');
         let (suffix, tail) = key.map_or((None, colors), ls_color_suffix_key);
         let (entry, rest) = if key.is_some() {
-            tail.split_once(':').unwrap_or((tail, ""))
+            // Suffix values skip backslash-pairs like class values, so an
+            // escaped colon there is not an entry boundary.
+            match tail.strip_prefix('=') {
+                Some(value) => match ls_color_class_value_separator(value) {
+                    Some(end) => {
+                        let (entry, rest) = tail.split_at(1 + end);
+                        (entry, &rest[1..])
+                    }
+                    None => (tail, ""),
+                },
+                None => tail.split_once(':').unwrap_or((tail, "")),
+            }
         } else {
             ls_color_entry(colors)
         };
@@ -1173,7 +1184,7 @@ fn ls_color_suffix_code(mut colors: &str, path: &[u8]) -> Option<String> {
             && let Some(value) = entry.strip_prefix('=')
             && suffix.is_some_and(|suffix| path.ends_with(&suffix))
         {
-            suffix_color = Some(value.to_string());
+            suffix_color = Some(ls_color_value_decode(value).into_owned());
         }
         colors = rest;
     }
@@ -1185,7 +1196,7 @@ fn ls_color_regular_file_code(colors: &str, path: &[u8]) -> Option<String> {
     ls_color_suffix_code(colors, path).or_else(|| ls_color_type_code(colors, "fi"))
 }
 
-// Decode only suffix keys, leaving class names and style values literal.
+// Decode only suffix keys; class names stay literal while style values decode separately.
 // Readline's get_funky_string stops at an unescaped ':' or '=' in a key.
 fn ls_color_suffix_key(key: &str) -> (Option<Cow<'_, [u8]>>, &str) {
     let mut bytes = key.as_bytes().iter();
@@ -1293,19 +1304,94 @@ fn ls_color_class_value_separator(value: &str) -> Option<usize> {
     None
 }
 
-fn ls_color_class_value(value: &str) -> Cow<'_, str> {
-    if !value.contains(r"\:") {
+/// Decode GNU Readline `LS_COLORS` value escapes.
+///
+/// Host PTY probes (directory/suffix color listings) show class and suffix
+/// values decoding the same escape set: `\a \b \e \f \n \r \t \v \\ \' \"
+/// `\?` map to single bytes, `\x` consumes all following hex digits (value
+/// mod 256, zero digits yield NUL), `\0`-`\7` consumes all following octal
+/// digits (mod 256), any other `\c` is `c` itself, and a trailing lone `\`
+/// contributes nothing. Decoded escape bytes become chars byte-as-char
+/// (so `\xE9` yields `'\u{e9}'`); ordinary chars pass through unchanged.
+pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
+    if !value.contains('\\') {
         return Cow::Borrowed(value);
     }
-
     let mut decoded = String::with_capacity(value.len());
     let mut chars = value.chars().peekable();
     while let Some(character) = chars.next() {
-        if character == '\\' && chars.peek() == Some(&':') {
-            chars.next();
-            decoded.push(':');
-        } else {
+        if character != '\\' {
             decoded.push(character);
+            continue;
+        }
+        let Some(&next) = chars.peek() else {
+            // A trailing lone backslash contributes nothing on the host.
+            break;
+        };
+        match next {
+            'a' => {
+                chars.next();
+                decoded.push('\x07');
+            }
+            'b' => {
+                chars.next();
+                decoded.push('\x08');
+            }
+            'e' => {
+                chars.next();
+                decoded.push('\x1b');
+            }
+            'f' => {
+                chars.next();
+                decoded.push('\x0c');
+            }
+            'n' => {
+                chars.next();
+                decoded.push('\n');
+            }
+            'r' => {
+                chars.next();
+                decoded.push('\r');
+            }
+            't' => {
+                chars.next();
+                decoded.push('\t');
+            }
+            'v' => {
+                chars.next();
+                decoded.push('\x0b');
+            }
+            '?' => {
+                chars.next();
+                decoded.push('\x7f');
+            }
+            'x' | 'X' => {
+                chars.next();
+                let mut byte: u8 = 0;
+                while let Some(&hex) = chars.peek() {
+                    let Some(digit) = hex.to_digit(16) else {
+                        break;
+                    };
+                    chars.next();
+                    byte = byte.wrapping_mul(16).wrapping_add(digit as u8);
+                }
+                decoded.push(byte as char);
+            }
+            '0'..='7' => {
+                let mut byte: u8 = 0;
+                while let Some(&digit) = chars.peek() {
+                    if !matches!(digit, '0'..='7') {
+                        break;
+                    }
+                    chars.next();
+                    byte = byte.wrapping_mul(8).wrapping_add(digit as u8 - b'0');
+                }
+                decoded.push(byte as char);
+            }
+            _ => {
+                chars.next();
+                decoded.push(next);
+            }
         }
     }
     Cow::Owned(decoded)
@@ -1337,7 +1423,7 @@ fn ls_color_type_code(colors: &str, kind: &str) -> Option<String> {
     let mut style = None;
     for (key, value) in ls_color_entries(colors) {
         if key == kind {
-            style = Some(ls_color_class_value(value).into_owned());
+            style = Some(ls_color_value_decode(value).into_owned());
         }
     }
     style
@@ -1354,7 +1440,7 @@ pub(crate) fn ls_color_code_from_spec(
         if let Some(pattern) = key.strip_prefix('*')
             && (name.ends_with(pattern) || ls_colors_glob_match(pattern, name))
         {
-            return Some(value.to_string());
+            return Some(ls_color_value_decode(value).into_owned());
         }
         if key == "or"
             && let Some(path) = path
@@ -1362,10 +1448,10 @@ pub(crate) fn ls_color_code_from_spec(
                 metadata.file_type().is_symlink() && fs::metadata(path).is_err()
             })
         {
-            return Some(ls_color_class_value(value).into_owned());
+            return Some(ls_color_value_decode(value).into_owned());
         }
         if key == fallback_kind {
-            fallback = Some(ls_color_class_value(value).into_owned());
+            fallback = Some(ls_color_value_decode(value).into_owned());
         }
     }
     fallback
@@ -2215,6 +2301,55 @@ mod tests {
         assert_eq!(
             ls_color_regular_file_code(r"fi=31\:1:*.txt=32", b"file.txt").as_deref(),
             Some("32")
+        );
+    }
+
+    #[test]
+    fn ls_color_values_decode_gnu_backslash_escapes() {
+        // Single-letter escapes measured on the host PTY.
+        assert_eq!(
+            ls_color_type_code(r"di=3\a1", "di").as_deref(),
+            Some("3\x071")
+        );
+        assert_eq!(
+            ls_color_type_code(r"di=3\e1", "di").as_deref(),
+            Some("3\x1b1")
+        );
+        assert_eq!(ls_color_type_code(r"di=\?", "di").as_deref(), Some("\x7f"));
+        assert_eq!(ls_color_type_code(r"di=\q", "di").as_deref(), Some("q"));
+        // An escaped backslash before the entry colon decodes to one backslash.
+        assert_eq!(
+            ls_color_type_code(r"di=31\\:fi=34", "di").as_deref(),
+            Some("31\\")
+        );
+        // `\x` consumes all following hex digits, value mod 256.
+        assert_eq!(
+            ls_color_type_code(r"di=3\x411", "di").as_deref(),
+            Some("3\x11")
+        );
+        // Octal consumes all following octal digits, value mod 256.
+        assert_eq!(ls_color_type_code(r"di=\1011", "di").as_deref(), Some("\t"));
+        assert_eq!(
+            ls_color_type_code(r"di=\00001", "di").as_deref(),
+            Some("\x01")
+        );
+        // `\x` with no hex digits yields NUL; following chars stay literal.
+        assert_eq!(
+            ls_color_type_code(r"di=\xZ1", "di").as_deref(),
+            Some("\0Z1")
+        );
+        // Unknown escapes decode to the escaped char itself.
+        assert_eq!(ls_color_type_code(r"di=\cA", "di").as_deref(), Some("cA"));
+        // A trailing lone backslash contributes nothing, matching the host.
+        assert_eq!(ls_color_type_code("di=31\\", "di").as_deref(), Some("31"));
+        // Suffix values decode identically.
+        assert_eq!(
+            ls_color_suffix_code(r"*file=\x33\x31", b"match-file").as_deref(),
+            Some("31")
+        );
+        assert_eq!(
+            ls_color_suffix_code(r"*file=3\a1", b"match-file").as_deref(),
+            Some("3\x071")
         );
     }
 

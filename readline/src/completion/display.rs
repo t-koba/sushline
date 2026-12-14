@@ -314,7 +314,7 @@ fn ls_color_named_code(name: &str) -> Option<String> {
     let colors = std::env::var("LS_COLORS").ok()?;
     colors.split(':').find_map(|part| {
         let (key, value) = part.split_once('=')?;
-        (key == name).then(|| value.to_string())
+        (key == name).then(|| ls_color_value_decode(value).into_owned())
     })
 }
 
@@ -323,6 +323,7 @@ fn ls_color_named_code(name: &str) -> Option<String> {
 use crate::completion::filename::{
     FilenameMetadata, cached_filename_listing_marks_directory, filename_display_name,
     filename_listing_marks_directory, filename_ls_color_code, filename_visible_stats_marker,
+    ls_color_value_decode,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::state::EditorState;

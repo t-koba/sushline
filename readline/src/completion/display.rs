@@ -746,9 +746,6 @@ where
             } else {
                 false
             };
-            if directory_marked && !item.ends_with('/') {
-                item.push('/');
-            }
             let visible_marker = if visible_stats_flag && response.options.filenames {
                 let (marker, edited) = self.completion_hook(state, hooks, |hooks, editor| {
                     filename_visible_stats_marker(
@@ -766,6 +763,24 @@ where
             } else {
                 None
             };
+            // GNU lists a filesystem symlink with only its `@` marker once
+            // visible-stats applies (host-PTY probe17 matrix, every LS_COLORS
+            // variant): the symlink marker supersedes the mark-directories
+            // display slash, whether the completer or the listing added it.
+            // Portable annotations keep their composed `/@` (unit-pinned),
+            // as does an application label slash without a directory mark.
+            let slash_superseded = visible_marker == Some('@')
+                && !matches!(metadata, Some(FilenameMetadata::Annotated(_)));
+            if slash_superseded
+                && item.ends_with('/')
+                && (directory_marked
+                    || (candidate.display_is_rendered()
+                        && !metadata.is_some_and(|metadata| metadata.is_basename_rewritten())))
+            {
+                item.pop();
+            } else if directory_marked && !item.ends_with('/') && !slash_superseded {
+                item.push('/');
+            }
             let visible_marker_present =
                 visible_marker.is_some_and(|marker| item.ends_with(marker));
             if let Some(colors) = &colors
@@ -1346,5 +1361,168 @@ mod tests {
                 "colored raw listing bytes missing for {name:?}: {emitted:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filename_listing_shows_filesystem_symlink_to_directory_with_only_at() {
+        use crate::buffer::rendered_string_to_bytes;
+        use crate::completion::CompletionResponse;
+        use crate::completion::filename::{FilenameOptions, complete_filenames_bytes};
+        use crate::completion::{CompletionCandidate, CompletionFileKind, CompletionOptions};
+        use crate::config::Config;
+        use crate::editor::Editor;
+        use crate::prompt::Prompt;
+        use crate::state::EditorState;
+        use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
+        use history::History;
+
+        struct ListingTerminal;
+        impl TerminalIo for ListingTerminal {
+            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn restore_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn read_event(
+                &mut self,
+                _timeout: Option<std::time::Duration>,
+            ) -> std::io::Result<TerminalEvent> {
+                Ok(TerminalEvent::Timeout)
+            }
+            fn write(&mut self, _text: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn size(&self) -> std::io::Result<TerminalSize> {
+                Ok(TerminalSize {
+                    columns: 80,
+                    rows: 24,
+                })
+            }
+            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        // Host-PTY probe17 matrix: GNU lists a filesystem symlink to a
+        // directory as `name@` once visible-stats applies, in every LS_COLORS
+        // variant; the mark-directories slash stays while `@` is off.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("match-dir")).unwrap();
+        std::fs::create_dir(dir.path().join("realdir")).unwrap();
+        std::os::unix::fs::symlink("realdir", dir.path().join("match-link")).unwrap();
+        let word = format!("{}/match-", dir.path().display());
+
+        let completed = Editor::new(Config::default(), ListingTerminal, History::new());
+        let response = complete_filenames_bytes(
+            word.as_bytes(),
+            &FilenameOptions::from_variables(&completed.variables),
+            &mut (),
+        );
+        assert_eq!(response.candidates.len(), 2);
+
+        let list = |inputrc: &str, ls_colors: &str, response: &CompletionResponse| {
+            let mut line = Editor::new(Config::default(), ListingTerminal, History::new());
+            line.load_inputrc_str(inputrc).unwrap();
+            let previous_colors = std::env::var("LS_COLORS").ok();
+            unsafe {
+                std::env::set_var("LS_COLORS", ls_colors);
+            }
+            let mut state = EditorState::new(Prompt::new(""), None);
+            let result =
+                line.completion_display_items(&mut state, response, word.as_bytes(), &mut ());
+            match previous_colors {
+                Some(value) => unsafe {
+                    std::env::set_var("LS_COLORS", value);
+                },
+                None => unsafe {
+                    std::env::remove_var("LS_COLORS");
+                },
+            }
+            let (items, edited) = result.unwrap();
+            assert!(!edited);
+            let mut emitted: Vec<Vec<u8>> = items
+                .iter()
+                .map(|item| rendered_string_to_bytes(item))
+                .collect();
+            emitted.sort();
+            emitted
+        };
+
+        assert_eq!(
+            list(
+                "set colored-stats on\nset visible-stats on",
+                "ln=target:di=34",
+                &response
+            ),
+            [
+                b"\x1b[34mmatch-dir\x1b[0m/".as_slice(),
+                b"\x1b[34mmatch-link\x1b[0m@".as_slice(),
+            ],
+            "symlink to directory keeps only `@`, outside the color span",
+        );
+        assert_eq!(
+            list(
+                "set colored-stats off\nset visible-stats on",
+                "ln=target:di=34",
+                &response
+            ),
+            [b"match-dir/".as_slice(), b"match-link@".as_slice()],
+            "uncolored visible-stats listing keeps only `@` for the symlink",
+        );
+        assert_eq!(
+            list("set colored-stats on", "ln=target", &response),
+            [
+                b"\x1b[01;34mmatch-dir\x1b[0m/".as_slice(),
+                b"\x1b[01;34mmatch-link\x1b[0m/".as_slice(),
+            ],
+            "without visible-stats the display slash stays on the symlink",
+        );
+
+        // Portable annotations keep their composed `/@` (unit-pinned): the
+        // `@`-only rule covers filesystem symlinks, never annotated kinds.
+        let annotated = CompletionResponse {
+            candidates: vec![
+                CompletionCandidate::with_file_kind(
+                    b"vlink".to_vec(),
+                    None,
+                    CompletionFileKind::Symlink { to_directory: true },
+                ),
+                CompletionCandidate::with_file_kind(
+                    b"vtarget".to_vec(),
+                    None,
+                    CompletionFileKind::SymlinkWithTarget {
+                        target: crate::completion::SymlinkTargetKind::Directory,
+                    },
+                ),
+            ],
+            options: CompletionOptions {
+                filenames: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            list(
+                "set colored-stats on\nset visible-stats on",
+                "ln=target:di=34",
+                &annotated
+            ),
+            [
+                b"\x1b[34mvtarget\x1b[0m/@".as_slice(),
+                b"vlink/@".as_slice(),
+            ],
+            "annotated directory symlinks keep `/@`",
+        );
     }
 }

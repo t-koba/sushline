@@ -184,6 +184,16 @@ annotations opt in with
 consult the filesystem. Both annotations keep the `@` marker, and a `Directory`
 target follows the same slash rules as `Symlink { to_directory: true }` and the
 same absent/empty `di` distinction.
+A paired oracle
+(`bash_readline_and_sushline_color_ln_target_directory_symlink_stats`) covers
+directory-target links in listings with `visible-stats on`: under `ln=36` and
+`ln=target`, GNU Readline 8.3 p6 and Sushline list the directory-target link
+as `match-dirlink@` (never `/@`), the plain-directory control as `match-dir/`,
+and the executable-target and dangling links as `match-execlink@` and
+`match-dangling@`; every marker stays outside the color span and both accept
+the typed prefix. With `visible-stats off`, the directory-target link keeps
+its `/` display slash instead. These results cover only the listed names and
+the two maps.
 For non-suffix class values, the guarded GNU Readline 8.3 p6 listing fixture
 asserts that `di=31\:1` uses SGR `31:1` and still accepts `probe ./mat`. Class and suffix values decode the same GNU escape set measured on the host PTY: `\a \b \e \f \n \r \t \v \\ \' \" \?` map to single bytes, `\_` maps to a space, `\x` consumes all following hex digits (mod 256, zero digits yield NUL), octal `\0`-`\7` consumes all following octal digits (mod 256), any other `\c` is `c` itself, and a trailing lone `\` is dropped; GNU caret notation also applies (`^@`-`^_` either case emit `toupper(c) & 0x1f`, `^?` emits DEL while the `?` stays literal, and `^` before anything else or at end of value truncates there); suffix values decode identically (e.g. `*file=\x33\x31` uses SGR `31`). Decoded bytes are emitted verbatim, including isolated `\x80`-`\xFF` escapes. For filesystem candidates
 classified as `fi`, a literal, case-sensitive

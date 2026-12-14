@@ -11853,6 +11853,124 @@ fn bash_readline_and_sushline_color_ln_target_absent_socket_builtin() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_color_ln_target_directory_symlink_stats() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Directory-target ln=target colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    // Host-PTY probe17 matrix: with visible-stats on, GNU lists a symlink
+    // to a directory as `name@` (never `/@`), in every LS_COLORS variant;
+    // the mark-directories slash stays while `@` is off.
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::create_dir(dir.path().join("target-dir")).expect("mkdir target");
+    fs::write(dir.path().join("target-exec"), b"").expect("write target");
+    fs::set_permissions(
+        dir.path().join("target-exec"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .expect("chmod target");
+    fs::create_dir(dir.path().join("match-dir")).expect("mkdir control");
+    symlink("target-dir", dir.path().join("match-dirlink")).expect("dirlink fixture");
+    symlink("target-exec", dir.path().join("match-execlink")).expect("execlink fixture");
+    symlink("missing-target", dir.path().join("match-dangling")).expect("dangling fixture");
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc = "\"\\C-o\": possible-filename-completions\nset completion-query-items 999\nset page-completions off\nset colored-stats on\nset visible-stats on";
+    let expected_rows = vec![vec![
+        "match-dangling@".to_owned(),
+        "match-dir/".to_owned(),
+        "match-dirlink@".to_owned(),
+        "match-execlink@".to_owned(),
+    ]];
+
+    fn assert_colored_marker_outside(output: &str, name: &str, code: &str, marker: char) {
+        let colored = format!("\x1b[{code}m{name}\x1b[0m");
+        let after = output
+            .split_once(&colored)
+            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
+            .1;
+        assert!(
+            after
+                .strip_prefix("\x1b[K")
+                .unwrap_or(after)
+                .starts_with(marker),
+            "the {marker:?} marker must follow the reset, outside colored text: {output:?}"
+        );
+        assert!(
+            !output.contains(&format!("\x1b[{code}m{name}{marker}\x1b[0m")),
+            "the marker must not be colored: {output:?}"
+        );
+    }
+
+    // Explicit link style: every symlink keeps only `@`, the plain
+    // directory keeps `/`, and no `/` ever joins the `@`.
+    let env = [("LS_COLORS", "ln=36")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_rows,
+            "directory-symlink listing for {implementation}: {output:?}"
+        );
+        for name in ["match-dirlink", "match-execlink", "match-dangling"] {
+            assert_colored_marker_outside(output, name, "36", '@');
+        }
+        assert_colored_marker_outside(output, "match-dir", "01;34", '/');
+        assert!(
+            !output.contains("match-dirlink/"),
+            "directory slash must not join the symlink marker: {output:?}"
+        );
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "directory-symlink accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+
+    // Target style: directory and executable targets use their classes, the
+    // dangling link keeps the literal `target` span, and every symlink still
+    // keeps only `@`. The literal `target` SGR is not valid terminal
+    // styling, so the screen reader cannot recover that token: check
+    // raw-output spans instead of the exact token rows for this map.
+    let env = [("LS_COLORS", "ln=target")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert_colored_marker_outside(output, "match-dirlink", "01;34", '@');
+        assert_colored_marker_outside(output, "match-execlink", "01;32", '@');
+        assert_colored_marker_outside(output, "match-dir", "01;34", '/');
+        assert!(
+            !output.contains("match-dirlink/"),
+            "directory slash must not join the symlink marker: {output:?}"
+        );
+        assert_colored_marker_outside(output, "match-dangling", "target", '@');
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "target-style accepted line for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "target-style accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
     use std::os::unix::fs::symlink;
 

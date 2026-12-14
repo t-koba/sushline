@@ -2753,3 +2753,351 @@ fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
     assert_eq!(reported[0].message, "trailing garbage on line: `\r'");
     assert!(reported[0].directive_message);
 }
+
+#[test]
+fn gnu_binding_grammar_matches_rl_parse_and_bind() {
+    use crate::keymap::KeyBinding;
+
+    // Space and tab terminators bind, quoted and unquoted.
+    for line in [
+        "\"\\C-o\" abort\n",
+        "\"\\C-o\"\tabort\n",
+        "abc abort\n",
+        "abc\tabort\n",
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(line, &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{line:?}: {diagnostics:?}");
+        if line.starts_with('"') {
+            assert_eq!(
+                keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+                Some(&KeyBinding::Command(EditCommand::Abort)),
+                "{line:?}"
+            );
+        } else {
+            assert_eq!(
+                keymap.lookup(&KeyMapName::EmacsStandard, b"a"),
+                Some(&KeyBinding::Command(EditCommand::Abort)),
+                "{line:?}"
+            );
+        }
+    }
+
+    // Unquoted key forms decode to GNU's single byte.
+    for (line, expected) in [
+        ("abc: abort\n", vec![b'a']),
+        ("\\C-a\\C-o: abort\n", vec![0x0f]),
+        ("xC-y: abort\n", vec![0x19]),
+        ("C-M-x: abort\n", vec![0x98]),
+        ("DEL: abort\n", vec![0x7f]),
+        ("'x': abort\n", vec![b'\'']),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(line, &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{line:?}: {diagnostics:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &expected),
+            Some(&KeyBinding::Command(EditCommand::Abort)),
+            "{line:?}"
+        );
+    }
+    // `\M-a` with convert-meta on binds ESC + `a`.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "set convert-meta on\n\\M-a: abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x1b, b'a']),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+    }
+    // Unknown key modifier reports GNU's diagnostic and keeps the file going.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "x-y: abort\n\"\\C-p\": abort\nset bell-style audible\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].line, 1);
+        assert_eq!(diagnostics[0].message, "x-y: unknown key modifier");
+        assert!(diagnostics[0].directive_message);
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+        assert_eq!(variables["bell-style"], "audible");
+    }
+
+    // Unknown and empty function names unbind silently.
+    for line in ["\"\\C-o\": nosuchfunc\n", "\"\\C-o\": \n", "\"\\C-o\":\n"] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\": abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+        let diagnostics = InputrcParser::new()
+            .parse_str(line, &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{line:?}: {diagnostics:?}");
+        assert!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]).is_none()
+                || keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f])
+                    != Some(&KeyBinding::Command(EditCommand::Abort)),
+            "{line:?}"
+        );
+    }
+
+    // Unterminated quoted key reports and continues, including a set line.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\n\"\\C-p\": abort\nset bell-style audible\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].line, 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "\"\\C-o: no closing `\"' in key binding"
+        );
+        assert!(diagnostics[0].directive_message);
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+        assert_eq!(variables["bell-style"], "audible");
+    }
+
+    // Missing key sequence terminator, quoted and unquoted.
+    for (line, token) in [("\"\\C-o\"\n", "\"\\C-o\""), ("abc\n", "abc")] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                &format!("{line}\"\\C-p\": abort\n"),
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(diagnostics.len(), 1, "{line:?}");
+        assert_eq!(diagnostics[0].line, 1);
+        assert_eq!(
+            diagnostics[0].message,
+            format!("{token}: no key sequence terminator")
+        );
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
+            Some(&KeyBinding::Command(EditCommand::Abort)),
+            "{line:?}"
+        );
+    }
+
+    // Separator-first lines report a missing key sequence.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                ": abort\n\"\\C-p\": abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(
+            diagnostics[0].message,
+            "`: abort': invalid key binding: missing key sequence"
+        );
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+    }
+
+    // Unterminated macro reports GNU's diagnostic and continues.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\": \"unterminated\n\"\\C-p\": abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "`\"unterminated': missing closing quote for macro"
+        );
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+    }
+
+    // Trailing junk without whitespace joins the macro.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\": \"echo hi\"junk\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Macro(b"echo hi\"junk".to_vec()))
+        );
+    }
+
+    // Equivalency is a silent no-op that still checks macros.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\":=abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert!(diagnostics.is_empty());
+        assert_ne!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\":= \"unterminated\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "`\"unterminated': missing closing quote for macro"
+        );
+    }
+
+    // Empty quoted keys and garbage lines never stop the file.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\": abort\ngarbage line here\n\"\\C-p\": abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+    }
+
+    // `"\C-o"x: abort` binds through junk after the quoted key.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\"x: abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+    }
+
+    // A space separator followed by `:` makes `:` the function token:
+    // unknown, so the key unbinds silently (GNU rl_parse_and_bind).
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\": abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                "\"\\C-o\" : abort\n",
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_ne!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Command(EditCommand::Abort))
+        );
+    }
+
+    // An empty quoted key with no separator still reports the missing
+    // terminator, like GNU.
+    {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let diagnostics = InputrcParser::new()
+            .parse_str("\"\"\n", &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].message, "\"\": no key sequence terminator");
+    }
+}

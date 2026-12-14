@@ -8,3 +8,4 @@
 - `bind` specs with invalid variable values now report the error GNU reports instead of being silently ignored.
 - `bind -f` now reports GNU's diagnostics for malformed `$if` conditions and matches GNU's `term`/`version` condition rules.
 - `bind -f` now reports GNU's `cannot read` diagnostic for directories and unreadable files, and ignores an empty path like GNU.
+- Inputrc binding lines now match GNU's grammar: space-separated and unquoted keys bind, unknown functions unbind, and bad lines are reported without stopping the file.

@@ -357,9 +357,14 @@ impl InputrcParser {
 
             if let Err(message) =
                 parse_binding_line_in_map(line, ctx.keymap, ctx.binding_map, ctx.variables)
-                && !message.starts_with("unknown readline command:")
             {
-                return Err(InputrcError::new(line_no, message));
+                diagnostics.push(InputrcDiagnostic {
+                    path: path.map(Path::to_path_buf),
+                    line: line_no,
+                    variable: String::new(),
+                    message,
+                    directive_message: true,
+                });
             }
         }
 
@@ -559,58 +564,208 @@ fn trim_ascii(line: &[u8]) -> &[u8] {
 }
 
 /// Parse binding line in map.
+///
+/// GNU `rl_parse_and_bind` (Readline 8.3 `bind.c`) grammar: space/tab and
+/// `:` terminate the key token, unquoted keys decode through the gleaned
+/// byte with `control-`/`c-`/`ctrl-` and `meta`/`m-` modifiers, unknown or
+/// empty functions unbind, `:=` is an equivalency no-op, and every
+/// malformed line reports GNU's diagnostic without stopping the file.
 pub fn parse_binding_line_in_map(
     line: &str,
     keymap: &mut KeyMap,
     map: &KeyMapName,
     variables: &Variables,
 ) -> Result<(), String> {
-    let Some(pos) = find_unquoted_colon(line) else {
-        return Err("missing ':' in binding".to_string());
+    // Skip leading space/tab. The caller already handles blank, comment,
+    // `$` and `set` lines.
+    let bytes = line.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() && (bytes[start] == b' ' || bytes[start] == b'\t') {
+        start += 1;
+    }
+    let line_nb = &line[start..];
+    if line_nb.is_empty() {
+        return Ok(());
+    }
+    let nb = line_nb.as_bytes();
+
+    // Quoted key: escape-aware scan for the closing `"`.
+    let quoted = nb[0] == b'"';
+    let quote_end: Option<usize> = if quoted {
+        let mut index = 1;
+        let mut found = None;
+        while index < nb.len() {
+            if nb[index] == b'\\' {
+                index += 2;
+                continue;
+            }
+            if nb[index] == b'"' {
+                found = Some(index);
+                break;
+            }
+            index += 1;
+        }
+        match found {
+            Some(index) => Some(index),
+            None => {
+                return Err(format!("{line_nb}: no closing `\"' in key binding"));
+            }
+        }
+    } else {
+        None
     };
-    let key = line[..pos].trim();
-    let raw_value = line[pos + 1..].trim_start();
-    let value = raw_value.trim_end();
-    // Keep CR in the function token: the measured CRLF backward-char
-    // binding names an unknown function rather than backward-char.
-    let command = raw_value
-        .split(|c: char| c.is_whitespace() && c != '\r')
-        .next()
-        .unwrap_or("");
-    // GNU resolves binding-spec command names case-insensitively through
-    // the same lookup as queries, storing the canonical spelling (alias
-    // groups store their big-word member), so execution, queries, and
-    // unbinding all agree on one identity.
-    let command = canonical_bind_function_name(command, variables.is_on("sushline-vi-registers"))
-        .unwrap_or(command);
+
+    // Separator scan from after the quoted key, or from the line start.
+    let scan_start = quote_end.map(|end| end + 1).unwrap_or(0);
+    let mut sep = scan_start;
+    while sep < nb.len() && nb[sep] != b':' && nb[sep] != b' ' && nb[sep] != b'\t' {
+        sep += 1;
+    }
+    if sep == 0 {
+        return Err(format!(
+            "`{line_nb}': invalid key binding: missing key sequence"
+        ));
+    }
+    let key_token = &line_nb[..sep];
+
     let meta_prefix =
         variable_is_on(variables, "force-meta-prefix") || variable_is_on(variables, "convert-meta");
-    let seq = KeySequence::parse_with_meta(key, meta_prefix)?;
-    let binding = if let Some(end) = quoted_value_end(value.as_bytes()) {
-        let mut bytes = decode_inputrc_bytes(&value[..end], meta_prefix)?;
-        // The measured double-quoted CRLF and final-bare-CR forms include
-        // the closing quote and CR in the macro; the LF control does not.
-        if value.starts_with('"') && &raw_value[end..] == "\r" {
-            bytes.extend_from_slice(b"\"\r");
-        }
-        KeyBinding::Macro(bytes)
-    } else if let Some(command) = EditCommand::parse(command) {
-        KeyBinding::Command(command)
-    } else if is_bindable_function_name_with_registers(
-        command,
-        variables.is_on("sushline-vi-registers"),
-    ) {
-        KeyBinding::NamedCommand(command.to_string())
+    let seq = if quoted {
+        let end = quote_end.expect("quoted key has a closing quote");
+        let quoted_prefix = &line_nb[..=end];
+        KeySequence::parse_with_meta(quoted_prefix, meta_prefix)?
     } else {
-        // The measured CRLF function binding clears the default binding;
-        // merely ignoring it would leave Ctrl-O accepting the line.
-        if command.ends_with('\r') {
-            keymap.unbind_key(map, &seq);
-        }
-        return Err(format!("unknown readline command: {value}"));
+        decode_unquoted_key(key_token, meta_prefix)?
     };
-    keymap.bind_user(map, seq, binding);
+    // No separator: the key token runs to end of line.
+    if sep >= nb.len() {
+        return Err(format!("{key_token}: no key sequence terminator"));
+    }
+
+    // The separator is a single ':' or whitespace run; '=' right after a
+    // ':' separator is GNU's equivalency marker. CR is not whitespace
+    // here, so a CRLF function name keeps its CR and unbinds like GNU.
+    let equiv = nb[sep] == b':' && nb.get(sep + 1) == Some(&b'=');
+    let mut vstart = sep + 1 + usize::from(equiv);
+    while vstart < nb.len() && (nb[vstart] == b' ' || nb[vstart] == b'\t') {
+        vstart += 1;
+    }
+    let value_str = &line_nb[vstart..];
+
+    // GNU diagnoses an unterminated macro before binding anything (even
+    // before the equivalency no-op and the empty-keyseq no-op).
+    if value_str.starts_with(['"', '\'']) && quoted_value_end(value_str.as_bytes()).is_none() {
+        return Err(format!("`{value_str}': missing closing quote for macro"));
+    }
+    if seq.bytes().is_empty() {
+        return Ok(());
+    }
+
+    if let Some(quote) = value_str
+        .as_bytes()
+        .first()
+        .copied()
+        .filter(|q| *q == b'"' || *q == b'\'')
+    {
+        let Some(end) = quoted_value_end(value_str.as_bytes()) else {
+            return Err(format!("`{value_str}': missing closing quote for macro"));
+        };
+        if equiv {
+            return Ok(());
+        }
+        let token_end = value_str[end..]
+            .find([' ', '\t'])
+            .map(|offset| offset + end)
+            .unwrap_or(value_str.len());
+        let token = &value_str[..token_end];
+        let macro_bytes = if token.as_bytes().last() == Some(&quote) {
+            decode_inputrc_bytes(token, meta_prefix)?
+        } else {
+            // Junk follows the closing quote without intervening
+            // whitespace (`"echo hi"junk` binds `echo hi"junk`); the CR of
+            // a CRLF macro travels the same path, preserving the measured
+            // `TRUE"\r` bytes.
+            let inner_raw = &value_str[1..token_end];
+            let wrapped = format!("\"{inner_raw}\"");
+            KeySequence::parse_with_meta(&wrapped, meta_prefix)?
+                .bytes()
+                .to_vec()
+        };
+        // Preserve the measured double-quoted CRLF and final-bare-CR
+        // construction when the normal token path trimmed the CR.
+        let mut macro_bytes = macro_bytes;
+        if value_str.starts_with('"') && token.as_bytes().last() == Some(&quote) && {
+            let trimmed = value_str.trim_end();
+            trimmed.len() < value_str.len()
+                && value_str.as_bytes().get(trimmed.len()) == Some(&b'\r')
+                && quoted_value_end(trimmed.as_bytes()) == Some(trimmed.len())
+                && !macro_bytes.ends_with(b"\"\r")
+        } {
+            macro_bytes.extend_from_slice(b"\"\r");
+        }
+        let _ = end;
+        keymap.bind_user(map, seq, KeyBinding::Macro(macro_bytes));
+        return Ok(());
+    }
+
+    if equiv {
+        return Ok(());
+    }
+
+    // Function token: first token on space/tab, keeping a trailing CR so
+    // CRLF names stay unknown like GNU.
+    let command_raw = value_str.split([' ', '\t']).next().unwrap_or("");
+    let vi_registers = variables.is_on("sushline-vi-registers");
+    let command_canon =
+        canonical_bind_function_name(command_raw, vi_registers).unwrap_or(command_raw);
+    if let Some(command) = EditCommand::parse(command_canon) {
+        keymap.bind_user(map, seq, KeyBinding::Command(command));
+        return Ok(());
+    }
+    if is_bindable_function_name_with_registers(command_canon, vi_registers) {
+        keymap.bind_user(
+            map,
+            seq,
+            KeyBinding::NamedCommand(command_canon.to_string()),
+        );
+        return Ok(());
+    }
+    keymap.unbind_key(map, &seq);
     Ok(())
+}
+
+fn decode_unquoted_key(token: &str, meta_prefix: bool) -> Result<KeySequence, String> {
+    let lower = token.to_ascii_lowercase();
+    let has_ctrl = lower.contains("control-") || lower.contains("c-") || lower.contains("ctrl-");
+    let has_meta = lower.contains("meta") || lower.contains("m-");
+    if token.contains('-') && !has_ctrl && !has_meta {
+        return Err(format!("{token}: unknown key modifier"));
+    }
+    let kname = token.rsplit('-').next().unwrap_or(token);
+    let mut key: u8 = if kname.is_empty() {
+        0x00
+    } else {
+        match kname.to_ascii_lowercase().as_str() {
+            "del" => 0x7f,
+            "esc" | "escape" => 0x1b,
+            "lfd" | "newline" => 0x0a,
+            "ret" | "return" => 0x0d,
+            "rubout" => 0x7f,
+            "spc" | "space" => 0x20,
+            "tab" => 0x09,
+            _ => kname.as_bytes()[0],
+        }
+    };
+    if has_ctrl {
+        key = key.to_ascii_uppercase() & 0x1f;
+    }
+    if has_meta {
+        if meta_prefix {
+            return Ok(KeySequence::new(vec![0x1b, key]));
+        }
+        key |= 0x80;
+    }
+    Ok(KeySequence::new(vec![key]))
 }
 
 fn variable_is_on(variables: &Variables, name: &str) -> bool {
@@ -958,25 +1113,6 @@ fn expand_include_path_with_home(
         }
     }
     Some(PathBuf::from(path))
-}
-
-fn find_unquoted_colon(line: &str) -> Option<usize> {
-    let mut quote = None;
-    let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' => escaped = true,
-            '"' | '\'' if quote == Some(ch) => quote = None,
-            '"' | '\'' if quote.is_none() => quote = Some(ch),
-            ':' if quote.is_none() => return Some(idx),
-            _ => {}
-        }
-    }
-    None
 }
 
 fn is_quoted(value: &str) -> bool {

@@ -18,7 +18,8 @@ fn bind_api_gates_vi_register_command_and_tables_on_inputrc_variable() {
         api.print(BindQuery::QueryFunction("vi-set-register".to_string())),
         "vi-set-register is not a function\n"
     );
-    assert!(api.apply_line("\"Q\": vi-set-register").is_err());
+    // GNU unbinds unknown functions instead of failing the line.
+    assert!(api.apply_line("\"Q\": vi-set-register").is_ok());
     assert!(api.unbind_command("vi-set-register").is_err());
 
     api.apply_line("set sushline-vi-registers on").unwrap();
@@ -938,4 +939,117 @@ fn bind_f_directory_reports_cannot_read_is_a_directory() {
         api.apply_builtin_args(&["-f", dir]).unwrap_err().message,
         format!("{dir}: cannot read: Is a directory")
     );
+}
+
+#[test]
+fn bind_apply_line_space_terminator_binds_like_colon() {
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    api.apply_line("\"\\C-o\" abort").unwrap();
+    let seq = crate::keymap::KeySequence::parse("\"\\C-o\"").unwrap();
+    assert!(matches!(
+        api.binding_for_key_sequence(&seq),
+        Some(crate::keymap::KeyBinding::Command(
+            crate::keymap::EditCommand::Abort
+        ))
+    ));
+}
+
+#[test]
+fn bind_apply_line_unknown_function_unbinds_silently() {
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    api.apply_line("\"\\C-o\": abort").unwrap();
+    let seq = crate::keymap::KeySequence::parse("\"\\C-o\"").unwrap();
+    assert!(api.binding_for_key_sequence(&seq).is_some());
+    assert!(api.apply_line("\"\\C-o\": nosuchfunc").is_ok());
+    assert!(api.binding_for_key_sequence(&seq).is_none());
+    // Empty function names unbind the same way.
+    api.apply_line("\"\\C-o\": abort").unwrap();
+    assert!(api.apply_line("\"\\C-o\": ").is_ok());
+    assert!(api.binding_for_key_sequence(&seq).is_none());
+}
+
+#[test]
+fn bind_f_with_diagnostic_file_still_applies_later_specs() {
+    let unique = std::env::temp_dir().join(format!(
+        "sushline-bind-f-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&unique).unwrap();
+    let path = unique.join("inputrc");
+    std::fs::write(&path, "set nosuchvar on\n\"\\C-p\": abort\n").unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let err = api
+        .apply_builtin_args(&["-f", path_str.as_str(), "\"\\C-o\": abort"])
+        .unwrap_err()
+        .message;
+    // First-error rendering names the file, line, variable and message.
+    assert_eq!(
+        err,
+        format!("{path_str}: line 1: nosuchvar: unknown variable name")
+    );
+    // The good line in the file and the operand after `-f` still applied.
+    let seq_o = crate::keymap::KeySequence::parse("\"\\C-o\"").unwrap();
+    let seq_p = crate::keymap::KeySequence::parse("\"\\C-p\"").unwrap();
+    assert!(matches!(
+        api.binding_for_key_sequence(&seq_o),
+        Some(crate::keymap::KeyBinding::Command(
+            crate::keymap::EditCommand::Abort
+        ))
+    ));
+    assert!(matches!(
+        api.binding_for_key_sequence(&seq_p),
+        Some(crate::keymap::KeyBinding::Command(
+            crate::keymap::EditCommand::Abort
+        ))
+    ));
+    let _ = std::fs::remove_dir_all(&unique);
+}
+
+#[test]
+fn bind_f_unreadable_file_halts_later_specs() {
+    let unique = std::env::temp_dir().join(format!(
+        "sushline-bind-f-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&unique).unwrap();
+    let missing = unique.join("missing.inputrc");
+    let missing_str = missing.to_str().unwrap().to_string();
+
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let err = api
+        .apply_builtin_args(&["-f", missing_str.as_str(), "\"\\C-o\": abort"])
+        .unwrap_err()
+        .message;
+    assert_eq!(
+        err,
+        format!("{missing_str}: cannot read: No such file or directory")
+    );
+    let seq = crate::keymap::KeySequence::parse("\"\\C-o\"").unwrap();
+    assert!(!matches!(
+        api.binding_for_key_sequence(&seq),
+        Some(crate::keymap::KeyBinding::Command(
+            crate::keymap::EditCommand::Abort
+        ))
+    ));
+    let _ = std::fs::remove_dir_all(&unique);
 }

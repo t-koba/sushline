@@ -1,5 +1,7 @@
 use crate::config::Config;
-use crate::inputrc::{InputrcError, InputrcParser, apply_variable, parse_binding_line_in_map};
+use crate::inputrc::{
+    InputrcDiagnostic, InputrcError, InputrcParser, apply_variable, parse_binding_line_in_map,
+};
 use crate::keymap::{
     BIND_FUNCTION_NAMES, EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence,
     SUSHLINE_VI_REGISTER_COMMAND, bind_function_names, canonical_bind_function_name,
@@ -366,14 +368,21 @@ impl<'a> BindApi<'a> {
                 break;
             }
             match action {
-                Deferred::LoadFile(path) => {
-                    if let Err(err) = self.load_inputrc_file(path) {
+                Deferred::LoadFile(path) => match self.load_inputrc_file(path) {
+                    Err(err) => {
                         if first_error.is_none() {
                             first_error = Some(err);
                         }
                         halted = true;
                     }
-                }
+                    Ok(diagnostics) => {
+                        if let Some(first) = diagnostics.first() {
+                            first_error.get_or_insert(BindError {
+                                message: Self::render_inputrc_diagnostic(first),
+                            });
+                        }
+                    }
+                },
                 Deferred::UnbindCommand(name) => {
                     if let Err(err) = self.unbind_command(name) {
                         first_error.get_or_insert(err);
@@ -444,9 +453,9 @@ impl<'a> BindApi<'a> {
             .map(str::to_string)
             .unwrap_or_else(|| name.to_string())
     }
-    fn load_inputrc_file(&mut self, path: &str) -> Result<(), BindError> {
+    fn load_inputrc_file(&mut self, path: &str) -> Result<Vec<InputrcDiagnostic>, BindError> {
         if path.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         InputrcParser::new()
             .parse_file(
@@ -456,7 +465,18 @@ impl<'a> BindApi<'a> {
                 self.variables,
             )
             .map_err(BindError::from)
-            .map(|_| ())
+    }
+
+    fn render_inputrc_diagnostic(diagnostic: &InputrcDiagnostic) -> String {
+        let detail = if diagnostic.directive_message || diagnostic.variable.is_empty() {
+            diagnostic.message.clone()
+        } else {
+            format!("{}: {}", diagnostic.variable, diagnostic.message)
+        };
+        match &diagnostic.path {
+            Some(path) => format!("{}: line {}: {}", path.display(), diagnostic.line, detail),
+            None => format!("line {}: {}", diagnostic.line, detail),
+        }
     }
 
     /// Return the binding assigned to a raw key sequence in this map.

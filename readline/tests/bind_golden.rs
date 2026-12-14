@@ -1422,3 +1422,123 @@ fn bind_keymap_canonical_names_match_gnu_readline_oracle() {
         "sequential -m then plain -v"
     );
 }
+
+#[test]
+fn bind_gnu_binding_diagnostics_and_state_match_oracle() {
+    fn bash_operand_stderr(spec: &str) -> String {
+        let script = format!("bind {}", shell_single_quote(spec));
+        let output = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-c", &script])
+            .output()
+            .expect("bash must be available for bind diagnostic oracle tests");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    for (spec, expected) in [
+        ("\"\\C-o", "\"\\C-o: no closing `\"' in key binding"),
+        ("\"\\C-o\"", "\"\\C-o\": no key sequence terminator"),
+        ("abc", "abc: no key sequence terminator"),
+        (
+            ": abort",
+            "`: abort': invalid key binding: missing key sequence",
+        ),
+        ("x-y: abort", "x-y: unknown key modifier"),
+        (
+            "\"\\C-o\": \"unterminated",
+            "`\"unterminated': missing closing quote for macro",
+        ),
+    ] {
+        let bash = bash_operand_stderr(spec);
+        let sushline = bind.apply_builtin_args(&[spec]).unwrap_err().message;
+        assert!(bash.contains(expected), "{spec:?}: {bash:?}");
+        assert_eq!(sushline, expected, "{spec:?}");
+    }
+
+    // `-f` file diagnostics: first diagnostic is the invocation error, but
+    // the good lines in the file and later specs still apply.
+    let unique = std::env::temp_dir().join(format!(
+        "sushline-bind-golden-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&unique).unwrap();
+    let path = unique.join("inputrc");
+    std::fs::write(&path, "set nosuchvar on\n\"\\C-p\": abort\n").unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    let script = format!("bind -f {}; bind -q abort", shell_single_quote(&path_str));
+    let bash = bash_oracle_command()
+        .args(["--noprofile", "--norc", "-i", "-c", &script])
+        .output()
+        .expect("bash must be available for bind -f oracle tests");
+    let bash_stderr = String::from_utf8_lossy(&bash.stderr).into_owned();
+    let bash_q = String::from_utf8_lossy(&bash.stdout).into_owned();
+    let expected = format!("{path_str}: line 1: nosuchvar: unknown variable name");
+    assert!(bash_stderr.contains(&expected), "{bash_stderr:?}");
+
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    let sushline_err = bind
+        .apply_builtin_args(&["-f", path_str.as_str()])
+        .unwrap_err()
+        .message;
+    assert_eq!(sushline_err, expected);
+    let sushline_q = bind.apply_builtin_args(&["-q", "abort"]).unwrap();
+    assert_eq!(sushline_q, bash_q);
+    assert!(sushline_q.contains("\"\\C-p\""), "{sushline_q:?}");
+
+    // Bad binding lines in the file do not stop later lines: `-q` and `-V`
+    // agree with Bash after an unterminated quote plus a good binding and
+    // a `set`.
+    let path2 = unique.join("inputrc2");
+    std::fs::write(
+        &path2,
+        "\"\\C-o\n\"\\C-p\": abort\nset bell-style audible\n",
+    )
+    .unwrap();
+    let path2_str = path2.to_str().unwrap().to_string();
+    let script_q = format!("bind -f {}; bind -q abort", shell_single_quote(&path2_str));
+    let bash_q_out = bash_oracle_command()
+        .args(["--noprofile", "--norc", "-i", "-c", &script_q])
+        .output()
+        .expect("bash -q oracle");
+    let bash_q_stderr = String::from_utf8_lossy(&bash_q_out.stderr).into_owned();
+    let bash_q_stdout = String::from_utf8_lossy(&bash_q_out.stdout).into_owned();
+    let expected2 = "\"\\C-o: no closing `\"' in key binding".to_string();
+    let expected2_full = format!("{path2_str}: line 1: {expected2}");
+    assert!(bash_q_stderr.contains(&expected2_full), "{bash_q_stderr:?}");
+
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    let sushline_err2 = bind
+        .apply_builtin_args(&["-f", path2_str.as_str()])
+        .unwrap_err()
+        .message;
+    assert_eq!(sushline_err2, expected2_full);
+    let sushline_q2 = bind.apply_builtin_args(&["-q", "abort"]).unwrap();
+    assert_eq!(sushline_q2, bash_q_stdout);
+    assert!(sushline_q2.contains("\"\\C-p\""));
+
+    let script_v = format!("bind -f {}; bind -V", shell_single_quote(&path2_str));
+    let bash_v_out = bash_oracle_command()
+        .args(["--noprofile", "--norc", "-i", "-c", &script_v])
+        .output()
+        .expect("bash -V oracle");
+    let bash_v = String::from_utf8_lossy(&bash_v_out.stdout).into_owned();
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    let _ = bind.apply_builtin_args(&["-f", path2_str.as_str()]);
+    let sushline_v = bind.apply_builtin_args(&["-V"]).unwrap();
+    assert_eq!(
+        selected_variable_lines(&sushline_v, &["bell-style"]),
+        selected_variable_lines(&bash_v, &["bell-style"])
+    );
+    assert!(sushline_v.contains("audible"));
+
+    let _ = std::fs::remove_dir_all(&unique);
+}

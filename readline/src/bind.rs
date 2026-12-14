@@ -69,6 +69,7 @@ pub struct BindApi<'a> {
     persistent_search_match_index: Option<&'a mut Option<usize>>,
     config: Config,
     target_map: KeyMapName,
+    target_explicit: bool,
 }
 
 impl<'a> BindApi<'a> {
@@ -112,11 +113,13 @@ impl<'a> BindApi<'a> {
             persistent_search_match_index,
             config: config.clone(),
             target_map,
+            target_explicit: false,
         }
     }
 
     pub(crate) fn with_target(mut self, map: KeyMapName) -> Self {
         self.target_map = map;
+        self.target_explicit = true;
         self
     }
 
@@ -279,6 +282,7 @@ impl<'a> BindApi<'a> {
                                     message: format!("`{value}': invalid keymap name"),
                                 })?;
                                 self.target_map = map;
+                                self.target_explicit = true;
                             }
                             'q' => query_name = Some(value),
                             'u' => deferred.push(Deferred::UnbindCommand(value)),
@@ -639,7 +643,15 @@ impl<'a> BindApi<'a> {
         let mut lines = Vec::new();
         for name in READLINE_VARIABLE_NAMES {
             if let Some(value) = self.variables.get(name) {
-                lines.push(format_variable(name, value, reusable));
+                if *name == "keymap" && self.target_explicit {
+                    lines.push(format_variable(
+                        name,
+                        self.target_map.variable_name(),
+                        reusable,
+                    ));
+                } else {
+                    lines.push(format_variable(name, value, reusable));
+                }
             }
         }
         for (name, value) in self.variables.iter().filter(|(name, _)| {

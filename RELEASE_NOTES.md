@@ -4,3 +4,4 @@
 - `bind -p`, `bind -s`, and `bind -X` listings now order keys exactly as GNU does, and full `bind -p` output begins with the same blank line.
 - `bind -p` and `bind -P` now accept function names and print only those bindings, matching GNU.
 - Binding specs and `bind` name queries now resolve function names case-insensitively like GNU, including its alias names.
+- `bind -v` and `bind -V` now report the same canonical keymap name GNU reports after `set keymap` aliases and with `-m`.

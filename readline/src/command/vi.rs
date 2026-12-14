@@ -1155,7 +1155,7 @@ where
                 self.variables
                     .insert("editing-mode".to_string(), "vi".to_string());
                 self.variables
-                    .insert("keymap".to_string(), "vi".to_string());
+                    .insert("keymap".to_string(), "vi-insert".to_string());
                 state.after_non_kill_command();
             }
             "vi-goto-mark" => {

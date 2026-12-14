@@ -81,6 +81,18 @@ impl KeyMapName {
             Self::Custom(name) => name,
         }
     }
+
+    /// The name GNU Readline reports for this map in the `keymap` variable.
+    pub fn variable_name(&self) -> &str {
+        match self {
+            Self::Emacs | Self::EmacsStandard => "emacs",
+            Self::EmacsMeta => "emacs-meta",
+            Self::EmacsCtlx => "emacs-ctlx",
+            Self::Vi | Self::ViCommand => "vi",
+            Self::ViInsert => "vi-insert",
+            Self::Custom(name) => name,
+        }
+    }
 }
 
 /// An invalid custom keymap registration, removal, or reference.

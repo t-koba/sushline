@@ -635,3 +635,77 @@ fn bind_filtered_print_matches_function_names_case_insensitively() {
             .contains("\"\\C-p\"")
     );
 }
+
+#[test]
+fn bind_set_keymap_aliases_store_gnu_canonical_names() {
+    for (spec, expected) in [
+        ("set keymap vi-move", "set keymap vi"),
+        ("set keymap vi-command", "set keymap vi"),
+        ("set keymap emacs-standard", "set keymap emacs"),
+        ("set keymap Vi-Insert", "set keymap vi-insert"),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let config = Config::default();
+        let mut vars = Variables::default_for_config(&config);
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        api.apply_line(spec).unwrap();
+        assert!(
+            api.print(BindQuery::PrintVariablesReusable)
+                .lines()
+                .any(|line| line == expected),
+            "{spec}"
+        );
+    }
+}
+
+#[test]
+fn bind_explicit_keymap_reports_target_map_canonical_name() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let output = api.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
+    assert!(
+        output.lines().any(|line| line == "set keymap vi-insert"),
+        "{output:?}"
+    );
+    assert!(
+        output.lines().any(|line| line == "set editing-mode emacs"),
+        "{output:?}"
+    );
+
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let output = api.apply_builtin_args(&["-m", "emacs-meta", "-V"]).unwrap();
+    assert!(
+        output
+            .lines()
+            .any(|line| line == "keymap is set to `emacs-meta'"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn bind_stored_keymap_persists_without_explicit_target() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    api.apply_line("set keymap vi-insert").unwrap();
+    let output = api.apply_builtin_args(&["-v"]).unwrap();
+    assert!(
+        output.lines().any(|line| line == "set keymap vi-insert"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn bind_vi_default_keymap_is_vi_insert() {
+    let config = Config {
+        editing_mode: crate::config::EditingMode::Vi,
+        ..Config::default()
+    };
+    let vars = Variables::default_for_config(&config);
+    assert_eq!(vars.get("keymap"), Some(&"vi-insert".to_string()));
+}

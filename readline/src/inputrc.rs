@@ -955,7 +955,11 @@ fn normalize_variable_value(name: &str, value: &str) -> Option<String> {
         return canonical_editing_mode(unquote_set_value(value)).map(str::to_string);
     }
     if name == "keymap" {
-        return Some(unquote_set_value(value).to_ascii_lowercase());
+        let unquoted = unquote_set_value(value);
+        if let Some(map) = KeyMapName::parse(unquoted) {
+            return Some(map.variable_name().to_string());
+        }
+        return Some(unquoted.to_ascii_lowercase());
     }
     if matches!(
         name,

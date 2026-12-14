@@ -526,7 +526,7 @@ fn default_variable_strings(
         "keymap".to_string(),
         match config.editing_mode {
             crate::config::EditingMode::Emacs => "emacs",
-            crate::config::EditingMode::Vi => "vi",
+            crate::config::EditingMode::Vi => "vi-insert",
         }
         .to_string(),
     );

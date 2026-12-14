@@ -420,7 +420,7 @@ fn ignores_invalid_editing_mode_and_keymap_values() {
             )
             .unwrap();
     assert_eq!(variables["editing-mode"], "vi");
-    assert_eq!(variables["keymap"], "vi-command");
+    assert_eq!(variables["keymap"], "vi");
     assert_eq!(keymap.current(), &KeyMapName::ViInsert);
 }
 

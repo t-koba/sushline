@@ -1249,3 +1249,64 @@ fn bind_attached_keymap_matches_gnu_readline_oracle() {
         .unwrap();
     assert_eq!(sushline, bash);
 }
+
+#[test]
+fn bind_keymap_canonical_names_match_gnu_readline_oracle() {
+    for spec in [
+        "set keymap vi-move",
+        "set keymap vi-command",
+        "set keymap emacs-standard",
+        "set keymap Vi-Insert",
+    ] {
+        for query in ["-v", "-V"] {
+            let bash_command = format!("bind {}; bind {query}", shell_single_quote(spec));
+            let bash = bash_oracle_command()
+                .args(["--noprofile", "--norc", "-i", "-c", &bash_command])
+                .output()
+                .expect("bash must be available for bind oracle tests");
+            assert!(
+                bash.status.success(),
+                "{}",
+                String::from_utf8_lossy(&bash.stderr)
+            );
+
+            let mut line = editor();
+            let mut bind = line.bind_api();
+            bind.apply_line(spec).unwrap();
+            let sushline = bind.apply_builtin_args(&[query]).unwrap();
+
+            assert_eq!(
+                selected_variable_lines(&sushline, &["keymap"]),
+                selected_variable_lines(&String::from_utf8_lossy(&bash.stdout), &["keymap"]),
+                "spec {spec:?} query {query:?}"
+            );
+        }
+    }
+
+    for args in [
+        vec!["-m", "vi-insert", "-v"],
+        vec!["-m", "vi-command", "-V"],
+        vec!["-m", "emacs-meta", "-v"],
+    ] {
+        let script = format!("bind {}", args.join(" "));
+        let bash = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-i", "-c", &script])
+            .output()
+            .expect("bash must be available for bind oracle tests");
+        assert!(
+            bash.status.success(),
+            "{}",
+            String::from_utf8_lossy(&bash.stderr)
+        );
+
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        let sushline = bind.apply_builtin_args(&args).unwrap();
+
+        assert_eq!(
+            selected_variable_lines(&sushline, &["keymap"]),
+            selected_variable_lines(&String::from_utf8_lossy(&bash.stdout), &["keymap"]),
+            "args {args:?}"
+        );
+    }
+}

@@ -4615,6 +4615,8 @@ jobs:
         run: python3 .github/scripts/readline-completion-display-matches.py
       - name: Measure menu-completion entry calls against the pinned release
         run: python3 .github/scripts/readline-menu-completion-entry.py
+      - name: Measure completion-pruning callback boundaries against the pinned release
+        run: python3 .github/scripts/readline-completion-pruning.py
       - name: Measure meta-key mode against the pinned release
         run: python3 .github/scripts/readline-meta-key-mode.py target/debug/sushline-harness
       - name: Measure meta-key gates against the pinned release

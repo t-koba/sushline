@@ -566,3 +566,15 @@ fn char_count_cache_tracks_content_mutations() {
     partial.insert_bytes(&[0x82]);
     assert_eq!(partial.char_count(), 1);
 }
+
+#[test]
+fn line_buffer_remains_sync_and_cache_is_not_state() {
+    fn check<T: Sync>() {}
+    check::<LineBuffer>();
+
+    // A warmed cache is derived state: equality ignores it.
+    let warm = LineBuffer::from("ab");
+    assert_eq!(warm.char_count(), 2);
+    assert_eq!(warm, LineBuffer::from("ab"));
+    assert_eq!(warm.clone(), LineBuffer::from("ab"));
+}

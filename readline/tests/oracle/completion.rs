@@ -13852,6 +13852,193 @@ fn bash_readline_and_sushline_measure_multihardlink_colors() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_measure_multihardlink_beyond_regular_files() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Multi-hard-link colors beyond regular files were measured on Readline 8.3 p6");
+        return;
+    }
+
+    // Pinned GNU Readline 8.3 p6 source SHA-256
+    // fe5383204467828cd495e8d1d3c037a7eba1389c22bc6a041f627976f9061cc.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hard = dir.path().join("match-hard.txt");
+    let single = dir.path().join("match-single.txt");
+    fs::write(&hard, b"").expect("write hard-link fixture");
+    fs::write(&single, b"").expect("write single-link fixture");
+    fs::hard_link(&hard, dir.path().join("anchor-hard.txt")).expect("link fixture");
+    symlink("match-single.txt", dir.path().join("match-hlsl")).expect("link hard-linked symlink");
+    fs::hard_link(
+        dir.path().join("match-hlsl"),
+        dir.path().join("match-hlsl2"),
+    )
+    .expect("link symlink itself");
+    symlink("match-hard.txt", dir.path().join("match-tgthard"))
+        .expect("link symlink to hard target");
+    symlink("no-such-target", dir.path().join("match-dang1")).expect("link dangling symlink");
+    fs::hard_link(
+        dir.path().join("match-dang1"),
+        dir.path().join("match-dang2"),
+    )
+    .expect("link dangling symlink itself");
+    let fifo = dir.path().join("match-fifo");
+    let fifo_c = CString::new(fifo.as_os_str().as_bytes()).expect("fifo path");
+    // SAFETY: the path is a NUL-terminated temporary fixture path and the
+    // mode is a valid permission mask; the FIFO is removed with the tempdir.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+    fs::hard_link(&fifo, dir.path().join("match-fifo2")).expect("link fifo");
+    let hard_exec = dir.path().join("match-exechard");
+    let single_exec = dir.path().join("match-exec1");
+    fs::write(&hard_exec, b"").expect("write hard-link executable");
+    fs::write(&single_exec, b"").expect("write single-link executable");
+    fs::hard_link(&hard_exec, dir.path().join("anchor-hard-exec")).expect("link executable");
+    for path in [&hard_exec, &single_exec] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            .expect("chmod executable fixture");
+    }
+    let nosuid = dir.path().join("match-nosuid");
+    fs::write(&nosuid, b"").expect("write setuid fixture");
+    fs::set_permissions(&nosuid, fs::Permissions::from_mode(0o4644)).expect("chmod setuid fixture");
+    assert_eq!(hard.metadata().expect("stat hard").nlink(), 2);
+    assert_eq!(single.metadata().expect("stat single").nlink(), 1);
+    assert_eq!(
+        dir.path()
+            .join("match-hlsl")
+            .symlink_metadata()
+            .expect("stat link")
+            .nlink(),
+        2
+    );
+    assert_eq!(fifo.metadata().expect("stat fifo").nlink(), 2);
+
+    let typed = format!("{}/match-\\x0f\\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    // Column-major listing order at 80 columns, shared by both editors.
+    let expected_rows = vec![
+        vec![
+            "match-dang1".to_owned(),
+            "match-exechard".to_owned(),
+            "match-hard.txt".to_owned(),
+            "match-nosuid".to_owned(),
+        ],
+        vec![
+            "match-dang2".to_owned(),
+            "match-fifo".to_owned(),
+            "match-hlsl".to_owned(),
+            "match-single.txt".to_owned(),
+        ],
+        vec![
+            "match-exec1".to_owned(),
+            "match-fifo2".to_owned(),
+            "match-hlsl2".to_owned(),
+            "match-tgthard".to_owned(),
+        ],
+    ];
+    // (fixture, expected style) per LS_COLORS case. A hard-linked visible
+    // link uses `mh` when its target reaches the regular-file stage, while
+    // orphan, FIFO, and executable targets keep their own class; an inactive
+    // `ex` falls through to `mh` for multi-link files, and an inactive
+    // `su`/`sg` on a non-executable file skips `ex` for the regular-file chain.
+    let target_mh: &[(&str, &str)] = &[
+        ("match-hard.txt", "36"),
+        ("match-single.txt", "30"),
+        ("match-hlsl", "36"),
+        ("match-hlsl2", "36"),
+        ("match-tgthard", "30"),
+        ("match-dang1", "33"),
+        ("match-dang2", "33"),
+        ("match-fifo", "34"),
+        ("match-fifo2", "34"),
+        ("match-exechard", "37"),
+        ("match-exec1", "37"),
+        ("match-nosuid", "37;41"),
+    ];
+    let inactive_ex: &[(&str, &str)] = &[
+        ("match-hard.txt", "36"),
+        ("match-single.txt", "30"),
+        ("match-exechard", "36"),
+        ("match-exec1", "30"),
+        ("match-hlsl", "01;36"),
+        ("match-fifo", "33"),
+        ("match-nosuid", "37;41"),
+    ];
+    let inactive_su: &[(&str, &str)] = &[
+        ("match-nosuid", "30"),
+        ("match-hlsl", "01;36"),
+        ("match-tgthard", "01;36"),
+    ];
+    let inactive_all: &[(&str, &str)] = &[
+        ("match-hard.txt", "36"),
+        ("match-single.txt", "30"),
+        ("match-hlsl", "36"),
+        ("match-hlsl2", "36"),
+        ("match-tgthard", "30"),
+        ("match-dang1", "33"),
+        ("match-dang2", "33"),
+        ("match-nosuid", "30"),
+        ("match-exechard", "36"),
+        ("match-exec1", "30"),
+    ];
+    let cases = [
+        (
+            "target mh",
+            "ln=target:fi=30:di=31:or=33:pi=34:ex=37:mh=36",
+            target_mh,
+        ),
+        ("inactive ex", "mh=36:fi=30:ex=", inactive_ex),
+        ("inactive su", "su=:sg=:ex=37:fi=30:mh=36", inactive_su),
+        (
+            "inactive su/sg/ex",
+            "ln=target:su=:sg=:ex=:mh=36:fi=30:or=33",
+            inactive_all,
+        ),
+    ];
+    let inputrc = "\"\\\\C-o\": possible-filename-completions\\nset completion-query-items 999\\nset colored-stats on";
+
+    for (case, colors, expected_styles) in cases {
+        let env = [("LS_COLORS", colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        for (implementation, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                visible_completion_listing_tokens(output, &listing_prompt, 80),
+                expected_rows,
+                "complete multi-hard-link listing for {implementation}, {case}: {output:?}"
+            );
+            for (name, style) in expected_styles {
+                let colored = format!("\\x1b[{style}m{name}\\x1b[0m");
+                assert_eq!(
+                    output.matches(&colored).count(),
+                    1,
+                    "expected exactly one {colored:?} for {implementation}, {case}: {output:?}"
+                );
+                assert!(
+                    !output.contains(&format!("\\x1b[m{name}\\x1b[0m")),
+                    "empty SGR for {name} in {implementation}, {case}: {output:?}"
+                );
+            }
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected_line.as_str()),
+                "accepted line for {implementation}, {case}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "accepted line differs for {case}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_measure_inactive_setid_ln_target_colors() {
     use std::os::unix::fs::{PermissionsExt, symlink};
 

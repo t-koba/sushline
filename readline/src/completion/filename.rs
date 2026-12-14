@@ -801,13 +801,30 @@ fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
 }
 
 #[cfg(unix)]
-fn filesystem_is_multihardlink(path: &std::path::Path) -> bool {
-    // Measured `mh` scope is regular files with more than one hard link.
-    // Executables keep `su`/`sg`/`ex` precedence via their own class, so
-    // this helper only gates the `fi` branch and never infers other modes.
+fn filesystem_multihardlink_style(path: &std::path::Path, colors: &str) -> Option<String> {
+    // Measured GNU Readline 8.3 p6 `mh` scope: the lstat path has more than
+    // one hard link and is a regular file (direct listing) or a symlink (the
+    // visible link of an `ln=target` listing). A present non-empty `mh` wins
+    // over the regular-file suffix/`fi` chain once classification reaches it,
+    // while an absent, explicitly empty or reset-valued (`0`/`00`) `mh`
+    // falls through. Other file types never reach this helper.
     use std::os::unix::fs::MetadataExt;
-    path.symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.nlink() > 1)
+    let metadata = path.symlink_metadata().ok()?;
+    let file_type = metadata.file_type();
+    if !(file_type.is_file() || file_type.is_symlink()) || metadata.nlink() <= 1 {
+        return None;
+    }
+    match ls_color_type_code(colors, "mh") {
+        Some(multihardlink) if !multihardlink.is_empty() && !ls_color_is_reset(&multihardlink) => {
+            Some(multihardlink)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(not(unix))]
+fn filesystem_multihardlink_style(_path: &std::path::Path, _colors: &str) -> Option<String> {
+    None
 }
 
 #[cfg(unix)]
@@ -848,10 +865,25 @@ fn filesystem_directory_color_class(metadata: &fs::Metadata) -> &'static str {
     }
 }
 
-fn filesystem_setuid_color_code(colors: &str, setgid: bool, path: Option<&[u8]>) -> Option<String> {
+fn filesystem_setuid_color_code(
+    colors: &str,
+    setgid: bool,
+    executable: bool,
+    path: Option<&[u8]>,
+    multihardlink: Option<&str>,
+) -> Option<String> {
     match ls_color_type_code(colors, "su") {
         Some(su) if !su.is_empty() && !ls_color_is_reset(&su) => Some(su),
         Some(_) => {
+            // Measured GNU Readline 8.3 p6: a non-executable file without the
+            // setgid bit resolves as a regular file once `su` is inactive,
+            // skipping `ex` for the suffix/`fi`/`mh` chain below.
+            if !executable
+                && !setgid
+                && let Some(path) = path
+            {
+                return ls_color_regular_file_code(colors, path, multihardlink);
+            }
             if setgid {
                 match ls_color_type_code(colors, "sg") {
                     Some(sg) if !sg.is_empty() && !ls_color_is_reset(&sg) => {
@@ -861,7 +893,7 @@ fn filesystem_setuid_color_code(colors: &str, setgid: bool, path: Option<&[u8]>)
                     Some(_) => {}
                 }
             }
-            ls_color_executable_fallback_code(colors, path)
+            ls_color_executable_fallback_code(colors, path, multihardlink)
         }
         None => Some("37;41".to_string()),
     }
@@ -881,8 +913,10 @@ fn filesystem_symlink_target_mode_color_code(
     colors: &str,
     mode: u32,
     target_name: Option<&[u8]>,
+    multihardlink: Option<&str>,
 ) -> Option<SymlinkTargetModeColor> {
-    let executable = || match ls_color_executable_fallback_code(colors, target_name) {
+    let executable = || match ls_color_executable_fallback_code(colors, target_name, multihardlink)
+    {
         Some(code) => SymlinkTargetModeColor::Color(code),
         None => SymlinkTargetModeColor::RegularFileFallback,
     };
@@ -1069,27 +1103,24 @@ pub(super) fn filename_ls_color_code(
     if kind == "fi"
         && let Some(path) = path
     {
-        #[cfg(unix)]
-        if filesystem_is_multihardlink(path) {
-            // Measured GNU Readline 8.3 p6: a present non-empty `mh` wins
-            // over `*suffix` for multi-link regular files, while an
-            // explicitly empty or reset-valued (`0`/`00`) `mh` falls back
-            // to the ordinary regular-file handling below (suffix, then `fi`).
-            if let Some(multihardlink) = ls_color_type_code(colors, "mh")
-                && !multihardlink.is_empty()
-                && !ls_color_is_reset(&multihardlink)
-            {
-                return Some(multihardlink);
-            }
+        // Measured GNU Readline 8.3 p6: a present non-empty `mh` wins over
+        // `*suffix` for multi-link regular files, while an absent, explicitly
+        // empty or reset-valued (`0`/`00`) `mh` falls back to the ordinary
+        // regular-file handling below (suffix, then `fi`).
+        if let Some(multihardlink) = filesystem_multihardlink_style(path, colors) {
+            return Some(multihardlink);
         }
-        return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
+        return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes(), None);
     }
     if kind == "ex" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
         // Measured GNU `ex` chain for filesystem executables: active verbatim,
-        // inactive falls through to suffix/`fi`, absent uses `01;32`.
+        // inactive falls through to `mh` for multi-link files, then
+        // suffix/`fi`; absent uses `01;32`.
+        let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
         return ls_color_executable_fallback_code(
             colors,
             path.map(|path| path.as_os_str().as_encoded_bytes()),
+            multihardlink.as_deref(),
         );
     }
     if kind == "su" {
@@ -1098,10 +1129,17 @@ pub(super) fn filename_ls_color_code(
         let setgid = path.is_some_and(filesystem_has_setgid_bit);
         #[cfg(not(unix))]
         let setgid = false;
+        let executable = path.is_some_and(|path| {
+            path.symlink_metadata()
+                .is_ok_and(|metadata| metadata_is_executable(&metadata))
+        });
+        let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
         return filesystem_setuid_color_code(
             colors,
             setgid,
+            executable,
             path.map(|path| path.as_os_str().as_encoded_bytes()),
+            multihardlink.as_deref(),
         );
     }
     if kind == "sg" {
@@ -1109,10 +1147,19 @@ pub(super) fn filename_ls_color_code(
             if !color.is_empty() && !ls_color_is_reset(&color) {
                 return Some(color);
             }
-            return ls_color_executable_fallback_code(
-                colors,
-                path.map(|path| path.as_os_str().as_encoded_bytes()),
-            );
+            // Measured GNU Readline 8.3 p6: inactive `sg` on a non-executable
+            // file resolves as a regular file, skipping `ex` for the
+            // suffix/`fi`/`mh` chain below.
+            let executable = path.is_some_and(|path| {
+                path.symlink_metadata()
+                    .is_ok_and(|metadata| metadata_is_executable(&metadata))
+            });
+            let path_bytes = path.map(|path| path.as_os_str().as_encoded_bytes());
+            let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
+            if !executable && let Some(path_bytes) = path_bytes {
+                return ls_color_regular_file_code(colors, path_bytes, multihardlink.as_deref());
+            }
+            return ls_color_executable_fallback_code(colors, path_bytes, multihardlink.as_deref());
         }
         return Some("30;43".to_string());
     }
@@ -1147,8 +1194,19 @@ pub(super) fn filename_ls_color_code(
             Some(FilenameMetadata::Annotated(_)) => return None,
             _ => filesystem_symlink_target_color_class(path?)?,
         };
+        // Measured GNU Readline 8.3 p6: under `ln=target`, a visible link with
+        // more than one hard link whose target reaches the regular-file stage
+        // (plain `fi`, or an inactive `ex`/`su`/`sg` class) uses an active
+        // `mh` style. Active or built-in target classes, the `or` orphan
+        // path above, and other target kinds keep their existing styles.
+        let link_multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
         if let Some(mode_color) = target_mode.and_then(|mode| {
-            filesystem_symlink_target_mode_color_code(colors, mode, Some(replacement))
+            filesystem_symlink_target_mode_color_code(
+                colors,
+                mode,
+                Some(replacement),
+                link_multihardlink.as_deref(),
+            )
         }) {
             match mode_color {
                 SymlinkTargetModeColor::Color(color) => {
@@ -1162,18 +1220,28 @@ pub(super) fn filename_ls_color_code(
             }
         }
         // The pinned fixture measures visible-name suffix precedence for
-        // links to regular files; leave missing and other target classes on
-        // their existing target-class path.
-        if target_kind == "fi"
-            && let Some(suffix) = ls_color_suffix_code(colors, replacement)
-        {
-            return Some(suffix);
+        // links to regular files; a multi-link visible link uses `mh` first,
+        // then the suffix. Leave missing and other target classes on their
+        // existing target-class path.
+        if target_kind == "fi" {
+            if let Some(multihardlink) = link_multihardlink.as_deref() {
+                return Some(multihardlink.to_owned());
+            }
+            if let Some(suffix) = ls_color_suffix_code(colors, replacement) {
+                return Some(suffix);
+            }
         }
         if matches!(target_kind, "tw" | "ow" | "st") {
             return directory_class_fallback_color_code(target_kind, colors, true);
         }
         if target_kind == "su" {
-            let color = filesystem_setuid_color_code(colors, false, Some(replacement));
+            let color = filesystem_setuid_color_code(
+                colors,
+                false,
+                true,
+                Some(replacement),
+                link_multihardlink.as_deref(),
+            );
             return color.filter(|color| color != "target");
         }
         let color = ls_color_type_code(colors, target_kind);
@@ -1184,11 +1252,18 @@ pub(super) fn filename_ls_color_code(
         }
         if target_kind == "ex" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
             // Measured GNU `ln=target` executable-target chain: active `ex`
-            // verbatim, inactive falls through to the visible-name suffix
-            // (even empty) else `fi`, absent uses `01;32` without the suffix.
+            // verbatim, inactive falls through to `mh` for a multi-link
+            // visible link, then the visible-name suffix (even empty) else
+            // `fi`; absent uses `01;32` without the suffix.
             match color {
                 Some(ex) if !ex.is_empty() && !ls_color_is_reset(&ex) => return Some(ex),
-                Some(_) => return ls_color_regular_file_code(colors, replacement),
+                Some(_) => {
+                    return ls_color_regular_file_code(
+                        colors,
+                        replacement,
+                        link_multihardlink.as_deref(),
+                    );
+                }
                 None => return Some("01;32".to_string()),
             }
         }
@@ -1252,7 +1327,15 @@ fn ls_color_suffix_code(mut colors: &str, path: &[u8]) -> Option<String> {
     suffix_color
 }
 
-fn ls_color_regular_file_code(colors: &str, path: &[u8]) -> Option<String> {
+fn ls_color_regular_file_code(
+    colors: &str,
+    path: &[u8],
+    multihardlink: Option<&str>,
+) -> Option<String> {
+    // A multi-link path with an active `mh` wins over the suffix and `fi`.
+    if let Some(multihardlink) = multihardlink {
+        return Some(multihardlink.to_owned());
+    }
     // The last matching suffix takes precedence over the regular-file class.
     ls_color_suffix_code(colors, path).or_else(|| ls_color_type_code(colors, "fi"))
 }
@@ -1556,14 +1639,19 @@ fn ls_color_spec_is_valid(colors: &str) -> bool {
     ls_color_spec_entry_is_valid(&bytes[start..])
 }
 
-fn ls_color_executable_fallback_code(colors: &str, path: Option<&[u8]>) -> Option<String> {
+fn ls_color_executable_fallback_code(
+    colors: &str,
+    path: Option<&[u8]>,
+    multihardlink: Option<&str>,
+) -> Option<String> {
     // Measured GNU Readline 8.3 p6 `ex` chain: active verbatim; present but
-    // inactive (`""`, `0`, `00`) falls through to regular-file resolution on
-    // the path, or verbatim when no path is available; absent uses `01;32`.
+    // inactive (`""`, `0`, `00`) falls through to `mh` for a multi-link path,
+    // then regular-file resolution on the path, or verbatim when no path is
+    // available; absent uses `01;32`.
     match ls_color_type_code(colors, "ex") {
         Some(ex) if !ex.is_empty() && !ls_color_is_reset(&ex) => Some(ex),
         Some(ex) => match path {
-            Some(path) => ls_color_regular_file_code(colors, path),
+            Some(path) => ls_color_regular_file_code(colors, path, multihardlink),
             None => Some(ex),
         },
         None => Some("01;32".to_string()),
@@ -2456,11 +2544,11 @@ mod tests {
             Some("31:1".to_string())
         );
         assert_eq!(
-            ls_color_regular_file_code(r"fi=31\:1", b"file").as_deref(),
+            ls_color_regular_file_code(r"fi=31\:1", b"file", None).as_deref(),
             Some("31:1")
         );
         assert_eq!(
-            ls_color_regular_file_code(r"fi=31\:1:*.txt=32", b"file.txt").as_deref(),
+            ls_color_regular_file_code(r"fi=31\:1:*.txt=32", b"file.txt", None).as_deref(),
             Some("32")
         );
     }
@@ -3835,6 +3923,151 @@ mod tests {
                 Some('*'),
                 "{name} keeps the executable marker"
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn multihardlink_visible_links_use_mh_for_regular_file_targets() {
+        // Pinned GNU Readline 8.3 p6: under `ln=target`, a visible link with
+        // more than one hard link uses an active `mh` style when its target
+        // reaches the regular-file stage (plain `fi`, or an inactive
+        // `ex` class). Directory, executable, FIFO, and orphan targets keep
+        // their target class, and a single-link visible link keeps `fi`.
+        use std::os::unix::{fs::PermissionsExt, fs::symlink};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let hard = dir.path().join("match-hard");
+        let single = dir.path().join("match-single");
+        fs::write(&hard, b"").expect("write hard-link target");
+        fs::write(&single, b"").expect("write single-link target");
+        fs::hard_link(&hard, dir.path().join("anchor-hard")).expect("link target");
+        let executable = dir.path().join("match-exec");
+        fs::write(&executable, b"").expect("write executable target");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+            .expect("chmod executable target");
+        symlink("match-single", dir.path().join("match-hlsl")).expect("link hard-linked symlink");
+        symlink("match-hard", dir.path().join("match-tgthard"))
+            .expect("link symlink to hard target");
+        symlink("match-exec", dir.path().join("match-tgtexec"))
+            .expect("link symlink to exec target");
+        let subdir = dir.path().join("match-dir");
+        fs::create_dir(&subdir).expect("mkdir symlink target");
+        symlink("match-dir", dir.path().join("match-tgtdir")).expect("link symlink to dir target");
+        symlink("no-such-target", dir.path().join("match-dang")).expect("link dangling symlink");
+        fs::hard_link(
+            dir.path().join("match-hlsl"),
+            dir.path().join("match-hlsl2"),
+        )
+        .expect("link symlink itself");
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            dir.path()
+                .join("match-hlsl")
+                .symlink_metadata()
+                .expect("stat link")
+                .nlink(),
+            2
+        );
+
+        // (fixture, expected style) under `ln=target` with an active `mh`.
+        let spec = "ln=target:fi=30:di=31:or=33:pi=34:ex=37:mh=36";
+        for (name, want) in [
+            ("match-hlsl", "36"),
+            ("match-hlsl2", "36"),
+            ("match-tgthard", "30"),
+            ("match-tgtexec", "37"),
+            ("match-tgtdir", "31"),
+            ("match-dang", "33"),
+            ("match-hard", "36"),
+            ("match-single", "30"),
+        ] {
+            let path = dir.path().join(name);
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some(want),
+                "{name} with LS_COLORS={spec:?}"
+            );
+            let metadata = FilenameMetadata::Filesystem {
+                path: path.clone(),
+                kind: CompletionFileKind::Symlink {
+                    to_directory: false,
+                },
+                alias: false,
+            };
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                Some(want),
+                "cached {name} with LS_COLORS={spec:?}"
+            );
+        }
+        // Without `mh` the hard-linked visible links fall back to `fi`.
+        let spec = "ln=target:fi=30:di=31:or=33:pi=34:ex=37";
+        for (name, want) in [
+            ("match-hlsl", "30"),
+            ("match-tgthard", "30"),
+            ("match-hard", "30"),
+        ] {
+            let path = dir.path().join(name);
+            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                Some(want),
+                "{name} with LS_COLORS={spec:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inactive_ex_and_setid_classes_reach_mh_for_multihardlink_files() {
+        // Pinned GNU Readline 8.3 p6: an inactive (`""`) `ex` falls through
+        // to `mh` for multi-link files before the suffix/`fi` chain, and an
+        // inactive `su`/`sg` on a non-executable file resolves as a regular
+        // file, skipping `ex` for the same chain.
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let hard_exec = dir.path().join("match-hard-exec");
+        let single_exec = dir.path().join("match-single-exec");
+        fs::write(&hard_exec, b"").expect("write hard-link fixture");
+        fs::write(&single_exec, b"").expect("write single-link fixture");
+        fs::hard_link(&hard_exec, dir.path().join("anchor-hard-exec")).expect("link fixture");
+        for path in [&hard_exec, &single_exec] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+                .expect("chmod executable fixture");
+        }
+        let nosuid = dir.path().join("match-nosuid");
+        fs::write(&nosuid, b"").expect("write setuid fixture");
+        fs::set_permissions(&nosuid, fs::Permissions::from_mode(0o4644))
+            .expect("chmod setuid fixture");
+
+        let cases: [(&str, &[(&str, &str)]); 4] = [
+            (
+                "mh=36:fi=30:ex=",
+                &[("match-hard-exec", "36"), ("match-single-exec", "30")],
+            ),
+            (
+                "mh=36:fi=30:ex=0",
+                &[("match-hard-exec", "36"), ("match-single-exec", "30")],
+            ),
+            ("su=:ex=37:fi=30:mh=36", &[("match-nosuid", "30")]),
+            (
+                "su=:sg=:ex=:mh=36:fi=30",
+                &[("match-nosuid", "30"), ("match-hard-exec", "36")],
+            ),
+        ];
+        for (spec, expected) in cases {
+            for (name, want) in expected.iter() {
+                let path = dir.path().join(name);
+                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+                assert_eq!(
+                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                    Some(*want),
+                    "{name} with LS_COLORS={spec:?}"
+                );
+            }
         }
     }
 

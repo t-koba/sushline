@@ -785,12 +785,23 @@ fn binding_matches(binding: &KeyBinding, command: &str) -> bool {
     }
 }
 
+/// GNU function-name groups whose members share one function identity.
+/// Probed exhaustively against GNU Bash 5.3/Readline 8.3p6: binding any
+/// member makes every member (in any case) report the binding; all other
+/// names are singletons.
+const FUNCTION_ALIAS_GROUPS: &[&[&str]] = &[
+    &["insert-last-argument", "yank-last-arg"],
+    &["vi-bWord", "vi-backward-bigword", "vi-bword"],
+    &["vi-eWord", "vi-end-bigword", "vi-eword"],
+    &["vi-fWord", "vi-forward-bigword", "vi-fword"],
+];
+
 fn command_name_matches(bound: &str, query: &str) -> bool {
-    bound == query
-        || matches!(
-            (bound, query),
-            ("insert-last-argument", "yank-last-arg") | ("yank-last-arg", "insert-last-argument")
-        )
+    bound.eq_ignore_ascii_case(query)
+        || FUNCTION_ALIAS_GROUPS.iter().any(|group| {
+            group.iter().any(|name| name.eq_ignore_ascii_case(bound))
+                && group.iter().any(|name| name.eq_ignore_ascii_case(query))
+        })
 }
 
 impl fmt::Display for EditCommand {

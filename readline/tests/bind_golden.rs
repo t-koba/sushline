@@ -1057,6 +1057,48 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
 }
 
 #[test]
+fn bind_case_variant_names_match_gnu_readline_oracle() {
+    // Binding any member of a GNU alias group makes every member report
+    // the key in any case; -u resolves names the same way.
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["-q", "vi-bword"],
+        vec!["-q", "vi-bWord"],
+        vec!["-q", "VI-BWORD"],
+        vec!["-q", "vi-backward-bigword"],
+        vec!["-p", "vi-bword"],
+        vec!["-P", "VI-BWORD"],
+        vec!["-p", "vi-backward-bigword"],
+        vec!["-u", "VI-BWORD"],
+    ];
+    for args in &cases {
+        let mut script = String::from("bind '\"\\C-o\": vi-bword'; bind ");
+        script.push_str(&args.join(" "));
+        if args[0] == "-u" {
+            script.push_str("; bind -q vi-bword");
+        }
+        script.push_str("; true");
+        let output = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-i", "-c", &script])
+            .output()
+            .expect("bash must be available for bind oracle tests");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bash = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        bind.apply_line("\"\\C-o\": vi-bword").unwrap();
+        let mut sushline = bind.apply_builtin_args(args).unwrap();
+        if args[0] == "-u" {
+            sushline.push_str(&bind.apply_builtin_args(&["-q", "vi-bword"]).unwrap());
+        }
+        assert_eq!(sushline, bash, "args {args:?}");
+    }
+}
+
+#[test]
 fn bind_p_filtered_matches_gnu_readline_oracle() {
     for operands in [
         vec!["abort"],

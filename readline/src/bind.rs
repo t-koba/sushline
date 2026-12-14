@@ -407,19 +407,13 @@ impl<'a> BindApi<'a> {
         output
     }
     fn canonical_function_name(&self, name: &str) -> String {
-        let names = bind_function_names(self.vi_registers_enabled());
-        // Exact spellings win: GNU's list contains case-variant pairs such
-        // as vi-bWord/vi-bword that name different commands. Other cases
-        // resolve case-insensitively, as GNU function lookup does.
-        names
-            .iter()
-            .find(|function| **function == name)
-            .or_else(|| {
-                names
-                    .iter()
-                    .find(|function| function.eq_ignore_ascii_case(name))
-            })
-            .map(|function| function.to_string())
+        // GNU function lookup is case-insensitive; the first matching name
+        // in the table wins, and alias-group members share one identity in
+        // command_name_matches. Rendering keeps the caller's spelling.
+        bind_function_names(self.vi_registers_enabled())
+            .into_iter()
+            .find(|function| function.eq_ignore_ascii_case(name))
+            .map(str::to_string)
             .unwrap_or_else(|| name.to_string())
     }
     fn load_inputrc_file(&mut self, path: &str) -> Result<(), BindError> {
@@ -461,14 +455,15 @@ impl<'a> BindApi<'a> {
         &self,
         function: &str,
     ) -> Result<Vec<KeySequence>, BindError> {
-        if !is_bindable_function_name_with_registers(function, self.vi_registers_enabled()) {
+        let canonical = self.canonical_function_name(function);
+        if !is_bindable_function_name_with_registers(&canonical, self.vi_registers_enabled()) {
             return Err(BindError {
                 message: format!("`{function}': unknown function name"),
             });
         }
         let mut sequences = self
             .keymap
-            .bindings_for_command_name_in_map(&self.target_map, function);
+            .bindings_for_command_name_in_map(&self.target_map, &canonical);
         sequences.sort();
         sequences.dedup();
         Ok(sequences)
@@ -498,12 +493,15 @@ impl<'a> BindApi<'a> {
 
     /// Unbind command.
     pub fn unbind_command(&mut self, command: &str) -> Result<usize, BindError> {
-        if !is_bindable_function_name_with_registers(command, self.vi_registers_enabled()) {
+        let canonical = self.canonical_function_name(command);
+        if !is_bindable_function_name_with_registers(&canonical, self.vi_registers_enabled()) {
             return Err(BindError {
                 message: format!("`{command}': unknown function name"),
             });
         }
-        Ok(self.keymap.unbind_command_in_map(&self.target_map, command))
+        Ok(self
+            .keymap
+            .unbind_command_in_map(&self.target_map, &canonical))
     }
 
     fn vi_registers_enabled(&self) -> bool {
@@ -598,7 +596,8 @@ impl<'a> BindApi<'a> {
     }
 
     fn print_query_function(&self, name: &str) -> String {
-        if !is_bindable_function_name_with_registers(name, self.vi_registers_enabled()) {
+        let canonical = self.canonical_function_name(name);
+        if !is_bindable_function_name_with_registers(&canonical, self.vi_registers_enabled()) {
             return format!("{name} is not a function\n");
         }
         self.function_binding_line(name, FunctionLineKind::Query) + "\n"

@@ -597,15 +597,23 @@ fn bind_filtered_print_matches_function_names_case_insensitively() {
         "ABORT can be found on \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
     );
 
-    // Case-variant pairs keep their exact identities: binding vi-bword
-    // does not make vi-bWord bound.
-    api.apply_line("\"\\C-o\": vi-bword").unwrap();
     assert_eq!(
-        api.print(BindQuery::QueryFunction("vi-bword".to_string())),
-        "vi-bword can be invoked via \"\\C-o\".\n"
+        api.apply_builtin_args(&["-q", "ABORT"]).unwrap(),
+        "ABORT can be invoked via \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
     );
+
+    // GNU alias groups share one identity in any case: binding vi-bword
+    // makes vi-bWord, VI-BWORD, and vi-backward-bigword report the key,
+    // while the singleton vi-backward-word stays unbound.
+    api.apply_line("\"\\C-o\": vi-bword").unwrap();
+    for name in ["vi-bword", "vi-bWord", "VI-BWORD", "vi-backward-bigword"] {
+        assert_eq!(
+            api.print(BindQuery::QueryFunction(name.to_string())),
+            format!("{name} can be invoked via \"\\C-o\".\n")
+        );
+    }
     assert_eq!(
-        api.print(BindQuery::QueryFunction("vi-bWord".to_string())),
-        "vi-bWord is not bound to any keys.\n"
+        api.print(BindQuery::QueryFunction("vi-backward-word".to_string())),
+        "vi-backward-word is not bound to any keys.\n"
     );
 }

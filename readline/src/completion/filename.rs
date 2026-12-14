@@ -1064,6 +1064,24 @@ pub(super) fn filename_ls_color_code(
     if matches!(kind, "cd" | "bd") && color.is_none() {
         return Some("01;33".to_string());
     }
+    if kind == "ln"
+        && !matches!(metadata, Some(FilenameMetadata::Annotated(_)))
+        && path.is_some_and(|path| {
+            fs::metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        })
+    {
+        // Measured GNU resolves a filesystem symlink with a missing target
+        // as an orphan before the `ln=target` target-class path: a present
+        // `or` value wins verbatim (even empty, reset, or `target`), else a
+        // present `ln` value wins verbatim, else the built-in `01;36` applies.
+        if let Some(orphan) = ls_color_type_code(colors, "or") {
+            return Some(orphan);
+        }
+        if let Some(link) = ls_color_type_code(colors, "ln") {
+            return Some(link);
+        }
+        return Some("01;36".to_string());
+    }
     if kind == "ln" && color.as_deref() == Some("target") {
         let (mut target_kind, target_mode) = match metadata {
             Some(FilenameMetadata::Annotated(CompletionFileKind::SymlinkWithTarget { target })) => {
@@ -2608,6 +2626,71 @@ mod tests {
             Some("35"),
             "missing target retains its `or` class"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_orphan_symlink_colors_prefer_or_over_ln() {
+        use std::os::unix::fs::symlink;
+
+        // Measured GNU resolves a filesystem symlink with a missing target
+        // as an orphan before the `ln=target` target-class path: a present
+        // `or` value wins verbatim, else a present `ln` value wins verbatim,
+        // else the built-in `01;36` applies. `mi` is ignored.
+        let dir = tempfile::tempdir().expect("temp dir");
+        fs::write(dir.path().join("match-file"), b"").expect("write target");
+        symlink("match-file", dir.path().join("match-link")).expect("link fixture");
+        symlink("missing-target", dir.path().join("match-orphan")).expect("orphan fixture");
+        let orphan =
+            os_str_to_completion_bytes(dir.path().join("match-orphan").as_os_str()).unwrap();
+        let link = os_str_to_completion_bytes(dir.path().join("match-link").as_os_str()).unwrap();
+        let orphan_metadata = FilenameMetadata::Filesystem {
+            path: dir.path().join("match-orphan"),
+            kind: CompletionFileKind::Symlink {
+                to_directory: false,
+            },
+            alias: false,
+        };
+        for (spec, expected) in [
+            ("ln=36:or=31:fi=34", "31"),
+            ("ln=36:or=:fi=34", ""),
+            ("ln=36:or=0:fi=34", "0"),
+            ("ln=36:or=00:fi=34", "00"),
+            ("ln=36:or=target:fi=34", "target"),
+            ("ln=target:or=31:fi=34", "31"),
+            ("ln=target:fi=34", "target"),
+            ("ln=36:fi=34", "36"),
+            ("ln=:fi=34", ""),
+            ("or=31:fi=34", "31"),
+            ("ln=36:or=31:mi=33:fi=34", "31"),
+            ("ln=36:mi=33:fi=34", "36"),
+            ("fi=34", "01;36"),
+            ("", "01;36"),
+        ] {
+            assert_eq!(
+                filename_ls_color_code(b"mat", &orphan, None, spec).as_deref(),
+                Some(expected),
+                "orphan with LS_COLORS={spec:?}"
+            );
+            assert_eq!(
+                filename_ls_color_code(b"mat", &orphan, Some(&orphan_metadata), spec).as_deref(),
+                Some(expected),
+                "cached orphan with LS_COLORS={spec:?}"
+            );
+        }
+        // A non-orphan symlink keeps the existing `ln`/target behavior.
+        for (spec, expected) in [
+            ("ln=36:or=31:fi=34", "36"),
+            ("ln=target:or=31:fi=34", "34"),
+            ("ln=target:fi=34", "34"),
+            ("or=31:fi=34", "01;36"),
+        ] {
+            assert_eq!(
+                filename_ls_color_code(b"mat", &link, None, spec).as_deref(),
+                Some(expected),
+                "link with LS_COLORS={spec:?}"
+            );
+        }
     }
 
     #[test]

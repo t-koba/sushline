@@ -11713,6 +11713,145 @@ fn bash_readline_and_sushline_color_ln_target_special_files() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
+    use std::os::unix::fs::symlink;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Orphan symlink colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("match-file"), b"").expect("write fixture");
+    symlink("match-file", dir.path().join("match-link")).expect("link fixture");
+    symlink("missing-target", dir.path().join("match-orphan")).expect("orphan fixture");
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+    let expected_rows = vec![vec![
+        "match-file".to_owned(),
+        "match-link@".to_owned(),
+        "match-orphan@".to_owned(),
+    ]];
+
+    fn assert_colored_marker_outside(output: &str, name: &str, code: &str) {
+        let colored = format!("\x1b[{code}m{name}\x1b[0m");
+        let after = output
+            .split_once(&colored)
+            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
+            .1;
+        assert!(
+            after
+                .strip_prefix("\x1b[K")
+                .unwrap_or(after)
+                .starts_with('@'),
+            "the symlink marker must follow the reset, outside colored text: {output:?}"
+        );
+        assert!(
+            !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
+            "the symlink marker must not be colored: {output:?}"
+        );
+    }
+
+    // (LS_COLORS, orphan SGR, link SGR, file SGR or None for unstyled).
+    let cases: [(Option<&str>, &str, &str, Option<&str>); 7] = [
+        (Some("ln=36:or=31:fi=34"), "31", "36", Some("34")),
+        (Some("ln=36:fi=34"), "36", "36", Some("34")),
+        (Some("ln=36:or=:fi=34"), "", "36", Some("34")),
+        (Some("ln=36:or=0:fi=34"), "0", "36", Some("34")),
+        (Some("ln=target:or=31:fi=34"), "31", "34", Some("34")),
+        (Some("ln=target:fi=34"), "target", "34", Some("34")),
+        (Some("or=31:fi=34"), "31", "01;36", Some("34")),
+    ];
+    for (ls_colors, orphan_code, link_code, file_code) in cases {
+        let ls_colors = ls_colors.expect("explicit map");
+        let env = [("LS_COLORS", ls_colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        // The literal `target` SGR is not valid terminal styling, so the
+        // screen reader cannot recover its visible token; check raw-output
+        // parity for that map instead of the exact token rows.
+        if orphan_code == "target" {
+            assert_eq!(
+                visible_completion_listing_tokens(&sushline, &listing_prompt, 80),
+                visible_completion_listing_tokens(&bash, &listing_prompt, 80),
+                "orphan listing parity, LS_COLORS={ls_colors:?}: {bash:?} vs {sushline:?}"
+            );
+        }
+        for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+            if orphan_code != "target" {
+                assert_eq!(
+                    visible_completion_listing_tokens(output, &listing_prompt, 80),
+                    expected_rows,
+                    "complete orphan listing for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+                );
+            }
+            assert_colored_marker_outside(output, "match-orphan", orphan_code);
+            assert_colored_marker_outside(output, "match-link", link_code);
+            let file_colored = format!(
+                "\x1b[{}mmatch-file\x1b[0m",
+                file_code.expect("explicit file style")
+            );
+            assert!(
+                output.contains(&file_colored),
+                "missing {file_colored:?} for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+            assert_eq!(
+                accepted_line(output),
+                Some(expected_line.clone()),
+                "accepted line for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "orphan accepted line differs, LS_COLORS={ls_colors:?}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+
+    let bash = run_bash_readline_with_inputrc_file_and_env_removing(
+        typed.as_bytes(),
+        inputrc,
+        &[],
+        &["LS_COLORS"],
+    );
+    let sushline = run_sushline_harness_with_inputrc_and_env_removing(
+        typed.as_bytes(),
+        inputrc,
+        &[],
+        &["LS_COLORS"],
+    );
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_rows,
+            "fallback orphan listing for {implementation}: {output:?}"
+        );
+        assert_colored_marker_outside(output, "match-orphan", "01;36");
+        assert_colored_marker_outside(output, "match-link", "01;36");
+        assert!(
+            !output.contains("\x1b[34mmatch-file"),
+            "regular file must stay unstyled for {implementation}: {output:?}"
+        );
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "fallback accepted line for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "fallback orphan accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_colored_character_device_stats() {
     use std::os::unix::fs::FileTypeExt;
 

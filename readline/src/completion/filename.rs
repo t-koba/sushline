@@ -812,20 +812,22 @@ fn filesystem_directory_color_class(metadata: &fs::Metadata) -> &'static str {
     }
 }
 
-fn filesystem_setuid_color_code(colors: &str, setgid: bool) -> String {
+fn filesystem_setuid_color_code(colors: &str, setgid: bool, path: Option<&[u8]>) -> Option<String> {
     match ls_color_type_code(colors, "su") {
-        Some(su) if !su.is_empty() && !ls_color_is_reset(&su) => su,
+        Some(su) if !su.is_empty() && !ls_color_is_reset(&su) => Some(su),
         Some(_) => {
             if setgid {
                 match ls_color_type_code(colors, "sg") {
-                    Some(sg) if !sg.is_empty() && !ls_color_is_reset(&sg) => return sg,
-                    None => return "30;43".to_string(),
+                    Some(sg) if !sg.is_empty() && !ls_color_is_reset(&sg) => {
+                        return Some(sg);
+                    }
+                    None => return Some("30;43".to_string()),
                     Some(_) => {}
                 }
             }
-            ls_color_type_code(colors, "ex").unwrap_or_else(|| "01;32".to_string())
+            ls_color_executable_fallback_code(colors, path)
         }
-        None => "37;41".to_string(),
+        None => Some("37;41".to_string()),
     }
 }
 
@@ -842,11 +844,11 @@ enum SymlinkTargetModeColor {
 fn filesystem_symlink_target_mode_color_code(
     colors: &str,
     mode: u32,
+    target_name: Option<&[u8]>,
 ) -> Option<SymlinkTargetModeColor> {
-    let executable = || {
-        SymlinkTargetModeColor::Color(
-            ls_color_type_code(colors, "ex").unwrap_or_else(|| "01;32".to_string()),
-        )
+    let executable = || match ls_color_executable_fallback_code(colors, target_name) {
+        Some(code) => SymlinkTargetModeColor::Color(code),
+        None => SymlinkTargetModeColor::RegularFileFallback,
     };
     let inactive_setgid = || {
         if mode & 0o111 == 0 {
@@ -983,6 +985,9 @@ pub(super) fn filename_ls_color_code(
     metadata: Option<&FilenameMetadata>,
     colors: &str,
 ) -> Option<String> {
+    if !ls_color_spec_is_valid(colors) {
+        return None;
+    }
     let path = match metadata {
         Some(FilenameMetadata::Annotated(_)) => None,
         Some(FilenameMetadata::Filesystem { path, .. }) => Some(Cow::Borrowed(path.as_path())),
@@ -1043,20 +1048,35 @@ pub(super) fn filename_ls_color_code(
         }
         return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes());
     }
+    if kind == "ex" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
+        // Measured GNU `ex` chain for filesystem executables: active verbatim,
+        // inactive falls through to suffix/`fi`, absent uses `01;32`.
+        return ls_color_executable_fallback_code(
+            colors,
+            path.map(|path| path.as_os_str().as_encoded_bytes()),
+        );
+    }
     if kind == "su" {
         // Direct files use their own setgid bit when `su` is empty or reset.
         #[cfg(unix)]
         let setgid = path.is_some_and(filesystem_has_setgid_bit);
         #[cfg(not(unix))]
         let setgid = false;
-        return Some(filesystem_setuid_color_code(colors, setgid));
+        return filesystem_setuid_color_code(
+            colors,
+            setgid,
+            path.map(|path| path.as_os_str().as_encoded_bytes()),
+        );
     }
     if kind == "sg" {
         if let Some(color) = ls_color_type_code(colors, "sg") {
             if !color.is_empty() && !ls_color_is_reset(&color) {
                 return Some(color);
             }
-            return ls_color_type_code(colors, "ex").or_else(|| Some("01;32".to_string()));
+            return ls_color_executable_fallback_code(
+                colors,
+                path.map(|path| path.as_os_str().as_encoded_bytes()),
+            );
         }
         return Some("30;43".to_string());
     }
@@ -1090,14 +1110,15 @@ pub(super) fn filename_ls_color_code(
             Some(FilenameMetadata::Annotated(_)) => return None,
             _ => filesystem_symlink_target_color_class(path?)?,
         };
-        if let Some(mode_color) =
-            target_mode.and_then(|mode| filesystem_symlink_target_mode_color_code(colors, mode))
-        {
+        if let Some(mode_color) = target_mode.and_then(|mode| {
+            filesystem_symlink_target_mode_color_code(colors, mode, Some(replacement))
+        }) {
             match mode_color {
                 SymlinkTargetModeColor::Color(color) => {
-                    // An empty `ex` fallback has no SGR prefix; GNU emits other
-                    // configured values verbatim, including the literal `target`.
-                    return (!color.is_empty()).then_some(color);
+                    // `ex` fallthrough already resolved to suffix/`fi`/built-in
+                    // (or regular-file fallback); other configured values stay
+                    // verbatim, including the literal `target`.
+                    return Some(color);
                 }
                 SymlinkTargetModeColor::RegularFileFallback => target_kind = "fi",
                 SymlinkTargetModeColor::ContinueWithClass => {}
@@ -1115,8 +1136,8 @@ pub(super) fn filename_ls_color_code(
             return directory_class_fallback_color_code(target_kind, colors, true);
         }
         if target_kind == "su" {
-            let color = filesystem_setuid_color_code(colors, false);
-            return (color != "target").then_some(color);
+            let color = filesystem_setuid_color_code(colors, false, Some(replacement));
+            return color.filter(|color| color != "target");
         }
         let color = ls_color_type_code(colors, target_kind);
         if color.as_deref() == Some("target")
@@ -1124,16 +1145,19 @@ pub(super) fn filename_ls_color_code(
         {
             return None;
         }
-        if target_kind == "ex"
-            && color.as_deref() == Some("")
-            && !matches!(metadata, Some(FilenameMetadata::Annotated(_)))
-        {
-            // GNU Readline 8.3 p6 emits no SGR prefix for a filesystem link
-            // whose executable target has an explicitly empty `ex` rule.
-            return None;
+        if target_kind == "ex" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
+            // Measured GNU `ln=target` executable-target chain: active `ex`
+            // verbatim, inactive falls through to the visible-name suffix
+            // (even empty) else `fi`, absent uses `01;32` without the suffix.
+            match color {
+                Some(ex) if !ex.is_empty() && !ls_color_is_reset(&ex) => return Some(ex),
+                Some(_) => return ls_color_regular_file_code(colors, replacement),
+                None => return Some("01;32".to_string()),
+            }
         }
         // Pinned GNU Readline 8.3 p6 defaults only these measured target
-        // classes; other explicitly empty class values remain empty.
+        // classes; other explicitly empty class values stay empty (executable
+        // targets resolved above).
         return color.or_else(|| match target_kind {
             "di" => Some("01;34".to_string()),
             "ex" => Some("01;32".to_string()),
@@ -1417,9 +1441,63 @@ fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+fn ls_color_spec_entry_is_valid(entry: &[u8]) -> bool {
+    if entry.is_empty() {
+        return true;
+    }
+    let Some(equal) = entry.iter().position(|&byte| byte == b'=') else {
+        return false;
+    };
+    let key = &entry[..equal];
+    if key.first() == Some(&b'*') {
+        return true;
+    }
+    key.len() == 2
+}
+
+fn ls_color_spec_is_valid(colors: &str) -> bool {
+    // Measured GNU Readline 8.3 p6 disables all coloring when any entry is
+    // malformed: entries split at unescaped `:`, empty entries are tolerated,
+    // and each non-empty entry needs `=` with a key that starts with `*` or
+    // is exactly two bytes long.
+    let bytes = colors.as_bytes();
+    let mut index = 0;
+    let mut start = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            index = (index + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[index] == b':' {
+            if !ls_color_spec_entry_is_valid(&bytes[start..index]) {
+                return false;
+            }
+            index += 1;
+            start = index;
+            continue;
+        }
+        index += 1;
+    }
+    ls_color_spec_entry_is_valid(&bytes[start..])
+}
+
+fn ls_color_executable_fallback_code(colors: &str, path: Option<&[u8]>) -> Option<String> {
+    // Measured GNU Readline 8.3 p6 `ex` chain: active verbatim; present but
+    // inactive (`""`, `0`, `00`) falls through to regular-file resolution on
+    // the path, or verbatim when no path is available; absent uses `01;32`.
+    match ls_color_type_code(colors, "ex") {
+        Some(ex) if !ex.is_empty() && !ls_color_is_reset(&ex) => Some(ex),
+        Some(ex) => match path {
+            Some(path) => ls_color_regular_file_code(colors, path),
+            None => Some(ex),
+        },
+        None => Some("01;32".to_string()),
+    }
+}
+
 fn ls_color_is_reset(value: &str) -> bool {
     // Pinned GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
-    // measured `mh`/`su` paths, direct `sg` fallbacks, target fallbacks, and
+    // measured `mh`/`su`/`sg`/`ex` paths, direct and target fallbacks, and
     // `tw`/`ow`/`st` classes.
     matches!(value, "0" | "00")
 }
@@ -1440,6 +1518,9 @@ pub(crate) fn ls_color_code_from_spec(
     fallback_kind: &str,
     colors: &str,
 ) -> Option<String> {
+    if !ls_color_spec_is_valid(colors) {
+        return None;
+    }
     let mut fallback = None;
     for (key, value) in ls_color_entries(colors) {
         if let Some(pattern) = key.strip_prefix('*')
@@ -2990,6 +3071,128 @@ mod tests {
                     "cached {name} with LS_COLORS={spec:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn ls_color_malformed_spec_disables_all_coloring() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("match.txt");
+        fs::write(&path, b"").expect("write regular-file fixture");
+        let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+        let color = |spec| filename_ls_color_code(b"mat", &replacement, None, spec);
+        for (spec, expected) in [
+            ("fi=34", Some("34")),
+            ("fi=34:", Some("34")),
+            (":fi=34", Some("34")),
+            ("fi=34::*.txt=33", Some("33")),
+            ("*=31:fi=34", Some("31")),
+            ("\u{e9}=32:fi=34", Some("34")),
+            (r"f\=i=34:fi=35", Some("35")),
+            (r"\*=32:fi=34", Some("34")),
+            (r"di=31\\:fi=34", Some("34")),
+            ("xx=32:fi=34", Some("34")),
+            ("", None),
+        ] {
+            assert!(
+                ls_color_spec_is_valid(spec),
+                "valid spec rejected: {spec:?}"
+            );
+            assert_eq!(color(spec).as_deref(), expected, "valid spec {spec:?}");
+            assert_eq!(
+                ls_color_code_from_spec("match.txt", None, "fi", spec).as_deref(),
+                expected,
+                "valid spec via code_from_spec {spec:?}"
+            );
+        }
+        assert!(ls_color_spec_is_valid("**=32:fi=34"));
+        assert_eq!(
+            color("**=32:fi=34").as_deref(),
+            Some("34"),
+            "double-star suffix stays literal"
+        );
+        for spec in [
+            ".txt=32:fi=34",
+            "fi=34:.txt=32",
+            "f=32:fi=34",
+            "afi=34:fi=35",
+            "fi34:*.txt=32",
+            "ab:fi=34",
+            "fi=34:*",
+            "fi=34:*ab",
+            "*.txt=32:badentry",
+            r"f\:i=34:fi=35",
+            r"ab\=cd=32:fi=34",
+            "\u{e9}\u{e9}=32:fi=34",
+            "=32:fi=34",
+            "a*b=32:fi=34",
+            "readline-colored-completion-prefix=35:fi=34",
+            ".txt=32",
+        ] {
+            assert!(
+                !ls_color_spec_is_valid(spec),
+                "invalid spec accepted: {spec:?}"
+            );
+            assert_eq!(color(spec), None, "malformed spec {spec:?}");
+            assert_eq!(
+                ls_color_code_from_spec("match.txt", None, "fi", spec),
+                None,
+                "malformed spec via code_from_spec {spec:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn executable_su_sg_inactive_colors_fall_through_to_suffix() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (name, mode) in [
+            ("match-exec.txt", 0o755),
+            ("match-su.txt", 0o4755),
+            ("match-sg.txt", 0o2755),
+            ("match.txt", 0o644),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"").expect("write fixture");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod fixture");
+            assert_eq!(
+                fs::metadata(&path)
+                    .expect("stat fixture")
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+                mode,
+                "{name} lost its mode"
+            );
+        }
+        symlink("match-exec.txt", dir.path().join("match-lex.txt")).expect("link fixture");
+        let replacement = |name: &str| {
+            os_str_to_completion_bytes(dir.path().join(name).as_os_str()).expect("path bytes")
+        };
+        for (name, spec, expected) in [
+            ("match-exec.txt", "ex=:*.txt=32:fi=34", Some("32")),
+            ("match-exec.txt", "ex=:fi=34", Some("34")),
+            ("match-exec.txt", "ex=", None),
+            ("match-exec.txt", "ex=0:*.txt=33:fi=34", Some("33")),
+            ("match-exec.txt", "ex=00:*.txt=33:fi=34", Some("33")),
+            ("match-exec.txt", "ex=000:*.txt=33:fi=34", Some("000")),
+            ("match-su.txt", "su=:ex=:*.txt=32:fi=34", Some("32")),
+            ("match-su.txt", "su=:ex=0:*.txt=32:fi=34", Some("32")),
+            ("match-sg.txt", "sg=:ex=:*.txt=32:fi=34", Some("32")),
+            ("match-sg.txt", "sg=:ex=0:*.txt=32:fi=34", Some("32")),
+            ("match-lex.txt", "ln=target:ex=:*.txt=33:fi=34", Some("33")),
+            ("match-lex.txt", "ln=target:ex=:fi=34", Some("34")),
+            ("match-lex.txt", "ln=target:ex=", None),
+            ("match-lex.txt", "ln=target:ex=0", None),
+            ("match-lex.txt", "ln=target:ex=0:*.txt=33:fi=34", Some("33")),
+        ] {
+            assert_eq!(
+                filename_ls_color_code(b"mat", &replacement(name), None, spec).as_deref(),
+                expected,
+                "{name} with LS_COLORS={spec:?}"
+            );
         }
     }
 

@@ -11852,6 +11852,374 @@ fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_display_colored_ex_su_sg_fallthrough_stats() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("ex/su/sg fallthrough colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, mode) in [
+        ("match.txt", 0o644),
+        ("match-zzz", 0o644),
+        ("match-exec.txt", 0o755),
+        ("match-su.txt", 0o4755),
+        ("match-sg.txt", 0o2755),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, b"").expect("write fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod fixture");
+    }
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+
+    fn assert_colored(output: &str, name: &str, code: &str) {
+        let expected = format!("\x1b[{code}m{name}\x1b[0m");
+        assert!(
+            output.contains(&expected),
+            "missing {expected:?} in {output:?}"
+        );
+    }
+
+    fn assert_colored_marker_outside(output: &str, name: &str, code: &str, marker: char) {
+        let colored = format!("\x1b[{code}m{name}\x1b[0m");
+        let after = output
+            .split_once(&colored)
+            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
+            .1;
+        assert!(
+            after
+                .strip_prefix("\x1b[K")
+                .unwrap_or(after)
+                .starts_with(marker),
+            "marker {marker:?} must follow the reset, outside colored text: {output:?}"
+        );
+        assert!(
+            !output.contains(&format!("\x1b[{code}m{name}{marker}\x1b[0m")),
+            "marker must not be colored: {output:?}"
+        );
+    }
+
+    fn assert_no_sgr_span(output: &str, name: &str) {
+        assert!(output.contains(name), "missing {name:?} in {output:?}");
+        let needle = format!("{name}\x1b[0m");
+        let mut search = output;
+        while let Some(pos) = search.find(&needle) {
+            let before = &search[..pos];
+            let spanned = before.rfind("\x1b[").is_some_and(|esc| {
+                let after = &before[esc + 2..];
+                match after.find('m') {
+                    Some(end) => {
+                        after[end + 1..].is_empty()
+                            && after[..end].chars().all(|c| c.is_ascii_digit() || c == ';')
+                    }
+                    None => false,
+                }
+            });
+            assert!(!spanned, "unexpected SGR span around {name:?}: {output:?}");
+            search = &search[pos + 1..];
+        }
+    }
+
+    // (LS_COLORS, name, expected code or None for uncolored, marker or None).
+    let cases: [(&str, &str, Option<&str>, Option<char>); 8] = [
+        (
+            "ex=:*.txt=32:fi=34",
+            "match-exec.txt",
+            Some("32"),
+            Some('*'),
+        ),
+        ("ex=:fi=34", "match-exec.txt", Some("34"), Some('*')),
+        ("ex=", "match-exec.txt", None, Some('*')),
+        (
+            "ex=0:*.txt=33:fi=34",
+            "match-exec.txt",
+            Some("33"),
+            Some('*'),
+        ),
+        (
+            "ex=000:*.txt=33:fi=34",
+            "match-exec.txt",
+            Some("000"),
+            Some('*'),
+        ),
+        (
+            "su=:ex=:*.txt=32:fi=34",
+            "match-su.txt",
+            Some("32"),
+            Some('*'),
+        ),
+        (
+            "sg=:ex=:*.txt=32:fi=34",
+            "match-sg.txt",
+            Some("32"),
+            Some('*'),
+        ),
+        ("*.txt=:fi=34", "match.txt", Some(""), None),
+    ];
+    for (ls_colors, name, code, marker) in cases {
+        let env = [("LS_COLORS", ls_colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+            match (code, marker) {
+                (Some(code), Some(marker)) => {
+                    assert_colored_marker_outside(output, name, code, marker)
+                }
+                (Some(code), None) => assert_colored(output, name, code),
+                (None, _) => assert_no_sgr_span(output, name),
+            }
+            assert_eq!(
+                accepted_line(output),
+                Some(expected_line.clone()),
+                "accepted line for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "accepted line differs, LS_COLORS={ls_colors:?}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_display_colored_ln_target_ex_fallthrough_stats() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("ln=target ex fallthrough colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, mode) in [
+        ("match-exec2.txt", 0o755),
+        ("match-su.txt", 0o4755),
+        ("match-sg.txt", 0o2755),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, b"").expect("write fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod fixture");
+    }
+    symlink("match-exec2.txt", dir.path().join("match-lex.txt")).expect("link fixture");
+    symlink("match-su.txt", dir.path().join("match-lsu.txt")).expect("link fixture");
+    symlink("match-sg.txt", dir.path().join("match-lsg.txt")).expect("link fixture");
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+
+    fn assert_colored_marker_outside(output: &str, name: &str, code: &str) {
+        let colored = format!("\x1b[{code}m{name}\x1b[0m");
+        let after = output
+            .split_once(&colored)
+            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
+            .1;
+        assert!(
+            after
+                .strip_prefix("\x1b[K")
+                .unwrap_or(after)
+                .starts_with('@'),
+            "the symlink marker must follow the reset, outside colored text: {output:?}"
+        );
+        assert!(
+            !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
+            "the symlink marker must not be colored: {output:?}"
+        );
+    }
+
+    fn assert_no_sgr_span(output: &str, name: &str) {
+        assert!(output.contains(name), "missing {name:?} in {output:?}");
+        let needle = format!("{name}\x1b[0m");
+        let mut search = output;
+        while let Some(pos) = search.find(&needle) {
+            let before = &search[..pos];
+            let spanned = before.rfind("\x1b[").is_some_and(|esc| {
+                let after = &before[esc + 2..];
+                match after.find('m') {
+                    Some(end) => {
+                        after[end + 1..].is_empty()
+                            && after[..end].chars().all(|c| c.is_ascii_digit() || c == ';')
+                    }
+                    None => false,
+                }
+            });
+            assert!(!spanned, "unexpected SGR span around {name:?}: {output:?}");
+            search = &search[pos + 1..];
+        }
+    }
+
+    // (LS_COLORS, link name, expected code or None for uncolored).
+    let cases: [(&str, &str, Option<&str>); 7] = [
+        ("ln=target:ex=:*.txt=33:fi=34", "match-lex.txt", Some("33")),
+        ("ln=target:ex=:fi=34", "match-lex.txt", Some("34")),
+        ("ln=target:ex=", "match-lex.txt", None),
+        ("ln=target:ex=0", "match-lex.txt", None),
+        ("ln=target:ex=0:*.txt=33:fi=34", "match-lex.txt", Some("33")),
+        (
+            "ln=target:su=:ex=:*.txt=33:fi=34",
+            "match-lsu.txt",
+            Some("33"),
+        ),
+        (
+            "ln=target:sg=:ex=:*.txt=33:fi=34",
+            "match-lsg.txt",
+            Some("33"),
+        ),
+    ];
+    for (ls_colors, name, code) in cases {
+        let env = [("LS_COLORS", ls_colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+            match code {
+                Some(code) => assert_colored_marker_outside(output, name, code),
+                None => assert_no_sgr_span(output, name),
+            }
+            assert_eq!(
+                accepted_line(output),
+                Some(expected_line.clone()),
+                "accepted line for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "accepted line differs, LS_COLORS={ls_colors:?}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+
+    // An inactive sg with an absent ex keeps the built-in ex style.
+    let env = [("LS_COLORS", "ln=target:sg=:*.txt=33:fi=34")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert_colored_marker_outside(output, "match-lsg.txt", "01;32");
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line for {implementation}, sg-inactive map: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "accepted line differs, sg-inactive map\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_malformed_ls_colors_disables_coloring() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("malformed LS_COLORS behavior was measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("match-file"), b"").expect("write fixture");
+    let executable = dir.path().join("match-exec");
+    fs::write(&executable, b"").expect("write executable fixture");
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+        .expect("chmod executable fixture");
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+
+    fn assert_no_sgr_span(output: &str, name: &str) {
+        assert!(output.contains(name), "missing {name:?} in {output:?}");
+        let needle = format!("{name}\x1b[0m");
+        let mut search = output;
+        while let Some(pos) = search.find(&needle) {
+            let before = &search[..pos];
+            let spanned = before.rfind("\x1b[").is_some_and(|esc| {
+                let after = &before[esc + 2..];
+                match after.find('m') {
+                    Some(end) => {
+                        after[end + 1..].is_empty()
+                            && after[..end].chars().all(|c| c.is_ascii_digit() || c == ';')
+                    }
+                    None => false,
+                }
+            });
+            assert!(!spanned, "unexpected SGR span around {name:?}: {output:?}");
+            search = &search[pos + 1..];
+        }
+    }
+
+    let malformed = [
+        ".txt=32:fi=34",
+        "f=32:fi=34",
+        "fi34:*.txt=32",
+        "*.txt=32:badentry",
+        r"f\:i=34:fi=35",
+        r"ab\=cd=32:fi=34",
+        "readline-colored-completion-prefix=35:fi=34",
+        ".txt=32",
+    ];
+    for ls_colors in malformed {
+        let env = [("LS_COLORS", ls_colors)];
+        let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+        let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+        for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+            assert_no_sgr_span(output, "match-file");
+            assert_no_sgr_span(output, "match-exec");
+            assert_eq!(
+                accepted_line(output),
+                Some(expected_line.clone()),
+                "accepted line for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
+            );
+        }
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "accepted line differs, LS_COLORS={ls_colors:?}\nBash: {bash:?}\nSushline: {sushline:?}"
+        );
+    }
+
+    // Valid controls prove the harness colors with well-formed specs.
+    let env = [("LS_COLORS", "fi=34")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert!(
+            output.contains("\x1b[34mmatch-file\x1b[0m"),
+            "missing fi style for {implementation}: {output:?}"
+        );
+        assert!(
+            output.contains("\x1b[01;32mmatch-exec\x1b[0m"),
+            "missing ex fallback for {implementation}: {output:?}"
+        );
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line for {implementation}, valid control: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "accepted line differs, valid control\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_ls_color_value_escapes() {
     require_oracle_host();
     if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {

@@ -67,8 +67,9 @@ static int hide_marker(int count, int key) {
 
 int main(int argc, char **argv) {
     int multiline = argc == 2 && strcmp(argv[1], "--multiline") == 0;
-    if (argc > 2 || (argc == 2 && !multiline)) {
-        fputs("Usage: probe [--multiline]\n", stderr);
+    int invalid_prompt = argc == 2 && strcmp(argv[1], "--invalid-prompt") == 0;
+    if (argc > 2 || (argc == 2 && !multiline && !invalid_prompt)) {
+        fputs("Usage: probe [--multiline|--invalid-prompt]\n", stderr);
         return EXIT_FAILURE;
     }
 
@@ -108,7 +109,10 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    char *line = readline(multiline ? "BANNER\r\nprompt> " : "prompt> ");
+    static char invalid_prompt_bytes[] = {'P', (char)0xff, '>', ' ', '\0'};
+    const char *prompt_text = multiline ? "BANNER\r\nprompt> "
+        : invalid_prompt ? invalid_prompt_bytes : "prompt> ";
+    char *line = readline(prompt_text);
     if (!line) return EXIT_FAILURE;
     fputs("accepted=", stderr);
     report_bytes(line);

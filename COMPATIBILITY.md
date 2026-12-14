@@ -600,15 +600,25 @@ This records only that bounded Linux PTY behavior, not shell-managed job
 control or other platforms; Sushline keeps its current-size redraw rather than
 being changed to reproduce GNU's stale cursor.
 
-A guarded Readline 8.3-p6 fixture ([driver](.github/scripts/readline-meta-key-mode.py))
-pins one meta-key-mode runtime observation on the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l`
-entry. With keypad/bracketed paste off, GNU Readline emits exactly
-`b'META> probe\r\n'` (`4d4554413e2070726f62650d0a`) and accepts `probe`
-(`70726f6265`/5) for default, explicit-on, and explicit-off
-`enable-meta-key`. Sushline accepts the same bytes in all three settings; its
-transcript excludes the exact advertised `smm` and `rmm` sequences. Other
-redraw bytes are not compared. This bounded runtime observation is not
-source-level proof and covers no other terminal or setting.
+Guarded Readline 8.3-p6 fixtures ([keypad-off driver](.github/scripts/readline-meta-key-mode.py),
+[gate driver](.github/scripts/readline-meta-key-gates.py)) measure meta-mode output on
+the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l` entry. With keypad/bracketed paste
+off, GNU Readline emits exactly `b'META> probe\r\n'`
+(`4d4554413e2070726f62650d0a`) and accepts `probe` (`70726f6265`/5) for default,
+explicit-on, and explicit-off `enable-meta-key`. The gate fixture varies keypad
+on/off, `enable-meta-key` on/off, and locale (the probe activates the locale
+itself and reports the verified codeset): with the keypad on, GNU emits only
+the keypad strings (`smkx`/`rmkx`, including their `ESC=`/`ESC>` tails) around
+`META> probe\r\n` in the `C` (`ANSI_X3.4-1968`) and `C.UTF-8` (`UTF-8`) cases
+alike; with the keypad off under `C.UTF-8` it emits the plain transcript. No
+case contains the advertised `smm` or `rmm` sequence. Readline 8.3's
+`readline_internal_setup` explains why: the enable call is gated on
+`_rl_enable_meta & RL_STATE_TERMPREPPED`, the state flag is `0x4`, and the
+variable holds only 0 or 1, so the test is never true during a read. Pinned
+GNU therefore -- through the public settings -- never turns the terminal's
+meta mode on or off, and Sushline emitting neither sequence in any
+`enable-meta-key` setting matches it; no backend emission is missing. Other
+redraw bytes are not compared.
 
 Bracketed paste is a byte-stream convention, not an authenticated clipboard
 boundary. If a terminal or backend forwards an `ESC[201~` sequence from

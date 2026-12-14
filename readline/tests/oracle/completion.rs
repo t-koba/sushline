@@ -14174,7 +14174,7 @@ fn bash_readline_and_sushline_measure_multihardlink_beyond_regular_files() {
     );
     assert_eq!(fifo.metadata().expect("stat fifo").nlink(), 2);
 
-    let typed = format!("{}/match-\\x0f\\r", dir.path().display());
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
     let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
     let expected_line = format!("{}/match-", dir.path().display());
     // Column-major listing order at 80 columns, shared by both editors.

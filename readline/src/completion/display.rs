@@ -412,15 +412,6 @@ where
             self.ding()?;
             return Ok(false);
         }
-        if state.input.read_deadline_hook {
-            // The timed-out read cannot service a confirmation or pager
-            // continuation, so the listing display does not start; generation
-            // and insertion effects already happened upstream. This covers
-            // both the Confirm prompt below and More paging in
-            // `show_completion_page`, which only start here.
-            return Ok(false);
-        }
-
         let (items, items_edited) = self.completion_display_items(state, response, word, hooks)?;
         if items_edited {
             return Ok(true);
@@ -453,6 +444,13 @@ where
             && response.candidates.len() > 1
             && response.candidates.len() >= query_items as usize
         {
+            // Listing hooks above are synchronous and may provide output or
+            // edit the draft without further input. Only the confirmation
+            // continuation itself is unavailable once the read deadline has
+            // fired.
+            if state.input.read_deadline_hook {
+                return Ok(edited);
+            }
             let filenames = response.options.filenames.then(|| {
                 Box::new(PendingFilenameDisplay {
                     response: response.clone(),
@@ -607,6 +605,12 @@ where
         rows: usize,
     ) -> Result<(), ReadlineError> {
         if lines.len() > rows {
+            // A pager requires another byte from the terminal. At the read
+            // deadline there is no session to answer it, so don't enter the
+            // More continuation. Fitting listings still render normally.
+            if state.input.read_deadline_hook {
+                return Ok(());
+            }
             let page = lines.by_ref().take(rows).collect();
             state.completion.display = Some(CompletionDisplay::More {
                 page,

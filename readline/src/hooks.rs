@@ -472,8 +472,9 @@ impl CommandEditor<'_> {
     /// names and `vi-set-register` while `sushline-vi-registers` is off,
     /// return false and queue nothing. At the `ReadDeadline` timeout moment
     /// invoked completion commands still dispatch and generate, but their
-    /// listing display does not start (no confirmation or pager
-    /// continuation); export and single-match insertion still apply.
+    /// synchronous display hooks and listings that fit without paging still
+    /// run; confirmation and pager continuations do not start. Export and
+    /// single-match insertion still apply.
     ///
     /// Hooks are responsible for terminating chains of invocations, just as
     /// they are for terminating their own callbacks.
@@ -968,8 +969,9 @@ impl<'a> HookEditor<'a> {
     /// names and `vi-set-register` while `sushline-vi-registers` is off,
     /// return false and queue nothing. At the `ReadDeadline` timeout moment
     /// invoked completion commands still dispatch and generate, but their
-    /// listing display does not start (no confirmation or pager
-    /// continuation); export and single-match insertion still apply.
+    /// synchronous display hooks and listings that fit without paging still
+    /// run; confirmation and pager continuations do not start. Export and
+    /// single-match insertion still apply.
     /// `StartupEditor` and `EventEditor` inherit this method through
     /// dereference.
     pub fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
@@ -1338,10 +1340,10 @@ pub trait Hooks {
     /// Changes replay on return. They cannot suspend or accept the read:
     /// a read deadline still returns [`crate::ReadlineResult::TimedOut`].
     /// At `ReadDeadline` invoked completion commands still dispatch and
-    /// generate, but their listing display does not start, so no confirmation
-    /// or pager continuation starts; explicit listings stay skipped and
-    /// export/insertion still apply. At `KeySequence` they dispatch and list
-    /// normally. Idle ticks, signal polling waits, and early terminal wakeups
+    /// generate; synchronous display hooks and built-in listings that fit
+    /// without paging still run, but confirmation and pager continuations do
+    /// not start. Export and single-match insertion still apply. At
+    /// `KeySequence` they dispatch and list normally. Idle ticks, signal polling waits, and early terminal wakeups
     /// are not expirations.
     fn timeout_event_hook(&mut self, _kind: TimeoutEvent, _editor: &mut HookEditor<'_>) {}
 

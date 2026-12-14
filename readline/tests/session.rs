@@ -5,11 +5,12 @@ mod screen;
 
 use common::MemoryTerminal;
 use readline::{
-    CommandContext, CommandEditor, CompletionCandidate, CompletionRequest, CompletionResponse,
-    Config, Edit, EditingMode, Editor, EventEditor, HighlightSpan, History, HookEditor, Hooks,
-    InputrcPath, KeyMapName, LineHint, Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags,
-    ReadLineSearchMode, ReadLineSnapshot, ReadlineError, ReadlineResult, SavedPrompt,
-    SavedReadLineState, SigintPolicy, StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
+    CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
+    CompletionRequest, CompletionResponse, Config, Edit, EditingMode, Editor, EventEditor,
+    HighlightSpan, History, HookEditor, Hooks, InputrcPath, KeyMapName, LineHint, Prompt,
+    ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode, ReadLineSnapshot,
+    ReadlineError, ReadlineResult, SavedPrompt, SavedReadLineState, SigintPolicy, StartupEditor,
+    TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -6051,4 +6052,143 @@ fn command_register_undo_edit_validates_queued_edits_in_order() {
     let snapshot = read.snapshot().unwrap();
     assert_eq!((snapshot.line, snapshot.point), (&b"ab"[..], 1));
     assert!(snapshot.undo_list.is_empty());
+}
+
+struct DeadlineListingHooks {
+    names: &'static [&'static str],
+    display_text: Option<&'static str>,
+    edit_draft: bool,
+    complete_calls: usize,
+    display_calls: usize,
+}
+
+impl Hooks for DeadlineListingHooks {
+    fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+        editor.apply_edit(Edit {
+            line: Some(b"a".to_vec()),
+            point: Some(1),
+            mark: None,
+        });
+    }
+
+    fn timeout_event_hook(&mut self, kind: TimeoutEvent, editor: &mut HookEditor<'_>) {
+        assert_eq!(kind, TimeoutEvent::ReadDeadline);
+        assert!(editor.invoke_named_command("possible-completions", 1));
+    }
+
+    fn complete(
+        &mut self,
+        _: CompletionRequest,
+        _: &mut HookEditor<'_>,
+    ) -> Option<CompletionResponse> {
+        self.complete_calls += 1;
+        Some(CompletionResponse {
+            candidates: self
+                .names
+                .iter()
+                .map(|name| CompletionCandidate::plain(name.as_bytes().to_vec()))
+                .collect(),
+            ..Default::default()
+        })
+    }
+
+    fn display_completion_matches(
+        &mut self,
+        _: CompletionDisplayContext<'_>,
+        editor: &mut HookEditor<'_>,
+    ) -> Option<String> {
+        self.display_calls += 1;
+        if self.edit_draft {
+            editor.insert_text(b"!");
+        }
+        self.display_text.map(str::to_owned)
+    }
+}
+
+fn deadline_listing_editor(rows: u16) -> Editor<MemoryTerminal> {
+    let mut terminal = MemoryTerminal::with_events(Vec::new());
+    terminal.rows = rows;
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    Editor::new(config, terminal, History::new())
+}
+
+#[test]
+fn read_deadline_hook_runs_synchronous_completion_display_hook() {
+    let mut editor = deadline_listing_editor(24);
+    let mut hooks = DeadlineListingHooks {
+        names: &["alpha", "apricot"],
+        display_text: Some("custom listing"),
+        edit_draft: true,
+        complete_calls: 0,
+        display_calls: 0,
+    };
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!((hooks.complete_calls, hooks.display_calls), (1, 1));
+    assert!(editor.terminal().out.contains("custom listing"));
+    assert!(
+        editor.terminal().out.contains("a!"),
+        "{:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn read_deadline_hook_renders_completion_listing_that_fits_without_paging() {
+    let mut editor = deadline_listing_editor(24);
+    let mut hooks = DeadlineListingHooks {
+        names: &["alpha", "apricot"],
+        display_text: None,
+        edit_draft: false,
+        complete_calls: 0,
+        display_calls: 0,
+    };
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!((hooks.complete_calls, hooks.display_calls), (1, 1));
+    let output = &editor.terminal().out;
+    assert!(
+        output.contains("alpha") && output.contains("apricot"),
+        "{output:?}"
+    );
+    assert!(
+        !output.contains("Display all") && !output.contains("--More--"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn read_deadline_hook_does_not_enter_completion_pager() {
+    let mut editor = deadline_listing_editor(2);
+    editor.load_inputrc_str("set page-completions on").unwrap();
+    let mut hooks = DeadlineListingHooks {
+        names: &["alpha", "apricot", "avocado", "almond"],
+        display_text: None,
+        edit_draft: false,
+        complete_calls: 0,
+        display_calls: 0,
+    };
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!((hooks.complete_calls, hooks.display_calls), (1, 1));
+    let output = &editor.terminal().out;
+    assert!(
+        !output.contains("--More--") && !output.contains("Display all"),
+        "{output:?}"
+    );
 }

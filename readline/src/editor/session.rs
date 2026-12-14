@@ -601,9 +601,6 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         while let Some(operation) = frame.operations.next() {
             match operation {
                 StartupOperation::ListCompletions => {
-                    if state.input.read_deadline_hook {
-                        continue;
-                    }
                     if state.completion.display.is_some()
                         || state.input.command_key.is_some()
                         || state.input.completion_continuation.is_some()

@@ -347,3 +347,29 @@ fn bind_submap_macro_formats_keep_ordinary_order_and_put_fallback_last() {
         );
     }
 }
+
+#[test]
+fn bind_function_lines_list_keys_in_byte_order_and_truncate_after_five() {
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+
+    // Raw-byte order puts \C-h (0x08) before \C-? (0x7f), unlike the
+    // formatted spellings' textual order.
+    assert_eq!(
+        api.print(BindQuery::QueryFunction("backward-delete-char".to_string())),
+        "backward-delete-char can be invoked via \"\\C-h\", \"\\C-?\".\n"
+    );
+
+    // More than five keys: GNU shows the first five by bytes, then ", ...".
+    api.apply_line("\"\\C-a\": abort").unwrap();
+    api.apply_line("\"\\C-z\": abort").unwrap();
+    api.apply_line("\"z\": abort").unwrap();
+    assert_eq!(
+        api.print(BindQuery::QueryFunction("abort".to_string())),
+        "abort can be invoked via \"\\C-a\", \"\\C-g\", \"\\C-x\\C-g\", \"\\C-z\", \"\\e\\C-g\", ...\n"
+    );
+    assert!(api.print(BindQuery::PrintFunctions).contains(
+        "abort can be found on \"\\C-a\", \"\\C-g\", \"\\C-x\\C-g\", \"\\C-z\", \"\\e\\C-g\", ..."
+    ));
+}

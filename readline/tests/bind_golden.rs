@@ -294,6 +294,58 @@ fn bind_function_name_list_matches_gnu_readline_oracle() {
 }
 
 #[test]
+fn bind_p_descriptive_output_matches_gnu_readline_oracle() {
+    for (name, bash_command, keymap) in [
+        ("emacs", "bind -P", None),
+        (
+            "emacs-standard",
+            "bind -m emacs-standard -P",
+            Some(KeyMapName::EmacsStandard),
+        ),
+        (
+            "emacs-meta",
+            "bind -m emacs-meta -P",
+            Some(KeyMapName::EmacsMeta),
+        ),
+        (
+            "emacs-ctlx",
+            "bind -m emacs-ctlx -P",
+            Some(KeyMapName::EmacsCtlx),
+        ),
+        (
+            "vi-command",
+            "bind -m vi-command -P",
+            Some(KeyMapName::ViCommand),
+        ),
+        (
+            "vi-insert",
+            "bind -m vi-insert -P",
+            Some(KeyMapName::ViInsert),
+        ),
+    ] {
+        let output = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-i", "-c", bash_command])
+            .output()
+            .expect("bash must be available for bind oracle tests");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bash = String::from_utf8_lossy(&output.stdout);
+
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        if let Some(keymap) = keymap {
+            bind.apply_builtin_args(&["-m", keymap.as_str()]).unwrap();
+        }
+        let sushline = bind.print(BindQuery::PrintFunctions);
+
+        assert_eq!(sushline, bash, "{name} bind -P output differs");
+    }
+}
+
+#[test]
 fn bind_reusable_default_key_lines_match_gnu_readline_oracle() {
     let output = bash_oracle_command()
         .args(["--noprofile", "--norc", "-i", "-c", "bind -p"])

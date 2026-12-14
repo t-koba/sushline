@@ -440,7 +440,8 @@ impl<'a> BindApi<'a> {
         for command in bind_function_names(self.vi_registers_enabled()) {
             lines.push(self.function_binding_line(command, FunctionLineKind::Print));
         }
-        lines.join("\n") + "\n"
+        // GNU `bind -P` begins its listing with a blank line.
+        format!("\n{}\n", lines.join("\n"))
     }
 
     fn print_query_function(&self, name: &str) -> String {
@@ -451,15 +452,14 @@ impl<'a> BindApi<'a> {
     }
 
     fn function_binding_line(&self, command: &str, kind: FunctionLineKind) -> String {
-        let mut bindings = self
+        // GNU lists a function's keys in raw-byte order, showing at most
+        // five before ", ..." (with no final period) when more are bound.
+        let mut sequences = self
             .keymap
-            .bindings_for_command_name_in_map(&self.target_map, command)
-            .into_iter()
-            .map(|seq| seq.display_inputrc())
-            .collect::<Vec<_>>();
-        bindings.sort();
-        bindings.dedup();
-        if bindings.is_empty() {
+            .bindings_for_command_name_in_map(&self.target_map, command);
+        sequences.sort();
+        sequences.dedup();
+        if sequences.is_empty() {
             let suffix = match kind {
                 FunctionLineKind::Print => "",
                 FunctionLineKind::Query => ".",
@@ -470,7 +470,16 @@ impl<'a> BindApi<'a> {
                 FunctionLineKind::Print => "can be found on",
                 FunctionLineKind::Query => "can be invoked via",
             };
-            format!("{command} {phrase} {}.", bindings.join(", "))
+            let shown: Vec<String> = sequences
+                .iter()
+                .take(5)
+                .map(|seq| seq.display_inputrc())
+                .collect();
+            if sequences.len() > shown.len() {
+                format!("{command} {phrase} {}, ...", shown.join(", "))
+            } else {
+                format!("{command} {phrase} {}.", shown.join(", "))
+            }
         }
     }
 

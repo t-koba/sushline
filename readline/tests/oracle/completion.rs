@@ -11917,8 +11917,8 @@ fn bash_readline_and_sushline_display_colored_ex_su_sg_fallthrough_stats() {
         fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod fixture");
     }
 
-    let typed = format!("{}/match-\x0f\r", dir.path().display());
-    let expected_line = format!("{}/match-", dir.path().display());
+    let typed = format!("{}/match\x0f\r", dir.path().display());
+    let expected_line = format!("{}/match", dir.path().display());
     let inputrc =
         "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
 

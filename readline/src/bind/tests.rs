@@ -582,3 +582,18 @@ fn bind_double_dash_treats_dash_p_as_spec() {
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert!(api.apply_builtin_args(&["--", "-p"]).is_err());
 }
+
+#[test]
+fn bind_filtered_print_matches_function_names_case_insensitively() {
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    assert_eq!(
+        api.apply_builtin_args(&["-p", "ABORT"]).unwrap(),
+        "\"\\C-g\": ABORT\n\"\\C-x\\C-g\": ABORT\n\"\\e\\C-g\": ABORT\n"
+    );
+    assert_eq!(
+        api.apply_builtin_args(&["-P", "ABORT"]).unwrap(),
+        "ABORT can be found on \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
+    );
+}

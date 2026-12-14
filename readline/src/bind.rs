@@ -382,9 +382,10 @@ impl<'a> BindApi<'a> {
     fn print_filtered_reusable(&self, names: &[String]) -> String {
         let mut output = String::new();
         for name in names {
+            let lookup_name = self.canonical_function_name(name);
             let mut sequences = self
                 .keymap
-                .bindings_for_command_name_in_map(&self.target_map, name);
+                .bindings_for_command_name_in_map(&self.target_map, &lookup_name);
             sequences.sort();
             sequences.dedup();
             if sequences.is_empty() {
@@ -404,6 +405,13 @@ impl<'a> BindApi<'a> {
             output.push('\n');
         }
         output
+    }
+    fn canonical_function_name(&self, name: &str) -> String {
+        bind_function_names(self.vi_registers_enabled())
+            .into_iter()
+            .find(|function| function.eq_ignore_ascii_case(name))
+            .unwrap_or(name)
+            .to_string()
     }
     fn load_inputrc_file(&mut self, path: &str) -> Result<(), BindError> {
         fs::metadata(path).map_err(|err| {
@@ -590,9 +598,10 @@ impl<'a> BindApi<'a> {
     fn function_binding_line(&self, command: &str, kind: FunctionLineKind) -> String {
         // GNU lists a function's keys in raw-byte order, showing at most
         // five before ", ..." (with no final period) when more are bound.
+        let lookup_name = self.canonical_function_name(command);
         let mut sequences = self
             .keymap
-            .bindings_for_command_name_in_map(&self.target_map, command);
+            .bindings_for_command_name_in_map(&self.target_map, &lookup_name);
         sequences.sort();
         sequences.dedup();
         if sequences.is_empty() {

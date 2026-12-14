@@ -1063,6 +1063,7 @@ fn bind_p_filtered_matches_gnu_readline_oracle() {
         vec!["self-insert", "abort"],
         vec!["nosuchfunc"],
         vec!["abort", "abort"],
+        vec!["ABORT"],
     ] {
         let bash_args = vec!["--noprofile", "--norc", "-i", "-c"];
         let mut script = String::from("bind -p");
@@ -1100,6 +1101,7 @@ fn bind_cap_p_filtered_matches_gnu_readline_oracle() {
         vec!["self-insert", "abort"],
         vec!["nosuchfunc"],
         vec!["abort", "abort"],
+        vec!["ABORT"],
     ] {
         let mut script = String::from("bind -P");
         for name in &operands {

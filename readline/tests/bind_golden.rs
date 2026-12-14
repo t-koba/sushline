@@ -328,6 +328,21 @@ fn bind_default_keymap_binding_lines_match_gnu_readline_oracle() {
     for (name, bash_command, keymap) in [
         ("emacs", "bind -p", None),
         (
+            "emacs-standard",
+            "bind -m emacs-standard -p",
+            Some(KeyMapName::EmacsStandard),
+        ),
+        (
+            "emacs-meta",
+            "bind -m emacs-meta -p",
+            Some(KeyMapName::EmacsMeta),
+        ),
+        (
+            "emacs-ctlx",
+            "bind -m emacs-ctlx -p",
+            Some(KeyMapName::EmacsCtlx),
+        ),
+        (
             "vi-command",
             "bind -m vi-command -p",
             Some(KeyMapName::ViCommand),

@@ -7,7 +7,8 @@
 //! foreground state on cells for screen-level color assertions. Printable
 //! Unicode scalars occupy their `unicode-width` cell count, and zero-width
 //! scalars attach to the preceding cell when present. It does not simulate
-//! grapheme shaping or terminal reflow.
+//! grapheme shaping or terminal reflow. Wrapping is deferred xterm-style: filling
+//! the last cell arms a pending wrap that the next printable completes.
 
 use std::iter::Peekable;
 use std::str::Chars;
@@ -30,6 +31,7 @@ pub(super) struct Screen {
     row: usize,
     column: usize,
     saved: (usize, usize),
+    wrap_pending: bool,
 }
 
 impl Screen {
@@ -44,12 +46,13 @@ impl Screen {
             row: 0,
             column: 0,
             saved: (0, 0),
+            wrap_pending: false,
         }
     }
 
     /// Widens the grid without reflowing rows already rendered at the old
-    /// width, as an xterm-style terminal leaves deferred wraps until the next
-    /// write. The cursor keeps its row and clamps to the new width.
+    /// width. The cursor keeps its row and clamps to the new width; any
+    /// pending deferred wrap is cleared.
     pub(super) fn resize(&mut self, columns: usize) {
         assert!(columns >= self.columns, "screen fixture only widens");
         for row in &mut self.cells {
@@ -61,6 +64,7 @@ impl Screen {
         self.columns = columns;
         self.column = self.column.min(columns - 1);
         self.saved.1 = self.saved.1.min(columns - 1);
+        self.wrap_pending = false;
     }
 
     /// Renders the bytes a program wrote to the terminal.
@@ -70,14 +74,24 @@ impl Screen {
         while let Some(character) = characters.next() {
             match character {
                 '\x1b' => self.escape(&mut characters),
-                '\r' => self.column = 0,
-                '\n' => self.advance_row(),
-                '\x08' => self.column = self.column.saturating_sub(1),
+                '\r' => {
+                    self.column = 0;
+                    self.wrap_pending = false;
+                }
+                '\n' => {
+                    self.advance_row();
+                    self.wrap_pending = false;
+                }
+                '\x08' => {
+                    self.column = self.column.saturating_sub(1);
+                    self.wrap_pending = false;
+                }
                 '\t' => {
                     let next_stop = ((self.column / 8) + 1) * 8;
                     // xterm-style HT stops at the right margin if no tab stop
                     // remains on the visible row.
                     self.column = next_stop.min(self.columns.saturating_sub(1));
+                    self.wrap_pending = false;
                 }
                 '\x07' => {}
                 _ => self.put(character),
@@ -199,7 +213,15 @@ impl Screen {
         }
         let width = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
         if width == 0 {
-            if self.column > 0 {
+            if self.wrap_pending {
+                let mut previous = self.column;
+                if self.cells[self.row][previous].is_none() && previous > 0 {
+                    previous -= 1;
+                }
+                if let Some(value) = self.cells[self.row][previous].as_mut() {
+                    value.push(character);
+                }
+            } else if self.column > 0 {
                 let mut previous = self.column - 1;
                 if self.cells[self.row][previous].is_none() && previous > 0 {
                     previous -= 1;
@@ -212,6 +234,11 @@ impl Screen {
         }
         if width > self.columns {
             return;
+        }
+        if self.wrap_pending {
+            self.advance_row();
+            self.column = 0;
+            self.wrap_pending = false;
         }
         if self.column + width > self.columns {
             self.advance_row();
@@ -226,7 +253,11 @@ impl Screen {
             self.cells[self.row][self.column + 1] = None;
             self.foregrounds[self.row][self.column + 1] = self.foreground;
         }
-        self.column += width;
+        if self.column + width == self.columns {
+            self.wrap_pending = true;
+        } else {
+            self.column += width;
+        }
     }
 
     fn escape(&mut self, characters: &mut Peekable<Chars<'_>>) {
@@ -249,6 +280,7 @@ impl Screen {
             Some('8') => {
                 self.row = self.saved.0;
                 self.column = self.saved.1;
+                self.wrap_pending = false;
             }
             Some('(') | Some(')') => {
                 // A character set selection ends with a final byte.
@@ -287,23 +319,55 @@ impl Screen {
             }
         };
         match final_byte {
-            'A' => self.row = self.row.saturating_sub(count(0)),
-            'B' => self.row = (self.row + count(0)).min(self.rows - 1),
-            'C' => self.column = (self.column + count(0)).min(self.columns - 1),
-            'D' => self.column = self.column.saturating_sub(count(0)),
-            'G' => self.column = (count(0) - 1).min(self.columns - 1),
+            'A' => {
+                self.wrap_pending = false;
+                self.row = self.row.saturating_sub(count(0));
+            }
+            'B' => {
+                self.wrap_pending = false;
+                self.row = (self.row + count(0)).min(self.rows - 1);
+            }
+            'C' => {
+                self.wrap_pending = false;
+                self.column = (self.column + count(0)).min(self.columns - 1);
+            }
+            'D' => {
+                self.wrap_pending = false;
+                self.column = self.column.saturating_sub(count(0));
+            }
+            'G' => {
+                self.wrap_pending = false;
+                self.column = (count(0) - 1).min(self.columns - 1);
+            }
             'H' | 'f' => {
+                self.wrap_pending = false;
                 self.row = (count(0) - 1).min(self.rows - 1);
                 self.column = (count(1) - 1).min(self.columns - 1);
             }
-            '@' => self.insert_characters(count(0)),
-            'P' => self.delete_characters(count(0)),
-            'J' => self.erase_display(numbers.first().copied().unwrap_or(0)),
-            'K' => self.erase_line(numbers.first().copied().unwrap_or(0)),
+            '@' => {
+                self.wrap_pending = false;
+                self.insert_characters(count(0));
+            }
+            'P' => {
+                self.wrap_pending = false;
+                self.delete_characters(count(0));
+            }
+            'J' => {
+                self.wrap_pending = false;
+                self.erase_display(numbers.first().copied().unwrap_or(0));
+            }
+            'K' => {
+                self.wrap_pending = false;
+                self.erase_line(numbers.first().copied().unwrap_or(0));
+            }
             'm' => self.apply_sgr(parameters),
             'h' | 'l' => {}
-            's' => self.saved = (self.row, self.column),
+            's' => {
+                self.wrap_pending = false;
+                self.saved = (self.row, self.column);
+            }
             'u' => {
+                self.wrap_pending = false;
                 self.row = self.saved.0;
                 self.column = self.saved.1;
             }

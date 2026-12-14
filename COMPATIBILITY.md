@@ -1037,8 +1037,9 @@ full line, and its clear stage is `\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6Pnop
 with a `\r\n\r\x1b[K`, cursor-forward and forced
 `prompt> abcdefghijklmnopqrstuvwxyz` continuation. The same screen model renders the
 wrap message rows and cursor equal to Sushline (including the extra typed byte) and
-renders p6's clear continuation as the duplicated rows `prompt> abcdefghijkl`,
-`mnopqrstuvwxyzprompt`, `> abcdefghijklmnopqr`, `stuvwxyz`, while Sushline restores the
+renders p6's clear continuation by redrawing the forced prompt and line below the
+existing rows, split as `prompt>` and ` abcdefghijklmnopqrs` and `tuvwxyz` under the
+clean `prompt> abcdefghijkl` / `mnopqrstuvwxyz`, while Sushline restores the
 clean `prompt> abcdefghijkl` / `mnopqrstuvwxyz` at `(1, 14)` without the marker.
 These are screen models of captured PTY bytes, not device observations, and cover the
 two-line and wrapped prompt/message sequences above; the single-line prompt is

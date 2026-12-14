@@ -6428,18 +6428,14 @@ fn temporary_message_on_wrapped_prompt_matches_p6_message_rows_and_restores_inpu
     assert_eq!(read.snapshot().unwrap().line, b"abcdefghijklmnopqrstuvwxyz");
     let cleared = output.lock().unwrap().clone();
     let cleared = render(&cleared);
-    // The captured p6 clear stage is `\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6P`
-    // `nopqrstuvwxyz\r\n\r\x1b[K` followed by thirteen `\x1b[C` moves and the
-    // forced `prompt> abcdefghijklmnopqrstuvwxyz`. The repository screen model
-    // wraps eagerly while the device defers the wrap, so the fed copy adds one
-    // compensating `\x1b[A` after the `\x1b[K` and one extra `\x1b[C` (fourteen
-    // total) to place the forced redraw on the same row as the device; the raw
-    // thirteen-move capture leaves the forced prompt one row lower in this model.
-    p6.feed(b"\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6Pnopqrstuvwxyz\r\n\r\x1b[K\x1b[A\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[Cprompt> abcdefghijklmnopqrstuvwxyz");
+    // The captured p6 clear+forced stage applied unmodified.
+    p6.feed(b"\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6Pnopqrstuvwxyz\r\n\r\x1b[K\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[Cprompt> abcdefghijklmnopqrstuvwxyz");
     assert_eq!(p6.rows_text()[0], "prompt> abcdefghijkl");
-    assert_eq!(p6.rows_text()[1], "mnopqrstuvwxyzprompt");
-    assert_eq!(p6.rows_text()[2], "> abcdefghijklmnopqr");
-    assert_eq!(p6.rows_text()[3], "stuvwxyz");
+    assert_eq!(p6.rows_text()[1], "mnopqrstuvwxyz");
+    assert_eq!(p6.rows_text()[2], "             prompt>");
+    assert_eq!(p6.rows_text()[3], " abcdefghijklmnopqrs");
+    assert_eq!(p6.rows_text()[4], "tuvwxyz");
+    assert_eq!(p6.cursor(), (4, 7));
     assert!(!p6.shows("P6_ECHO_AREA_MARKER"));
     assert_eq!(cleared.rows_text()[0], "prompt> abcdefghijkl");
     assert_eq!(cleared.rows_text()[1], "mnopqrstuvwxyz");

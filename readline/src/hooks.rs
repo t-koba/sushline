@@ -152,10 +152,12 @@ pub struct CommandContext<'a> {
 /// [`Self::variables`], [`Self::variables_mut`], [`Self::load_inputrc_str`],
 /// [`Self::load_inputrc_file`], [`Self::select_keymap`],
 /// [`Self::set_event_hook_interval`], [`Self::set_redisplay_callback`],
-/// [`Self::clear_redisplay_callback`])
+/// [`Self::clear_redisplay_callback`], [`Self::set_read_timeout`],
+/// [`Self::clear_read_timeout`])
 /// act synchronously on the editor's runtime configuration while the hook
-/// runs; the normal post-command redraw observes them. Queued edit and output
-/// operations keep their existing order.
+/// runs; the normal post-command redraw observes them. Timeout changes only
+/// affect later reads; the active read keeps its sampled deadline. Queued edit
+/// and output operations keep their existing order.
 pub struct CommandEditor<'a> {
     pub(crate) operations: Vec<CommandOperation>,
     pub(crate) invocation_key: &'a [u8],
@@ -169,10 +171,12 @@ pub struct CommandEditor<'a> {
 ///
 /// Obtain this value from [`CommandEditor`] inside a blocking-read hook or use
 /// [`ReadLineSession::with_configuration`](crate::ReadLineSession::with_configuration)
-/// for a host-driven session. Changes apply to the current read; the owner
+/// for a host-driven session. Persistent timeout changes apply only to later
+/// reads. Other configuration changes apply to the current read; the owner
 /// reports inputrc diagnostics and preserves active history state afterward.
 pub struct ActiveReadConfiguration<'a> {
     pub(crate) read_deadline: Option<std::time::Instant>,
+    pub(crate) persistent_timeout: &'a mut Option<Duration>,
     pub(crate) keymap: &'a mut KeyMap,
     pub(crate) variables: &'a mut Variables,
     pub(crate) history: &'a mut dyn HistoryBackend,
@@ -582,6 +586,37 @@ impl CommandEditor<'_> {
     pub fn clear_redisplay_callback(&mut self) {
         self.runtime.clear_redisplay_callback();
     }
+
+    /// Persistent relative read timeout used by later reads, if any.
+    ///
+    /// This reports the editor's configured timeout, not the active read's
+    /// remaining budget (see [`Self::timeout_remaining`]). It reflects changes
+    /// made earlier in this hook through [`Self::set_read_timeout`].
+    pub fn read_timeout(&self) -> Option<Duration> {
+        self.runtime.read_timeout()
+    }
+
+    /// Set the persistent relative read timeout for subsequent reads.
+    ///
+    /// The active read keeps the deadline sampled when it started, matching
+    /// the measured GNU Readline 8.3-p6 behavior where `rl_set_timeout` from
+    /// a bound command leaves the active `readline` live and only later reads
+    /// expire. An explicit [`crate::Editor::read_line_with_timeout`] deadline
+    /// still wins for its own read. This takes effect for the next blocking
+    /// [`crate::Editor::read_line`] or host-driven
+    /// [`crate::Editor::start_read_line`] (including nested reads).
+    pub fn set_read_timeout(&mut self, timeout: Duration) {
+        self.runtime.set_read_timeout(timeout);
+    }
+
+    /// Clear the persistent relative read timeout.
+    ///
+    /// Later reads are unlimited unless an explicit per-read timeout is
+    /// supplied. The active read keeps its deadline and still expires,
+    /// matching the measured GNU `rl_clear_timeout` behavior.
+    pub fn clear_read_timeout(&mut self) {
+        self.runtime.clear_read_timeout();
+    }
 }
 
 impl ActiveReadConfiguration<'_> {
@@ -687,6 +722,31 @@ impl ActiveReadConfiguration<'_> {
     /// Clear the per-editor redisplay replacement for the current read.
     pub fn clear_redisplay_callback(&mut self) {
         *self.redisplay = None;
+    }
+
+    /// Persistent relative read timeout used by later reads, if any.
+    pub fn read_timeout(&self) -> Option<Duration> {
+        *self.persistent_timeout
+    }
+
+    /// Set the persistent relative read timeout for subsequent reads.
+    ///
+    /// When called through [`crate::CommandEditor`], [`crate::HookEditor`]
+    /// (hence [`crate::StartupEditor`] and [`crate::EventEditor`]), or
+    /// [`crate::ReadLineSession::with_configuration`], the active read keeps
+    /// its sampled deadline; only later reads inherit the new budget. This
+    /// matches the measured GNU Readline 8.3-p6 `rl_set_timeout` behavior.
+    pub fn set_read_timeout(&mut self, timeout: Duration) {
+        *self.persistent_timeout = Some(timeout);
+    }
+
+    /// Clear the persistent relative read timeout.
+    ///
+    /// Later reads are unlimited unless an explicit per-read timeout is
+    /// supplied. The active read keeps its deadline, matching the measured
+    /// GNU `rl_clear_timeout` behavior.
+    pub fn clear_read_timeout(&mut self) {
+        *self.persistent_timeout = None;
     }
 
     fn enforce_history_limit(&mut self) {
@@ -1146,6 +1206,33 @@ impl<'a> HookEditor<'a> {
     /// Clear the per-editor redisplay replacement for the current read.
     pub fn clear_redisplay_callback(&mut self) {
         self.runtime.clear_redisplay_callback();
+    }
+
+    /// Persistent relative read timeout used by later reads, if any.
+    ///
+    /// This reports the editor's configured timeout, not the active read's
+    /// remaining budget (see [`Self::timeout_remaining`]).
+    pub fn read_timeout(&self) -> Option<Duration> {
+        self.runtime.read_timeout()
+    }
+
+    /// Set the persistent relative read timeout for subsequent reads.
+    ///
+    /// The active read keeps the deadline sampled when it started, matching
+    /// the measured GNU Readline 8.3-p6 behavior where setting the timeout
+    /// from a startup, input, idle, timeout, signal, or completion hook
+    /// leaves the active read live and only later reads expire.
+    pub fn set_read_timeout(&mut self, timeout: Duration) {
+        self.runtime.set_read_timeout(timeout);
+    }
+
+    /// Clear the persistent relative read timeout.
+    ///
+    /// Later reads are unlimited unless an explicit per-read timeout is
+    /// supplied. The active read keeps its deadline, matching the measured
+    /// GNU `rl_clear_timeout` behavior.
+    pub fn clear_read_timeout(&mut self) {
+        self.runtime.clear_read_timeout();
     }
 
     /// Replace the active read's per-read raw-byte cutoff.
@@ -2087,8 +2174,10 @@ pub(crate) fn with_detached_hook_editor<R>(invoke: impl FnOnce(&mut HookEditor<'
     let mut redisplay: Option<std::sync::Mutex<Box<RedisplayCallback>>> = None;
     let mut diagnostics: Vec<InputrcDiagnostic> = Vec::new();
     let mut diagnostics_pending = false;
+    let mut persistent_timeout: Option<Duration> = None;
     let runtime = ActiveReadConfiguration {
         read_deadline: None,
+        persistent_timeout: &mut persistent_timeout,
         keymap: &mut keymap,
         variables: &mut variables,
         history: &mut history,

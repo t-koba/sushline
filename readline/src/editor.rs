@@ -175,6 +175,12 @@ where
     editor_id: u64,
     /// Monotonic per-read generation; each `begin_read` increments it.
     read_seq: u64,
+    /// Persistent relative read timeout for subsequent reads, if set.
+    ///
+    /// `None` (the default) leaves reads unlimited unless an explicit
+    /// per-read timeout is supplied. Set with [`Self::set_read_timeout`] and
+    /// cleared with [`Self::clear_read_timeout`].
+    pub(crate) read_timeout: Option<Duration>,
     /// Test-only override of platform eligibility for the shared portable
     /// search-mapper selector.
     #[cfg(test)]
@@ -247,6 +253,7 @@ where
             pending_events: VecDeque::new(),
             editor_id: next_editor_id(),
             read_seq: 0,
+            read_timeout: None,
             #[cfg(test)]
             force_portable_search_lowercase: false,
         }
@@ -390,6 +397,44 @@ where
     /// dispositions or how non-SIGINT signals are handled.
     pub fn set_sigint_policy(&mut self, policy: SigintPolicy) {
         self.sigint_policy = policy;
+    }
+
+    /// Persistent relative read timeout for subsequent reads.
+    ///
+    /// This is the `rl_set_timeout` outcome: the next blocking
+    /// [`Editor::read_line`] or host-driven [`Editor::start_read_line`] (and
+    /// nested reads started from a suspended session) expire with
+    /// [`ReadlineResult::TimedOut`] after `timeout` unless an explicit
+    /// per-read timeout overrides it. The default is `None` (no timeout).
+    /// Changing the setting during a read only affects later reads; the
+    /// active read keeps the deadline sampled when it started, matching the
+    /// measured GNU Readline 8.3-p6 behavior where `rl_set_timeout` and
+    /// `rl_clear_timeout` from a bound command leave the active `readline`
+    /// live. An explicit [`Editor::read_line_with_timeout`] deadline wins for
+    /// that read without changing this setting. Use
+    /// [`ReadLineSession::set_deadline`] to change the active host-driven
+    /// deadline.
+    pub fn read_timeout(&self) -> Option<Duration> {
+        self.read_timeout
+    }
+
+    /// Set the persistent relative read timeout for subsequent reads.
+    ///
+    /// See [`Self::read_timeout`] for inheritance and precedence. A zero
+    /// duration expires the next read immediately once startup input is
+    /// drained, like an already-expired explicit timeout.
+    pub fn set_read_timeout(&mut self, timeout: Duration) {
+        self.read_timeout = Some(timeout);
+    }
+
+    /// Clear the persistent relative read timeout.
+    ///
+    /// Later reads are unlimited unless an explicit per-read timeout is
+    /// supplied. Clearing during a read leaves the active deadline in place;
+    /// it still expires, matching the measured GNU `rl_clear_timeout`
+    /// behavior.
+    pub fn clear_read_timeout(&mut self) {
+        self.read_timeout = None;
     }
 
     /// Initial inputrc error.
@@ -1057,6 +1102,7 @@ where
     ) -> ActiveReadConfiguration<'_> {
         ActiveReadConfiguration {
             read_deadline: state.read_deadline,
+            persistent_timeout: &mut self.read_timeout,
             keymap: &mut self.keymap,
             variables: &mut self.variables,
             history: &mut self.history,

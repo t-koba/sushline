@@ -733,7 +733,7 @@ Callability is distinct from behavioral coverage. The fourth column records the 
 | `rl_stuff_char`, `rl_pending_input` | `queue_input` on `Editor` between reads, on `HookEditor` in in-read hooks per the map above (hence `StartupEditor`/`EventEditor` via `Deref`), and on `CommandEditor` during dispatch | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) | Raw bytes follow buffered input. Host sessions also receive events through `feed`. |
 | `rl_read_key` | `CommandEditor::request_key` suspends later operations until `Hooks::on_command_key` receives one raw byte or EOF; this is a continuation, not a synchronous read | [application commands](readline/tests/command_keys.rs) | During command dispatch, `CommandEditor::request_key` suspends later operations; `on_command_key` runs when the requested raw byte or EOF arrives, before the command continuation resumes. Host sessions deliver it through `feed`/`poll`. |
 | `rl_set_keyboard_input_timeout` | `HookEditor::set_event_hook_interval` and `CommandEditor::set_event_hook_interval` change the current read's idle callback interval and return its previous value. | [idle clock](readline/src/editor/tests/signals.rs), [sessions](readline/tests/session.rs), [command keys](readline/tests/command_keys.rs) | `event_hook_interval()` reads the setting. `None` disables ticks; zero polls without sleeping. `keyseq-timeout` controls key fallback separately. |
-| `rl_set_timeout`, `rl_clear_timeout`, `rl_timeout_remaining` | Blocking reads and host sessions use per-read timeout/deadline APIs and `next_timeout`, not process-global timeout state. | [sessions](readline/tests/session.rs) | `HookEditor::timeout_remaining` (inherited by startup and idle editors) and `CommandEditor::timeout_remaining` report the live line budget, zero when expired or `None` if unset. Only host sessions can change an active deadline. |
+| `rl_set_timeout`, `rl_clear_timeout`, `rl_timeout_remaining` | Per-editor persistent relative timeout plus per-read deadline APIs and `next_timeout`, not process-global C timeout state. | [sessions](readline/tests/session.rs) | `Editor::set_read_timeout` sets the persistent relative budget for subsequent reads and `Editor::clear_read_timeout` clears it (`Editor::read_timeout` reports it; `ActiveReadConfiguration`, `CommandEditor`, and `HookEditor` (hence `StartupEditor`/`EventEditor`) expose the same setters/getters, and `ReadLineSession::with_configuration` can change it for the host). Blocking `Editor::read_line` and host `Editor::start_read_line` (including nested reads) sample that budget at read start unless an explicit `Editor::read_line_with_timeout` duration overrides it for that read only; the default remains no timeout. A persistent change from a bound command or any in-read hook preserves the active deadline and affects only later reads (see the [GNU timeout fixture](.github/scripts/readline-timeout-change.py)). `HookEditor::timeout_remaining` (inherited by startup and idle editors) and `CommandEditor::timeout_remaining` report the live line budget, zero when expired or `None` if unset. Only `ReadLineSession::set_deadline` changes the active host deadline. |
 | `rl_num_chars_to_read` | No process-global counterpart: `StartupEditor::set_exact_byte_count_limit` can set the exact per-read cutoff before replay/input; `Editor::read_line_with_exact_byte_count`, `Editor::start_read_line_with_exact_byte_count`, and `SuspendedReadLine::start_nested_read_line_with_exact_byte_count` also provide a per-read raw line-buffer-byte cutoff with bytewise default self-inserts; the pinned 8.3-p6 oracle accepts a partial UTF-8 scalar at the boundary and does not count a non-inserting `C-a`. A blocking hook can set or replace the active cutoff with the ordered `CommandEditor::set_exact_byte_count_limit` operation (checked after queued operations, including requested-key and paged-completion continuations) and an active host session with `ReadLineSession::set_exact_byte_count_limit` (a lowered limit is observed before new host input when no command operations are suspended; a host change while a requested key or paged completion is suspended defers acceptance until that continuation and its queued operations finish); both keep the existing `Bytewise` semantics. The pinned 8.3-p6 cutoff-change probe ([C](.github/scripts/readline-num-chars-to-read-change.c), [driver](.github/scripts/readline-num-chars-to-read-change.py), [pinned build](.github/scripts/install-readline-oracle.sh)) with source SHA-256 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` changes the cutoff 2→4 from a bound command and accepts `61626364` (`abcd`); its terminal capture is only `cutoff> `. Existing `*_with_byte_count` APIs retain their complete-dispatch threshold behavior. Separately from that measured GNU outcome, the additional `*_with_char_count` APIs (`Editor::read_line_with_char_count`, `Editor::start_read_line_with_char_count`) keep the same complete-dispatch threshold but count characters of the line buffer, so they stop at whole-character boundaries rather than accepting a partial scalar as GNU does above: each valid UTF-8 scalar counts as one, each invalid byte counts as one, and an incomplete trailing sequence counts as one character; the `set_exact_char_count_limit` setters (`CommandEditor`, `HookEditor`/`StartupEditor`, `ReadLineSession`, `EventEditor` via the hook operations) set the same `Characterwise` limit with whole-character dispatch. | [sessions](readline/tests/session.rs), [hooks](readline/tests/hooks.rs), [pinned oracle](.github/scripts/readline-num-chars-to-read.py), [pinned change probe](.github/scripts/readline-num-chars-to-read-change.py) | Either startup hook can call `StartupEditor::set_exact_byte_count_limit` before replay/input; `EventEditor::set_exact_byte_count_limit` updates it on an idle tick with the same continuation deferral as the host; during command dispatch hooks can replace it with `CommandEditor::set_exact_byte_count_limit`, other in-read hooks (`HookEditor`: input, timeout, signal, idle, completion and editing-moment hooks) queue the same cutoff with `HookEditor::set_exact_byte_count_limit` applied in operation order, and host sessions can update it while active; the `set_exact_char_count_limit` setters are callable at the same moments on the same editors. |
 | `rl_executing_keyseq` | Raw `ReadLineSnapshot::executing_key_sequence` between dispatches; `CommandContext.key` exposes callback invocation bytes, including `b"x"` for an application command submitted by default `M-x` (not the full `ESC x` sequence) | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) | During command dispatch, hooks receive invocation bytes in `CommandContext::key`; host sessions and `HookEditor::snapshot` expose the executing sequence in `ReadLineSnapshot`. |
 | `rl_reparse_colors` | Sushline reads `LS_COLORS` from the process environment whenever it builds filename-match coloring, so a changed value affects the next listing without an explicit reparse call; there is no color cache to refresh. | [completion](readline/tests/completion.rs), [LS_COLORS fixtures](.github/scripts/readline-completion-export-stats.py) | `LS_COLORS` stays environment/user policy; applications change it through `std::env`, not an editor API. |
@@ -954,10 +954,30 @@ and the [cutoff-change fixture](.github/scripts/readline-num-chars-to-read-chang
 A host-driven session can set an absolute line deadline with
 `ReadLineSession::set_deadline`. Blocking reads can use
 `Editor::read_line_with_timeout` with a per-read relative duration that starts
-before startup hooks and prompt rendering. In a local GNU 8.3 probe, a 90 ms
-startup exceeded a 50 ms timeout. Remaining time reached zero and pre-input
-still ran. Ready terminal `x` LF timed out with an empty draft, but stuffing
-`x` LF in startup accepted `x` without a timeout notification. The blocking
+before startup hooks and prompt rendering. `Editor::set_read_timeout` stores a
+persistent relative budget for subsequent reads and
+`Editor::clear_read_timeout` clears it
+(`Editor::read_timeout` reports it); `ActiveReadConfiguration`,
+`CommandEditor`, and `HookEditor` (hence `StartupEditor`/`EventEditor`) expose
+the same methods, and `ReadLineSession::with_configuration` can change the
+stored budget without touching the active deadline. Blocking `Editor::read_line`
+and host `Editor::start_read_line` (including nested reads started from a
+suspended session) sample that stored budget at read start; an explicit
+`read_line_with_timeout` duration wins for its own read without changing the
+stored setting. The default remains no timeout. In the pinned GNU Readline
+8.3-p6 [PTY probe](.github/scripts/readline-timeout-change.py), a bound command
+calling `rl_set_timeout(1, 0)` left the
+active `readline` live (a line sent 1.5 s later was accepted) while the next
+`readline` timed out; a bound command calling `rl_clear_timeout` left the
+active 2 s deadline live (the read still timed out) but the next read accepted
+a line after 2.5 s; and `rl_set_timeout(1, 0)`
+from `rl_startup_hook` likewise left the active `readline` live. Sushline
+matches this: persistent changes made from a bound command or any in-read hook
+only affect later reads, and nested reads sample the stored budget fresh at
+nested start while the suspended outer deadline keeps elapsing. In a local GNU
+8.3 probe, a 90 ms startup exceeded a 50 ms timeout. Remaining time reached zero
+and pre-input still ran. Ready terminal `x` LF timed out with an empty draft,
+but stuffing `x` LF in startup accepted `x` without a timeout notification. The blocking
 [regression test](readline/src/editor/tests/signals.rs) uses a controlled clock.
 GNU also accepted `x` LF stuffed before the read when startup exceeded the
 budget. Leading `Editor::queue_input` bytes and startup-hook input get this
@@ -968,7 +988,9 @@ to history, finalize the display below the prompt, and restore editor-owned
 terminal state. A host-driven session preserves
 a non-advisory event supplied on the call that observes expiration; the blocking
 API similarly queues a non-advisory event returned after its deadline for the
-next read. These per-read Rust APIs do not expose process-global C timeout state.
+next read. The explicit per-read Rust APIs do not expose process-global C
+timeout state; the persistent editor setting is the Rust-owned counterpart to
+that global.
 
 `ReadLineSession::suspend` consumes an active session and returns a
 `SuspendedReadLine` token while restoring the terminal. The host may run an

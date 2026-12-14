@@ -758,6 +758,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         timeout: Option<Duration>,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ActiveRead<'_, T, H>, ReadlineError> {
+        let persistent = self.read_timeout;
         self.bind_tty_special_chars();
         let cleanup = ReadCleanup {
             editor: self,
@@ -773,7 +774,12 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         // any between-read placement. Suspended/nested outer reads separately
         // save and restore their cursor through suspend/resume.
         editor.history.reset_cursor();
-        let deadline = timeout
+        // Persistent editor timeout applies unless an explicit per-read
+        // timeout overrides it, matching GNU `rl_set_timeout` persistence.
+        // The sampled deadline is fixed for this read: later in-read changes
+        // to the persistent setting only affect subsequent reads.
+        let effective = timeout.or(persistent);
+        let deadline = effective
             .map(|timeout| {
                 now().checked_add(timeout).ok_or_else(|| {
                     io::Error::new(
@@ -984,10 +990,13 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// Apply runtime configuration changes to this active read and redraw it.
     ///
     /// This does not expose the full editor or terminal. The closure can change
-    /// bindings, variables, inputrc, the application name, active keymap, and
-    /// redisplay callback; history-size changes preserve the current history
-    /// selection. Pending input and the edit line remain intact. Any inputrc
-    /// diagnostics are reported before the redraw. An I/O error ends the read.
+    /// bindings, variables, inputrc, the application name, active keymap,
+    /// persistent read timeout, and redisplay callback; history-size changes
+    /// preserve the current history selection. Persistent timeout changes only
+    /// affect later reads; the active read keeps its deadline (use
+    /// [`Self::set_deadline`] to change it). Pending input and the edit line
+    /// remain intact. Any inputrc diagnostics are reported before the redraw.
+    /// An I/O error ends the read.
     ///
     /// The closure's return value is returned unchanged inside the outer
     /// `Result`, which reports an ended session or terminal error.

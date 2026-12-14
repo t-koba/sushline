@@ -6515,3 +6515,285 @@ fn temporary_message_on_wrapped_prompt_matches_p6_message_rows_and_restores_inpu
         Poll::Ready(ReadlineResult::Line(b"abcdefghijklmnopqrstuvwxyz".to_vec()))
     );
 }
+
+#[test]
+fn persistent_read_timeout_applies_to_next_blocking_read_until_cleared() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    assert_eq!(editor.read_timeout(), None);
+
+    editor.set_read_timeout(Duration::ZERO);
+    assert_eq!(editor.read_timeout(), Some(Duration::ZERO));
+    assert_eq!(
+        editor.read_line(Prompt::new("timed> "), &mut ()).unwrap(),
+        ReadlineResult::TimedOut
+    );
+    // The setting persists across the timed-out read.
+    assert_eq!(editor.read_timeout(), Some(Duration::ZERO));
+    assert_eq!(
+        editor.read_line(Prompt::new("timed> "), &mut ()).unwrap(),
+        ReadlineResult::TimedOut
+    );
+
+    editor.clear_read_timeout();
+    assert_eq!(editor.read_timeout(), None);
+    editor.queue_input(b"ok\r");
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"ok".to_vec())
+    );
+}
+
+#[test]
+fn explicit_blocking_timeout_wins_over_persistent_setting() {
+    let terminal = MemoryTerminal::with_events(Vec::new());
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor.set_read_timeout(Duration::from_secs(60));
+    // Explicit zero expires immediately even though the persistent budget is long.
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut ())
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    // The explicit read does not change the stored setting.
+    assert_eq!(editor.read_timeout(), Some(Duration::from_secs(60)));
+
+    // Explicit long budget wins over a stored immediate timeout.
+    editor.set_read_timeout(Duration::ZERO);
+    editor.queue_input(b"ok\r");
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("> "), Duration::from_secs(60), &mut ())
+            .unwrap(),
+        ReadlineResult::Line(b"ok".to_vec())
+    );
+    assert_eq!(editor.read_timeout(), Some(Duration::ZERO));
+}
+
+#[test]
+fn persistent_timeout_set_from_bound_command_leaves_active_blocking_read_live() {
+    struct SetTimeout;
+    impl Hooks for SetTimeout {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "set-timeout");
+            assert_eq!(editor.read_timeout(), None);
+            editor.set_read_timeout(Duration::ZERO);
+            assert_eq!(editor.read_timeout(), Some(Duration::ZERO));
+            // The active read keeps its sampled (unlimited) deadline.
+            assert_eq!(editor.timeout_remaining(), None);
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"\x0fhi\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "set-timeout")
+        .unwrap();
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut SetTimeout)
+            .unwrap(),
+        ReadlineResult::Line(b"hi".to_vec())
+    );
+    // The command's setting persists for the next read.
+    assert_eq!(editor.read_timeout(), Some(Duration::ZERO));
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::TimedOut
+    );
+}
+
+#[test]
+fn persistent_timeout_set_from_hook_leaves_active_read_live() {
+    struct SetFromPreInput;
+    impl Hooks for SetFromPreInput {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            assert_eq!(editor.read_timeout(), None);
+            editor.set_read_timeout(Duration::ZERO);
+            assert_eq!(editor.read_timeout(), Some(Duration::ZERO));
+            assert_eq!(editor.timeout_remaining(), None);
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"hi\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut SetFromPreInput)
+            .unwrap(),
+        ReadlineResult::Line(b"hi".to_vec())
+    );
+    assert_eq!(editor.read_timeout(), Some(Duration::ZERO));
+}
+
+#[test]
+fn host_session_inherits_persistent_timeout_and_command_change_keeps_active_deadline() {
+    struct SetTimeout;
+    impl Hooks for SetTimeout {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "set-timeout");
+            editor.set_read_timeout(Duration::from_secs(60));
+        }
+    }
+
+    let mut editor = editor(24);
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "set-timeout")
+        .unwrap();
+
+    // No persistent budget: host reads start unlimited.
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut SetTimeout)
+        .unwrap();
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(
+        read.with_configuration(|config| config.read_timeout())
+            .unwrap(),
+        None
+    );
+    // The bound command stores a 60 s budget but the active read stays live.
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut SetTimeout).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(
+        read.with_configuration(|config| config.read_timeout())
+            .unwrap(),
+        Some(Duration::from_secs(60))
+    );
+    // The active read sampled no deadline, so it stays unlimited even though
+    // a 60 s budget is now stored for later reads.
+    assert_eq!(read.next_timeout(), None);
+    // Accept the line.
+    assert_eq!(
+        read.feed(bytes(b"hi\r"), &mut SetTimeout).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"hi".to_vec()))
+    );
+    drop(read);
+    // The next host read inherits the stored budget.
+    let read = editor
+        .start_read_line(Prompt::new("> "), &mut SetTimeout)
+        .unwrap();
+    let wait = read.next_timeout().unwrap();
+    assert!(wait <= Duration::from_secs(60));
+    assert!(wait > Duration::ZERO);
+    drop(read);
+}
+
+#[test]
+fn host_session_clear_keeps_active_deadline_but_frees_next_read() {
+    struct ClearTimeout;
+    impl Hooks for ClearTimeout {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "clear-timeout");
+            editor.clear_read_timeout();
+        }
+    }
+
+    let mut editor = editor(24);
+    editor.set_read_timeout(Duration::from_secs(60));
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "clear-timeout")
+        .unwrap();
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut ClearTimeout)
+        .unwrap();
+    let before = read.next_timeout().unwrap();
+    assert!(before <= Duration::from_secs(60));
+    assert_eq!(
+        read.feed(bytes(b"\x0f"), &mut ClearTimeout).unwrap(),
+        Poll::Pending
+    );
+    // The stored budget is cleared but the active deadline keeps elapsing.
+    assert_eq!(
+        read.with_configuration(|config| config.read_timeout())
+            .unwrap(),
+        None
+    );
+    let after = read.next_timeout().unwrap();
+    assert!(after <= before);
+    drop(read);
+    assert_eq!(editor.read_timeout(), None);
+    // The next read starts unlimited.
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut ClearTimeout)
+        .unwrap();
+    assert_eq!(next.next_timeout(), None);
+    assert_eq!(
+        next.feed(bytes(b"ok\r"), &mut ClearTimeout).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ok".to_vec()))
+    );
+    drop(next);
+}
+
+#[test]
+fn host_with_configuration_timeout_change_keeps_active_deadline() {
+    let mut editor = editor(24);
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.next_timeout(), None);
+    read.with_configuration(|config| config.set_read_timeout(Duration::from_secs(60)))
+        .unwrap();
+    assert_eq!(
+        read.with_configuration(|config| config.read_timeout())
+            .unwrap(),
+        Some(Duration::from_secs(60))
+    );
+    // The active read sampled no deadline, so it stays pending without a timer.
+    assert_eq!(read.next_timeout(), None);
+    assert_eq!(
+        read.feed(bytes(b"ok\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ok".to_vec()))
+    );
+    drop(read);
+    let read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    let wait = read.next_timeout().unwrap();
+    assert!(wait <= Duration::from_secs(60));
+    drop(read);
+}
+
+#[test]
+fn nested_host_read_inherits_persistent_timeout_while_outer_keeps_deadline() {
+    let mut editor = editor(24);
+    editor.set_read_timeout(Duration::from_secs(60));
+    let outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut ())
+        .unwrap();
+    let outer_wait = outer.next_timeout().unwrap();
+    assert!(outer_wait <= Duration::from_secs(60));
+    let mut suspended = outer.suspend().unwrap();
+    let nested = suspended
+        .start_nested_read_line(Prompt::new("inner> "), &mut ())
+        .unwrap();
+    let nested_wait = nested.next_timeout().unwrap();
+    assert!(nested_wait <= Duration::from_secs(60));
+    assert!(nested_wait > Duration::ZERO);
+    drop(nested);
+    let mut outer = suspended.resume().unwrap();
+    let resumed_wait = outer.next_timeout().unwrap();
+    assert!(resumed_wait <= Duration::from_secs(60));
+    assert_eq!(
+        outer.feed(bytes(b"ok\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ok".to_vec()))
+    );
+    drop(outer);
+}

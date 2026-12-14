@@ -12,3 +12,4 @@
 - `bind -p` no longer lists macro bindings, matching GNU; macros appear only in `bind -s`.
 - Completion listings with literal U+200B sequences in `LS_COLORS` values now emit the same terminal bytes as their escaped spelling, matching GNU.
 - Idle hooks that clear the visible line or move to a new line now redisplay the prompt and draft, matching GNU.
+- Embedders can set a per-editor timeout for subsequent reads from commands and hooks, while host sessions can still adjust the active read deadline.

@@ -130,7 +130,11 @@ impl<'a> BindApi<'a> {
             let mut parts = rest.splitn(2, char::is_whitespace);
             let name = parts.next().unwrap_or_default();
             let value = parts.next().unwrap_or("").trim();
-            apply_variable(self.keymap, self.variables, name, value);
+            if let Some(message) = apply_variable(self.keymap, self.variables, name, value) {
+                return Err(BindError {
+                    message: format!("{name}: {message}"),
+                });
+            }
             if name.eq_ignore_ascii_case("history-size")
                 && let Some(history) = self.history.as_deref_mut()
             {

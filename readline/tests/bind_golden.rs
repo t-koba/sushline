@@ -681,6 +681,43 @@ fn bind_abnormal_diagnostics_match_gnu_readline_representative_cases() {
     }
 }
 
+#[test]
+fn bind_invalid_set_values_report_gnu_diagnostics() {
+    fn bash_set_diagnostic(spec: &str) -> String {
+        let script = format!("bind '{spec}'");
+        let output = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-c", &script])
+            .output()
+            .expect("bash must be available for bind set oracle tests");
+        assert!(
+            output.status.success(),
+            "{script} should tolerate a rejected set value: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("readline: ").map(str::to_string))
+            .unwrap_or_else(|| panic!("{spec}: no readline diagnostic in {stderr:?}"))
+    }
+
+    for spec in [
+        "set bell-style banana",
+        "set keymap nosuchmap",
+        "set editing-mode banana",
+        "set comment-begin",
+        "set nosuch-variable on",
+        "set BELL-STYLE banana",
+        "set NO-SUCH-VAR on",
+    ] {
+        let expected = bash_set_diagnostic(spec);
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        let sushline = bind.apply_builtin_args(&[spec]).unwrap_err().message;
+        assert_eq!(sushline, expected, "{spec}");
+    }
+}
+
 struct DummyTerminal;
 
 impl TerminalIo for DummyTerminal {

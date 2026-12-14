@@ -709,3 +709,91 @@ fn bind_vi_default_keymap_is_vi_insert() {
     let vars = Variables::default_for_config(&config);
     assert_eq!(vars.get("keymap"), Some(&"vi-insert".to_string()));
 }
+
+#[test]
+fn bind_apply_line_reports_invalid_set_values_like_gnu() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let before_bell = vars.get("bell-style").cloned().unwrap();
+    let before_comment = vars.get("comment-begin").cloned().unwrap();
+    {
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+
+        let err = api.apply_line("set bell-style banana").unwrap_err();
+        assert_eq!(err.message, "bell-style: could not set value to `banana'");
+
+        let err = api.apply_line("set BELL-STYLE banana").unwrap_err();
+        assert_eq!(err.message, "BELL-STYLE: could not set value to `banana'");
+
+        let err = api.apply_line("set nosuch-variable on").unwrap_err();
+        assert_eq!(err.message, "nosuch-variable: unknown variable name");
+
+        let err = api.apply_line("set NO-SUCH-VAR on").unwrap_err();
+        assert_eq!(err.message, "NO-SUCH-VAR: unknown variable name");
+
+        let err = api.apply_line("set keymap nosuchmap").unwrap_err();
+        assert_eq!(err.message, "keymap: could not set value to `nosuchmap'");
+
+        let err = api.apply_line("set editing-mode banana").unwrap_err();
+        assert_eq!(err.message, "editing-mode: could not set value to `banana'");
+
+        let err = api.apply_line("set comment-begin").unwrap_err();
+        assert_eq!(err.message, "comment-begin: could not set value to `'");
+    }
+    assert_eq!(vars.get("bell-style").unwrap(), &before_bell);
+    assert_eq!(vars.get("comment-begin").unwrap(), &before_comment);
+}
+
+#[test]
+fn bind_apply_line_accepts_any_boolean_or_numeric_set_value() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    {
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        api.apply_line("set completion-ignore-case on").unwrap();
+    }
+    assert_eq!(vars["completion-ignore-case"], "on");
+    {
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        api.apply_line("set completion-ignore-case banana").unwrap();
+    }
+    assert_eq!(vars["completion-ignore-case"], "off");
+    {
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        api.apply_line("set completion-ignore-case").unwrap();
+    }
+    assert_eq!(vars["completion-ignore-case"], "on");
+    {
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        api.apply_line("set history-size banana").unwrap();
+    }
+    assert_eq!(vars["history-size"], "0");
+}
+
+#[test]
+fn bind_rejected_set_keeps_explicit_keymap_target() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+
+    let err = api
+        .apply_builtin_args(&[
+            "-m",
+            "vi-insert",
+            "set editing-mode banana",
+            "\"\\C-o\": abort",
+        ])
+        .unwrap_err();
+    assert_eq!(err.message, "editing-mode: could not set value to `banana'");
+
+    let output = api
+        .apply_builtin_args(&["-m", "vi-insert", "-q", "abort"])
+        .unwrap();
+    assert!(
+        output.contains("\"\\C-o\""),
+        "rejected set must not move the -m target: {output:?}"
+    );
+}

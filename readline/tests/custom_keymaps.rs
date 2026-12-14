@@ -55,9 +55,12 @@ fn create_and_bind_without_selecting_then_read_on_one_editor_only() {
     let map = first.create_keymap("prompt").unwrap();
     {
         let mut bind = first.bind_api_for_keymap(&map).unwrap();
+        let functions = bind.print(BindQuery::PrintFunctions);
+        assert!(functions.starts_with("\n"), "{functions:?}");
         assert!(
-            bind.print(BindQuery::PrintFunctions)
+            functions
                 .lines()
+                .filter(|line| !line.is_empty())
                 .all(|line| line.ends_with("is not bound to any keys"))
         );
         bind.apply_line(r##""#": beginning-of-line"##).unwrap();

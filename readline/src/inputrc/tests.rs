@@ -788,17 +788,9 @@ fn bare_cr_include_path_keeps_terminal_cr() {
 
 #[test]
 fn include_paths_leave_dollar_vars_unexpanded() {
-    // GNU does not expand $VAR in $include: even when the var points at a
-    // valid dir, the literal `$...` path misses and is skipped.
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("included.inputrc"),
-        "set completion-ignore-case on",
-    )
-    .unwrap();
-    unsafe {
-        std::env::set_var("SUSHLINE_INPUTRC_INCLUDE_DIR", dir.path());
-    }
+    // GNU does not expand $VAR in $include: the literal `$...` path misses
+    // and is skipped. The pinned $HOME case (child-process env) lives in the
+    // oracle include-path-rules test; no process environment is mutated here.
     let mut keymap = KeyMap::emacs_default();
     let mut variables = Variables::new();
     InputrcParser::new()
@@ -809,9 +801,6 @@ fn include_paths_leave_dollar_vars_unexpanded() {
             &mut variables,
         )
         .unwrap();
-    unsafe {
-        std::env::remove_var("SUSHLINE_INPUTRC_INCLUDE_DIR");
-    }
     // Would be `on` under env expansion; stays absent when left literal.
     assert!(!variables.contains_key("completion-ignore-case"));
     assert_eq!(

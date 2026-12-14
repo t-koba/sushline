@@ -317,12 +317,18 @@ editor handles queued input, signals, and expired deadlines before running an
 idle callback. No callbacks run while the read is suspended, and a late wakeup
 runs at most one tick, starting the next interval when the callback returns.
 
-For an overall line deadline, use `Editor::read_line_with_timeout` or a
-session's `set_deadline`. The blocking timeout includes startup hooks and
-initial redisplay. Expiration does not interrupt a running hook. `pre_input`
-runs once `pre_prompt` operations finish, even after a slow startup. If a
-completion listing still needs an answer, the read can time out before
-`pre_input` runs.
+For a one-read blocking deadline, use `Editor::read_line_with_timeout`; a
+`ReadLineSession` can set or change its active deadline with `set_deadline`.
+To persist a relative timeout across reads, use `Editor::set_read_timeout` and
+`Editor::clear_read_timeout`. `CommandEditor`, `HookEditor` (including startup
+and event editors), and `ReadLineSession::with_configuration` expose the same
+persistent setting while a read is active; changes affect subsequent reads,
+not the active read. An explicit `read_line_with_timeout` duration overrides
+the persistent setting for that call without changing it. The blocking timeout
+includes startup hooks and initial redisplay. Expiration does not interrupt a
+running hook. `pre_input` runs once `pre_prompt` operations finish, even after a
+slow startup. If a completion listing still needs an answer, the read can
+time out before `pre_input` runs.
 If blocking startup runs over time, bytes queued between reads with
 `Editor::queue_input` or by startup hooks can still submit a line. Only the
 leading queued batches get this chance, never past a buffered remainder,

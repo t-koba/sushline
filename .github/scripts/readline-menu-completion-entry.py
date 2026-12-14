@@ -123,6 +123,36 @@ def run():
         run_case(probe, env, expected_library, "menu-backward", b"al\t\x1b[Z\x1b[Z")
         run_case(probe, env, expected_library, "possible", b"al\t\t")
         run_case(probe, env, expected_library, "menu-unique", b"on\t")
+        space_accepted, space_entries = run_case(
+            probe, env, expected_library, "menu-space", b"al\t"
+        )
+        require(
+            space_entries, "The space menu-entry generator did not run"
+        )
+        filename_accepted, filename_entries = run_case(
+            probe, env, expected_library, "menu-filename", b"al\t"
+        )
+        require(
+            filename_entries, "The filename menu-entry generator did not run"
+        )
+        require(
+            any(b"filename_desired=1" in line for line in filename_entries),
+            f"GNU did not observe filename completion desired: {filename_entries!r}",
+        )
+        require(
+            space_accepted != filename_accepted,
+            f"GNU filename menu insertion did not differ: {space_accepted!r}",
+        )
+        require(
+            b"\\" in filename_accepted
+            or b"'" in filename_accepted
+            or b'"' in filename_accepted,
+            f"GNU filename menu insertion is not quoted: {filename_accepted!r}",
+        )
+        print(
+            f"menu_filename_case=space accepted={space_accepted!r} "
+            f"filename accepted={filename_accepted!r}"
+        )
     print("Readline 8.3-p6: pinned linkage verified; menu-completion generator calls recorded")
 
 

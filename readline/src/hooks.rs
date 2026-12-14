@@ -1590,7 +1590,13 @@ pub trait Hooks {
     /// completion word after application dequoting and rewriting; `state`
     /// starts at zero and advances for each subsequent entry request. Return
     /// [`MenuCompletionEntryResult::Entry`] for a candidate,
-    /// then [`MenuCompletionEntryResult::End`] when exhausted. `UseDefault` at
+    /// then [`MenuCompletionEntryResult::End`] when exhausted. Return
+    /// [`MenuCompletionEntryResult::FilenameEntry`] for a candidate that
+    /// requests filename treatment for the whole generated response,
+    /// mirroring `rl_filename_completion_desired` set inside
+    /// `rl_menu_completion_entry_function`; any such entry at state zero or
+    /// a later state marks the response as filenames for insertion quoting
+    /// and directory handling. `UseDefault` at
     /// state zero continues through ordinary completion; after entries have
     /// started it ends the generated list. Saved menu cycles do not call this
     /// hook again. Operations replay before each result is used; an explicit

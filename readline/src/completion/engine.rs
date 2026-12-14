@@ -5,9 +5,9 @@ use crate::completion::display::*;
 use crate::completion::filename::FilenameOptions;
 use crate::completion::quoting::*;
 use crate::completion::{
-    CompletionAction, CompletionCandidate, CompletionContext, CompletionPickerContext,
-    CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope,
-    MenuCompletionEntryResult,
+    CompletionAction, CompletionCandidate, CompletionContext, CompletionOptions,
+    CompletionPickerContext, CompletionRequest, CompletionResponse, CompletionType,
+    CompletionWordScope, MenuCompletionEntryResult,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::Hooks;
@@ -892,10 +892,12 @@ where
             return Ok((None, true));
         }
         let mut candidates = Vec::new();
+        let mut filenames = matches!(&first, MenuCompletionEntryResult::FilenameEntry(_));
         match first {
             MenuCompletionEntryResult::UseDefault => return Ok((None, false)),
             MenuCompletionEntryResult::End => {}
-            MenuCompletionEntryResult::Entry(entry) => {
+            MenuCompletionEntryResult::Entry(entry)
+            | MenuCompletionEntryResult::FilenameEntry(entry) => {
                 candidates.push(CompletionCandidate::plain(entry));
                 let mut index = 1usize;
                 loop {
@@ -905,8 +907,12 @@ where
                     if edited {
                         return Ok((None, true));
                     }
+                    let next_is_filename =
+                        matches!(&next, MenuCompletionEntryResult::FilenameEntry(_));
                     match next {
-                        MenuCompletionEntryResult::Entry(entry) => {
+                        MenuCompletionEntryResult::Entry(entry)
+                        | MenuCompletionEntryResult::FilenameEntry(entry) => {
+                            filenames |= next_is_filename;
                             candidates.push(CompletionCandidate::plain(entry));
                         }
                         MenuCompletionEntryResult::UseDefault | MenuCompletionEntryResult::End => {
@@ -923,6 +929,10 @@ where
         Ok((
             Some(CompletionResponse {
                 candidates,
+                options: CompletionOptions {
+                    filenames,
+                    ..CompletionOptions::default()
+                },
                 ..CompletionResponse::default()
             }),
             false,

@@ -1790,6 +1790,7 @@ fn menu_complete_keeps_state_after_wrapping_to_common_prefix() {
 #[derive(Default)]
 struct MenuCompletionEntryHooks {
     entries: Vec<Vec<u8>>,
+    filename: Vec<bool>,
     calls: Vec<(Vec<u8>, usize)>,
     delegate_to_default: bool,
     application_response: Option<CompletionResponse>,
@@ -1814,10 +1815,14 @@ impl Hooks for MenuCompletionEntryHooks {
         if state == 0 && self.delegate_to_default {
             return MenuCompletionEntryResult::UseDefault;
         }
-        self.entries.get(state).cloned().map_or(
-            MenuCompletionEntryResult::End,
-            MenuCompletionEntryResult::Entry,
-        )
+        let Some(entry) = self.entries.get(state).cloned() else {
+            return MenuCompletionEntryResult::End;
+        };
+        if self.filename.get(state).copied().unwrap_or(false) {
+            MenuCompletionEntryResult::FilenameEntry(entry)
+        } else {
+            MenuCompletionEntryResult::Entry(entry)
+        }
     }
 }
 
@@ -1888,6 +1893,102 @@ fn menu_completion_entry_inserts_a_unique_candidate() {
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(result, ReadlineResult::Line(b"only ".to_vec()));
     assert_eq!(hooks.calls, [(b"on".to_vec(), 0), (b"on".to_vec(), 1)]);
+}
+
+#[test]
+fn menu_completion_entry_filename_entry_quotes_candidate_with_space() {
+    let run = |filename: bool| {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(b"al".to_vec()),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut hooks = MenuCompletionEntryHooks {
+            entries: vec![b"al fa".to_vec()],
+            filename: vec![filename],
+            ..Default::default()
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap()
+    };
+    assert_eq!(
+        run(true),
+        ReadlineResult::Line(b"al\\ fa ".to_vec()),
+        "a filename entry quotes the embedded space",
+    );
+    assert_eq!(
+        run(false),
+        ReadlineResult::Line(b"al fa ".to_vec()),
+        "a plain entry inserts the same bytes raw",
+    );
+}
+
+#[test]
+fn menu_completion_entry_filename_entry_marks_existing_directory() {
+    let directory = tempfile::tempdir().expect("completion fixture directory");
+    std::fs::create_dir(directory.path().join("aldir")).unwrap();
+    let prefix = format!("{}/al", directory.path().display());
+    let candidate = format!("{}/aldir", directory.path().display());
+    let run = |filename: bool| {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut hooks = MenuCompletionEntryHooks {
+            entries: vec![candidate.as_bytes().to_vec()],
+            filename: vec![filename],
+            ..Default::default()
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap()
+    };
+    assert_eq!(
+        run(true),
+        ReadlineResult::Line(format!("{candidate}/").into_bytes()),
+        "a filename entry marks an existing directory with a slash",
+    );
+    assert_eq!(
+        run(false),
+        ReadlineResult::Line(format!("{candidate} ").into_bytes()),
+        "a plain entry inserts the same directory bytes with a space",
+    );
+}
+
+#[test]
+fn menu_completion_entry_filename_flag_applies_to_the_whole_response() {
+    let run = |filename: Vec<bool>| {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(b"al".to_vec()),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut hooks = MenuCompletionEntryHooks {
+            entries: vec![b"al fa".to_vec(), b"al fb".to_vec()],
+            filename,
+            ..Default::default()
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap()
+    };
+    assert_eq!(
+        run(vec![false, true]),
+        ReadlineResult::Line(b"al\\ fa ".to_vec()),
+        "a later filename entry still marks the whole response as filenames",
+    );
+    assert_eq!(
+        run(vec![true, false]),
+        ReadlineResult::Line(b"al\\ fa ".to_vec()),
+        "a first filename entry marks the whole response as filenames",
+    );
+    assert_eq!(
+        run(vec![false, false]),
+        ReadlineResult::Line(b"al fa ".to_vec()),
+        "plain entries insert the same bytes raw",
+    );
 }
 
 #[test]

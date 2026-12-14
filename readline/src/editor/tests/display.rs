@@ -341,3 +341,60 @@ fn right_prompt_preserves_genuine_marker_and_private_use_characters() {
         );
     }
 }
+
+/// Invalid prompt bytes are drawn verbatim and do not change acceptance.
+///
+/// GNU Readline 8.3-p6 emits `P\xff> ` verbatim (hex 50ff3e20) under LC_ALL=C
+/// and C.UTF-8 and accepts `ok`. The built-in renderer must keep the raw byte
+/// through wrapped and horizontal rendering; the lossy `visible()` view is
+/// only for display as text.
+#[test]
+fn invalid_prompt_bytes_draw_verbatim_and_accept_unchanged() {
+    use crate::buffer::rendered_string_to_bytes;
+    let prompt = Prompt::from_bytes(vec![b'P', 0xff, b'>', b' ']);
+    assert_eq!(prompt.width(), 4);
+    assert_eq!(prompt.visible_bytes(), b"P\xff> ");
+    // Both wrapped and horizontal rendering carry the raw byte.
+    let rendered = prompt.horizontal_line().rendered_text();
+    assert_eq!(
+        rendered_string_to_bytes(&rendered),
+        vec![b'P', 0xff, b'>', b' ']
+    );
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ok\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let result = line.read_line(prompt, &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"ok".to_vec()));
+    // The effective frame renders to the exact prompt bytes plus the line.
+    let state = EditorState::new(Prompt::from_bytes(vec![b'P', 0xff, b'>', b' ']), None);
+    let (text, width) = line.effective_prompt(&state);
+    assert_eq!(width, 4);
+    assert_eq!(
+        rendered_string_to_bytes(&text),
+        vec![b'P', 0xff, b'>', b' ']
+    );
+}
+
+/// A custom redisplay callback sees the exact prompt bytes.
+#[test]
+fn custom_redisplay_receives_exact_prompt_bytes() {
+    use crate::redisplay::{RedisplayFrame, RedisplayIo};
+    use std::sync::{Arc, Mutex};
+    let seen: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = seen.clone();
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_redisplay_callback(move |ctx, mut io: RedisplayIo<'_>| {
+        capture.lock().unwrap().push(ctx.prompt_bytes.to_vec());
+        io.write_bytes(ctx.prompt_bytes)?;
+        Ok(RedisplayFrame::single_line())
+    });
+    let result = line
+        .read_line(Prompt::from_bytes(vec![b'P', 0xff, b'>', b' ']), &mut ())
+        .unwrap();
+    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty());
+    for bytes in seen.iter() {
+        assert_eq!(bytes, &vec![b'P', 0xff, b'>', b' ']);
+    }
+}

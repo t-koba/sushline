@@ -62,6 +62,11 @@ let prompt = Prompt::new("shell> ").with_right_prompt("main • dirty");
 let _ = editor.read_line(prompt, &mut ());
 ```
 
+Prompts preserve bytes: `Prompt::from_bytes(b"P\xff> ".to_vec())` keeps an
+invalid byte verbatim, counts one cell in `Prompt::width`, and draws the raw
+byte. `raw()`/`visible()` are lossy views; `raw_bytes()`/`visible_bytes()`
+are exact.
+
 ### History persistence
 
 Choose a path that fits your application; `.sushline_history` below is only an

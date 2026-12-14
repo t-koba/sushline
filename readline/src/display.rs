@@ -8,7 +8,7 @@ pub(crate) mod horizontal;
 
 use crate::buffer::{
     DisplayBuffer, RenderOptions, SEARCH_TAB_CORRECTION, SEARCH_TAB_CORRECTIONS, bytes_lossless,
-    escape_raw_marker, rendered_string_to_bytes, tab_expansion,
+    rendered_string_to_bytes, tab_expansion,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::{HighlightSpan, LineHint, is_valid_sgr};
@@ -185,7 +185,11 @@ where
         if self.flag(BoolVariable::HorizontalScrollMode)
             || !state.application_prompt_active()
             || state.display.message.is_some()
-            || state.prompt.visible().contains(['\n', '\r'])
+            || state
+                .prompt
+                .visible_bytes()
+                .iter()
+                .any(|byte| matches!(byte, b'\n' | b'\r'))
             || output.contains(['\n', '\r'])
             || measured_rows != 0
             || ends_at_wrap_boundary
@@ -193,15 +197,22 @@ where
             return None;
         }
         let right_prompt = state.prompt.right_prompt()?;
-        let text = right_prompt.visible();
+        // Rendered text carries invalid bytes losslessly; the lossy
+        // `visible()` view would replace them with U+FFFD.
+        let text = right_prompt.visible_rendered();
         // Tabs and line breaks depend on their physical origin, so omit them
         // rather than guess a right edge. Prompt markers and terminal styling
         // have already been resolved by `Prompt`.
-        if text.is_empty() || text.contains(['\n', '\r', '\t']) {
+        if text.is_empty()
+            || right_prompt
+                .visible_bytes()
+                .iter()
+                .any(|byte| matches!(byte, b'\n' | b'\r' | b'\t'))
+        {
             return None;
         }
         let tab_interval = (self.terminal.tab_stop_interval() as usize).max(1);
-        let width = last_line_width_for_output_with_tab_interval(text, columns, tab_interval);
+        let width = last_line_width_for_output_with_tab_interval(&text, columns, tab_interval);
         let column = columns.checked_sub(width.checked_add(1)?)?;
         let line_end = last_line_width_for_output_with_tab_interval_from(
             output,
@@ -233,7 +244,7 @@ where
         if let Some((right_prompt, column)) = &frame.right_prompt {
             self.terminal.move_to_column(*column as u16)?;
             self.terminal
-                .write_bytes(&rendered_string_to_bytes(&escape_raw_marker(right_prompt)))?;
+                .write_bytes(&rendered_string_to_bytes(right_prompt))?;
             // Keep the right prompt's SGR state from leaking into the next
             // application write; each editor redraw establishes line styling.
             self.terminal.write("\x1b[0m")?;
@@ -388,8 +399,11 @@ where
             .or_else(|| self.terminal.size().ok());
         let columns = self.tracked_terminal_columns(state);
         let origin = self.origin_column(state);
-        let (mut rows, pending_wrap) =
-            self.measure_terminal_output_from_origin(state.prompt.visible(), columns, origin);
+        let (mut rows, pending_wrap) = self.measure_terminal_output_from_origin(
+            &state.prompt.visible_rendered(),
+            columns,
+            origin,
+        );
         if pending_wrap {
             rows = rows.saturating_sub(1);
         }
@@ -601,6 +615,7 @@ where
         }
         self.terminal.move_to_column(origin as u16)?;
         let (prompt, prompt_width) = self.effective_prompt(state);
+        let prompt_bytes = crate::buffer::rendered_string_to_bytes(&prompt);
         let terminal_size = self.tracked_terminal_size(state);
         let line_is_hidden = state.line_is_hidden();
         let point = state.buffer.point();
@@ -612,6 +627,7 @@ where
                 point,
                 mark,
                 prompt: &prompt,
+                prompt_bytes: &prompt_bytes,
                 prompt_width,
                 start_column: origin,
                 line_is_hidden,
@@ -1032,7 +1048,7 @@ fn named_command_prompt(state: &EditorState, mark_modified: bool) -> Option<Stri
     Some(format!(
         "{}{}{}{}",
         modified_prompt_mark(state, mark_modified),
-        crate::buffer::escape_raw_marker(state.prompt.visible()),
+        state.prompt.visible_rendered(),
         if pending.marker_hidden { "" } else { "!" },
         escape_named_query_controls(&crate::buffer::escape_raw_marker(&pending.query))
     ))

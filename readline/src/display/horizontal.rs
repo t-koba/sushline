@@ -1,7 +1,7 @@
 //! Stateful, cell-based single-line redisplay. The prompt and buffer share a
 //! viewport; indicators replace cells, rather than being added to its width.
 
-use crate::buffer::bytes_lossless;
+use crate::buffer::{RAW_BYTE_MARKER, bytes_lossless, rendered_string_to_bytes};
 use crate::width::{advance_cell, char_width};
 use std::ops::Range;
 
@@ -44,7 +44,9 @@ struct Unit {
 impl DisplayLine {
     /// An indivisible rendered character (including a control/meta expansion).
     pub(crate) fn push_cell(&mut self, text: String, width: usize) {
-        self.prompt_bytes += text.len();
+        // Count terminal bytes, not rendered-text bytes: a raw byte is a
+        // marker plus placeholder in rendered text but one byte on the wire.
+        self.prompt_bytes += rendered_string_to_bytes(&text).len();
         // Keep zero-width scalars distinct from hidden bytes. Their clipping
         // follows the preceding base, even across intervening hidden units;
         // merging into an escape would replay a mark without its clipped base.
@@ -128,6 +130,24 @@ impl DisplayLine {
                 }
                 let end = chars.peek().map_or(text.len(), |(idx, _)| *idx);
                 self.push_prompt_escape(text[start..end].to_string());
+            } else if ch == RAW_BYTE_MARKER {
+                match chars.peek().map(|(_, next)| *next) {
+                    Some(RAW_BYTE_MARKER) => {
+                        chars.next();
+                        let mut pair = String::with_capacity(6);
+                        pair.push(RAW_BYTE_MARKER);
+                        pair.push(RAW_BYTE_MARKER);
+                        self.push_cell(pair, 0);
+                    }
+                    Some(next) if (0xe000..=0xe0ff).contains(&(next as u32)) => {
+                        chars.next();
+                        let mut pair = String::with_capacity(6);
+                        pair.push(RAW_BYTE_MARKER);
+                        pair.push(next);
+                        self.push_cell(pair, 1);
+                    }
+                    _ => self.push_cell(ch.to_string(), 0),
+                }
             } else {
                 self.push_cell(ch.to_string(), char_width(ch));
             }
@@ -138,7 +158,7 @@ impl DisplayLine {
     /// (ESC counts as one, other bytes by cell width) while the complete
     /// sequence replays verbatim. Never split the sequence when clipping.
     fn push_prompt_escape(&mut self, text: String) {
-        self.prompt_bytes += text.len();
+        self.prompt_bytes += rendered_string_to_bytes(&text).len();
         if text.contains('\n') {
             self.finish_prompt_line(&text);
             return;
@@ -172,7 +192,7 @@ impl DisplayLine {
     pub(crate) fn scroll_all_as_buffer(&mut self) {
         for unit in &mut self.units {
             if !unit.hidden && unit.width > 0 {
-                unit.bytes = unit.text.len();
+                unit.bytes = rendered_string_to_bytes(&unit.text).len();
             }
         }
         self.point = self.width;
@@ -180,7 +200,7 @@ impl DisplayLine {
             .units
             .iter()
             .filter(|unit| !unit.hidden)
-            .map(|unit| unit.text.len())
+            .map(|unit| rendered_string_to_bytes(&unit.text).len())
             .sum();
         self.prompt_bytes = 0;
     }

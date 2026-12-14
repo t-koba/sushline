@@ -13,7 +13,7 @@
 //! The callback owns the complete prompt-and-line frame and must draw any
 //! prompt content it wants shown, including in already-prompted reads. It
 //! receives the raw line bytes and byte point (including cursor-only moves),
-//! the mark, the effective prompt text and width, whether
+//! the mark, the effective prompt text/bytes and width, whether
 //! the line is currently hidden by a search or named-command prompt, and the
 //! usable terminal dimensions. It draws through [`RedisplayIo`] only, so it
 //! cannot read events or change terminal modes. When set, the callback
@@ -29,7 +29,11 @@ use std::io;
 /// `point` is the byte index of the editing cursor. `prompt` is the effective
 /// prompt text the built-in renderer would draw (search, numeric-argument,
 /// message, mode, and decoration states included) and `prompt_width` is its
-/// cursor width. `line_is_hidden` reports a search or named-command overlay
+/// cursor width. `prompt_bytes` holds the exact terminal bytes for that
+/// prompt: invalid prompt bytes are preserved verbatim there, while `prompt`
+/// is a lossy render-domain view. Prefer `prompt_bytes` with
+/// [`RedisplayIo::write_bytes`] to redraw a byte-preserving prompt exactly.
+/// `line_is_hidden` reports a search or named-command overlay
 /// that hides the edit line in the built-in renderer. `start_column` is the
 /// zero-based terminal column where the callback begins rendering.
 /// `terminal_size` carries the editor's usable dimensions after zero-size and
@@ -44,6 +48,8 @@ pub struct RedisplayContext<'a> {
     pub mark: Option<usize>,
     /// Effective prompt text the built-in renderer would draw.
     pub prompt: &'a str,
+    /// Exact terminal bytes for [`Self::prompt`].
+    pub prompt_bytes: &'a [u8],
     /// Cursor width of [`Self::prompt`].
     pub prompt_width: usize,
     /// Zero-based terminal column where this redraw begins.

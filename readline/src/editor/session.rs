@@ -229,7 +229,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
 
     /// Read a line when the caller has already displayed the nonempty prompt.
     ///
-    /// Display `prompt.visible()` before the call and pass that same prompt.
+    /// Display `prompt.visible_bytes()` (or `prompt.visible()` for UTF-8 prompts) before the call and pass that same prompt.
     /// The editor skips its initial prompt-only render and retains the prompt
     /// and its geometry for later redisplay; all subsequent terminal output
     /// remains editor-owned.
@@ -444,7 +444,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
 
     /// Start a host-driven read when the caller has already displayed the prompt.
     ///
-    /// Display `prompt.visible()` before the call and pass that same prompt.
+    /// Display `prompt.visible_bytes()` (or `prompt.visible()` for UTF-8 prompts) before the call and pass that same prompt.
     /// The editor skips its initial prompt-only render and retains the prompt
     /// for geometry and later redisplay, using any configured screen-size
     /// override; a literal HT uses the backend's tab stop interval for the
@@ -1397,7 +1397,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
     }
 
     /// Start a nested read when the caller has already displayed the prompt.
-    /// Display `prompt.visible()` before the call and pass that same prompt.
+    /// Display `prompt.visible_bytes()` (or `prompt.visible()` for UTF-8 prompts) before the call and pass that same prompt.
     /// The nested editor retains it for later redraw and owns subsequent output.
     pub fn start_nested_read_line_already_prompted(
         &mut self,

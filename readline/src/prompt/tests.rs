@@ -231,3 +231,106 @@ fn the_shell_spelling_reads_a_run_of_backslashes_before_a_quoting_character() {
     assert_eq!(shell("A\\\\\\$B> ").visible(), "A\\$B> ");
     assert_eq!(shell("A\\\\\\\\$B> ").visible(), "A\\$B> ");
 }
+
+#[test]
+fn invalid_prompt_bytes_round_trip_losslessly() {
+    let raw = vec![b'P', 0xff, b'>', b' '];
+    for p in [
+        Prompt::from(raw.clone()),
+        Prompt::from(raw.as_slice()),
+        Prompt::from_bytes(raw.clone()),
+        Prompt::from_bytes_with_escapes(raw.clone(), PromptEscapes::None),
+    ] {
+        assert_eq!(p.raw_bytes(), raw.as_slice());
+        assert_eq!(p.visible_bytes(), raw.as_slice());
+        assert_eq!(p.width(), 4);
+        // Lossy views replace the invalid byte but exact accessors do not.
+        assert_eq!(p.raw(), "P\u{fffd}> ");
+        assert_eq!(p.visible(), "P\u{fffd}> ");
+        assert_eq!(p.escapes(), PromptEscapes::None);
+    }
+    // Shell spelling keeps invalid bytes verbatim too.
+    let shell_bytes = Prompt::from_bytes_with_escapes(raw.clone(), PromptEscapes::Shell);
+    assert_eq!(shell_bytes.raw_bytes(), raw.as_slice());
+    assert_eq!(shell_bytes.visible_bytes(), raw.as_slice());
+    assert_eq!(shell_bytes.width(), 4);
+}
+
+#[test]
+fn hidden_markers_around_invalid_bytes_are_zero_width() {
+    let raw = vec![
+        0x01, 0x1b, b'[', b'3', b'1', b'm', 0x02, b'P', 0xff, b'>', b' ',
+    ];
+    let p = Prompt::from_bytes(raw.clone());
+    assert_eq!(p.raw_bytes(), raw.as_slice());
+    assert_eq!(p.visible_bytes(), b"\x1b[31mP\xff> ");
+    assert_eq!(p.width(), 4);
+    // Same through the Shell spelling with \[ \] markers.
+    let shell_raw = b"\\[\x1b[31m\\]P\xff> ".to_vec();
+    let q = Prompt::from_bytes_with_escapes(shell_raw, PromptEscapes::Shell);
+    assert_eq!(q.visible_bytes(), b"\x1b[31mP\xff> ");
+    assert_eq!(q.width(), 4);
+}
+
+#[test]
+fn right_prompt_bytes_are_preserved() {
+    let prompt = Prompt::from_bytes(b"P\xff> ".to_vec()).with_right_prompt_bytes(b"R\xff".to_vec());
+    let right = prompt.right_prompt().unwrap();
+    assert_eq!(right.raw_bytes(), b"R\xff");
+    assert_eq!(right.visible_bytes(), b"R\xff");
+    assert_eq!(right.width(), 2);
+}
+
+#[test]
+fn byte_prompt_renders_to_exact_terminal_bytes() {
+    use crate::buffer::rendered_string_to_bytes;
+    let p = Prompt::from_bytes(vec![b'P', 0xff, b'>', b' ']);
+    let line = p.horizontal_line();
+    assert_eq!(line.width, 4);
+    assert_eq!(line.prompt_bytes, 4);
+    let rendered = line.rendered_text();
+    assert_eq!(
+        rendered_string_to_bytes(&rendered),
+        vec![b'P', 0xff, b'>', b' ']
+    );
+    // Right prompt bytes render exactly as well.
+    let with_right =
+        Prompt::from_bytes(b"P\xff> ".to_vec()).with_right_prompt_bytes(b"R\xff".to_vec());
+    let right_rendered = with_right.right_prompt().unwrap().visible_rendered();
+    assert_eq!(rendered_string_to_bytes(&right_rendered), b"R\xff");
+}
+
+#[test]
+fn genuine_marker_and_private_use_are_not_raw_bytes() {
+    // A genuine U+200B must be escaped, not read as a raw-byte mark.
+    let genuine = "a\u{200b}b";
+    let p = Prompt::new(genuine);
+    assert_eq!(p.raw_bytes(), genuine.as_bytes());
+    assert_eq!(p.visible_bytes(), genuine.as_bytes());
+    let rendered = p.horizontal_line().rendered_text();
+    assert_eq!(
+        crate::buffer::rendered_string_to_bytes(&rendered),
+        genuine.as_bytes()
+    );
+    // A genuine private-use char (U+E0FF, the placeholder for 0xff) without a
+    // preceding marker is text, not byte 0xff.
+    let private = "a\u{e0ff}b";
+    let q = Prompt::new(private);
+    assert_eq!(q.visible_bytes(), private.as_bytes());
+    let rendered = q.horizontal_line().rendered_text();
+    assert_eq!(
+        crate::buffer::rendered_string_to_bytes(&rendered),
+        private.as_bytes()
+    );
+    assert_ne!(
+        crate::buffer::rendered_string_to_bytes(&rendered),
+        b"a\xff b".to_vec()
+    );
+    // An invalid byte still round-trips as the raw byte, distinct from both.
+    let raw = Prompt::from_bytes(vec![b'a', 0xff, b'b']);
+    let rendered = raw.horizontal_line().rendered_text();
+    assert_eq!(
+        crate::buffer::rendered_string_to_bytes(&rendered),
+        vec![b'a', 0xff, b'b']
+    );
+}

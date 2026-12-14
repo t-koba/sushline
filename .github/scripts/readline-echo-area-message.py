@@ -235,6 +235,26 @@ def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=Fal
             accepted_bytes == INVALID_PROMPT_ACCEPTED,
             f"Unexpected invalid-prompt accepted line: {accepted_bytes!r}",
         )
+        require(
+            accepted_hex.decode("ascii") == INVALID_PROMPT_ACCEPTED.hex(),
+            f"Unexpected invalid-prompt accepted hex: {accepted_hex!r}",
+        )
+        require(
+            INVALID_PROMPT_BYTES in prompt_terminal,
+            f"Invalid-prompt bytes were not emitted verbatim on the PTY: {prompt_terminal!r}",
+        )
+        require(
+            FF_BYTE in prompt_terminal,
+            f"Invalid-prompt raw 0xff byte missing on the PTY: {prompt_terminal!r}",
+        )
+        require(
+            prompt_terminal == INVALID_PROMPT_BYTES,
+            f"Unexpected invalid-prompt terminal bytes: {prompt_terminal!r}",
+        )
+        require(
+            INVALID_PROMPT_BYTES.hex() == "50ff3e20",
+            "Invalid-prompt expected hex must stay 50ff3e20",
+        )
         print(f"invalid_prompt_locale={locale_name!r}")
         print(f"invalid_prompt_expected_bytes={INVALID_PROMPT_BYTES!r}")
         print(f"invalid_prompt_expected_hex={INVALID_PROMPT_BYTES.hex()}")

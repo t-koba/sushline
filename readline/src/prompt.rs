@@ -1,4 +1,4 @@
-use crate::buffer::escape_raw_marker;
+use crate::buffer::{bytes_lossless, escape_raw_marker};
 use crate::width::char_width;
 
 /// The backslash sequences a prompt's text is read as.
@@ -62,10 +62,17 @@ impl SavedPrompt {
 }
 
 /// Primary prompt with an optional right-side prompt.
+///
+/// Prompts are byte-preserving: the exact input bytes are retained and drawn
+/// verbatim, including bytes that are not valid UTF-8. [`Prompt::raw`] and
+/// [`Prompt::visible`] are lossy UTF-8 views (invalid sequences become
+/// U+FFFD); [`Prompt::raw_bytes`] and [`Prompt::visible_bytes`] are exact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     raw: String,
     visible: String,
+    raw_bytes: Vec<u8>,
+    visible_bytes: Vec<u8>,
     width: usize,
     escapes: PromptEscapes,
     marked: bool,
@@ -86,14 +93,41 @@ impl Prompt {
 
     /// New prompt whose text is read as `escapes` says.
     pub fn with_escapes(raw: impl Into<String>, escapes: PromptEscapes) -> Self {
-        let raw = raw.into();
-        let (visible, width) = strip_readline_markers(&raw, escapes);
+        let raw_string = raw.into();
+        Self::build(raw_string.into_bytes(), escapes, false)
+    }
+
+    /// New prompt from exact bytes.
+    ///
+    /// Invalid UTF-8 bytes are retained verbatim, count one cell each in
+    /// [`Prompt::width`], and are drawn as raw bytes by the built-in
+    /// renderer. Valid text keeps the [`PromptEscapes::None`] meaning:
+    /// only `\x01`/`\x02` markers are read.
+    pub fn from_bytes(raw: Vec<u8>) -> Self {
+        Self::from_bytes_with_escapes(raw, PromptEscapes::None)
+    }
+
+    /// New prompt from exact bytes read as `escapes` says.
+    ///
+    /// Valid text is decoded like [`Prompt::with_escapes`]; invalid bytes
+    /// pass through verbatim, count one cell each, and survive rendering.
+    pub fn from_bytes_with_escapes(raw: Vec<u8>, escapes: PromptEscapes) -> Self {
+        Self::build(raw, escapes, false)
+    }
+
+    fn build(raw_bytes: Vec<u8>, escapes: PromptEscapes, marked: bool) -> Self {
+        let units = decode_prompt_bytes(&raw_bytes, escapes);
+        let (visible_bytes, width) = visible_bytes_and_width(&units);
+        let raw = String::from_utf8_lossy(&raw_bytes).into_owned();
+        let visible = String::from_utf8_lossy(&visible_bytes).into_owned();
         Self {
             raw,
             visible,
+            raw_bytes,
+            visible_bytes,
             width,
             escapes,
-            marked: false,
+            marked,
             right_prompt: None,
         }
     }
@@ -103,16 +137,8 @@ impl Prompt {
     /// The text carries the raw-byte markers of the render domain, so a
     /// marker in it is not escaped: it is read as the mark of a byte.
     pub(crate) fn marked_text(raw: impl Into<String>) -> Self {
-        let raw = raw.into();
-        let (visible, width) = strip_readline_markers(&raw, PromptEscapes::None);
-        Self {
-            raw,
-            visible,
-            width,
-            escapes: PromptEscapes::None,
-            marked: true,
-            right_prompt: None,
-        }
+        let raw_string = raw.into();
+        Self::build(raw_string.into_bytes(), PromptEscapes::None, true)
     }
 
     /// Set an optional right-side prompt for the built-in renderer.
@@ -127,6 +153,16 @@ impl Prompt {
         self
     }
 
+    /// Set an optional right-side prompt from exact bytes.
+    ///
+    /// Invalid bytes are retained verbatim like [`Prompt::from_bytes`],
+    /// using this prompt's [`PromptEscapes`] spelling.
+    pub fn with_right_prompt_bytes(mut self, raw: Vec<u8>) -> Self {
+        let escapes = self.escapes;
+        self.right_prompt = Some(Box::new(Self::from_bytes_with_escapes(raw, escapes)));
+        self
+    }
+
     /// The optional right-side prompt.
     pub fn right_prompt(&self) -> Option<&Prompt> {
         self.right_prompt.as_deref()
@@ -137,20 +173,47 @@ impl Prompt {
         self.escapes
     }
 
-    /// Raw.
+    /// Raw prompt text as a lossy UTF-8 view.
+    ///
+    /// Invalid bytes become U+FFFD; use [`Prompt::raw_bytes`] for exact bytes.
     pub fn raw(&self) -> &str {
         &self.raw
     }
 
-    /// Visible.
+    /// Visible prompt text as a lossy UTF-8 view.
+    ///
+    /// Invalid bytes become U+FFFD; use [`Prompt::visible_bytes`] for exact bytes.
     pub fn visible(&self) -> &str {
         &self.visible
+    }
+
+    /// Exact input bytes of the prompt.
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.raw_bytes
+    }
+
+    /// Exact visible bytes of the prompt (markers stripped, shell escapes decoded).
+    ///
+    /// Hidden spans are included; only the markers themselves are removed.
+    /// This is what the built-in renderer draws, encoded losslessly.
+    pub fn visible_bytes(&self) -> &[u8] {
+        &self.visible_bytes
+    }
+
+    /// Rendered text (lossless render-domain encoding) of the visible bytes.
+    ///
+    /// Valid characters are kept, genuine raw-byte markers are escaped, and
+    /// invalid bytes are carried as marker-plus-placeholder so
+    /// `rendered_string_to_bytes` restores the exact terminal bytes.
+    pub(crate) fn visible_rendered(&self) -> String {
+        render_visible_bytes(&self.visible_bytes)
     }
 
     /// The logical visible width of the prompt's last line.
     ///
     /// An unmarked tab counts as one logical prompt column. Redisplay measures
     /// the terminal's tab expansion separately when positioning the cursor.
+    /// Invalid bytes count one cell each.
     pub fn width(&self) -> usize {
         self.width
     }
@@ -158,17 +221,41 @@ impl Prompt {
     /// Cell units for horizontal redisplay, retaining explicitly hidden bytes.
     pub(crate) fn horizontal_line(&self) -> crate::display::horizontal::DisplayLine {
         let mut line = crate::display::horizontal::DisplayLine::default();
+        if self.marked {
+            let mut span = String::new();
+            let mut was_hidden = false;
+            let flush = |line: &mut crate::display::horizontal::DisplayLine,
+                         span: &mut String,
+                         hidden: bool| {
+                let text = std::mem::take(span);
+                span.clear();
+                if hidden {
+                    line.push_hidden(text);
+                } else {
+                    line.push_prompt_text(&text);
+                }
+            };
+            parse_prompt(&self.raw, self.escapes, |ch, hidden| {
+                if hidden != was_hidden {
+                    flush(&mut line, &mut span, was_hidden);
+                    was_hidden = hidden;
+                }
+                span.push(ch);
+            });
+            flush(&mut line, &mut span, was_hidden);
+            return line;
+        }
+        let units = decode_prompt_bytes(&self.raw_bytes, self.escapes);
         let mut span = String::new();
         let mut was_hidden = false;
-        let marked = self.marked;
+        let mut first = true;
         let flush = |line: &mut crate::display::horizontal::DisplayLine,
                      span: &mut String,
                      hidden: bool| {
-            let text = if marked {
-                std::mem::take(span)
-            } else {
-                escape_raw_marker(span)
-            };
+            if span.is_empty() {
+                return;
+            }
+            let text = escape_raw_marker(span);
             span.clear();
             if hidden {
                 line.push_hidden(text);
@@ -176,13 +263,27 @@ impl Prompt {
                 line.push_prompt_text(&text);
             }
         };
-        parse_prompt(&self.raw, self.escapes, |ch, hidden| {
-            if hidden != was_hidden {
+        for (unit, hidden) in units {
+            if first {
+                was_hidden = hidden;
+                first = false;
+            } else if hidden != was_hidden {
                 flush(&mut line, &mut span, was_hidden);
                 was_hidden = hidden;
             }
-            span.push(ch);
-        });
+            match unit {
+                PromptUnit::Char(ch) => span.push(ch),
+                PromptUnit::Raw(byte) => {
+                    flush(&mut line, &mut span, was_hidden);
+                    let text = bytes_lossless(&[byte]);
+                    if was_hidden {
+                        line.push_hidden(text);
+                    } else {
+                        line.push_cell(text, 1);
+                    }
+                }
+            }
+        }
         flush(&mut line, &mut span, was_hidden);
         line
     }
@@ -207,42 +308,254 @@ impl From<&str> for Prompt {
 }
 
 impl From<Vec<u8>> for Prompt {
-    /// Decode bytes lossily as UTF-8; invalid sequences become U+FFFD and the
-    /// original bytes are not retained.
+    /// Keep bytes verbatim; invalid sequences are retained, not replaced.
     fn from(value: Vec<u8>) -> Self {
-        Self::new(String::from_utf8_lossy(&value).into_owned())
+        Self::from_bytes(value)
     }
 }
 
 impl From<&[u8]> for Prompt {
-    /// Decode bytes lossily as UTF-8; invalid sequences become U+FFFD and the
-    /// original bytes are not retained.
+    /// Keep bytes verbatim; invalid sequences are retained, not replaced.
     fn from(value: &[u8]) -> Self {
-        Self::new(String::from_utf8_lossy(value).into_owned())
+        Self::from_bytes(value.to_vec())
     }
 }
 
-fn strip_readline_markers(raw: &str, escapes: PromptEscapes) -> (String, usize) {
-    let mut visible = String::new();
-    let mut width = 0;
-    parse_prompt(raw, escapes, |ch, hidden| {
-        visible.push(ch);
-        // Newlines still break lines even inside hidden regions.
-        if ch == '\n' {
-            width = 0;
-        } else if !hidden {
-            // Prompt accounting is not rendered-output measurement. An
-            // unmarked TAB is one logical column here, while the terminal may
-            // expand it to a tab stop. The C-locale CSI fixture likewise
-            // counts an unmarked ESC as one logical column.
-            width += if matches!(ch, '\x1b' | '\t') {
-                1
-            } else {
-                char_width(ch)
-            };
+/// One decoded prompt unit: a character the bytes spell out, or a byte that
+/// spells out no character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptUnit {
+    Char(char),
+    Raw(u8),
+}
+
+fn utf8_len(first: u8) -> usize {
+    match first {
+        0x00..=0x7f => 1,
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 1,
+    }
+}
+
+fn decode_one(bytes: &[u8], idx: usize) -> (PromptUnit, usize) {
+    let first = bytes[idx];
+    if first < 0x80 {
+        return (PromptUnit::Char(first as char), 1);
+    }
+    let needed = utf8_len(first);
+    if needed > 1
+        && idx + needed <= bytes.len()
+        && let Ok(text) = std::str::from_utf8(&bytes[idx..idx + needed])
+        && let Some(ch) = text.chars().next()
+    {
+        return (PromptUnit::Char(ch), needed);
+    }
+    (PromptUnit::Raw(first), 1)
+}
+
+fn decode_prompt_bytes(bytes: &[u8], escapes: PromptEscapes) -> Vec<(PromptUnit, bool)> {
+    match escapes {
+        PromptEscapes::None => decode_none_bytes(bytes),
+        PromptEscapes::Shell => decode_shell_bytes(bytes),
+    }
+}
+
+fn decode_none_bytes(bytes: &[u8]) -> Vec<(PromptUnit, bool)> {
+    let mut out = Vec::new();
+    let mut hidden = false;
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let byte = bytes[idx];
+        if byte == 0x01 {
+            hidden = true;
+            idx += 1;
+            continue;
         }
-    });
+        if byte == 0x02 {
+            hidden = false;
+            idx += 1;
+            continue;
+        }
+        let (unit, len) = decode_one(bytes, idx);
+        out.push((unit, hidden));
+        idx += len;
+    }
+    out
+}
+
+fn decode_shell_bytes(bytes: &[u8]) -> Vec<(PromptUnit, bool)> {
+    // First pass over bytes.
+    let mut decoded: Vec<(PromptUnit, bool)> = Vec::new();
+    let mut hidden = false;
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let byte = bytes[idx];
+        if byte == 0x01 {
+            hidden = true;
+            idx += 1;
+            continue;
+        }
+        if byte == 0x02 {
+            hidden = false;
+            idx += 1;
+            continue;
+        }
+        if byte != b'\\' {
+            let (unit, len) = decode_one(bytes, idx);
+            decoded.push((unit, hidden));
+            idx += len;
+            continue;
+        }
+        // Backslash.
+        let Some(&next) = bytes.get(idx + 1) else {
+            decoded.push((PromptUnit::Char('\\'), hidden));
+            idx += 1;
+            continue;
+        };
+        match next {
+            b'[' => {
+                hidden = true;
+                idx += 2;
+            }
+            b']' => {
+                hidden = false;
+                idx += 2;
+            }
+            b'0'..=b'7' => {
+                let octal = if idx + 4 <= bytes.len()
+                    && bytes[idx + 1..idx + 4]
+                        .iter()
+                        .all(|d| d.is_ascii_digit() && *d < b'8')
+                {
+                    Some(idx + 1..idx + 4)
+                } else {
+                    None
+                };
+                if let Some(range) = octal {
+                    let mut value: u32 = 0;
+                    for digit in &bytes[range] {
+                        value = value * 8 + u32::from(*digit - b'0');
+                    }
+                    match (value & 0xff) as u8 {
+                        0 => {}
+                        0x01 => hidden = true,
+                        0x02 => hidden = false,
+                        byte => decoded.push((PromptUnit::Char(char::from(byte)), hidden)),
+                    }
+                    idx += 4;
+                } else {
+                    decoded.push((PromptUnit::Char('\\'), hidden));
+                    idx += 1;
+                }
+            }
+            other => {
+                if other < 0x80 {
+                    match prompt_escape(other as char) {
+                        Some(decoded_char) => {
+                            decoded.push((PromptUnit::Char(decoded_char), hidden));
+                            idx += 2;
+                        }
+                        None => {
+                            decoded.push((PromptUnit::Char('\\'), hidden));
+                            decoded.push((PromptUnit::Char(other as char), hidden));
+                            idx += 2;
+                        }
+                    }
+                } else {
+                    // Backslash before a non-ASCII byte stays literal.
+                    decoded.push((PromptUnit::Char('\\'), hidden));
+                    idx += 1;
+                }
+            }
+        }
+    }
+    // Second pass: quoting the shell's expansion removes.
+    let mut quoted: Vec<(PromptUnit, bool)> = Vec::with_capacity(decoded.len());
+    let mut i = 0;
+    while i < decoded.len() {
+        let (unit, h) = decoded[i];
+        let next = decoded.get(i + 1).map(|(u, _)| *u);
+        match (unit, next) {
+            (PromptUnit::Char('\\'), Some(PromptUnit::Char(next_ch))) => {
+                match quoted_escape(next_ch) {
+                    Some(q) => {
+                        quoted.push((PromptUnit::Char(q), h));
+                        i += 2;
+                    }
+                    None => {
+                        if next_ch == '\n' {
+                            i += 2;
+                        } else {
+                            quoted.push((unit, h));
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            _ => {
+                quoted.push((unit, h));
+                i += 1;
+            }
+        }
+    }
+    quoted
+}
+
+fn visible_bytes_and_width(units: &[(PromptUnit, bool)]) -> (Vec<u8>, usize) {
+    let mut visible = Vec::new();
+    let mut width = 0usize;
+    for (unit, hidden) in units {
+        match *unit {
+            PromptUnit::Char(ch) => {
+                if ch == '\n' {
+                    width = 0;
+                } else if !hidden {
+                    width += if matches!(ch, '\x1b' | '\t') {
+                        1
+                    } else {
+                        char_width(ch)
+                    };
+                }
+                let mut buf = [0; 4];
+                visible.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            }
+            PromptUnit::Raw(byte) => {
+                if !hidden {
+                    width += 1;
+                }
+                visible.push(byte);
+            }
+        }
+    }
     (visible, width)
+}
+
+/// Rendered text for exact visible bytes: valid characters kept (genuine
+/// markers escaped), invalid bytes carried as marker-plus-placeholder.
+fn render_visible_bytes(visible: &[u8]) -> String {
+    let mut out = String::new();
+    let mut idx = 0;
+    while idx < visible.len() {
+        let (unit, _) = decode_one(visible, idx);
+        match unit {
+            PromptUnit::Char(ch) => {
+                if ch == '\u{200b}' {
+                    out.push('\u{200b}');
+                    out.push('\u{200b}');
+                } else {
+                    out.push(ch);
+                }
+                idx += ch.len_utf8();
+            }
+            PromptUnit::Raw(byte) => {
+                out.push_str(&bytes_lossless(&[byte]));
+                idx += 1;
+            }
+        }
+    }
+    out
 }
 
 /// The characters the shell's first pass reads.

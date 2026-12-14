@@ -340,7 +340,7 @@ where
     /// the caller's event loop and event feeding. In either path, the editor
     /// clears the previous frame, invokes the callback with
     /// the raw line bytes and byte point (including cursor-only moves), the
-    /// mark, the effective prompt text and width, a `line_is_hidden` flag for
+    /// mark, the effective prompt text/bytes and width, a `line_is_hidden` flag for
     /// search and named-command overlays, and the usable terminal dimensions,
     /// then records the returned [`RedisplayFrame`] and flushes. There is no
     /// process-global state.

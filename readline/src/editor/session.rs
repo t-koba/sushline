@@ -690,7 +690,18 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                         }
                         frame.render = false;
                     }
+                    let invalidated = matches!(
+                        operation,
+                        DisplayOperation::ClearVisibleLine | DisplayOperation::OnNewLine
+                    );
                     self.apply_display_operation(state, operation)?;
+                    // Clearing the visible rows or forgetting the rendered
+                    // frame leaves the prompt and draft invisible until the
+                    // next redraw. Request it unless a completion dialog
+                    // owns the display, where controls stay ineffective.
+                    if invalidated && state.completion.display.is_none() {
+                        frame.render = true;
+                    }
                     // If the operation rendered the frame again, the next
                     // message must move below the line again.
                     posted_message = posted_message && !Self::frame_redrawn_before_message(state);

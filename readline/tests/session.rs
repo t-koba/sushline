@@ -4477,6 +4477,75 @@ fn startup_and_idle_hooks_restore_the_prompt_without_rewinding_the_draft() {
     );
 }
 
+#[derive(Clone, Copy)]
+enum IdleDisplayControl {
+    Clear,
+    NewLine,
+    NoOp,
+}
+
+struct IdleDisplayHook(IdleDisplayControl);
+
+impl Hooks for IdleDisplayHook {
+    fn event_hook_interval(&self) -> Option<Duration> {
+        Some(Duration::from_millis(1))
+    }
+
+    fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+        match self.0 {
+            IdleDisplayControl::Clear => editor.clear_visible_line(),
+            IdleDisplayControl::NewLine => editor.on_new_line(),
+            IdleDisplayControl::NoOp => {}
+        }
+    }
+}
+
+fn run_idle_display_control(control: IdleDisplayControl) -> String {
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = IdleDisplayHook(control);
+    let mut read = editor
+        .start_read_line(Prompt::new("P> "), &mut hooks)
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
+    output.lock().unwrap().clear();
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    let rendered = output.lock().unwrap().clone();
+    let draft = read.snapshot().unwrap();
+    assert_eq!(draft.line, b"ab");
+    assert_eq!(draft.point, 2);
+    assert_eq!(draft.mark, None);
+    rendered
+}
+
+#[test]
+fn idle_clear_visible_line_redraws_the_prompt_and_draft() {
+    let rendered = run_idle_display_control(IdleDisplayControl::Clear);
+    assert!(
+        rendered.contains("P> ab"),
+        "idle clear left the prompt invisible: {rendered:?}"
+    );
+}
+
+#[test]
+fn idle_on_new_line_redraws_the_prompt_and_draft() {
+    let rendered = run_idle_display_control(IdleDisplayControl::NewLine);
+    assert!(
+        rendered.contains("P> ab"),
+        "idle on-new-line left the prompt invisible: {rendered:?}"
+    );
+}
+
+#[test]
+fn idle_no_op_hook_emits_no_output() {
+    let rendered = run_idle_display_control(IdleDisplayControl::NoOp);
+    assert!(
+        rendered.is_empty(),
+        "idle no-op hook redrew unexpectedly: {rendered:?}"
+    );
+}
+
 #[test]
 fn saved_prompt_and_temporary_message_restore_without_changing_the_line() {
     for horizontal in [false, true] {

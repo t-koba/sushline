@@ -11,3 +11,4 @@
 - Inputrc binding lines now match GNU's grammar: space-separated and unquoted keys bind, unknown functions unbind, and bad lines are reported without stopping the file.
 - `bind -p` no longer lists macro bindings, matching GNU; macros appear only in `bind -s`.
 - Completion listings with literal U+200B sequences in `LS_COLORS` values now emit the same terminal bytes as their escaped spelling, matching GNU.
+- Idle hooks that clear the visible line or move to a new line now redisplay the prompt and draft, matching GNU.

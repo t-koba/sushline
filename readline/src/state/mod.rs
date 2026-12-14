@@ -37,41 +37,6 @@ pub(crate) enum ByteCountLimit {
     Characterwise(NonZeroUsize),
 }
 
-/// Count line-buffer characters: each valid UTF-8 scalar counts as one, each
-/// invalid byte counts as one, and an incomplete trailing UTF-8 sequence
-/// counts as one character total.
-pub(crate) fn buffer_char_count(bytes: &[u8]) -> usize {
-    let mut count = 0;
-    let mut index = 0;
-    while index < bytes.len() {
-        match std::str::from_utf8(&bytes[index..]) {
-            Ok(text) => {
-                count += text.chars().count();
-                break;
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                if valid > 0 {
-                    let text = std::str::from_utf8(&bytes[index..index + valid])
-                        .expect("valid UTF-8 prefix");
-                    count += text.chars().count();
-                    index += valid;
-                    continue;
-                }
-                if error.error_len().is_some() {
-                    count += 1;
-                    index += 1;
-                } else {
-                    // Incomplete trailing sequence counts as one character.
-                    count += 1;
-                    break;
-                }
-            }
-        }
-    }
-    count
-}
-
 impl ByteCountLimit {
     fn is_bytewise(self) -> bool {
         matches!(self, Self::Bytewise(_))
@@ -238,9 +203,7 @@ impl EditorState {
             Some(ByteCountLimit::Threshold(count) | ByteCountLimit::Bytewise(count)) => {
                 self.buffer.as_bytes().len() >= count.get()
             }
-            Some(ByteCountLimit::Characterwise(count)) => {
-                buffer_char_count(self.buffer.as_bytes()) >= count.get()
-            }
+            Some(ByteCountLimit::Characterwise(count)) => self.buffer.char_count() >= count.get(),
         }
     }
 

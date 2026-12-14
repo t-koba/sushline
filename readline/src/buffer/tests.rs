@@ -544,3 +544,25 @@ fn backward_delete_removes_only_a_stray_continuation_byte() {
     assert_eq!(buffer.as_bytes(), &[0xc3, 0x80]);
     assert_eq!(buffer.point(), 2);
 }
+
+#[test]
+fn char_count_cache_tracks_content_mutations() {
+    let mut buffer = LineBuffer::from("ab");
+    assert_eq!(buffer.char_count(), 2);
+    buffer.insert_str("cd");
+    assert_eq!(buffer.char_count(), 4);
+    assert!(buffer.backward_delete_char());
+    assert_eq!(buffer.char_count(), 3);
+    buffer.replace_range_bytes(0, 1, &[0xff]);
+    assert_eq!(buffer.char_count(), 3);
+    buffer.insert_char('\u{3042}');
+    assert_eq!(buffer.char_count(), 4);
+    buffer.delete_range_bytes(0, buffer.as_bytes().len());
+    assert_eq!(buffer.char_count(), 0);
+
+    // Completing an incomplete trailing sequence keeps one character.
+    let mut partial = LineBuffer::from_bytes(vec![0xe3, 0x81]);
+    assert_eq!(partial.char_count(), 1);
+    partial.insert_bytes(&[0x82]);
+    assert_eq!(partial.char_count(), 1);
+}

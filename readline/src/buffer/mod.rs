@@ -16,6 +16,41 @@ fn transpose_forward_counts(ch: char) -> bool {
     ch.is_control() || crate::width::char_width(ch) != 0
 }
 
+/// Count line-buffer characters: each valid UTF-8 scalar counts as one, each
+/// invalid byte counts as one, and an incomplete trailing UTF-8 sequence
+/// counts as one character total.
+pub(crate) fn buffer_char_count(bytes: &[u8]) -> usize {
+    let mut count = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match std::str::from_utf8(&bytes[index..]) {
+            Ok(text) => {
+                count += text.chars().count();
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                if valid > 0 {
+                    let text = std::str::from_utf8(&bytes[index..index + valid])
+                        .expect("valid UTF-8 prefix");
+                    count += text.chars().count();
+                    index += valid;
+                    continue;
+                }
+                if error.error_len().is_some() {
+                    count += 1;
+                    index += 1;
+                } else {
+                    // Incomplete trailing sequence counts as one character.
+                    count += 1;
+                    break;
+                }
+            }
+        }
+    }
+    count
+}
+
 /// Word class GNU uses for one raw byte in a C locale: 0 whitespace, 1 word
 /// and 2 punctuation. With `break_chars`, every non-whitespace byte that is
 /// not a break is a word byte, including high bytes; without them, only ASCII
@@ -88,6 +123,10 @@ pub struct LineBuffer {
     point: usize,
     /// Inclusive end for the pending leading-cluster end-word operator.
     operator_grapheme_end: Option<usize>,
+    /// Cached [`Self::char_count`]; every content mutation resets it to
+    /// `None`, so unchanged drafts (cursor motion, repeated cutoff checks)
+    /// never rescan the whole buffer.
+    char_count_cache: std::cell::Cell<Option<usize>>,
 }
 
 impl LineBuffer {
@@ -102,6 +141,7 @@ impl LineBuffer {
             bytes: text.as_bytes().to_vec(),
             point: text.len(),
             operator_grapheme_end: None,
+            char_count_cache: std::cell::Cell::new(None),
         }
     }
 
@@ -112,6 +152,7 @@ impl LineBuffer {
             bytes,
             point,
             operator_grapheme_end: None,
+            char_count_cache: std::cell::Cell::new(None),
         }
     }
 
@@ -126,6 +167,19 @@ impl LineBuffer {
     /// As bytes.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// Number of characters in the buffer: each valid UTF-8 scalar counts
+    /// as one, each invalid byte counts as one, and an incomplete trailing
+    /// UTF-8 sequence counts as one character total. The result is cached
+    /// and only recomputed after a content-changing mutation.
+    pub(crate) fn char_count(&self) -> usize {
+        if let Some(count) = self.char_count_cache.get() {
+            return count;
+        }
+        let count = buffer_char_count(&self.bytes);
+        self.char_count_cache.set(Some(count));
+        count
     }
 
     /// Point.
@@ -176,6 +230,7 @@ impl LineBuffer {
     /// Insert bytes.
     pub fn insert_bytes(&mut self, bytes: &[u8]) {
         let point = self.point.min(self.bytes.len());
+        self.char_count_cache.set(None);
         self.bytes.splice(point..point, bytes.iter().copied());
         self.point = point + bytes.len();
     }
@@ -185,6 +240,7 @@ impl LineBuffer {
         let Some(end) = self.next_grapheme_boundary_checked(self.point) else {
             return false;
         };
+        self.char_count_cache.set(None);
         self.bytes.splice(self.point..end, bytes.iter().copied());
         self.point += bytes.len();
         true
@@ -198,6 +254,7 @@ impl LineBuffer {
     /// Replace range bytes.
     pub fn replace_range_bytes(&mut self, start: usize, end: usize, bytes: &[u8]) {
         let (start, end) = self.normalized_range(start, end);
+        self.char_count_cache.set(None);
         self.bytes.splice(start..end, bytes.iter().copied());
         self.point = start + bytes.len();
     }
@@ -230,6 +287,7 @@ impl LineBuffer {
             return false;
         };
         let mut bytes = [0; 4];
+        self.char_count_cache.set(None);
         self.bytes.splice(
             self.point..end,
             ch.encode_utf8(&mut bytes).as_bytes().iter().copied(),
@@ -260,6 +318,7 @@ impl LineBuffer {
             return false;
         };
         let mut bytes = [0; 4];
+        self.char_count_cache.set(None);
         self.bytes.splice(
             start..self.point,
             ch.encode_utf8(&mut bytes).as_bytes().iter().copied(),
@@ -294,6 +353,7 @@ impl LineBuffer {
     pub fn delete_range_bytes(&mut self, start: usize, end: usize) -> Vec<u8> {
         let (start, end) = self.normalized_range(start, end);
         let deleted = self.bytes[start..end].to_vec();
+        self.char_count_cache.set(None);
         self.bytes.drain(start..end);
         self.point = start;
         deleted
@@ -467,6 +527,7 @@ impl LineBuffer {
         if self.point >= self.bytes.len() {
             return None;
         }
+        self.char_count_cache.set(None);
         Some(vec![self.bytes.remove(self.point)])
     }
 
@@ -476,6 +537,7 @@ impl LineBuffer {
             return None;
         }
         self.point -= 1;
+        self.char_count_cache.set(None);
         Some(vec![self.bytes.remove(self.point)])
     }
 
@@ -488,6 +550,7 @@ impl LineBuffer {
     pub fn delete_char_bytes(&mut self) -> Option<Vec<u8>> {
         let end = self.next_grapheme_boundary_checked(self.point)?;
         let deleted = self.bytes[self.point..end].to_vec();
+        self.char_count_cache.set(None);
         self.bytes.drain(self.point..end);
         Some(deleted)
     }
@@ -501,6 +564,7 @@ impl LineBuffer {
     pub fn backward_delete_char_bytes(&mut self) -> Option<Vec<u8>> {
         let start = self.prev_grapheme_boundary_checked(self.point)?;
         let deleted = self.bytes[start..self.point].to_vec();
+        self.char_count_cache.set(None);
         self.bytes.drain(start..self.point);
         self.point = start;
         Some(deleted)
@@ -511,6 +575,7 @@ impl LineBuffer {
         let Some(start) = self.prev_grapheme_boundary_checked(self.point) else {
             return false;
         };
+        self.char_count_cache.set(None);
         self.bytes.splice(start..self.point, *b" ");
         self.point = start;
         true
@@ -598,6 +663,7 @@ impl LineBuffer {
         let mut replacement = Vec::with_capacity(following.len() + left.len());
         replacement.extend_from_slice(&following);
         replacement.extend_from_slice(&left);
+        self.char_count_cache.set(None);
         self.bytes.splice(left_start..right_end, replacement);
         self.point = right_end;
         true
@@ -636,6 +702,7 @@ impl LineBuffer {
         let mut replacement = Vec::with_capacity(following.len() + left.len());
         replacement.extend_from_slice(&following);
         replacement.extend_from_slice(&left);
+        self.char_count_cache.set(None);
         self.bytes.splice(left_start..right_end, replacement);
         self.point = right_end;
         true
@@ -788,6 +855,7 @@ impl LineBuffer {
         {
             replacement.push_str(&f(idx, ch));
         }
+        self.char_count_cache.set(None);
         self.bytes
             .splice(start..end, replacement.as_bytes().iter().copied());
     }

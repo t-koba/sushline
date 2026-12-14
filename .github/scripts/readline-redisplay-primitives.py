@@ -15,8 +15,9 @@ Host-observed pipe bytes (stdout): startup-noop "P> LF", startup-clear
 "CR ESC[K CR P> LF", startup-crlf "LF P> LF", startup-forced "P> P> LF",
 startup-onnewline like noop; pre-input and idle modes render "P> " first,
 so clear appends "CR ESC[K CR LF", crlf appends "LF LF", forced appends
-"P> LF", noop appends "LF", and onnewline appends nothing (the trailing
-accept LF is suppressed). The frames mode installs a reporting redisplay
+"P> LF", noop appends "LF", and pre-input onnewline appends nothing,
+identical to noop. The idle placements of clear and onnewline render an
+extra "P> " when the event hook returns. The frames mode installs a reporting redisplay
 function and yields frames "P> |", "P> |x", "Q> |xx" in order for accepted
 "xx" with empty stdout. The startup callback hook is followed by a redisplay
 frame; an idle tick is not (only the initial frame precedes it).
@@ -49,7 +50,7 @@ EXPECTED_PIPE_STDOUT = {
     "preinput-crlf": b"P> \n\n",
     "preinput-forced": b"P> P> \n",
     "preinput-noop": b"P> \n",
-    "idle-clear": b"P> \r\x1b[K\r\n",
+    "idle-clear": b"P> \r\x1b[K\rP> \n",
     "idle-crlf": b"P> \n\n",
     "idle-forced": b"P> P> \n",
     "idle-noop": b"P> \n",
@@ -169,10 +170,15 @@ def assert_pipe_layouts(result):
                     stdout == bytes.fromhex(result["startup-noop"]["stdout_hex"]),
                     f"Expected startup on_new_line to match noop during {context}",
                 )
+            elif placement == "preinput":
+                require(
+                    stdout == bytes.fromhex(result["preinput-noop"]["stdout_hex"]),
+                    f"Expected pre-input on_new_line to match noop during {context}",
+                )
             else:
                 require(
-                    stdout + b"\n" == bytes.fromhex(result[f"{placement}-noop"]["stdout_hex"]),
-                    f"Expected idle-side on_new_line to suppress the trailing LF during {context}",
+                    stdout == b"P> P> \n",
+                    f"Expected idle on_new_line to re-render the prompt during {context}",
                 )
         else:
             require(

@@ -787,10 +787,12 @@ around a redisplay primitive and accepts the empty line with a stuffed LF.
 From the startup hook, `rl_clear_visible_line` wrote CR, ESC `[K`, CR before
 the `P> ` render; `rl_on_new_line` wrote nothing; `rl_crlf` wrote LF (Sushline
 uses CRLF); `rl_forced_update_display` rendered an extra `P> ` inside the
-hook. From the pre-input or first idle hook, after the initial `P> ` render,
-the same primitives wrote CR, ESC `[K`, CR, nothing, LF, and an extra `P> `
-respectively, except that `rl_on_new_line` also suppressed the trailing
-accept LF so the mode emitted only `P> `. With a reporting replacement
+hook. From the pre-input hook, after the initial `P> ` render, the same
+primitives wrote CR, ESC `[K`, CR, nothing (identical to the no-op control,
+trailing accept LF included), LF, and an extra `P> ` respectively. From
+the first idle hook the bytes match the pre-input placements except that
+`rl_clear_visible_line` and `rl_on_new_line` each render a fresh `P> `
+when the event hook returns. With a reporting replacement
 redisplay function, inserting `x`, forcing, setting `Q> `, inserting `x`, and
 forcing again produced callback frames `P> |`, `P> |x`, `Q> |xx` in order and
 accepted `xx`, while writing nothing to stdout. The startup hook is followed

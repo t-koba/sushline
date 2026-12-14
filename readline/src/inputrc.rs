@@ -68,6 +68,14 @@ impl Default for InputrcParser {
     }
 }
 
+fn io_error_reason(error: &std::io::Error) -> String {
+    let message = error.to_string();
+    match message.rfind(" (os error ") {
+        Some(index) if message.ends_with(')') => message[..index].to_string(),
+        _ => message,
+    }
+}
+
 impl InputrcParser {
     /// New.
     pub fn new() -> Self {
@@ -139,8 +147,12 @@ impl InputrcParser {
         keymap: &mut KeyMap,
         variables: &mut Variables,
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
-        let bytes =
-            fs::read(path).map_err(|e| InputrcError::new(0, format!("{}: {e}", path.display())))?;
+        let bytes = fs::read(path).map_err(|e| {
+            InputrcError::new(
+                0,
+                format!("{}: cannot read: {}", path.display(), io_error_reason(&e)),
+            )
+        })?;
         let mut binding_map = keymap.current_builtin();
         let mut ctx = ParseContext {
             config,

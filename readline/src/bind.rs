@@ -8,7 +8,6 @@ use crate::keymap::{
 use crate::state::shifted_history_index;
 use crate::variables::Variables;
 use history::HistoryBackend;
-use std::fs;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// BindQuery.
@@ -50,9 +49,14 @@ impl From<String> for BindError {
 
 impl From<InputrcError> for BindError {
     fn from(value: InputrcError) -> Self {
-        Self {
-            message: format!("line {}: {}", value.line, value.message),
-        }
+        // Line 0 carries a complete diagnostic (a file that cannot be read);
+        // real parse errors name their line.
+        let message = if value.line == 0 {
+            value.message
+        } else {
+            format!("line {}: {}", value.line, value.message)
+        };
+        Self { message }
     }
 }
 
@@ -441,16 +445,9 @@ impl<'a> BindApi<'a> {
             .unwrap_or_else(|| name.to_string())
     }
     fn load_inputrc_file(&mut self, path: &str) -> Result<(), BindError> {
-        fs::metadata(path).map_err(|err| {
-            let reason = if err.kind() == std::io::ErrorKind::NotFound {
-                "No such file or directory".to_string()
-            } else {
-                err.to_string()
-            };
-            BindError {
-                message: format!("{path}: cannot read: {reason}"),
-            }
-        })?;
+        if path.is_empty() {
+            return Ok(());
+        }
         InputrcParser::new()
             .parse_file(
                 std::path::Path::new(path),

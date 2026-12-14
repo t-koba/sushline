@@ -893,3 +893,39 @@ fn bind_m_target_does_not_leak_into_direct_operations() {
         "error-exit -m must not leak either: {emacs_query:?}"
     );
 }
+
+#[test]
+fn bind_f_missing_file_reports_cannot_read_and_empty_path_is_noop() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+
+    let missing = std::env::temp_dir().join("sushline-no-such-inputrc-file");
+    assert!(!missing.exists());
+    let missing = missing.to_str().unwrap();
+    assert_eq!(
+        api.apply_builtin_args(&["-f", missing])
+            .unwrap_err()
+            .message,
+        format!("{missing}: cannot read: No such file or directory")
+    );
+    // GNU treats an empty -f path as a silent no-op.
+    assert!(api.apply_builtin_args(&["-f", ""]).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn bind_f_directory_reports_cannot_read_is_a_directory() {
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+
+    let dir = std::env::temp_dir();
+    let dir = dir.to_str().unwrap();
+    assert_eq!(
+        api.apply_builtin_args(&["-f", dir]).unwrap_err().message,
+        format!("{dir}: cannot read: Is a directory")
+    );
+}

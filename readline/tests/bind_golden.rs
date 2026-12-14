@@ -685,6 +685,24 @@ fn bind_abnormal_diagnostics_match_gnu_readline_representative_cases() {
         assert!(bash.contains(expected), "{args:?}: {bash}");
         assert_eq!(sushline, expected, "{args:?}");
     }
+
+    let dir = std::env::temp_dir();
+    let dir = dir.to_str().expect("temp dir is UTF-8");
+    let expected = format!("{dir}: cannot read: Is a directory");
+    let bash = bash_bind_stderr(&["-f", dir]);
+    assert!(bash.contains(&expected), "-f {dir}: {bash}");
+    assert_eq!(
+        bind.apply_builtin_args(&["-f", dir]).unwrap_err().message,
+        expected
+    );
+
+    // GNU treats an empty -f path as a silent no-op.
+    let output = bash_oracle_command()
+        .args(["--noprofile", "--norc", "-c", "bind -f ''"])
+        .output()
+        .expect("bash must be available for bind diagnostic oracle tests");
+    assert!(output.status.success(), "empty -f path must succeed in GNU");
+    assert!(bind.apply_builtin_args(&["-f", ""]).is_ok());
 }
 
 #[test]

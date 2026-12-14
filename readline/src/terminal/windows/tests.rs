@@ -364,10 +364,25 @@ fn exercise_native_console_lifecycle(console: &TestConsole) {
     );
     assert_eq!(read, 1);
     assert_eq!(chars, [0x00e9]);
-    assert_eq!(
-        terminal.write_bytes(&[0xff]).unwrap_err().kind(),
-        io::ErrorKind::InvalidData
+    // An invalid byte renders as one U+FFFD cell instead of failing.
+    terminal.write("\x1b[H").unwrap();
+    terminal.flush().unwrap();
+    terminal.write_bytes(&[0xff]).unwrap();
+    terminal.flush().unwrap();
+    assert_ne!(
+        unsafe {
+            ReadConsoleOutputCharacterW(
+                console.output.as_raw_handle(),
+                chars.as_mut_ptr(),
+                1,
+                COORD { X: 0, Y: 0 },
+                &mut read,
+            )
+        },
+        0
     );
+    assert_eq!(read, 1);
+    assert_eq!(chars, [0xfffd]);
     assert!(terminal.diagnostics_use_terminal());
     terminal.write_diagnostic("diagnostic\r\n").unwrap();
     terminal.restore_mode().unwrap();

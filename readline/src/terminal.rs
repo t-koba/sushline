@@ -222,7 +222,8 @@ pub trait TerminalIo {
         true
     }
     /// Writes bytes to the terminal.
-    /// The built-in Windows console requires valid UTF-8 (`InvalidData` otherwise).
+    /// The built-in Windows console substitutes one U+FFFD cell per invalid
+    /// UTF-8 byte instead of failing the write.
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()>;
     /// Flushes pending terminal output.
     fn flush(&mut self) -> io::Result<()>;

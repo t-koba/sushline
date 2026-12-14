@@ -2,6 +2,11 @@
  * In the separate pre-input case, Ctrl-A is harmless on an empty line
  * unless the hook binds it to the QQ marker. The driver records that
  * case without requiring a particular binding or redisplay outcome.
+ * The stuff-startup mode queues B before the first read, S in the first
+ * startup hook call, and P, Ctrl-A, >, CR, T, CR in the first pre-input
+ * hook call, then reads twice. The stuff-idle mode queues B before the
+ * read and I, Ctrl-A, >, CR, T, CR in the first event-hook call, then
+ * reads twice. Later hook calls report nothing and queue nothing.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -77,6 +82,78 @@ static int startup(void) {
     return 0;
 }
 
+static unsigned stuff_startup_calls = 0;
+static unsigned stuff_pre_input_calls = 0;
+static unsigned stuff_event_calls = 0;
+
+static int stuff_startup(void) {
+    if (++stuff_startup_calls != 1)
+        return 0;
+    report_hex("startup_line_hex", rl_line_buffer);
+    fprintf(stderr, "startup_point=%d\n", rl_point);
+    fflush(stderr);
+    rl_stuff_char('S');
+    return 0;
+}
+
+static int stuff_pre_input(void) {
+    if (++stuff_pre_input_calls != 1)
+        return 0;
+    report_hex("preinput_line_hex", rl_line_buffer);
+    fprintf(stderr, "preinput_point=%d\n", rl_point);
+    fflush(stderr);
+    rl_stuff_char('P');
+    rl_stuff_char(0x01);
+    rl_stuff_char('>');
+    rl_stuff_char('\r');
+    rl_stuff_char('T');
+    rl_stuff_char('\r');
+    fputs("preinput_stuffed=1\n", stderr);
+    fflush(stderr);
+    return 0;
+}
+
+static int stuff_event(void) {
+    if (++stuff_event_calls != 1)
+        return 0;
+    report_hex("event_line_hex", rl_line_buffer);
+    fprintf(stderr, "event_point=%d\n", rl_point);
+    fflush(stderr);
+    rl_stuff_char('I');
+    rl_stuff_char(0x01);
+    rl_stuff_char('>');
+    rl_stuff_char('\r');
+    rl_stuff_char('T');
+    rl_stuff_char('\r');
+    fputs("event_stuffed=1\n", stderr);
+    fflush(stderr);
+    return 0;
+}
+
+static int read_two_lines(void) {
+    char *first = readline("probe> ");
+    char *second = NULL;
+    if (first)
+        second = readline("probe> ");
+    if (!first || !second) {
+        if (first) {
+            report_hex("accepted1_hex", first);
+            free(first);
+        }
+        if (second) {
+            report_hex("accepted2_hex", second);
+            free(second);
+        }
+        fputs("readline returned no accepted line\n", stderr);
+        return EXIT_FAILURE;
+    }
+    report_hex("accepted1_hex", first);
+    report_hex("accepted2_hex", second);
+    free(first);
+    free(second);
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv) {
     Dl_info library;
     if (rl_readline_version != RL_READLINE_VERSION ||
@@ -93,6 +170,15 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "startup") == 0) {
         rl_startup_hook = startup;
         line = readline("old> ");
+    } else if (argc == 2 && strcmp(argv[1], "stuff-startup") == 0) {
+        rl_startup_hook = stuff_startup;
+        rl_pre_input_hook = stuff_pre_input;
+        rl_stuff_char('B');
+        return read_two_lines();
+    } else if (argc == 2 && strcmp(argv[1], "stuff-idle") == 0) {
+        rl_event_hook = stuff_event;
+        rl_stuff_char('B');
+        return read_two_lines();
     } else if (argc == 2) {
         finish_on_event = strcmp(argv[1], "event-done") == 0;
         if (!finish_on_event && strcmp(argv[1], "event") != 0)

@@ -884,12 +884,7 @@ requesting more terminal input. Queueing does no terminal I/O, and an empty
 slice has no effect. This is a per-editor Rust API, not a direct equivalent of
 GNU Readline's `rl_pending_input` variable.
 
-In two GNU Readline 8.3 controls (patchlevel unknown, C locale, `TERM=dumb`,
-open pipe with no writes, two-second timeout), `rl_stuff_char` queued `B`
-before the read. With `S` queued at startup, pre-input still saw an empty
-line and queued `P`, Ctrl-A, `>`, CR, `T`, CR. The reads returned `>BSP`
-then `T`. With only an idle hook, it saw `B` and queued the same sequence
-starting with `I` instead of `P`; the reads returned `>BI` then `T`.
+The pinned GNU Readline 8.3-p6 queue-order probe ([C](.github/scripts/readline-pre-input-hook.c) `stuff-startup`/`stuff-idle` modes, [driver](.github/scripts/readline-pre-input-hook.py), [pinned build](.github/scripts/install-readline-oracle.sh)) with source SHA-256 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` checks the exact pinned library path in CI. Each mode queues `B` with `rl_stuff_char` before the read. `stuff-startup` queues `S` in the startup hook, then `P`, Ctrl-A, `>`, CR, `T`, CR in the pre-input hook, which still saw an empty line; the reads returned `>BSP` then `T`. `stuff-idle` queues `I`, Ctrl-A, `>`, CR, `T`, CR in the first idle-hook tick, which saw `B`; the reads returned `>BI` then `T`.
 Sushline likewise dispatches queued bytes after both startup hooks or after
 the idle hook returns. Completion dialogs can consume answers first; idle
 acceptance takes precedence over replay of the remaining bytes.

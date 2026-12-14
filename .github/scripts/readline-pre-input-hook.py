@@ -4,6 +4,9 @@
 Idle hooks redraw before input, then yield to a rebound Ctrl-A or finish without input.
 Startup must show only the new prompt and accept cab for abxc LF.
 Pre-input hook outcomes are observational; missing markers are recorded.
+Stuff-startup queues B before the read, S at startup, then P, Ctrl-A, >, CR,
+T, CR at pre-input, accepting >BSP then T. Stuff-idle queues B before the
+read and I, Ctrl-A, >, CR, T, CR at the first idle tick, accepting >BI then T.
 """
 
 import errno
@@ -154,6 +157,13 @@ def measure(probe, expected_library, env, *, mode=None):
                 event_input = b"" if done else b"\x01ab\r"
                 if event_input:
                     feed(event_input, "event binding and acceptance")
+            elif mode in ("stuff-startup", "stuff-idle"):
+                # All input arrives via rl_stuff_char; feed nothing. The idle
+                # hook fires while the read waits for input.
+                wait_until(
+                    lambda: b"accepted2_hex=" in report,
+                    f"{mode} stuffed acceptance",
+                )
             else:
                 wait_until(
                     lambda: b"hook> " in terminal or b"pre-input> " in terminal,
@@ -175,7 +185,8 @@ def measure(probe, expected_library, env, *, mode=None):
 
                 continue_start = len(terminal)
                 feed(b"ab\r", "ordinary input and acceptance")
-            wait_until(lambda: b"accepted_hex=" in report, "line acceptance")
+            if mode not in ("stuff-startup", "stuff-idle"):
+                wait_until(lambda: b"accepted_hex=" in report, "line acceptance")
             child.wait(timeout=STAGE_TIMEOUT)
             drain_quiet("final redisplay")
             require(child.returncode == 0, f"Readline probe failed with status {child.returncode}")
@@ -207,6 +218,54 @@ def measure(probe, expected_library, env, *, mode=None):
     require(runtime_line is not None, "The probe did not report its runtime version")
     require(header_line.partition(b"=")[2] == b"0x0803", "The probe did not use Readline 8.3 headers")
     require(runtime_line.partition(b"=")[2] == b"0x0803", "The probe did not use Readline 8.3 runtime")
+
+    if mode == "stuff-startup":
+        startup_line = read_marker(report_bytes, "startup_line_hex")
+        startup_point = read_optional_marker(report_bytes, "startup_point", rb"[0-9]+")
+        preinput_line = read_marker(report_bytes, "preinput_line_hex")
+        preinput_point = read_optional_marker(report_bytes, "preinput_point", rb"[0-9]+")
+        accepted1 = read_marker(report_bytes, "accepted1_hex")
+        accepted2 = read_marker(report_bytes, "accepted2_hex")
+        result = {
+            "terminal_hex": terminal.hex(),
+            "startup_line_hex": startup_line,
+            "startup_point": startup_point,
+            "preinput_line_hex": preinput_line,
+            "preinput_point": preinput_point,
+            "preinput_stuffed": b"preinput_stuffed=1" in lines,
+            "accepted1_hex": accepted1,
+            "accepted2_hex": accepted2,
+        }
+        require(
+            startup_line == "" and preinput_line == ""
+            and accepted1 == b">BSP".hex() and accepted2 == b"T".hex()
+            and result["preinput_stuffed"]
+            and lines.count(b"preinput_stuffed=1") == 1,
+            f"Unexpected {mode} outcome: {result}, report={report_bytes!r}",
+        )
+        return result
+
+    if mode == "stuff-idle":
+        event_line = read_marker(report_bytes, "event_line_hex")
+        event_point = read_optional_marker(report_bytes, "event_point", rb"[0-9]+")
+        accepted1 = read_marker(report_bytes, "accepted1_hex")
+        accepted2 = read_marker(report_bytes, "accepted2_hex")
+        result = {
+            "terminal_hex": terminal.hex(),
+            "event_line_hex": event_line,
+            "event_point": event_point,
+            "event_stuffed": b"event_stuffed=1" in lines,
+            "accepted1_hex": accepted1,
+            "accepted2_hex": accepted2,
+        }
+        require(
+            event_line == b"B".hex()
+            and accepted1 == b">BI".hex() and accepted2 == b"T".hex()
+            and result["event_stuffed"]
+            and lines.count(b"event_stuffed=1") == 1,
+            f"Unexpected {mode} outcome: {result}, report={report_bytes!r}",
+        )
+        return result
 
     accepted = read_marker(report_bytes, "accepted_hex")
     if mode == "startup":
@@ -341,6 +400,8 @@ def main():
         result["startup"] = startup
         result["event"] = measure(probe, expected, env, mode="event")
         result["event_done"] = measure(probe, expected, env, mode="event-done")
+        result["stuff_startup"] = measure(probe, expected, env, mode="stuff-startup")
+        result["stuff_idle"] = measure(probe, expected, env, mode="stuff-idle")
 
     result.update({
         "readline_release": "8.3",

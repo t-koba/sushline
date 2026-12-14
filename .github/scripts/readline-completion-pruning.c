@@ -38,9 +38,11 @@ static char *entry(const char *text, int state) {
 static char *direct_entry(const char *text, int state) {
     (void)text;
     ++direct_calls;
+    rl_filename_completion_desired = filename_desired;
     const char *candidate = state >= 0 && state < 3 ? matches[state] : NULL;
-    fprintf(stderr, "direct_generator state=%d candidate=%s\n",
-            state, candidate ? candidate : "(null)");
+    fprintf(stderr, "direct_generator state=%d filename_desired=%d candidate=%s\n",
+            state, rl_filename_completion_desired,
+            candidate ? candidate : "(null)");
     return candidate ? copy_candidate(candidate) : NULL;
 }
 
@@ -100,9 +102,10 @@ int main(int argc, char **argv) {
     rl_initialize();
     rl_ignore_some_completions_function = ignore_completions;
     rl_completion_entry_function = entry;
-    if (strcmp(source, "entry-file") == 0 || strcmp(source, "menu-file") == 0)
+    if (strcmp(source, "entry-file") == 0 || strcmp(source, "menu-file") == 0 ||
+        strcmp(source, "direct-file") == 0)
         filename_desired = 1;
-    if (strcmp(source, "direct") == 0)
+    if (strcmp(source, "direct") == 0 || strcmp(source, "direct-file") == 0)
         rl_attempted_completion_function = attempted_completion;
     if (strcmp(source, "menu") == 0 || strcmp(source, "menu-file") == 0 ||
         strcmp(source, "registered-menu") == 0)

@@ -1647,8 +1647,12 @@ pub trait Hooks {
     ) {
     }
 
-    /// Prunes finalized completion candidates, the equivalent of
-    /// `rl_ignore_some_completions_function`.
+    /// Prunes finalized completion candidates. This is the counterpart of
+    /// GNU's `rl_ignore_some_completions_function` with a broader scope:
+    /// GNU invokes that callback only for responses whose generator
+    /// requested filename completion (the pinned GNU Readline 8.3-p6 probe
+    /// in `COMPATIBILITY.md` records the boundary), while this hook runs
+    /// for every newly generated response.
     ///
     /// Called once per newly generated completion response AFTER the editor
     /// applies response options (sorting unless `nosort`, duplicate removal

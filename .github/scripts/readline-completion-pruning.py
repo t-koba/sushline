@@ -123,6 +123,9 @@ def run():
             ("direct", "normal", b"al\t"),
             ("direct", "possible", b"al\t"),
             ("direct", "insert-all", b"al\t"),
+            ("direct-file", "normal", b"al\t"),
+            ("direct-file", "possible", b"al\t"),
+            ("direct-file", "insert-all", b"al\t"),
             ("entry", "possible", b"al\t"),
             ("entry-file", "possible", b"al\t"),
             ("entry", "insert-all", b"al\t"),
@@ -134,7 +137,7 @@ def run():
         )
         for source, operation, keys in cases:
             result = run_case(probe, env, expected_library, source, operation, keys)
-            if source == "direct":
+            if source in ("direct", "direct-file"):
                 expected_trace = b"direct_generator state=0"
             elif source in ("menu", "menu-file"):
                 expected_trace = b"menu_generator state=0"

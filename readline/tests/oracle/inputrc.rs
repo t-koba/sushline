@@ -2952,3 +2952,186 @@ fn bash_and_sushline_decode_escapes_in_single_quoted_inputrc_values() {
         }
     }
 }
+
+#[test]
+fn bash_readline_and_sushline_report_if_condition_diagnostics_and_branch_state() {
+    assert_eq!(
+        super::host_readline::host_readline_identity()
+            .expect("Readline identity")
+            .release,
+        super::host_readline::MEASURED_RELEASE
+    );
+    // Each condition uses `$if {cond}` to gate `show-all-if-ambiguous on`;
+    // `completion-query-items 4242` after `$endif` always applies. Diagnostics
+    // are observed through the read-prompt helpers; branch state is observed
+    // through `bind -v` for Bash and the reusable variable listing for
+    // Sushline.
+    for (condition, expected_on, expected_diag) in [
+        (
+            "completion-ignore-case > off",
+            false,
+            Some("equality comparison operator expected, found `> off'"),
+        ),
+        (
+            "completion-ignore-case > off ",
+            false,
+            Some("equality comparison operator expected, found `> off'"),
+        ),
+        (
+            "completion-ignore-case",
+            false,
+            Some("equality comparison operator expected, found `end-of-line'"),
+        ),
+        (
+            "completion-ignore-case !=",
+            false,
+            Some("argument expected, found `'"),
+        ),
+        ("completion-ignore-case =off", true, None),
+        ("nosuchvar > x", false, None),
+        (
+            "version",
+            false,
+            Some("comparison operator expected, found `end-of-line'"),
+        ),
+        (
+            "version ! 8.0",
+            false,
+            Some("comparison operator expected, found `! 8.0'"),
+        ),
+        (
+            "version > abc",
+            false,
+            Some("numeric argument expected, found `abc'"),
+        ),
+        (
+            "version > 8.x",
+            false,
+            Some("numeric argument expected, found `8.x'"),
+        ),
+        (
+            "version > 8.0 junk",
+            false,
+            Some("trailing garbage on line: ` junk'"),
+        ),
+        (
+            "version > 8.0.1",
+            false,
+            Some("trailing garbage on line: `.1'"),
+        ),
+        ("version > 8.", true, None),
+        ("version>=8.0", true, None),
+    ] {
+        let inputrc = format!(
+            "$if {condition}\nset show-all-if-ambiguous on\n$endif\nset completion-query-items 4242\n"
+        );
+        let bash = run_bash_readline_with_inputrc_file(b"abc\r", &inputrc);
+        let sushline = run_sushline_harness_with_inputrc(b"abc\r", &inputrc);
+        if condition == "completion-ignore-case > off " {
+            let gnu_diag = "equality comparison operator expected, found `> off '";
+            assert!(
+                bash.contains(gnu_diag),
+                "{condition:?}: bash output missing trailing-space diagnostic: {bash}"
+            );
+            assert!(
+                sushline.contains("equality comparison operator expected, found `> off'"),
+                "{condition:?}: sushline output: {sushline}"
+            );
+            let bash_lines: Vec<String> = bash
+                .lines()
+                .filter(|line| line.contains("equality comparison operator expected"))
+                .map(str::to_string)
+                .collect();
+            let sushline_lines: Vec<String> = sushline
+                .lines()
+                .filter(|line| line.contains("equality comparison operator expected"))
+                .map(str::to_string)
+                .collect();
+            if bash_lines != sushline_lines {
+                eprintln!(
+                    "GNU-vs-spec trailing-space diagnostic: bash={bash_lines:?} sushline={sushline_lines:?}"
+                );
+            }
+        } else if let Some(diag) = expected_diag {
+            for output in [&bash, &sushline] {
+                assert!(
+                    output.contains(diag),
+                    "{condition:?}: missing `{diag}` in {output}"
+                );
+            }
+        } else {
+            for output in [&bash, &sushline] {
+                assert!(
+                    !output.contains("readline:"),
+                    "{condition:?}: unexpected diagnostic in {output}"
+                );
+            }
+        }
+        assert_eq!(
+            accepted_line(&bash).as_deref(),
+            Some("abc"),
+            "{condition:?}: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline).as_deref(),
+            Some("abc"),
+            "{condition:?}: {sushline}"
+        );
+        let expected_show = if expected_on {
+            "set show-all-if-ambiguous on"
+        } else {
+            "set show-all-if-ambiguous off"
+        };
+        {
+            use readline::{BindQuery, Config, Editor, History, Terminal};
+            let mut line = Editor::new(Config::default(), Terminal::default(), History::new());
+            line.load_inputrc_str(&inputrc)
+                .expect("sushline inputrc applies");
+            let printed = line.bind_api().print(BindQuery::PrintVariablesReusable);
+            assert!(
+                printed.lines().any(|line| line == expected_show),
+                "{condition:?}: missing `{expected_show}` in {printed:?}"
+            );
+            assert!(
+                printed
+                    .lines()
+                    .any(|line| line == "set completion-query-items 4242"),
+                "{condition:?}: missing completion-query-items in {printed:?}"
+            );
+        }
+        {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("inputrc");
+            fs::write(&path, &inputrc).expect("write inputrc");
+            let mut command = CommandBuilder::new("bash");
+            command.args(["--noprofile", "--norc", "-i"]);
+            command.env("PS1", "READY>");
+            command.env("PROMPT_COMMAND", "");
+            command.env("HOME", dir.path().to_string_lossy().as_ref());
+            command.env("INPUTRC", path.to_string_lossy().as_ref());
+            command.env("LC_ALL", "C.UTF-8");
+            let script = "bind -v; printf 'IF_DIAG_DONE:%s\\n' ok\r";
+            let output = run_pty_steps_with_size_until(
+                command,
+                &[("READY>", script.as_bytes())],
+                PtySize {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                "IF_DIAG_DONE:ok",
+            );
+            assert!(
+                output.lines().any(|line| line == expected_show),
+                "{condition:?}: missing `{expected_show}` in bash bind -v: {output:?}"
+            );
+            assert!(
+                output
+                    .lines()
+                    .any(|line| line == "set completion-query-items 4242"),
+                "{condition:?}: missing completion-query-items in bash bind -v: {output:?}"
+            );
+        }
+    }
+}

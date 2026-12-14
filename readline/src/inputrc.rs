@@ -222,25 +222,27 @@ impl InputrcParser {
                     Some(name) if name.eq_ignore_ascii_case("if") => {
                         // Keep the separation before a variable operator and its raw RHS.
                         let raw_cond = &rest.trim_start()["if".len()..];
-                        let matched = if trailing_cr_garbage(raw_cond) {
-                            diagnostics.push(InputrcDiagnostic {
-                                path: path.map(Path::to_path_buf),
-                                line: line_no,
-                                variable: "if".to_string(),
-                                message: "trailing garbage on line".to_string(),
-                                directive_message: false,
-                            });
-                            false
-                        } else {
-                            eval_condition(
-                                raw_cond.trim(),
-                                ctx.config,
-                                ctx.keymap,
-                                ctx.variables,
-                                ctx.binding_map,
-                                self.readline_version.as_str(),
-                                std::env::var("TERM").ok().as_deref(),
-                            )
+                        let cond = trim_condition_spaces_tabs(raw_cond);
+                        let matched = match eval_condition_detailed(
+                            cond,
+                            ctx.config,
+                            ctx.keymap,
+                            ctx.variables,
+                            ctx.binding_map,
+                            self.readline_version.as_str(),
+                            std::env::var("TERM").ok().as_deref(),
+                        ) {
+                            Ok(matched) => matched,
+                            Err(message) => {
+                                diagnostics.push(InputrcDiagnostic {
+                                    path: path.map(Path::to_path_buf),
+                                    line: line_no,
+                                    variable: String::new(),
+                                    message,
+                                    directive_message: true,
+                                });
+                                false
+                            }
                         };
                         let parent = *ctx.active_stack.last().unwrap_or(&true);
                         ctx.condition_stack.push(matched);
@@ -353,12 +355,12 @@ impl InputrcParser {
     }
 }
 
-/// A CR at the end of an `$if` condition is trailing garbage, not part of
-/// the condition: GNU reports it and does not evaluate that condition.
-fn trailing_cr_garbage(condition: &str) -> bool {
-    condition
-        .trim_end_matches(|c: char| c.is_whitespace() && c != '\r')
-        .ends_with('\r')
+fn trim_condition_spaces_tabs(condition: &str) -> &str {
+    condition.trim_matches(|c| c == ' ' || c == '\t')
+}
+
+fn trim_start_spaces_tabs(condition: &str) -> &str {
+    condition.trim_start_matches([' ', '\t'])
 }
 
 fn split_inputrc_lines(source: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -700,6 +702,7 @@ fn canonical_editing_mode(value: &str) -> Option<&'static str> {
     }
 }
 
+#[cfg(test)]
 fn eval_condition(
     cond: &str,
     config: &Config,
@@ -709,86 +712,187 @@ fn eval_condition(
     readline_version: &str,
     terminal_name: Option<&str>,
 ) -> bool {
-    let cond = cond.trim();
-    if cond.eq_ignore_ascii_case(&config.application_name) {
-        return true;
-    }
-    // Legacy mode=/term= tests are compact assignments, not the general
-    // comparison grammar. Preserve leading RHS whitespace (an empty token),
-    // and ignore text after the first token, as the Bash-hosted fixtures do.
-    if let Some((name, rhs)) = cond.split_once('=')
-        && !rhs.starts_with('=')
-    {
-        let expected = rhs
-            .split(|c: char| c.is_ascii_whitespace())
-            .next()
-            .unwrap_or("");
-        if name.eq_ignore_ascii_case("mode") {
-            return match keymap.current_builtin() {
-                KeyMapName::ViCommand | KeyMapName::ViInsert => expected.eq_ignore_ascii_case("vi"),
-                KeyMapName::EmacsStandard | KeyMapName::EmacsMeta | KeyMapName::EmacsCtlx => {
-                    expected.eq_ignore_ascii_case("emacs")
-                }
-                _ => false,
-            };
-        }
-        if name.eq_ignore_ascii_case("term") {
-            return terminal_name.is_some_and(|value| {
-                let base = value.split_once('-').map_or(value, |(base, _)| base);
-                value.eq_ignore_ascii_case(expected) || base.eq_ignore_ascii_case(expected)
-            });
-        }
-    }
-    if let Some((op, lhs, rhs)) = parse_condition_comparison(cond) {
-        let name = lhs.trim().to_ascii_lowercase();
-        let expected = rhs.trim();
-        if name == "version" {
-            let ordering = compare_versions(readline_version, expected);
-            return comparison_matches(ordering, op);
-        }
-        // Variable tests require a separate name token, unlike mode=emacs.
-        // Values are strings, not
-        // inputrc `set` values: use only the first ASCII-whitespace-delimited
-        // RHS token, without unquoting or coercion.
-        if !lhs.ends_with(char::is_whitespace)
-            || !matches!(op, "=" | "==" | "!=")
-            || !is_known_set_variable(&name)
-        {
-            return false;
-        }
-        let expected = expected.split_ascii_whitespace().next().unwrap_or("");
-        let value = match name.as_str() {
-            "editing-mode" => Some(match keymap.current_builtin() {
-                KeyMapName::ViCommand | KeyMapName::ViInsert => "vi",
-                _ => "emacs",
-            }),
-            "keymap" => Some(match binding_map {
-                KeyMapName::EmacsStandard | KeyMapName::Emacs => "emacs",
-                KeyMapName::ViCommand | KeyMapName::Vi => "vi",
-                map => map.as_str(),
-            }),
-            _ => variables.get(&name).map(String::as_str),
-        };
-        return value.is_some_and(|value| {
-            let matched = value.eq_ignore_ascii_case(expected);
-            if op == "!=" { !matched } else { matched }
-        });
-    }
-    false
+    eval_condition_detailed(
+        cond,
+        config,
+        keymap,
+        variables,
+        binding_map,
+        readline_version,
+        terminal_name,
+    )
+    .unwrap_or(false)
 }
 
-fn parse_condition_comparison(cond: &str) -> Option<(&str, &str, &str)> {
-    // Split at the first operator, never at a higher-priority operator in
-    // the raw value (for example `comment-begin = a!=b`). Preserve whitespace
-    // on the left so variable tests can require a separate name token.
-    let index = cond.find(['<', '>', '=', '!'])?;
-    let (lhs, rest) = cond.split_at(index);
-    for op in ["<=", ">=", "==", "!=", "<", ">", "="] {
-        if let Some(rhs) = rest.strip_prefix(op) {
-            return Some((op, lhs, rhs.trim()));
-        }
+fn eval_condition_detailed(
+    cond: &str,
+    config: &Config,
+    keymap: &KeyMap,
+    variables: &Variables,
+    binding_map: &KeyMapName,
+    readline_version: &str,
+    terminal_name: Option<&str>,
+) -> Result<bool, String> {
+    if cond.eq_ignore_ascii_case(&config.application_name) {
+        return Ok(true);
     }
-    None
+    if cond
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mode="))
+    {
+        let remainder = &cond[5..];
+        let token = remainder.split([' ', '\t']).next().unwrap_or("");
+        let matched = match keymap.current_builtin() {
+            KeyMapName::ViCommand | KeyMapName::ViInsert => token.eq_ignore_ascii_case("vi"),
+            KeyMapName::EmacsStandard | KeyMapName::EmacsMeta | KeyMapName::EmacsCtlx => {
+                token.eq_ignore_ascii_case("emacs")
+            }
+            _ => false,
+        };
+        return Ok(matched);
+    }
+    if cond
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("term="))
+    {
+        let arg = &cond[5..];
+        let matched = terminal_name.is_some_and(|value| {
+            let base = value.split_once('-').map_or(value, |(base, _)| base);
+            value.eq_ignore_ascii_case(arg) || base.eq_ignore_ascii_case(arg)
+        });
+        return Ok(matched);
+    }
+    let (name_end, remainder) = match split_condition_name(cond) {
+        Some((name_end, remainder)) => (name_end, remainder),
+        None => (cond.len(), ""),
+    };
+    let name = &cond[..name_end];
+    if name.eq_ignore_ascii_case("version") {
+        return eval_version_condition(remainder, readline_version);
+    }
+    eval_variable_condition(cond, keymap, variables, binding_map)
+}
+
+fn split_condition_name(cond: &str) -> Option<(usize, &str)> {
+    let index = cond.find([' ', '\t', '<', '>', '=', '!'])?;
+    Some((index, &cond[index..]))
+}
+
+fn eval_version_condition(remainder: &str, readline_version: &str) -> Result<bool, String> {
+    let rest = trim_start_spaces_tabs(remainder);
+    if rest.is_empty() {
+        return Err("comparison operator expected, found `end-of-line'".to_string());
+    }
+    let op = if rest.starts_with("<=") {
+        "<="
+    } else if rest.starts_with(">=") {
+        ">="
+    } else if rest.starts_with("==") {
+        "=="
+    } else if rest.starts_with("!=") {
+        "!="
+    } else if rest.starts_with('<') {
+        "<"
+    } else if rest.starts_with('>') {
+        ">"
+    } else if rest.starts_with('=') {
+        "="
+    } else {
+        return Err(format!("comparison operator expected, found `{rest}'"));
+    };
+    let arg = trim_start_spaces_tabs(&rest[op.len()..]);
+    if arg.is_empty() || !arg.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return Err(format!("numeric argument expected, found `{arg}'"));
+    }
+    let major_len = arg.bytes().take_while(u8::is_ascii_digit).count();
+    let major: u64 = arg[..major_len].parse().unwrap_or(0);
+    let mut leftover = &arg[major_len..];
+    let minor: u64;
+    if leftover.starts_with('.') {
+        let after = &leftover[1..];
+        if after.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            let minor_len = after.bytes().take_while(u8::is_ascii_digit).count();
+            minor = after[..minor_len].parse().unwrap_or(0);
+            leftover = &after[minor_len..];
+        } else if after.chars().all(|c| c == ' ' || c == '\t') {
+            minor = 0;
+            leftover = after;
+        } else {
+            return Err(format!("numeric argument expected, found `{arg}'"));
+        }
+    } else {
+        minor = 0;
+    }
+    if leftover.chars().any(|c| c != ' ' && c != '\t') {
+        return Err(format!("trailing garbage on line: `{leftover}'"));
+    }
+    let (want_major, want_minor) = parse_two_component_version(readline_version);
+    let ordering = (want_major, want_minor).cmp(&(major, minor));
+    Ok(comparison_matches(ordering, op))
+}
+
+fn parse_two_component_version(value: &str) -> (u64, u64) {
+    let mut parts = value.split('.');
+    let major = parts
+        .next()
+        .and_then(|part| part.parse::<u64>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|part| part.parse::<u64>().ok())
+        .unwrap_or(0);
+    (major, minor)
+}
+
+fn eval_variable_condition(
+    cond: &str,
+    keymap: &KeyMap,
+    variables: &Variables,
+    binding_map: &KeyMapName,
+) -> Result<bool, String> {
+    let name_end = cond.find([' ', '\t']).unwrap_or(cond.len());
+    let name = &cond[..name_end];
+    let remainder = &cond[name_end..];
+    let lower = name.to_ascii_lowercase();
+    if !is_known_set_variable(&lower) {
+        return Ok(false);
+    }
+    let rest = trim_start_spaces_tabs(remainder);
+    if rest.is_empty() {
+        return Err("equality comparison operator expected, found `end-of-line'".to_string());
+    }
+    let (op, after) = if let Some(after) = rest.strip_prefix("==") {
+        ("==", after)
+    } else if let Some(after) = rest.strip_prefix("!=") {
+        ("!=", after)
+    } else if let Some(after) = rest.strip_prefix('=') {
+        ("=", after)
+    } else {
+        return Err(format!(
+            "equality comparison operator expected, found `{rest}'"
+        ));
+    };
+    let arg = trim_start_spaces_tabs(after);
+    if arg.is_empty() {
+        return Err("argument expected, found `'".to_string());
+    }
+    let token = arg.split([' ', '\t']).next().unwrap_or("");
+    let value = match lower.as_str() {
+        "editing-mode" => Some(match keymap.current_builtin() {
+            KeyMapName::ViCommand | KeyMapName::ViInsert => "vi",
+            _ => "emacs",
+        }),
+        "keymap" => Some(match binding_map {
+            KeyMapName::EmacsStandard | KeyMapName::Emacs => "emacs",
+            KeyMapName::ViCommand | KeyMapName::Vi => "vi",
+            map => map.as_str(),
+        }),
+        _ => variables.get(&lower).map(String::as_str),
+    };
+    Ok(value.is_some_and(|value| {
+        let matched = value.eq_ignore_ascii_case(token);
+        if op == "!=" { !matched } else { matched }
+    }))
 }
 
 fn comparison_matches(ordering: std::cmp::Ordering, op: &str) -> bool {
@@ -801,29 +905,6 @@ fn comparison_matches(ordering: std::cmp::Ordering, op: &str) -> bool {
         "!=" => !ordering.is_eq(),
         _ => false,
     }
-}
-
-fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
-    let parse = |value: &str| {
-        value
-            .split('.')
-            .map(|part| part.parse::<u32>().unwrap_or(0))
-            .collect::<Vec<_>>()
-    };
-    let left = parse(left);
-    let right = parse(right);
-    let len = left.len().max(right.len());
-    for idx in 0..len {
-        match left
-            .get(idx)
-            .unwrap_or(&0)
-            .cmp(right.get(idx).unwrap_or(&0))
-        {
-            std::cmp::Ordering::Equal => {}
-            ordering => return ordering,
-        }
-    }
-    std::cmp::Ordering::Equal
 }
 
 fn expand_include_path(path: &str) -> Option<PathBuf> {

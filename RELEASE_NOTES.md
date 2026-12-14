@@ -6,3 +6,4 @@
 - Binding specs and `bind` name queries now resolve function names case-insensitively like GNU, including its alias names.
 - `bind -v` and `bind -V` now report the same canonical keymap name GNU reports after `set keymap` aliases and with `-m`.
 - `bind` specs with invalid variable values now report the error GNU reports instead of being silently ignored.
+- `bind -f` now reports GNU's diagnostics for malformed `$if` conditions and matches GNU's `term`/`version` condition rules.

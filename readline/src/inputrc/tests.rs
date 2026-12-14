@@ -2036,7 +2036,7 @@ fn legacy_conditions_preserve_rhs_spacing_and_fold_ascii_case() {
     for (condition, expected) in [
         ("term=XTERM-256-COLOR", true),
         ("term= xterm", false),
-        ("term=xterm trailing", true),
+        ("term=xterm trailing", false),
         ("mode= emacs", false),
         ("mode=emacs trailing", true),
     ] {
@@ -2205,7 +2205,7 @@ fn crlf_conditional_directives_report_diagnostics_and_apply_gnu_bindings() {
             "\r\n",
             "\n",
             "\n",
-            &[(1, "if", "trailing garbage on line")],
+            &[(1, "", "trailing garbage on line: `\r'")],
             KeyBinding::Command(EditCommand::EndOfLine),
             KeyBinding::Macro(b"Z".to_vec()),
         ),
@@ -2233,7 +2233,7 @@ fn crlf_conditional_directives_report_diagnostics_and_apply_gnu_bindings() {
             "\r\n",
             "\r\n",
             &[
-                (1, "if", "trailing garbage on line"),
+                (1, "", "trailing garbage on line: `\r'"),
                 (3, "else\r", "unknown parser directive"),
                 (5, "endif\r", "unknown parser directive"),
             ],
@@ -2478,4 +2478,278 @@ fn top_level_unclosed_if_is_recovered_at_eof() {
         keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
         Some(&KeyBinding::Macro(b"C".to_vec()))
     );
+}
+
+#[test]
+fn if_variable_conditions_report_gnu_diagnostics() {
+    let config = Config::default();
+    let keymap = KeyMap::emacs_default();
+    let mut variables = Variables::default_for_config(&config);
+    variables.insert("completion-ignore-case".into(), "off".into());
+    for (condition, expected_message) in [
+        (
+            "completion-ignore-case",
+            "equality comparison operator expected, found `end-of-line'",
+        ),
+        (
+            "completion-ignore-case > off",
+            "equality comparison operator expected, found `> off'",
+        ),
+        ("completion-ignore-case !=", "argument expected, found `'"),
+        ("completion-ignore-case = ", "argument expected, found `'"),
+    ] {
+        assert!(
+            !eval_condition(
+                condition,
+                &config,
+                &keymap,
+                &variables,
+                &KeyMapName::EmacsStandard,
+                "8.3",
+                None,
+            ),
+            "{condition}"
+        );
+        let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        variables.insert("completion-ignore-case".into(), "off".into());
+        let reported = InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+        assert_eq!(reported.len(), 1, "{condition}: {reported:?}");
+        assert_eq!(reported[0].line, 1);
+        assert_eq!(reported[0].variable, "");
+        assert_eq!(reported[0].message, expected_message);
+        assert!(reported[0].directive_message);
+        assert_eq!(variables["show-all-if-ambiguous"], "off");
+    }
+}
+
+#[test]
+fn if_variable_attached_arg_is_true_and_unknown_operator_is_silent() {
+    let config = Config::default();
+    let keymap = KeyMap::emacs_default();
+    let mut variables = Variables::default_for_config(&config);
+    variables.insert("completion-ignore-case".into(), "off".into());
+    assert!(eval_condition(
+        "completion-ignore-case =off",
+        &config,
+        &keymap,
+        &variables,
+        &KeyMapName::EmacsStandard,
+        "8.3",
+        None,
+    ));
+    let inputrc = "$if completion-ignore-case =off\nset show-all-if-ambiguous on\n$endif\n";
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = Variables::default_for_config(&config);
+    variables.insert("completion-ignore-case".into(), "off".into());
+    let reported = InputrcParser::new()
+        .parse_str(inputrc, &config, &mut keymap, &mut variables)
+        .unwrap();
+    assert!(reported.is_empty(), "{reported:?}");
+    assert_eq!(variables["show-all-if-ambiguous"], "on");
+    assert!(!eval_condition(
+        "nosuchvar > x",
+        &config,
+        &keymap,
+        &variables,
+        &KeyMapName::EmacsStandard,
+        "8.3",
+        None,
+    ));
+    let inputrc = "$if nosuchvar > x\nset show-all-if-ambiguous on\n$endif\n";
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = Variables::default_for_config(&config);
+    let reported = InputrcParser::new()
+        .parse_str(inputrc, &config, &mut keymap, &mut variables)
+        .unwrap();
+    assert!(reported.is_empty(), "{reported:?}");
+    assert_eq!(variables["show-all-if-ambiguous"], "off");
+}
+
+#[test]
+fn if_version_conditions_report_gnu_diagnostics() {
+    let config = Config::default();
+    let keymap = KeyMap::emacs_default();
+    let variables = Variables::default_for_config(&config);
+    for (condition, expected_message) in [
+        (
+            "version",
+            "comparison operator expected, found `end-of-line'",
+        ),
+        (
+            "version ! 8.0",
+            "comparison operator expected, found `! 8.0'",
+        ),
+        ("version > abc", "numeric argument expected, found `abc'"),
+        ("version > 8.x", "numeric argument expected, found `8.x'"),
+        ("version > 8.0 junk", "trailing garbage on line: ` junk'"),
+        ("version > 8.0.1", "trailing garbage on line: `.1'"),
+    ] {
+        assert!(
+            !eval_condition(
+                condition,
+                &config,
+                &keymap,
+                &variables,
+                &KeyMapName::EmacsStandard,
+                "8.3",
+                None,
+            ),
+            "{condition}"
+        );
+        let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        let reported = InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+        assert_eq!(reported.len(), 1, "{condition}: {reported:?}");
+        assert_eq!(reported[0].variable, "");
+        assert_eq!(reported[0].message, expected_message);
+        assert!(reported[0].directive_message);
+    }
+    for condition in [
+        "version >= 8.",
+        "version >= 08.0",
+        "version > 8.",
+        "version>=8.0",
+    ] {
+        assert!(
+            eval_condition(
+                condition,
+                &config,
+                &keymap,
+                &variables,
+                &KeyMapName::EmacsStandard,
+                "8.3",
+                None,
+            ),
+            "{condition}"
+        );
+        let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        let reported = InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+        assert!(reported.is_empty(), "{condition}: {reported:?}");
+        assert_eq!(variables["show-all-if-ambiguous"], "on");
+    }
+}
+
+#[test]
+fn if_general_term_forms_never_match_like_gnu() {
+    let config = Config::default();
+    let keymap = KeyMap::emacs_default();
+    let variables = Variables::default_for_config(&config);
+    for (condition, expected) in [
+        ("term = xterm", false),
+        ("term > xterm", false),
+        ("term xterm", false),
+        ("term  xterm", false),
+        ("term =xterm", false),
+        ("term >xterm", false),
+        ("term == xterm", false),
+        ("term >= xterm", false),
+        ("term < xterm", false),
+        ("term <> xterm", false),
+        ("term\t=\txterm", false),
+        ("term> xterm", false),
+        ("term", false),
+        ("term =", false),
+        ("term = xterm junk", false),
+        ("term ", false),
+    ] {
+        assert_eq!(
+            eval_condition(
+                condition,
+                &config,
+                &keymap,
+                &variables,
+                &KeyMapName::EmacsStandard,
+                "8.3",
+                Some("xterm-256-color"),
+            ),
+            expected,
+            "{condition:?}"
+        );
+        // parse_str reads TERM from the process environment, so only the
+        // absence of a diagnostic is asserted here; the branch itself is
+        // covered by the direct eval_condition above with an injected TERM.
+        let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        let reported = InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+        assert!(reported.is_empty(), "{condition:?}: {reported:?}");
+    }
+    for condition in ["term = xterm", "term=xterm", "term> xterm"] {
+        assert!(!eval_condition(
+            condition,
+            &config,
+            &keymap,
+            &variables,
+            &KeyMapName::EmacsStandard,
+            "8.3",
+            None,
+        ));
+    }
+}
+
+#[test]
+fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
+    let config = Config::default();
+    let keymap = KeyMap::emacs_default();
+    let variables = Variables::default_for_config(&config);
+    for condition in [
+        "completion-ignore-case = off\r",
+        "term=xterm\r",
+        "mode=emacs\r",
+        "sushline\r",
+    ] {
+        assert!(
+            !eval_condition(
+                condition,
+                &config,
+                &keymap,
+                &variables,
+                &KeyMapName::EmacsStandard,
+                "8.3",
+                Some("xterm-256-color"),
+            ),
+            "{condition:?}"
+        );
+        let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        variables.insert("completion-ignore-case".into(), "off".into());
+        let reported = InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+        assert!(reported.is_empty(), "{condition:?}: {reported:?}");
+    }
+    let condition = "version > 8.0\r";
+    assert!(!eval_condition(
+        condition,
+        &config,
+        &keymap,
+        &variables,
+        &KeyMapName::EmacsStandard,
+        "8.3",
+        None,
+    ));
+    let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = Variables::default_for_config(&config);
+    let reported = InputrcParser::new()
+        .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+        .unwrap();
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert_eq!(reported[0].variable, "");
+    assert_eq!(reported[0].message, "trailing garbage on line: `\r'");
+    assert!(reported[0].directive_message);
 }

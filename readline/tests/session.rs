@@ -6194,6 +6194,41 @@ fn read_deadline_hook_does_not_enter_completion_pager() {
 }
 
 #[test]
+fn read_deadline_hook_suppressed_paging_leaves_no_blank_row() {
+    // Narrow the listing so four candidates need four rows while the
+    // two-row terminal pages after one: at the read deadline the pager is
+    // suppressed, so no listing row may move the cursor below the line.
+    let mut editor = deadline_listing_editor(2);
+    editor.load_inputrc_str("set page-completions on").unwrap();
+    editor
+        .load_inputrc_str("set completion-display-width 10")
+        .unwrap();
+    let mut hooks = DeadlineListingHooks {
+        names: &["alpha", "apricot", "avocado", "almond"],
+        display_text: None,
+        edit_draft: false,
+        complete_calls: 0,
+        display_calls: 0,
+    };
+    assert_eq!(
+        editor
+            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .unwrap(),
+        ReadlineResult::TimedOut
+    );
+    assert_eq!((hooks.complete_calls, hooks.display_calls), (1, 1));
+    let output = &editor.terminal().out;
+    assert!(
+        !output.contains("alpha")
+            && !output.contains("apricot")
+            && !output.contains("--More--")
+            && !output.contains("Display all"),
+        "{output:?}"
+    );
+    assert_eq!(output, "timed> a\r\n");
+}
+
+#[test]
 fn blocking_char_count_read_accepts_three_multibyte_chars_and_keeps_batch_tail() {
     let line = "あいう".as_bytes().to_vec();
     assert_eq!(line.len(), 9);

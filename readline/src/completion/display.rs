@@ -438,7 +438,6 @@ where
             .get("completion-query-items")
             .and_then(|value| value.parse::<isize>().ok())
             .unwrap_or(100);
-        self.move_below_rendered_line(state)?;
         if confirm_many
             && query_items > 0
             && response.candidates.len() > 1
@@ -451,6 +450,7 @@ where
             if state.input.read_deadline_hook {
                 return Ok(edited);
             }
+            self.move_below_rendered_line(state)?;
             let filenames = response.options.filenames.then(|| {
                 Box::new(PendingFilenameDisplay {
                     response: response.clone(),
@@ -460,7 +460,7 @@ where
             state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
             self.show_completion_display(state)?;
         } else {
-            self.show_completion_items(state, display_items, terminal_width)?;
+            self.show_completion_items(state, display_items, terminal_width, true)?;
         }
         Ok(edited)
     }
@@ -517,6 +517,7 @@ where
                         state,
                         CompletionDisplayItems::new(&items),
                         self.completion_display_width(state),
+                        false,
                     )
                 }
                 _ => {
@@ -541,7 +542,7 @@ where
                     }
                 };
                 self.clear_more_prompt(state)?;
-                self.show_completion_page(state, remaining, rows)
+                self.show_completion_page(state, remaining, rows, false)
             }
         }
     }
@@ -580,6 +581,7 @@ where
         state: &mut EditorState,
         items: CompletionDisplayItems<'_>,
         width: usize,
+        move_below: bool,
     ) -> Result<(), ReadlineError> {
         let lines = items.format(
             width,
@@ -591,7 +593,7 @@ where
         } else {
             lines.len()
         };
-        self.show_completion_page(state, lines.into_iter(), rows)
+        self.show_completion_page(state, lines.into_iter(), rows, move_below)
     }
 
     fn completion_page_rows(&self, state: &EditorState) -> usize {
@@ -603,6 +605,7 @@ where
         state: &mut EditorState,
         mut lines: std::vec::IntoIter<String>,
         rows: usize,
+        move_below: bool,
     ) -> Result<(), ReadlineError> {
         if lines.len() > rows {
             // A pager requires another byte from the terminal. At the read
@@ -611,6 +614,9 @@ where
             if state.input.read_deadline_hook {
                 return Ok(());
             }
+            if move_below {
+                self.move_below_rendered_line(state)?;
+            }
             let page = lines.by_ref().take(rows).collect();
             state.completion.display = Some(CompletionDisplay::More {
                 page,
@@ -618,6 +624,9 @@ where
             });
             self.show_completion_display(state)?;
         } else {
+            if move_below {
+                self.move_below_rendered_line(state)?;
+            }
             self.write_completion_rows(state, lines.as_slice())?;
             // The final candidate ended with a newline; redraw from there.
             Self::reset_display_frame(state);

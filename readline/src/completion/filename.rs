@@ -1269,11 +1269,13 @@ pub(super) fn filename_ls_color_code(
         }
         // Pinned GNU Readline 8.3 p6 defaults only these measured target
         // classes; other explicitly empty class values stay empty (executable
-        // targets resolved above).
+        // targets resolved above). A host-PTY probe pins `01;35` for socket
+        // targets with an absent `so` entry, matching the direct default.
         return color.or_else(|| match target_kind {
             "di" => Some("01;34".to_string()),
             "ex" => Some("01;32".to_string()),
             "pi" => Some("33".to_string()),
+            "so" => Some("01;35".to_string()),
             "cd" | "bd" => Some("01;33".to_string()),
             _ => None,
         });
@@ -2779,7 +2781,7 @@ mod tests {
     #[test]
     fn annotated_symlink_targets_use_measured_default_colors() {
         use CompletionFileKind::SymlinkWithTarget;
-        use SymlinkTargetKind::{BlockDevice, Directory, RegularFile};
+        use SymlinkTargetKind::{BlockDevice, Directory, Missing, RegularFile, Socket};
 
         let name = b"virtual-link";
         let color = |kind, spec| {
@@ -2800,6 +2802,14 @@ mod tests {
         assert_eq!(
             color(block_device, "ln=target:bd=32").as_deref(),
             Some("32")
+        );
+
+        let socket = SymlinkWithTarget { target: Socket };
+        assert_eq!(color(socket, "ln=target").as_deref(), Some("01;35"));
+        assert_eq!(color(socket, "ln=target:so=").as_deref(), Some(""));
+        assert_eq!(
+            color(SymlinkWithTarget { target: Missing }, "ln=target",),
+            None
         );
 
         assert_eq!(
@@ -3009,10 +3019,14 @@ mod tests {
             ("match-dir", "ln=target", Some("01;34")),
             ("match-exec", "ln=target", Some("01;32")),
             ("match-fifo", "ln=target", Some("33")),
+            ("match-socket", "ln=target", Some("01;35")),
             ("match-char", "ln=target", Some("01;33")),
             ("match-dir", "ln=target:di=", Some("")),
             ("match-exec", "ln=target:ex=", None),
             ("match-fifo", "ln=target:pi=", Some("")),
+            ("match-socket", "ln=target:so=", Some("")),
+            ("match-socket", "ln=target:so=0", Some("0")),
+            ("match-socket", "ln=target:so=00", Some("00")),
             ("match-char", "ln=target:cd=", Some("")),
             ("match-file", "ln=target", None),
         ] {

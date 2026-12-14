@@ -1,1 +1,2 @@
 - Colored file listings now match GNU for hard-linked symlinks that resolve to regular files, for hard-linked executables with an inactive executable color, and for non-executable set-ID files with an inactive set-ID color.
+- Symlink listings now use the same built-in socket color as GNU when the socket class is not configured.

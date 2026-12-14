@@ -11713,6 +11713,146 @@ fn bash_readline_and_sushline_color_ln_target_special_files() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_color_ln_target_absent_socket_builtin() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::net::UnixListener;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("Absent-class ln=target colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let char_device = std::path::Path::new("/dev/null");
+    if !fs::symlink_metadata(char_device)
+        .is_ok_and(|metadata| metadata.file_type().is_char_device())
+    {
+        eprintln!("Skipping character-device target: /dev/null is not a character device");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("target-exec"), b"").expect("write target");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            dir.path().join("target-exec"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("chmod target");
+    }
+    fs::write(dir.path().join("target-file"), b"").expect("write target");
+    let fifo_target = dir.path().join("target-fifo");
+    let fifo_c = CString::new(fifo_target.as_os_str().as_bytes()).expect("fifo path");
+    // SAFETY: the path is a NUL-terminated temporary fixture path and the
+    // mode is a valid permission mask; the FIFO is removed with the tempdir.
+    assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+    let socket_target = dir.path().join("target-socket");
+    let _listener = UnixListener::bind(&socket_target).expect("bind socket target");
+
+    for (target, name) in [
+        ("target-exec", "match-exec"),
+        ("target-file", "match-file"),
+        (fifo_target.to_str().expect("utf-8 fixture"), "match-fifo"),
+        (socket_target.to_str().expect("utf-8 fixture"), "match-sock"),
+        ("/dev/null", "match-char"),
+    ] {
+        std::os::unix::fs::symlink(target, dir.path().join(name)).expect("create target symlink");
+    }
+
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let listing_prompt = format!("{READY_PROMPT}{}/match-", dir.path().display());
+    let expected_line = format!("{}/match-", dir.path().display());
+    let inputrc =
+        "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
+    let env = [("LS_COLORS", "ln=target")];
+    let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
+    let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
+    let expected_rows = vec![vec![
+        "match-char@".to_owned(),
+        "match-exec@".to_owned(),
+        "match-fifo@".to_owned(),
+        "match-file@".to_owned(),
+        "match-sock@".to_owned(),
+    ]];
+
+    fn assert_colored_marker_outside(output: &str, name: &str, code: &str) {
+        let colored = format!("\x1b[{code}m{name}\x1b[0m");
+        let after = output
+            .split_once(&colored)
+            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
+            .1;
+        assert!(
+            after
+                .strip_prefix("\x1b[K")
+                .unwrap_or(after)
+                .starts_with('@'),
+            "the symlink marker must follow the reset, outside colored text: {output:?}"
+        );
+        assert!(
+            !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
+            "the symlink marker must not be colored: {output:?}"
+        );
+    }
+
+    fn assert_unstyled(output: &str, name: &str) {
+        // The listing ends every row with a reset; a styled row opens an SGR
+        // span immediately before the name, while an unstyled row carries no
+        // SGR prefix at all.
+        let needle = format!("{name}\x1b[0m");
+        assert!(
+            output.contains(&needle),
+            "missing unstyled {name:?} row in {output:?}"
+        );
+        let mut rest = output;
+        let mut plain = false;
+        while let Some(pos) = rest.find(needle.as_str()) {
+            let before = &rest[..pos];
+            let styled = before.rfind('\x1b').is_some_and(|esc| {
+                let tail = &before[esc..];
+                tail.starts_with("\x1b[")
+                    && tail[2..].strip_suffix('m').is_some_and(|params| {
+                        params.chars().all(|c| c.is_ascii_digit() || c == ';')
+                    })
+            });
+            plain |= !styled;
+            rest = &rest[pos + needle.len()..];
+        }
+        assert!(plain, "no unstyled {name:?} row in {output:?}");
+    }
+
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert_eq!(
+            visible_completion_listing_tokens(output, &listing_prompt, 80),
+            expected_rows,
+            "absent-class ln=target listing for {implementation}: {output:?}"
+        );
+        for (name, code) in [
+            ("match-exec", "01;32"),
+            ("match-fifo", "33"),
+            ("match-sock", "01;35"),
+            ("match-char", "01;33"),
+        ] {
+            assert_colored_marker_outside(output, name, code);
+        }
+        assert_unstyled(output, "match-file");
+        assert_eq!(
+            accepted_line(output),
+            Some(expected_line.clone()),
+            "accepted line for {implementation}: {output:?}"
+        );
+    }
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "absent-class ln=target accepted line differs\nBash: {bash:?}\nSushline: {sushline:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
     use std::os::unix::fs::symlink;
 

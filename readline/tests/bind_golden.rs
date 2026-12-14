@@ -421,11 +421,10 @@ fn bind_macro_and_application_print_order_matches_gnu_readline_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
+    bind.apply_builtin_args(&[r#""\C-h": "AB""#, r#""\C-?": "CD""#, r#""\ea": "EF""#])
+        .unwrap();
     let sushline = bind
         .apply_builtin_args(&[
-            r#""\C-h": "AB""#,
-            r#""\C-?": "CD""#,
-            r#""\ea": "EF""#,
             "-x",
             r#""\C-h": echo a"#,
             "-x",
@@ -842,26 +841,40 @@ bind -m emacs -r '\C-xa'; bind -m emacs-ctlx -s
     let mut line = editor();
     let mut bind = line.bind_api();
     let mut rust = String::new();
-    for args in [
-        vec!["-m", "emacs-meta", r#""a": "META""#, "-m", "emacs", "-s"],
-        vec!["-m", "emacs", r#""\ea": "ROOT""#, "-m", "emacs-meta", "-s"],
-        vec!["-m", "emacs-meta", "-r", "a", "-m", "emacs", "-s"],
-        vec!["-m", "emacs-meta", "-u", "abort"],
-        vec!["-m", "emacs-meta", r#""\C-xa": abort"#, "-q", "abort"],
+    for batch in [
         vec![
-            "-m",
-            "emacs",
-            "-r",
-            r#""\e\C-xa""#,
-            "-m",
-            "emacs-meta",
-            "-q",
-            "abort",
+            vec!["-m", "emacs-meta", r#""a": "META""#],
+            vec!["-m", "emacs", "-s"],
         ],
-        vec!["-m", "emacs-ctlx", r#""a": "CTLX""#, "-m", "emacs", "-s"],
-        vec!["-m", "emacs", "-r", r#""\C-xa""#, "-m", "emacs-ctlx", "-s"],
+        vec![
+            vec!["-m", "emacs", r#""\ea": "ROOT""#],
+            vec!["-m", "emacs-meta", "-s"],
+        ],
+        vec![
+            vec!["-m", "emacs-meta", "-r", "a"],
+            vec!["-m", "emacs", "-s"],
+        ],
+        vec![vec!["-m", "emacs-meta", "-u", "abort"]],
+        vec![
+            vec!["-m", "emacs-meta", r#""\C-xa": abort"#],
+            vec!["-m", "emacs-meta", "-q", "abort"],
+        ],
+        vec![
+            vec!["-m", "emacs", "-r", r#""\e\C-xa""#],
+            vec!["-m", "emacs-meta", "-q", "abort"],
+        ],
+        vec![
+            vec!["-m", "emacs-ctlx", r#""a": "CTLX""#],
+            vec!["-m", "emacs", "-s"],
+        ],
+        vec![
+            vec!["-m", "emacs", "-r", r#""\C-xa""#],
+            vec!["-m", "emacs-ctlx", "-s"],
+        ],
     ] {
-        rust.push_str(&bind.apply_builtin_args(&args).unwrap());
+        for args in batch {
+            rust.push_str(&bind.apply_builtin_args(&args).unwrap());
+        }
     }
     assert_eq!(rust, String::from_utf8_lossy(&bash.stdout));
 }
@@ -907,7 +920,9 @@ fn bind_nonreusable_macro_rendering_matches_bash_for_escaped_keys_and_payloads()
     }
     let nonreusable = bind.apply_builtin_args(&["-m", "emacs", "-S"]).unwrap();
     let reusable = bind.apply_builtin_args(&["-m", "emacs", "-s"]).unwrap();
-    bind.apply_builtin_args(&["-m", "emacs-standard", root, "-m", "emacs-meta", child])
+    bind.apply_builtin_args(&["-m", "emacs-standard", root])
+        .unwrap();
+    bind.apply_builtin_args(&["-m", "emacs-meta", child])
         .unwrap();
     let submap_nonreusable = bind
         .apply_builtin_args(&["-m", "emacs-meta", "-S"])
@@ -944,10 +959,11 @@ fn bind_emacs_submap_root_fallback_macro_is_printed_as_empty_sequence_like_bash(
             String::from_utf8_lossy(&bash.stderr)
         );
         let mut line = editor();
-        let rust = line
-            .bind_api()
-            .apply_builtin_args(&["-m", "emacs-standard", &root, "-m", map, child, "-s"])
+        let mut bind = line.bind_api();
+        bind.apply_builtin_args(&["-m", "emacs-standard", &root])
             .unwrap();
+        bind.apply_builtin_args(&["-m", map, child]).unwrap();
+        let rust = bind.apply_builtin_args(&["-m", map, "-s"]).unwrap();
         let bash = String::from_utf8_lossy(&bash.stdout);
         assert!(bash.contains("\"\": \"ROOT\"\n"));
         assert_eq!(rust, bash, "{map}");
@@ -1023,8 +1039,10 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
         );
         let mut line = editor();
         let mut bind = line.bind_api();
+        bind.apply_builtin_args(&["-m", map, "-u", "abort"])
+            .unwrap();
         let mut rust = bind
-            .apply_builtin_args(&["-m", map, "-u", "abort", "-q", "abort"])
+            .apply_builtin_args(&["-m", map, "-q", "abort"])
             .unwrap();
         let printed = bind.print(BindQuery::PrintFunctions);
         rust.push_str(
@@ -1036,4 +1054,154 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
         rust.push('\n');
         assert_eq!(rust, String::from_utf8_lossy(&bash.stdout), "{map}");
     }
+}
+
+#[test]
+fn bind_p_filtered_matches_gnu_readline_oracle() {
+    for operands in [
+        vec!["abort"],
+        vec!["self-insert", "abort"],
+        vec!["nosuchfunc"],
+        vec!["abort", "abort"],
+    ] {
+        let bash_args = vec!["--noprofile", "--norc", "-i", "-c"];
+        let mut script = String::from("bind -p");
+        for name in &operands {
+            script.push(' ');
+            script.push_str(name);
+        }
+        let output = bash_oracle_command()
+            .args({
+                let mut v = bash_args.clone();
+                v.push(&script);
+                v
+            })
+            .output()
+            .expect("bash must be available for bind oracle tests");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bash = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        let mut sush_args = vec!["-p"];
+        sush_args.extend(operands.iter().copied());
+        let sushline = bind.apply_builtin_args(&sush_args).unwrap();
+        assert_eq!(sushline, bash, "operands {operands:?}");
+    }
+}
+
+#[test]
+fn bind_cap_p_filtered_matches_gnu_readline_oracle() {
+    for operands in [
+        vec!["abort"],
+        vec!["self-insert", "abort"],
+        vec!["nosuchfunc"],
+        vec!["abort", "abort"],
+    ] {
+        let mut script = String::from("bind -P");
+        for name in &operands {
+            script.push(' ');
+            script.push_str(name);
+        }
+        let output = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-i", "-c", &script])
+            .output()
+            .expect("bash must be available for bind oracle tests");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bash = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        let mut sush_args = vec!["-P"];
+        sush_args.extend(operands.iter().copied());
+        let sushline = bind.apply_builtin_args(&sush_args).unwrap();
+        assert_eq!(sushline, bash, "operands {operands:?}");
+    }
+}
+
+#[test]
+fn bind_vi_insert_filtered_matches_gnu_readline_oracle() {
+    for query in ["-p abort", "-P abort"] {
+        let script = format!("bind -m vi-insert {query}");
+        let output = bash_oracle_command()
+            .args(["--noprofile", "--norc", "-i", "-c", &script])
+            .output()
+            .expect("bash must be available for bind oracle tests");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bash = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        bind.apply_builtin_args(&["-m", "vi-insert"]).unwrap();
+        let parts: Vec<&str> = query.split_whitespace().collect();
+        let sushline = bind.apply_builtin_args(&parts).unwrap();
+        assert_eq!(sushline, bash, "{query}");
+    }
+}
+
+#[test]
+fn bind_combined_print_order_matches_gnu_readline_oracle() {
+    let preset_macro = r#""\C-a": "AB""#;
+    let preset_app = r#""\C-o": echo hi"#;
+    let final_args = [
+        "-l", "-p", "-P", "-s", "-S", "-v", "-V", "-X", "-q", "abort", "abort",
+    ];
+    let script = format!(
+        "bind '{preset_macro}'; bind -x '{preset_app}'; bind {}",
+        final_args.join(" ")
+    );
+    let output = bash_oracle_command_with_inherited_term()
+        .args(["--noprofile", "--norc", "-i", "-c", &script])
+        .output()
+        .expect("bash must be available for bind oracle tests");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bash = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    bind.apply_builtin_args(&[preset_macro]).unwrap();
+    bind.apply_builtin_args(&["-x", preset_app]).unwrap();
+    let sushline = bind.apply_builtin_args(&final_args).unwrap();
+    assert_eq!(
+        comparable_variable_output_without_colors(&sushline),
+        comparable_variable_output_without_colors(&bash)
+    );
+}
+
+#[test]
+fn bind_attached_keymap_matches_gnu_readline_oracle() {
+    let output = bash_oracle_command()
+        .args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            "bind -mvi-insert -p abort",
+        ])
+        .output()
+        .expect("bash must be available for bind oracle tests");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bash = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    let sushline = bind
+        .apply_builtin_args(&["-mvi-insert", "-p", "abort"])
+        .unwrap();
+    assert_eq!(sushline, bash);
 }

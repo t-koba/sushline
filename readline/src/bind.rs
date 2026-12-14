@@ -183,116 +183,248 @@ impl<'a> BindApi<'a> {
 
     /// Apply builtin args.
     pub fn apply_builtin_args(&mut self, args: &[&str]) -> Result<String, BindError> {
-        let mut output = String::new();
+        let mut show_l = false;
+        let mut show_p = false;
+        let mut show_cap_p = false;
+        let mut show_s = false;
+        let mut show_cap_s = false;
+        let mut show_v = false;
+        let mut show_cap_v = false;
+        let mut show_cap_x = false;
+        let mut query_name: Option<String> = None;
+        enum Deferred {
+            LoadFile(String),
+            UnbindCommand(String),
+            BindApp(String),
+        }
+        let mut deferred: Vec<Deferred> = Vec::new();
+        let mut remove_keys: Vec<String> = Vec::new();
+        let mut operands: Vec<String> = Vec::new();
         let mut idx = 0;
         while idx < args.len() {
-            match args[idx] {
-                "-l" => output.push_str(&self.print(BindQuery::ListFunctionNames)),
-                "-p" => output.push_str(&self.print(BindQuery::PrintReusable)),
-                "-P" => output.push_str(&self.print(BindQuery::PrintFunctions)),
-                "-v" => output.push_str(&self.print(BindQuery::PrintVariablesReusable)),
-                "-V" => output.push_str(&self.print(BindQuery::PrintVariables)),
-                "-s" => output.push_str(&self.print(BindQuery::PrintMacrosReusable)),
-                "-S" => output.push_str(&self.print(BindQuery::PrintMacros)),
-                "-X" => output.push_str(&self.print(BindQuery::PrintApplicationCommandsReusable)),
-                "-f" => {
+            let arg = args[idx];
+            if arg == "--" {
+                idx += 1;
+                while idx < args.len() {
+                    operands.push(args[idx].to_string());
                     idx += 1;
-                    let path = args.get(idx).ok_or_else(|| BindError {
-                        message: "-f: option requires an argument".to_string(),
-                    })?;
-                    fs::metadata(path).map_err(|err| {
-                        let reason = if err.kind() == std::io::ErrorKind::NotFound {
-                            "No such file or directory".to_string()
+                }
+                break;
+            }
+            if arg.is_empty() || arg == "-" || !arg.starts_with('-') {
+                while idx < args.len() {
+                    operands.push(args[idx].to_string());
+                    idx += 1;
+                }
+                break;
+            }
+            let chars: Vec<(usize, char)> = arg.char_indices().skip(1).collect();
+            let mut k = 0;
+            while k < chars.len() {
+                let c = chars[k].1;
+                match c {
+                    'l' => {
+                        show_l = true;
+                        k += 1;
+                    }
+                    'p' => {
+                        show_p = true;
+                        k += 1;
+                    }
+                    'P' => {
+                        show_cap_p = true;
+                        k += 1;
+                    }
+                    's' => {
+                        show_s = true;
+                        k += 1;
+                    }
+                    'S' => {
+                        show_cap_s = true;
+                        k += 1;
+                    }
+                    'v' => {
+                        show_v = true;
+                        k += 1;
+                    }
+                    'V' => {
+                        show_cap_v = true;
+                        k += 1;
+                    }
+                    'X' => {
+                        show_cap_x = true;
+                        k += 1;
+                    }
+                    'f' | 'm' | 'q' | 'u' | 'r' | 'x' => {
+                        let next_byte = if k + 1 < chars.len() {
+                            chars[k + 1].0
                         } else {
-                            err.to_string()
+                            arg.len()
                         };
-                        BindError {
-                            message: format!("{path}: cannot read: {reason}"),
-                        }
-                    })?;
-                    InputrcParser::new()
-                        .parse_file(
-                            std::path::Path::new(path),
-                            &self.config,
-                            self.keymap,
-                            self.variables,
-                        )
-                        .map_err(BindError::from)
-                        .map(|_| ())?;
-                }
-                "-m" => {
-                    idx += 1;
-                    let map = args.get(idx).ok_or_else(|| BindError {
-                        message: "-m: option requires an argument".to_string(),
-                    })?;
-                    let map = KeyMapName::parse(map).ok_or_else(|| BindError {
-                        message: format!("`{map}': invalid keymap name"),
-                    })?;
-                    self.target_map = map;
-                }
-                "-q" => {
-                    idx += 1;
-                    let name = args.get(idx).ok_or_else(|| BindError {
-                        message: "-q: option requires an argument".to_string(),
-                    })?;
-                    output.push_str(&self.print(BindQuery::QueryFunction((*name).to_string())));
-                }
-                "-u" => {
-                    idx += 1;
-                    let name = args.get(idx).ok_or_else(|| BindError {
-                        message: "-u: option requires an argument".to_string(),
-                    })?;
-                    self.unbind_command(name)?;
-                }
-                "-r" => {
-                    idx += 1;
-                    let key = args.get(idx).ok_or_else(|| BindError {
-                        message: "-r: option requires an argument".to_string(),
-                    })?;
-                    self.unbind_key(key)?;
-                }
-                "-x" => {
-                    idx += 1;
-                    let spec = args.get(idx).ok_or_else(|| BindError {
-                        message: "-x: option requires an argument".to_string(),
-                    })?;
-                    self.bind_application_command_spec(spec)?;
-                }
-                option if option.starts_with('-') && option.len() > 2 => {
-                    for flag in option[1..].chars() {
-                        match flag {
-                            'l' => output.push_str(&self.print(BindQuery::ListFunctionNames)),
-                            'p' => output.push_str(&self.print(BindQuery::PrintReusable)),
-                            'P' => output.push_str(&self.print(BindQuery::PrintFunctions)),
-                            'v' => output.push_str(&self.print(BindQuery::PrintVariablesReusable)),
-                            'V' => output.push_str(&self.print(BindQuery::PrintVariables)),
-                            's' => output.push_str(&self.print(BindQuery::PrintMacrosReusable)),
-                            'S' => output.push_str(&self.print(BindQuery::PrintMacros)),
-                            'X' => output
-                                .push_str(&self.print(BindQuery::PrintApplicationCommandsReusable)),
-                            'f' | 'm' | 'q' | 'u' | 'r' | 'x' => {
-                                return Err(BindError {
-                                    message: format!("-{flag}: option requires an argument"),
-                                });
+                        let attached = &arg[next_byte..];
+                        let value = if !attached.is_empty() {
+                            attached.to_string()
+                        } else {
+                            idx += 1;
+                            let next = args.get(idx).ok_or_else(|| BindError {
+                                message: format!("-{c}: option requires an argument"),
+                            })?;
+                            (*next).to_string()
+                        };
+                        match c {
+                            'f' => deferred.push(Deferred::LoadFile(value)),
+                            'm' => {
+                                let map = KeyMapName::parse(&value).ok_or_else(|| BindError {
+                                    message: format!("`{value}': invalid keymap name"),
+                                })?;
+                                self.target_map = map;
                             }
-                            _ => {
-                                return Err(BindError {
-                                    message: format!("-{flag}: invalid option"),
-                                });
-                            }
+                            'q' => query_name = Some(value),
+                            'u' => deferred.push(Deferred::UnbindCommand(value)),
+                            'r' => remove_keys.push(value),
+                            'x' => deferred.push(Deferred::BindApp(value)),
+                            _ => unreachable!(),
                         }
+                        break;
+                    }
+                    _ => {
+                        return Err(BindError {
+                            message: format!("-{c}: invalid option"),
+                        });
                     }
                 }
-                option if option.starts_with('-') => {
-                    return Err(BindError {
-                        message: format!("{option}: invalid option"),
-                    });
-                }
-                line => self.apply_line(line)?,
             }
             idx += 1;
         }
-        Ok(output)
+        let mut output = String::new();
+        if show_l {
+            output.push_str(&self.print(BindQuery::ListFunctionNames));
+        }
+        if show_p {
+            if operands.is_empty() {
+                output.push_str(&self.print(BindQuery::PrintReusable));
+            } else {
+                output.push_str(&self.print_filtered_reusable(&operands));
+            }
+        }
+        if show_cap_p {
+            if operands.is_empty() {
+                output.push_str(&self.print(BindQuery::PrintFunctions));
+            } else {
+                output.push_str(&self.print_filtered_functions(&operands));
+            }
+        }
+        if show_s {
+            output.push_str(&self.print(BindQuery::PrintMacrosReusable));
+        }
+        if show_cap_s {
+            output.push_str(&self.print(BindQuery::PrintMacros));
+        }
+        if show_v {
+            output.push_str(&self.print(BindQuery::PrintVariablesReusable));
+        }
+        if show_cap_v {
+            output.push_str(&self.print(BindQuery::PrintVariables));
+        }
+        if let Some(name) = query_name {
+            output.push_str(&self.print(BindQuery::QueryFunction(name)));
+        }
+        let mut first_error: Option<BindError> = None;
+        let mut halted = false;
+        for action in &deferred {
+            if halted {
+                break;
+            }
+            match action {
+                Deferred::LoadFile(path) => {
+                    if let Err(err) = self.load_inputrc_file(path) {
+                        if first_error.is_none() {
+                            first_error = Some(err);
+                        }
+                        halted = true;
+                    }
+                }
+                Deferred::UnbindCommand(name) => {
+                    if let Err(err) = self.unbind_command(name) {
+                        first_error.get_or_insert(err);
+                    }
+                }
+                Deferred::BindApp(spec) => {
+                    if let Err(err) = self.bind_application_command_spec(spec) {
+                        first_error.get_or_insert(err);
+                    }
+                }
+            }
+        }
+        if !halted && !show_p && !show_cap_p {
+            for spec in &operands {
+                if let Err(err) = self.apply_line(spec) {
+                    first_error.get_or_insert(err);
+                }
+            }
+        }
+        if !halted {
+            for key in &remove_keys {
+                if let Err(err) = self.unbind_key(key).map(|_| ()) {
+                    first_error.get_or_insert(err);
+                }
+            }
+        }
+        if !halted && show_cap_x {
+            output.push_str(&self.print(BindQuery::PrintApplicationCommandsReusable));
+        }
+        if let Some(err) = first_error {
+            Err(err)
+        } else {
+            Ok(output)
+        }
+    }
+    fn print_filtered_reusable(&self, names: &[String]) -> String {
+        let mut output = String::new();
+        for name in names {
+            let mut sequences = self
+                .keymap
+                .bindings_for_command_name_in_map(&self.target_map, name);
+            sequences.sort();
+            sequences.dedup();
+            if sequences.is_empty() {
+                output.push_str(&format!("# {name} (not bound)\n"));
+            } else {
+                for seq in sequences {
+                    output.push_str(&format!("{}: {name}\n", seq.display_inputrc()));
+                }
+            }
+        }
+        output
+    }
+    fn print_filtered_functions(&self, names: &[String]) -> String {
+        let mut output = String::new();
+        for name in names {
+            output.push_str(&self.function_binding_line(name, FunctionLineKind::Print));
+            output.push('\n');
+        }
+        output
+    }
+    fn load_inputrc_file(&mut self, path: &str) -> Result<(), BindError> {
+        fs::metadata(path).map_err(|err| {
+            let reason = if err.kind() == std::io::ErrorKind::NotFound {
+                "No such file or directory".to_string()
+            } else {
+                err.to_string()
+            };
+            BindError {
+                message: format!("{path}: cannot read: {reason}"),
+            }
+        })?;
+        InputrcParser::new()
+            .parse_file(
+                std::path::Path::new(path),
+                &self.config,
+                self.keymap,
+                self.variables,
+            )
+            .map_err(BindError::from)
+            .map(|_| ())
     }
 
     /// Return the binding assigned to a raw key sequence in this map.

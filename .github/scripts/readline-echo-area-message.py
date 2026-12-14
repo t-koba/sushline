@@ -13,6 +13,9 @@ A focused guarded run uses an explicit invalid-UTF-8 prompt ``P\\xff> ``,
 captures raw PTY bytes and accepted line bytes separately under a controlled
 ``LC_ALL=C`` (and the already-used ``C.UTF-8``), and keeps the pinned-library,
 time, and output-limit guards without assuming prompt-byte placement.
+A narrow-width wrap run sizes the PTY to 20 columns, types 25 bytes before
+staging ``rl_message`` and ``rl_clear_message`` around one more typed byte,
+and records raw terminal and accepted line-buffer bytes.
 """
 
 import errno
@@ -46,14 +49,15 @@ INVALID_PROMPT_INPUT = b"ok\r"
 INVALID_PROMPT_ACCEPTED = b"ok"
 
 
-def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=False):
+def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=False, wrap=False, width=80):
     require(not (multiline and invalid_prompt), "Conflicting probe prompt modes")
+    require(not (wrap and (multiline or invalid_prompt)), "Conflicting probe prompt modes")
     master, slave = pty.openpty()
     try:
         try:
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, width, 0, 0))
         except OSError as error:
-            raise SystemExit(f"Could not size the PTY to 24x80: {error}") from None
+            raise SystemExit(f"Could not size the PTY to 24x{width}: {error}") from None
         with (
             selectors.DefaultSelector() as streams,
             subprocess.Popen(
@@ -145,6 +149,25 @@ def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=Fal
                     )
                     message_terminal = b""
                     clear_terminal = b""
+                elif wrap:
+                    require(
+                        b"prompt> " in prompt_terminal,
+                        "Wrap prompt was not emitted on the PTY",
+                    )
+                    typed_start = len(output)
+                    feed(b"abcdefghijklmnopqrstuvwxy", "wrap typed input")
+                    drain_quiet("wrap typed input")
+                    wrap_typed_terminal = bytes(output[typed_start:])
+                    wrap_message_terminal = capture_stage(
+                        b"!", b"probe_show_called=1\n", "wrap echo-area message",
+                    )
+                    wrap_typed_after_start = len(output)
+                    feed(b"z", "wrap typed after message")
+                    drain_quiet("wrap typed after message")
+                    wrap_typed_after_terminal = bytes(output[wrap_typed_after_start:])
+                    wrap_clear_terminal = capture_stage(
+                        b"~", b"probe_clear_called=1\n", "clear wrap message",
+                    )
                 elif multiline:
                     require(b"BANNER" in prompt_terminal, "Multiline prompt banner was not emitted")
                     message_terminal = capture_stage(
@@ -177,6 +200,8 @@ def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=Fal
                 accepted_start = len(output)
                 if invalid_prompt:
                     feed(INVALID_PROMPT_INPUT, "invalid-prompt input")
+                elif wrap:
+                    feed(b"\r", "wrap accept")
                 else:
                     feed(b"cd\r", "continued multiline input" if multiline else "continued input")
                 wait_until(lambda: b"\naccepted=" in report, "line acceptance")
@@ -214,6 +239,9 @@ def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=Fal
     elif multiline:
         require(b"probe_show_called=1" in lines, "The multiline show-message callback was not recorded")
         require(b"probe_clear_called=1" in lines, "The multiline clear-message callback was not recorded")
+    elif wrap:
+        require(b"probe_show_called=1" in lines, "The wrap show-message callback was not recorded")
+        require(b"probe_clear_called=1" in lines, "The wrap clear-message callback was not recorded")
     else:
         require(b"probe_control_redisplay_called=1" in lines, "The redisplay control callback was not recorded")
         require(b"probe_show_called=1" in lines, "The show-message callback was not recorded")
@@ -296,6 +324,26 @@ def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=Fal
         print(f"multiline_terminal_hex={terminal.hex()}")
         print(f"multiline_accepted_hex={accepted_hex.decode('ascii')}")
         print(f"multiline_accepted_bytes={accepted_bytes!r}")
+        return terminal, accepted_bytes
+    if wrap:
+        terminal = (
+            prompt_terminal + wrap_typed_terminal + wrap_message_terminal
+            + wrap_typed_after_terminal + wrap_clear_terminal + final_terminal
+        )
+        require(
+            accepted_bytes == b"abcdefghijklmnopqrstuvwxyz",
+            f"Unexpected wrap accepted line: {accepted_bytes!r}",
+        )
+        print(f"wrap_prompt_terminal_bytes={prompt_terminal!r}")
+        print(f"wrap_typed_terminal_bytes={wrap_typed_terminal!r}")
+        print(f"wrap_message_terminal_bytes={wrap_message_terminal!r}")
+        print(f"wrap_typed_after_message_terminal_bytes={wrap_typed_after_terminal!r}")
+        print(f"wrap_clear_terminal_bytes={wrap_clear_terminal!r}")
+        print(f"wrap_continued_terminal_bytes={final_terminal!r}")
+        print(f"wrap_terminal_bytes={terminal!r}")
+        print(f"wrap_terminal_hex={terminal.hex()}")
+        print(f"wrap_accepted_hex={accepted_hex.decode('ascii')}")
+        print(f"wrap_accepted_bytes={accepted_bytes!r}")
         return terminal, accepted_bytes
 
     terminal = (
@@ -384,6 +432,9 @@ def main():
         multiline_terminal, multiline_accepted = measure(
             probe, expected_library, env, multiline=True,
         )
+        wrap_terminal, wrap_accepted = measure(
+            probe, expected_library, env, wrap=True, width=20,
+        )
         env_c = dict(env, LC_ALL="C")
         invalid_c_terminal, invalid_c_accepted = measure(
             probe, expected_library, env_c, invalid_prompt=True,
@@ -396,6 +447,10 @@ def main():
     print(
         f"multiline echo-area observation: accepted={multiline_accepted!r} "
         f"terminal_bytes={len(multiline_terminal)}"
+    )
+    print(
+        f"wrap echo-area observation: accepted={wrap_accepted!r} "
+        f"terminal_bytes={len(wrap_terminal)}"
     )
     print(
         f"invalid-prompt observation (LC_ALL=C): accepted={invalid_c_accepted!r} "

@@ -6382,3 +6382,72 @@ fn char_count_session_accepts_prefilled_line_before_supplied_input() {
         Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
     );
 }
+
+#[test]
+fn temporary_message_on_wrapped_prompt_matches_p6_message_rows_and_restores_input() {
+    let mut editor = editor(24);
+    editor.terminal_mut().columns = 20;
+    editor.terminal_mut().trace_screen_ops = true;
+    let output = editor.terminal_mut().capture_output();
+    let mut read = editor
+        .start_read_line(Prompt::new("prompt> "), &mut ())
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"abcdefghijklmnopqrstuvwxy"), &mut ())
+            .unwrap(),
+        Poll::Pending
+    );
+
+    let render = |output: &str| {
+        let mut screen = screen::Screen::new(24, 20);
+        screen.feed(output.as_bytes());
+        screen
+    };
+    let initial = output.lock().unwrap().clone();
+    let initial = render(&initial);
+    let mut p6 = screen::Screen::new(24, 20);
+    p6.feed(b"prompt> abcdefghijklmnopqrstuvwxy");
+    assert_eq!(initial.rows_text(), p6.rows_text());
+    assert_eq!(initial.cursor(), p6.cursor());
+
+    read.set_message("P6_ECHO_AREA_MARKER").unwrap();
+    let message = output.lock().unwrap().clone();
+    let message = render(&message);
+    p6.feed(b"\x1b[A\rP6_ECHO_AREA_MARKERabcdefghijklmnopqrstuvwxy");
+    assert_eq!(message.rows_text(), p6.rows_text());
+    assert_eq!(message.cursor(), p6.cursor());
+
+    assert_eq!(read.feed(bytes(b"z"), &mut ()).unwrap(), Poll::Pending);
+    let typed = output.lock().unwrap().clone();
+    let typed = render(&typed);
+    p6.feed(b"z");
+    assert_eq!(typed.rows_text(), p6.rows_text());
+    assert_eq!(typed.cursor(), p6.cursor());
+
+    read.clear_message().unwrap();
+    assert_eq!(read.snapshot().unwrap().line, b"abcdefghijklmnopqrstuvwxyz");
+    let cleared = output.lock().unwrap().clone();
+    let cleared = render(&cleared);
+    // The captured p6 clear stage is `\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6P`
+    // `nopqrstuvwxyz\r\n\r\x1b[K` followed by thirteen `\x1b[C` moves and the
+    // forced `prompt> abcdefghijklmnopqrstuvwxyz`. The repository screen model
+    // wraps eagerly while the device defers the wrap, so the fed copy adds one
+    // compensating `\x1b[A` after the `\x1b[K` and one extra `\x1b[C` (fourteen
+    // total) to place the forced redraw on the same row as the device; the raw
+    // thirteen-move capture leaves the forced prompt one row lower in this model.
+    p6.feed(b"\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6Pnopqrstuvwxyz\r\n\r\x1b[K\x1b[A\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[Cprompt> abcdefghijklmnopqrstuvwxyz");
+    assert_eq!(p6.rows_text()[0], "prompt> abcdefghijkl");
+    assert_eq!(p6.rows_text()[1], "mnopqrstuvwxyzprompt");
+    assert_eq!(p6.rows_text()[2], "> abcdefghijklmnopqr");
+    assert_eq!(p6.rows_text()[3], "stuvwxyz");
+    assert!(!p6.shows("P6_ECHO_AREA_MARKER"));
+    assert_eq!(cleared.rows_text()[0], "prompt> abcdefghijkl");
+    assert_eq!(cleared.rows_text()[1], "mnopqrstuvwxyz");
+    assert_eq!(cleared.cursor(), (1, 14));
+    assert!(!cleared.shows("P6_ECHO_AREA_MARKER"));
+
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abcdefghijklmnopqrstuvwxyz".to_vec()))
+    );
+}

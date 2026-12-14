@@ -45,7 +45,7 @@ fn visible_completion_listing_rows_until(
         .iter()
         .position(|row| is_listing_end(row))
         .map(|offset| query_index + 1 + offset)
-        .expect("completion listing end in captured screen");
+        .unwrap_or_else(|| panic!("completion listing end in captured screen: {rows:?}"));
     rows[query_index + 1..listing_end]
         .iter()
         .filter(|row| !row.is_empty())
@@ -14139,7 +14139,7 @@ fn bash_readline_and_sushline_measure_multihardlink_beyond_regular_files() {
             inactive_all,
         ),
     ];
-    let inputrc = "\"\\\\C-o\": possible-filename-completions\\nset completion-query-items 999\\nset colored-stats on";
+    let inputrc = "\"\\\\C-o\": possible-filename-completions\\nset completion-query-items 999\\nset colored-stats on\nset page-completions off";
 
     for (case, colors, expected_styles) in cases {
         let env = [("LS_COLORS", colors)];

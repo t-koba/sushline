@@ -686,7 +686,17 @@ where
             let mut item = candidate
                 .display
                 .as_deref()
-                .map(crate::buffer::escape_raw_marker)
+                .map(|display| {
+                    if response.options.filenames {
+                        // Filename rows already carry rendered listing text:
+                        // built-in rows mark raw bytes, so escaping again
+                        // would double the markers, breaking both the color
+                        // span match below and the emitted terminal bytes.
+                        display.to_owned()
+                    } else {
+                        crate::buffer::escape_raw_marker(display)
+                    }
+                })
                 .unwrap_or_else(|| {
                     if response.options.filenames {
                         filename_display_name(candidate.replacement_bytes())
@@ -958,5 +968,104 @@ mod tests {
         assert_eq!(completion_columns(3, usize::MAX, 8), 3);
         assert_eq!(completion_columns(3, 20, 8), 2);
         assert_eq!(completion_columns(0, usize::MAX, 8), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn colored_filename_listing_emits_raw_bytes_with_color_span() {
+        use crate::buffer::rendered_string_to_bytes;
+        use crate::completion::filename::{FilenameOptions, complete_filenames_bytes};
+        use crate::config::Config;
+        use crate::editor::Editor;
+        use crate::prompt::Prompt;
+        use crate::state::EditorState;
+        use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
+        use history::History;
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        struct DiscardTerminal;
+        impl TerminalIo for DiscardTerminal {
+            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn restore_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn read_event(
+                &mut self,
+                _timeout: Option<std::time::Duration>,
+            ) -> std::io::Result<TerminalEvent> {
+                Ok(TerminalEvent::Timeout)
+            }
+            fn write(&mut self, _text: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn size(&self) -> std::io::Result<TerminalSize> {
+                Ok(TerminalSize {
+                    columns: 80,
+                    rows: 24,
+                })
+            }
+            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            b"match-\xff".as_slice(),
+            b"match-\xc3".as_slice(),
+            "match-é".as_bytes(),
+        ] {
+            std::fs::write(dir.path().join(OsString::from_vec(name.to_vec())), b"").unwrap();
+        }
+        let word = format!("{}/match-", dir.path().display());
+        let mut line = Editor::new(Config::default(), DiscardTerminal, History::new());
+        line.load_inputrc_str("set colored-stats on").unwrap();
+        let response = complete_filenames_bytes(
+            word.as_bytes(),
+            &FilenameOptions::from_variables(&line.variables),
+            &mut (),
+        );
+        assert_eq!(response.candidates.len(), 3);
+        let previous_colors = std::env::var("LS_COLORS").ok();
+        unsafe {
+            std::env::set_var("LS_COLORS", "fi=34");
+        }
+        let mut state = EditorState::new(Prompt::new(""), None);
+        let (items, edited) = line
+            .completion_display_items(&mut state, &response, word.as_bytes(), &mut ())
+            .unwrap();
+        match previous_colors {
+            Some(value) => unsafe {
+                std::env::set_var("LS_COLORS", value);
+            },
+            None => unsafe {
+                std::env::remove_var("LS_COLORS");
+            },
+        }
+        assert!(!edited);
+        let emitted: Vec<Vec<u8>> = items
+            .iter()
+            .map(|item| rendered_string_to_bytes(item))
+            .collect();
+        let span =
+            |name: &[u8]| [b"\x1b[34mmatch-".as_slice(), name, b"\x1b[0m".as_slice()].concat();
+        for name in [b"\xff".as_slice(), b"\xc3".as_slice(), "é".as_bytes()] {
+            assert!(
+                emitted.contains(&span(name)),
+                "colored raw listing bytes missing for {name:?}: {emitted:?}"
+            );
+        }
     }
 }

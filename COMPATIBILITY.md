@@ -345,8 +345,11 @@ For one additional Linux fixture with basename byte `0xff`, a direct C-driver
 probe verifies the loaded GNU Readline 8.3 library and compares its records
 with Sushline without a Bash host. Both produce identical byte-escaped export
 blocks: `b'3\n./mat\n6:11\n./match-\n./match-file\n./match-\xff\n'`; both accept
-`probe ./mat`. The fixture verifies raw exported bytes and accepted input for
-that one filename; it does not measure terminal-cell rendering.
+`probe ./mat`. A paired PTY fixture with `LC_ALL=C`, `colored-stats` on,
+and `LS_COLORS=fi=34` measures terminal-cell rendering for non-UTF-8
+basenames: GNU and Sushline both emit the raw bytes (`0xff`, lone `0xc3`,
+`0xc3 0xa9`) inside the `fi` color span, while control bytes keep caret
+notation (`^I`, `^J`, `^[`, `^?`).
 
 A separate paired direct C-driver fixture sets `LC_ALL` to `C` and `C.UTF-8`
 and checks caret-escaped records for LF (`^J`), TAB (`^I`), CR (`^M`), ESC

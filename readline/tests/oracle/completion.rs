@@ -11852,6 +11852,49 @@ fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
 
 #[cfg(unix)]
 #[test]
+fn bash_readline_and_sushline_display_colored_non_utf8_filename_stats() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    require_oracle_host();
+    if !super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE) {
+        eprintln!("non-UTF8 filename colors were measured on Readline 8.3 p6");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("temp completion directory");
+    for name in [b"match-\xff".as_slice(), b"match-plain".as_slice()] {
+        fs::write(dir.path().join(OsString::from_vec(name.to_vec())), b"")
+            .expect("write raw-byte fixture");
+    }
+
+    let inputrc = "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on\nset completion-query-items 999\nset page-completions off";
+    let typed = format!("{}/match-\x0f\r", dir.path().display());
+    let expected = [
+        b"\x1b[34mmatch-".as_slice(),
+        b"\xff".as_slice(),
+        b"\x1b[0m".as_slice(),
+    ]
+    .concat();
+    let (bash, sushline) = run_raw_filename_completion_pair(
+        typed.as_bytes(),
+        inputrc,
+        &[("LC_ALL", "C"), ("LS_COLORS", "fi=34")],
+        dir.path(),
+        false,
+    );
+    for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
+        assert!(
+            output
+                .windows(expected.len())
+                .any(|window| window == expected),
+            "colored raw-byte listing missing for {implementation}: {output:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_readline_and_sushline_display_colored_ex_su_sg_fallthrough_stats() {
     use std::os::unix::fs::PermissionsExt;
 

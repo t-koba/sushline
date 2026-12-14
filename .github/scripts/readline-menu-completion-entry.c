@@ -9,9 +9,11 @@
 #error The probe requires Readline 8.3 headers
 #endif
 
-static const char *const ambiguous_matches[] = {"alpha", "alpine", "alps", NULL};
+static const char *const completion_matches[] = {"alpha", "alpine", "alps", NULL};
+static const char *const menu_matches[] = {"alfa", "alpine", "alps", NULL};
 static const char *const unique_match[] = {"only", NULL};
-static const char *const *candidates = ambiguous_matches;
+static const char *const *candidates = completion_matches;
+static const char *const *menu_candidates = menu_matches;
 
 static char *generate_match(const char *text, int state) {
     (void)text;
@@ -22,22 +24,13 @@ static char *generate_match(const char *text, int state) {
     return copy;
 }
 
-static char **attempted_completion(const char *text, int start, int end) {
-    (void)start;
-    (void)end;
-    fprintf(stderr, "attempt type=%d key=%d\n", rl_completion_type, rl_completion_invoking_key);
-    rl_attempted_completion_over = 1;
-    return rl_completion_matches(text, generate_match);
-}
-
-static char *menu_completion_entry(const char *entry, int what) {
-    fprintf(stderr, "menu_entry entry=%s what=%d\n", entry ? entry : "(null)", what);
+static char *menu_completion_entry(const char *text, int state) {
+    const char *entry = state >= 0 ? menu_candidates[state] : NULL;
+    fprintf(stderr, "menu_entry text=%s state=%d candidate=%s\n",
+            text ? text : "(null)", state, entry ? entry : "(null)");
     if (!entry) return NULL;
-    const char *prefix = "hook-";
-    size_t length = strlen(prefix) + strlen(entry) + 1;
-    char *copy = malloc(length);
+    char *copy = strdup(entry);
     if (!copy) exit(EXIT_FAILURE);
-    snprintf(copy, length, "%s%s", prefix, entry);
     return copy;
 }
 
@@ -54,9 +47,9 @@ int main(int argc, char **argv) {
     if (argc != 2) return EXIT_FAILURE;
 
     rl_initialize();
-    rl_attempted_completion_function = attempted_completion;
+    rl_completion_entry_function = generate_match;
     rl_menu_completion_entry_function = menu_completion_entry;
-    if (strcmp(argv[1], "menu") == 0) {
+    if (strcmp(argv[1], "menu") == 0 || strcmp(argv[1], "menu-first") == 0) {
         rl_bind_key('\t', rl_menu_complete);
     } else if (strcmp(argv[1], "menu-backward") == 0) {
         rl_bind_key('\t', rl_menu_complete);
@@ -65,6 +58,7 @@ int main(int argc, char **argv) {
         rl_bind_key('\t', rl_possible_completions);
     } else if (strcmp(argv[1], "menu-unique") == 0) {
         candidates = unique_match;
+        menu_candidates = unique_match;
         rl_bind_key('\t', rl_menu_complete);
     } else {
         return EXIT_FAILURE;

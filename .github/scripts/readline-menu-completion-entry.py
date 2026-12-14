@@ -118,11 +118,12 @@ def run():
         )
         env["INPUTRC"] = str(inputrc)
         _accepted, entries = run_case(probe, env, expected_library, "menu", b"al\t\t\t\t")
-        require(entries, "The menu-entry hook did not run during menu completion")
+        require(entries, "The menu-entry generator did not run during menu completion")
+        run_case(probe, env, expected_library, "menu-first", b"al\t")
         run_case(probe, env, expected_library, "menu-backward", b"al\t\x1b[Z\x1b[Z")
         run_case(probe, env, expected_library, "possible", b"al\t\t")
         run_case(probe, env, expected_library, "menu-unique", b"on\t")
-    print("Readline 8.3-p6: pinned linkage verified; menu-completion entry calls recorded")
+    print("Readline 8.3-p6: pinned linkage verified; menu-completion generator calls recorded")
 
 
 if __name__ == "__main__":

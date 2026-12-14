@@ -68,6 +68,12 @@ fn bind_api_prints_stable_reusable_bindings() {
     api.apply_line("\"\\C-o\": \"echo hi\"").unwrap();
     let printed = api.print(BindQuery::PrintMacrosReusable);
     assert_eq!(printed, "\"\\C-o\": \"echo hi\"\n");
+    // GNU's full `bind -p` lists function bindings only; macros never
+    // appear there (they are listed by `bind -s` above).
+    assert!(
+        !api.print(BindQuery::PrintReusable).contains("echo hi"),
+        "full reusable listing must exclude macro bindings"
+    );
 }
 
 #[test]

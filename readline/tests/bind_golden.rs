@@ -402,6 +402,40 @@ fn bind_p_reusable_output_matches_gnu_readline_oracle() {
 }
 
 #[test]
+fn bind_p_full_listing_excludes_macros_like_gnu_readline_oracle() {
+    // GNU's function dumper never lists macro bindings in `bind -p`;
+    // macros appear only in `bind -s`. Binding a macro over \C-o also
+    // removes that key from operate-and-get-next in both listings.
+    let output = bash_oracle_command()
+        .args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            r#"bind '"\C-o": "echo hi"'; bind -p; echo ---S; bind -s"#,
+        ])
+        .output()
+        .expect("bash must be available for bind oracle tests");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bash = String::from_utf8_lossy(&output.stdout);
+
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    bind.apply_builtin_args(&["\"\\C-o\": \"echo hi\""])
+        .unwrap();
+    let sushline = format!(
+        "{}---S\n{}",
+        bind.print(BindQuery::PrintReusable),
+        bind.print(BindQuery::PrintMacrosReusable)
+    );
+    assert_eq!(sushline, bash, "bind -p must exclude macro bindings");
+}
+
+#[test]
 fn bind_macro_and_application_print_order_matches_gnu_readline_oracle() {
     // GNU orders keys by raw bytes in `bind -s`/`-S`/`-X` output too:
     // \C-h (0x08) and \ea (0x1b 0x61) precede \C-? (0x7f), unlike the

@@ -613,13 +613,6 @@ impl<'a> BindApi<'a> {
                 {
                     lines.push(format!("{}: {command}", seq.display_inputrc()));
                 }
-                KeyBinding::Macro(value) => {
-                    lines.push(format!(
-                        "{}: \"{}\"",
-                        seq.display_inputrc(),
-                        escape_bytes(value)
-                    ));
-                }
                 _ => {}
             }
         }

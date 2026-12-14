@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
         rl_bind_key('\t', rl_menu_complete);
     } else if (strcmp(argv[1], "menu-backward") == 0) {
         rl_bind_key('\t', rl_menu_complete);
-        rl_bind_keyseq("\033[Z", rl_menu_complete_backward);
+        rl_bind_keyseq("\033[Z", rl_backward_menu_complete);
     } else if (strcmp(argv[1], "possible") == 0) {
         rl_bind_key('\t', rl_possible_completions);
     } else if (strcmp(argv[1], "menu-unique") == 0) {

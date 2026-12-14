@@ -116,20 +116,30 @@ fn decoded_units(bytes: &[u8]) -> impl Iterator<Item = (usize, usize, DecodedUni
     })
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 /// LineBuffer.
 pub struct LineBuffer {
     bytes: Vec<u8>,
     point: usize,
     /// Inclusive end for the pending leading-cluster end-word operator.
     operator_grapheme_end: Option<usize>,
-    /// Cached [`Self::char_count`] result, valid only while
-    /// `char_count_cached` is set; every content mutation clears it, so
-    /// unchanged drafts (cursor motion, repeated cutoff checks) never
-    /// rescan the whole buffer. Atomics keep `LineBuffer` `Sync` as before;
-    /// the cache is derived state and excluded from equality.
-    char_count_cached: std::sync::atomic::AtomicBool,
-    char_count_value: std::sync::atomic::AtomicUsize,
+    /// Cached [`Self::char_count`] result, or `usize::MAX` when invalid;
+    /// every content mutation resets it to the sentinel, so unchanged drafts
+    /// (cursor motion, repeated cutoff checks) never rescan the whole buffer.
+    /// A single atomic keeps `LineBuffer` `Sync` as before with no torn
+    /// flag/value pair; the cache is derived state excluded from equality.
+    char_count_cache: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for LineBuffer {
+    fn default() -> Self {
+        Self {
+            bytes: Vec::new(),
+            point: 0,
+            operator_grapheme_end: None,
+            char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
+        }
+    }
 }
 
 impl Clone for LineBuffer {
@@ -139,11 +149,8 @@ impl Clone for LineBuffer {
             bytes: self.bytes.clone(),
             point: self.point,
             operator_grapheme_end: self.operator_grapheme_end,
-            char_count_cached: std::sync::atomic::AtomicBool::new(
-                self.char_count_cached.load(Relaxed),
-            ),
-            char_count_value: std::sync::atomic::AtomicUsize::new(
-                self.char_count_value.load(Relaxed),
+            char_count_cache: std::sync::atomic::AtomicUsize::new(
+                self.char_count_cache.load(Relaxed),
             ),
         }
     }
@@ -171,8 +178,7 @@ impl LineBuffer {
             bytes: text.as_bytes().to_vec(),
             point: text.len(),
             operator_grapheme_end: None,
-            char_count_cached: std::sync::atomic::AtomicBool::new(false),
-            char_count_value: std::sync::atomic::AtomicUsize::new(0),
+            char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
 
@@ -183,8 +189,7 @@ impl LineBuffer {
             bytes,
             point,
             operator_grapheme_end: None,
-            char_count_cached: std::sync::atomic::AtomicBool::new(false),
-            char_count_value: std::sync::atomic::AtomicUsize::new(0),
+            char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
 
@@ -207,18 +212,18 @@ impl LineBuffer {
     /// and only recomputed after a content-changing mutation.
     pub(crate) fn char_count(&self) -> usize {
         use std::sync::atomic::Ordering::Relaxed;
-        if self.char_count_cached.load(Relaxed) {
-            return self.char_count_value.load(Relaxed);
+        let cached = self.char_count_cache.load(Relaxed);
+        if cached != usize::MAX {
+            return cached;
         }
         let count = buffer_char_count(&self.bytes);
-        self.char_count_value.store(count, Relaxed);
-        self.char_count_cached.store(true, Relaxed);
+        self.char_count_cache.store(count, Relaxed);
         count
     }
 
     fn invalidate_char_count(&self) {
-        self.char_count_cached
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.char_count_cache
+            .store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Point.

@@ -16,10 +16,20 @@ time, and output-limit guards without assuming prompt-byte placement.
 A narrow-width wrap run sizes the PTY to 20 columns, types 25 bytes before
 staging ``rl_message`` and ``rl_clear_message`` around one more typed byte,
 and records raw terminal and accepted line-buffer bytes.
+A hook-placement run uses five modes (``msg-startup``, ``msg-preinput``,
+``msg-idle``, ``clear-preinput``, ``clear-idle``) under an explicit
+``TERM=dumb`` and ``LC_ALL=C``. Each mode inserts ``ab`` with point 1 from a
+hook, shows or clears ``MSG> `` without an explicit redisplay, and queues
+``X`` plus CR with ``rl_stuff_char`` from the same hook that shows or clears
+(the event hook for the idle modes; the second tick for ``clear-idle`` after
+a report-only first tick). Stage assertions pin ``accepted_hex=615862``,
+``setup_point=1``, and the per-mode visibility and order of ``MSG> ab``
+against ``P> ``/``P> ab`` in the terminal stages.
 """
 
 import errno
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -388,6 +398,193 @@ def measure(probe, expected_library, env, *, multiline=False, invalid_prompt=Fal
     return terminal, accepted_bytes
 
 
+HOOK_MODES = ("msg-startup", "msg-preinput", "msg-idle", "clear-preinput", "clear-idle")
+
+
+def _run_hook_capture(probe_argv, env):
+    """Run one hook-placement probe mode and return raw captures.
+
+    Only the shared PTY plumbing lives here: opening the PTY, collecting
+    terminal/report bytes with bounded waits, and cleaning up a stalled child.
+    The stuffed ``X`` and CR accept the line without any host-fed input, so
+    the stage boundary is observational: the full terminal stream and the full
+    report, whose byte order is deterministic under ``TERM=dumb``.
+    """
+    master, slave = pty.openpty()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        with selectors.DefaultSelector() as streams:
+            child = subprocess.Popen(
+                probe_argv, stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env,
+            )
+            os.close(slave)
+            slave = -1
+            os.set_blocking(master, False)
+            os.set_blocking(child.stderr.fileno(), False)
+            terminal, report = bytearray(), bytearray()
+            streams.register(master, selectors.EVENT_READ, terminal)
+            streams.register(child.stderr, selectors.EVENT_READ, report)
+
+            def collect(key):
+                try:
+                    chunk = os.read(key.fd, 4096)
+                except BlockingIOError:
+                    return
+                except OSError as error:
+                    if key.fd != master or error.errno != errno.EIO:
+                        raise
+                    chunk = b""  # Linux PTY hangup
+                if not chunk:
+                    try:
+                        streams.unregister(key.fileobj)
+                    except KeyError:
+                        pass
+                    return
+                key.data.extend(chunk)
+                require(len(key.data) <= OUTPUT_LIMIT, "Excess hook-probe output")
+
+            def wait_until(predicate, stage):
+                deadline = time.monotonic() + STAGE_TIMEOUT
+                while not predicate():
+                    remaining = deadline - time.monotonic()
+                    require(remaining > 0, f"Timed out during {stage}")
+                    ready = streams.select(remaining)
+                    require(ready, f"Timed out during {stage}")
+                    for key, _ in ready:
+                        collect(key)
+
+            def drain_quiet(stage):
+                deadline = time.monotonic() + DRAIN_MAX_SECONDS
+                quiet_until = time.monotonic() + DRAIN_QUIET_SECONDS
+                while streams.get_map() and time.monotonic() < deadline:
+                    until = min(deadline, quiet_until)
+                    ready = streams.select(max(0, until - time.monotonic()))
+                    if not ready:
+                        if time.monotonic() >= quiet_until:
+                            break
+                        continue
+                    for key, _ in ready:
+                        collect(key)
+                    quiet_until = time.monotonic() + DRAIN_QUIET_SECONDS
+                require(
+                    len(terminal) <= OUTPUT_LIMIT and len(report) <= OUTPUT_LIMIT,
+                    f"Excess output during {stage}",
+                )
+
+            wait_until(lambda: b"accepted_hex=" in report, "hook line acceptance")
+            child.wait(timeout=STAGE_TIMEOUT)
+            drain_quiet("hook final redisplay")
+            full_terminal = bytes(terminal)
+            require(child.returncode == 0, f"Readline hook probe failed with status {child.returncode}")
+    finally:
+        if "child" in locals():
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            if child.stderr is not None:
+                child.stderr.close()
+        for fd in (master, slave):
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    return {"full_terminal": full_terminal, "report": bytes(report)}
+
+
+def read_hook_point(report, name="setup_point"):
+    prefix = name.encode("ascii") + b"="
+    line = next((line for line in report.splitlines() if line.startswith(prefix)), None)
+    require(line is not None, f"Missing {name} from hook probe report: {report!r}")
+    value = line[len(prefix):]
+    require(len(value) > 0 and all(byte in b"0123456789" for byte in value), f"Malformed {name}: {value!r}")
+    return int(value.decode("ascii"))
+
+
+def read_hook_marker(report, name):
+    prefix = name.encode("ascii") + b"="
+    line = next((line for line in report.splitlines() if line.startswith(prefix)), None)
+    require(line is not None, f"Missing {name} from hook probe report: {report!r}")
+    return line[len(prefix):].decode("ascii")
+
+
+def measure_hook_message(probe, expected_library, env, mode):
+    """Measure one hook-placed echo-area mode and assert its stages."""
+    require(mode in HOOK_MODES, f"Unknown hook message mode: {mode!r}")
+    capture = _run_hook_capture([probe, mode], env)
+    report = capture["report"]
+    full_terminal = capture["full_terminal"]
+
+    lines = report.splitlines()
+    library_line = next((line for line in lines if line.startswith(b"library=")), None)
+    require(library_line is not None, "The hook probe did not report its loaded library")
+    loaded_library = Path(os.fsdecode(library_line.partition(b"=")[2])).resolve(strict=True)
+    require(loaded_library == expected_library, "The hook probe did not load the pinned Readline library")
+
+    recorded = {
+        "mode": mode,
+        "term": env.get("TERM", ""),
+        "locale": env.get("LC_ALL", ""),
+        "terminal_hex": full_terminal.hex(),
+        "msg_ab_count": full_terminal.count(b"MSG> ab"),
+        "prompt_ab_count": full_terminal.count(b"P> ab"),
+        "prompt_count": full_terminal.count(b"P> "),
+        "setup_point": read_hook_point(report),
+        "accepted_hex": read_hook_marker(report, "accepted_hex"),
+    }
+    # Emit the observed GNU redisplay and accepted line before the contract
+    # assertions so a failing oracle run still exposes them in CI logs.
+    print(json.dumps(recorded, sort_keys=True), flush=True)
+    require(recorded["term"] == "dumb", "Hook-placement modes must run under TERM=dumb")
+    require(recorded["accepted_hex"] == "615862", "Hook placement must accept the mid-line-inserted line")
+    require(recorded["setup_point"] == 1, "Hook-time setup must leave point 1")
+    if mode == "msg-startup":
+        require(b"startup_called=1" in lines, "The startup message hook was not recorded")
+        require(full_terminal.startswith(b"MSG> ab"), "Startup must render the message first")
+        require(recorded["msg_ab_count"] == 2, "Startup must emit MSG> ab twice including the initial render")
+        require(b"P> " not in full_terminal, "Startup must not render the plain prompt")
+    elif mode == "msg-preinput":
+        require(b"preinput_called=1" in lines, "The pre-input message hook was not recorded")
+        require(full_terminal.startswith(b"P> "), "Pre-input must render the prompt first")
+        require(recorded["msg_ab_count"] == 1, "Pre-input must emit MSG> ab once")
+        require(
+            full_terminal.find(b"P> ") < full_terminal.find(b"MSG> ab"),
+            "Pre-input must emit MSG> ab after the prompt render",
+        )
+    elif mode == "msg-idle":
+        require(b"startup_called=1" in lines, "The idle setup hook was not recorded")
+        require(b"event_messaged=1" in lines, "The first idle message was not recorded")
+        require(b"P> ab" in full_terminal, "Idle setup must render P> ab first")
+        require(recorded["msg_ab_count"] == 1, "First idle tick must emit MSG> ab once")
+        require(
+            full_terminal.find(b"P> ab") < full_terminal.find(b"MSG> ab"),
+            "First idle tick must emit MSG> ab after P> ab",
+        )
+    elif mode == "clear-preinput":
+        require(b"startup_called=1" in lines, "The clear setup hook was not recorded")
+        require(b"preinput_called=1" in lines, "The pre-input clear hook was not recorded")
+        require(recorded["msg_ab_count"] == 2, "Clear setup must emit MSG> ab twice")
+        require(b"P> ab" in full_terminal, "Pre-input clear must restore P> ab")
+        require(
+            full_terminal.find(b"MSG> ab") < full_terminal.find(b"P> ab"),
+            "Pre-input clear must restore P> ab after the message",
+        )
+    else:
+        require(b"startup_called=1" in lines, "The clear setup hook was not recorded")
+        require(b"event_tick1_nop=1" in lines, "The first idle tick must report without clearing")
+        require(b"event_cleared=1" in lines, "The second idle clear was not recorded")
+        require(b"event_tick=1" in lines and b"event_tick=2" in lines, "Clear-idle must tick twice")
+        require(recorded["msg_ab_count"] == 2, "Clear setup must emit MSG> ab twice")
+        require(b"P> ab" in full_terminal, "Second idle tick must restore P> ab")
+        require(
+            full_terminal.find(b"MSG> ab") < full_terminal.find(b"P> ab"),
+            "Second idle tick must restore P> ab after the message",
+        )
+    recorded["hook_called"] = True
+    return recorded
+
+
 def main():
     require(
         os.environ.get("READLINE_ORACLE_VERSION") == "8.3"
@@ -442,6 +639,11 @@ def main():
         invalid_utf8_terminal, invalid_utf8_accepted = measure(
             probe, expected_library, env, invalid_prompt=True,
         )
+        env_hook = dict(env, LC_ALL="C", TERM="dumb")
+        hook_records = [
+            measure_hook_message(probe, expected_library, env_hook, mode)
+            for mode in HOOK_MODES
+        ]
     print("Readline 8.3-p6: pinned linkage verified; staged echo-area observations recorded")
     print(f"echo-area observation: accepted={accepted!r} terminal_bytes={len(terminal)}")
     print(
@@ -460,6 +662,12 @@ def main():
         f"invalid-prompt observation (LC_ALL=C.UTF-8): accepted={invalid_utf8_accepted!r} "
         f"terminal_bytes={len(invalid_utf8_terminal)}"
     )
+    for record in hook_records:
+        print(
+            f"hook echo-area observation: mode={record['mode']} term={record['term']} "
+            f"accepted_hex={record['accepted_hex']} setup_point={record['setup_point']} "
+            f"msg_ab_count={record['msg_ab_count']} prompt_ab_count={record['prompt_ab_count']}"
+        )
 
 
 if __name__ == "__main__":

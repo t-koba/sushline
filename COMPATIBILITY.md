@@ -757,13 +757,23 @@ and prepare the line before Sushline displays either. `Hooks::pre_input` can
 make the same changes after display; the pinned prompt-redraw bytes above
 refer to this second hook only.
 
-GNU Readline 8.3 PTY controls (`TERM=dumb`, C locale, patchlevel unknown)
-started with `ab` at point 1. `rl_message` in pre-input or the first idle
-callback emitted `MSG> ab` after `P> ab`; in startup it emitted `MSG> ab`
-twice including the initial render. `rl_clear_message` in pre-input after
-startup or on the second idle callback restored `P> ab` without an explicit
-redisplay. All four cases and the no-message control reported point 1 after
-the second tick and accepted `aXb` with `X` and CR queued by `rl_stuff_char`.
+The guarded GNU Readline 8.3-p6 hook-placement probe ([C](.github/scripts/readline-echo-area-message.c)
+`msg-startup`, `msg-preinput`, `msg-idle`, `clear-preinput` and `clear-idle`
+modes, [driver](.github/scripts/readline-echo-area-message.py),
+[oracle](.github/scripts/install-readline-oracle.sh)) with source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` pins
+hook-placed echo-area controls under `TERM=dumb` and `LC_ALL=C` (both recorded
+in the driver's JSON): each mode inserts line `ab` at point 1 from a hook,
+uses prompt `P> ` and message text `MSG> `, and queues `X` plus CR with
+`rl_stuff_char` from the same hook that shows or clears (the event hook for
+the idle modes; the second tick for `clear-idle` after a report-only first
+tick), with no explicit redisplay after the show or clear. `msg-startup`
+emits `MSG> ab` twice including the initial render with no `P> ` visible;
+`msg-preinput` emits `MSG> ab` once after the initial `P> ` render;
+`msg-idle` emits `MSG> ab` once after the `P> ab` render; `clear-preinput`
+and `clear-idle` each emit `MSG> ab` twice and then restore `P> ab` (the
+pre-input hook clears in the former, the second event tick in the latter).
+All five modes report point 1 at setup and accept `aXb` (hex `615862`).
 Sushline batches changes on hook return rather than duplicating startup output.
 
 Bounded GNU Readline 8.3 pipe controls (`TERM=xterm`, patchlevel unknown,

@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::keymap::{
-    EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence,
+    EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence, canonical_bind_function_name,
     is_bindable_function_name_with_registers,
 };
 use crate::variables::Variables;
@@ -563,6 +563,12 @@ pub fn parse_binding_line_in_map(
         .split(|c: char| c.is_whitespace() && c != '\r')
         .next()
         .unwrap_or("");
+    // GNU resolves binding-spec command names case-insensitively through
+    // the same lookup as queries, storing the canonical spelling (alias
+    // groups store their big-word member), so execution, queries, and
+    // unbinding all agree on one identity.
+    let command = canonical_bind_function_name(command, variables.is_on("sushline-vi-registers"))
+        .unwrap_or(command);
     let meta_prefix =
         variable_is_on(variables, "force-meta-prefix") || variable_is_on(variables, "convert-meta");
     let seq = KeySequence::parse_with_meta(key, meta_prefix)?;

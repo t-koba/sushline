@@ -616,4 +616,22 @@ fn bind_filtered_print_matches_function_names_case_insensitively() {
         api.print(BindQuery::QueryFunction("vi-backward-word".to_string())),
         "vi-backward-word is not bound to any keys.\n"
     );
+
+    // Binding specs resolve names through the same lookup: uppercase and
+    // alias spellings bind the canonical function.
+    let mut spec_keymap = KeyMap::emacs_default();
+    let mut spec_vars = Variables::new();
+    let spec_config = Config::default();
+    let mut specs = BindApi::with_config(&mut spec_keymap, &mut spec_vars, &spec_config);
+    specs.apply_line("\"\\C-o\": VI-BWORD").unwrap();
+    assert_eq!(
+        specs.print(BindQuery::QueryFunction("vi-bword".to_string())),
+        "vi-bword can be invoked via \"\\C-o\".\n"
+    );
+    specs.apply_line("\"\\C-p\": ABORT").unwrap();
+    assert!(
+        specs
+            .print(BindQuery::QueryFunction("abort".to_string()))
+            .contains("\"\\C-p\"")
+    );
 }

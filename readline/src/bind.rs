@@ -2,7 +2,8 @@ use crate::config::Config;
 use crate::inputrc::{InputrcError, InputrcParser, apply_variable, parse_binding_line_in_map};
 use crate::keymap::{
     BIND_FUNCTION_NAMES, EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence,
-    SUSHLINE_VI_REGISTER_COMMAND, bind_function_names, is_bindable_function_name_with_registers,
+    SUSHLINE_VI_REGISTER_COMMAND, bind_function_names, canonical_bind_function_name,
+    is_bindable_function_name_with_registers,
 };
 use crate::state::shifted_history_index;
 use crate::variables::Variables;
@@ -407,12 +408,10 @@ impl<'a> BindApi<'a> {
         output
     }
     fn canonical_function_name(&self, name: &str) -> String {
-        // GNU function lookup is case-insensitive; the first matching name
-        // in the table wins, and alias-group members share one identity in
-        // command_name_matches. Rendering keeps the caller's spelling.
-        bind_function_names(self.vi_registers_enabled())
-            .into_iter()
-            .find(|function| function.eq_ignore_ascii_case(name))
+        // GNU function lookup is case-insensitive; alias-group members
+        // resolve to the group's canonical name. Rendering keeps the
+        // caller's spelling.
+        canonical_bind_function_name(name, self.vi_registers_enabled())
             .map(str::to_string)
             .unwrap_or_else(|| name.to_string())
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::keymap::is_bindable_function_name_with_registers;
+use crate::keymap::{canonical_bind_function_name, is_bindable_function_name_with_registers};
 use crate::variables::Variables;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +102,11 @@ where
         application_key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        // Resolve the name through GNU's case-insensitive lookup (alias
+        // groups store their canonical member), like binding specs do.
+        let command =
+            canonical_bind_function_name(command, self.variables.is_on("sushline-vi-registers"))
+                .unwrap_or(command);
         // A named command is a command, so it redraws like the binding
         // that runs one.
         state.input.applied_command = true;

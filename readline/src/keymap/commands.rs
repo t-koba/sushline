@@ -225,6 +225,43 @@ pub(crate) fn bind_function_names(vi_registers_enabled: bool) -> Vec<&'static st
     names
 }
 
+/// GNU function-name groups whose members share one function identity;
+/// the first member is the canonical name stored for bindings in any
+/// spelling. Probed exhaustively against GNU Bash 5.3/Readline 8.3p6:
+/// binding any member makes every member (in any case) report the
+/// binding, and each vi word group executes the big-word motion; all
+/// other names are singletons.
+pub(crate) const FUNCTION_ALIAS_GROUPS: &[&[&str]] = &[
+    &["insert-last-argument", "yank-last-arg"],
+    &["vi-bWord", "vi-backward-bigword", "vi-bword"],
+    &["vi-eWord", "vi-end-bigword", "vi-eword"],
+    &["vi-fWord", "vi-forward-bigword", "vi-fword"],
+];
+
+/// Resolve a function name the way GNU lookup does: case-insensitively,
+/// with alias-group members resolving to the group's canonical name.
+/// Returns `None` when no known name matches in any case.
+pub(crate) fn canonical_bind_function_name(
+    value: &str,
+    vi_registers_enabled: bool,
+) -> Option<&'static str> {
+    FUNCTION_ALIAS_GROUPS
+        .iter()
+        .find(|group| group.iter().any(|name| name.eq_ignore_ascii_case(value)))
+        .map(|group| group[0])
+        .or_else(|| {
+            bind_function_names(vi_registers_enabled)
+                .into_iter()
+                .find(|name| name.eq_ignore_ascii_case(value))
+        })
+        .or_else(|| {
+            EXTRA_BIND_FUNCTION_NAMES
+                .iter()
+                .find(|name| name.eq_ignore_ascii_case(value))
+                .copied()
+        })
+}
+
 pub(crate) fn is_bindable_function_name_with_registers(
     value: &str,
     vi_registers_enabled: bool,

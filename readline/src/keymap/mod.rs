@@ -8,7 +8,7 @@ use std::fmt;
 
 pub(crate) use commands::{
     BIND_FUNCTION_NAMES, SUSHLINE_VI_REGISTER_COMMAND, bind_function_names,
-    is_bindable_function_name_with_registers,
+    canonical_bind_function_name, is_bindable_function_name_with_registers,
 };
 use parse::{parse_named_keyseq, parse_quoted_keyseq};
 
@@ -785,20 +785,9 @@ fn binding_matches(binding: &KeyBinding, command: &str) -> bool {
     }
 }
 
-/// GNU function-name groups whose members share one function identity.
-/// Probed exhaustively against GNU Bash 5.3/Readline 8.3p6: binding any
-/// member makes every member (in any case) report the binding; all other
-/// names are singletons.
-const FUNCTION_ALIAS_GROUPS: &[&[&str]] = &[
-    &["insert-last-argument", "yank-last-arg"],
-    &["vi-bWord", "vi-backward-bigword", "vi-bword"],
-    &["vi-eWord", "vi-end-bigword", "vi-eword"],
-    &["vi-fWord", "vi-forward-bigword", "vi-fword"],
-];
-
 fn command_name_matches(bound: &str, query: &str) -> bool {
     bound.eq_ignore_ascii_case(query)
-        || FUNCTION_ALIAS_GROUPS.iter().any(|group| {
+        || commands::FUNCTION_ALIAS_GROUPS.iter().any(|group| {
             group.iter().any(|name| name.eq_ignore_ascii_case(bound))
                 && group.iter().any(|name| name.eq_ignore_ascii_case(query))
         })

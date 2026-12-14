@@ -3,3 +3,4 @@
 - Directory-target symlinks in completion listings now keep only the `@` marker, matching GNU, instead of adding the directory `/` beside it.
 - `bind -p`, `bind -s`, and `bind -X` listings now order keys exactly as GNU does, and full `bind -p` output begins with the same blank line.
 - `bind -p` and `bind -P` now accept function names and print only those bindings, matching GNU.
+- Binding specs and `bind` name queries now resolve function names case-insensitively like GNU, including its alias names.

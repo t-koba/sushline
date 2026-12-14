@@ -2176,6 +2176,76 @@ fn bash_and_sushline_record_nested_inputrc_macro_around_movement() {
 }
 
 #[test]
+fn bash_and_sushline_execute_vi_word_alias_groups_as_bigword_motions() {
+    // GNU alias groups share one identity executing the big-word motion,
+    // whatever spelling the binding spec used; singleton small-word
+    // names keep their own motion. Backward case: from the last char of
+    // "foo bar.baz", big lands at index 4, small at index 8.
+    let backward_cases = [
+        ("vi-bword", "foo Xbar.baz"),
+        ("vi-bWord", "foo Xbar.baz"),
+        ("vi-backward-bigword", "foo Xbar.baz"),
+        ("VI-BWORD", "foo Xbar.baz"),
+        ("vi-backward-word", "foo bar.Xbaz"),
+    ];
+    for (spec, expected) in backward_cases {
+        let inputrc = format!("set editing-mode vi\nset keymap vi-command\n\"\\C-o\": {spec}\n");
+        let keys = b"foo bar.baz\x1b\x0fiX\r";
+        let bash = run_bash_readline_with_inputrc_file(keys, &inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, &inputrc);
+        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{spec} {editor}: {output:?}"
+            );
+        }
+    }
+    // End case: from index 0 of "baz.bar foo", big ends at index 6,
+    // small at index 2; `aX` inserts after the landing char.
+    let end_cases = [
+        ("vi-eword", "baz.barX foo"),
+        ("vi-eWord", "baz.barX foo"),
+        ("vi-end-bigword", "baz.barX foo"),
+        ("vi-end-word", "bazX.bar foo"),
+    ];
+    for (spec, expected) in end_cases {
+        let inputrc = format!("set editing-mode vi\nset keymap vi-command\n\"\\C-o\": {spec}\n");
+        let keys = b"baz.bar foo\x1b0\x0faX\r";
+        let bash = run_bash_readline_with_inputrc_file(keys, &inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, &inputrc);
+        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{spec} {editor}: {output:?}"
+            );
+        }
+    }
+    // Forward case: from index 0, big lands at index 8, small at index 4.
+    let forward_cases = [
+        ("vi-fword", "baz.bar Xfoo"),
+        ("vi-fWord", "baz.bar Xfoo"),
+        ("vi-forward-bigword", "baz.bar Xfoo"),
+        // GNU small forward-word stops at the punctuation run (index 3).
+        ("vi-forward-word", "bazX.bar foo"),
+    ];
+    for (spec, expected) in forward_cases {
+        let inputrc = format!("set editing-mode vi\nset keymap vi-command\n\"\\C-o\": {spec}\n");
+        let keys = b"baz.bar foo\x1b0\x0fiX\r";
+        let bash = run_bash_readline_with_inputrc_file(keys, &inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, &inputrc);
+        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{spec} {editor}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bash_and_sushline_record_vi_change_from_inputrc_macro() {
     // Measured Bash 5.3 PTY behavior: C-o's `iX ESC` expansion becomes the
     // latest vi change, so dot repeats X rather than the earlier physical A.

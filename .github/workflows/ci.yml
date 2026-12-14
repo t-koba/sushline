@@ -266,6 +266,16 @@ jobs:
         run: python3 .github/scripts/readline-numeric-arg.py
       - name: Measure custom redisplay against the pinned release
         run: python3 .github/scripts/readline-custom-redisplay.py
+      - name: Measure redisplay primitives against the pinned release
+        run: python3 .github/scripts/readline-redisplay-primitives.py
+      - name: Upload redisplay primitives measurement
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-redisplay-primitives-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_redisplay_primitives.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Measure signal-event hook against the pinned release
         run: python3 .github/scripts/readline-signal-event-hook.py
       - name: Upload signal-event hook measurement

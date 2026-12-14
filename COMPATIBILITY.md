@@ -776,16 +776,29 @@ pre-input hook clears in the former, the second event tick in the latter).
 All five modes report point 1 at setup and accept `aXb` (hex `615862`).
 Sushline batches changes on hook return rather than duplicating startup output.
 
-Bounded GNU Readline 8.3 pipe controls (`TERM=xterm`, patchlevel unknown,
-500 ms per process) bracketed startup, pre-input or the first idle hook and
-stuffed LF. In all three, `rl_clear_visible_line` wrote CR, ESC `[K`, CR;
-`rl_on_new_line` wrote nothing; `rl_crlf` wrote LF (Sushline uses CRLF);
-`rl_forced_update_display` wrote `P>` inside the hook. With a replacement
-redisplay function, inserting `x`, forcing, setting `Q>`, inserting `x` and
-forcing again produced callback frames `P>x`, `Q>xx` in order and accepted
-`xx`. Startup and idle also had a callback after the hook, as in their
-no-operation controls. Sushline retains its normal startup render but does
-not unconditionally redraw after an idle tick. These are not PTY byte claims.
+The guarded GNU Readline 8.3-p6 redisplay-primitive probe
+([C](.github/scripts/readline-redisplay-primitives.c),
+[driver](.github/scripts/readline-redisplay-primitives.py), [pinned
+build](.github/scripts/install-readline-oracle.sh)) with source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` pins pipe
+controls under `TERM=xterm` and `LC_ALL=C` (both recorded in the driver's
+JSON): each mode brackets one of the startup, pre-input, or first idle hook
+around a redisplay primitive and accepts the empty line with a stuffed LF.
+From the startup hook, `rl_clear_visible_line` wrote CR, ESC `[K`, CR before
+the `P> ` render; `rl_on_new_line` wrote nothing; `rl_crlf` wrote LF (Sushline
+uses CRLF); `rl_forced_update_display` rendered an extra `P> ` inside the
+hook. From the pre-input or first idle hook, after the initial `P> ` render,
+the same primitives wrote CR, ESC `[K`, CR, nothing, LF, and an extra `P> `
+respectively, except that `rl_on_new_line` also suppressed the trailing
+accept LF so the mode emitted only `P> `. With a reporting replacement
+redisplay function, inserting `x`, forcing, setting `Q> `, inserting `x`, and
+forcing again produced callback frames `P> |`, `P> |x`, `Q> |xx` in order and
+accepted `xx`, while writing nothing to stdout. The startup hook is followed
+by a redisplay callback for the initial render, while an idle tick is not
+(only the initial frame precedes the first tick), as measured at 8.3-p6 by
+this probe. Sushline retains its normal startup render but does not
+unconditionally redraw after an idle tick. These are pipe byte claims plus
+callback-report claims.
 
 The guarded GNU Readline 8.3 patchlevel 6 save/restore probe ([C](.github/scripts/readline-save-restore-prompt.c), [driver](.github/scripts/readline-save-restore-prompt.py), [pinned build](.github/scripts/install-readline-oracle.sh)) with source SHA-256 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` checks patchlevel 6 and the exact pinned library path. Its `startup` mode saves `old> ` and sets `new> ` with `ab` at point 1 before the first display, so the terminal renders `new> ab`; its `preinput` mode performs the same setup after the initial `old> ` render without an explicit redisplay, so `new> ` never appears. In both modes the first event-hook tick restores the saved prompt with explicit `rl_on_new_line` and `rl_redisplay`, emitting `old> ab`, reports point 1 before and after, and accepts `aXb` after stuffed `X` and LF. This does not establish automatic redisplay or Rust-style hook-entry snapshot semantics in GNU Readline.
 

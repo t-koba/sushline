@@ -687,11 +687,13 @@ where
                 .display
                 .as_deref()
                 .map(|display| {
-                    if response.options.filenames {
-                        // Filename rows already carry rendered listing text:
-                        // built-in rows mark raw bytes, so escaping again
-                        // would double the markers, breaking both the color
-                        // span match below and the emitted terminal bytes.
+                    if candidate.display_is_rendered() {
+                        // Built-in filename rows already carry rendered
+                        // listing text: escaping again would double the raw-byte
+                        // markers, breaking both the color span match below
+                        // and the emitted terminal bytes. Application display
+                        // text is never rendered, so it is always escaped,
+                        // even inside filename responses.
                         display.to_owned()
                     } else {
                         crate::buffer::escape_raw_marker(display)
@@ -968,6 +970,283 @@ mod tests {
         assert_eq!(completion_columns(3, usize::MAX, 8), 3);
         assert_eq!(completion_columns(3, 20, 8), 2);
         assert_eq!(completion_columns(0, usize::MAX, 8), 1);
+    }
+
+    #[cfg(unix)]
+    fn drive_filename_listing(
+        candidates: Vec<CompletionCandidate>,
+        word: &[u8],
+        ls_colors: &str,
+    ) -> Vec<String> {
+        use crate::completion::{CompletionOptions, CompletionResponse};
+        use crate::config::Config;
+        use crate::editor::Editor;
+        use crate::prompt::Prompt;
+        use crate::state::EditorState;
+        use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
+        use history::History;
+
+        struct DiscardTerminal;
+        impl TerminalIo for DiscardTerminal {
+            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn restore_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn read_event(
+                &mut self,
+                _timeout: Option<std::time::Duration>,
+            ) -> std::io::Result<TerminalEvent> {
+                Ok(TerminalEvent::Timeout)
+            }
+            fn write(&mut self, _text: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn size(&self) -> std::io::Result<TerminalSize> {
+                Ok(TerminalSize {
+                    columns: 80,
+                    rows: 24,
+                })
+            }
+            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut line = Editor::new(Config::default(), DiscardTerminal, History::new());
+        line.load_inputrc_str("set colored-stats on").unwrap();
+        let response = CompletionResponse {
+            candidates,
+            options: CompletionOptions {
+                filenames: true,
+                ..CompletionOptions::default()
+            },
+            ..CompletionResponse::default()
+        };
+        let previous_colors = std::env::var("LS_COLORS").ok();
+        unsafe {
+            std::env::set_var("LS_COLORS", ls_colors);
+        }
+        let mut state = EditorState::new(Prompt::new(""), None);
+        let result = line.completion_display_items(&mut state, &response, word, &mut ());
+        match previous_colors {
+            Some(value) => unsafe {
+                std::env::set_var("LS_COLORS", value);
+            },
+            None => unsafe {
+                std::env::remove_var("LS_COLORS");
+            },
+        }
+        let (items, edited) = result.unwrap();
+        assert!(!edited);
+        items
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filename_listing_escapes_application_display_text() {
+        use crate::buffer::{bytes_lossless, rendered_string_to_bytes};
+
+        // Two literal raw-byte markers: without escaping, listing would emit
+        // one marker; a marker plus a private-use placeholder byte: without
+        // escaping, listing would emit raw 0xe9.
+        let doubled = "x\u{200b}\u{200b}y".to_string();
+        let marked = format!("a\u{200b}{}b", bytes_lossless(&[0xe9]));
+        let candidates = vec![
+            CompletionCandidate::new(b"app-one".to_vec(), Some(doubled.clone())),
+            CompletionCandidate::new(b"app-two".to_vec(), Some(marked.clone())),
+        ];
+        assert!(
+            candidates.iter().all(|c| !c.display_is_rendered()),
+            "application display text is never rendered"
+        );
+        // Colored-stats stays on so the filename color span logic runs over
+        // application text without crashing or claiming a match.
+        let items = drive_filename_listing(candidates, b"app", "fi=34");
+        assert_eq!(items.len(), 2);
+        let emitted: Vec<Vec<u8>> = items
+            .iter()
+            .map(|item| rendered_string_to_bytes(item))
+            .collect();
+        for expected in [doubled.into_bytes(), marked.into_bytes()] {
+            assert!(
+                emitted.contains(&expected),
+                "application display text must survive listing literally: {emitted:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filename_listing_escapes_hook_replaced_builtin_display() {
+        use crate::buffer::rendered_string_to_bytes;
+        use crate::completion::filename::{FilenameOptions, complete_filenames_bytes};
+        use crate::config::Config;
+        use crate::editor::Editor;
+        use history::History;
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        struct ProbeTerminal;
+        impl crate::terminal::TerminalIo for ProbeTerminal {
+            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn restore_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn read_event(
+                &mut self,
+                _timeout: Option<std::time::Duration>,
+            ) -> std::io::Result<crate::terminal::TerminalEvent> {
+                Ok(crate::terminal::TerminalEvent::Timeout)
+            }
+            fn write(&mut self, _text: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn size(&self) -> std::io::Result<crate::terminal::TerminalSize> {
+                Ok(crate::terminal::TerminalSize {
+                    columns: 80,
+                    rows: 24,
+                })
+            }
+            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(OsString::from_vec(b"match-a".to_vec())),
+            b"",
+        )
+        .unwrap();
+        let word = format!("{}/match-", dir.path().display());
+        let line = Editor::new(Config::default(), ProbeTerminal, History::new());
+        let response = complete_filenames_bytes(
+            word.as_bytes(),
+            &FilenameOptions::from_variables(&line.variables),
+            &mut (),
+        );
+        assert_eq!(response.candidates.len(), 1);
+        assert!(
+            response.candidates.iter().all(|c| c.display_is_rendered()),
+            "built-in filename rows carry rendered display text"
+        );
+        // A hook replacing the display supplies ordinary application text
+        // again, so listing must escape it back to the literal markers.
+        let marker_text = "q\u{200b}\u{200b}q".to_string();
+        let mut candidates = response.candidates.clone();
+        candidates[0].set_display(Some(marker_text.clone()));
+        assert!(!candidates[0].display_is_rendered());
+        let items = drive_filename_listing(candidates, word.as_bytes(), "fi=34");
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            rendered_string_to_bytes(&items[0]),
+            marker_text.into_bytes(),
+            "hook-replaced display must survive listing literally: {:?}",
+            items[0]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filename_listing_fallback_renders_raw_bytes_colored_after_display_cleared() {
+        use crate::buffer::rendered_string_to_bytes;
+        use crate::completion::filename::{FilenameOptions, complete_filenames_bytes};
+        use crate::config::Config;
+        use crate::editor::Editor;
+        use history::History;
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        struct ProbeTerminal;
+        impl crate::terminal::TerminalIo for ProbeTerminal {
+            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn restore_mode(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn read_event(
+                &mut self,
+                _timeout: Option<std::time::Duration>,
+            ) -> std::io::Result<crate::terminal::TerminalEvent> {
+                Ok(crate::terminal::TerminalEvent::Timeout)
+            }
+            fn write(&mut self, _text: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn size(&self) -> std::io::Result<crate::terminal::TerminalSize> {
+                Ok(crate::terminal::TerminalSize {
+                    columns: 80,
+                    rows: 24,
+                })
+            }
+            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(OsString::from_vec(b"match-\xff".to_vec())),
+            b"",
+        )
+        .unwrap();
+        let word = format!("{}/match-", dir.path().display());
+        let line = Editor::new(Config::default(), ProbeTerminal, History::new());
+        let response = complete_filenames_bytes(
+            word.as_bytes(),
+            &FilenameOptions::from_variables(&line.variables),
+            &mut (),
+        );
+        assert_eq!(response.candidates.len(), 1);
+        // Clearing the display returns to the no-display fallback, which
+        // renders the raw byte inside the filename color span.
+        let mut candidates = response.candidates.clone();
+        candidates[0].set_display(None);
+        let items = drive_filename_listing(candidates, word.as_bytes(), "fi=34");
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            rendered_string_to_bytes(&items[0]),
+            [
+                b"\x1b[34mmatch-".as_slice(),
+                b"\xff".as_slice(),
+                b"\x1b[0m".as_slice()
+            ]
+            .concat(),
+            "cleared display must fall back to raw colored bytes: {:?}",
+            items[0]
+        );
     }
 
     #[cfg(unix)]

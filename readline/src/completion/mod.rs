@@ -241,13 +241,18 @@ pub enum SymlinkTargetKind {
 /// [`CompletionCandidate::set_display`] retains metadata while
 /// [`CompletionCandidate::set_replacement`] drops it so later lookups fall
 /// back to spelling-based lookup. `Debug` and equality use only the visible
-/// replacement and display text.
+/// replacement and display text, and so does display provenance below.
 pub struct CompletionCandidate {
     /// Replacement.
     pub replacement: Vec<u8>,
     /// Display.
     pub display: Option<String>,
     filename: Option<CandidateFilename>,
+    /// True only when `display` already carries built-in rendered listing
+    /// text from `filename_display_name` (raw bytes marked, controls
+    /// caret-escaped). Application `String` display text is never rendered,
+    /// so listing escapes it again; built-in rows skip that escape.
+    display_rendered: bool,
 }
 
 /// Private metadata owned by a filename candidate.
@@ -269,6 +274,7 @@ impl Clone for CompletionCandidate {
             replacement: self.replacement.clone(),
             display: self.display.clone(),
             filename: self.filename.clone(),
+            display_rendered: self.display_rendered,
         }
     }
 }
@@ -291,12 +297,14 @@ impl std::fmt::Debug for CompletionCandidate {
 }
 
 impl CompletionCandidate {
-    /// Candidate with replacement and optional display text.
+    /// Candidate with replacement and optional display text. The display
+    /// text is ordinary application text, never rendered listing text.
     pub fn new(replacement: Vec<u8>, display: Option<String>) -> Self {
         Self {
             replacement,
             display,
             filename: None,
+            display_rendered: false,
         }
     }
 
@@ -315,15 +323,25 @@ impl CompletionCandidate {
         self.display.as_deref()
     }
 
+    /// Whether `display` already carries built-in rendered listing text.
+    pub(crate) fn display_is_rendered(&self) -> bool {
+        self.display_rendered
+    }
+
     /// Replace the display text. Filename metadata is retained because only
-    /// the display spelling changed.
+    /// the display spelling changed. The replacement is ordinary application
+    /// text again, even on a built-in filename candidate: a hook-supplied
+    /// string carries no rendered markers, so listing must escape it.
     pub fn set_display(&mut self, display: Option<String>) {
         self.display = display;
+        self.display_rendered = false;
     }
 
     /// Replace the replacement bytes. Owned filename metadata is dropped
     /// because the stored original spelling no longer applies; later lookups
-    /// fail closed to spelling-based filesystem rules.
+    /// fail closed to spelling-based filesystem rules. Display provenance is
+    /// kept because the display text itself is unchanged: rendered text stays
+    /// rendered, application text stays application text.
     pub fn set_replacement(&mut self, replacement: Vec<u8>) {
         self.replacement = replacement;
         self.filename = None;

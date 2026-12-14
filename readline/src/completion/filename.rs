@@ -61,6 +61,8 @@ impl CompletionCandidate {
         display: Option<String>,
         metadata: FilenameMetadata,
     ) -> Self {
+        // Application display text (including `with_file_kind`/`directory`
+        // kinds): never rendered, so listing escapes it again.
         Self {
             filename: Some(super::CandidateFilename {
                 original: replacement.clone(),
@@ -68,6 +70,33 @@ impl CompletionCandidate {
             }),
             replacement,
             display,
+            display_rendered: false,
+        }
+    }
+
+    /// Built-in filename row with owned metadata whose display already
+    /// carries rendered listing text from `filename_display_name` (plus an
+    /// optional `/` suffix): listing must not escape the raw-byte markers
+    /// again.
+    fn rendered_filename_candidate(
+        replacement: Vec<u8>,
+        display: Option<String>,
+        metadata: FilenameMetadata,
+    ) -> Self {
+        Self {
+            display_rendered: true,
+            ..Self::filename_candidate(replacement, display, metadata)
+        }
+    }
+
+    /// Built-in filename row without owned metadata whose display already
+    /// carries rendered listing text from `filename_display_name` (plus an
+    /// optional `/` suffix): listing must not escape the raw-byte markers
+    /// again.
+    fn rendered_plain_filename_candidate(replacement: Vec<u8>, display: Option<String>) -> Self {
+        Self {
+            display_rendered: true,
+            ..Self::new(replacement, display)
         }
     }
 
@@ -425,13 +454,16 @@ pub(crate) fn match_filenames(
                 label
             });
             if preserve_metadata || name != original {
-                candidates.push(CompletionCandidate::filename_candidate(
+                candidates.push(CompletionCandidate::rendered_filename_candidate(
                     replacement,
                     display,
                     metadata,
                 ));
             } else {
-                candidates.push(CompletionCandidate::new(replacement, display));
+                candidates.push(CompletionCandidate::rendered_plain_filename_candidate(
+                    replacement,
+                    display,
+                ));
             }
         }
     }
@@ -580,9 +612,13 @@ where
                         label
                     });
                     let candidate = if preserve_metadata || name != original {
-                        CompletionCandidate::filename_candidate(replacement, display, metadata)
+                        CompletionCandidate::rendered_filename_candidate(
+                            replacement,
+                            display,
+                            metadata,
+                        )
                     } else {
-                        CompletionCandidate::new(replacement, display)
+                        CompletionCandidate::rendered_plain_filename_candidate(replacement, display)
                     };
                     Some((candidate, is_directory))
                 })?;

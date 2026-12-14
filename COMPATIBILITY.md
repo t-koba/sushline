@@ -777,12 +777,7 @@ forcing again produced callback frames `P>x`, `Q>xx` in order and accepted
 no-operation controls. Sushline retains its normal startup render but does
 not unconditionally redraw after an idle tick. These are not PTY byte claims.
 
-In separate GNU Readline 8.3 PTY controls (patchlevel not established), saving
-`old> ` and setting `new> ` in either startup or pre-input, then restoring in
-an event hook with explicit `rl_on_new_line` and `rl_redisplay`, emitted
-`old> ab` after `new> ab`. Both runs reported point 1 and accepted `aXb`
-after `X` and LF. This does not establish automatic redisplay or Rust-style
-hook-entry snapshot semantics in GNU Readline.
+The guarded GNU Readline 8.3 patchlevel 6 save/restore probe ([C](.github/scripts/readline-save-restore-prompt.c), [driver](.github/scripts/readline-save-restore-prompt.py), [pinned build](.github/scripts/install-readline-oracle.sh)) with source SHA-256 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` checks patchlevel 6 and the exact pinned library path. Its `startup` mode saves `old> ` and sets `new> ` with `ab` at point 1 before the first display, so the terminal renders `new> ab`; its `preinput` mode performs the same setup after the initial `old> ` render without an explicit redisplay, so `new> ` never appears. In both modes the first event-hook tick restores the saved prompt with explicit `rl_on_new_line` and `rl_redisplay`, emitting `old> ab`, reports point 1 before and after, and accepts `aXb` after stuffed `X` and LF. This does not establish automatic redisplay or Rust-style hook-entry snapshot semantics in GNU Readline.
 
 `Editor::read_line_already_prompted`,
 `Editor::start_read_line_already_prompted`, and

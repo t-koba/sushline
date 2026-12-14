@@ -244,11 +244,16 @@ impl<'a> CompletionDisplayItems<'a> {
     }
 }
 
-pub(crate) fn color_completion_prefix(item: &str, replacement: &str, prefix: &str) -> String {
+pub(crate) fn color_completion_prefix_with_ls_colors(
+    item: &str,
+    replacement: &str,
+    prefix: &str,
+    ls_colors: &str,
+) -> String {
     if prefix.is_empty() || !replacement.starts_with(prefix) {
         return item.to_string();
     }
-    let color = ls_color_named_code("readline-colored-completion-prefix")
+    let color = ls_color_named_code_in("readline-colored-completion-prefix", ls_colors)
         .unwrap_or_else(|| "01;35".to_string());
     let (split, suffix_sgr_history) = split_ansi_visible_prefix(item, prefix.chars().count());
     let highlighted_prefix = strip_sgr_sequences(&item[..split]);
@@ -257,6 +262,13 @@ pub(crate) fn color_completion_prefix(item: &str, replacement: &str, prefix: &st
         "\x1b[{color}m{highlighted_prefix}\x1b[0m{suffix_sgr_history}{}",
         &item[split..]
     )
+}
+
+// Env-reading shim for tests; the display path uses the explicit variant.
+#[cfg(test)]
+pub(crate) fn color_completion_prefix(item: &str, replacement: &str, prefix: &str) -> String {
+    let ls_colors = std::env::var("LS_COLORS").unwrap_or_default();
+    color_completion_prefix_with_ls_colors(item, replacement, prefix, &ls_colors)
 }
 
 // Return a UTF-8 boundary after `visible_chars` while ignoring CSI sequences,
@@ -310,8 +322,7 @@ fn csi_sequence_end(bytes: &[u8], start: usize) -> Option<usize> {
     Some(final_byte + 1)
 }
 
-fn ls_color_named_code(name: &str) -> Option<String> {
-    let colors = std::env::var("LS_COLORS").ok()?;
+fn ls_color_named_code_in(name: &str, colors: &str) -> Option<String> {
     colors.split(':').find_map(|part| {
         let (key, value) = part.split_once('=')?;
         (key == name).then(|| ls_color_value_decode(value).into_owned())
@@ -677,9 +688,21 @@ where
         word: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(Vec<String>, bool), crate::editor::ReadlineError> {
+        let ls_colors = std::env::var("LS_COLORS").unwrap_or_default();
+        self.completion_display_items_with_ls_colors(state, response, word, hooks, &ls_colors)
+    }
+
+    fn completion_display_items_with_ls_colors(
+        &mut self,
+        state: &mut crate::state::EditorState,
+        response: &CompletionResponse,
+        word: &[u8],
+        hooks: &mut impl Hooks,
+        ls_colors: &str,
+    ) -> Result<(Vec<String>, bool), crate::editor::ReadlineError> {
         let filename_options = response.options.filenames.then(|| self.filename_options());
         let colors = (response.options.filenames && self.variable_is_on("colored-stats"))
-            .then(|| std::env::var("LS_COLORS").unwrap_or_default());
+            .then(|| ls_colors.to_owned());
         let visible_stats_flag = self.variable_is_on("visible-stats");
         let mut items = Vec::with_capacity(response.candidates.len());
         for candidate in response.candidates.iter() {
@@ -862,7 +885,12 @@ where
                     let prefix = prefix.as_str();
                     for (item, candidate) in items.iter_mut().zip(response.candidates.iter()) {
                         let replacement = filename_display_name(candidate.replacement_bytes());
-                        *item = color_completion_prefix(item, &replacement, prefix);
+                        *item = color_completion_prefix_with_ls_colors(
+                            item,
+                            &replacement,
+                            prefix,
+                            ls_colors,
+                        );
                     }
                 }
             } else if let Some(prefix) = common_prefix.as_deref() {
@@ -875,7 +903,12 @@ where
                     .map(|candidate| self.render_completion_bytes(candidate.replacement_bytes()))
                     .collect::<Vec<_>>();
                 for (item, replacement) in items.iter_mut().zip(rendered.iter()) {
-                    *item = color_completion_prefix(item, replacement, prefix);
+                    *item = color_completion_prefix_with_ls_colors(
+                        item,
+                        replacement,
+                        prefix,
+                        ls_colors,
+                    );
                 }
             }
         }
@@ -1048,20 +1081,14 @@ mod tests {
             },
             ..CompletionResponse::default()
         };
-        let previous_colors = std::env::var("LS_COLORS").ok();
-        unsafe {
-            std::env::set_var("LS_COLORS", ls_colors);
-        }
         let mut state = EditorState::new(Prompt::new(""), None);
-        let result = line.completion_display_items(&mut state, &response, word, &mut ());
-        match previous_colors {
-            Some(value) => unsafe {
-                std::env::set_var("LS_COLORS", value);
-            },
-            None => unsafe {
-                std::env::remove_var("LS_COLORS");
-            },
-        }
+        let result = line.completion_display_items_with_ls_colors(
+            &mut state,
+            &response,
+            word,
+            &mut (),
+            ls_colors,
+        );
         let (items, edited) = result.unwrap();
         assert!(!edited);
         items
@@ -1332,22 +1359,16 @@ mod tests {
             &mut (),
         );
         assert_eq!(response.candidates.len(), 3);
-        let previous_colors = std::env::var("LS_COLORS").ok();
-        unsafe {
-            std::env::set_var("LS_COLORS", "fi=34");
-        }
         let mut state = EditorState::new(Prompt::new(""), None);
         let (items, edited) = line
-            .completion_display_items(&mut state, &response, word.as_bytes(), &mut ())
+            .completion_display_items_with_ls_colors(
+                &mut state,
+                &response,
+                word.as_bytes(),
+                &mut (),
+                "fi=34",
+            )
             .unwrap();
-        match previous_colors {
-            Some(value) => unsafe {
-                std::env::set_var("LS_COLORS", value);
-            },
-            None => unsafe {
-                std::env::remove_var("LS_COLORS");
-            },
-        }
         assert!(!edited);
         let emitted: Vec<Vec<u8>> = items
             .iter()
@@ -1434,21 +1455,14 @@ mod tests {
         let list = |inputrc: &str, ls_colors: &str, response: &CompletionResponse| {
             let mut line = Editor::new(Config::default(), ListingTerminal, History::new());
             line.load_inputrc_str(inputrc).unwrap();
-            let previous_colors = std::env::var("LS_COLORS").ok();
-            unsafe {
-                std::env::set_var("LS_COLORS", ls_colors);
-            }
             let mut state = EditorState::new(Prompt::new(""), None);
-            let result =
-                line.completion_display_items(&mut state, response, word.as_bytes(), &mut ());
-            match previous_colors {
-                Some(value) => unsafe {
-                    std::env::set_var("LS_COLORS", value);
-                },
-                None => unsafe {
-                    std::env::remove_var("LS_COLORS");
-                },
-            }
+            let result = line.completion_display_items_with_ls_colors(
+                &mut state,
+                response,
+                word.as_bytes(),
+                &mut (),
+                ls_colors,
+            );
             let (items, edited) = result.unwrap();
             assert!(!edited);
             let mut emitted: Vec<Vec<u8>> = items

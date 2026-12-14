@@ -261,6 +261,29 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         )
     }
 
+    /// Read a line and automatically accept it when its line buffer reaches
+    /// `char_count` characters. The limit is per read and counts characters of
+    /// the line buffer, not raw bytes: each valid UTF-8 scalar counts as one,
+    /// each invalid byte counts as one, and an incomplete trailing sequence
+    /// counts as one character; a command that inserts multiple characters may
+    /// exceed it. A prefilled line already at the threshold is accepted before
+    /// input is read.
+    pub fn read_line_with_char_count(
+        &mut self,
+        prompt: Prompt,
+        char_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadlineResult, ReadlineError> {
+        self.read_line_with_clock_and_options(
+            prompt,
+            hooks,
+            Some(ByteCountLimit::Characterwise(char_count)),
+            None,
+            false,
+            Instant::now,
+        )
+    }
+
     /// Read a line and accept when its raw line buffer reaches `byte_count`
     /// bytes, dispatching default multibyte self-inserts one byte at a time.
     /// This can accept a partial UTF-8 scalar, matching the measured raw-byte
@@ -476,6 +499,27 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         )
     }
 
+    /// Start an event-loop read that automatically accepts when the line
+    /// buffer reaches `char_count` characters. The count is per read and
+    /// measured in characters of the line buffer, not raw bytes: each valid
+    /// UTF-8 scalar counts as one, each invalid byte counts as one, and an
+    /// incomplete trailing sequence counts as one character; a command may
+    /// insert more than the count. A prefilled line already at the threshold
+    /// is accepted before input.
+    pub fn start_read_line_with_char_count(
+        &mut self,
+        prompt: Prompt,
+        char_count: NonZeroUsize,
+        hooks: &mut impl Hooks,
+    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
+        self.start_read_line_with_byte_count_option(
+            prompt,
+            hooks,
+            Some(ByteCountLimit::Characterwise(char_count)),
+            false,
+        )
+    }
+
     /// Start an event-loop read with the bytewise raw-buffer cutoff; see
     /// [`Editor::read_line_with_exact_byte_count`] for its semantics.
     pub fn start_read_line_with_exact_byte_count(
@@ -653,6 +697,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 }
                 StartupOperation::SetExactByteCountLimit(limit) => {
                     state.set_exact_byte_count_limit(limit);
+                }
+                StartupOperation::SetExactCharCountLimit(limit) => {
+                    state.set_exact_char_count_limit(limit);
                 }
                 StartupOperation::Shared(operation) => {
                     // A dispatched named command owns its follow-on state
@@ -1308,6 +1355,34 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     ) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
         read.state.set_exact_byte_count_limit(byte_count);
+        self.active = Some(read);
+        Ok(())
+    }
+
+    /// Set or replace the active per-read character cutoff with whole-character semantics.
+    ///
+    /// This is the host-session counterpart to
+    /// [`crate::CommandEditor::set_exact_char_count_limit`]: it sets the same
+    /// `Characterwise` limit used by `start_read_line_with_char_count`, so
+    /// default multibyte self-inserts dispatch as whole characters. The
+    /// counting unit is characters of the line buffer: each valid UTF-8 scalar
+    /// counts as one, each invalid byte counts as one, and an incomplete
+    /// trailing sequence counts as one character. If no application-command
+    /// operations are suspended, a lowered limit already reached by the current
+    /// line is checked before new host input: the next `poll` or `feed` checks
+    /// the cutoff before dispatching queued or supplied events, keeping a supplied
+    /// event for the next read. If a command is suspended on a requested key or
+    /// paged completion, a host update defers automatic acceptance until that
+    /// continuation and its queued operations finish; the new cutoff is checked
+    /// afterward. This does not change
+    /// `*_with_byte_count` threshold semantics for reads that never update the
+    /// limit.
+    pub fn set_exact_char_count_limit(
+        &mut self,
+        char_count: NonZeroUsize,
+    ) -> Result<(), ReadlineError> {
+        let mut read = self.take_active()?;
+        read.state.set_exact_char_count_limit(char_count);
         self.active = Some(read);
         Ok(())
     }

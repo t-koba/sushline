@@ -4251,3 +4251,62 @@ fn hook_invoked_yank_pop_uses_the_yank_it_just_made() {
         keyed_result
     );
 }
+
+#[test]
+fn pre_input_can_set_exact_char_count_before_input() {
+    struct ExactCutoff;
+
+    impl Hooks for ExactCutoff {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.set_exact_char_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abcd".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_char_count(
+                Prompt::new("> "),
+                std::num::NonZeroUsize::new(4).unwrap(),
+                &mut ExactCutoff,
+            )
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+}
+
+#[test]
+fn pre_input_char_cutoff_accepts_prefilled_line_before_reading_input() {
+    struct PrefilledCutoff;
+
+    impl Hooks for PrefilledCutoff {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.apply_edit(Edit {
+                line: Some("あいう".as_bytes().to_vec()),
+                point: Some(9),
+                mark: None,
+            });
+            editor.set_exact_char_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut PrefilledCutoff)
+            .unwrap(),
+        ReadlineResult::Line("あいう".as_bytes().to_vec())
+    );
+}

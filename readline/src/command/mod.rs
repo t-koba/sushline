@@ -447,6 +447,10 @@ where
                     state.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
                     defer_byte_count_auto_accept = true;
                 }
+                CommandOperation::SetExactCharCountLimit(limit) => {
+                    state.set_exact_char_count_limit(limit);
+                    defer_byte_count_auto_accept = true;
+                }
                 CommandOperation::ListCompletions(key) => {
                     self.list_completions(state, Some(&key), hooks)?;
                     posted_message = posted_message && !Self::frame_redrawn_before_message(state);

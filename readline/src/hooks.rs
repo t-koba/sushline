@@ -197,6 +197,7 @@ pub(crate) enum CommandOperation {
     Shared(HookOperation),
     SetPrompt(Prompt),
     SetExactByteCountLimit(NonZeroUsize),
+    SetExactCharCountLimit(NonZeroUsize),
     InvokeApplicationCommand(String),
 }
 
@@ -338,6 +339,24 @@ impl CommandEditor<'_> {
     pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
         self.operations
             .push(CommandOperation::SetExactByteCountLimit(byte_count));
+    }
+
+    /// Set or replace the active per-read character cutoff with whole-character semantics.
+    ///
+    /// The editor applies this in operation order with the existing
+    /// `Characterwise` behavior: default multibyte self-inserts dispatch as
+    /// whole characters, matching the `*_with_char_count` start-of-read APIs.
+    /// The counting unit is characters of the line buffer: each valid UTF-8
+    /// scalar counts as one, each invalid byte counts as one, and an
+    /// incomplete trailing sequence counts as one character. The new limit is
+    /// checked after the queued operations finish, including requested-key or
+    /// paged completion continuations; a lowered limit already reached by
+    /// the current line is observed before new host input is consumed. This
+    /// does not change `*_with_byte_count` threshold semantics for reads that
+    /// never update the limit.
+    pub fn set_exact_char_count_limit(&mut self, char_count: NonZeroUsize) {
+        self.operations
+            .push(CommandOperation::SetExactCharCountLimit(char_count));
     }
 
     /// Write CRLF and start a fresh editor display frame.
@@ -777,6 +796,7 @@ pub(crate) enum StartupOperation {
     Prompt(Prompt),
     Message(Option<Prompt>),
     SetExactByteCountLimit(NonZeroUsize),
+    SetExactCharCountLimit(NonZeroUsize),
 }
 
 /// Non-suspending operations shared by input delivery, timeout, signal, startup, idle,
@@ -1138,6 +1158,19 @@ impl<'a> HookEditor<'a> {
     pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
         self.operations
             .push(StartupOperation::SetExactByteCountLimit(byte_count));
+    }
+
+    /// Replace the active read's per-read character cutoff.
+    ///
+    /// The operation applies in queue order, after the hook returns and
+    /// before new input is consumed, with the same exact characterwise
+    /// semantics as [`CommandEditor::set_exact_char_count_limit`]: the
+    /// counting unit is characters of the line buffer and the editor checks
+    /// the new limit after queued operations and any suspended requested-key
+    /// or paged-completion continuation finish.
+    pub fn set_exact_char_count_limit(&mut self, char_count: NonZeroUsize) {
+        self.operations
+            .push(StartupOperation::SetExactCharCountLimit(char_count));
     }
 }
 

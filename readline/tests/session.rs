@@ -6192,3 +6192,158 @@ fn read_deadline_hook_does_not_enter_completion_pager() {
         "{output:?}"
     );
 }
+
+#[test]
+fn blocking_char_count_read_accepts_three_multibyte_chars_and_keeps_batch_tail() {
+    let line = "あいう".as_bytes().to_vec();
+    assert_eq!(line.len(), 9);
+    let mut input = line.clone();
+    input.extend_from_slice(b"z\r");
+    let terminal = MemoryTerminal::with_events(vec![bytes(&input)]).with_utf8_byte_io();
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_char_count(Prompt::new("> "), NonZeroUsize::new(3).unwrap(), &mut (),)
+            .unwrap(),
+        ReadlineResult::Line(line)
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"z".to_vec())
+    );
+}
+
+#[test]
+fn blocking_char_count_counts_invalid_bytes_as_single_characters() {
+    let terminal =
+        MemoryTerminal::with_events(vec![bytes(&[0xff, 0xfe, b'x', b'\r'])]).with_utf8_byte_io();
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+
+    assert_eq!(
+        editor
+            .read_line_with_char_count(Prompt::new("> "), NonZeroUsize::new(2).unwrap(), &mut (),)
+            .unwrap(),
+        ReadlineResult::Line(vec![0xff, 0xfe])
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"x".to_vec())
+    );
+}
+
+#[test]
+fn blocking_hook_lowers_exact_char_cutoff_and_accepts_before_batch_tail() {
+    struct Lower;
+    impl Hooks for Lower {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "lower");
+            editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"ab\x0fcd\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-o""#, "lower")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line_with_char_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(4).unwrap(),
+                &mut Lower,
+            )
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut Lower).unwrap(),
+        ReadlineResult::Line(b"cd".to_vec())
+    );
+}
+
+#[test]
+fn host_session_lowered_exact_char_cutoff_accepts_before_new_input() {
+    let mut editor = editor(24);
+    let mut hooks = ();
+    let mut read = editor
+        .start_read_line_with_char_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(4).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
+    read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
+        .unwrap();
+    assert_eq!(
+        read.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
+    );
+    drop(read);
+
+    let mut read = editor
+        .start_read_line_with_char_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(4).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
+    read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
+        .unwrap();
+    assert_eq!(
+        read.feed(bytes(b"cd\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
+    );
+    drop(read);
+    let mut next = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(
+        next.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"cd".to_vec()))
+    );
+}
+
+#[test]
+fn char_count_session_accepts_prefilled_line_before_supplied_input() {
+    let mut editor = editor(24);
+    let mut hooks = RawPrefill;
+    let mut read = editor
+        .start_read_line_with_char_count(
+            Prompt::new("> "),
+            NonZeroUsize::new(1).unwrap(),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        read.feed(bytes(b"z"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(vec![0xff, b'a']))
+    );
+    drop(read);
+
+    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+    assert_eq!(read.poll(&mut ()).unwrap(), Poll::Pending);
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
+    );
+}

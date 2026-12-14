@@ -2196,3 +2196,42 @@ fn idle_accept_waits_for_pending_listings_and_their_continuations() {
         );
     }
 }
+
+#[test]
+fn blocking_char_cutoff_update_waits_for_requested_key_continuation() {
+    struct Ask {
+        received_key: Option<u8>,
+    }
+    impl Hooks for Ask {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(context.line, b"ab");
+            editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
+            editor.request_key();
+            editor.insert_text(b"z");
+        }
+
+        fn on_command_key(
+            &mut self,
+            context: CommandContext<'_>,
+            key: Option<u8>,
+            _: &mut CommandEditor,
+        ) {
+            assert_eq!(context.line, b"ab");
+            self.received_key = key;
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"ab\x0f!tail\r")]));
+    let mut hooks = Ask { received_key: None };
+    assert_eq!(
+        editor
+            .read_line_with_char_count(Prompt::new(""), NonZeroUsize::new(4).unwrap(), &mut hooks,)
+            .unwrap(),
+        ReadlineResult::Line(b"abz".to_vec())
+    );
+    assert_eq!(hooks.received_key, Some(b'!'));
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"tail".to_vec())
+    );
+}

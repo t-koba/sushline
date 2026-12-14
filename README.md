@@ -287,7 +287,7 @@ trigger it. It cannot consume or replace input or perform direct terminal I/O.
 Use `snapshot()` to inspect the draft before the batch. Bindings, keymap
 selection and queued edits take effect before its first key. The hook shares
 the timeout editor operations below, not acceptance or completion listing.
-The exact byte cutoff queues here like other operations. If an edit reaches the existing cutoff, unused input
+The exact byte or character cutoff queues here like other operations. If an edit reaches the existing cutoff, unused input
 waits for the next read. A suspended command still gets its requested key or
 completion answer first. `queue_input` appends after buffered input; each new
 batch triggers the hook again, so avoid unconditional queueing.
@@ -344,7 +344,7 @@ or idle deadline, or zero for pending macro replay, input, or events.
 `&mut HookEditor<'_>`. Use `snapshot()` to inspect the entry draft and
 `insert_text`, edits, undo, prompt, message, bell and display operations to
 update it on return. Bindings and keymaps can be configured too. It cannot
-list completions or request acceptance. It can queue an exact byte cutoff with `set_exact_byte_count_limit`.
+list completions or request acceptance. It can queue an exact byte or character cutoff with `set_exact_byte_count_limit` or `set_exact_char_count_limit`.
 
 For `ReadDeadline`, edits redraw before display cleanup but the result is
 still `ReadlineResult::TimedOut`; `queue_input` supplies a later read.
@@ -422,14 +422,14 @@ before output and before later startup or command operations. They leave the
 list intact but cancel pending menu insertion and clear menu and retry state.
 Return `Some(text)` to replace the list (use CRLF between lines, no trailing
 newline) or `None` for built-in layout, confirmation where applicable and paging.
-The display hook cannot start another listing or accept; an exact byte cutoff queues like other `HookEditor` operations.
+The display hook cannot start another listing or accept; an exact byte or character cutoff queues like other `HookEditor` operations.
 
 In startup or idle hooks, call `editor.list_completions()` to show possible matches without picking or
 inserting one. The provider sees the draft after earlier edits and an empty
 invocation key. A custom display bypasses confirmation. Otherwise the normal
 `completion-query-items` and paging settings apply. A question or pager waits
 for answers (including queued bytes) before later operations, acceptance or a
-byte cutoff. In `pre_prompt` this also delays the first render and `pre_input`.
+byte or character cutoff. In `pre_prompt` this also delays the first render and `pre_input`.
 An idle listing cannot replace a pending dialog or command key request.
 An idle `accept_line()` waits even for listings opened by earlier ticks,
 startup hooks, commands or ordinary completion keys. It accepts after the last
@@ -437,13 +437,13 @@ listing and its queued operations (including `pre_input`), before trailing keys.
 An explicit session edit dismisses the dialog and discards suspended operations
 and deferred idle acceptance without running hooks. If `pre_prompt` was interrupted,
 `next_timeout()` returns zero: the next poll or feed runs `pre_input` once
-on the latest draft before input, byte cutoff or idle callbacks.
+on the latest draft before input, byte or character cutoff or idle callbacks.
 
 To send keys rather than edit the draft, call `editor.queue_input(b"abc\r")`.
 The bytes follow buffered input and run through normal key bindings after both
 startup hooks or the current idle callback return. An idle tick can thus finish
 that same `poll` without another terminal event. If the tick calls `accept_line`
-or an edit reaches the byte cutoff, unused bytes wait for the next read.
+or an edit reaches the byte or character cutoff, unused bytes wait for the next read.
 
 For temporary feedback in these hooks, call `editor.set_message("Working… ")`
 then `editor.clear_message()` in a later hook to reveal the current prompt.
@@ -457,7 +457,10 @@ prompt, then call `editor.restore_prompt(saved)` on an idle tick. Restoration
 has the same redraw timing as `set_prompt` and leaves the draft untouched.
 
 Either hook can set an exact per-read raw-byte cutoff with
-`set_exact_byte_count_limit` and configure bindings, keymap targets and inputrc
+`set_exact_byte_count_limit`, or an exact per-read character cutoff with
+`set_exact_char_count_limit` (characters of the line buffer: each valid UTF-8 scalar
+counts as one, each invalid byte counts as one, and an incomplete trailing
+sequence counts as one character), and configure bindings, keymap targets and inputrc
 variables with `bind_api`. Targeting a map for binding does not change dispatch:
 use `select_keymap` to choose the map that handles the first key. Emacs mode
 retains the selection across reads; vi mode starts each read in the insertion

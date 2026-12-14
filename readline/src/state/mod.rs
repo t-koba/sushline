@@ -26,22 +26,53 @@ pub use undo::UndoRecord;
 use undo::{PendingInsert, UndoState};
 pub(crate) use vi::*;
 
-/// Per-read raw line-buffer byte threshold and input-boundary behavior.
+/// Per-read line-buffer byte or character threshold and input-boundary behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ByteCountLimit {
     /// Check the byte count after a complete key dispatch.
     Threshold(NonZeroUsize),
     /// Dispatch default multibyte self-inserts bytewise before checking the count.
     Bytewise(NonZeroUsize),
+    /// Check the character count after a complete key dispatch.
+    Characterwise(NonZeroUsize),
+}
+
+/// Count line-buffer characters: each valid UTF-8 scalar counts as one, each
+/// invalid byte counts as one, and an incomplete trailing UTF-8 sequence
+/// counts as one character total.
+pub(crate) fn buffer_char_count(bytes: &[u8]) -> usize {
+    let mut count = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match std::str::from_utf8(&bytes[index..]) {
+            Ok(text) => {
+                count += text.chars().count();
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                if valid > 0 {
+                    let text = std::str::from_utf8(&bytes[index..index + valid])
+                        .expect("valid UTF-8 prefix");
+                    count += text.chars().count();
+                    index += valid;
+                    continue;
+                }
+                if error.error_len().is_some() {
+                    count += 1;
+                    index += 1;
+                } else {
+                    // Incomplete trailing sequence counts as one character.
+                    count += 1;
+                    break;
+                }
+            }
+        }
+    }
+    count
 }
 
 impl ByteCountLimit {
-    fn count(self) -> usize {
-        match self {
-            Self::Threshold(count) | Self::Bytewise(count) => count.get(),
-        }
-    }
-
     fn is_bytewise(self) -> bool {
         matches!(self, Self::Bytewise(_))
     }
@@ -109,7 +140,7 @@ pub(crate) struct EditorState {
     pub(crate) numeric_arg_universal: bool,
     pub(crate) numeric_arg_composition: NumericArgComposition,
     pub(crate) numeric_arg_tail: NumericArgLiteralTail,
-    /// Automatically accept once the raw line buffer reaches this byte count.
+    /// Automatically accept once the raw line buffer reaches this byte or character count.
     pub(crate) byte_count_limit: Option<ByteCountLimit>,
     /// The current line was accepted through the normal `accept-line` command.
     pub(crate) accepted_by_newline: bool,
@@ -188,6 +219,11 @@ impl EditorState {
         self.defer_cutoff_during_continuation();
     }
 
+    pub(crate) fn set_exact_char_count_limit(&mut self, limit: NonZeroUsize) {
+        self.byte_count_limit = Some(ByteCountLimit::Characterwise(limit));
+        self.defer_cutoff_during_continuation();
+    }
+
     // An edit can reach the limit just as lowering the limit can reach the
     // draft. Neither should preempt a requested key or completion answer.
     fn defer_cutoff_during_continuation(&mut self) {
@@ -197,8 +233,15 @@ impl EditorState {
     }
 
     pub(crate) fn byte_count_reached(&self) -> bool {
-        self.byte_count_limit
-            .is_some_and(|limit| self.buffer.as_bytes().len() >= limit.count())
+        match self.byte_count_limit {
+            None => false,
+            Some(ByteCountLimit::Threshold(count) | ByteCountLimit::Bytewise(count)) => {
+                self.buffer.as_bytes().len() >= count.get()
+            }
+            Some(ByteCountLimit::Characterwise(count)) => {
+                buffer_char_count(self.buffer.as_bytes()) >= count.get()
+            }
+        }
     }
 
     pub(crate) fn auto_accept_ready(&self) -> bool {

@@ -901,7 +901,16 @@ fn bind_f_missing_file_reports_cannot_read_and_empty_path_is_noop() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
 
-    let missing = std::env::temp_dir().join("sushline-no-such-inputrc-file");
+    let unique = std::env::temp_dir().join(format!(
+        "sushline-bind-f-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&unique).unwrap();
+    let missing = unique.join("missing.inputrc");
     assert!(!missing.exists());
     let missing = missing.to_str().unwrap();
     assert_eq!(
@@ -910,6 +919,7 @@ fn bind_f_missing_file_reports_cannot_read_and_empty_path_is_noop() {
             .message,
         format!("{missing}: cannot read: No such file or directory")
     );
+    let _ = std::fs::remove_dir_all(&unique);
     // GNU treats an empty -f path as a silent no-op.
     assert!(api.apply_builtin_args(&["-f", ""]).is_ok());
 }

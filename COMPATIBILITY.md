@@ -622,7 +622,9 @@ rely on terminal/backend filtering or confirmation, not bracketed paste alone.
 Prompts are byte-preserving: `Prompt::from_bytes`,
 `Prompt::from_bytes_with_escapes`, and `Prompt::with_right_prompt_bytes`
 keep invalid bytes verbatim, count one cell each in `Prompt::width`, and draw
-them as raw bytes through built-in wrapped and horizontal rendering.
+them as raw bytes through built-in wrapped and horizontal rendering on
+byte-capable terminals; the Windows console backend, which writes UTF-16,
+substitutes one U+FFFD cell per invalid byte and continues the read.
 `Prompt::raw`/`visible` are lossy UTF-8 views; `raw_bytes`/`visible_bytes`
 are exact. The guarded p6 invalid-prompt probe
 ([C](.github/scripts/readline-echo-area-message.c),

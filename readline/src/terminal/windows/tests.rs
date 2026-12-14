@@ -809,3 +809,20 @@ fn native_console_editor_redisplay_nonboundary_control() {
         assert_eq!(control.next_row_last, u16::from(b'X'));
     });
 }
+
+#[test]
+fn console_text_passes_valid_utf8_through() {
+    assert_eq!(
+        console_text("prompt> \u{65e5}\u{672c}".as_bytes()),
+        "prompt> \u{65e5}\u{672c}"
+    );
+    assert_eq!(console_text(b""), "");
+}
+
+#[test]
+fn console_text_replaces_each_invalid_byte_with_one_cell() {
+    assert_eq!(console_text(b"P\xff> "), "P\u{fffd}> ");
+    // An incomplete trailing sequence becomes one replacement per byte.
+    assert_eq!(console_text(&[0xe3, 0x81]), "\u{fffd}\u{fffd}");
+    assert_eq!(console_text(b"a\xff\xfeb"), "a\u{fffd}\u{fffd}b");
+}

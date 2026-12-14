@@ -64,7 +64,9 @@ impl SavedPrompt {
 /// Primary prompt with an optional right-side prompt.
 ///
 /// Prompts are byte-preserving: the exact input bytes are retained and drawn
-/// verbatim, including bytes that are not valid UTF-8. [`Prompt::raw`] and
+/// verbatim on byte-capable terminals, including bytes that are not valid
+/// UTF-8; the Windows console backend substitutes one U+FFFD cell per invalid
+/// byte. [`Prompt::raw`] and
 /// [`Prompt::visible`] are lossy UTF-8 views (invalid sequences become
 /// U+FFFD); [`Prompt::raw_bytes`] and [`Prompt::visible_bytes`] are exact.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +103,9 @@ impl Prompt {
     ///
     /// Invalid UTF-8 bytes are retained verbatim, count one cell each in
     /// [`Prompt::width`], and are drawn as raw bytes by the built-in
-    /// renderer. Valid text keeps the [`PromptEscapes::None`] meaning:
+    /// renderer on byte-capable terminals; the Windows console backend
+    /// substitutes one U+FFFD cell per invalid byte. Valid text keeps the
+    /// [`PromptEscapes::None`] meaning:
     /// only `\x01`/`\x02` markers are read.
     pub fn from_bytes(raw: Vec<u8>) -> Self {
         Self::from_bytes_with_escapes(raw, PromptEscapes::None)

@@ -328,12 +328,39 @@ impl Console {
     }
 }
 
+/// Decode bytes for the UTF-16 console: valid UTF-8 scalars pass through
+/// and each invalid byte becomes one U+FFFD cell, matching the one-cell-per-
+/// invalid-byte accounting used for prompts and line content, so an invalid
+/// byte renders as a fallback glyph instead of aborting the read.
+fn console_text(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    let mut rest = bytes;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                text.push_str(valid);
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                if valid > 0 {
+                    text.push_str(std::str::from_utf8(&rest[..valid]).expect("valid UTF-8 prefix"));
+                    rest = &rest[valid..];
+                    continue;
+                }
+                text.push(char::REPLACEMENT_CHARACTER);
+                rest = &rest[1..];
+            }
+        }
+    }
+    text
+}
+
 pub(super) fn write(handle: HANDLE, bytes: &[u8]) -> io::Result<()> {
     if !is_console(handle) {
         return Err(unsupported());
     }
-    let text =
-        std::str::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let text = console_text(bytes);
     let wide: Vec<u16> = text.encode_utf16().collect();
     let mut rest = wide.as_slice();
     while !rest.is_empty() {

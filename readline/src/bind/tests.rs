@@ -596,4 +596,16 @@ fn bind_filtered_print_matches_function_names_case_insensitively() {
         api.apply_builtin_args(&["-P", "ABORT"]).unwrap(),
         "ABORT can be found on \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
     );
+
+    // Case-variant pairs keep their exact identities: binding vi-bword
+    // does not make vi-bWord bound.
+    api.apply_line("\"\\C-o\": vi-bword").unwrap();
+    assert_eq!(
+        api.print(BindQuery::QueryFunction("vi-bword".to_string())),
+        "vi-bword can be invoked via \"\\C-o\".\n"
+    );
+    assert_eq!(
+        api.print(BindQuery::QueryFunction("vi-bWord".to_string())),
+        "vi-bWord is not bound to any keys.\n"
+    );
 }

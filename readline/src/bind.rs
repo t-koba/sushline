@@ -407,11 +407,20 @@ impl<'a> BindApi<'a> {
         output
     }
     fn canonical_function_name(&self, name: &str) -> String {
-        bind_function_names(self.vi_registers_enabled())
-            .into_iter()
-            .find(|function| function.eq_ignore_ascii_case(name))
-            .unwrap_or(name)
-            .to_string()
+        let names = bind_function_names(self.vi_registers_enabled());
+        // Exact spellings win: GNU's list contains case-variant pairs such
+        // as vi-bWord/vi-bword that name different commands. Other cases
+        // resolve case-insensitively, as GNU function lookup does.
+        names
+            .iter()
+            .find(|function| **function == name)
+            .or_else(|| {
+                names
+                    .iter()
+                    .find(|function| function.eq_ignore_ascii_case(name))
+            })
+            .map(|function| function.to_string())
+            .unwrap_or_else(|| name.to_string())
     }
     fn load_inputrc_file(&mut self, path: &str) -> Result<(), BindError> {
         fs::metadata(path).map_err(|err| {

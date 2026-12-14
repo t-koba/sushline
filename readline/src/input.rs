@@ -146,6 +146,18 @@ where
             state.vi.pending_vi_register = false;
             state.vi.active_vi_register = None;
         }
+        // An ESC while a vi mark or register waits for its name starts a key
+        // sequence, not that name, whether its tail is in this KeyBytes,
+        // another terminal event, or a keyboard-macro expansion. Consume the
+        // ESC through ordinary pending-key handling; that path applies the
+        // configured key-sequence timeout if the sequence stays incomplete.
+        if input.as_slice().first() == Some(&0x1b)
+            && (state.vi.pending_vi_mark.is_some() || state.vi.pending_vi_register)
+        {
+            state.vi.pending_vi_mark.take();
+            state.vi.pending_mark_operator.take();
+            state.vi.pending_vi_register = false;
+        }
         if state.input.prefix_meta {
             return self.handle_meta_prefix(state, input, hooks);
         }
@@ -358,21 +370,6 @@ where
                 state.input.changed_display = true;
                 state.search.quoted_pending = false;
                 self.restore_isearch_line_for_editing(state, &mut search, false);
-            }
-            // An ESC while a vi mark or register waits for its name starts
-            // a key sequence, not that name -- whether
-            // the sequence tail is in this batch or a later read splits it
-            // there. Consuming only the ESC would redispatch the tail as
-            // independent commands, potentially destructive ones such as
-            // vi `C`. Drop the pending name command and let the ESC go
-            // through ordinary dispatch, where pending-key handling arms
-            // the key-sequence timeout for a standalone ESC.
-            if byte == b"\x1b"
-                && (state.vi.pending_vi_mark.is_some() || state.vi.pending_vi_register)
-            {
-                state.vi.pending_vi_mark.take();
-                state.vi.pending_mark_operator.take();
-                state.vi.pending_vi_register = false;
             }
             let outcome = if state.search.non_incremental_search.is_some() {
                 self.handle_non_incremental_search(state, byte, hooks)?
@@ -1324,13 +1321,9 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte answers the pending
         // mark; trailing bytes are separate input like split reads.
-        // Exception: an ESC that already has more input buffered behind it
-        // starts an escape sequence (for example an arrow key), not a mark
-        // name. Consuming only the ESC would redispatch the sequence tail
-        // as independent vi commands -- potentially destructive ones -- so
-        // push the whole sequence back to ordinary key dispatch and drop
-        // the pending mark. A lone ESC with nothing behind it keeps the
-        // ordinary invalid-mark handling.
+        // If a shared dispatch path reaches this handler with a complete
+        // ESC-prefixed sequence, leave it to ordinary key decoding rather
+        // than treating the ESC as a mark name.
         let (first, rest) = split_first_byte(input.as_slice());
         if first == [0x1b] && !rest.is_empty() {
             state.vi.pending_mark_operator.take();
@@ -1400,8 +1393,8 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte selects the register;
         // trailing bytes are separate input like split reads.
-        // Exception: an ESC with more input buffered behind it starts an
-        // escape sequence, not a register name (see the vi mark handler).
+        // A complete ESC-prefixed sequence is left for ordinary key
+        // decoding rather than treated as a register name.
         let (first, rest) = split_first_byte(input.as_slice());
         if first == [0x1b] && !rest.is_empty() {
             return Ok(None);

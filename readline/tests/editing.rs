@@ -3591,10 +3591,13 @@ fn vi_set_mark_followed_by_arrow_key_keeps_line_intact() {
 
 #[test]
 fn vi_register_and_char_search_followed_by_arrow_key_keep_line_intact() {
-    for keys in [&b"hello\x1b\"\x1b[C\r"[..], &b"hello\x1bf\x1b[C\r"[..]] {
+    for keys in [&b"hello\x1bhQ\x1b[C\r"[..], &b"hello\x1bf\x1b[C\r"[..]] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
         let mut line = Editor::new(isolated_config(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
+        line.load_inputrc_str(
+            "set editing-mode vi\nset sushline-vi-registers on\nset keymap vi-command\n\"Q\": vi-set-register",
+        )
+        .unwrap();
         assert_eq!(
             line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
             ReadlineResult::Line(b"hello".to_vec()),
@@ -3634,16 +3637,48 @@ fn vi_pending_name_survives_arrow_split_at_a_read_boundary() {
             TerminalEvent::Bytes(b"[C\r".to_vec()),
         ],
         vec![
-            TerminalEvent::Bytes(b"hello\x1b\"\x1b".to_vec()),
+            TerminalEvent::Bytes(b"hello\x1bhQ\x1b".to_vec()),
             TerminalEvent::Bytes(b"[C\r".to_vec()),
         ],
     ] {
         let terminal = MemoryTerminal::with_events(events);
         let mut line = Editor::new(isolated_config(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
+        line.load_inputrc_str(
+            "set editing-mode vi\nset sushline-vi-registers on\nset keymap vi-command\n\"Q\": vi-set-register",
+        )
+        .unwrap();
         assert_eq!(
             line.read_line(Prompt::new("vi> "), &mut ()).unwrap(),
             ReadlineResult::Line(b"hello".to_vec())
         );
     }
+}
+
+fn vi_name_arrow_macro(body: &str) -> ReadlineResult {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"z".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    let inputrc = format!(
+        "set editing-mode vi\nset sushline-vi-registers on\nset keymap vi-command\n\"Q\": vi-set-register\nset keymap vi-insert\n\"z\": \"{body}\""
+    );
+    line.load_inputrc_str(&inputrc).unwrap();
+    line.read_line(Prompt::new("vi> "), &mut ()).unwrap()
+}
+
+#[test]
+fn vi_mark_arrow_keyboard_macro_keeps_the_sequence_intact() {
+    assert_eq!(
+        vi_name_arrow_macro(r"hello\em\e[C"),
+        ReadlineResult::Line(b"hello".to_vec())
+    );
+}
+
+#[test]
+fn vi_register_arrow_keyboard_macro_keeps_the_sequence_intact() {
+    assert_eq!(
+        vi_name_arrow_macro(r"hello\ehQ\e[C"),
+        ReadlineResult::Line(b"hello".to_vec())
+    );
 }

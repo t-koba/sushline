@@ -1034,12 +1034,13 @@ one more typed byte, `rl_clear_message` plus forced update) prints its stages as
 `wrap_*_terminal_bytes` and requires the show/clear callbacks with accepted
 `abcdefghijklmnopqrstuvwxyz`. Its message stage is `\x1b[A\r` plus the marker and the
 full line, and its clear stage is `\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6Pnopqrstuvwxyz`
-with a `\r\n\r\x1b[K`, cursor-forward and forced
+with a `\r\n\r\x1b[K\x1b[A`, fourteen cursor-forward steps and forced
 `prompt> abcdefghijklmnopqrstuvwxyz` continuation. The same screen model renders the
 wrap message rows and cursor equal to Sushline (including the extra typed byte) and
-renders p6's clear continuation by redrawing the forced prompt and line below the
-existing rows, split as `prompt>` and ` abcdefghijklmnopqrs` and `tuvwxyz` under the
-clean `prompt> abcdefghijkl` / `mnopqrstuvwxyz`, while Sushline restores the
+renders p6's clear continuation by moving up one row and redrawing the forced
+prompt and line from just past the existing `mnopqrstuvwxyz` on the second row, so
+`prompt` follows it there and the rest splits as `> abcdefghijklmnopqr` and
+`stuvwxyz` below the clean `prompt> abcdefghijkl`, while Sushline restores the
 clean `prompt> abcdefghijkl` / `mnopqrstuvwxyz` at `(1, 14)` without the marker.
 These are screen models of captured PTY bytes, not device observations, and cover the
 two-line and wrapped prompt/message sequences above; the single-line prompt is

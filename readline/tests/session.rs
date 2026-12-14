@@ -6429,13 +6429,12 @@ fn temporary_message_on_wrapped_prompt_matches_p6_message_rows_and_restores_inpu
     let cleared = output.lock().unwrap().clone();
     let cleared = render(&cleared);
     // The captured p6 clear+forced stage applied unmodified.
-    p6.feed(b"\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6Pnopqrstuvwxyz\r\n\r\x1b[K\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[Cprompt> abcdefghijklmnopqrstuvwxyz");
+    p6.feed(b"\x1b[A\x1b[A\rprompt> abcdefghijklm\x1b[6Pnopqrstuvwxyz\r\n\r\x1b[K\x1b[A\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[Cprompt> abcdefghijklmnopqrstuvwxyz");
     assert_eq!(p6.rows_text()[0], "prompt> abcdefghijkl");
-    assert_eq!(p6.rows_text()[1], "mnopqrstuvwxyz");
-    assert_eq!(p6.rows_text()[2], "             prompt>");
-    assert_eq!(p6.rows_text()[3], " abcdefghijklmnopqrs");
-    assert_eq!(p6.rows_text()[4], "tuvwxyz");
-    assert_eq!(p6.cursor(), (4, 7));
+    assert_eq!(p6.rows_text()[1], "mnopqrstuvwxyzprompt");
+    assert_eq!(p6.rows_text()[2], "> abcdefghijklmnopqr");
+    assert_eq!(p6.rows_text()[3], "stuvwxyz");
+    assert_eq!(p6.cursor(), (3, 8));
     assert!(!p6.shows("P6_ECHO_AREA_MARKER"));
     assert_eq!(cleared.rows_text()[0], "prompt> abcdefghijkl");
     assert_eq!(cleared.rows_text()[1], "mnopqrstuvwxyz");

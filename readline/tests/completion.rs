@@ -8333,3 +8333,346 @@ fn completion_word_break_is_quoted_probe_edit_applies_once() {
         "a probe edit must cancel completion before the provider runs"
     );
 }
+
+#[test]
+fn prune_completion_candidates_runs_after_dedup_leaving_single_match() {
+    struct PruneAfterDedup {
+        seen: usize,
+        context_word: Vec<u8>,
+    }
+
+    impl Hooks for PruneAfterDedup {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..Default::default()
+            })
+        }
+
+        fn prune_completion_candidates(
+            &mut self,
+            context: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
+        ) {
+            self.seen = candidates.len();
+            self.context_word = context.word.clone();
+            candidates.retain(|candidate| candidate.replacement_bytes() != b"alpha");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"alp\x0f\r".to_vec())]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor.load_inputrc_str("\"\\C-o\": complete").unwrap();
+    let mut hooks = PruneAfterDedup {
+        seen: 0,
+        context_word: Vec::new(),
+    };
+    let result = editor.read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alpine ".to_vec()));
+    assert_eq!(hooks.seen, 2, "prune must see the deduplicated list");
+    assert_eq!(hooks.context_word, b"alp");
+    assert!(
+        !editor.terminal().out.contains("alpha"),
+        "pruned candidate must not be listed: {:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn prune_completion_candidates_sees_duplicates_with_preserve_duplicates() {
+    struct PruneDuplicates {
+        seen: usize,
+    }
+
+    impl Hooks for PruneDuplicates {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                options: CompletionOptions {
+                    preserve_duplicates: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+
+        fn prune_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
+        ) {
+            self.seen = candidates.len();
+            if let Some(position) = candidates
+                .iter()
+                .position(|candidate| candidate.replacement_bytes() == b"alpha")
+            {
+                candidates.remove(position);
+            }
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"alp\x0f\r".to_vec())]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .load_inputrc_str("\"\\C-o\": possible-completions")
+        .unwrap();
+    let mut hooks = PruneDuplicates { seen: 0 };
+    let result = editor.read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alp".to_vec()));
+    assert_eq!(hooks.seen, 3, "duplicates must be retained for pruning");
+    let output = editor.terminal().out.clone();
+    assert!(
+        output.contains("alpha"),
+        "one alpha must remain: {output:?}"
+    );
+    assert!(output.contains("alpine"), "alpine must remain: {output:?}");
+    assert_eq!(
+        output.matches("alpha").count(),
+        1,
+        "exactly one alpha must remain: {output:?}"
+    );
+}
+
+#[test]
+fn prune_completion_candidates_removing_all_yields_no_match() {
+    struct PruneAll {
+        called: bool,
+    }
+
+    impl Hooks for PruneAll {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..Default::default()
+            })
+        }
+
+        fn prune_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
+        ) {
+            self.called = true;
+            candidates.clear();
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"alp\x0f\r".to_vec())]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor.load_inputrc_str("\"\\C-o\": complete").unwrap();
+    let mut hooks = PruneAll { called: false };
+    let result = editor.read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alp".to_vec()));
+    assert!(hooks.called, "prune hook must run");
+    assert!(
+        !editor.terminal().out.contains("alpine"),
+        "nothing may be inserted or listed: {:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn prune_completion_candidates_edit_discards_response() {
+    struct PruneEdit;
+
+    impl Hooks for PruneEdit {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![CompletionCandidate::plain(b"alpine".to_vec())],
+                ..Default::default()
+            })
+        }
+
+        fn prune_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            _: &mut Vec<CompletionCandidate>,
+            editor: &mut HookEditor<'_>,
+        ) {
+            editor.insert_text(b"!");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"alp\x0f\r".to_vec())]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor.load_inputrc_str("\"\\C-o\": complete").unwrap();
+    let result = editor.read_line(Prompt::new(""), &mut PruneEdit).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alp!".to_vec()));
+    assert!(
+        !editor.terminal().out.contains("alpine"),
+        "a prune edit must discard the response: {:?}",
+        editor.terminal().out
+    );
+}
+
+#[test]
+fn prune_completion_candidates_applies_to_export() {
+    struct PruneForExport;
+
+    impl Hooks for PruneForExport {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+                ..Default::default()
+            })
+        }
+
+        fn prune_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
+        ) {
+            candidates.retain(|candidate| candidate.replacement_bytes() != b"alpha");
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"alp\x0f\r".to_vec())]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .load_inputrc_str("\"\\C-o\": export-completions")
+        .unwrap();
+    let mut hooks = PruneForExport;
+    let result = editor.read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"alp".to_vec()));
+    let out = editor.terminal().out.clone();
+    assert!(
+        out.contains("\n1\nalp\n0:3\nalpine\n"),
+        "export must contain only the unpruned row: {out:?}"
+    );
+    assert!(
+        !out.contains("alpha"),
+        "pruned candidate must not be exported: {out:?}"
+    );
+}
+
+#[test]
+fn prune_completion_candidates_recomputes_export_prefix() {
+    struct PruneToBeta;
+
+    impl Hooks for PruneToBeta {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                    CompletionCandidate::plain(b"beta".to_vec()),
+                    CompletionCandidate::plain(b"betel".to_vec()),
+                ],
+                ..Default::default()
+            })
+        }
+
+        fn prune_completion_candidates(
+            &mut self,
+            _: &CompletionContext,
+            candidates: &mut Vec<CompletionCandidate>,
+            _: &mut HookEditor<'_>,
+        ) {
+            candidates.retain(|candidate| candidate.replacement_bytes().starts_with(b"bet"));
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f\r".to_vec())]);
+    let mut editor = Editor::new(
+        Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        },
+        terminal,
+        History::new(),
+    );
+    editor
+        .load_inputrc_str("\"\\C-o\": export-completions")
+        .unwrap();
+    let mut hooks = PruneToBeta;
+    let result = editor.read_line(Prompt::new(""), &mut hooks).unwrap();
+    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    let out = editor.terminal().out.clone();
+    assert!(
+        out.contains("\n3\n\n0:0\nbet\nbeta\nbetel\n"),
+        "export prefix row must describe the pruned candidates: {out:?}"
+    );
+    assert!(
+        !out.contains("alpha"),
+        "pruned rows must not export: {out:?}"
+    );
+}

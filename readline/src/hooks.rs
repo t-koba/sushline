@@ -1628,6 +1628,30 @@ pub trait Hooks {
     ) {
     }
 
+    /// Prunes finalized completion candidates, the equivalent of
+    /// `rl_ignore_some_completions_function`.
+    ///
+    /// Called once per newly generated completion response AFTER the editor
+    /// applies response options (sorting unless `nosort`, duplicate removal
+    /// unless `preserve_duplicates`) and after
+    /// [`Self::filter_completion_candidates`]; it receives the finalized
+    /// candidates the editor will list, insert, or export. It is intended for
+    /// removing
+    /// entries (the `Vec` is passed mutably like the filter hook) and sees the
+    /// same `CompletionContext` the providers and filter saw (post
+    /// dequote/rewrite). Editor operations replay before candidate use; an
+    /// explicit draft edit through the editor discards the response (same
+    /// replay rule as the filter). Removing every candidate yields no match.
+    /// Saved menu cycles do not call it again; dynamic-history/`dabbrev`
+    /// paths do not call it. The default leaves candidates unchanged.
+    fn prune_completion_candidates(
+        &mut self,
+        _context: &CompletionContext,
+        _candidates: &mut Vec<CompletionCandidate>,
+        _editor: &mut HookEditor<'_>,
+    ) {
+    }
+
     /// Supplies replacement text when the editor lists completion matches.
     ///
     /// Receives finalized candidates before any built-in large-list confirmation.

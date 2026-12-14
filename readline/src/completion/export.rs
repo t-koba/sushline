@@ -27,7 +27,7 @@ where
         let Some(mut edit) = self.completion_edit(state, hooks)? else {
             return Ok(());
         };
-        let Some(mut response) = self.generate_completion_response(
+        let Some((mut response, context)) = self.generate_completion_response(
             state,
             key,
             CompletionType::Complete,
@@ -38,7 +38,7 @@ where
             return Ok(());
         };
         // Readline computes the prefix from generation order, including duplicates.
-        let prefix = (response.candidates.len() > 1).then(|| {
+        let mut prefix = (response.candidates.len() > 1).then(|| {
             exported_common_prefix_bytes(
                 &response.candidates,
                 response_common_prefix_bytes(&response).unwrap_or_default(),
@@ -50,6 +50,34 @@ where
         // deduplication; compute the prefix before that reordering.
         sort_completion_response(&mut response);
         dedup_completion_response(&mut response);
+        let before_prune: Vec<Vec<u8>> = response
+            .candidates
+            .iter()
+            .map(|candidate| candidate.replacement_bytes().to_vec())
+            .collect();
+        let ((), edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.prune_completion_candidates(&context, &mut response.candidates, editor)
+        })?;
+        if edited {
+            return Ok(());
+        }
+        // Pruning changes the finalized set, so the exported prefix row must
+        // describe the pruned candidates, not the generation-order set.
+        let after_prune: Vec<&[u8]> = response
+            .candidates
+            .iter()
+            .map(|candidate| candidate.replacement_bytes())
+            .collect();
+        if before_prune.iter().map(Vec::as_slice).collect::<Vec<_>>() != after_prune {
+            prefix = (response.candidates.len() > 1).then(|| {
+                exported_common_prefix_bytes(
+                    &response.candidates,
+                    response_common_prefix_bytes(&response).unwrap_or_default(),
+                    response.options.filenames,
+                    self.variables.utf8_locale(),
+                )
+            });
+        }
 
         let filename_options = FilenameOptions::from_variables(&self.variables);
         let visible_stats = self.variable_is_on("visible-stats");

@@ -380,13 +380,20 @@ where
     ) -> Result<Option<CompletionResponse>, ReadlineError> {
         // Owned filename metadata moves with each row through filtering,
         // sorting, and deduplication, so no side map is finalized here.
-        let Some(mut response) =
+        let Some((mut response, context)) =
             self.generate_completion_response(state, key, completion_type, edit, hooks)?
         else {
             return Ok(None);
         };
         sort_completion_response(&mut response);
         dedup_completion_response(&mut response);
+        let had_candidates = !response.candidates.is_empty();
+        let ((), edited) = self.completion_hook(state, hooks, |hooks, editor| {
+            hooks.prune_completion_candidates(&context, &mut response.candidates, editor)
+        })?;
+        if edited || (had_candidates && response.candidates.is_empty()) {
+            return Ok(None);
+        }
         Ok(Some(response))
     }
 
@@ -397,7 +404,7 @@ where
         completion_type: CompletionType,
         edit: &mut CompletionEdit,
         hooks: &mut impl Hooks,
-    ) -> Result<Option<CompletionResponse>, ReadlineError> {
+    ) -> Result<Option<(CompletionResponse, CompletionContext)>, ReadlineError> {
         let mut request = CompletionRequest {
             context: CompletionContext {
                 line: state.buffer.as_bytes().to_vec(),
@@ -461,7 +468,7 @@ where
         apply_extended_completion_options(&mut response);
         let edited =
             self.run_completion_filter(state, &request.context, &mut response.candidates, hooks)?;
-        Ok((!edited).then_some(response))
+        Ok((!edited).then_some((response, request.context)))
     }
 
     pub(crate) fn run_completion_filter(

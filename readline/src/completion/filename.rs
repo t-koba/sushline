@@ -1307,21 +1307,25 @@ fn ls_color_class_value_separator(value: &str) -> Option<usize> {
 /// Decode GNU Readline `LS_COLORS` value escapes.
 ///
 /// Host PTY probes (directory/suffix color listings) show class and suffix
-/// values decoding the same escape set: `\a \b \e \f \n \r \t \v \\ \' \"
+/// values decoding the same escape set: `\a \b \e \f \n \r \t \v \\ \' \"`
 /// `\?` map to single bytes, `\x` consumes all following hex digits (value
 /// mod 256, zero digits yield NUL), `\0`-`\7` consumes all following octal
 /// digits (mod 256), any other `\c` is `c` itself, and a trailing lone `\`
-/// contributes nothing. Decoded escape bytes become chars byte-as-char
-/// (so `\xE9` yields `'\u{e9}'`); ordinary chars pass through unchanged.
+/// contributes nothing. Escapes decode to raw bytes, so adjacent escapes
+/// spelling valid UTF-8 decode to that text (e.g. `\xC3\xA9` yields `"\u{e9}"`);
+/// decoded bytes that do not form valid UTF-8 (only from isolated `\x80`-`\xFF`
+/// escapes) become U+FFFD because listing items are text. Ordinary chars pass
+/// through as their UTF-8 bytes.
 pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
     if !value.contains('\\') {
         return Cow::Borrowed(value);
     }
-    let mut decoded = String::with_capacity(value.len());
+    let mut decoded: Vec<u8> = Vec::with_capacity(value.len());
     let mut chars = value.chars().peekable();
     while let Some(character) = chars.next() {
         if character != '\\' {
-            decoded.push(character);
+            let mut buf = [0u8; 4];
+            decoded.extend_from_slice(character.encode_utf8(&mut buf).as_bytes());
             continue;
         }
         let Some(&next) = chars.peek() else {
@@ -1331,39 +1335,39 @@ pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
         match next {
             'a' => {
                 chars.next();
-                decoded.push('\x07');
+                decoded.push(7);
             }
             'b' => {
                 chars.next();
-                decoded.push('\x08');
+                decoded.push(8);
             }
             'e' => {
                 chars.next();
-                decoded.push('\x1b');
+                decoded.push(27);
             }
             'f' => {
                 chars.next();
-                decoded.push('\x0c');
+                decoded.push(12);
             }
             'n' => {
                 chars.next();
-                decoded.push('\n');
+                decoded.push(b'\n');
             }
             'r' => {
                 chars.next();
-                decoded.push('\r');
+                decoded.push(b'\r');
             }
             't' => {
                 chars.next();
-                decoded.push('\t');
+                decoded.push(b'\t');
             }
             'v' => {
                 chars.next();
-                decoded.push('\x0b');
+                decoded.push(11);
             }
             '?' => {
                 chars.next();
-                decoded.push('\x7f');
+                decoded.push(127);
             }
             'x' | 'X' => {
                 chars.next();
@@ -1375,7 +1379,7 @@ pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
                     chars.next();
                     byte = byte.wrapping_mul(16).wrapping_add(digit as u8);
                 }
-                decoded.push(byte as char);
+                decoded.push(byte);
             }
             '0'..='7' => {
                 let mut byte: u8 = 0;
@@ -1386,15 +1390,16 @@ pub(super) fn ls_color_value_decode(value: &str) -> Cow<'_, str> {
                     chars.next();
                     byte = byte.wrapping_mul(8).wrapping_add(digit as u8 - b'0');
                 }
-                decoded.push(byte as char);
+                decoded.push(byte);
             }
             _ => {
                 chars.next();
-                decoded.push(next);
+                let mut buf = [0u8; 4];
+                decoded.extend_from_slice(next.encode_utf8(&mut buf).as_bytes());
             }
         }
     }
-    Cow::Owned(decoded)
+    Cow::Owned(String::from_utf8_lossy(&decoded).into_owned())
 }
 
 fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -2325,7 +2330,23 @@ mod tests {
         // `\x` consumes all following hex digits, value mod 256.
         assert_eq!(
             ls_color_type_code(r"di=3\x411", "di").as_deref(),
-            Some("3\x11")
+            Some("3\u{11}")
+        );
+        // Adjacent hex escapes spelling valid UTF-8 decode to that text;
+        // isolated non-UTF-8 bytes become U+FFFD because items are text.
+        assert_eq!(
+            ls_color_type_code(r"di=\xC3\xA9", "di").as_deref(),
+            Some("\u{e9}")
+        );
+        assert_eq!(
+            ls_color_type_code(r"di=\xC3\xA9", "di")
+                .as_deref()
+                .map(str::as_bytes),
+            Some([0xc3, 0xa9].as_slice())
+        );
+        assert_eq!(
+            ls_color_type_code(r"di=\xE9", "di").as_deref(),
+            Some("\u{fffd}")
         );
         // Octal consumes all following octal digits, value mod 256.
         assert_eq!(ls_color_type_code(r"di=\1011", "di").as_deref(), Some("\t"));

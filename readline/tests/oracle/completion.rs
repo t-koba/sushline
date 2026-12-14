@@ -11872,10 +11872,11 @@ fn bash_readline_and_sushline_display_ls_color_value_escapes() {
     // BEL/ESC bytes inside SGR params pass through the screen emulator
     // unreliably, so those cases compare raw SGR spans and listing parity
     // instead of exact token rows, like the literal-`target` map does.
-    let cases: [(&str, &str, Option<&str>); 3] = [
+    let cases: [(&str, &str, Option<&str>); 4] = [
         ("di=3\\a1", "3\x071", None),
         ("di=\\x33", "3", None),
         ("*file=3\\a1", "01;34", Some("3\x071")),
+        ("di=\\xC3\\xA9", "\u{e9}", None),
     ];
     for (ls_colors, dir_code, file_code) in cases {
         let env = [("LS_COLORS", ls_colors)];

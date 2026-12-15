@@ -508,12 +508,14 @@ impl<'a> BindApi<'a> {
         if path.is_empty() {
             return Ok(Vec::new());
         }
+        let initial = self.target_map.clone();
         InputrcParser::new()
-            .parse_file(
+            .parse_file_with_initial_binding_map(
                 std::path::Path::new(path),
                 &self.config,
                 self.keymap,
                 self.variables,
+                &initial,
             )
             .map_err(BindError::from)
     }

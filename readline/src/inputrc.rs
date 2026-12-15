@@ -167,6 +167,38 @@ impl InputrcParser {
         Ok(diagnostics)
     }
 
+    /// Parse file with an explicit initial binding map.
+    ///
+    /// `initial` seeds the starting binding map; in-file `set keymap`
+    /// directives still switch maps exactly as in [`Self::parse_file`].
+    pub fn parse_file_with_initial_binding_map(
+        &self,
+        path: &Path,
+        config: &Config,
+        keymap: &mut KeyMap,
+        variables: &mut Variables,
+        initial: &KeyMapName,
+    ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
+        let bytes = fs::read(path).map_err(|e| {
+            InputrcError::new(
+                0,
+                format!("{}: cannot read: {}", path.display(), io_error_reason(&e)),
+            )
+        })?;
+        let mut binding_map = initial.clone();
+        let mut ctx = ParseContext {
+            config,
+            keymap,
+            variables,
+            binding_map: &mut binding_map,
+            active_stack: vec![true],
+            condition_stack: Vec::new(),
+        };
+        let mut diagnostics = Vec::new();
+        self.parse_bytes_inner(&bytes, &mut ctx, 0, Some(path), &mut diagnostics)?;
+        Ok(diagnostics)
+    }
+
     fn parse_bytes_inner(
         &self,
         source: &[u8],

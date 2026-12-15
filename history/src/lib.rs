@@ -196,8 +196,8 @@ pub enum HistoryDirection {
 /// How a history file's physical lines are grouped into entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryMultiline {
-    /// Each physical line is an entry of its own. This is GNU's default:
-    /// `history_multiline_entries` is 0 unless the caller changes it. With the
+    /// Each physical line is an entry of its own. This is the initial
+    /// grouping when [`History::multiline_entries`] is zero. With the
     /// implicit `#` marker (`None`/`Some(0)`), a leading
     /// marker-plus-digits line selects timestamped-file format; later `#`
     /// lines delimit entries only in that format. An explicitly selected
@@ -437,6 +437,7 @@ pub struct History {
     pending_edit_restore: bool,
     front_trims: usize,
     clear_generation: usize,
+    multiline_entries: i64,
 }
 
 impl History {
@@ -1329,6 +1330,32 @@ impl History {
     /// reads, writes, loads, clears, and failures leave it unchanged.
     pub fn file_version(&self) -> i32 {
         HISTORY_FILE_VERSION_CURRENT
+    }
+
+    /// Pinned GNU `history_multiline_entries` value.
+    ///
+    /// Starts at 0 for a fresh history. Successful file-based reads and
+    /// loads (including ranges) add one if they encounter any timestamp
+    /// record under [`HistoryReadOptions::timestamp_marker`], even when no
+    /// commands are imported. Grouping is chosen before that increment.
+    /// Plain files leave the value unchanged. Clearing
+    /// and file writes preserve it. There is no `history_write_timestamps`
+    /// knob in Sushline read options: the C `history_write_timestamps = 0`
+    /// read sequence maps to an explicit per-call [`HistoryMultiline::PerLine`]
+    /// read, and resetting this value to 0 with
+    /// [`Self::set_multiline_entries`] reproduces an application-side reset.
+    pub fn multiline_entries(&self) -> i64 {
+        self.multiline_entries
+    }
+
+    /// Set the pinned GNU `history_multiline_entries` value.
+    ///
+    /// This mirrors assigning GNU's process-global variable. It does not
+    /// reparse or regroup resident entries; it selects the effective
+    /// grouping of the next default (no-options) read or load: a nonzero
+    /// value joins, zero keeps one entry per physical line.
+    pub fn set_multiline_entries(&mut self, value: i64) {
+        self.multiline_entries = value;
     }
 
     /// Get 1 based entry by resident ordinal.

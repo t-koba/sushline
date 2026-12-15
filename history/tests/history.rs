@@ -2234,6 +2234,72 @@ fn history_multiline_joined_joins_plain_range_file() {
 }
 
 #[test]
+fn timestamped_load_changes_only_subsequent_default_grouping() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    fs::write(&path, b"#123\none\ntwo\n#456\nthree\n").unwrap();
+    let mut history = History::new();
+    assert_eq!(history.multiline_entries(), 0);
+    history.load_file(&path, None).unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(history.multiline_entries(), 1);
+    history.write_file(&path).unwrap();
+    assert_eq!(history.multiline_entries(), 1);
+    history.clear();
+    assert_eq!(history.multiline_entries(), 1);
+    history.load_file(&path, None).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history.entries()[0].line_bytes, b"one\ntwo\nthree");
+    assert_eq!(history.multiline_entries(), 1);
+}
+
+#[test]
+fn explicit_grouping_overrides_but_still_increments_multiline_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    fs::write(&path, b"#123\n").unwrap();
+    let mut history = History::read_file_range(&path, 0, None).unwrap();
+    assert!(history.is_empty());
+    assert_eq!(history.multiline_entries(), 1);
+    fs::write(&path, b"#123\none\ntwo\n").unwrap();
+    history
+        .load_file_with_options(
+            &path,
+            Some(2),
+            HistoryReadOptions {
+                multiline: HistoryMultiline::PerLine,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history.multiline_entries(), 2);
+    history.load_file(&path, Some(1)).unwrap();
+    assert_eq!(history.entries()[0].line_bytes, b"one\ntwo");
+    assert_eq!(history.multiline_entries(), 3);
+}
+
+#[test]
+fn multiline_setting_controls_plain_loads_without_detecting_late_hashes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    fs::write(&path, b"one\n#123\ntwo\n").unwrap();
+    let mut history = History::read_file(&path).unwrap();
+    assert_eq!(history.multiline_entries(), 0);
+    history.clear();
+    history.set_multiline_entries(1);
+    history.load_file_range(&path, 0, None, None).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history.entries()[0].line_bytes, b"one\n#123\ntwo");
+    assert_eq!(history.multiline_entries(), 1);
+    history.clear();
+    history.set_multiline_entries(0);
+    history.load_file(&path, None).unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(history.multiline_entries(), 0);
+}
+
+#[test]
 fn load_file_variants_take_the_multiline_policy() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
@@ -2395,6 +2461,7 @@ fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
     let before = current_unix_seconds_for_marker_tests();
     let full = History::read_file_with_options(&path, custom).unwrap();
     let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(full.multiline_entries(), 1);
     assert_eq!(full.entries().len(), 2);
     assert_eq!(full.entries()[0].line_bytes, b"plain-first");
     assert_generated_marker_timestamp(full.entries()[0].timestamp.as_deref(), b'!', before, after);

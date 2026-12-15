@@ -1795,3 +1795,35 @@ fn public_unbind_key_keeps_the_general_key_grammar() {
     assert!(api.unbind_application_command("C-a").unwrap());
     assert_eq!(api.print(BindQuery::PrintApplicationCommandsReusable), "");
 }
+
+#[test]
+fn bind_r_silently_recovers_incomplete_escapes() {
+    let cases = [
+        (r"\", r#""\\""#),
+        (r"\M-", r#""\e\C-@""#),
+        (r#""\M-""#, r#""\"\e\"""#),
+        (r"\C-", r#""\C-@""#),
+    ];
+    for (operand, removed) in cases {
+        assert!(KeySequence::parse_keyseq(operand).is_err());
+        let mut keymap = KeyMap::emacs_default();
+        let mut vars = Variables::new();
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        api.apply_line("set convert-meta on").unwrap();
+        for (_, key) in cases {
+            api.apply_line(&format!("{key}: abort")).unwrap();
+        }
+        let outcome = api.apply_builtin_args(&["-r", operand]);
+        assert!(
+            outcome.success && outcome.diagnostics.is_empty(),
+            "{operand:?}"
+        );
+        for (_, key) in cases {
+            assert_eq!(
+                api.unbind_key(key).unwrap(),
+                key != removed,
+                "{operand:?}: {key}"
+            );
+        }
+    }
+}

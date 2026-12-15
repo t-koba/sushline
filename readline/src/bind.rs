@@ -474,16 +474,10 @@ impl<'a> BindApi<'a> {
                 }
             }
         }
-        if !remove_keys.is_empty() {
-            // Bash's -r phase overwrites the invocation status with
-            // success even when an earlier phase failed, and reports
-            // nothing for an unparsable key.
-            success = true;
-        }
         for key in &remove_keys {
-            if let Err(err) = self.unbind_keyseq_operand(key).map(|_| ()) {
-                diagnostics.push(err);
-            }
+            // Bash reports no parse diagnostic and overwrites earlier failures.
+            self.unbind_keyseq_operand(key);
+            success = true;
         }
         if show_cap_x {
             output.push_str(&self.print(BindQuery::PrintApplicationCommandsReusable));
@@ -625,15 +619,27 @@ impl<'a> BindApi<'a> {
         Ok(self.keymap.unbind_key(&self.target_map, &seq).is_some())
     }
 
-    fn unbind_keyseq_operand(&mut self, key: &str) -> Result<bool, BindError> {
-        // The `bind -r` operand parses like GNU `rl_parse_keyseq`: a
-        // double-quoted key or a bare escape sequence reads as escape
-        // sequences, while key names such as `C-a` stay literal bytes.
-        // This grammar belongs to the builtin boundary only; the public
-        // unbind_key keeps the general key grammar it shares with
-        // bind_application_command.
-        let seq = KeySequence::parse_keyseq(key).map_err(BindError::from)?;
-        Ok(self.keymap.unbind_key(&self.target_map, &seq).is_some())
+    fn unbind_keyseq_operand(&mut self, key: &str) {
+        // Keep GNU bind -r's recovery local to the builtin. An incomplete
+        // quoted escape makes the quotes literal; a bare final backslash
+        // denotes itself and a missing modifier target reads as NUL.
+        let seq = KeySequence::parse_keyseq(key).or_else(|err| {
+            let meta_prefix = self.variables.is_on("convert-meta");
+            if key.starts_with('"') && key.ends_with('"') {
+                KeySequence::parse_with_meta(&format!(r#""{key}""#), meta_prefix)
+            } else if key.ends_with('\\') {
+                KeySequence::parse_keyseq(&format!("{key}\\"))
+            } else if key.ends_with(r"\M-") {
+                KeySequence::parse_with_meta(&format!("\"{key}\0\""), meta_prefix)
+            } else if key.ends_with(r"\C-") {
+                KeySequence::parse_keyseq(&format!("{key}@"))
+            } else {
+                Err(err)
+            }
+        });
+        if let Ok(seq) = seq {
+            self.keymap.unbind_key(&self.target_map, &seq);
+        }
     }
 
     /// Unbind command.

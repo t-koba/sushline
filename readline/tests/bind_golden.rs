@@ -1817,3 +1817,55 @@ fn bind_f_with_m_editing_mode_keeps_subsequent_target_like_bash() {
 
     let _ = std::fs::remove_dir_all(&unique);
 }
+
+#[test]
+fn bind_r_incomplete_escapes_match_bash() {
+    for (operand, seed) in [
+        (r"\", r#""\\": abort"#),
+        (r"\M-", r#""\200": abort"#),
+        (r#""\M-""#, r#""\"\242": abort"#),
+        (r"\C-", r#""\C-@": abort"#),
+    ] {
+        let bash = bash_oracle_command()
+            .env("INPUTRC", "/dev/null")
+            .args([
+                "--noprofile",
+                "--norc",
+                "-i",
+                "-c",
+                r#"bind 'set convert-meta off'; bind -u abort; bind '"A": abort' "$1"; bind -r "$2" && bind -q abort"#,
+                "bash",
+                seed,
+                operand,
+            ])
+            .output()
+            .expect("bash bind oracle");
+        let stderr = String::from_utf8_lossy(&bash.stderr);
+        assert!(
+            stderr
+                .lines()
+                .all(|line| line.contains("cannot set terminal process group")
+                    || line.contains("no job control in this shell")),
+            "{operand:?}: {stderr}"
+        );
+        assert_eq!(bash.status.code(), Some(0), "{operand:?}");
+        assert_eq!(
+            bash.stdout, b"abort can be invoked via \"A\".\n",
+            "{operand:?}"
+        );
+        let mut line = editor();
+        let mut bind = line.bind_api();
+        bind.apply_line("set convert-meta off").unwrap();
+        let result = bind.apply_builtin_args(&["-u", "abort", r#""A": abort"#, seed]);
+        assert!(result.success && result.diagnostics.is_empty());
+        let result = bind.apply_builtin_args(&["-r", operand]);
+        assert!(result.success && result.diagnostics.is_empty());
+        let query = bind.apply_builtin_args(&["-q", "abort"]);
+        assert!(query.success && query.diagnostics.is_empty());
+        assert_eq!(
+            result.output + &query.output,
+            String::from_utf8(bash.stdout).unwrap(),
+            "{operand:?}"
+        );
+    }
+}

@@ -2327,10 +2327,7 @@ fn read_history_range_per_line_stream(
                     unbounded.push((std::mem::take(line), attached));
                 }
                 commands = commands.saturating_add(1);
-                if range_end.is_some_and(|end| commands >= end) {
-                    return false;
-                }
-                true
+                !range_end.is_some_and(|end| commands >= end)
             }
         })?;
     let mut records: Vec<HistoryFileRecord> = if retain.is_some() {
@@ -2515,10 +2512,7 @@ fn read_history_range_joined_stream(
                     cur_joined.extend_from_slice(line);
                 }
                 commands = commands.saturating_add(1);
-                if range_end.is_some_and(|end| commands >= end) {
-                    return false;
-                }
-                true
+                !range_end.is_some_and(|end| commands >= end)
             }
         })?;
     flush_range_joined_block(

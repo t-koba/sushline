@@ -1826,46 +1826,80 @@ fn bind_r_incomplete_escapes_match_bash() {
         (r#""\M-""#, r#""\"\242": abort"#),
         (r"\C-", r#""\C-@": abort"#),
     ] {
-        let bash = bash_oracle_command()
-            .env("INPUTRC", "/dev/null")
-            .args([
-                "--noprofile",
-                "--norc",
-                "-i",
-                "-c",
-                r#"bind 'set convert-meta off'; bind -u abort; bind '"A": abort' "$1"; bind -r "$2" && bind -q abort"#,
-                "bash",
-                seed,
-                operand,
-            ])
-            .output()
-            .expect("bash bind oracle");
-        let stderr = String::from_utf8_lossy(&bash.stderr);
-        assert!(
-            stderr
-                .lines()
-                .all(|line| line.contains("cannot set terminal process group")
-                    || line.contains("no job control in this shell")),
-            "{operand:?}: {stderr}"
-        );
-        assert_eq!(bash.status.code(), Some(0), "{operand:?}");
-        assert_eq!(
-            bash.stdout, b"abort can be invoked via \"A\".\n",
-            "{operand:?}"
-        );
-        let mut line = editor();
-        let mut bind = line.bind_api();
-        bind.apply_line("set convert-meta off").unwrap();
-        let result = bind.apply_builtin_args(&["-u", "abort", r#""A": abort"#, seed]);
-        assert!(result.success && result.diagnostics.is_empty());
-        let result = bind.apply_builtin_args(&["-r", operand]);
-        assert!(result.success && result.diagnostics.is_empty());
-        let query = bind.apply_builtin_args(&["-q", "abort"]);
-        assert!(query.success && query.diagnostics.is_empty());
-        assert_eq!(
-            result.output + &query.output,
-            String::from_utf8(bash.stdout).unwrap(),
-            "{operand:?}"
-        );
+        check_bind_r("off", operand, seed, r#""A": abort"#);
     }
+    for mode in ["off", "on"] {
+        for operand in [r"\M-", r"\M-\C-", r"\C-\M-", r"\M-\M-"] {
+            check_bind_r(mode, operand, r#""\200": abort"#, r#""\e\C-@": abort"#);
+        }
+        check_bind_r(mode, r"\M-\C-", r#""A": abort"#, r#""\e\C-@": abort"#);
+        check_bind_r(mode, r"\M-\", r#""\334": abort"#, r#""\e\134": abort"#);
+        for operand in [r#""\M-\C-""#, r#""\C-\M-""#] {
+            check_bind_r(
+                mode,
+                operand,
+                r#""\042\202": abort"#,
+                r#""\042\e\002": abort"#,
+            );
+        }
+        for operand in [r#""\M-\""#, r#""\M-\M-""#] {
+            check_bind_r(
+                mode,
+                operand,
+                r#""\042\242": abort"#,
+                r#""\042\e\042": abort"#,
+            );
+        }
+    }
+}
+
+fn check_bind_r(mode: &str, operand: &str, seed: &str, other: &str) {
+    let script = r#"
+        bind 'set convert-meta off'
+        bind -u abort
+        bind "$1" "$2"
+        bind "set convert-meta $3"
+        bind -r "$4" && bind 'set convert-meta off' && bind -q abort
+    "#;
+    let bash = bash_oracle_command()
+        .env("INPUTRC", "/dev/null")
+        .args([
+            "--noprofile",
+            "--norc",
+            "-i",
+            "-c",
+            script,
+            "bash",
+            seed,
+            other,
+            mode,
+            operand,
+        ])
+        .output()
+        .expect("bash bind oracle");
+    let stderr = String::from_utf8_lossy(&bash.stderr);
+    assert!(
+        stderr
+            .lines()
+            .all(|line| line.contains("cannot set terminal process group")
+                || line.contains("no job control in this shell")),
+        "{operand:?}: {stderr}"
+    );
+    assert_eq!(bash.status.code(), Some(0), "{operand:?}");
+    let mut line = editor();
+    let mut bind = line.bind_api();
+    bind.apply_line("set convert-meta off").unwrap();
+    let result = bind.apply_builtin_args(&["-u", "abort", seed, other]);
+    assert!(result.success && result.diagnostics.is_empty());
+    bind.apply_line(&format!("set convert-meta {mode}"))
+        .unwrap();
+    let result = bind.apply_builtin_args(&["-r", operand]);
+    assert!(result.success && result.diagnostics.is_empty());
+    let query = bind.apply_builtin_args(&["-q", "abort"]);
+    assert!(query.success && query.diagnostics.is_empty());
+    assert_eq!(
+        result.output + &query.output,
+        String::from_utf8(bash.stdout).unwrap(),
+        "{operand:?}"
+    );
 }

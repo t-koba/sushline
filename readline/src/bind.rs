@@ -620,23 +620,44 @@ impl<'a> BindApi<'a> {
     }
 
     fn unbind_keyseq_operand(&mut self, key: &str) {
-        // Keep GNU bind -r's recovery local to the builtin. An incomplete
-        // quoted escape makes the quotes literal; a bare final backslash
-        // denotes itself and a missing modifier target reads as NUL.
-        let seq = KeySequence::parse_keyseq(key).or_else(|err| {
-            let meta_prefix = self.variables.is_on("convert-meta");
-            if key.starts_with('"') && key.ends_with('"') {
-                KeySequence::parse_with_meta(&format!(r#""{key}""#), meta_prefix)
-            } else if key.ends_with('\\') {
-                KeySequence::parse_keyseq(&format!("{key}\\"))
-            } else if key.ends_with(r"\M-") {
-                KeySequence::parse_with_meta(&format!("\"{key}\0\""), meta_prefix)
-            } else if key.ends_with(r"\C-") {
-                KeySequence::parse_keyseq(&format!("{key}@"))
+        // Detect incomplete modifiers before parsing: the strict parser
+        // otherwise consumes the backslash in \C-\M- as control-backslash.
+        let quoted = key.starts_with('"') && key.ends_with('"') && key.len() >= 2;
+        let body = if quoted { &key[1..key.len() - 1] } else { key };
+        let mut prefix = body.strip_suffix('\\').unwrap_or(body);
+        let slash = prefix != body;
+        let (mut meta, mut control) = (false, false);
+        while let [.., b'\\', modifier @ (b'M' | b'm' | b'C' | b'c'), b'-'] = prefix.as_bytes() {
+            meta |= modifier.eq_ignore_ascii_case(&b'M');
+            control |= modifier.eq_ignore_ascii_case(&b'C');
+            prefix = &prefix[..prefix.len() - 3];
+        }
+        let escaped = prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 != 0;
+        let seq = if prefix == body || escaped {
+            KeySequence::parse_keyseq(key)
+        } else {
+            // GNU treats the surrounding quotes as data on recovery. A
+            // missing target produces a raw byte (even Meta-NUL with
+            // convert-meta on); a real target uses normal Meta conversion.
+            let lead = if quoted { "\"" } else { "" };
+            let modifier = if meta && (quoted || slash) {
+                r"\M-"
             } else {
-                Err(err)
-            }
-        });
+                ""
+            };
+            let target = match (quoted, slash, control) {
+                (false, false, _) if meta => r"\200",
+                (false, false, _) => r"\000",
+                (true, _, true) => r"\002", // Control-quote
+                (true, _, false) => r#"\""#,
+                (_, true, true) => r"\034", // Control-backslash
+                (_, true, false) => r"\\",
+            };
+            KeySequence::parse_with_meta(
+                &format!(r#""{lead}{prefix}{modifier}{target}""#),
+                self.variables.is_on("convert-meta"),
+            )
+        };
         if let Ok(seq) = seq {
             self.keymap.unbind_key(&self.target_map, &seq);
         }

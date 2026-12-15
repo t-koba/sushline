@@ -1800,7 +1800,7 @@ fn public_unbind_key_keeps_the_general_key_grammar() {
 fn bind_r_silently_recovers_incomplete_escapes() {
     let cases = [
         (r"\", r#""\\""#),
-        (r"\M-", r#""\e\C-@""#),
+        (r"\M-", r#""\200""#),
         (r#""\M-""#, r#""\"\e\"""#),
         (r"\C-", r#""\C-@""#),
     ];
@@ -1824,6 +1824,41 @@ fn bind_r_silently_recovers_incomplete_escapes() {
                 key != removed,
                 "{operand:?}: {key}"
             );
+        }
+    }
+}
+
+#[test]
+fn bind_r_recovers_nested_modifiers_as_one_byte_before_meta_conversion() {
+    for mode in ["off", "on"] {
+        for (operand, high, esc) in [
+            (r"\M-\C-", r"\200", r"\e\C-@"),
+            (r"\C-\M-", r"\200", r"\e\C-@"),
+            (r"\M-\M-", r"\200", r"\e\C-@"),
+            (r"\M-\", r"\334", r"\e\134"),
+            (r#""\M-\C-""#, r"\042\202", r"\042\e\002"),
+            (r#""\C-\M-""#, r"\042\202", r"\042\e\002"),
+            (r#""\M-\M-""#, r"\042\242", r"\042\e\042"),
+            (r#""\M-\""#, r"\042\242", r"\042\e\042"),
+        ] {
+            let mut keymap = KeyMap::emacs_default();
+            let mut vars = Variables::new();
+            let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+            api.apply_line("set convert-meta off").unwrap();
+            for key in [high, esc] {
+                api.apply_line(&format!(r#""{key}": abort"#)).unwrap();
+            }
+            api.apply_line(&format!("set convert-meta {mode}")).unwrap();
+            let outcome = api.apply_builtin_args(&["-r", operand]);
+            assert!(outcome.success && outcome.diagnostics.is_empty());
+            let remove_esc = mode == "on" && !operand.ends_with('-');
+            for key in [high, esc] {
+                assert_eq!(
+                    api.unbind_key(&format!(r#""{key}""#)).unwrap(),
+                    (key == high) == remove_esc,
+                    "{mode} {operand:?}: {key}"
+                );
+            }
         }
     }
 }

@@ -14,13 +14,18 @@ use std::num::NonZeroUsize;
 /// Default marker for history timestamp records.
 const DEFAULT_TIMESTAMP_MARKER: u8 = b'#';
 
-/// History-file format version reported by [`History::file_version`].
+/// Untouched history-file version default reported by [`History::file_version`].
 ///
-/// Pinned GNU History 8.3-p6 keeps its process-global `history_file_version`
-/// at this value before any read and after plain, timestamped, and range
-/// reads, timestamped writes, and clears (see
-/// `.github/scripts/readline-history-file-version.py`); no observed operation
-/// derives another value from file contents.
+/// GNU 8.3 `history.h` marks `history_file_version` reserved for future use.
+/// The pinned probe (see
+/// `.github/scripts/readline-history-file-version.py`) leaves it untouched and
+/// observes this value before any read and after plain, timestamped, and range
+/// reads, timestamped writes, and clears; no observed operation derives another
+/// value from file contents. Applications may assign the GNU global (an ad-hoc
+/// check assigning 7 keeps 7 through reads, writes, and clears with normal
+/// stamped output); it neither detects the on-disk format nor governs the
+/// tested read/write I/O. Sushline reports the untouched default and provides
+/// no mutable reserved global and no setter.
 const HISTORY_FILE_VERSION_CURRENT: i32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1320,14 +1325,19 @@ impl History {
         self.event_base_offset.checked_add(1)
     }
 
-    /// History-file format version.
+    /// Untouched history-file version default.
     ///
-    /// Pinned GNU History 8.3-p6 reports `history_file_version == 1` before
-    /// any read and after plain, timestamped, and range reads, timestamped
-    /// writes, and clears (see
+    /// GNU 8.3 `history.h` marks `history_file_version` reserved for future
+    /// use. Pinned GNU History 8.3-p6 reports the untouched initial value 1
+    /// before any read and after plain, timestamped, and range reads,
+    /// timestamped writes, and clears (see
     /// `.github/scripts/readline-history-file-version.py`); it never derives
-    /// the value from file contents. This always returns the same value;
-    /// reads, writes, loads, clears, and failures leave it unchanged.
+    /// the value from file contents. Applications may assign the GNU global
+    /// (an ad-hoc check assigning 7 keeps 7 through reads, writes, and clears
+    /// with normal stamped output); it neither detects the on-disk format nor
+    /// governs the tested read/write I/O. This always returns the untouched
+    /// default; reads, writes, loads, clears, and failures leave it unchanged.
+    /// There is no setter, as the probe does not establish the need.
     pub fn file_version(&self) -> i32 {
         HISTORY_FILE_VERSION_CURRENT
     }

@@ -273,6 +273,34 @@ fn screen_size_override_and_terminal_resize_update_active_read_geometry() {
 }
 
 #[test]
+fn pre_prompt_set_screen_size_then_prompt_emits_only_final_prompt() {
+    struct ResizePrompt;
+    impl Hooks for ResizePrompt {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            editor.set_screen_size(readline::TerminalSize {
+                columns: 10,
+                rows: 10,
+            });
+            editor.set_prompt(Prompt::new("new> "));
+        }
+    }
+
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = ResizePrompt;
+    let read = editor
+        .start_read_line(Prompt::new("old> "), &mut hooks)
+        .unwrap();
+    let rendered = output.lock().unwrap().clone();
+    assert_eq!(
+        rendered, "new> ",
+        "pre-prompt resize painted the pre-hook prompt early: {rendered:?}"
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"");
+    drop(read);
+}
+
+#[test]
 fn command_set_screen_size_resizes_the_active_read() {
     struct Resize {
         before: Cell<Option<(u16, u16)>>,
@@ -372,12 +400,15 @@ fn pre_input_set_screen_size_governs_the_first_render() {
         .unwrap();
     assert_eq!(hooks.before.get(), Some((80, 24)));
     assert_eq!(hooks.after.get(), Some((6, 4)));
+    let initial = output.lock().unwrap().clone();
     // `> abcd` is 6 cells: one flat row at 80 columns, but exactly at the
     // staged 6-column margin, so the first render emits its wrap sequence.
-    let initial = output.lock().unwrap().clone();
-    assert!(
-        initial.contains("> abcd\r\n"),
-        "first render did not use the staged size: {initial:?}"
+    // Exact output proves the staged resize did not paint an extra frame:
+    // the initial `> ` prompt plus the single first display `> abcd\r\n`
+    // at the new geometry, with no intermediate empty prompt.
+    assert_eq!(
+        initial, "> > abcd\r\n",
+        "staged resize painted an extra frame: {initial:?}"
     );
     assert_eq!(read.snapshot().unwrap().line, b"abcd");
     assert_eq!(

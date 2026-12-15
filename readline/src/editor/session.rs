@@ -729,8 +729,22 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     if let Some(next) = frame.message.take() {
                         state.display.message = next;
                     }
-                    self.update_read_screen_size(state, Some(size))?;
-                    posted_message = posted_message && !Self::frame_redrawn_before_message(state);
+                    // Pre-display startup stages have no rendered frame yet:
+                    // record the geometry without painting so the stage's
+                    // normal first display renders once at the new size.
+                    // This mirrors the display-invalidation suppression
+                    // below; later stages keep the immediate repaint.
+                    if matches!(
+                        frame.stage,
+                        HookStage::PrePrompt { .. } | HookStage::PreInput
+                    ) {
+                        self.screen_size_override = Some(size);
+                        state.display.last_terminal_size = Some(size);
+                    } else {
+                        self.update_read_screen_size(state, Some(size))?;
+                        posted_message =
+                            posted_message && !Self::frame_redrawn_before_message(state);
+                    }
                 }
                 StartupOperation::Shared(operation) => {
                     // A dispatched named command owns its follow-on state

@@ -1135,11 +1135,13 @@ impl<'a> HookEditor<'a> {
     /// Queue a screen-size change for the active read, applied in order with
     /// the other queued operations.
     ///
-    /// The replay reuses the active-read resize path: it clears the current
-    /// frame, records the raw size, and redraws at the new geometry, so
-    /// later rendering (including a queued [`Self::force_display_update`]
-    /// and continued typing) uses the new size for this read and later
-    /// reads. This is the `rl_set_screen_size` outcome.
+    /// Before the first display (`pre_prompt`/`pre_input`) the replay only
+    /// records the raw size so the stage's normal first display renders once
+    /// at the new geometry; later stages clear the current frame, record the
+    /// size, and redraw at the new geometry. Later rendering (including a
+    /// queued [`Self::force_display_update`] and continued typing) uses the
+    /// new size for this read and later reads. This is the `rl_set_screen_size`
+    /// outcome.
     /// [`StartupEditor`] and [`EventEditor`] inherit this through dereference.
     pub fn set_screen_size(&mut self, size: TerminalSize) {
         self.screen_size = size;

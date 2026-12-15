@@ -20,3 +20,4 @@
 - Hook editors now share one `HookAccess` capability shape, so a single helper for the coincident edits, bell, named-command invocation, configuration access, prompt/message/display/geometry/input/cutoff/interval operations runs unchanged in startup, pre-input, idle/event, completion-adjacent, and command hooks.
 - Timestamped history reads now increment `History::multiline_entries()`, so subsequent default loads join lines until `set_multiline_entries(0)` resets the grouping.
 - `History::file_version()` now reports the history-file format version, matching GNU's constant `history_file_version == 1` from the pinned 8.3-p6 probe.
+- Each `History` now stores GNU's `history_comment_char` via `History::comment_char`/`set_comment_char` (default `b'#'`); default reads/loads use it as the timestamp marker and default timestamped writes/appends generate missing records with it (`0`/`b'#'` stay stored-only), matching the pinned 8.3-p6 comment-char probe.

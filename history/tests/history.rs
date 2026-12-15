@@ -9694,3 +9694,283 @@ fn pinned_history_tokenize_and_arg_extract_match_measured_c_library() {
         }
     }
 }
+
+#[test]
+fn comment_char_getter_setter_roundtrip() {
+    let mut history = History::new();
+    assert_eq!(history.comment_char(), b'#');
+    history.set_comment_char(b'!');
+    assert_eq!(history.comment_char(), b'!');
+    history.set_comment_char(0);
+    assert_eq!(history.comment_char(), 0);
+    history.set_comment_char(b'#');
+    assert_eq!(history.comment_char(), b'#');
+}
+
+#[test]
+fn default_plain_load_uses_stored_bang_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    fs::write(&path, b"alpha\nbeta\n").unwrap();
+    let mut history = History::new();
+    history.set_comment_char(b'!');
+    let before = current_unix_seconds_for_marker_tests();
+    history.load_file(&path, None).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(history.comment_char(), b'!');
+    assert_eq!(history.entries().len(), 2);
+    assert_eq!(history.entries()[0].line_bytes, b"alpha");
+    assert_eq!(history.entries()[1].line_bytes, b"beta");
+    for entry in history.entries() {
+        assert_generated_marker_timestamp(entry.timestamp.as_deref(), b'!', before, after);
+    }
+    // Plain files never flip the multiline flag, even with generated stamps.
+    assert_eq!(history.multiline_entries(), 0);
+}
+
+#[test]
+fn default_write_of_unstamped_entries_uses_stored_bang_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("out");
+    let explicit_path = dir.path().join("explicit");
+    let mut history = History::new();
+    history.set_comment_char(b'!');
+    history.push("alpha");
+    history.push("beta");
+    assert!(
+        history
+            .entries()
+            .iter()
+            .all(|entry| entry.timestamp.is_none())
+    );
+    let before = current_unix_seconds_for_marker_tests();
+    history.write_file_with_timestamps(&path, true).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    let bytes = fs::read(&path).unwrap();
+    let lines: Vec<&[u8]> = bytes.split(|&b| b == b'\n').collect();
+    // Trailing newline leaves an empty final split.
+    assert_eq!(lines.len(), 5);
+    assert_eq!(lines[1], b"alpha");
+    assert_eq!(lines[3], b"beta");
+    assert_eq!(lines[4], b"");
+    for index in [0, 2] {
+        let record = lines[index];
+        assert_eq!(record.first().copied(), Some(b'!'));
+        let digits = &record[1..];
+        assert!(!digits.is_empty() && digits.iter().all(|b| b.is_ascii_digit()));
+        let seconds: u64 = std::str::from_utf8(digits).unwrap().parse().unwrap();
+        assert!(seconds >= before && seconds <= after);
+    }
+    // Timestamped write with wt=0 strips all stamps.
+    let stripped = dir.path().join("stripped");
+    history
+        .write_file_with_timestamps(&stripped, false)
+        .unwrap();
+    assert_eq!(fs::read(&stripped).unwrap(), b"alpha\nbeta\n");
+    // Explicit-options writes keep the stored-only behavior: unstamped
+    // entries stay bare even with timestamps requested.
+    history
+        .write_file_with_timestamps_and_options(
+            &explicit_path,
+            true,
+            history::HistoryWriteOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(fs::read(&explicit_path).unwrap(), b"alpha\nbeta\n");
+    // Appends follow the same default/explicit split.
+    let append_path = dir.path().join("append");
+    fs::write(&append_path, b"").unwrap();
+    history
+        .append_file_with_timestamps(&append_path, 0, true)
+        .unwrap();
+    let appended = fs::read(&append_path).unwrap();
+    assert_eq!(appended, bytes);
+    let explicit_append = dir.path().join("explicit-append");
+    fs::write(&explicit_append, b"").unwrap();
+    history
+        .append_file_with_timestamps_and_options(
+            &explicit_append,
+            0,
+            true,
+            HistoryAppendOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(fs::read(&explicit_append).unwrap(), b"alpha\nbeta\n");
+}
+
+#[test]
+fn comment_char_zero_disables_generated_but_detects_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("plain");
+    let stamped = dir.path().join("stamped");
+    fs::write(&plain, b"alpha\nbeta\n").unwrap();
+    fs::write(&stamped, b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n").unwrap();
+    let mut history = History::new();
+    history.set_comment_char(0);
+    history.load_file(&stamped, None).unwrap();
+    assert_eq!(history.comment_char(), 0);
+    assert_eq!(history.entries().len(), 2);
+    assert_eq!(
+        history.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+    assert_eq!(
+        history.entries()[1].timestamp.as_deref(),
+        Some(b"#1700000001" as &[u8])
+    );
+    // Stamped reads still flip the multiline flag under cc=0.
+    assert_eq!(history.multiline_entries(), 1);
+    let mut plain_history = History::new();
+    plain_history.set_comment_char(0);
+    plain_history.load_file(&plain, None).unwrap();
+    assert_eq!(plain_history.entries().len(), 2);
+    assert!(
+        plain_history
+            .entries()
+            .iter()
+            .all(|entry| entry.timestamp.is_none())
+    );
+    assert_eq!(plain_history.multiline_entries(), 0);
+    // Timestamped default writes stay stamp-free for generated records,
+    // while stored records still emit verbatim.
+    let plain_out = dir.path().join("plain-out");
+    plain_history
+        .write_file_with_timestamps(&plain_out, true)
+        .unwrap();
+    assert_eq!(fs::read(&plain_out).unwrap(), b"alpha\nbeta\n");
+    let stamped_out = dir.path().join("stamped-out");
+    history
+        .write_file_with_timestamps(&stamped_out, true)
+        .unwrap();
+    assert_eq!(
+        fs::read(&stamped_out).unwrap(),
+        b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n"
+    );
+    let stripped = dir.path().join("stripped");
+    history
+        .write_file_with_timestamps(&stripped, false)
+        .unwrap();
+    assert_eq!(fs::read(&stripped).unwrap(), b"cmd-one\ncmd-two\n");
+}
+
+#[test]
+fn stored_stamps_survive_comment_char_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let stamped = dir.path().join("stamped");
+    fs::write(&stamped, b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n").unwrap();
+    let mut history = History::new();
+    history.load_file(&stamped, None).unwrap();
+    assert_eq!(
+        history.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+    let first = dir.path().join("first");
+    history.write_file_with_timestamps(&first, true).unwrap();
+    history.set_comment_char(b'!');
+    let second = dir.path().join("second");
+    history.write_file_with_timestamps(&second, true).unwrap();
+    assert_eq!(fs::read(&first).unwrap(), fs::read(&second).unwrap());
+    assert_eq!(
+        fs::read(&first).unwrap(),
+        b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n"
+    );
+    // Mismatched generated records also re-emit verbatim after a switch.
+    let mut mismatched = History::new();
+    mismatched.set_comment_char(b'!');
+    mismatched.load_file(&stamped, None).unwrap();
+    assert_eq!(mismatched.entries().len(), 4);
+    let before_out = dir.path().join("mismatch-first");
+    mismatched
+        .write_file_with_timestamps(&before_out, true)
+        .unwrap();
+    mismatched.set_comment_char(b'#');
+    let after_out = dir.path().join("mismatch-second");
+    mismatched
+        .write_file_with_timestamps(&after_out, true)
+        .unwrap();
+    assert_eq!(
+        fs::read(&before_out).unwrap(),
+        fs::read(&after_out).unwrap()
+    );
+    // wt=0 strips the four raw lines.
+    let stripped = dir.path().join("mismatch-stripped");
+    mismatched
+        .write_file_with_timestamps(&stripped, false)
+        .unwrap();
+    assert_eq!(
+        fs::read(&stripped).unwrap(),
+        b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n"
+    );
+}
+
+#[test]
+fn explicit_options_reads_ignore_stored_comment_char() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    fs::write(&path, b"plain-first\n#1700000000\nhash-later\n").unwrap();
+    let mut history = History::new();
+    history.set_comment_char(b'!');
+    // Default load with '!' treats '#' lines as content with generated '!'.
+    history.load_file(&path, None).unwrap();
+    assert_eq!(history.entries().len(), 3);
+    assert!(history.entries().iter().all(|entry| {
+        entry
+            .timestamp
+            .as_deref()
+            .is_some_and(|stamp| stamp.first() == Some(&b'!'))
+    }));
+    // Explicit marker selection ignores the stored value.
+    let explicit_hash = HistoryReadOptions {
+        timestamp_marker: Some(b'#'),
+        ..Default::default()
+    };
+    let before = current_unix_seconds_for_marker_tests();
+    let full = History::read_file_with_options(&path, explicit_hash).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(full.entries().len(), 2);
+    assert_eq!(full.entries()[0].line_bytes, b"plain-first");
+    assert_generated_marker_timestamp(full.entries()[0].timestamp.as_deref(), b'#', before, after);
+    assert_eq!(
+        full.entries()[1].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+    let implicit = History::read_file_with_options(&path, HistoryReadOptions::default()).unwrap();
+    assert_eq!(implicit.entries().len(), 3);
+    assert!(
+        implicit
+            .entries()
+            .iter()
+            .all(|entry| entry.timestamp.is_none())
+    );
+}
+
+#[test]
+fn comment_char_survives_clear_write_and_flip() {
+    let dir = tempfile::tempdir().unwrap();
+    let stamped = dir.path().join("stamped");
+    let out = dir.path().join("out");
+    fs::write(&stamped, b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n").unwrap();
+    let mut history = History::new();
+    history.set_comment_char(b'!');
+    history.load_file(&stamped, None).unwrap();
+    assert_eq!(history.comment_char(), b'!');
+    history.write_file_with_timestamps(&out, true).unwrap();
+    assert_eq!(history.comment_char(), b'!');
+    // Bang file flips the flag under '!' without resetting the character.
+    let bang = dir.path().join("bang");
+    fs::write(&bang, b"!1700000000\nbang-entry\n").unwrap();
+    let mut bang_history = History::new();
+    bang_history.set_comment_char(b'!');
+    bang_history.load_file(&bang, None).unwrap();
+    assert_eq!(bang_history.multiline_entries(), 1);
+    assert_eq!(bang_history.comment_char(), b'!');
+    assert_eq!(
+        bang_history.entries()[0].timestamp.as_deref(),
+        Some(b"!1700000000" as &[u8])
+    );
+    bang_history.clear();
+    assert_eq!(bang_history.comment_char(), b'!');
+    assert_eq!(bang_history.multiline_entries(), 1);
+    history.clear();
+    assert_eq!(history.comment_char(), b'!');
+}

@@ -442,7 +442,9 @@ impl History {
     ///
     /// The grouping for this load is selected from the file itself: Joined
     /// when [`Self::multiline_entries`] is nonzero or the file is
-    /// timestamped-format under the implicit `#` marker, otherwise PerLine.
+    /// timestamped-format under the effective marker
+    /// ([`Self::comment_char`]: `0`/`b'#'` keep the implicit `#`, any other
+    /// byte selects that explicit marker), otherwise PerLine.
     /// A successful timestamped parse increments
     /// [`Self::multiline_entries`] by one. A leading unmarked Joined segment
     /// continues the resident last entry instead of starting a new entry.
@@ -466,11 +468,13 @@ impl History {
         max_entries: Option<usize>,
         multiline: HistoryMultiline,
     ) -> io::Result<()> {
+        let marker = self.effective_read_marker();
         self.load_file_with_options(
             path,
             max_entries,
             HistoryReadOptions {
                 multiline,
+                timestamp_marker: marker,
                 ..Default::default()
             },
         )
@@ -564,6 +568,7 @@ impl History {
         max_entries: Option<usize>,
         multiline: HistoryMultiline,
     ) -> io::Result<()> {
+        let marker = self.effective_read_marker();
         self.load_file_range_with_options(
             path,
             from,
@@ -571,6 +576,7 @@ impl History {
             max_entries,
             HistoryReadOptions {
                 multiline,
+                timestamp_marker: marker,
                 ..Default::default()
             },
         )
@@ -663,7 +669,11 @@ impl History {
     /// Write file with timestamps using the default [`HistoryWriteOptions`]
     /// (100 attempts).
     ///
-    /// When enabled, writes stored timestamp bytes including any NUL suffix.
+    /// When enabled, writes stored timestamp bytes including any NUL suffix,
+    /// and generates `<comment_char><current Unix seconds>` records for
+    /// entries lacking stored stamps unless [`Self::comment_char`] is `0` or
+    /// `b'#'` (stored-only). Stored stamps re-emit verbatim; `false` strips
+    /// all stamps. The `*_with_options` variants keep stored-only output.
     /// On Unix, with umask 022, full writes create missing destinations with
     /// mode `0o600` and replace existing mode-0644 destinations with mode `0o600`.
     /// On Unix, if `path` is a symlink (or a relative symlink chain) to an
@@ -674,11 +684,9 @@ impl History {
         path: impl AsRef<Path>,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        self.write_file_with_timestamps_and_options(
-            path,
-            write_timestamps,
-            HistoryWriteOptions::default(),
-        )
+        write_atomic(path.as_ref(), HistoryWriteOptions::default(), |file| {
+            self.write_entries_default(file, write_timestamps)
+        })
     }
 
     /// Write a file with timestamp selection and explicit replacement policy.
@@ -765,7 +773,11 @@ impl History {
     /// Append file with timestamps, creating a missing destination even if no
     /// entries are selected.
     ///
-    /// When enabled, writes stored timestamp bytes including any NUL suffix.
+    /// When enabled, writes stored timestamp bytes including any NUL suffix,
+    /// and generates `<comment_char><current Unix seconds>` records for
+    /// entries lacking stored stamps unless [`Self::comment_char`] is `0` or
+    /// `b'#'` (stored-only). Stored stamps re-emit verbatim; `false` strips
+    /// all stamps. The `*_with_options` variants keep stored-only output.
     /// File semantics follow [`Self::append_file_with_options`].
     pub fn append_file_with_timestamps(
         &self,
@@ -773,12 +785,7 @@ impl History {
         from: usize,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        self.append_file_with_timestamps_and_options(
-            path,
-            from,
-            write_timestamps,
-            HistoryAppendOptions::default(),
-        )
+        self.append_file_default_with_timestamps(path, from, write_timestamps)
     }
 
     /// Append with timestamp selection and explicit missing-destination policy.
@@ -866,10 +873,7 @@ impl History {
         &mut self,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        self.append_new_to_default_file_with_timestamps_and_options(
-            write_timestamps,
-            HistoryAppendOptions::default(),
-        )
+        self.append_new_to_file_with_timestamps(Self::default_file_path(), write_timestamps)
     }
 
     /// Append new entries to the default file with timestamp selection and
@@ -909,11 +913,9 @@ impl History {
         path: impl AsRef<Path>,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        self.append_new_to_file_with_timestamps_and_options(
-            path,
-            write_timestamps,
-            HistoryAppendOptions::default(),
-        )
+        self.append_file_default_with_timestamps(path, self.file_loaded_len, write_timestamps)?;
+        self.file_loaded_len = self.entries.len();
+        Ok(())
     }
 
     /// Append new entries with timestamp selection and explicit missing-destination
@@ -995,6 +997,95 @@ impl History {
             write_entry(file, entry, write_timestamps)?;
         }
         Ok(())
+    }
+
+    fn write_entries_default(&self, file: &mut fs::File, write_timestamps: bool) -> io::Result<()> {
+        let generation = if write_timestamps {
+            self.effective_write_marker()
+        } else {
+            None
+        };
+        let generated =
+            generation.filter(|_| self.entries.iter().any(|entry| entry.timestamp.is_none()));
+        let generated =
+            generated.map(|marker| generated_timestamp_record(marker, current_unix_seconds()));
+        for entry in &self.entries {
+            write_entry_with_generated(file, entry, write_timestamps, generated.as_deref())?;
+        }
+        Ok(())
+    }
+
+    fn append_file_default_with_timestamps(
+        &self,
+        path: impl AsRef<Path>,
+        from: usize,
+        write_timestamps: bool,
+    ) -> io::Result<()> {
+        let generation = if write_timestamps {
+            self.effective_write_marker()
+        } else {
+            None
+        };
+        let generated = generation.filter(|_| {
+            self.entries
+                .iter()
+                .skip(from)
+                .any(|entry| entry.timestamp.is_none())
+        });
+        let generated =
+            generated.map(|marker| generated_timestamp_record(marker, current_unix_seconds()));
+        let path = path.as_ref();
+        #[cfg(unix)]
+        let existed = fs::metadata(path).is_ok();
+        let mut append_opts = OpenOptions::new();
+        append_opts.create(true);
+        #[cfg(unix)]
+        append_opts.append(true);
+        #[cfg(windows)]
+        {
+            append_opts.write(true);
+        }
+        #[cfg(not(any(unix, windows)))]
+        append_opts.append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            append_opts.mode(0o600);
+        }
+        let file = append_opts.open(path)?;
+        #[cfg(unix)]
+        if !existed {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        }
+        #[cfg(any(unix, windows))]
+        {
+            let mut guard = AppendGuard::acquire(file)?;
+            #[cfg(windows)]
+            guard.file_mut().seek(io::SeekFrom::End(0))?;
+            for entry in self.entries.iter().skip(from) {
+                write_entry_with_generated(
+                    guard.file_mut(),
+                    entry,
+                    write_timestamps,
+                    generated.as_deref(),
+                )?;
+            }
+            guard.close()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let mut file = file;
+            for entry in self.entries.iter().skip(from) {
+                write_entry_with_generated(
+                    &mut file,
+                    entry,
+                    write_timestamps,
+                    generated.as_deref(),
+                )?;
+            }
+            close_file(file)
+        }
     }
 
     fn import_records(&mut self, records: Vec<HistoryFileRecord>, max_entries: Option<usize>) {
@@ -1118,29 +1209,30 @@ impl History {
         limit: usize,
         max_entries: Option<usize>,
     ) -> io::Result<()> {
+        let marker = self.effective_read_marker();
         if self.multiline_entries != 0 {
             return self.load_joined_suffix_capped(
                 file,
                 limit,
                 HistoryNulPolicy::Preserve,
-                None,
+                marker,
                 max_entries,
             );
         }
         let mut file = file;
-        let stamped = peek_implicit_timestamped(&mut file)?;
+        let stamped = peek_effective_timestamped(&mut file, marker)?;
         file.seek(SeekFrom::Start(0))?;
         if stamped {
             return self.load_joined_suffix_capped(
                 file,
                 limit,
                 HistoryNulPolicy::Preserve,
-                None,
+                marker,
                 max_entries,
             );
         }
         let (records, total_records, saw_timestamped) =
-            read_history_suffix(file, limit, HistoryNulPolicy::Preserve, None)?;
+            read_history_suffix(file, limit, HistoryNulPolicy::Preserve, marker)?;
         let initial_len = self.entries.len();
         let full_import =
             import_trim_counts(initial_len, total_records, self.max_entries, max_entries);
@@ -1167,27 +1259,28 @@ impl History {
             return self.load_blocks_default_capped(file, limit, max_entries);
         }
         // Uncapped default loads stream without materializing physical blocks:
-        // the implicit format follows the first physical line, so a peek
+        // the effective format follows the first physical line, so a peek
         // selects the streaming reader up front. A nonzero flag always joins.
+        let marker = self.effective_read_marker();
         if self.multiline_entries != 0 {
             let (records, _, saw_timestamped, first_full_unmarked) =
-                read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, None)?;
+                read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, marker)?;
             self.import_joined_records(records, first_full_unmarked, max_entries);
             self.note_timestamped_read(saw_timestamped, HistoryMultiline::Joined);
             self.file_loaded_len = self.entries.len();
             return Ok(());
         }
         let mut file = file;
-        let stamped = peek_implicit_timestamped(&mut file)?;
+        let stamped = peek_effective_timestamped(&mut file, marker)?;
         file.seek(SeekFrom::Start(0))?;
         if stamped {
             let (records, _, saw_timestamped, first_full_unmarked) =
-                read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, None)?;
+                read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, marker)?;
             self.import_joined_records(records, first_full_unmarked, max_entries);
             self.note_timestamped_read(saw_timestamped, HistoryMultiline::Joined);
         } else {
             let saw_timestamped =
-                self.import_per_line_file(file, HistoryNulPolicy::Preserve, None)?;
+                self.import_per_line_file(file, HistoryNulPolicy::Preserve, marker)?;
             self.note_timestamped_read(saw_timestamped, HistoryMultiline::PerLine);
         }
         self.file_loaded_len = self.entries.len();
@@ -1208,12 +1301,13 @@ impl History {
         let limit = to
             .filter(|to| gnu_edge || *to >= from)
             .map(|_| from.saturating_add(count));
+        let marker = self.effective_read_marker();
         let (blocks, saw_timestamped) = read_history_blocks(
             file,
             from,
             limit,
             HistoryNulPolicy::Preserve,
-            None,
+            marker,
             gnu_edge,
         )?;
         let multiline = self.default_multiline_for_scan(saw_timestamped);
@@ -1221,7 +1315,7 @@ impl History {
         let leading_unmarked = tagged.first().map(|(_, flag)| *flag).unwrap_or(false);
         let mut records: Vec<HistoryFileRecord> =
             tagged.into_iter().map(|(record, _)| record).collect();
-        fill_missing_timestamps(&mut records, None);
+        fill_missing_timestamps(&mut records, marker);
         if multiline == HistoryMultiline::Joined {
             self.import_joined_records(records, leading_unmarked, max_entries);
         } else {
@@ -1548,9 +1642,23 @@ fn write_entry(
     entry: &HistoryEntry,
     write_timestamps: bool,
 ) -> io::Result<()> {
-    if write_timestamps && let Some(timestamp) = &entry.timestamp {
-        file.write_all(timestamp)?;
-        file.write_all(b"\n")?;
+    write_entry_with_generated(file, entry, write_timestamps, None)
+}
+
+fn write_entry_with_generated(
+    file: &mut fs::File,
+    entry: &HistoryEntry,
+    write_timestamps: bool,
+    generated: Option<&[u8]>,
+) -> io::Result<()> {
+    if write_timestamps {
+        if let Some(timestamp) = &entry.timestamp {
+            file.write_all(timestamp)?;
+            file.write_all(b"\n")?;
+        } else if let Some(generated) = generated {
+            file.write_all(generated)?;
+            file.write_all(b"\n")?;
+        }
     }
     file.write_all(&entry.line_bytes)?;
     file.write_all(b"\n")
@@ -1822,6 +1930,26 @@ fn retain_history_suffix(
 /// This mirrors the decoding of [`scan_history_lines`] with
 /// [`HistoryNulPolicy::Preserve`]: a trailing fragment without LF is ignored
 /// and a trailing CR is stripped. The caller rewinds before the grouped scan.
+fn peek_effective_timestamped(file: &mut fs::File, marker: Option<u8>) -> io::Result<bool> {
+    let marker = marker.unwrap_or(super::DEFAULT_TIMESTAMP_MARKER);
+    if !file.metadata()?.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "history read requires a regular file",
+        ));
+    }
+    let mut reader = io::BufReader::new(&mut *file);
+    let mut line = Vec::new();
+    if reader.read_until(b'\n', &mut line)? == 0 || !line.ends_with(b"\n") {
+        return Ok(false);
+    }
+    line.pop();
+    if line.ends_with(b"\r") {
+        line.pop();
+    }
+    Ok(is_timestamp_record(&line, marker))
+}
+
 fn peek_implicit_timestamped(file: &mut fs::File) -> io::Result<bool> {
     if !file.metadata()?.file_type().is_file() {
         return Err(io::Error::new(

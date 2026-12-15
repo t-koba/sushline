@@ -419,7 +419,7 @@ pub struct HistorySearchMatch {
     pub line_bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 /// History.
 ///
 /// Stifling, removal and state restoration can retain an offset beyond the list. In
@@ -443,6 +443,26 @@ pub struct History {
     front_trims: usize,
     clear_generation: usize,
     multiline_entries: i64,
+    comment_char: u8,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            search_masks: Vec::new(),
+            cursor: None,
+            current_edit: Vec::new(),
+            event_base_offset: 0,
+            max_entries: None,
+            file_loaded_len: 0,
+            pending_edit_restore: false,
+            front_trims: 0,
+            clear_generation: 0,
+            multiline_entries: 0,
+            comment_char: DEFAULT_TIMESTAMP_MARKER,
+        }
+    }
 }
 
 impl History {
@@ -1376,6 +1396,69 @@ impl History {
     /// per physical line.
     pub fn set_multiline_entries(&mut self, value: i64) {
         self.multiline_entries = value;
+    }
+
+    /// Pinned GNU `history_comment_char` value.
+    ///
+    /// Starts at `b'#'` for a fresh history. Only [`Self::set_comment_char`]
+    /// changes it; clearing, file writes, and the timestamped-read flip of
+    /// [`Self::multiline_entries`] leave it unchanged.
+    ///
+    /// The stored character selects the timestamp marker for default
+    /// (no-options) reads and loads and for the generated records of default
+    /// writes and appends: `0` assigns no generated stamps on reads and emits
+    /// no stamp records on timestamped writes even when timestamps are
+    /// requested, while still detecting `#` records like `#` on reads;
+    /// `b'#'` keeps the implicit `#` behavior; any other byte behaves like an
+    /// explicit [`HistoryReadOptions::timestamp_marker`] selection for those
+    /// default reads and supplies that byte as the generated-record marker on
+    /// default timestamped writes. Explicit-options reads use
+    /// `options.timestamp_marker` unchanged and ignore this value, and
+    /// explicit-options writes keep emitting only stored stamps. Stored stamp
+    /// strings always re-emit verbatim regardless of this value, and a
+    /// `false` timestamp flag strips all stamps.
+    ///
+    /// The pinned probe is
+    /// `.github/scripts/readline-history-comment-char.py`.
+    pub fn comment_char(&self) -> u8 {
+        self.comment_char
+    }
+
+    /// Set the pinned GNU `history_comment_char` value.
+    ///
+    /// This mirrors assigning GNU's process-global variable. It does not
+    /// reparse or regroup resident entries; it selects the effective marker
+    /// of the next default read or load and the generated-record marker of the
+    /// next default timestamped write or append.
+    pub fn set_comment_char(&mut self, comment_char: u8) {
+        self.comment_char = comment_char;
+    }
+
+    /// Effective timestamp marker for default reads and loads.
+    ///
+    /// `0` and `b'#'` keep the implicit default (`None`); any other stored
+    /// byte selects that explicit marker (`Some(byte)`).
+    pub(crate) fn effective_read_marker(&self) -> Option<u8> {
+        if self.comment_char == 0 || self.comment_char == DEFAULT_TIMESTAMP_MARKER {
+            None
+        } else {
+            Some(self.comment_char)
+        }
+    }
+
+    /// Generated-record marker for default timestamped writes and appends.
+    ///
+    /// `0` and `b'#'` disable generated records (`None`), preserving the
+    /// existing stored-only write behavior; any other stored byte supplies
+    /// that marker for entries lacking stored stamps. Stored stamps always
+    /// re-emit verbatim when timestamps are requested, and a `false` flag
+    /// strips all stamps.
+    pub(crate) fn effective_write_marker(&self) -> Option<u8> {
+        if self.comment_char == 0 || self.comment_char == DEFAULT_TIMESTAMP_MARKER {
+            None
+        } else {
+            Some(self.comment_char)
+        }
     }
 
     /// Get 1 based entry by resident ordinal.

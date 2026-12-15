@@ -367,6 +367,8 @@ jobs:
           for command in execute-named-command export-completions; do
             "$prefix/bin/bash" --norc -c 'bind -l' | tr ' ' '\n' | grep -qx "$command"
           done
+      - name: Measure Bash read -n/-N counting against the pinned host
+        run: python3 .github/scripts/bash-read-char-counts.py
       - name: Report the installed Readline default
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: |

@@ -3528,6 +3528,136 @@ fn hook_insert_text_uses_the_queued_byte_point_and_undo_order() {
 }
 
 #[test]
+fn hook_grouped_inserts_undo_as_one_step_in_startup_and_preinput() {
+    fn line(text: &str) -> Edit {
+        Edit {
+            line: Some(text.as_bytes().to_vec()),
+            point: Some(text.len()),
+            ..Edit::default()
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Moment {
+        StartupGrouped,
+        StartupUngrouped,
+        PreInputGrouped,
+        PreInputUngrouped,
+    }
+
+    struct Grouped(Moment);
+    impl Hooks for Grouped {
+        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+            if let Moment::StartupGrouped = self.0 {
+                // Mirrors the pinned GNU 8.3-p6 probe's startup_group stage:
+                // base ungrouped, AB and CD as one group, one undo clears the group.
+                editor.apply_edit(line("base"));
+                editor.apply_edit_group([line("baseAB"), line("baseABCD")]);
+                editor.undo();
+            }
+            if let Moment::StartupUngrouped = self.0 {
+                // Ungrouped control: the same inserts without grouping clear one insert.
+                editor.apply_edit(line("base"));
+                editor.apply_edit(line("baseAB"));
+                editor.apply_edit(line("baseABCD"));
+                editor.undo();
+            }
+        }
+
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            match self.0 {
+                Moment::StartupGrouped => {
+                    assert_eq!(editor.snapshot().line, b"base");
+                    assert_eq!(editor.snapshot().point, 4);
+                }
+                Moment::StartupUngrouped => {
+                    assert_eq!(editor.snapshot().line, b"baseAB");
+                    assert_eq!(editor.snapshot().point, 6);
+                }
+                Moment::PreInputGrouped => {
+                    editor.apply_edit(line("base"));
+                    editor.apply_edit_group([line("baseAB"), line("baseABCD")]);
+                    editor.undo();
+                }
+                Moment::PreInputUngrouped => {
+                    editor.apply_edit(line("base"));
+                    editor.apply_edit(line("baseAB"));
+                    editor.apply_edit(line("baseABCD"));
+                    editor.undo();
+                }
+            }
+        }
+    }
+
+    for (moment, expected) in [
+        (Moment::StartupGrouped, &b"base"[..]),
+        (Moment::StartupUngrouped, &b"baseAB"[..]),
+        (Moment::PreInputGrouped, &b"base"[..]),
+        (Moment::PreInputUngrouped, &b"baseAB"[..]),
+    ] {
+        let mut editor = editor(24);
+        let mut hooks = Grouped(moment);
+        let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+        let (draft_line, draft_point) = {
+            let draft = read.snapshot().unwrap();
+            (draft.line.to_vec(), draft.point)
+        };
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(expected.to_vec()))
+        );
+        let accepted_point = match expected {
+            b"base" => 4,
+            _ => 6,
+        };
+        assert_eq!(draft_line, expected);
+        assert_eq!(draft_point, accepted_point);
+    }
+}
+
+#[test]
+fn hook_grouped_inserts_undo_as_one_step_in_event_hook() {
+    fn line(text: &str) -> Edit {
+        Edit {
+            line: Some(text.as_bytes().to_vec()),
+            point: Some(text.len()),
+            ..Edit::default()
+        }
+    }
+
+    struct Grouped(bool);
+    impl Hooks for Grouped {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            if self.0 {
+                editor.apply_edit(line("base"));
+                editor.apply_edit_group([line("baseAB"), line("baseABCD")]);
+            } else {
+                editor.apply_edit(line("base"));
+                editor.apply_edit(line("baseAB"));
+                editor.apply_edit(line("baseABCD"));
+            }
+            editor.undo();
+            editor.accept_line();
+        }
+    }
+
+    for (grouped, expected) in [(true, &b"base"[..]), (false, &b"baseAB"[..])] {
+        let mut editor = editor(24);
+        let mut hooks = Grouped(grouped);
+        let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
+        std::thread::sleep(read.next_timeout().unwrap());
+        assert_eq!(
+            read.poll(&mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(expected.to_vec()))
+        );
+    }
+}
+
+#[test]
 fn idle_edit_redraws_before_input_and_can_finish_the_poll() {
     for accept in [false, true] {
         let mut editor = editor(24);

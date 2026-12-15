@@ -99,6 +99,74 @@ static int command_ungrouped(int count, int key) {
     return 0;
 }
 
+static int startup_grouped(void) {
+    int base = rl_insert_text("base");
+    rl_begin_undo_group();
+    int ab = rl_insert_text("AB");
+    int cd = rl_insert_text("CD");
+    rl_end_undo_group();
+    int undo = rl_do_undo();
+    fprintf(stderr, "[startup_group base=%d ab=%d cd=%d undo=%d line=%s point=%d]", base, ab, cd, undo, buf(), rl_point);
+    rl_startup_hook = NULL;
+    return 0;
+}
+
+static int startup_ungrouped(void) {
+    int base = rl_insert_text("base");
+    int ab = rl_insert_text("AB");
+    int cd = rl_insert_text("CD");
+    int undo = rl_do_undo();
+    fprintf(stderr, "[startup_ungroup base=%d ab=%d cd=%d undo=%d line=%s point=%d]", base, ab, cd, undo, buf(), rl_point);
+    rl_startup_hook = NULL;
+    return 0;
+}
+
+static int preinput_grouped(void) {
+    int base = rl_insert_text("base");
+    rl_begin_undo_group();
+    int ab = rl_insert_text("AB");
+    int cd = rl_insert_text("CD");
+    rl_end_undo_group();
+    int undo = rl_do_undo();
+    fprintf(stderr, "[preinput_group base=%d ab=%d cd=%d undo=%d line=%s point=%d]", base, ab, cd, undo, buf(), rl_point);
+    rl_pre_input_hook = NULL;
+    return 0;
+}
+
+static int preinput_ungrouped(void) {
+    int base = rl_insert_text("base");
+    int ab = rl_insert_text("AB");
+    int cd = rl_insert_text("CD");
+    int undo = rl_do_undo();
+    fprintf(stderr, "[preinput_ungroup base=%d ab=%d cd=%d undo=%d line=%s point=%d]", base, ab, cd, undo, buf(), rl_point);
+    rl_pre_input_hook = NULL;
+    return 0;
+}
+
+static int event_grouped(void) {
+    int base = rl_insert_text("base");
+    rl_begin_undo_group();
+    int ab = rl_insert_text("AB");
+    int cd = rl_insert_text("CD");
+    rl_end_undo_group();
+    int undo = rl_do_undo();
+    fprintf(stderr, "[event_group base=%d ab=%d cd=%d undo=%d line=%s point=%d]", base, ab, cd, undo, buf(), rl_point);
+    rl_event_hook = NULL;
+    rl_clear_timeout();
+    return 0;
+}
+
+static int event_ungrouped(void) {
+    int base = rl_insert_text("base");
+    int ab = rl_insert_text("AB");
+    int cd = rl_insert_text("CD");
+    int undo = rl_do_undo();
+    fprintf(stderr, "[event_ungroup base=%d ab=%d cd=%d undo=%d line=%s point=%d]", base, ab, cd, undo, buf(), rl_point);
+    rl_event_hook = NULL;
+    rl_clear_timeout();
+    return 0;
+}
+
 static int event_first(void) {
     int ins = rl_insert_text("draft");
     int ding = rl_ding();
@@ -153,6 +221,32 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
 
     if (check_line("line7", "u> ", "baseAB"))
+        return EXIT_FAILURE;
+
+    rl_startup_hook = startup_grouped;
+    if (check_line("line8", "s8> ", "base"))
+        return EXIT_FAILURE;
+
+    rl_startup_hook = startup_ungrouped;
+    if (check_line("line9", "s9> ", "baseAB"))
+        return EXIT_FAILURE;
+
+    rl_pre_input_hook = preinput_grouped;
+    if (check_line("line10", "p10> ", "base"))
+        return EXIT_FAILURE;
+
+    rl_pre_input_hook = preinput_ungrouped;
+    if (check_line("line11", "p11> ", "baseAB"))
+        return EXIT_FAILURE;
+
+    rl_event_hook = event_grouped;
+    rl_set_timeout(0, 300000);
+    if (check_line("line12", "e12> ", "base"))
+        return EXIT_FAILURE;
+
+    rl_event_hook = event_ungrouped;
+    rl_set_timeout(0, 300000);
+    if (check_line("line13", "e13> ", "baseAB"))
         return EXIT_FAILURE;
 
     fputs("[done]", stderr);

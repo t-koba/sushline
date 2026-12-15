@@ -10115,3 +10115,167 @@ fn comment_char_survives_clear_write_and_flip() {
     history.clear();
     assert_eq!(history.comment_char(), b'!');
 }
+
+#[test]
+fn stifle_effective_streaming_matches_callcap_parity() {
+    fn assert_observable_parity(stifled: &History, capped: &History) {
+        assert_eq!(
+            stifled.entries().len(),
+            capped.entries().len(),
+            "entry count parity"
+        );
+        for (left, right) in stifled.entries().iter().zip(capped.entries().iter()) {
+            assert_eq!(
+                left.line_bytes, right.line_bytes,
+                "merge/content bytes parity"
+            );
+            assert_eq!(left.timestamp, right.timestamp, "timestamp parity");
+        }
+        assert_eq!(
+            stifled.event_base(),
+            capped.event_base(),
+            "event_base parity"
+        );
+        assert_eq!(
+            stifled.multiline_entries(),
+            capped.multiline_entries(),
+            "counter parity"
+        );
+        assert_eq!(
+            stifled.where_history(),
+            capped.where_history(),
+            "cursor parity"
+        );
+        assert_eq!(
+            stifled.cursor_state(),
+            capped.cursor_state(),
+            "front-trim/cursor-state parity"
+        );
+    }
+
+    fn load_default_pair(file: &std::path::Path, write_timestamps: bool, preset_ml: i64) {
+        // Both sides stay stifled so the effective limit is 1 either way:
+        // `None` relies on the stifle cap while `Some(1)` intersects it.
+        // This checks the stifle-effective dispatch against the call-cap
+        // oracle without mixing stifled/unstrifled event numbering.
+        let mut stifled = History::new();
+        stifled.set_write_timestamps(write_timestamps);
+        stifled.set_multiline_entries(preset_ml);
+        stifled.stifle(1);
+        stifled.load_file(file, None).unwrap();
+        let mut capped = History::new();
+        capped.set_write_timestamps(write_timestamps);
+        capped.set_multiline_entries(preset_ml);
+        capped.stifle(1);
+        capped.load_file(file, Some(1)).unwrap();
+        assert_observable_parity(&stifled, &capped);
+    }
+
+    fn load_options_pair(file: &std::path::Path, options: HistoryReadOptions, seed: &[&str]) {
+        let mut stifled = History::new();
+        for line in seed {
+            stifled.push(*line);
+        }
+        stifled.stifle(1);
+        stifled.load_file_with_options(file, None, options).unwrap();
+        let mut capped = History::new();
+        for line in seed {
+            capped.push(*line);
+        }
+        capped.stifle(1);
+        capped
+            .load_file_with_options(file, Some(1), options)
+            .unwrap();
+        assert_observable_parity(&stifled, &capped);
+    }
+
+    fn load_range_pair(
+        file: &std::path::Path,
+        from: usize,
+        to: Option<usize>,
+        write_timestamps: bool,
+        preset_ml: i64,
+        seed: &[&str],
+    ) {
+        let mut stifled = History::new();
+        for line in seed {
+            stifled.push(*line);
+        }
+        stifled.set_write_timestamps(write_timestamps);
+        stifled.set_multiline_entries(preset_ml);
+        stifled.stifle(1);
+        stifled.load_file_range(file, from, to, None).unwrap();
+        let mut capped = History::new();
+        for line in seed {
+            capped.push(*line);
+        }
+        capped.set_write_timestamps(write_timestamps);
+        capped.set_multiline_entries(preset_ml);
+        capped.stifle(1);
+        capped.load_file_range(file, from, to, Some(1)).unwrap();
+        assert_observable_parity(&stifled, &capped);
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("plain");
+    // Five plain entries exercise suffix truncation with an effective limit of 1.
+    fs::write(&plain, b"one\ntwo\nthree\nfour\nfive\n").unwrap();
+    let stamped = dir.path().join("stamped");
+    fs::write(
+        &stamped,
+        b"#1700000000\none\n#1700000001\ntwo\n#1700000002\nthree\n#1700000003\nfour\n#1700000004\nfive\n",
+    )
+    .unwrap();
+
+    // Default loads: PerLine plain (wt=false) and Joined stamped (wt=true).
+    load_default_pair(&plain, false, 0);
+    load_default_pair(&stamped, true, 0);
+    load_default_pair(&stamped, false, 0);
+    // Default Joined plain merge: preset Joined grouping joins the plain
+    // suffix onto the resident last entry.
+    {
+        let mut stifled = History::new();
+        stifled.push("resident");
+        stifled.set_multiline_entries(1);
+        stifled.stifle(1);
+        stifled.load_file(&plain, None).unwrap();
+        let mut capped = History::new();
+        capped.push("resident");
+        capped.set_multiline_entries(1);
+        capped.stifle(1);
+        capped.load_file(&plain, Some(1)).unwrap();
+        assert_observable_parity(&stifled, &capped);
+        // The merge keeps a single entry joining resident and file bytes.
+        assert_eq!(stifled.entries().len(), 1);
+        assert_eq!(
+            stifled.entries()[0].line_bytes,
+            capped.entries()[0].line_bytes
+        );
+    }
+
+    // Options PerLine into empty and seeded stifled histories.
+    let perline = HistoryReadOptions {
+        multiline: HistoryMultiline::PerLine,
+        ..Default::default()
+    };
+    load_options_pair(&plain, perline, &[]);
+    load_options_pair(&stamped, perline, &[]);
+    load_options_pair(&plain, perline, &["old-a", "old-b"]);
+    load_options_pair(&stamped, perline, &["old-a", "old-b"]);
+
+    // Options Joined: stamped and plain-merge cases.
+    let joined = HistoryReadOptions {
+        multiline: HistoryMultiline::Joined,
+        ..Default::default()
+    };
+    load_options_pair(&stamped, joined, &[]);
+    load_options_pair(&plain, joined, &["resident"]);
+    load_options_pair(&plain, joined, &[]);
+
+    // Range loads retain the same parity on full and bounded selections.
+    load_range_pair(&plain, 0, None, false, 0, &[]);
+    load_range_pair(&stamped, 0, None, false, 0, &[]);
+    load_range_pair(&plain, 1, Some(4), false, 0, &[]);
+    load_range_pair(&plain, 1, Some(4), false, 0, &["old-a"]);
+    load_range_pair(&stamped, 0, None, true, 0, &["old-a"]);
+}

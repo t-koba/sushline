@@ -37,6 +37,23 @@ fn import_trim_counts(
     )
 }
 
+/// Effective retained limit for streaming dispatch: the import-side
+/// intersection of the per-call cap and the stifle cap.
+///
+/// `import_trim_counts`/`enforce_max_len`/`push_entry` retain at most
+/// `min(call_cap, stifle_cap)` entries (with `None` as infinity), so a
+/// suffix of that size carries the full result and the omitted prefix is
+/// restored through omit accounting. A finite effective limit selects the
+/// suffix-streaming readers; `None` keeps the unbounded streaming path.
+fn effective_retained_limit(call_cap: Option<usize>, stifle_cap: Option<usize>) -> Option<usize> {
+    match (call_cap, stifle_cap) {
+        (Some(call), Some(stifle)) => Some(call.min(stifle)),
+        (Some(call), None) => Some(call),
+        (None, Some(stifle)) => Some(stifle),
+        (None, None) => None,
+    }
+}
+
 #[cfg(any(unix, windows))]
 struct AppendGuard {
     file: Option<fs::File>,
@@ -512,16 +529,20 @@ impl History {
         file.seek(SeekFrom::Start(0))?;
         let ml_after = self.transitioned_counter(options.write_timestamps, leading);
         if options.multiline == HistoryMultiline::PerLine {
-            let (records, total_records, _) = match max_entries {
-                Some(limit) => {
-                    read_history_suffix(file, limit, options.nul_policy, options.timestamp_marker)?
-                }
-                None => {
-                    let (records, _) = read_history_records(file, options)?;
-                    let total_records = records.len();
-                    (records, total_records, false)
-                }
-            };
+            let (records, total_records, _) =
+                match effective_retained_limit(max_entries, self.max_entries) {
+                    Some(limit) => read_history_suffix(
+                        file,
+                        limit,
+                        options.nul_policy,
+                        options.timestamp_marker,
+                    )?,
+                    None => {
+                        let (records, _) = read_history_records(file, options)?;
+                        let total_records = records.len();
+                        (records, total_records, false)
+                    }
+                };
             let initial_len = self.entries.len();
             let full_import =
                 import_trim_counts(initial_len, total_records, self.max_entries, max_entries);
@@ -538,9 +559,12 @@ impl History {
             self.file_loaded_len = self.entries.len();
             return Ok(());
         }
-        if let Some(limit) = max_entries {
+        if let Some(limit) = effective_retained_limit(max_entries, self.max_entries) {
             // Capped explicit Joined: peek already done above, so stream the
-            // suffix without a second transition check.
+            // suffix without a second transition check. The suffix bound is
+            // the effective retained limit (call cap intersect stifle), while
+            // `max_entries` stays the call cap for omit accounting and the
+            // final trim.
             let (records, total, _, first_full_unmarked) = read_history_joined_suffix_capped(
                 file,
                 limit,
@@ -651,6 +675,29 @@ impl History {
         let ml_after = self.transitioned_counter(options.write_timestamps, leading);
         if options.multiline != HistoryMultiline::Joined {
             let (records, _) = read_history_range_records(file, from, to, options)?;
+            if let Some(effective) = effective_retained_limit(max_entries, self.max_entries) {
+                let total = records.len();
+                let retained: Vec<HistoryFileRecord> = if total > effective {
+                    records[total - effective..].to_vec()
+                } else {
+                    records
+                };
+                let initial_len = self.entries.len();
+                let full_import =
+                    import_trim_counts(initial_len, total, self.max_entries, max_entries);
+                let suffix_import =
+                    import_trim_counts(initial_len, retained.len(), self.max_entries, max_entries);
+                let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+                let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+                self.import_records(retained, max_entries);
+                self.event_base_offset = self
+                    .event_base_offset
+                    .saturating_add(omitted_event_evictions);
+                self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+                self.multiline_entries = ml_after;
+                self.file_loaded_len = self.entries.len();
+                return Ok(());
+            }
             self.import_records(records, max_entries);
             self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
@@ -676,6 +723,34 @@ impl History {
         let mut records: Vec<HistoryFileRecord> =
             tagged.into_iter().map(|(record, _)| record).collect();
         fill_missing_timestamps(&mut records, options.timestamp_marker);
+        if let Some(effective) = effective_retained_limit(max_entries, self.max_entries) {
+            let total = records.len();
+            let retained: Vec<HistoryFileRecord> = if total > effective {
+                records[total - effective..].to_vec()
+            } else {
+                records
+            };
+            let leading_suffix = leading_unmarked && total <= effective;
+            let initial_len = self.entries.len();
+            let full_merge = leading_unmarked && initial_len > 0 && total > 0;
+            let suffix_merge = leading_suffix && initial_len > 0 && !retained.is_empty();
+            let total_new = total.saturating_sub(usize::from(full_merge));
+            let suffix_new = retained.len().saturating_sub(usize::from(suffix_merge));
+            let full_import =
+                import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
+            let suffix_import =
+                import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
+            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.import_joined_records(retained, leading_suffix, max_entries);
+            self.event_base_offset = self
+                .event_base_offset
+                .saturating_add(omitted_event_evictions);
+            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+            self.multiline_entries = ml_after;
+            self.file_loaded_len = self.entries.len();
+            return Ok(());
+        }
         self.import_joined_records(records, leading_unmarked, max_entries);
         self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
@@ -1302,7 +1377,7 @@ impl History {
         file: fs::File,
         max_entries: Option<usize>,
     ) -> io::Result<()> {
-        if let Some(limit) = max_entries {
+        if let Some(limit) = effective_retained_limit(max_entries, self.max_entries) {
             return self.load_blocks_default_capped(file, limit, max_entries);
         }
         // Uncapped default loads stream without materializing physical blocks:
@@ -1364,6 +1439,64 @@ impl History {
         let mut records: Vec<HistoryFileRecord> =
             tagged.into_iter().map(|(record, _)| record).collect();
         fill_missing_timestamps(&mut records, marker);
+        // Stifle-effective suffix retention for ranges: the file blocks are
+        // still full-parsed for range selection, but only the effective
+        // suffix of the grouped records is imported. The omitted range prefix
+        // is restored through the same omit accounting as the capped full
+        // loads, preserving event_base/front-trim parity between
+        // `stifle(E)+load(None)` and `load(Some(E))`.
+        if let Some(effective) = effective_retained_limit(max_entries, self.max_entries) {
+            if multiline == HistoryMultiline::Joined {
+                let total = records.len();
+                let retained: Vec<HistoryFileRecord> = if total > effective {
+                    records[total - effective..].to_vec()
+                } else {
+                    records
+                };
+                // A truncated suffix never starts with the overall first
+                // undelimited entry, so it never merges.
+                let leading_suffix = leading_unmarked && total <= effective;
+                let initial_len = self.entries.len();
+                let full_merge = leading_unmarked && initial_len > 0 && total > 0;
+                let suffix_merge = leading_suffix && initial_len > 0 && !retained.is_empty();
+                let total_new = total.saturating_sub(usize::from(full_merge));
+                let suffix_new = retained.len().saturating_sub(usize::from(suffix_merge));
+                let full_import =
+                    import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
+                let suffix_import =
+                    import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
+                let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+                let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+                self.import_joined_records(retained, leading_suffix, max_entries);
+                self.event_base_offset = self
+                    .event_base_offset
+                    .saturating_add(omitted_event_evictions);
+                self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+                self.multiline_entries = ml_after;
+                self.file_loaded_len = self.entries.len();
+                return Ok(());
+            }
+            let total = records.len();
+            let retained: Vec<HistoryFileRecord> = if total > effective {
+                records[total - effective..].to_vec()
+            } else {
+                records
+            };
+            let initial_len = self.entries.len();
+            let full_import = import_trim_counts(initial_len, total, self.max_entries, max_entries);
+            let suffix_import =
+                import_trim_counts(initial_len, retained.len(), self.max_entries, max_entries);
+            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.import_records(retained, max_entries);
+            self.event_base_offset = self
+                .event_base_offset
+                .saturating_add(omitted_event_evictions);
+            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+            self.multiline_entries = ml_after;
+            self.file_loaded_len = self.entries.len();
+            return Ok(());
+        }
         if multiline == HistoryMultiline::Joined {
             self.import_joined_records(records, leading_unmarked, max_entries);
         } else {

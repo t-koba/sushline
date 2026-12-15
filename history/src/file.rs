@@ -148,8 +148,8 @@ impl History {
         }
     }
 
-    fn note_timestamped_read(&mut self, saw_timestamped: bool) {
-        if saw_timestamped {
+    fn note_timestamped_read(&mut self, saw_timestamped: bool, effective: HistoryMultiline) {
+        if saw_timestamped && effective != HistoryMultiline::PerLine {
             self.multiline_entries = self.multiline_entries.wrapping_add(1);
         }
     }
@@ -226,7 +226,7 @@ impl History {
         let mut records = group_history_blocks(&blocks, multiline, None);
         fill_missing_timestamps(&mut records, None);
         history.import_records(records, None);
-        history.note_timestamped_read(saw_timestamped);
+        history.note_timestamped_read(saw_timestamped, multiline);
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
@@ -280,7 +280,7 @@ impl History {
             history.import_records(records, None);
             saw_timestamped
         };
-        history.note_timestamped_read(saw_timestamped);
+        history.note_timestamped_read(saw_timestamped, options.multiline);
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
@@ -329,7 +329,7 @@ impl History {
         let mut records = group_history_blocks(&blocks, multiline, Some((0, count)));
         fill_missing_timestamps(&mut records, None);
         history.import_records(records, None);
-        history.note_timestamped_read(saw_timestamped);
+        history.note_timestamped_read(saw_timestamped, multiline);
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
@@ -374,7 +374,7 @@ impl History {
         let mut history = Self::new();
         let (records, saw_timestamped) = read_history_range_records(file, from, to, options)?;
         history.import_records(records, None);
-        history.note_timestamped_read(saw_timestamped);
+        history.note_timestamped_read(saw_timestamped, options.multiline);
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
@@ -502,7 +502,7 @@ impl History {
                 .event_base_offset
                 .saturating_add(omitted_event_evictions);
             self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
-            self.note_timestamped_read(saw_timestamped);
+            self.note_timestamped_read(saw_timestamped, options.multiline);
             self.file_loaded_len = self.entries.len();
             return Ok(());
         }
@@ -549,7 +549,7 @@ impl History {
             .event_base_offset
             .saturating_add(omitted_event_evictions);
         self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
-        self.note_timestamped_read(saw_timestamped);
+        self.note_timestamped_read(saw_timestamped, options.multiline);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -614,7 +614,7 @@ impl History {
             let file = fs::File::open(path)?;
             let (records, saw_timestamped) = read_history_range_records(file, from, to, options)?;
             self.import_records(records, max_entries);
-            self.note_timestamped_read(saw_timestamped);
+            self.note_timestamped_read(saw_timestamped, options.multiline);
             self.file_loaded_len = self.entries.len();
             return Ok(());
         }
@@ -640,7 +640,7 @@ impl History {
             tagged.into_iter().map(|(record, _)| record).collect();
         fill_missing_timestamps(&mut records, options.timestamp_marker);
         self.import_joined_records(records, leading_unmarked, max_entries);
-        self.note_timestamped_read(saw_timestamped);
+        self.note_timestamped_read(saw_timestamped, options.multiline);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -1148,7 +1148,7 @@ impl History {
                 .saturating_add(omitted_event_evictions);
             self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
         }
-        self.note_timestamped_read(saw_timestamped);
+        self.note_timestamped_read(saw_timestamped, multiline);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -1186,7 +1186,7 @@ impl History {
         } else {
             self.import_records(records, max_entries);
         }
-        self.note_timestamped_read(saw_timestamped);
+        self.note_timestamped_read(saw_timestamped, multiline);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }

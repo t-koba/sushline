@@ -515,8 +515,10 @@ embedder for application policy, including alias expansion.
 History files support full and ranged imports, writes, appends, truncation, and
 optional timestamp output. Each `History` tracks GNU's `history_multiline_entries`
 through `History::multiline_entries` and `History::set_multiline_entries`.
-It starts at 0. Each successful read or load that detects a timestamp record
-increments it once, including ranges, capped loads and timestamp-only files.
+It starts at 0. Each successful read or load whose effective grouping for
+that read is not `PerLine` increments it once when it detects a timestamp
+record, including ranges, capped loads and timestamp-only files; explicit
+`PerLine` reads never increment.
 The implicit `#` marker requires a timestamp on the first physical line; an
 explicit nonzero marker can match later. Plain reads, clears and writes leave
 the value unchanged.
@@ -532,11 +534,12 @@ leading segment has no preceding timestamp record and the history already has
 entries, it continues the resident last entry with newline joins and keeps
 that entry's timestamp; timestamp-delimited segments still start new entries.
 This holds for full, capped/suffix, and range Joined loads. Explicit grouping
-overrides the detected grouping for that call without suppressing the
-increment. This models the pinned GNU 8.3-p6 `history_write_timestamps=1`
-s2/s2b sequence. Rust read options have no `history_write_timestamps` switch:
-for the GNU `history_write_timestamps=0` sequence, choose explicit `PerLine`
-on each read and use `set_multiline_entries(0)` to reset the default.
+overrides the detected grouping for that call: an explicit `Joined` stamped
+read flips the flag like the default, while an explicit `PerLine` stamped read
+keeps the flag unchanged. This models the pinned GNU 8.3-p6
+`history_write_timestamps=1` s2/s2b sequence for the flip, while explicit
+`PerLine` on each read is the `history_write_timestamps=0` analogue in both
+grouping and no-flip. Use `set_multiline_entries(0)` to reset the default.
 
 A separate pinned probe ([C](.github/scripts/readline-history-file-version.c),
 [driver](.github/scripts/readline-history-file-version.py)) finds GNU's other

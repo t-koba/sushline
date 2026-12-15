@@ -1335,18 +1335,22 @@ impl History {
     /// Pinned GNU `history_multiline_entries` value.
     ///
     /// Starts at 0 for a fresh history. Successful file-based reads and
-    /// loads (including ranges) add one if they encounter any timestamp
-    /// record under [`HistoryReadOptions::timestamp_marker`], even when no
-    /// commands are imported. Default grouping is chosen for that same read
-    /// from the flag and the file format: Joined when the flag is nonzero or
-    /// the file is timestamped-format under the effective marker, otherwise
-    /// PerLine. A Joined load whose leading segment has no preceding
+    /// loads (including ranges) add one when they encounter any timestamp
+    /// record under [`HistoryReadOptions::timestamp_marker`] and the
+    /// effective grouping for that read is not
+    /// [`HistoryMultiline::PerLine`], even when no commands are imported.
+    /// Explicit-options reads use `options.multiline` as the effective
+    /// grouping; default reads and loads use the grouping chosen for that
+    /// same read from the flag and the file format: Joined when the flag is
+    /// nonzero or the file is timestamped-format under the effective marker,
+    /// otherwise PerLine. A Joined load whose leading segment has no preceding
     /// timestamp record continues the resident last entry instead of starting
-    /// a new entry. Plain files leave the value unchanged. Clearing
-    /// and file writes preserve it. There is no `history_write_timestamps`
-    /// knob in Sushline read options: the C `history_write_timestamps = 0`
-    /// read sequence maps to an explicit per-call [`HistoryMultiline::PerLine`]
-    /// read, and resetting this value to 0 with
+    /// a new entry. Plain files, and any explicit `PerLine` read stamped or
+    /// not, leave the value unchanged. Clearing and file writes preserve it.
+    /// There is no `history_write_timestamps` knob in Sushline read options:
+    /// the C `history_write_timestamps = 0` read sequence maps to an explicit
+    /// per-call [`HistoryMultiline::PerLine`] read in both grouping and
+    /// no-flip, and resetting this value to 0 with
     /// [`Self::set_multiline_entries`] reproduces an application-side reset.
     pub fn multiline_entries(&self) -> i64 {
         self.multiline_entries

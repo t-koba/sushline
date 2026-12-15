@@ -2306,7 +2306,9 @@ fn default_loads_detect_timestamped_format_and_continue_joined_plain_loads() {
         Some(b"#1700000001" as &[u8])
     );
 
-    // (c) Explicit PerLine keeps three entries but still flips the flag.
+    // (c) Explicit PerLine is the `history_write_timestamps=0` analogue:
+    // stamped lines stay separate and the flag stays 0, so a following
+    // default plain load stays PerLine.
     let mut per_line = History::new();
     per_line
         .load_file_with_options(
@@ -2318,11 +2320,36 @@ fn default_loads_detect_timestamped_format_and_continue_joined_plain_loads() {
             },
         )
         .unwrap();
-    assert_eq!(per_line.multiline_entries(), 1);
+    assert_eq!(per_line.multiline_entries(), 0);
     assert_eq!(per_line.len(), 3);
     assert_eq!(per_line.entries()[0].line_bytes, b"cmd1");
     assert_eq!(per_line.entries()[1].line_bytes, b"cmd2 line1");
     assert_eq!(per_line.entries()[2].line_bytes, b"cmd2 line2");
+    per_line.load_file(&plain, None).unwrap();
+    assert_eq!(per_line.multiline_entries(), 0);
+    assert_eq!(per_line.len(), 5);
+    assert_eq!(per_line.entries()[3].line_bytes, b"a");
+    assert_eq!(per_line.entries()[4].line_bytes, b"b");
+
+    // (c2) Explicit Joined stamped load flips the flag and joins.
+    let mut joined_stamped = History::new();
+    joined_stamped
+        .load_file_with_options(
+            &stamped,
+            None,
+            HistoryReadOptions {
+                multiline: HistoryMultiline::Joined,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(joined_stamped.multiline_entries(), 1);
+    assert_eq!(joined_stamped.len(), 2);
+    assert_eq!(joined_stamped.entries()[0].line_bytes, b"cmd1");
+    assert_eq!(
+        joined_stamped.entries()[1].line_bytes,
+        b"cmd2 line1\ncmd2 line2"
+    );
 
     // (d) Joined load of a plain file into an empty history stays one entry.
     let mut joined_empty = History::new();
@@ -2335,7 +2362,7 @@ fn default_loads_detect_timestamped_format_and_continue_joined_plain_loads() {
 }
 
 #[test]
-fn explicit_grouping_overrides_but_still_increments_multiline_entries() {
+fn explicit_per_line_skips_flip_while_joined_flips() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     fs::write(&path, b"#123\n").unwrap();
@@ -2343,6 +2370,7 @@ fn explicit_grouping_overrides_but_still_increments_multiline_entries() {
     assert!(history.is_empty());
     assert_eq!(history.multiline_entries(), 1);
     fs::write(&path, b"#123\none\ntwo\n").unwrap();
+    // Explicit PerLine is the `history_write_timestamps=0` analogue: no flip.
     history
         .load_file_with_options(
             &path,
@@ -2354,10 +2382,26 @@ fn explicit_grouping_overrides_but_still_increments_multiline_entries() {
         )
         .unwrap();
     assert_eq!(history.len(), 2);
-    assert_eq!(history.multiline_entries(), 2);
+    assert_eq!(history.multiline_entries(), 1);
+    // Default stamped load flips and joins same-read.
     history.load_file(&path, Some(1)).unwrap();
     assert_eq!(history.entries()[0].line_bytes, b"one\ntwo");
-    assert_eq!(history.multiline_entries(), 3);
+    assert_eq!(history.multiline_entries(), 2);
+    // Explicit Joined stamped load flips from a fresh history.
+    let mut joined = History::new();
+    joined
+        .load_file_with_options(
+            &path,
+            None,
+            HistoryReadOptions {
+                multiline: HistoryMultiline::Joined,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(joined.multiline_entries(), 1);
+    assert_eq!(joined.entries().len(), 1);
+    assert_eq!(joined.entries()[0].line_bytes, b"one\ntwo");
 }
 
 #[test]
@@ -2545,7 +2589,9 @@ fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
     let before = current_unix_seconds_for_marker_tests();
     let full = History::read_file_with_options(&path, custom).unwrap();
     let after = current_unix_seconds_for_marker_tests();
-    assert_eq!(full.multiline_entries(), 1);
+    // Explicit PerLine (`custom` keeps the default grouping) never flips,
+    // even when it detects timestamp records.
+    assert_eq!(full.multiline_entries(), 0);
     assert_eq!(full.entries().len(), 2);
     assert_eq!(full.entries()[0].line_bytes, b"plain-first");
     assert_generated_marker_timestamp(full.entries()[0].timestamp.as_deref(), b'!', before, after);

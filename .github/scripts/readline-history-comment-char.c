@@ -183,8 +183,9 @@ static int check_generated_append(const char *stage, const char *path, int marke
     return 0;
 }
 
-/* Validate a single add_history write: marker record in [lo,hi] plus the command. */
-static int check_add_write(const char *stage, const char *path, int marker, const char *command, long lo, long hi) {
+/* Validate a single add_history record: marker record in [lo,hi] plus the command. */
+static int check_add_record(const char *stage, const char *path, int marker, const char *command, long lo, long hi,
+                            const char *shape) {
     char got[8192];
     size_t count = 0;
     if (slurp(stage, path, got, sizeof(got), &count))
@@ -207,38 +208,18 @@ static int check_add_write(const char *stage, const char *path, int marker, cons
         fprintf(stderr, "[fail %s shape]\n", stage);
         return -1;
     }
-    fprintf(stderr, "[file stage=%s shape=add-preserved marker=%d stamps=1 commands=%s]\n",
-            stage, marker, command);
+    fprintf(stderr, "[file stage=%s shape=%s marker=%d stamps=1 commands=%s]\n", stage, shape, marker, command);
     return 0;
+}
+
+/* Validate a single add_history write: marker record in [lo,hi] plus the command. */
+static int check_add_write(const char *stage, const char *path, int marker, const char *command, long lo, long hi) {
+    return check_add_record(stage, path, marker, command, lo, hi, "add-preserved");
 }
 
 /* Validate a single add_history append: marker record in [lo,hi] plus the command. */
 static int check_add_append(const char *stage, const char *path, int marker, const char *command, long lo, long hi) {
-    char got[8192];
-    size_t count = 0;
-    if (slurp(stage, path, got, sizeof(got), &count))
-        return -1;
-    int terminated = count > 0 && got[count - 1] == '\n';
-    char *lines[3];
-    int nlines = 0;
-    for (char *save = NULL, *line = strtok_r(got, "\n", &save); line && nlines < 3;
-         line = strtok_r(NULL, "\n", &save))
-        lines[nlines++] = line;
-    int ok = terminated && nlines == 2 && strcmp(lines[1], command) == 0 &&
-             lines[0][0] == marker && lines[0][1] != '\0';
-    long stamp = 0;
-    if (ok) {
-        char *end = NULL;
-        stamp = strtol(lines[0] + 1, &end, 10);
-        ok = end != lines[0] + 1 && *end == '\0' && stamp >= lo && stamp <= hi;
-    }
-    if (!ok || count >= sizeof(got) - 1) {
-        fprintf(stderr, "[fail %s shape]\n", stage);
-        return -1;
-    }
-    fprintf(stderr, "[file stage=%s shape=add-append marker=%d stamps=1 commands=%s]\n",
-            stage, marker, command);
-    return 0;
+    return check_add_record(stage, path, marker, command, lo, hi, "add-append");
 }
 
 /* Validate history_get_time for the newest entry against the creation window. */

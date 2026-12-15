@@ -129,6 +129,11 @@ def measure(probe, expected_library, env):
         outcome = "no-automatic-accept-before-sentinel"
     else:
         outcome = "other-observed-outcome"
+    require(
+        outcome == "live-revised-to-4",
+        f"Pinned cutoff-change outcome not observed: {outcome} "
+        f"(accepted={accepted!r}, callbacks={len(callback_ids)})",
+    )
 
     return {
         "input_hex": INPUT.hex(),

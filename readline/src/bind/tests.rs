@@ -1151,6 +1151,48 @@ fn bind_f_unreadable_file_halts_later_specs() {
 }
 
 #[test]
+#[test]
+fn bind_later_phases_overwrite_failed_query_status() {
+    // Bash 5.3.0: a successful -r or -X phase overwrites an earlier
+    // failed -q/-u status with success, while the diagnostic remains;
+    // the standalone failed query remains a failure.
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let outcome = api.apply_builtin_args(&["-q", "nosuchfunction", "-r", r#""\C-a""#]);
+    assert!(outcome.success);
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(
+        outcome.diagnostics[0].message,
+        "`nosuchfunction': unknown function name"
+    );
+
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let outcome = api.apply_builtin_args(&["-q", "nosuchfunction", "-X"]);
+    assert!(outcome.success);
+    assert_eq!(outcome.diagnostics.len(), 1);
+
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let outcome = api.apply_builtin_args(&["-u", "nosuchfunction", "-r", r#""\C-a""#]);
+    assert!(outcome.success);
+    assert_eq!(outcome.diagnostics.len(), 1);
+
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let outcome = api.apply_builtin_args(&["-q", "nosuchfunction"]);
+    assert!(!outcome.success);
+}
+
+#[test]
 fn bind_f_with_diagnostics_still_queries_loaded_bindings() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("inputrc");

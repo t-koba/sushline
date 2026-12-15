@@ -448,6 +448,12 @@ impl<'a> BindApi<'a> {
                 }
             }
         }
+        if !remove_keys.is_empty() {
+            // Bash's -r phase overwrites the invocation status with
+            // success even when an earlier phase failed, and reports
+            // nothing for an unparsable key.
+            success = true;
+        }
         for key in &remove_keys {
             if let Err(err) = self.unbind_key(key).map(|_| ()) {
                 diagnostics.push(err);
@@ -455,6 +461,7 @@ impl<'a> BindApi<'a> {
         }
         if show_cap_x {
             output.push_str(&self.print(BindQuery::PrintApplicationCommandsReusable));
+            success = true;
         }
         BindOutcome {
             output,

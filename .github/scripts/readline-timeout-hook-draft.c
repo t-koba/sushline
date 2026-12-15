@@ -4,11 +4,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <readline/readline.h>
 
 #if RL_READLINE_VERSION != 0x0803
 #error The probe requires Readline 8.3 headers
 #endif
+
+static struct timespec deadline_setup;
+
+static long long elapsed_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)(now.tv_sec - deadline_setup.tv_sec) * 1000 +
+           (now.tv_nsec - deadline_setup.tv_nsec) / 1000000;
+}
 
 static const char *buf(void) {
     return rl_line_buffer ? rl_line_buffer : "(null)";
@@ -19,8 +29,8 @@ static int on_timeout(void) {
     char line_before[32];
     snprintf(line_before, sizeof line_before, "%s", buf());
     int ins = rl_insert_text("!");
-    fprintf(stderr, "[timeout-hook line=%s point=%d ins=%d line2=%s point2=%d]",
-            line_before, point_before, ins, buf(), rl_point);
+    fprintf(stderr, "[timeout-hook ms=%lld line=%s point=%d ins=%d line2=%s point2=%d]",
+            elapsed_ms(), line_before, point_before, ins, buf(), rl_point);
     rl_timeout_event_hook = NULL;
     return 0;
 }
@@ -44,6 +54,7 @@ int main(int argc, char **argv) {
 
     rl_timeout_event_hook = on_timeout;
     rl_set_timeout(2, 0);
+    clock_gettime(CLOCK_MONOTONIC, &deadline_setup);
     char *line = readline("t> ");
     if (line) {
         fprintf(stderr, "[result1=nonnull %s]", line);

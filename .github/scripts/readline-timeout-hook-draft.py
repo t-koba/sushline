@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import re
 import pty
 import select
 import subprocess
@@ -33,15 +34,14 @@ def measure(probe, library, env):
     try:
         # No setraw: Readline must prep the terminal itself for its own timeout handling
         # to match interactive use, as in the ding/undo probe.
-        # Sampled before spawn: the child cannot start its deadline before this, so a
-        # scheduler pause after prompt delivery cannot shrink the measured interval.
-        spawned_at = time.monotonic()
         child = subprocess.Popen([probe, library], stdin=slave, stdout=slave, stderr=slave, env=env)
         try:
             expect(b"t> ")
             os.write(master, b"draft\x01\x06\x06\x06\x06")
-            expect(b"[timeout-hook line=draft point=4 ins=1 line2=draf!t point2=5]")
-            if time.monotonic() - spawned_at < 1.5:
+            expect(b"[timeout-hook ms=")
+            expect(b" line=draft point=4 ins=1 line2=draf!t point2=5]")
+            elapsed = re.search(rb"\[timeout-hook ms=(\d+)", bytes(output))
+            if not elapsed or int(elapsed.group(1)) < 1500:
                 raise SystemExit(f"Timeout hook fired before the 2s deadline: {output!r}")
             expect(b"[result1=null]")
             expect(b"n> ")

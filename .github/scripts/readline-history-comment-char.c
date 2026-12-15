@@ -1,10 +1,11 @@
-/* history_comment_char across plain, stamped, and mismatched reads, timestamped writes, and appends. */
+/* history_comment_char across plain, stamped, and mismatched reads, timestamped writes, appends, and add-time stamps. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <readline/readline.h>
 #include <readline/history.h>
 
@@ -27,7 +28,7 @@ static void report(const char *stage, int status) {
 }
 
 /* Classify a stored timestamp record: "none" without a record, "generated"
-   for a current-time record the library assigned on read, else the raw hex.
+   for a current-time record the library assigned on read or add, else the raw hex.
    The marker byte varies with history_comment_char, so any leading marker
    with in-range digits counts as generated. */
 static const char *classify(const char *stamp) {
@@ -179,6 +180,80 @@ static int check_generated_append(const char *stage, const char *path, int marke
     }
     fprintf(stderr, "[file stage=%s shape=generated marker=%d stamps=1 commands=%s]\n",
             stage, marker, command);
+    return 0;
+}
+
+/* Validate a single add_history write: marker record in [lo,hi] plus the command. */
+static int check_add_write(const char *stage, const char *path, int marker, const char *command, long lo, long hi) {
+    char got[8192];
+    size_t count = 0;
+    if (slurp(stage, path, got, sizeof(got), &count))
+        return -1;
+    int terminated = count > 0 && got[count - 1] == '\n';
+    char *lines[3];
+    int nlines = 0;
+    for (char *save = NULL, *line = strtok_r(got, "\n", &save); line && nlines < 3;
+         line = strtok_r(NULL, "\n", &save))
+        lines[nlines++] = line;
+    int ok = terminated && nlines == 2 && strcmp(lines[1], command) == 0 &&
+             lines[0][0] == marker && lines[0][1] != '\0';
+    long stamp = 0;
+    if (ok) {
+        char *end = NULL;
+        stamp = strtol(lines[0] + 1, &end, 10);
+        ok = end != lines[0] + 1 && *end == '\0' && stamp >= lo && stamp <= hi;
+    }
+    if (!ok || count >= sizeof(got) - 1) {
+        fprintf(stderr, "[fail %s shape]\n", stage);
+        return -1;
+    }
+    fprintf(stderr, "[file stage=%s shape=add-preserved marker=%d stamps=1 commands=%s]\n",
+            stage, marker, command);
+    return 0;
+}
+
+/* Validate a single add_history append: marker record in [lo,hi] plus the command. */
+static int check_add_append(const char *stage, const char *path, int marker, const char *command, long lo, long hi) {
+    char got[8192];
+    size_t count = 0;
+    if (slurp(stage, path, got, sizeof(got), &count))
+        return -1;
+    int terminated = count > 0 && got[count - 1] == '\n';
+    char *lines[3];
+    int nlines = 0;
+    for (char *save = NULL, *line = strtok_r(got, "\n", &save); line && nlines < 3;
+         line = strtok_r(NULL, "\n", &save))
+        lines[nlines++] = line;
+    int ok = terminated && nlines == 2 && strcmp(lines[1], command) == 0 &&
+             lines[0][0] == marker && lines[0][1] != '\0';
+    long stamp = 0;
+    if (ok) {
+        char *end = NULL;
+        stamp = strtol(lines[0] + 1, &end, 10);
+        ok = end != lines[0] + 1 && *end == '\0' && stamp >= lo && stamp <= hi;
+    }
+    if (!ok || count >= sizeof(got) - 1) {
+        fprintf(stderr, "[fail %s shape]\n", stage);
+        return -1;
+    }
+    fprintf(stderr, "[file stage=%s shape=add-append marker=%d stamps=1 commands=%s]\n",
+            stage, marker, command);
+    return 0;
+}
+
+/* Validate history_get_time for the newest entry against the creation window. */
+static int check_add_time(const char *stage, long lo, long hi) {
+    HIST_ENTRY **list = history_list();
+    if (history_length < 1 || list == NULL) {
+        fprintf(stderr, "[fail %s shape]\n", stage);
+        return -1;
+    }
+    long value = (long)history_get_time(list[history_length - 1]);
+    if (value < lo || value > hi) {
+        fprintf(stderr, "[fail %s shape]\n", stage);
+        return -1;
+    }
+    fprintf(stderr, "[time stage=%s bracket-ok=1]\n", stage);
     return 0;
 }
 
@@ -449,6 +524,225 @@ int main(int argc, char **argv) {
     if (dump_hex("f-append-wt0", app))
         return EXIT_FAILURE;
     report("f-append0", 0);
+
+    /* A1: add under '!' with wt=1 stamps '!' at creation; a later '#' write
+       preserves that stored marker verbatim. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '!';
+    history_write_timestamps = 1;
+    show("a1-before");
+    long a1_lo = (long)time(NULL);
+    add_history("abc");
+    long a1_hi = (long)time(NULL);
+    show("a1-added");
+    entries("a1", 1);
+    if (check_add_time("a1", a1_lo, a1_hi))
+        return EXIT_FAILURE;
+    history_comment_char = '#';
+    history_write_timestamps = 1;
+    if (write_history(out))
+        return EXIT_FAILURE;
+    if (check_add_write("a1-wt1", out, '!', "abc", a1_lo, a1_hi))
+        return EXIT_FAILURE;
+    report("a1-write1", 0);
+
+    /* A2: the creation stamp survives sleeps and repeats byte-for-byte
+       across two later writes, so both stamps sit in the creation window. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '!';
+    history_write_timestamps = 1;
+    show("a2-before");
+    long a2_lo = (long)time(NULL);
+    add_history("abc");
+    long a2_hi = (long)time(NULL);
+    show("a2-added");
+    entries("a2", 1);
+    if (check_add_time("a2", a2_lo, a2_hi))
+        return EXIT_FAILURE;
+    usleep(1100000);
+    history_write_timestamps = 1;
+    history_comment_char = '!';
+    if (write_history(out))
+        return EXIT_FAILURE;
+    if (check_add_write("a2-wt1", out, '!', "abc", a2_lo, a2_hi))
+        return EXIT_FAILURE;
+    report("a2-write1", 0);
+    usleep(1100000);
+    if (write_history(out2))
+        return EXIT_FAILURE;
+    if (check_same("a2-preserved", out, out2))
+        return EXIT_FAILURE;
+    report("a2-write1b", 0);
+
+    /* A3: add under '!' with wt=0 still stamps '!' at creation; enabling
+       wt only reveals that stored record on write. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '!';
+    history_write_timestamps = 0;
+    show("a3-before");
+    long a3_lo = (long)time(NULL);
+    add_history("abc");
+    long a3_hi = (long)time(NULL);
+    show("a3-added");
+    entries("a3", 1);
+    if (check_add_time("a3", a3_lo, a3_hi))
+        return EXIT_FAILURE;
+    history_write_timestamps = 1;
+    history_comment_char = '!';
+    if (write_history(out))
+        return EXIT_FAILURE;
+    if (check_add_write("a3-wt1", out, '!', "abc", a3_lo, a3_hi))
+        return EXIT_FAILURE;
+    report("a3-write1", 0);
+
+    /* A4: add under '!' with wt=0, then switch to '#' for the write, still
+       preserves the stored '!' marker. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '!';
+    history_write_timestamps = 0;
+    show("a4-before");
+    long a4_lo = (long)time(NULL);
+    add_history("abc");
+    long a4_hi = (long)time(NULL);
+    show("a4-added");
+    entries("a4", 1);
+    if (check_add_time("a4", a4_lo, a4_hi))
+        return EXIT_FAILURE;
+    history_comment_char = '#';
+    history_write_timestamps = 1;
+    if (write_history(out))
+        return EXIT_FAILURE;
+    if (check_add_write("a4-wt1", out, '!', "abc", a4_lo, a4_hi))
+        return EXIT_FAILURE;
+    report("a4-write1", 0);
+
+    /* A5: add with cc=0 stores no marker, so even wt=1 writes the bare line. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = 0;
+    history_write_timestamps = 1;
+    show("a5-before");
+    long a5_lo = (long)time(NULL);
+    add_history("abc");
+    long a5_hi = (long)time(NULL);
+    show("a5-added");
+    entries("a5", 1);
+    if (check_add_time("a5", a5_lo, a5_hi))
+        return EXIT_FAILURE;
+    history_write_timestamps = 1;
+    history_comment_char = 0;
+    if (write_history(out))
+        return EXIT_FAILURE;
+    if (dump_hex("a5-wt1", out))
+        return EXIT_FAILURE;
+    report("a5-write1", 0);
+
+    /* A6: add under '#' with wt=1 stamps '#'; a later '!' write after a
+       sleep still preserves that stored '#' creation record. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '#';
+    history_write_timestamps = 1;
+    show("a6-before");
+    long a6_lo = (long)time(NULL);
+    add_history("abc");
+    long a6_hi = (long)time(NULL);
+    show("a6-added");
+    entries("a6", 1);
+    if (check_add_time("a6", a6_lo, a6_hi))
+        return EXIT_FAILURE;
+    usleep(1100000);
+    history_comment_char = '!';
+    history_write_timestamps = 1;
+    if (write_history(out))
+        return EXIT_FAILURE;
+    if (check_add_write("a6-wt1", out, '#', "abc", a6_lo, a6_hi))
+        return EXIT_FAILURE;
+    report("a6-write1", 0);
+
+    /* A7: add under '!' then append after switching to '#': the append
+       reuses the stored '!' creation record. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '!';
+    history_write_timestamps = 1;
+    show("a7-before");
+    long a7_lo = (long)time(NULL);
+    add_history("abc");
+    long a7_hi = (long)time(NULL);
+    show("a7-added");
+    entries("a7", 1);
+    if (check_add_time("a7", a7_lo, a7_hi))
+        return EXIT_FAILURE;
+    history_comment_char = '#';
+    seed = fopen(app, "w");
+    if (!seed)
+        return EXIT_FAILURE;
+    fclose(seed);
+    if (append_history(1, app))
+        return EXIT_FAILURE;
+    if (check_add_append("a7-append", app, '!', "abc", a7_lo, a7_hi))
+        return EXIT_FAILURE;
+    report("a7-append1", 0);
+
+    /* A8: add-time stamping table. A marker is stored iff cc != 0 at add,
+       regardless of wt; history_get_time reports the creation seconds. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '!';
+    history_write_timestamps = 1;
+    show("a8b-before");
+    long a8b_lo = (long)time(NULL);
+    add_history("abc");
+    long a8b_hi = (long)time(NULL);
+    show("a8b-added");
+    entries("a8b", 1);
+    if (check_add_time("a8b", a8b_lo, a8b_hi))
+        return EXIT_FAILURE;
+    report("a8b-added-report", 0);
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '#';
+    history_write_timestamps = 1;
+    show("a8h-before");
+    long a8h_lo = (long)time(NULL);
+    add_history("abc");
+    long a8h_hi = (long)time(NULL);
+    show("a8h-added");
+    entries("a8h", 1);
+    if (check_add_time("a8h", a8h_lo, a8h_hi))
+        return EXIT_FAILURE;
+    report("a8h-added-report", 0);
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = 0;
+    history_write_timestamps = 1;
+    show("a8z-before");
+    long a8z_lo = (long)time(NULL);
+    add_history("abc");
+    long a8z_hi = (long)time(NULL);
+    show("a8z-added");
+    entries("a8z", 1);
+    if (check_add_time("a8z", a8z_lo, a8z_hi))
+        return EXIT_FAILURE;
+    report("a8z-added-report", 0);
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = '!';
+    history_write_timestamps = 0;
+    show("a8w-before");
+    long a8w_lo = (long)time(NULL);
+    add_history("abc");
+    long a8w_hi = (long)time(NULL);
+    show("a8w-added");
+    entries("a8w", 1);
+    if (check_add_time("a8w", a8w_lo, a8w_hi))
+        return EXIT_FAILURE;
+    report("a8w-added-report", 0);
 
     fputs("[done]", stderr);
     return EXIT_SUCCESS;

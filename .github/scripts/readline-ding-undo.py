@@ -56,13 +56,16 @@ def measure(probe, library, env):
             expect(b"[group undo=1,1 line=base point=4]")
             os.write(master, b"\r")
             expect(b"[line4=62617365]")
-            bells_before_visible = output.count(7)
             expect(b"v> ")
             expect(b"[visible ding=0 ins=1 line=v point=1]")
-            if output.count(7) != bells_before_visible:
-                raise SystemExit(f"Visible bell-style ding emitted BEL bytes: {output!r}")
             os.write(master, b"\r")
             expect(b"[line5=76]")
+            visible_start = output.find(b"[line4=62617365]") + len(b"[line4=62617365]")
+            visible_segment = bytes(output[visible_start:output.find(b"[line5=76]")])
+            if b"\x1b[?5h" not in visible_segment or b"\x1b[?5l" not in visible_segment:
+                raise SystemExit(f"Visible bell-style ding did not flash the terminal: {visible_segment!r}")
+            if 7 in visible_segment:
+                raise SystemExit(f"Visible bell-style ding emitted BEL bytes: {visible_segment!r}")
             bells_before_event = output.count(7)
             expect(b"e> ")
             expect(b"[event ins=5 ding=0 undo=1 line= point=0]")

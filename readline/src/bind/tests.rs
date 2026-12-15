@@ -1862,3 +1862,80 @@ fn bind_r_recovers_nested_modifiers_as_one_byte_before_meta_conversion() {
         }
     }
 }
+
+#[test]
+fn bind_r_complete_meta_respects_convert_meta() {
+    // Complete `\M-x` operands honor `convert-meta` at the `-r` boundary:
+    // off targets raw high-bit bytes, on targets the ESC prefix. Both
+    // spellings (bare `\M-a` and quoted `"\M-a"`) share the `parse_keyseq`
+    // grammar; only the Meta encoding changes.
+    for operand in [r"\M-a", r#""\M-a""#] {
+        for (mode, remaining) in [("off", r#""\ea""#), ("on", r#""\341""#)] {
+            let mut keymap = KeyMap::emacs_default();
+            let mut vars = Variables::new();
+            let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+            api.apply_line("set convert-meta off").unwrap();
+            api.apply_builtin_args(&["-u", "abort"]);
+            api.apply_line(r#""\341": abort"#).unwrap();
+            api.apply_line(r#""\ea": abort"#).unwrap();
+            api.apply_line(&format!("set convert-meta {mode}")).unwrap();
+            let outcome = api.apply_builtin_args(&["-r", operand]);
+            assert!(
+                outcome.success && outcome.diagnostics.is_empty() && outcome.output.is_empty(),
+                "{mode} {operand:?}: {outcome:?}"
+            );
+            let query = api.apply_builtin_args(&["-q", "abort"]);
+            assert!(query.success && query.diagnostics.is_empty());
+            assert_eq!(
+                query.output,
+                format!("abort can be invoked via {remaining}.\n"),
+                "{mode} {operand:?}"
+            );
+            let listing = api.apply_builtin_args(&["-P", "abort"]);
+            assert!(listing.success && listing.diagnostics.is_empty());
+            assert_eq!(
+                listing.output,
+                format!("abort can be found on {remaining}.\n"),
+                "{mode} {operand:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bind_r_complete_nested_meta_respects_convert_meta() {
+    // Nested complete forms (`\M-\C-a`) combine modifiers before the
+    // `convert-meta` encoding, like the incomplete-operand recovery path:
+    // off targets one raw byte, on targets the ESC prefix.
+    for operand in [r"\M-\C-a", r#""\M-\C-a""#] {
+        for (mode, remaining) in [("off", r#""\e\C-a""#), ("on", r#""\201""#)] {
+            let mut keymap = KeyMap::emacs_default();
+            let mut vars = Variables::new();
+            let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+            api.apply_line("set convert-meta off").unwrap();
+            api.apply_builtin_args(&["-u", "abort"]);
+            api.apply_line(r#""\201": abort"#).unwrap();
+            api.apply_line(r#""\e\C-a": abort"#).unwrap();
+            api.apply_line(&format!("set convert-meta {mode}")).unwrap();
+            let outcome = api.apply_builtin_args(&["-r", operand]);
+            assert!(
+                outcome.success && outcome.diagnostics.is_empty() && outcome.output.is_empty(),
+                "{mode} {operand:?}: {outcome:?}"
+            );
+            let query = api.apply_builtin_args(&["-q", "abort"]);
+            assert!(query.success && query.diagnostics.is_empty());
+            assert_eq!(
+                query.output,
+                format!("abort can be invoked via {remaining}.\n"),
+                "{mode} {operand:?}"
+            );
+            let listing = api.apply_builtin_args(&["-P", "abort"]);
+            assert!(listing.success && listing.diagnostics.is_empty());
+            assert_eq!(
+                listing.output,
+                format!("abort can be found on {remaining}.\n"),
+                "{mode} {operand:?}"
+            );
+        }
+    }
+}

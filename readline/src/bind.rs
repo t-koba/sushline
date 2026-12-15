@@ -633,8 +633,9 @@ impl<'a> BindApi<'a> {
             prefix = &prefix[..prefix.len() - 3];
         }
         let escaped = prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 != 0;
+        let convert_meta = self.variables.is_on("convert-meta");
         let seq = if prefix == body || escaped {
-            KeySequence::parse_keyseq(key)
+            KeySequence::parse_keyseq_with_meta(key, convert_meta)
         } else {
             // GNU treats the surrounding quotes as data on recovery. A
             // missing target produces a raw byte (even Meta-NUL with
@@ -655,7 +656,7 @@ impl<'a> BindApi<'a> {
             };
             KeySequence::parse_with_meta(
                 &format!(r#""{lead}{prefix}{modifier}{target}""#),
-                self.variables.is_on("convert-meta"),
+                convert_meta,
             )
         };
         if let Ok(seq) = seq {

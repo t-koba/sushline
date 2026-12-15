@@ -155,10 +155,21 @@ impl KeySequence {
     /// `bind -r` remove a control binding while key names and other
     /// spellings succeed silently when nothing is bound.
     pub fn parse_keyseq(value: &str) -> Result<Self, String> {
+        Self::parse_keyseq_with_meta(value, true)
+    }
+
+    /// Parse a key sequence the way GNU parses `bind -r` arguments,
+    /// honoring `convert-meta`.
+    ///
+    /// This shares the `parse_keyseq` grammar (quoted or bare escape
+    /// sequences read as escapes, anything else as literal bytes) while
+    /// letting the `-r` boundary choose the Meta encoding: `true` keeps
+    /// the historical ESC prefix, `false` targets raw high-bit bytes.
+    pub fn parse_keyseq_with_meta(value: &str, meta_prefix: bool) -> Result<Self, String> {
         if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
-            return parse_quoted_keyseq(&value[1..value.len() - 1], true).map(Self);
+            return parse_quoted_keyseq(&value[1..value.len() - 1], meta_prefix).map(Self);
         }
-        parse_quoted_keyseq(value, true).map(Self)
+        parse_quoted_keyseq(value, meta_prefix).map(Self)
     }
 
     /// Parse with meta.

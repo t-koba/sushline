@@ -1484,8 +1484,16 @@ fn bind_f_with_m_keeps_later_phases_on_final_map_but_restores_target() {
         outcome.output
     );
 
-    // After the invocation the target is back on A (emacs).
-    let after = api.apply_builtin_args(&["-q", "abort"]);
+    // The editing map stays on the start map: `-f` never changes `current`.
+    drop(api);
+    assert_eq!(
+        keymap.current(),
+        &crate::keymap::KeyMapName::EmacsStandard,
+        "editing map must stay unchanged by -f with -m",
+    );
+    // After the invocation a fresh handle is back on A (emacs).
+    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let after = fresh.apply_builtin_args(&["-q", "abort"]);
     assert!(after.success);
     assert!(
         after.output.contains("\\C-x\\C-a"),
@@ -1536,8 +1544,17 @@ fn bind_f_without_m_keeps_later_phases_and_subsequent_target_on_final_map() {
         outcome.output
     );
 
-    // After the invocation the subsequent target is C (vi-command).
-    let after = api.apply_builtin_args(&["-q", "abort"]);
+    // The editing map stays on the start map: `-f` adoption must not
+    // change `current`; only the persistent bind target moves.
+    drop(api);
+    assert_eq!(
+        keymap.current(),
+        &crate::keymap::KeyMapName::EmacsStandard,
+        "editing map must stay unchanged by -f adoption",
+    );
+    // After the invocation a fresh handle adopts the file's C (vi-command).
+    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let after = fresh.apply_builtin_args(&["-q", "abort"]);
     assert!(after.success);
     assert_eq!(after.output, outcome.output);
 }

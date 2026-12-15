@@ -538,6 +538,7 @@ pub enum KeyBinding {
 pub struct KeyMap {
     maps: BTreeMap<KeyMapName, MapBindings>,
     current: KeyMapName,
+    bind_target: KeyMapName,
 }
 
 #[derive(Debug, Clone)]
@@ -590,6 +591,7 @@ impl Default for KeyMap {
             .map(|name| (name.clone(), MapBindings::empty(name)))
             .collect(),
             current: KeyMapName::EmacsStandard,
+            bind_target: KeyMapName::EmacsStandard,
         }
     }
 }
@@ -636,6 +638,9 @@ impl KeyMap {
         if self.current == *name {
             self.current = fallback.clone();
         }
+        if self.bind_target == *name {
+            self.bind_target = fallback.clone();
+        }
         Ok(fallback)
     }
 
@@ -644,7 +649,17 @@ impl KeyMap {
     }
 
     pub fn set_current(&mut self, name: KeyMapName) {
-        self.current = name.canonical();
+        let canonical = name.canonical();
+        self.current = canonical.clone();
+        self.bind_target = canonical;
+    }
+
+    pub(crate) fn bind_target(&self) -> &KeyMapName {
+        &self.bind_target
+    }
+
+    pub(crate) fn set_bind_target(&mut self, name: KeyMapName) {
+        self.bind_target = name.canonical();
     }
 
     /// The built-in identity for compatibility configuration and mode checks.

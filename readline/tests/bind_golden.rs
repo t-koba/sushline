@@ -1528,14 +1528,22 @@ fn bind_f_in_file_set_keymap_selects_later_and_subsequent_targets_like_bash() {
 
     fn sushline_transcript(path_str: &str, prefix: &[&str]) -> (String, bool, bool) {
         let mut line = editor();
-        let mut bind = line.bind_api();
         let mut args: Vec<&str> = prefix.to_vec();
         args.push("-f");
         args.push(path_str);
         args.push("-q");
         args.push("abort");
-        let during = bind.apply_builtin_args(&args);
-        let after = bind.apply_builtin_args(&["-q", "abort"]);
+        let during = {
+            let mut bind = line.bind_api();
+            bind.apply_builtin_args(&args)
+        };
+        // A fresh handle adopts the file's subsequent target across
+        // invocations, like separate Bash `bind` invocations sharing
+        // readline state.
+        let after = {
+            let mut bind = line.bind_api();
+            bind.apply_builtin_args(&["-q", "abort"])
+        };
         let mut transcript = String::new();
         transcript.push_str(&during.output);
         transcript.push_str(&format!("during={}\n", if during.success { 0 } else { 1 }));

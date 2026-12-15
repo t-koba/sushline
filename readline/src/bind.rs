@@ -125,7 +125,7 @@ impl<'a> BindApi<'a> {
         history: Option<&'a mut dyn HistoryBackend>,
         persistent_search_match_index: Option<&'a mut Option<usize>>,
     ) -> Self {
-        let target_map = keymap.current().clone();
+        let target_map = keymap.bind_target().clone();
         let base_target = target_map.clone();
         Self {
             keymap,
@@ -531,10 +531,13 @@ impl<'a> BindApi<'a> {
         // in Bash: later phases (-q/-u/-x/operands/-r) run on the file's
         // final map. With `-m` the seeded target is temporary context, so
         // the pre-invocation target is restored on return; without `-m`
-        // the file's selection becomes the subsequent target.
+        // the file's selection becomes the subsequent target for this and
+        // fresh handles. The editing map (`current`) stays untouched: Bash
+        // resets it from the editing mode on every read.
         self.target_map = final_map.clone();
         if !self.invocation_explicit {
-            self.base_target = final_map;
+            self.base_target = final_map.clone();
+            self.keymap.set_bind_target(final_map);
         }
         Ok(diagnostics)
     }

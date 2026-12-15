@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
-"""Check the read-deadline timeout hook draft outcome in GNU Readline 8.3-p6."""
+"""Check the read-deadline timeout hook draft outcome in GNU Readline 8.3-p6.
 
+The C probe reports hook timing and buffer snapshots on stderr while
+readline's terminal stream (prompt, echo, redisplay) stays on the PTY. The
+driver asserts the diagnostic markers on the stderr channel and asserts
+independently on the PTY channel that the hook's `rl_insert_text("!")` edit
+was redisplayed before the read returned: the terminal bytes `!t\\x08` must
+appear after the typed `draft` echo and before the next `n> ` prompt. The
+diagnostic channel cannot satisfy the PTY assertion.
+"""
+
+import errno
 import os
 from pathlib import Path
-import re
 import pty
-import select
+import re
+import selectors
 import subprocess
 import tempfile
 import time
@@ -18,46 +28,95 @@ OUTPUT_LIMIT = 16384
 
 def measure(probe, library, env):
     master, slave = pty.openpty()
-    output = bytearray()
-
-    def expect(marker):
-        deadline = time.monotonic() + STAGE_TIMEOUT
-        while marker not in output:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([master], [], [], remaining)[0]:
-                raise SystemExit(f"Timeout waiting for {marker!r}: {output!r}")
-            chunk = os.read(master, 4096)
-            if not chunk or len(output) + len(chunk) > OUTPUT_LIMIT:
-                raise SystemExit("Missing or excessive timeout-hook probe output")
-            output.extend(chunk)
-
+    terminal, report = bytearray(), bytearray()
     try:
         # No setraw: Readline must prep the terminal itself for its own timeout handling
-        # to match interactive use, as in the ding/undo probe.
-        child = subprocess.Popen([probe, library], stdin=slave, stdout=slave, stderr=slave, env=env)
+        # to match interactive use, as in the ding/undo probe. stderr rides a
+        # separate pipe so diagnostics never mingle with the terminal stream.
+        child = subprocess.Popen([probe, library], stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env)
         try:
-            expect(b"t> ")
-            os.write(master, b"draft\x01\x06\x06\x06\x06")
-            expect(b"[timeout-hook ms=")
-            expect(b" line=draft point=4 ins=1 line2=draf!t point2=5]")
-            elapsed = re.search(rb"\[timeout-hook ms=(\d+)", bytes(output))
-            if not elapsed or int(elapsed.group(1)) < 1500:
-                raise SystemExit(f"Timeout hook fired before the 2s deadline: {output!r}")
-            expect(b"[result1=null]")
-            expect(b"n> ")
-            expect(b"[next line= point=0]")
-            os.write(master, b"\r")
-            expect(b"[line2=]")
-            expect(b"[done]")
-            if child.wait(timeout=STAGE_TIMEOUT):
-                raise SystemExit(f"Timeout-hook probe failed: {output!r}")
+            os.close(slave)
+            slave = -1
+            os.set_blocking(master, False)
+            os.set_blocking(child.stderr.fileno(), False)
+            with selectors.DefaultSelector() as streams:
+                streams.register(master, selectors.EVENT_READ, terminal)
+                streams.register(child.stderr, selectors.EVENT_READ, report)
+
+                def collect(key):
+                    try:
+                        chunk = os.read(key.fd, 4096)
+                    except BlockingIOError:
+                        return
+                    except OSError as error:
+                        if key.fd != master or error.errno != errno.EIO:
+                            raise
+                        chunk = b""  # Linux PTY hangup
+                    if not chunk:
+                        try:
+                            streams.unregister(key.fileobj)
+                        except KeyError:
+                            pass
+                        return
+                    key.data.extend(chunk)
+                    if len(terminal) + len(report) > OUTPUT_LIMIT:
+                        raise SystemExit("Missing or excessive timeout-hook probe output")
+
+                def expect(marker, channel):
+                    stream = terminal if channel == "terminal" else report
+                    deadline = time.monotonic() + STAGE_TIMEOUT
+                    while marker not in stream:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0 or not streams.select(remaining):
+                            raise SystemExit(
+                                f"Timeout waiting for {marker!r} on {channel}: "
+                                f"terminal={bytes(terminal)!r} report={bytes(report)!r}"
+                            )
+                        for key, _ in streams.select(0):
+                            collect(key)
+
+                expect(b"t> ", "terminal")
+                os.write(master, b"draft\x01\x06\x06\x06\x06")
+                expect(b"[timeout-hook ms=", "report")
+                expect(b" line=draft point=4 ins=1 line2=draf!t point2=5]", "report")
+                elapsed = re.search(rb"\[timeout-hook ms=(\d+)", bytes(report))
+                if not elapsed or int(elapsed.group(1)) < 1500:
+                    raise SystemExit(
+                        f"Timeout hook fired before the 2s deadline: "
+                        f"terminal={bytes(terminal)!r} report={bytes(report)!r}"
+                    )
+                expect(b"[result1=null]", "report")
+                expect(b"n> ", "terminal")
+                head = bytes(terminal).split(b"n> ", 1)[0]
+                draft_at = head.find(b"draft")
+                edit_at = head.find(b"!t\x08", draft_at + len(b"draft") if draft_at >= 0 else 0)
+                if draft_at < 0 or edit_at < 0:
+                    raise SystemExit(
+                        "Timeout-hook edit was not redisplayed before the next prompt: "
+                        f"terminal={bytes(terminal)!r}"
+                    )
+                expect(b"[next line= point=0]", "report")
+                os.write(master, b"\r")
+                expect(b"[line2=]", "report")
+                expect(b"[done]", "report")
+                if child.wait(timeout=STAGE_TIMEOUT):
+                    raise SystemExit(
+                        f"Timeout-hook probe failed: terminal={bytes(terminal)!r} report={bytes(report)!r}"
+                    )
         finally:
-            child.kill()
+            if child.poll() is None:
+                child.kill()
             child.wait(timeout=STAGE_TIMEOUT)
+            if child.stderr is not None:
+                child.stderr.close()
     finally:
-        os.close(master)
-        os.close(slave)
-    print(f"Readline 8.3 (exact library realpath): {bytes(output)!r}")
+        for fd in (master, slave):
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    print(f"Readline 8.3 (exact library realpath): terminal={bytes(terminal)!r} report={bytes(report)!r}")
 
 
 def main():

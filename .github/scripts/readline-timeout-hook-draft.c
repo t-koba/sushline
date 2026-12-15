@@ -1,4 +1,11 @@
-/* Read-deadline timeout hook: draft visibility, hook edit, NULL return. */
+/* Read-deadline timeout hook: draft visibility, hook edit, NULL return.
+ *
+ * Channel contract: readline's terminal stream (prompt, echo, redisplay)
+ * goes to stdout, which the driver attaches to the PTY. All probe
+ * diagnostics go to stderr, which the driver reads on a separate pipe, so
+ * diagnostic text can never satisfy a terminal-stream assertion. stderr is
+ * explicitly unbuffered so diagnostics stay ordered with the read.
+ */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
@@ -42,6 +49,7 @@ static int on_next_pre_input(void) {
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stderr, NULL, _IONBF, 0);
     Dl_info library;
     if (argc != 2 || rl_readline_version != RL_READLINE_VERSION ||
         !dladdr((void *)readline, &library))

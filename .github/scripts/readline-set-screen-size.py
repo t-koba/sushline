@@ -27,18 +27,9 @@ def measure(probe, library, env):
     master, slave = pty.openpty()
     output = bytearray()
 
-    def expect(marker):
-        deadline = time.monotonic() + STAGE_TIMEOUT
-        while marker not in output:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([master], [], [], remaining)[0]:
-                raise SystemExit(f"Timeout waiting for {marker!r}: {output!r}")
-            chunk = os.read(master, 4096)
-            if not chunk or len(output) + len(chunk) > OUTPUT_LIMIT:
-                raise SystemExit("Missing or excessive set-screen-size probe output")
-            output.extend(chunk)
-
     def expect_new(marker, base):
+        # Search from base first so bytes already buffered in an earlier
+        # chunk are never excluded from a later assertion.
         deadline = time.monotonic() + STAGE_TIMEOUT
         while marker not in bytes(output[base:]):
             remaining = deadline - time.monotonic()
@@ -59,10 +50,17 @@ def measure(probe, library, env):
         try:
             # Resize-only stage: the bound command records 9x17 with no
             # forced update, so the getter reports the new size while the
-            # terminal shows nothing new before further input.
-            expect(b"s> ")
+            # terminal shows nothing new before further input. Each stage
+            # anchors its search at the end of the previous marker, so a
+            # prompt or repaint coalesced into the same PTY chunk as its
+            # marker is found in the already-buffered bytes.
+            initial_prompt_end = expect_new(b"s> ", 0)
             os.write(master, b"ab\x06")
-            resize_base = expect_new(b"[resize-only before=24x80 after=9x17]", 0)
+            resize_base = expect_new(b"[resize-only before=24x80 after=9x17]", initial_prompt_end)
+            # resize_base is the offset just after the diagnostic marker.
+            # Anything coalesced with the diagnostic chunk is repaint.
+            if bytes(output[resize_base:]):
+                raise SystemExit(f"Resize-only repaint before further input: {bytes(output[resize_base:])!r}")
             deadline = time.monotonic() + RESIZE_ONLY_QUIET_TIMEOUT
             while True:
                 remaining = deadline - time.monotonic()
@@ -76,16 +74,13 @@ def measure(probe, library, env):
                 output.extend(chunk)
                 raise SystemExit(f"Resize-only repaint before further input: {bytes(output[resize_base:])!r}")
             os.write(master, b"cd\r")
-            expect(b"[line1=61626364]")
-            expect(b"[restored=24x80]")
+            line1_end = expect_new(b"[line1=61626364]", resize_base)
+            restored_end = expect_new(b"[restored=24x80]", line1_end)
             # The forced-update stage starts a new read at the restored size.
-            prompt_base = len(output)
-            prompt_end = expect_new(b"s> ", prompt_base)
+            # The prompt may already be buffered with the restored marker.
+            prompt_end = expect_new(b"s> ", restored_end)
             os.write(master, b"ab\x07")
-            expect(b"[resize before=24x80 after=9x17]")
-            repaint_base = output.find(b"[resize before=24x80 after=9x17]") + len(
-                b"[resize before=24x80 after=9x17]"
-            )
+            repaint_base = expect_new(b"[resize before=24x80 after=9x17]", prompt_end)
             # The forced repaint after the resize re-emits prompt and draft.
             # This slice starts past the C diagnostic, so the diagnostic
             # itself cannot satisfy the repaint assertion.
@@ -100,8 +95,8 @@ def measure(probe, library, env):
                 output.extend(chunk)
             assert prompt_end <= repaint_base
             os.write(master, b"cd\r")
-            expect(b"[line2=61626364]")
-            expect(b"[done]")
+            line2_end = expect_new(b"[line2=61626364]", repaint_base)
+            expect_new(b"[done]", line2_end)
             if child.wait(timeout=STAGE_TIMEOUT):
                 raise SystemExit(f"Set-screen-size probe failed: {output!r}")
         finally:
@@ -140,7 +135,7 @@ def run_probe(include, library):
         probe = Path(scratch) / "set-screen-size"
         inputrc = Path(scratch) / "inputrc"
         inputrc.write_text("set editing-mode emacs\nset enable-bracketed-paste off\n")
-        env = dict(PATH=os.defpath, HOME=scratch, LC_ALL="C.UTF-8", TERM="xterm-256-color", INPUTRC=str(inputrc))
+        env = dict(PATH=os.defpath, HOME=scratch, LC_ALL="C.UTF-8", TERM="xterm-256color", INPUTRC=str(inputrc))
         subprocess.run([
             "cc", "-std=c11", "-fPIC", "-Wall", "-Wextra", "-Werror",
             f"-I{include}", f"-Wl,-rpath,{library.parent}",

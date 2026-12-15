@@ -1584,6 +1584,119 @@ fn bind_f_in_file_set_keymap_selects_later_and_subsequent_targets_like_bash() {
 }
 
 #[test]
+fn bind_m_operand_editing_mode_keeps_subsequent_target_like_bash() {
+    // `bind -m vi-insert 'set editing-mode vi' '"\\C-x\\C-d": abort'`
+    // must not leak into the persistent bind target: the operand governs
+    // the same invocation (the new binding lands in vi-insert) while the
+    // subsequent plain `-q` is back on emacs, like Bash. Without `-m` the
+    // operand's vi-insert selection is adopted instead.
+    fn bash_transcript(prefix: &[&str]) -> (String, Vec<String>) {
+        let mut script = String::new();
+        for arg in prefix {
+            script.push_str(arg);
+            script.push(' ');
+        }
+        script.push_str(&format!(
+            "{} {}; bind -q abort; echo after=$?; bind -m vi-insert -q abort; echo vi=$?",
+            shell_single_quote("set editing-mode vi"),
+            shell_single_quote("\"\\C-x\\C-d\": abort"),
+        ));
+        let output = bash_oracle_command()
+            .env("INPUTRC", "/dev/null")
+            .args(["--noprofile", "--norc", "-i", "-c", &script])
+            .output()
+            .expect("bash bind -m operand oracle");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let unexpected: Vec<_> = stderr
+            .lines()
+            .filter(|line| {
+                !line.contains("cannot set terminal process group")
+                    && !line.contains("no job control in this shell")
+            })
+            .collect();
+        assert!(unexpected.is_empty(), "{stderr:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let markers: Vec<String> = stdout
+            .lines()
+            .filter(|line| line.starts_with("after=") || line.starts_with("vi="))
+            .map(str::to_string)
+            .collect();
+        (stdout, markers)
+    }
+
+    fn split_transcript(transcript: &str) -> (&str, &str, &str) {
+        let (plain_section, rest) = transcript.split_once("after=").expect("after marker");
+        let (_, vi_section) = rest.split_once('\n').expect("after status line");
+        let (vi_output, _) = vi_section.split_once("vi=").expect("vi marker");
+        // plain_section holds the plain `-q` output, vi_output the
+        // vi-insert `-q` output; statuses are checked via markers.
+        (plain_section, vi_output, rest)
+    }
+
+    fn sushline_transcript(prefix: &[&str]) -> (String, bool, bool) {
+        let mut line = editor();
+        let set_operand = "set editing-mode vi";
+        let bind_operand = "\"\\C-x\\C-d\": abort";
+        let mut set_args: Vec<&str> = prefix.to_vec();
+        set_args.push(set_operand);
+        set_args.push(bind_operand);
+        let set_outcome = {
+            let mut bind = line.bind_api();
+            bind.apply_builtin_args(&set_args)
+        };
+        assert!(set_outcome.success, "{:?}", set_outcome.diagnostics);
+        assert!(set_outcome.diagnostics.is_empty());
+        assert!(set_outcome.output.is_empty());
+        let after = {
+            let mut bind = line.bind_api();
+            bind.apply_builtin_args(&["-q", "abort"])
+        };
+        let vi = {
+            let mut bind = line.bind_api();
+            bind.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"])
+        };
+        let mut transcript = String::new();
+        transcript.push_str(&after.output);
+        transcript.push_str(&format!("after={}\n", if after.success { 0 } else { 1 }));
+        transcript.push_str(&vi.output);
+        transcript.push_str(&format!("vi={}\n", if vi.success { 0 } else { 1 }));
+        assert!(after.diagnostics.is_empty(), "{:?}", after.diagnostics);
+        assert!(vi.diagnostics.is_empty(), "{:?}", vi.diagnostics);
+        (transcript, after.success, vi.success)
+    }
+
+    // With `-m`: the operand's vi-insert map governs the new binding
+    // only; the subsequent plain target is emacs again.
+    let (bash_stdout, bash_markers) = bash_transcript(&["bind", "-m", "vi-insert"]);
+    assert_eq!(bash_markers, ["after=0", "vi=0"]);
+    let (rust_transcript, after_ok, vi_ok) = sushline_transcript(&["-m", "vi-insert"]);
+    assert!(after_ok, "{rust_transcript:?}");
+    assert!(vi_ok, "{rust_transcript:?}");
+    assert_eq!(rust_transcript, bash_stdout);
+    let (plain, vi_output, _) = split_transcript(&rust_transcript);
+    assert!(!plain.contains("\"\\C-x\\C-d\""), "{plain:?}");
+    assert!(vi_output.contains("\"\\C-x\\C-d\""), "{vi_output:?}");
+
+    // Without `-m`: the operand's vi-insert selection governs both the
+    // subsequent plain target and the vi-insert target.
+    let (bash_stdout, bash_markers) = bash_transcript(&["bind"]);
+    assert_eq!(bash_markers, ["after=0", "vi=0"]);
+    let (rust_transcript, after_ok, vi_ok) = sushline_transcript(&[]);
+    assert!(after_ok, "{rust_transcript:?}");
+    assert!(vi_ok, "{rust_transcript:?}");
+    assert_eq!(rust_transcript, bash_stdout);
+    let (plain, vi_output, _) = split_transcript(&rust_transcript);
+    assert!(plain.contains("\"\\C-x\\C-d\""), "{plain:?}");
+    assert!(vi_output.contains("\"\\C-x\\C-d\""), "{vi_output:?}");
+    assert_eq!(plain, vi_output);
+}
+
+#[test]
 fn bind_f_with_m_editing_mode_keeps_subsequent_target_like_bash() {
     // A `-f` file containing `set editing-mode vi` must not leak the
     // editing-mode change into the persistent bind target when `-m` is

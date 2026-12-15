@@ -220,8 +220,25 @@ impl<'a> BindApi<'a> {
     pub fn apply_builtin_args(&mut self, args: &[&str]) -> BindOutcome {
         self.target_map = self.base_target.clone();
         self.invocation_explicit = false;
+        // An explicit `-m` makes the seeded target temporary context:
+        // operand `set keymap`/`set editing-mode` and `-f` file selections
+        // govern the rest of this invocation via `target_map`, while
+        // `variables` and the editing map (`current`) still update as
+        // without `-m`. Only the persistent bind target (`base_target` for
+        // this handle, `bind_target` for fresh handles) stays on the
+        // pre-invocation map, like Bash. `set editing-mode` reaches
+        // `set_current`, which syncs `bind_target` alongside `current`, so
+        // both persistent targets are snapshotted up front and restored
+        // when the invocation was explicit.
+        let saved_base_target = self.base_target.clone();
+        let saved_bind_target = self.keymap.bind_target().clone();
         let result = self.apply_builtin_args_inner(args);
+        let explicit = self.invocation_explicit;
         self.invocation_explicit = false;
+        if explicit {
+            self.base_target = saved_base_target;
+            self.keymap.set_bind_target(saved_bind_target);
+        }
         self.target_map = self.base_target.clone();
         result
     }
@@ -518,45 +535,27 @@ impl<'a> BindApi<'a> {
             return Ok(Vec::new());
         }
         let initial = self.target_map.clone();
-        // An explicit `-m` makes the seeded target temporary context, but
-        // `set editing-mode` in the file still rewrites the persistent bind
-        // target: `apply_variable` reaches `set_current`, which syncs
-        // `bind_target` alongside `current`. Snapshot the persistent target
-        // so the file's editing-mode change cannot leak into fresh handles;
-        // Bash keeps the pre-invocation map for subsequent queries.
-        let saved_bind_target = self
-            .invocation_explicit
-            .then(|| self.keymap.bind_target().clone());
-        let parsed = InputrcParser::new().parse_file_with_initial_binding_map(
-            std::path::Path::new(path),
-            &self.config,
-            self.keymap,
-            self.variables,
-            &initial,
-        );
-        let (diagnostics, final_map) = match parsed {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                if let Some(saved) = saved_bind_target {
-                    self.keymap.set_bind_target(saved);
-                }
-                return Err(BindError::from(err));
-            }
-        };
+        let (diagnostics, final_map) = InputrcParser::new()
+            .parse_file_with_initial_binding_map(
+                std::path::Path::new(path),
+                &self.config,
+                self.keymap,
+                self.variables,
+                &initial,
+            )
+            .map_err(BindError::from)?;
         // An in-file `set keymap` governs the rest of this invocation, as
         // in Bash: later phases (-q/-u/-x/operands/-r) run on the file's
-        // final map. With `-m` the seeded target is temporary context, so
-        // the pre-invocation target is restored on return, including the
-        // persistent bind target snapshotted above; without `-m` the
-        // file's selection becomes the subsequent target for this and
-        // fresh handles. The editing map (`current`) still follows
-        // `set editing-mode`, as before: only the bind target is restored.
+        // final map. Without `-m` the file's selection becomes the
+        // subsequent target for this and fresh handles; with `-m` the
+        // seeded target is temporary context, so the wrapper restores the
+        // persistent bind target on return. The editing map (`current`)
+        // still follows `set editing-mode`, as before: only the bind target
+        // is restored.
         self.target_map = final_map.clone();
         if !self.invocation_explicit {
             self.base_target = final_map.clone();
             self.keymap.set_bind_target(final_map);
-        } else if let Some(saved) = saved_bind_target {
-            self.keymap.set_bind_target(saved);
         }
         Ok(diagnostics)
     }

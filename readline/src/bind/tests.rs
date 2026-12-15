@@ -1626,6 +1626,160 @@ fn bind_f_with_m_restores_bind_target_after_editing_mode_change() {
     );
 }
 #[test]
+fn bind_m_operand_editing_mode_keeps_subsequent_target_like_bash() {
+    // `bind -m vi-insert 'set editing-mode vi'` must not leak the
+    // editing-mode change into the persistent bind target: the operand
+    // governs later operands in the same invocation via `target_map`,
+    // while a fresh handle and the same handle's subsequent query stay
+    // on the pre-invocation (emacs) map, like Bash. The editing map
+    // (`current`) still follows `set editing-mode`; only the bind target
+    // is scoped.
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    seed_third_map_abort_bindings(&mut api);
+
+    let outcome = api.apply_builtin_args(&[
+        "-m",
+        "vi-insert",
+        "set editing-mode vi",
+        "\"\\C-x\\C-d\": abort",
+    ]);
+    assert!(outcome.success, "{:?}", outcome.diagnostics);
+    assert!(outcome.diagnostics.is_empty());
+
+    // The later operand bound in the invocation's vi-insert map.
+    let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
+    assert!(in_vi.success);
+    assert!(
+        in_vi.output.contains("\\C-x\\C-b"),
+        "seeded vi-insert binding missing: {}",
+        in_vi.output
+    );
+    assert!(
+        in_vi.output.contains("\\C-x\\C-d"),
+        "operand binding missed the invocation map: {}",
+        in_vi.output
+    );
+    assert!(
+        !in_vi.output.contains("\\C-x\\C-a"),
+        "emacs binding leaked into vi-insert query: {}",
+        in_vi.output
+    );
+
+    // The same handle's subsequent plain query is back on emacs.
+    let after = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(after.success);
+    assert!(
+        after.output.contains("\\C-x\\C-a"),
+        "expected emacs target after -m operand: {}",
+        after.output
+    );
+    assert!(
+        !after.output.contains("\\C-x\\C-b"),
+        "vi-insert binding leaked past -m invocation: {}",
+        after.output
+    );
+    assert!(
+        !after.output.contains("\\C-x\\C-d"),
+        "operand binding leaked past -m invocation: {}",
+        after.output
+    );
+
+    // The editing map follows `set editing-mode`; only the persistent
+    // bind target is scoped.
+    drop(api);
+    assert_eq!(
+        keymap.current(),
+        &crate::keymap::KeyMapName::ViInsert,
+        "editing map must follow set editing-mode",
+    );
+    // A fresh handle is back on emacs.
+    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let fresh_after = fresh.apply_builtin_args(&["-q", "abort"]);
+    assert!(fresh_after.success);
+    assert!(
+        fresh_after.output.contains("\\C-x\\C-a"),
+        "expected emacs target in fresh handle: {}",
+        fresh_after.output
+    );
+    assert!(
+        !fresh_after.output.contains("\\C-x\\C-b"),
+        "vi-insert binding leaked into fresh handle: {}",
+        fresh_after.output
+    );
+    assert!(
+        !fresh_after.output.contains("\\C-x\\C-d"),
+        "operand binding leaked into fresh handle: {}",
+        fresh_after.output
+    );
+}
+
+#[test]
+fn bind_m_operand_keymap_keeps_subsequent_target_like_bash() {
+    // `bind -m vi-insert 'set keymap vi-command'` governs later operands
+    // in the same invocation but must not persist as the subsequent
+    // target: plain queries stay on emacs, like Bash.
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    seed_third_map_abort_bindings(&mut api);
+
+    let outcome = api.apply_builtin_args(&[
+        "-m",
+        "vi-insert",
+        "set keymap vi-command",
+        "\"\\C-x\\C-e\": abort",
+    ]);
+    assert!(outcome.success, "{:?}", outcome.diagnostics);
+    assert!(outcome.diagnostics.is_empty());
+
+    // The later operand bound in the invocation's vi-command map.
+    let in_vicmd = api.apply_builtin_args(&["-m", "vi-command", "-q", "abort"]);
+    assert!(in_vicmd.success);
+    assert!(
+        in_vicmd.output.contains("\\C-x\\C-c"),
+        "seeded vi-command binding missing: {}",
+        in_vicmd.output
+    );
+    assert!(
+        in_vicmd.output.contains("\\C-x\\C-e"),
+        "operand binding missed the invocation map: {}",
+        in_vicmd.output
+    );
+
+    // The same handle's subsequent plain query is back on emacs.
+    let after = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(after.success);
+    assert!(
+        after.output.contains("\\C-x\\C-a"),
+        "expected emacs target after -m operand: {}",
+        after.output
+    );
+    assert!(
+        !after.output.contains("\\C-x\\C-e"),
+        "operand binding leaked past -m invocation: {}",
+        after.output
+    );
+
+    // A fresh handle is back on emacs.
+    drop(api);
+    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let fresh_after = fresh.apply_builtin_args(&["-q", "abort"]);
+    assert!(fresh_after.success);
+    assert!(
+        fresh_after.output.contains("\\C-x\\C-a"),
+        "expected emacs target in fresh handle: {}",
+        fresh_after.output
+    );
+    assert!(
+        !fresh_after.output.contains("\\C-x\\C-e"),
+        "operand binding leaked into fresh handle: {}",
+        fresh_after.output
+    );
+}
+
+#[test]
 fn public_unbind_key_keeps_the_general_key_grammar() {
     // The public unbind_key shares bind_application_command's key
     // grammar (`C-a` names control-A); the rl_parse_keyseq grammar

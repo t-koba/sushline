@@ -80,6 +80,8 @@ def measure(probe, library, env):
             fits_end = expect_new(fits_marker, fits_base)
             if bytes(output[fits_base:fits_end]) != fits_marker:
                 raise SystemExit(f"Resize-only repaint before diagnostic: {bytes(output[fits_base:fits_end])!r}")
+            if bytes(output[fits_end:]):
+                raise SystemExit(f"Resize-only repaint before further input: {bytes(output[fits_end:])!r}")
             assert_quiet(fits_base)
             os.write(master, b"cd\r")
             line1_end = expect_new(b"[line1=61626364]", fits_base)
@@ -130,6 +132,8 @@ def measure(probe, library, env):
                     output.extend(chunk)
             if bytes(output[wrap_base:wrap_end]) != fits_marker + wrap_tail:
                 raise SystemExit(f"Wrap resize-only unexpected bytes: {bytes(output[wrap_base:wrap_end])!r}")
+            if bytes(output[wrap_end:]):
+                raise SystemExit(f"Wrap resize-only repaint before further input: {bytes(output[wrap_end:])!r}")
             assert_quiet(wrap_base)
             os.write(master, b"uv\r")
             line2_end = expect_new(b"[line2=6162636465666768696a6b6c6d6e6f70717273747576]", wrap_base)

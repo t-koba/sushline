@@ -146,6 +146,21 @@ impl KeySequence {
         Self::parse_with_meta(value, true)
     }
 
+    /// Parse a key sequence the way GNU parses `bind -r` arguments.
+    ///
+    /// Either a double-quoted inputrc key (`"\\C-a"`) or a bare escape
+    /// sequence (`\\C-a`) reads as escape sequences; anything else reads as
+    /// literal bytes, so key names such as `C-a` never expand here. This
+    /// mirrors GNU Readline, where the quoted and bare escape forms of
+    /// `bind -r` remove a control binding while key names and other
+    /// spellings succeed silently when nothing is bound.
+    pub fn parse_keyseq(value: &str) -> Result<Self, String> {
+        if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
+            return parse_quoted_keyseq(&value[1..value.len() - 1], true).map(Self);
+        }
+        parse_quoted_keyseq(value, true).map(Self)
+    }
+
     /// Parse with meta.
     pub fn parse_with_meta(value: &str, meta_prefix: bool) -> Result<Self, String> {
         if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {

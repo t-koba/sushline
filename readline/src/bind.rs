@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::inputrc::{
     InputrcDiagnostic, InputrcError, InputrcParser, apply_variable, parse_binding_line_in_map,
+    split_set_line,
 };
 use crate::keymap::{
     BIND_FUNCTION_NAMES, EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence,
@@ -149,10 +150,11 @@ impl<'a> BindApi<'a> {
     /// Apply line.
     pub fn apply_line(&mut self, line: &str) -> Result<(), BindError> {
         let line = line.trim();
-        if let Some(rest) = line.strip_prefix("set ") {
-            let mut parts = rest.splitn(2, char::is_whitespace);
-            let name = parts.next().unwrap_or_default();
-            let value = parts.next().unwrap_or("").trim();
+        // Direct operands share the inputrc file grammar for `set` lines:
+        // GNU routes both through `rl_parse_and_bind`, so `SET`, extra
+        // spaces, and tabs all set the variable, and a bare `set` reports
+        // an unknown variable name instead of a binding diagnostic.
+        if let Some((name, value)) = split_set_line(line) {
             if let Some(message) = apply_variable(self.keymap, self.variables, name, value) {
                 return Err(BindError {
                     message: format!("{name}: {message}"),
@@ -581,7 +583,10 @@ impl<'a> BindApi<'a> {
 
     /// Unbind key.
     pub fn unbind_key(&mut self, key: &str) -> Result<bool, BindError> {
-        let seq = KeySequence::parse(key).map_err(BindError::from)?;
+        // `bind -r` parses like GNU `rl_parse_keyseq`: a double-quoted key
+        // or a bare escape sequence reads as escape sequences, while key
+        // names such as `C-a` stay literal bytes.
+        let seq = KeySequence::parse_keyseq(key).map_err(BindError::from)?;
         Ok(self.keymap.unbind_key(&self.target_map, &seq).is_some())
     }
 

@@ -297,3 +297,17 @@ fn removing_the_current_custom_map_restores_its_builtin_base() {
     assert_eq!(keymap.current(), &KeyMapName::ViCommand);
     assert!(!keymap.maps.contains_key(&name));
 }
+
+#[test]
+fn parses_r_keyseq_forms_like_gnu() {
+    // `bind -r` accepts a double-quoted key or a bare escape sequence as
+    // escape sequences; anything else reads as literal bytes, so key names
+    // never expand here.
+    assert_eq!(
+        KeySequence::parse_keyseq("\"\\C-a\"").unwrap().bytes(),
+        &[1]
+    );
+    assert_eq!(KeySequence::parse_keyseq("\\C-a").unwrap().bytes(), &[1]);
+    assert_eq!(KeySequence::parse_keyseq("C-a").unwrap().bytes(), b"C-a");
+    assert_eq!(KeySequence::parse_keyseq("a").unwrap().bytes(), b"a");
+}

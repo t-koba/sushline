@@ -855,6 +855,68 @@ fn bind_apply_line_accepts_any_boolean_or_numeric_set_value() {
 }
 
 #[test]
+fn bind_set_operand_shares_inputrc_set_grammar() {
+    // GNU routes direct `bind` operands and file lines through one parser,
+    // so `SET`, extra spaces, and tabs all set the variable.
+    for operand in [
+        "SET bell-style none",
+        "set  bell-style none",
+        "set\tbell-style none",
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let config = Config::default();
+        let mut vars = Variables::default_for_config(&config);
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        let outcome = api.apply_builtin_args(&[operand]);
+        assert!(outcome.success, "{operand:?}");
+        assert!(
+            outcome.diagnostics.is_empty(),
+            "{operand:?}: {:?}",
+            outcome.diagnostics
+        );
+        let reusable = api.apply_builtin_args(&["-v"]).output;
+        assert!(
+            reusable.lines().any(|line| line == "set bell-style none"),
+            "{operand:?}: {reusable:?}"
+        );
+        assert_eq!(vars["bell-style"], "none");
+    }
+}
+
+#[test]
+fn bind_bare_set_operand_reports_unknown_variable_like_gnu() {
+    // GNU `bind 'set'` reports `: unknown variable name`; the shared grammar
+    // routes the bare operand there instead of the binding parser.
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let outcome = api.apply_builtin_args(&["set"]);
+    assert!(outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].message, ": unknown variable name");
+}
+
+#[test]
+fn bind_r_accepts_bare_escape_keyseq_like_gnu() {
+    // GNU `bind -r '\C-a'` removes the control binding silently.
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    assert!(
+        api.apply_builtin_args(&["-q", "beginning-of-line"])
+            .output
+            .contains("\"\\C-a\"")
+    );
+    let outcome = api.apply_builtin_args(&["-r", "\\C-a"]);
+    assert!(outcome.success);
+    assert!(outcome.diagnostics.is_empty(), "{:?}", outcome.diagnostics);
+    let query = api.apply_builtin_args(&["-q", "beginning-of-line"]).output;
+    assert!(!query.contains("\"\\C-a\""), "{query:?}");
+}
+
+#[test]
 fn bind_rejected_set_keeps_explicit_keymap_target() {
     let mut keymap = KeyMap::emacs_default();
     let config = Config::default();

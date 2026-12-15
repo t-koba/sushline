@@ -342,16 +342,7 @@ impl InputrcParser {
                 continue;
             }
 
-            if let Some(after) = line
-                .get(..3)
-                .filter(|prefix| prefix.eq_ignore_ascii_case("set"))
-                .and_then(|_| line.get(3..))
-                .filter(|after| after.is_empty() || after.starts_with(char::is_whitespace))
-            {
-                let rest = after.trim_start_matches(char::is_whitespace);
-                let mut parts = rest.splitn(2, char::is_whitespace);
-                let name = parts.next().unwrap_or("");
-                let value = trim_set_value(name, parts.next().unwrap_or(""));
+            if let Some((name, value)) = split_set_line(line) {
                 if let Some(message) = apply_variable(ctx.keymap, ctx.variables, name, value) {
                     diagnostics.push(InputrcDiagnostic {
                         path: path.map(Path::to_path_buf),
@@ -1141,6 +1132,32 @@ fn is_double_quoted(value: &str) -> bool {
 
 fn is_single_quoted(value: &str) -> bool {
     value.starts_with('\'') && is_quoted(value)
+}
+
+/// Split a `set` line into its variable name and value.
+///
+/// Shared by the inputrc file parser and [`crate::bind::BindApi::apply_line`],
+/// so a direct `bind` operand accepts the same `set` grammar as a file line:
+/// GNU routes both through `rl_parse_and_bind`. The first three bytes spell
+/// `set` case-insensitively, followed by the end of the line or whitespace;
+/// the name is the first whitespace-separated token after that and the value
+/// is the remainder trimmed like file lines (see [`trim_set_value`]). A bare
+/// `set` yields an empty name, which [`apply_variable`] reports as an unknown
+/// variable name, matching GNU. Returns `None` when the line is not a `set`
+/// directive. Leading whitespace is tolerated; both call sites pass a line
+/// with it already removed.
+pub(crate) fn split_set_line(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim_start();
+    let after = line
+        .get(..3)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("set"))
+        .and_then(|_| line.get(3..))
+        .filter(|after| after.is_empty() || after.starts_with(char::is_whitespace))?;
+    let rest = after.trim_start_matches(char::is_whitespace);
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let name = parts.next().unwrap_or("");
+    let value = trim_set_value(name, parts.next().unwrap_or(""));
+    Some((name, value))
 }
 
 fn trim_set_value<'a>(name: &str, value: &'a str) -> &'a str {

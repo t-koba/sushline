@@ -518,26 +518,45 @@ impl<'a> BindApi<'a> {
             return Ok(Vec::new());
         }
         let initial = self.target_map.clone();
-        let (diagnostics, final_map) = InputrcParser::new()
-            .parse_file_with_initial_binding_map(
-                std::path::Path::new(path),
-                &self.config,
-                self.keymap,
-                self.variables,
-                &initial,
-            )
-            .map_err(BindError::from)?;
+        // An explicit `-m` makes the seeded target temporary context, but
+        // `set editing-mode` in the file still rewrites the persistent bind
+        // target: `apply_variable` reaches `set_current`, which syncs
+        // `bind_target` alongside `current`. Snapshot the persistent target
+        // so the file's editing-mode change cannot leak into fresh handles;
+        // Bash keeps the pre-invocation map for subsequent queries.
+        let saved_bind_target = self
+            .invocation_explicit
+            .then(|| self.keymap.bind_target().clone());
+        let parsed = InputrcParser::new().parse_file_with_initial_binding_map(
+            std::path::Path::new(path),
+            &self.config,
+            self.keymap,
+            self.variables,
+            &initial,
+        );
+        let (diagnostics, final_map) = match parsed {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                if let Some(saved) = saved_bind_target {
+                    self.keymap.set_bind_target(saved);
+                }
+                return Err(BindError::from(err));
+            }
+        };
         // An in-file `set keymap` governs the rest of this invocation, as
         // in Bash: later phases (-q/-u/-x/operands/-r) run on the file's
         // final map. With `-m` the seeded target is temporary context, so
-        // the pre-invocation target is restored on return; without `-m`
-        // the file's selection becomes the subsequent target for this and
-        // fresh handles. The editing map (`current`) stays untouched: Bash
-        // resets it from the editing mode on every read.
+        // the pre-invocation target is restored on return, including the
+        // persistent bind target snapshotted above; without `-m` the
+        // file's selection becomes the subsequent target for this and
+        // fresh handles. The editing map (`current`) still follows
+        // `set editing-mode`, as before: only the bind target is restored.
         self.target_map = final_map.clone();
         if !self.invocation_explicit {
             self.base_target = final_map.clone();
             self.keymap.set_bind_target(final_map);
+        } else if let Some(saved) = saved_bind_target {
+            self.keymap.set_bind_target(saved);
         }
         Ok(diagnostics)
     }

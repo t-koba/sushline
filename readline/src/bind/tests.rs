@@ -1560,6 +1560,72 @@ fn bind_f_without_m_keeps_later_phases_and_subsequent_target_on_final_map() {
 }
 
 #[test]
+fn bind_f_with_m_restores_bind_target_after_editing_mode_change() {
+    // A `-f` file containing `set editing-mode vi` rewrites the persistent
+    // bind target: `apply_variable` reaches `set_current`, which syncs
+    // `bind_target` alongside `current`. With `-m` the seeded target is
+    // temporary context, so the in-invocation `-q` still reports the
+    // file's final map while a fresh handle queries the pre-invocation
+    // (emacs) map, like Bash.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inputrc");
+    std::fs::write(&path, "set editing-mode vi\n\"\\C-x\\C-d\": abort\n").unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    seed_third_map_abort_bindings(&mut api);
+
+    let outcome =
+        api.apply_builtin_args(&["-m", "vi-insert", "-f", path_str.as_str(), "-q", "abort"]);
+    assert!(outcome.success, "{:?}", outcome.diagnostics);
+    assert!(outcome.diagnostics.is_empty());
+    assert!(
+        outcome.output.contains("\\C-x\\C-b"),
+        "seeded vi-insert binding missing: {}",
+        outcome.output
+    );
+    assert!(
+        outcome.output.contains("\\C-x\\C-d"),
+        "file vi-insert binding missing: {}",
+        outcome.output
+    );
+    assert!(
+        !outcome.output.contains("\\C-x\\C-a"),
+        "emacs binding leaked into vi-insert query: {}",
+        outcome.output
+    );
+
+    // The editing map follows `set editing-mode` (pre-existing behavior);
+    // only the persistent bind target is restored.
+    drop(api);
+    assert_eq!(
+        keymap.current(),
+        &crate::keymap::KeyMapName::ViInsert,
+        "editing map must follow set editing-mode",
+    );
+    // After the invocation a fresh handle is back on emacs.
+    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let after = fresh.apply_builtin_args(&["-q", "abort"]);
+    assert!(after.success);
+    assert!(
+        after.output.contains("\\C-x\\C-a"),
+        "expected emacs target after -m editing-mode load: {}",
+        after.output
+    );
+    assert!(
+        !after.output.contains("\\C-x\\C-b"),
+        "vi-insert binding leaked past -m invocation: {}",
+        after.output
+    );
+    assert!(
+        !after.output.contains("\\C-x\\C-d"),
+        "file binding leaked past -m invocation: {}",
+        after.output
+    );
+}
+#[test]
 fn public_unbind_key_keeps_the_general_key_grammar() {
     // The public unbind_key shares bind_application_command's key
     // grammar (`C-a` names control-A); the rl_parse_keyseq grammar

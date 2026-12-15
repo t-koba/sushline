@@ -1582,3 +1582,125 @@ fn bind_f_in_file_set_keymap_selects_later_and_subsequent_targets_like_bash() {
 
     let _ = std::fs::remove_dir_all(&unique);
 }
+
+#[test]
+fn bind_f_with_m_editing_mode_keeps_subsequent_target_like_bash() {
+    // A `-f` file containing `set editing-mode vi` must not leak the
+    // editing-mode change into the persistent bind target when `-m` is
+    // given: the in-invocation `-q` reports the file's vi-insert map
+    // while the subsequent plain `-q` is back on emacs, like Bash.
+    // Without `-m` the file's vi-insert selection is adopted instead.
+    let unique = std::env::temp_dir().join(format!(
+        "sushline-bind-f-editing-mode-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&unique).unwrap();
+    let path = unique.join("inputrc");
+    std::fs::write(&path, "set editing-mode vi\n\"\\C-x\\C-d\": abort\n").unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    fn bash_transcript(path_str: &str, prefix: &[&str]) -> (String, Vec<String>) {
+        let mut script = String::new();
+        for arg in prefix {
+            script.push_str(arg);
+            script.push(' ');
+        }
+        script.push_str(&format!(
+            "-f {} -q abort; echo during=$?; bind -q abort; echo after=$?",
+            shell_single_quote(path_str)
+        ));
+        let output = bash_oracle_command()
+            .env("INPUTRC", "/dev/null")
+            .args(["--noprofile", "--norc", "-i", "-c", &script])
+            .output()
+            .expect("bash bind -f oracle");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let unexpected: Vec<_> = stderr
+            .lines()
+            .filter(|line| {
+                !line.contains("cannot set terminal process group")
+                    && !line.contains("no job control in this shell")
+            })
+            .collect();
+        assert!(unexpected.is_empty(), "{stderr:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let markers: Vec<String> = stdout
+            .lines()
+            .filter(|line| line.starts_with("during=") || line.starts_with("after="))
+            .map(str::to_string)
+            .collect();
+        (stdout, markers)
+    }
+
+    fn split_transcript(transcript: &str) -> (&str, &str) {
+        let (during, rest) = transcript.split_once("during=").expect("during marker");
+        let (_, after_section) = rest.split_once('\n').expect("during status line");
+        let (after, _) = after_section.split_once("after=").expect("after marker");
+        (during, after)
+    }
+
+    fn sushline_transcript(path_str: &str, prefix: &[&str]) -> (String, bool, bool) {
+        let mut line = editor();
+        let mut args: Vec<&str> = prefix.to_vec();
+        args.push("-f");
+        args.push(path_str);
+        args.push("-q");
+        args.push("abort");
+        let during = {
+            let mut bind = line.bind_api();
+            bind.apply_builtin_args(&args)
+        };
+        // A fresh handle adopts the file's subsequent target across
+        // invocations, like separate Bash `bind` invocations sharing
+        // readline state.
+        let after = {
+            let mut bind = line.bind_api();
+            bind.apply_builtin_args(&["-q", "abort"])
+        };
+        let mut transcript = String::new();
+        transcript.push_str(&during.output);
+        transcript.push_str(&format!("during={}\n", if during.success { 0 } else { 1 }));
+        transcript.push_str(&after.output);
+        transcript.push_str(&format!("after={}\n", if after.success { 0 } else { 1 }));
+        assert!(during.diagnostics.is_empty(), "{:?}", during.diagnostics);
+        assert!(after.diagnostics.is_empty(), "{:?}", after.diagnostics);
+        (transcript, during.success, after.success)
+    }
+
+    // With `-m`: the file's vi-insert map governs the in-invocation
+    // query only; the subsequent target is emacs again.
+    let (bash_stdout, bash_markers) = bash_transcript(&path_str, &["bind", "-m", "vi-insert"]);
+    assert_eq!(bash_markers, ["during=0", "after=0"]);
+    let (rust_transcript, during_ok, after_ok) =
+        sushline_transcript(&path_str, &["-m", "vi-insert"]);
+    assert!(during_ok, "{rust_transcript:?}");
+    assert!(after_ok, "{rust_transcript:?}");
+    assert_eq!(rust_transcript, bash_stdout);
+    let (during, after) = split_transcript(&rust_transcript);
+    assert!(during.contains("\"\\C-x\\C-d\""), "{during:?}");
+    assert!(!after.contains("\"\\C-x\\C-d\""), "{after:?}");
+
+    // Without `-m`: the file's vi-insert selection governs both the
+    // in-invocation query and the subsequent target.
+    let (bash_stdout, bash_markers) = bash_transcript(&path_str, &["bind"]);
+    assert_eq!(bash_markers, ["during=0", "after=0"]);
+    let (rust_transcript, during_ok, after_ok) = sushline_transcript(&path_str, &[]);
+    assert!(during_ok, "{rust_transcript:?}");
+    assert!(after_ok, "{rust_transcript:?}");
+    assert_eq!(rust_transcript, bash_stdout);
+    let (during, after) = split_transcript(&rust_transcript);
+    assert!(during.contains("\"\\C-x\\C-d\""), "{during:?}");
+    assert!(after.contains("\"\\C-x\\C-d\""), "{after:?}");
+    assert_eq!(during, after);
+
+    let _ = std::fs::remove_dir_all(&unique);
+}

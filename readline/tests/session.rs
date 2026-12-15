@@ -34,11 +34,27 @@ fn editor_with_mode(rows: u16, editing_mode: EditingMode) -> Editor<MemoryTermin
     )
 }
 
+fn pin_terminal_defaults(editor: &mut Editor<MemoryTerminal>) {
+    // Session tests assert raw output chunks, so TERM-sensitive defaults must
+    // not leak through the Disabled-inputrc fixture: xterm terminfo enables
+    // both bracketed paste (\x1b[?2004h/l framing) and the active region
+    // (standout wrapping the selection), while dumb enables neither. Tests
+    // that need either behavior opt back in with an explicit inputrc setting.
+    editor
+        .variables_mut()
+        .insert("enable-bracketed-paste".into(), "off".into());
+    editor
+        .variables_mut()
+        .insert("enable-active-region".into(), "off".into());
+}
+
 fn editor_with_config(rows: u16, config: Config) -> Editor<MemoryTerminal> {
     let mut terminal = MemoryTerminal::with_events(Vec::new());
     terminal.reject_reads = true;
     terminal.rows = rows;
-    Editor::new(config, terminal, History::new())
+    let mut editor = Editor::new(config, terminal, History::new());
+    pin_terminal_defaults(&mut editor);
+    editor
 }
 
 fn editor_with_utf8_byte_io(rows: u16) -> Editor<MemoryTerminal> {
@@ -49,7 +65,9 @@ fn editor_with_utf8_byte_io(rows: u16) -> Editor<MemoryTerminal> {
         inputrc_path: InputrcPath::Disabled,
         ..Config::default()
     };
-    Editor::new(config, terminal, History::new())
+    let mut editor = Editor::new(config, terminal, History::new());
+    pin_terminal_defaults(&mut editor);
+    editor
 }
 
 fn bytes(input: &[u8]) -> TerminalEvent {
@@ -3421,6 +3439,7 @@ fn zero_duration_blocking_timeout_finalizes_the_prompt() {
         ..Config::default()
     };
     let mut editor = Editor::new(config, terminal, History::new());
+    pin_terminal_defaults(&mut editor);
 
     struct Deadline;
     impl Hooks for Deadline {
@@ -3647,6 +3666,7 @@ fn read_deadline_hook_preserves_noninteractive_invocation() {
         ..Config::default()
     };
     let mut editor = Editor::new(config, terminal, History::new());
+    pin_terminal_defaults(&mut editor);
     struct Deadline;
     impl Hooks for Deadline {
         fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
@@ -6256,7 +6276,9 @@ fn deadline_listing_editor(rows: u16) -> Editor<MemoryTerminal> {
         inputrc_path: InputrcPath::Disabled,
         ..Config::default()
     };
-    Editor::new(config, terminal, History::new())
+    let mut editor = Editor::new(config, terminal, History::new());
+    pin_terminal_defaults(&mut editor);
+    editor
 }
 
 #[test]

@@ -37,8 +37,9 @@ static int command_resize_only(int count, int key) {
     rl_get_screen_size(&after_rows, &after_cols);
     fprintf(stderr, "[resize-only before=%dx%d after=%dx%d]", before_rows, before_cols,
             after_rows, after_cols);
-    /* No forced redisplay: without it the resize alone must not repaint, and
-     * the plain post-command redisplay emits nothing either. */
+    /* No forced redisplay: a fitting draft needs no redisplay at all, while
+     * a wrapping draft gets only the normal post-command wrap adjustment.
+     * A full prompt repaint here would come from a forced update. */
     return 0;
 }
 
@@ -75,14 +76,27 @@ int main(int argc, char **argv) {
     if (check_line("line1", "s> ", "abcd"))
         return EXIT_FAILURE;
 
-    /* Restore the known size outside the read so the forced-update stage
-     * starts from 24x80 again. */
+    /* Restore the known size outside the read so the wrapping resize-only
+     * stage starts from 24x80 again. */
     int restored_rows = -1, restored_cols = -1;
     rl_set_screen_size(24, 80);
     rl_get_screen_size(&restored_rows, &restored_cols);
     fprintf(stderr, "[restored=%dx%d]", restored_rows, restored_cols);
 
-    if (check_line("line2", "s> ", "abcd"))
+    /* Wrapping resize-only stage: the 20-character draft exceeds the new
+     * 17-column width, so the normal post-command redisplay emits its wrap
+     * adjustment (no full prompt repaint). The accepted line must stay
+     * intact. */
+    if (check_line("line2", "s> ", "abcdefghijklmnopqrstuv"))
+        return EXIT_FAILURE;
+
+    /* Restore again so the forced-update stage starts from 24x80 again. */
+    int restored2_rows = -1, restored2_cols = -1;
+    rl_set_screen_size(24, 80);
+    rl_get_screen_size(&restored2_rows, &restored2_cols);
+    fprintf(stderr, "[restored2=%dx%d]", restored2_rows, restored2_cols);
+
+    if (check_line("line3", "s> ", "abcd"))
         return EXIT_FAILURE;
 
     fputs("[done]", stderr);

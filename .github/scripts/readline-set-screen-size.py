@@ -41,6 +41,20 @@ def measure(probe, library, env):
             output.extend(chunk)
         return output.find(marker, base) + len(marker)
 
+    def assert_quiet(base):
+        deadline = time.monotonic() + RESIZE_ONLY_QUIET_TIMEOUT
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if not select.select([master], [], [], remaining)[0]:
+                break
+            chunk = os.read(master, 4096)
+            if not chunk or len(output) + len(chunk) > OUTPUT_LIMIT:
+                raise SystemExit("Missing or excessive set-screen-size probe output")
+            output.extend(chunk)
+            raise SystemExit(f"Resize-only repaint before further input: {bytes(output[base:])!r}")
+
     try:
         # No setraw: Readline must prep the terminal itself, as in the
         # ding/undo probe. The driver fixes the PTY size to 24x80 so the
@@ -48,37 +62,81 @@ def measure(probe, library, env):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         child = subprocess.Popen([probe, library], stdin=slave, stdout=slave, stderr=slave, env=env)
         try:
-            # Resize-only stage: the bound command records 9x17 with no
-            # forced update, so the getter reports the new size while the
-            # terminal shows nothing new before further input. Each stage
-            # anchors its search at the end of the previous marker, so a
-            # prompt or repaint coalesced into the same PTY chunk as its
-            # marker is found in the already-buffered bytes.
+            # Fits resize-only stage: the draft fits the new 9x17 size, so
+            # the bound command records the size with no forced update and
+            # the terminal shows nothing new before further input. The
+            # draft echo is awaited as its own stage so the offset for the
+            # resize assertion sits after the echo and before Ctrl-F: every
+            # byte from that offset until the next input must be exactly the
+            # diagnostic marker, including any bytes a repaint inside
+            # rl_set_screen_size would emit before the diagnostic.
             initial_prompt_end = expect_new(b"s> ", 0)
-            os.write(master, b"ab\x06")
-            resize_base = expect_new(b"[resize-only before=24x80 after=9x17]", initial_prompt_end)
-            # resize_base is the offset just after the diagnostic marker.
-            # Anything coalesced with the diagnostic chunk is repaint.
-            if bytes(output[resize_base:]):
-                raise SystemExit(f"Resize-only repaint before further input: {bytes(output[resize_base:])!r}")
-            deadline = time.monotonic() + RESIZE_ONLY_QUIET_TIMEOUT
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                if not select.select([master], [], [], remaining)[0]:
-                    break
-                chunk = os.read(master, 4096)
-                if not chunk or len(output) + len(chunk) > OUTPUT_LIMIT:
-                    raise SystemExit("Missing or excessive set-screen-size probe output")
-                output.extend(chunk)
-                raise SystemExit(f"Resize-only repaint before further input: {bytes(output[resize_base:])!r}")
+            os.write(master, b"ab")
+            fits_base = expect_new(b"ab", initial_prompt_end)
+            if bytes(output[fits_base:]):
+                raise SystemExit(f"Unexpected bytes after fits draft echo: {bytes(output[fits_base:])!r}")
+            os.write(master, b"\x06")
+            fits_marker = b"[resize-only before=24x80 after=9x17]"
+            fits_end = expect_new(fits_marker, fits_base)
+            if bytes(output[fits_base:fits_end]) != fits_marker:
+                raise SystemExit(f"Resize-only repaint before diagnostic: {bytes(output[fits_base:fits_end])!r}")
+            assert_quiet(fits_base)
             os.write(master, b"cd\r")
-            line1_end = expect_new(b"[line1=61626364]", resize_base)
+            line1_end = expect_new(b"[line1=61626364]", fits_base)
             restored_end = expect_new(b"[restored=24x80]", line1_end)
+            # The wrapping resize-only stage starts a new read at the
+            # restored size. The prompt may already be buffered with the
+            # restored marker.
+            prompt2_end = expect_new(b"s> ", restored_end)
+            # Wrapping resize-only stage: the 20-character draft exceeds the
+            # new 17-column width, so the normal post-command redisplay
+            # emits its wrap adjustment after the diagnostic. That measured
+            # adjustment (six backspaces plus the six overflowed cells) is
+            # the only permitted output besides the marker: a full prompt
+            # repaint would signal a forced update.
+            wrap_prefix = b"abcdefghijklmnopqrst"
+            os.write(master, wrap_prefix)
+            wrap_base = expect_new(wrap_prefix, prompt2_end)
+            if bytes(output[wrap_base:]):
+                raise SystemExit(f"Unexpected bytes after wrap draft echo: {bytes(output[wrap_base:])!r}")
+            os.write(master, b"\x06")
+            wrap_marker_end = expect_new(fits_marker, wrap_base)
+            if bytes(output[wrap_base:wrap_marker_end]) != fits_marker:
+                raise SystemExit(f"Wrap resize-only repaint before diagnostic: {bytes(output[wrap_base:wrap_marker_end])!r}")
+            # Plumbing-measured on GNU 8.2 (CI confirms on 8.3-p6): prompt
+            # "s> " (3) plus 20 draft cells overflows 17 columns by 6, so
+            # the redisplay backs up six cells and rewrites "opqrst".
+            wrap_tail = b"\x08\x08\x08\x08\x08\x08opqrst"
+            # Fail fast on a forced repaint: it re-emits the prompt instead
+            # of (or after) the wrap adjustment, so waiting only for the
+            # tail would idle until the stage timeout.
+            deadline = time.monotonic() + STAGE_TIMEOUT
+            wrap_end = None
+            while wrap_end is None:
+                view = bytes(output[wrap_marker_end:])
+                tail_at = view.find(wrap_tail)
+                prompt_at = view.find(b"s> ")
+                if tail_at >= 0 and (prompt_at < 0 or tail_at < prompt_at):
+                    wrap_end = wrap_marker_end + tail_at + len(wrap_tail)
+                elif prompt_at >= 0:
+                    raise SystemExit(f"Wrap resize-only forced repaint: {bytes(output[wrap_base:])!r}")
+                else:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([master], [], [], remaining)[0]:
+                        raise SystemExit(f"Timeout waiting for {wrap_tail!r}: {output!r}")
+                    chunk = os.read(master, 4096)
+                    if not chunk or len(output) + len(chunk) > OUTPUT_LIMIT:
+                        raise SystemExit("Missing or excessive set-screen-size probe output")
+                    output.extend(chunk)
+            if bytes(output[wrap_base:wrap_end]) != fits_marker + wrap_tail:
+                raise SystemExit(f"Wrap resize-only unexpected bytes: {bytes(output[wrap_base:wrap_end])!r}")
+            assert_quiet(wrap_base)
+            os.write(master, b"uv\r")
+            line2_end = expect_new(b"[line2=6162636465666768696a6b6c6d6e6f70717273747576]", wrap_base)
+            restored2_end = expect_new(b"[restored2=24x80]", line2_end)
             # The forced-update stage starts a new read at the restored size.
             # The prompt may already be buffered with the restored marker.
-            prompt_end = expect_new(b"s> ", restored_end)
+            prompt_end = expect_new(b"s> ", restored2_end)
             os.write(master, b"ab\x07")
             repaint_base = expect_new(b"[resize before=24x80 after=9x17]", prompt_end)
             # The forced repaint after the resize re-emits prompt and draft.
@@ -95,8 +153,8 @@ def measure(probe, library, env):
                 output.extend(chunk)
             assert prompt_end <= repaint_base
             os.write(master, b"cd\r")
-            line2_end = expect_new(b"[line2=61626364]", repaint_base)
-            expect_new(b"[done]", line2_end)
+            line3_end = expect_new(b"[line3=61626364]", repaint_base)
+            expect_new(b"[done]", line3_end)
             if child.wait(timeout=STAGE_TIMEOUT):
                 raise SystemExit(f"Set-screen-size probe failed: {output!r}")
         finally:

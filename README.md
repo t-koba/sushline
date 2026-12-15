@@ -229,7 +229,7 @@ queued by `EventEditor` cancel active history searches without restoring the
 pre-search line. They also end yank cycling: `yank-pop` needs a fresh yank, and
 `yank-last-arg` starts again at the newest history entry at the edited point.
 Application command hooks can use
-`CommandEditor::apply_edit_group` to queue the same kind of edit as one operation.
+`HookAccess::apply_edit_group` to queue the same kind of edit as one operation.
 Both the session snapshot and the hook's `CommandContext` borrow an `undo_list`
 of read-only `UndoRecord`s, oldest first and next to undo last. Pending coalesced
 edits, such as an open typing run, may not yet appear in the list.
@@ -559,7 +559,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 A blocking-read command hook can synchronously change the editor's runtime
 configuration without receiving `&mut Editor` or terminal access. Use
-`CommandEditor::bind_api` or `bind_api_for_keymap` for bindings and validated
+`HookAccess::bind_api` or `bind_api_for_keymap` for bindings and validated
 inputrc-style settings, `load_inputrc_str`/`load_inputrc_file` to apply inputrc,
 `variables`/`variables_mut` for direct per-editor values,
 `set_application_name` for later inputrc conditions, `select_keymap` for the
@@ -578,12 +578,12 @@ history selection, reports inputrc diagnostics, and redraws before returning.
 ### Editor-owned redisplay from application commands
 
 Application commands can request display changes without writing terminal
-control sequences from hooks. The `CommandEditor` queues these operations in
-order. Use `on_new_line` when the host has already advanced the terminal outside
+control sequences from hooks. The shared `HookAccess` operations queue these operations in
+order on every hook editor (`CommandEditor`, `HookEditor`, hence `StartupEditor`/`EventEditor`). Use `on_new_line` when the host has already advanced the terminal outside
 the hook; it updates display geometry without output.
 
 ```rust,no_run
-use sushline::readline::{CommandContext, CommandEditor, Hooks};
+use sushline::readline::{CommandContext, CommandEditor, HookAccess, Hooks};
 
 struct StatusCommand;
 
@@ -795,7 +795,7 @@ let _ = editor.read_line(Prompt::new("> "), &mut ());
 `Editor::set_redisplay_callback` replaces built-in prompt and line rendering
 on editor-owned redraws, including blocking reads and `ReadLineSession`. A
 blocking command hook can replace or clear the callback for the current read
-with `CommandEditor::set_redisplay_callback`/`clear_redisplay_callback`; a host-
+with `HookAccess::set_redisplay_callback`/`clear_redisplay_callback`; a host-
 driven session can use the same setters through `with_configuration`. The callback
 sees raw line bytes and byte point (including cursor-only moves) with the
 effective prompt, and draws only through `RedisplayIo`; it cannot take over

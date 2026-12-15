@@ -1390,7 +1390,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// Set or replace the active per-read raw-byte cutoff with bytewise semantics.
     ///
     /// This is the host-session counterpart to
-    /// [`crate::CommandEditor::set_exact_byte_count_limit`]: it sets the same
+    /// [`crate::HookAccess::set_exact_byte_count_limit`]: it sets the same
     /// `Bytewise` limit used by `start_read_line_with_exact_byte_count`, so
     /// default multibyte self-inserts dispatch one byte at a time and the count
     /// can stop inside a character. If no application-command operations are
@@ -1416,7 +1416,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// Set or replace the active per-read character cutoff with whole-character semantics.
     ///
     /// This is the host-session counterpart to
-    /// [`crate::CommandEditor::set_exact_char_count_limit`]: it sets the same
+    /// [`crate::HookAccess::set_exact_char_count_limit`]: it sets the same
     /// `Characterwise` limit used by `start_read_line_with_char_count`, so
     /// default multibyte self-inserts dispatch as whole characters. The
     /// counting unit is characters of the line buffer: each valid UTF-8 scalar

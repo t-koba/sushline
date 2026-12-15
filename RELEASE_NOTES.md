@@ -17,4 +17,4 @@
 - Hook `insert_text` now returns the number of bytes queued for insertion, like GNU `rl_insert_text`.
 - `BindApi::apply_builtin_args` now returns a `BindOutcome` carrying output, ordered diagnostics, and success status independently, matching GNU `bind`: recoverable line diagnostics no longer discard the output or fail the invocation, and an unreadable `-f` file still fails distinctly.
 - Bound commands and other in-read hooks can now resize the active read with `set_screen_size` and read it back with `screen_size`, matching GNU `rl_set_screen_size` and `rl_get_screen_size`.
-- Hook editors now share one `HookAccess` capability shape, so a single helper for the coincident edits, bell, named-command invocation, and configuration access runs unchanged in startup, pre-input, idle/event, completion-adjacent, and command hooks.
+- Hook editors now share one `HookAccess` capability shape, so a single helper for the coincident edits, bell, named-command invocation, configuration access, prompt/message/display/geometry/input/cutoff/interval operations runs unchanged in startup, pre-input, idle/event, completion-adjacent, and command hooks.

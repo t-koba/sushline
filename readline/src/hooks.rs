@@ -206,176 +206,6 @@ pub(crate) enum CommandOperation {
 }
 
 impl CommandEditor<'_> {
-    /// Current idle interval for this read, or `None` when disabled.
-    pub fn event_hook_interval(&self) -> Option<Duration> {
-        self.event_interval.flatten()
-    }
-
-    /// Replace this read's idle interval and return its previous value.
-    /// Like [`HookEditor::set_event_hook_interval`], `None` disables ticks
-    /// and zero polls without sleeping. Changes are visible before queued
-    /// operations run, including to nested commands and key continuations.
-    pub fn set_event_hook_interval(&mut self, interval: Option<Duration>) -> Option<Duration> {
-        self.event_interval.replace(interval).flatten()
-    }
-
-    /// Queue raw input bytes at this point in the operation sequence.
-    ///
-    /// The editor processes them as ordinary input, after already-buffered
-    /// bytes (including the rest of the current batch) and before requesting
-    /// more terminal input. Bytes still queued when the line is accepted are
-    /// available to the next read. An empty slice does nothing.
-    pub fn queue_input(&mut self, bytes: &[u8]) {
-        if !bytes.is_empty() {
-            self.operations
-                .push(CommandOperation::QueueInput(bytes.to_vec()));
-        }
-    }
-
-    /// Display a temporary application message in place of the prompt until
-    /// [`Self::clear_message`] is queued. The edit buffer remains unchanged.
-    pub fn set_message(&mut self, text: &str) {
-        self.operations
-            .push(CommandOperation::SetMessage(text.to_owned()));
-    }
-
-    /// Clear a temporary application message and redisplay the current prompt.
-    pub fn clear_message(&mut self) {
-        self.operations.push(CommandOperation::ClearMessage);
-    }
-
-    /// Write a message below the rendered line and let the editor redisplay the line.
-    /// The editor appends a newline; use `\r\n` for internal line breaks and omit
-    /// cursor-moving controls and the final newline.
-    pub fn message(&mut self, text: &str) {
-        self.operations
-            .push(CommandOperation::Message(text.to_owned()));
-    }
-
-    /// Clear the visible rows occupied by the prompt and edit line without changing the buffer.
-    ///
-    /// The editor may draw the line again during its normal post-command redisplay.
-    pub fn clear_visible_line(&mut self) {
-        self.operations.push(CommandOperation::Display(
-            DisplayOperation::ClearVisibleLine,
-        ));
-    }
-
-    /// Tell the editor that application output has moved the cursor to a new empty line.
-    ///
-    /// This updates display geometry without writing terminal output. Use it after output
-    /// outside the hook has advanced the terminal; the editor owns subsequent redraws.
-    pub fn on_new_line(&mut self) {
-        self.operations
-            .push(CommandOperation::Display(DisplayOperation::OnNewLine));
-    }
-
-    /// Redraw the current prompt and line immediately through the editor's terminal backend.
-    ///
-    /// The normal post-command redisplay may draw it again when the operation sequence ends.
-    pub fn force_display_update(&mut self) {
-        self.operations.push(CommandOperation::Display(
-            DisplayOperation::ForceDisplayUpdate,
-        ));
-    }
-
-    /// Raw screen dimensions governing the active read, in backend cells.
-    ///
-    /// This is the size at command entry overlaid with sizes queued through
-    /// [`Self::set_screen_size`] so far in this hook, so a resize reads back
-    /// immediately. Rendering normalizes zero dimensions and the wrap policy
-    /// internally. This is the `rl_get_screen_size` outcome.
-    pub fn screen_size(&self) -> TerminalSize {
-        self.screen_size
-    }
-
-    /// Queue a screen-size change for the active read, applied in order with
-    /// the other queued operations.
-    ///
-    /// The replay reuses the active-read resize path: it clears the current
-    /// frame, records the raw size, and redraws at the new geometry, so
-    /// later rendering (including a queued [`Self::force_display_update`]
-    /// and continued typing) uses the new size for this read and later
-    /// reads. This is the `rl_set_screen_size` outcome.
-    pub fn set_screen_size(&mut self, size: TerminalSize) {
-        self.screen_size = size;
-        self.operations.push(CommandOperation::SetScreenSize(size));
-    }
-
-    /// Replace the active prompt and redraw it through the editor-owned renderer.
-    ///
-    /// The editor applies this operation in order with the other queued
-    /// operations, reusing the active host-session prompt behavior: it swaps
-    /// the read's application prompt and redraws without consuming input,
-    /// running hooks, exposing the editor or terminal, or requiring manual
-    /// display manipulation. The line bytes, byte point, mark, undo records,
-    /// and acceptance state are unchanged, so continued input edits the same
-    /// line at the same point.
-    pub fn set_prompt(&mut self, prompt: Prompt) {
-        self.operations.push(CommandOperation::SetPrompt(prompt));
-    }
-
-    /// Save the active application prompt seen at command-hook entry.
-    ///
-    /// The snapshot is taken when the hook starts, so a prompt queued with
-    /// [`Self::set_prompt`] earlier in the same hook does not affect it. The
-    /// token is owned and can be stored across input; restore it with
-    /// [`Self::restore_prompt`].
-    pub fn save_prompt(&self) -> SavedPrompt {
-        self.saved_prompt.clone()
-    }
-
-    /// Queue restoration of a prompt saved with [`Self::save_prompt`].
-    ///
-    /// The editor applies this in operation order through the same
-    /// editor-owned path as [`Self::set_prompt`]: it replaces only the
-    /// read's application prompt and redraws, leaving an active message
-    /// overlay visible until cleared and preserving line bytes, byte point,
-    /// mark, undo records, and acceptance state.
-    pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
-        self.set_prompt(prompt.into_prompt());
-    }
-
-    /// Set or replace the active per-read raw-byte cutoff with bytewise semantics.
-    ///
-    /// The editor applies this in operation order with the existing `Bytewise`
-    /// behavior: default multibyte self-inserts dispatch one byte at a time so
-    /// the count can stop inside a character, matching the
-    /// `*_with_exact_byte_count` start-of-read APIs. The new limit is checked
-    /// after the queued operations finish, including requested-key or paged
-    /// completion continuations; a lowered limit already reached by
-    /// the current line is observed before new host input is consumed. This
-    /// does not change `*_with_byte_count` threshold semantics for reads that
-    /// never update the limit.
-    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
-        self.operations
-            .push(CommandOperation::SetExactByteCountLimit(byte_count));
-    }
-
-    /// Set or replace the active per-read character cutoff with whole-character semantics.
-    ///
-    /// The editor applies this in operation order with the existing
-    /// `Characterwise` behavior: default multibyte self-inserts dispatch as
-    /// whole characters, matching the `*_with_char_count` start-of-read APIs.
-    /// The counting unit is characters of the line buffer: each valid UTF-8
-    /// scalar counts as one, each invalid byte counts as one, and an
-    /// incomplete trailing sequence counts as one character. The new limit is
-    /// checked after the queued operations finish, including requested-key or
-    /// paged completion continuations; a lowered limit already reached by
-    /// the current line is observed before new host input is consumed. This
-    /// does not change `*_with_byte_count` threshold semantics for reads that
-    /// never update the limit.
-    pub fn set_exact_char_count_limit(&mut self, char_count: NonZeroUsize) {
-        self.operations
-            .push(CommandOperation::SetExactCharCountLimit(char_count));
-    }
-
-    /// Write CRLF and start a fresh editor display frame.
-    pub fn crlf(&mut self) {
-        self.operations
-            .push(CommandOperation::Display(DisplayOperation::Crlf));
-    }
-
     /// Queue possible completions for the line at this point in the operation sequence.
     ///
     /// The editor runs the normal completion hooks and formats candidates through its
@@ -585,18 +415,39 @@ impl ActiveReadConfiguration<'_> {
 ///     editor.undo();
 ///     editor.set_application_name("shared-shape");
 ///     editor.insert_text(tag);
+///     editor.set_prompt(sushline::readline::Prompt::new("shared> "));
 /// }
 /// ```
 ///
-/// The coincident operations exist once here as defaults: queued draft edits
-/// and undo registration (replayed in [`HookOperation`] order), the bell,
-/// named-command invocation, and the synchronous [`ActiveReadConfiguration`]
-/// accessors. Each editor replays them through its existing staged queues and
+/// The coincident operations exist once here as defaults:
+/// queued draft edits and undo registration (replayed in [`HookOperation`]
+/// order), the bell, named-command invocation, the synchronous
+/// [`ActiveReadConfiguration`] accessors, and the prompt, message/feedback,
+/// display, geometry, input, cutoff, and idle-interval operations that both
+/// [`CommandEditor`] and [`HookEditor`] expose with the same signatures and
+/// semantics: [`HookAccess::set_prompt`], [`HookAccess::save_prompt`],
+/// [`HookAccess::restore_prompt`], [`HookAccess::set_message`],
+/// [`HookAccess::clear_message`], [`HookAccess::message`],
+/// [`HookAccess::clear_visible_line`], [`HookAccess::on_new_line`],
+/// [`HookAccess::force_display_update`], [`HookAccess::crlf`],
+/// [`HookAccess::screen_size`], [`HookAccess::set_screen_size`],
+/// [`HookAccess::queue_input`], [`HookAccess::set_exact_byte_count_limit`],
+/// [`HookAccess::set_exact_char_count_limit`],
+/// [`HookAccess::event_hook_interval`], and
+/// [`HookAccess::set_event_hook_interval`].
+/// Each editor replays them through its existing staged queues and
 /// configuration state, so the genuine moment distinctions stay exactly where
-/// they are: accept/request-key ordering and suspension, staged apply, no
-/// initial-prompt render from command staging, and the stage-dependent render,
-/// geometry, message, input, and cutoff timing that remain inherent methods on
-/// each editor.
+/// they are: the per-type sealed staging preserves each stage's replay
+/// timing and backing (command dispatch redraws through the active
+/// host-session path while startup stages defer the first render, record
+/// screen sizes before first display, hold messages with completion/search
+/// precedence, and route queued input through the staged input queue).
+/// Callers use one bound and never duplicate helpers per moment.
+/// Moment-only operations stay on their editors: `snapshot` on [`HookEditor`]
+/// (visible on [`StartupEditor`]/[`EventEditor`] via dereference),
+/// accept/request-key/application-command invocation and keyed listing on
+/// [`CommandEditor`], keyless listing on [`StartupEditor`] (likewise visible
+/// on [`EventEditor`]), and acceptance on [`EventEditor`].
 ///
 /// Configuration-only helpers can instead take `&mut ActiveReadConfiguration`
 /// directly and run through [`HookAccess::configuration_mut`] in any hook, or
@@ -806,6 +657,194 @@ pub trait HookAccess<'a>: sealed::Sealed {
     fn clear_read_timeout(&mut self) {
         self.configuration_mut().clear_read_timeout();
     }
+
+    /// Current idle interval for this read, or `None` when disabled.
+    ///
+    /// This is the `rl_event_hook` interval outcome: `None` disables ticks and
+    /// zero polls without sleeping. Startup editors report the staged value
+    /// (still `None` before the first interval is sampled); command editors
+    /// report the value at command entry overlaid with sizes queued so far.
+    fn event_hook_interval(&self) -> Option<Duration> {
+        self.event_interval_value().flatten()
+    }
+
+    /// Replace this read's idle interval and return its previous value.
+    ///
+    /// `None` disables ticks and zero polls without sleeping. Startup calls
+    /// override the initial [`Hooks::event_hook_interval`], even when
+    /// explicitly disabling ticks; during an idle callback the new interval
+    /// starts on return, while other changes take effect when the driver next
+    /// schedules idle work. Command-dispatch changes are visible before queued
+    /// operations run, including to nested commands and key continuations.
+    /// This is the `rl_set_keyboard_input_timeout` outcome.
+    fn set_event_hook_interval(&mut self, interval: Option<Duration>) -> Option<Duration> {
+        self.set_event_interval_value(interval)
+    }
+
+    /// Queue raw input bytes at this point in the operation sequence.
+    ///
+    /// The editor processes them as ordinary input, after already-buffered
+    /// bytes (including the rest of the current batch) and before requesting
+    /// more terminal input. Bytes still queued when the line is accepted are
+    /// available to the next read. A completion dialog can consume answers
+    /// before startup finishes. An empty slice does nothing.
+    /// This is the `rl_stuff_char` outcome.
+    fn queue_input(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            sealed::Sealed::push_queue_input(self, bytes.to_vec());
+        }
+    }
+
+    /// Display a temporary application message in place of the prompt.
+    ///
+    /// The edit buffer remains unchanged. The command replay sets the
+    /// application message until [`HookAccess::clear_message`] is queued; the
+    /// startup replay holds it as the staged message with completion/search
+    /// precedence, where only the final change since the last forced redraw
+    /// requests redisplay. This is the `rl_message` overlay outcome.
+    fn set_message(&mut self, text: &str) {
+        sealed::Sealed::push_set_message(self, text.to_owned());
+    }
+
+    /// Clear a temporary application message and redisplay the current prompt.
+    ///
+    /// Clearing an absent message does not request redisplay on the startup
+    /// path. This is the `rl_clear_message` outcome.
+    fn clear_message(&mut self) {
+        sealed::Sealed::push_clear_message(self);
+    }
+
+    /// Write a message below the rendered line and let the editor redisplay the line.
+    ///
+    /// The editor appends a newline; use `\r\n` for internal line breaks and omit
+    /// cursor-moving controls and the final newline. While a completion
+    /// confirmation or paging owns the screen the message is not written.
+    /// This is the `rl_show_char`-style feedback outcome.
+    fn message(&mut self, text: &str) {
+        sealed::Sealed::push_message(self, text.to_owned());
+    }
+
+    /// Clear the visible rows occupied by the prompt and edit line without changing the buffer.
+    ///
+    /// The editor may draw the line again during its normal post-command redisplay;
+    /// the startup path requests the next redraw unless a completion dialog
+    /// owns the screen. This is the `rl_clear_visible_line` outcome.
+    fn clear_visible_line(&mut self) {
+        sealed::Sealed::push_clear_visible(self);
+    }
+
+    /// Tell the editor that application output has moved the cursor to a new empty line.
+    ///
+    /// This updates display geometry without writing terminal output. Use it after output
+    /// outside the hook has advanced the terminal; the editor owns subsequent redraws.
+    /// This is the `rl_on_new_line` outcome.
+    fn on_new_line(&mut self) {
+        sealed::Sealed::push_on_new_line(self);
+    }
+
+    /// Redraw the current prompt and line through the editor's renderer.
+    ///
+    /// The command replay redraws immediately through the terminal backend and
+    /// the normal post-command redisplay may draw again; the startup replay
+    /// queues a redraw at this point in the operation sequence, and later
+    /// changes plus the stage's normal render can draw again. Completion
+    /// confirmation and paging retain the display. This is the
+    /// `rl_forced_update_display` outcome.
+    fn force_display_update(&mut self) {
+        sealed::Sealed::push_force_display(self);
+    }
+
+    /// Write CRLF and start a fresh editor display frame.
+    ///
+    /// This is the `rl_crlf` outcome.
+    fn crlf(&mut self) {
+        sealed::Sealed::push_crlf(self);
+    }
+
+    /// Raw screen dimensions governing the active read, in backend cells.
+    ///
+    /// This is the size at hook entry overlaid with sizes queued through
+    /// [`HookAccess::set_screen_size`] so far in this hook, so a resize reads back
+    /// immediately. Rendering normalizes zero dimensions and the wrap policy
+    /// internally. This is the `rl_get_screen_size` outcome.
+    fn screen_size(&self) -> TerminalSize {
+        self.screen_size_value()
+    }
+
+    /// Queue a screen-size change for the active read, applied in order with
+    /// the other queued operations.
+    ///
+    /// Before the first display the replay only records the raw size so the
+    /// stage's normal first display renders once at the new geometry; later
+    /// stages (including command dispatch) clear the current frame, record the
+    /// size, and redraw at the new geometry. Later rendering (including a
+    /// queued [`HookAccess::force_display_update`] and continued typing) uses
+    /// the new size for this read and later reads. This is the
+    /// `rl_set_screen_size` outcome.
+    fn set_screen_size(&mut self, size: TerminalSize) {
+        sealed::Sealed::push_screen_size(self, size);
+    }
+
+    /// Replace the active prompt.
+    ///
+    /// The command replay swaps the read's application prompt and redraws
+    /// through the editor-owned renderer without consuming input or changing
+    /// line bytes, point, mark, undo, or acceptance. The startup replay
+    /// replaces the prompt for the next render in `pre_prompt`; in `pre_input`
+    /// the replacement appears with an edit or message change or on the next
+    /// normal redraw, while input, idle, timeout, and signal replacements
+    /// request redisplay immediately. This is the `rl_set_prompt` outcome.
+    fn set_prompt(&mut self, prompt: Prompt) {
+        sealed::Sealed::push_prompt(self, prompt);
+    }
+
+    /// Save the active application prompt seen at hook entry.
+    ///
+    /// The snapshot is taken when the hook starts, so a prompt queued with
+    /// [`HookAccess::set_prompt`] earlier in the same hook does not affect it. The
+    /// token is owned and can be stored across input. This is the
+    /// `rl_save_prompt` outcome.
+    fn save_prompt(&self) -> SavedPrompt {
+        self.saved_prompt_value()
+    }
+
+    /// Queue restoration of a prompt saved with [`HookAccess::save_prompt`].
+    ///
+    /// The replay replaces only the read's application prompt with the same
+    /// timing as [`HookAccess::set_prompt`], leaving an active message overlay
+    /// visible until cleared and preserving line bytes, point, mark, undo, and
+    /// acceptance. This is the `rl_restore_prompt` outcome.
+    fn restore_prompt(&mut self, prompt: SavedPrompt) {
+        self.set_prompt(prompt.into_prompt());
+    }
+
+    /// Set or replace the active per-read raw-byte cutoff with bytewise semantics.
+    ///
+    /// The editor applies this in operation order with the existing `Bytewise`
+    /// behavior: default multibyte self-inserts dispatch one byte at a time so
+    /// the count can stop inside a character, matching the
+    /// `*_with_exact_byte_count` start-of-read APIs. The new limit is checked
+    /// after the queued operations finish, including requested-key or paged
+    /// completion continuations; a lowered limit already reached by
+    /// the current line is observed before new host input is consumed.
+    fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
+        sealed::Sealed::push_byte_limit(self, byte_count);
+    }
+
+    /// Set or replace the active per-read character cutoff with whole-character semantics.
+    ///
+    /// The editor applies this in operation order with the existing
+    /// `Characterwise` behavior: default multibyte self-inserts dispatch as
+    /// whole characters, matching the `*_with_char_count` start-of-read APIs.
+    /// The counting unit is characters of the line buffer: each valid UTF-8
+    /// scalar counts as one, each invalid byte counts as one, and an
+    /// incomplete trailing sequence counts as one character. The new limit is
+    /// checked after the queued operations finish, including requested-key or
+    /// paged completion continuations; a lowered limit already reached by
+    /// the current line is observed before new host input is consumed.
+    fn set_exact_char_count_limit(&mut self, char_count: NonZeroUsize) {
+        sealed::Sealed::push_char_limit(self, char_count);
+    }
 }
 
 mod sealed {
@@ -826,6 +865,25 @@ mod sealed {
         fn push_undo(&mut self);
         fn push_ring(&mut self);
         fn push_invoke(&mut self, name: String, count: i32);
+        fn push_queue_input(&mut self, bytes: Vec<u8>);
+        fn push_set_message(&mut self, text: String);
+        fn push_clear_message(&mut self);
+        fn push_message(&mut self, text: String);
+        fn push_clear_visible(&mut self);
+        fn push_on_new_line(&mut self);
+        fn push_force_display(&mut self);
+        fn push_crlf(&mut self);
+        fn push_prompt(&mut self, prompt: crate::prompt::Prompt);
+        fn push_screen_size(&mut self, size: crate::terminal::TerminalSize);
+        fn push_byte_limit(&mut self, limit: std::num::NonZeroUsize);
+        fn push_char_limit(&mut self, limit: std::num::NonZeroUsize);
+        fn event_interval_value(&self) -> Option<Option<std::time::Duration>>;
+        fn set_event_interval_value(
+            &mut self,
+            interval: Option<std::time::Duration>,
+        ) -> Option<std::time::Duration>;
+        fn screen_size_value(&self) -> crate::terminal::TerminalSize;
+        fn saved_prompt_value(&self) -> crate::prompt::SavedPrompt;
     }
 }
 
@@ -868,6 +926,79 @@ impl sealed::Sealed for CommandEditor<'_> {
         self.operations.push(CommandOperation::Shared(
             HookOperation::InvokeNamedCommand { name, count },
         ));
+    }
+
+    fn push_queue_input(&mut self, bytes: Vec<u8>) {
+        self.operations.push(CommandOperation::QueueInput(bytes));
+    }
+
+    fn push_set_message(&mut self, text: String) {
+        self.operations.push(CommandOperation::SetMessage(text));
+    }
+
+    fn push_clear_message(&mut self) {
+        self.operations.push(CommandOperation::ClearMessage);
+    }
+
+    fn push_message(&mut self, text: String) {
+        self.operations.push(CommandOperation::Message(text));
+    }
+
+    fn push_clear_visible(&mut self) {
+        self.operations.push(CommandOperation::Display(
+            DisplayOperation::ClearVisibleLine,
+        ));
+    }
+
+    fn push_on_new_line(&mut self) {
+        self.operations
+            .push(CommandOperation::Display(DisplayOperation::OnNewLine));
+    }
+
+    fn push_force_display(&mut self) {
+        self.operations.push(CommandOperation::Display(
+            DisplayOperation::ForceDisplayUpdate,
+        ));
+    }
+
+    fn push_crlf(&mut self) {
+        self.operations
+            .push(CommandOperation::Display(DisplayOperation::Crlf));
+    }
+
+    fn push_prompt(&mut self, prompt: Prompt) {
+        self.operations.push(CommandOperation::SetPrompt(prompt));
+    }
+
+    fn push_screen_size(&mut self, size: TerminalSize) {
+        self.screen_size = size;
+        self.operations.push(CommandOperation::SetScreenSize(size));
+    }
+
+    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
+        self.operations
+            .push(CommandOperation::SetExactByteCountLimit(limit));
+    }
+
+    fn push_char_limit(&mut self, limit: NonZeroUsize) {
+        self.operations
+            .push(CommandOperation::SetExactCharCountLimit(limit));
+    }
+
+    fn event_interval_value(&self) -> Option<Option<Duration>> {
+        self.event_interval
+    }
+
+    fn set_event_interval_value(&mut self, interval: Option<Duration>) -> Option<Duration> {
+        self.event_interval.replace(interval).flatten()
+    }
+
+    fn screen_size_value(&self) -> TerminalSize {
+        self.screen_size
+    }
+
+    fn saved_prompt_value(&self) -> SavedPrompt {
+        self.saved_prompt.clone()
     }
 }
 
@@ -945,6 +1076,81 @@ impl sealed::Sealed for HookEditor<'_> {
             HookOperation::InvokeNamedCommand { name, count },
         ));
     }
+
+    fn push_queue_input(&mut self, bytes: Vec<u8>) {
+        self.input.push(bytes);
+    }
+
+    fn push_set_message(&mut self, text: String) {
+        self.operations
+            .push(StartupOperation::Message(Some(Prompt::new(text))));
+    }
+
+    fn push_clear_message(&mut self) {
+        self.operations.push(StartupOperation::Message(None));
+    }
+
+    fn push_message(&mut self, text: String) {
+        self.operations
+            .push(StartupOperation::Display(DisplayOperation::Message(text)));
+    }
+
+    fn push_clear_visible(&mut self) {
+        self.operations.push(StartupOperation::Display(
+            DisplayOperation::ClearVisibleLine,
+        ));
+    }
+
+    fn push_on_new_line(&mut self) {
+        self.operations
+            .push(StartupOperation::Display(DisplayOperation::OnNewLine));
+    }
+
+    fn push_force_display(&mut self) {
+        self.operations.push(StartupOperation::Display(
+            DisplayOperation::ForceDisplayUpdate,
+        ));
+    }
+
+    fn push_crlf(&mut self) {
+        self.operations
+            .push(StartupOperation::Display(DisplayOperation::Crlf));
+    }
+
+    fn push_prompt(&mut self, prompt: Prompt) {
+        self.operations.push(StartupOperation::Prompt(prompt));
+    }
+
+    fn push_screen_size(&mut self, size: TerminalSize) {
+        self.screen_size = size;
+        self.operations.push(StartupOperation::SetScreenSize(size));
+    }
+
+    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
+        self.operations
+            .push(StartupOperation::SetExactByteCountLimit(limit));
+    }
+
+    fn push_char_limit(&mut self, limit: NonZeroUsize) {
+        self.operations
+            .push(StartupOperation::SetExactCharCountLimit(limit));
+    }
+
+    fn event_interval_value(&self) -> Option<Option<Duration>> {
+        self.event_interval
+    }
+
+    fn set_event_interval_value(&mut self, interval: Option<Duration>) -> Option<Duration> {
+        self.event_interval.replace(interval).flatten()
+    }
+
+    fn screen_size_value(&self) -> TerminalSize {
+        self.screen_size
+    }
+
+    fn saved_prompt_value(&self) -> SavedPrompt {
+        SavedPrompt::capture(&self.state.prompt)
+    }
 }
 
 impl<'a> HookAccess<'a> for HookEditor<'a> {
@@ -1009,6 +1215,70 @@ impl sealed::Sealed for StartupEditor<'_> {
     fn push_invoke(&mut self, name: String, count: i32) {
         self.shared.push_invoke(name, count);
     }
+
+    fn push_queue_input(&mut self, bytes: Vec<u8>) {
+        self.shared.push_queue_input(bytes);
+    }
+
+    fn push_set_message(&mut self, text: String) {
+        self.shared.push_set_message(text);
+    }
+
+    fn push_clear_message(&mut self) {
+        self.shared.push_clear_message();
+    }
+
+    fn push_message(&mut self, text: String) {
+        self.shared.push_message(text);
+    }
+
+    fn push_clear_visible(&mut self) {
+        self.shared.push_clear_visible();
+    }
+
+    fn push_on_new_line(&mut self) {
+        self.shared.push_on_new_line();
+    }
+
+    fn push_force_display(&mut self) {
+        self.shared.push_force_display();
+    }
+
+    fn push_crlf(&mut self) {
+        self.shared.push_crlf();
+    }
+
+    fn push_prompt(&mut self, prompt: Prompt) {
+        self.shared.push_prompt(prompt);
+    }
+
+    fn push_screen_size(&mut self, size: TerminalSize) {
+        self.shared.push_screen_size(size);
+    }
+
+    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
+        self.shared.push_byte_limit(limit);
+    }
+
+    fn push_char_limit(&mut self, limit: NonZeroUsize) {
+        self.shared.push_char_limit(limit);
+    }
+
+    fn event_interval_value(&self) -> Option<Option<Duration>> {
+        self.shared.event_interval_value()
+    }
+
+    fn set_event_interval_value(&mut self, interval: Option<Duration>) -> Option<Duration> {
+        self.shared.set_event_interval_value(interval)
+    }
+
+    fn screen_size_value(&self) -> TerminalSize {
+        self.shared.screen_size_value()
+    }
+
+    fn saved_prompt_value(&self) -> SavedPrompt {
+        self.shared.saved_prompt_value()
+    }
 }
 
 impl<'a> HookAccess<'a> for StartupEditor<'a> {
@@ -1072,6 +1342,70 @@ impl sealed::Sealed for EventEditor<'_> {
 
     fn push_invoke(&mut self, name: String, count: i32) {
         self.startup.push_invoke(name, count);
+    }
+
+    fn push_queue_input(&mut self, bytes: Vec<u8>) {
+        self.startup.push_queue_input(bytes);
+    }
+
+    fn push_set_message(&mut self, text: String) {
+        self.startup.push_set_message(text);
+    }
+
+    fn push_clear_message(&mut self) {
+        self.startup.push_clear_message();
+    }
+
+    fn push_message(&mut self, text: String) {
+        self.startup.push_message(text);
+    }
+
+    fn push_clear_visible(&mut self) {
+        self.startup.push_clear_visible();
+    }
+
+    fn push_on_new_line(&mut self) {
+        self.startup.push_on_new_line();
+    }
+
+    fn push_force_display(&mut self) {
+        self.startup.push_force_display();
+    }
+
+    fn push_crlf(&mut self) {
+        self.startup.push_crlf();
+    }
+
+    fn push_prompt(&mut self, prompt: Prompt) {
+        self.startup.push_prompt(prompt);
+    }
+
+    fn push_screen_size(&mut self, size: TerminalSize) {
+        self.startup.push_screen_size(size);
+    }
+
+    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
+        self.startup.push_byte_limit(limit);
+    }
+
+    fn push_char_limit(&mut self, limit: NonZeroUsize) {
+        self.startup.push_char_limit(limit);
+    }
+
+    fn event_interval_value(&self) -> Option<Option<Duration>> {
+        self.startup.event_interval_value()
+    }
+
+    fn set_event_interval_value(&mut self, interval: Option<Duration>) -> Option<Duration> {
+        self.startup.set_event_interval_value(interval)
+    }
+
+    fn screen_size_value(&self) -> TerminalSize {
+        self.startup.screen_size_value()
+    }
+
+    fn saved_prompt_value(&self) -> SavedPrompt {
+        self.startup.saved_prompt_value()
     }
 }
 
@@ -1211,21 +1545,6 @@ pub struct HookEditor<'a> {
 }
 
 impl<'a> HookEditor<'a> {
-    /// Current idle interval, or `None` when disabled or not yet initialized.
-    pub fn event_hook_interval(&self) -> Option<Duration> {
-        self.event_interval.flatten()
-    }
-
-    /// Replace this read's idle interval and return its previous value.
-    /// `None` disables ticks. Zero polls for ready input without sleeping and
-    /// can busy-loop in blocking reads. Startup calls override the initial
-    /// [`Hooks::event_hook_interval`], even when explicitly disabling ticks.
-    /// During an idle callback the new interval starts on return; other
-    /// changes take effect when the driver next schedules idle work.
-    pub fn set_event_hook_interval(&mut self, interval: Option<Duration>) -> Option<Duration> {
-        self.event_interval.replace(interval).flatten()
-    }
-
     /// Borrow the draft and dispatch state as they were on entry to this hook.
     /// Queued edits are not visible until the hook returns: [`Hooks::pre_input`]
     /// sees edits made by [`Hooks::pre_prompt`]. The line is raw bytes, not
@@ -1260,15 +1579,6 @@ impl<'a> HookEditor<'a> {
         self.runtime_mut()
     }
 
-    /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
-    /// A completion dialog can consume answers before startup finishes.
-    /// Acceptance or read expiry leaves unconsumed bytes for the next read. Empty slices do nothing.
-    /// Queue raw input bytes at this point in the operation sequence.
-    ///
-    /// The editor processes them as ordinary input, after already-buffered
-    /// bytes (including the rest of the current batch) and before requesting
-    /// more terminal input. Bytes still queued when the line is accepted are
-    /// available to the next read. An empty slice does nothing.
     /// Whether this hook invocation has queued an explicit draft edit.
     ///
     /// Live reads run one hook batch per step and decide from the replay
@@ -1281,140 +1591,6 @@ impl<'a> HookEditor<'a> {
         self.operations.iter().any(|operation| {
             matches!(operation, StartupOperation::Shared(operation) if operation.is_explicit_edit())
         })
-    }
-
-    /// Append raw input after buffered input, as in [`CommandEditor::queue_input`].
-    /// A completion dialog can consume answers before startup finishes.
-    /// Acceptance or read expiry leaves unconsumed bytes for the next read. Empty slices do nothing.
-    pub fn queue_input(&mut self, bytes: &[u8]) {
-        if !bytes.is_empty() {
-            self.input.push(bytes.to_vec());
-        }
-    }
-
-    /// Queue clearing the visible edit rows without changing the draft.
-    pub fn clear_visible_line(&mut self) {
-        self.operations.push(StartupOperation::Display(
-            DisplayOperation::ClearVisibleLine,
-        ));
-    }
-
-    /// Forget the rendered frame without writing output.
-    pub fn on_new_line(&mut self) {
-        self.operations
-            .push(StartupOperation::Display(DisplayOperation::OnNewLine));
-    }
-
-    /// Queue a redraw through the configured renderer at this point in the
-    /// operation sequence. Later changes and the initial startup render can
-    /// draw again. Completion confirmation and paging retain the display.
-    pub fn force_display_update(&mut self) {
-        self.operations.push(StartupOperation::Display(
-            DisplayOperation::ForceDisplayUpdate,
-        ));
-    }
-
-    /// Raw screen dimensions governing the active read, in backend cells.
-    ///
-    /// This is the size at hook entry overlaid with sizes queued through
-    /// [`Self::set_screen_size`] so far in this hook, so a resize reads back
-    /// immediately. Rendering normalizes zero dimensions and the wrap policy
-    /// internally. This is the `rl_get_screen_size` outcome.
-    /// [`StartupEditor`] and [`EventEditor`] inherit this through dereference.
-    pub fn screen_size(&self) -> TerminalSize {
-        self.screen_size
-    }
-
-    /// Queue a screen-size change for the active read, applied in order with
-    /// the other queued operations.
-    ///
-    /// Before the first display (`pre_prompt`/`pre_input`) the replay only
-    /// records the raw size so the stage's normal first display renders once
-    /// at the new geometry; later stages clear the current frame, record the
-    /// size, and redraw at the new geometry. Later rendering (including a
-    /// queued [`Self::force_display_update`] and continued typing) uses the
-    /// new size for this read and later reads. This is the `rl_set_screen_size`
-    /// outcome.
-    /// [`StartupEditor`] and [`EventEditor`] inherit this through dereference.
-    pub fn set_screen_size(&mut self, size: TerminalSize) {
-        self.screen_size = size;
-        self.operations.push(StartupOperation::SetScreenSize(size));
-    }
-
-    /// Queue CRLF and start a fresh display frame without editing the draft.
-    pub fn crlf(&mut self) {
-        self.operations
-            .push(StartupOperation::Display(DisplayOperation::Crlf));
-    }
-
-    /// Replace the prompt for the next render in [`Hooks::pre_prompt`].
-    /// In [`Hooks::pre_input`], the replacement appears with an edit or message change
-    /// or on the next normal redraw. Input, idle, timeout and signal replacements request redisplay immediately.
-    pub fn set_prompt(&mut self, prompt: Prompt) {
-        self.operations.push(StartupOperation::Prompt(prompt));
-    }
-
-    /// Queue temporary feedback in place of the prompt, without editing the line.
-    /// Only the final change since the last forced redraw requests redisplay, even in
-    /// [`Hooks::pre_input`]. Search and completion prompts take precedence.
-    pub fn set_message(&mut self, text: &str) {
-        self.operations
-            .push(StartupOperation::Message(Some(Prompt::new(text))));
-    }
-
-    /// Remove the message to reveal the current application prompt. Clearing
-    /// an absent message does not trigger redisplay.
-    pub fn clear_message(&mut self) {
-        self.operations.push(StartupOperation::Message(None));
-    }
-
-    /// Write a message below the rendered line and let the editor redisplay
-    /// the line, as in [`CommandEditor::message`]. The editor appends a
-    /// newline; use `\r\n` for internal line breaks and omit cursor-moving
-    /// controls and the final newline. While a completion confirmation or
-    /// paging owns the screen the message is not written.
-    pub fn message(&mut self, text: &str) {
-        self.operations
-            .push(StartupOperation::Display(DisplayOperation::Message(
-                text.to_owned(),
-            )));
-    }
-
-    /// Save the application prompt at hook entry, ignoring queued replacements.
-    /// The owned token can be kept for a later startup, input, idle, timeout or signal hook.
-    pub fn save_prompt(&self) -> SavedPrompt {
-        SavedPrompt::capture(&self.state.prompt)
-    }
-
-    /// Queue only the saved application prompt, with the same redraw timing as
-    /// [`Self::set_prompt`]. Each redraw uses the latest queued prompt.
-    pub fn restore_prompt(&mut self, prompt: SavedPrompt) {
-        self.set_prompt(prompt.into_prompt());
-    }
-
-    /// Replace the active read's per-read raw-byte cutoff.
-    ///
-    /// The operation applies in queue order, after the hook returns and
-    /// before new input is consumed, with the same exact bytewise semantics
-    /// as [`CommandEditor::set_exact_byte_count_limit`]: the editor checks
-    /// the new limit after queued operations and any suspended requested-key
-    /// or paged-completion continuation finish.
-    pub fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
-        self.operations
-            .push(StartupOperation::SetExactByteCountLimit(byte_count));
-    }
-
-    /// Replace the active read's per-read character cutoff.
-    ///
-    /// The operation applies in queue order, after the hook returns and
-    /// before new input is consumed, with the same exact characterwise
-    /// semantics as [`CommandEditor::set_exact_char_count_limit`]: the
-    /// counting unit is characters of the line buffer and the editor checks
-    /// the new limit after queued operations and any suspended requested-key
-    /// or paged-completion continuation finish.
-    pub fn set_exact_char_count_limit(&mut self, char_count: NonZeroUsize) {
-        self.operations
-            .push(StartupOperation::SetExactCharCountLimit(char_count));
     }
 }
 
@@ -1584,8 +1760,7 @@ pub trait Hooks {
     /// Returns the idle callback interval for this read. Sampled once when
     /// startup finishes or pauses for completion input, even for nested reads.
     /// `None` (the default) adds no wakeups. Zero polls without sleeping.
-    /// [`HookEditor::set_event_hook_interval`] and
-    /// [`CommandEditor::set_event_hook_interval`] override this initial value.
+    /// [`HookAccess::set_event_hook_interval`] overrides this initial value.
     fn event_hook_interval(&self) -> Option<Duration> {
         None
     }

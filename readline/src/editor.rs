@@ -515,8 +515,7 @@ where
     /// A later read processes them as ordinary input, after buffered input and
     /// before requesting more terminal input. An empty slice does nothing.
     /// This method performs no terminal I/O. In hooks, use
-    /// [`crate::HookEditor::queue_input`] or
-    /// [`CommandEditor::queue_input`](crate::CommandEditor::queue_input).
+    /// [`crate::HookAccess::queue_input`].
     pub fn queue_input(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;

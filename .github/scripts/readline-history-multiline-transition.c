@@ -219,6 +219,106 @@ int main(int argc, char **argv) {
     report("s8b-read", 0);
     entries("s8b", 1);
 
+    /* M-series: strict multiline transition trigger/order matrix (appended;
+       S1-S8b above untouched). ml0 in {-1,0,1}, wt in {0,1}, cc in {'#','!',0}.
+       F1 plain; F2 leading-stamped (matching marker, cc=0 uses '#'); F3 late
+       stamped (matching); F4 plain-first plus stamped (both marker variants);
+       F5 stamped-only (both variants under cc=0). Reads: full read_history
+       plus range (0,9) and (1,9) on F2. */
+    {
+        char m1[4096], m2h[4096], m2b[4096], m3h[4096], m3b[4096];
+        char m4h[4096], m4b[4096], m5h[4096], m5b[4096];
+        if (join(m1, sizeof(m1), "m1") || join(m2h, sizeof(m2h), "m2h") ||
+            join(m2b, sizeof(m2b), "m2b") || join(m3h, sizeof(m3h), "m3h") ||
+            join(m3b, sizeof(m3b), "m3b") || join(m4h, sizeof(m4h), "m4h") ||
+            join(m4b, sizeof(m4b), "m4b") || join(m5h, sizeof(m5h), "m5h") ||
+            join(m5b, sizeof(m5b), "m5b"))
+            return EXIT_FAILURE;
+        static const int m_ml[] = {-1, 0, 1};
+        static const int m_wt[] = {0, 1};
+        static const int m_cc[] = {'#', '!', 0};
+        static const char *const m_ccname[] = {"H", "B", "Z"};
+        for (int ci = 0; ci < 3; ci++) {
+            for (int mi = 0; mi < 3; mi++) {
+                for (int wi = 0; wi < 2; wi++) {
+                    int ml0 = m_ml[mi], wt = m_wt[wi], cc = m_cc[ci];
+                    const char *cn = m_ccname[ci];
+                    const char *mltok = ml0 == -1 ? "N1" : (ml0 == 0 ? "0" : "1");
+                    struct {
+                        const char *path;
+                        const char *file;
+                        const char *read;
+                        int from;
+                        int to;
+                        int range;
+                    } cases[11];
+                    int ncases = 0;
+#define M_CASE(p, f, r, fr, t, rg) \
+    do { \
+        cases[ncases].path = (p); \
+        cases[ncases].file = (f); \
+        cases[ncases].read = (r); \
+        cases[ncases].from = (fr); \
+        cases[ncases].to = (t); \
+        cases[ncases].range = (rg); \
+        ncases++; \
+    } while (0)
+                    if (ci == 0) {
+                        M_CASE(m1, "F1", "full", 0, 0, 0);
+                        M_CASE(m2h, "F2", "full", 0, 0, 0);
+                        M_CASE(m2h, "F2", "r09", 0, 9, 1);
+                        M_CASE(m2h, "F2", "r19", 1, 9, 1);
+                        M_CASE(m3h, "F3", "full", 0, 0, 0);
+                        M_CASE(m4h, "F4H", "full", 0, 0, 0);
+                        M_CASE(m4b, "F4B", "full", 0, 0, 0);
+                        M_CASE(m5h, "F5", "full", 0, 0, 0);
+                    } else if (ci == 1) {
+                        M_CASE(m1, "F1", "full", 0, 0, 0);
+                        M_CASE(m2b, "F2", "full", 0, 0, 0);
+                        M_CASE(m2b, "F2", "r09", 0, 9, 1);
+                        M_CASE(m2b, "F2", "r19", 1, 9, 1);
+                        M_CASE(m3b, "F3", "full", 0, 0, 0);
+                        M_CASE(m4b, "F4B", "full", 0, 0, 0);
+                        M_CASE(m4h, "F4H", "full", 0, 0, 0);
+                        M_CASE(m5b, "F5", "full", 0, 0, 0);
+                    } else {
+                        M_CASE(m1, "F1", "full", 0, 0, 0);
+                        M_CASE(m2h, "F2", "full", 0, 0, 0);
+                        M_CASE(m2h, "F2", "r09", 0, 9, 1);
+                        M_CASE(m2h, "F2", "r19", 1, 9, 1);
+                        M_CASE(m2b, "F2B", "full", 0, 0, 0);
+                        M_CASE(m3h, "F3", "full", 0, 0, 0);
+                        M_CASE(m3b, "F3B", "full", 0, 0, 0);
+                        M_CASE(m4h, "F4H", "full", 0, 0, 0);
+                        M_CASE(m4b, "F4B", "full", 0, 0, 0);
+                        M_CASE(m5h, "F5H", "full", 0, 0, 0);
+                        M_CASE(m5b, "F5B", "full", 0, 0, 0);
+                    }
+#undef M_CASE
+                    for (int k = 0; k < ncases; k++) {
+                        char id[96];
+                        if (snprintf(id, sizeof(id), "m%s-%s-w%d-%s-%s", cn, mltok, wt,
+                                     cases[k].file, cases[k].read) >= (int)sizeof(id))
+                            return EXIT_FAILURE;
+                        clear_history();
+                        history_multiline_entries = ml0;
+                        history_write_timestamps = wt;
+                        history_comment_char = (char)cc;
+                        int status = cases[k].range ?
+                            read_history_range(cases[k].path, cases[k].from, cases[k].to) :
+                            read_history(cases[k].path);
+                        if (status)
+                            return EXIT_FAILURE;
+                        fprintf(stderr, "[%s ml0=%d wt=%d cc=%d file=%s read=%s ml=%d len=%d status=%d]\n",
+                                id, ml0, wt, cc, cases[k].file, cases[k].read,
+                                history_multiline_entries, history_length, status);
+                        entries(id, 1);
+                    }
+                }
+            }
+        }
+    }
+
     fputs("[done]", stderr);
     return EXIT_SUCCESS;
 }

@@ -1,6 +1,7 @@
 use super::{
-    History, HistoryAppendOptions, HistoryEntry, HistoryHomeUnsetPolicy, HistoryMultiline,
-    HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryWriteOptions,
+    HISTORY_FILE_VERSION_CURRENT, History, HistoryAppendOptions, HistoryEntry,
+    HistoryHomeUnsetPolicy, HistoryMultiline, HistoryNulPolicy, HistoryRangePolicy,
+    HistoryReadOptions, HistoryWriteOptions,
 };
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -245,6 +246,7 @@ impl History {
             history.import_records(read_history_records(file, options)?, None);
         }
         history.file_loaded_len = history.entries.len();
+        history.file_version = HISTORY_FILE_VERSION_CURRENT;
         Ok(history)
     }
 
@@ -314,6 +316,7 @@ impl History {
         let mut history = Self::new();
         history.import_records(read_history_range_records(file, from, to, options)?, None);
         history.file_loaded_len = history.entries.len();
+        history.file_version = HISTORY_FILE_VERSION_CURRENT;
         Ok(history)
     }
 
@@ -434,6 +437,7 @@ impl History {
             .saturating_add(omitted_event_evictions);
         self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
         self.file_loaded_len = self.entries.len();
+        self.file_version = HISTORY_FILE_VERSION_CURRENT;
         Ok(())
     }
 
@@ -504,6 +508,7 @@ impl History {
             max_entries,
         );
         self.file_loaded_len = self.entries.len();
+        self.file_version = HISTORY_FILE_VERSION_CURRENT;
         Ok(())
     }
 

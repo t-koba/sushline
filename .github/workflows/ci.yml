@@ -208,6 +208,8 @@ jobs:
         run: python3 .github/scripts/readline-insert-text.py
       - name: Measure rl_ding and rl_do_undo against the pinned release
         run: python3 .github/scripts/readline-ding-undo.py
+      - name: Measure history_file_version against the pinned release
+        run: python3 .github/scripts/readline-history-file-version.py
       - name: Measure the read-deadline timeout hook draft outcome against the pinned release
         run: python3 .github/scripts/readline-timeout-hook-draft.py
       - name: Measure in-read screen-size changes against the pinned release

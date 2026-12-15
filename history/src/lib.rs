@@ -14,6 +14,16 @@ use std::num::NonZeroUsize;
 /// Default marker for history timestamp records.
 const DEFAULT_TIMESTAMP_MARKER: u8 = b'#';
 
+/// History-file format version recorded on [`History`].
+///
+/// Pinned GNU History 8.3-p6 keeps its process-global `history_file_version`
+/// at this value before any read and after plain, timestamped, and range
+/// reads, timestamped writes, and clears (see
+/// `.github/scripts/readline-history-file-version.py`); no observed operation
+/// derives another value from file contents. Sushline records the same value
+/// on its per-[`History`] field instead of process-global state.
+const HISTORY_FILE_VERSION_CURRENT: i32 = 1;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// HistoryEntry.
 pub struct HistoryEntry {
@@ -405,7 +415,7 @@ pub struct HistorySearchMatch {
     pub line_bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 /// History.
 ///
 /// Stifling, removal and state restoration can retain an offset beyond the list. In
@@ -428,6 +438,30 @@ pub struct History {
     pending_edit_restore: bool,
     front_trims: usize,
     clear_generation: usize,
+    // Format version recorded by the last successful file read or load. GNU
+    // keeps this as process-global state; the per-History field is the Rust
+    // equivalent (see HISTORY_FILE_VERSION_CURRENT).
+    file_version: i32,
+}
+
+impl Default for History {
+    /// Empty history carrying the current file-format version, matching GNU's
+    /// initial `history_file_version` before any read.
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            search_masks: Vec::new(),
+            cursor: None,
+            current_edit: Vec::new(),
+            event_base_offset: 0,
+            max_entries: None,
+            file_loaded_len: 0,
+            pending_edit_restore: false,
+            front_trims: 0,
+            clear_generation: 0,
+            file_version: HISTORY_FILE_VERSION_CURRENT,
+        }
+    }
 }
 
 impl History {
@@ -1308,6 +1342,20 @@ impl History {
     /// that number cannot be represented by `usize`.
     pub fn event_base(&self) -> Option<usize> {
         self.event_base_offset.checked_add(1)
+    }
+
+    /// History-file format version.
+    ///
+    /// Pinned GNU History 8.3-p6 reports `history_file_version == 1` before
+    /// any read and after plain, timestamped, and range reads, timestamped
+    /// writes, and clears (see
+    /// `.github/scripts/readline-history-file-version.py`); it never derives
+    /// the value from file contents. Every successful read or load records
+    /// the same value here, and a failed read or load leaves it unchanged.
+    /// GNU keeps this as mutable process-global state; the per-`History`
+    /// field is the Rust equivalent.
+    pub fn file_version(&self) -> i32 {
+        self.file_version
     }
 
     /// Get 1 based entry by resident ordinal.

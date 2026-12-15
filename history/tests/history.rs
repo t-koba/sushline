@@ -2641,6 +2641,52 @@ fn custom_marker_assigns_generated_timestamps_to_plain_commands() {
 }
 
 #[test]
+fn file_version_matches_the_pinned_gnu_constant() {
+    // Pinned GNU History 8.3-p6 reports `history_file_version == 1` before
+    // any read and after plain, timestamped, and range reads, timestamped
+    // writes, and clears (see
+    // `.github/scripts/readline-history-file-version.py`); the value never
+    // derives from file contents. Sushline records the same value per
+    // `History` on every successful read or load.
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("plain");
+    let stamped = dir.path().join("stamped");
+    fs::write(&plain, b"alpha\nbeta\n").unwrap();
+    fs::write(&stamped, b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n").unwrap();
+
+    assert_eq!(History::new().file_version(), 1);
+    assert_eq!(History::default().file_version(), 1);
+
+    let history = History::read_file(&plain).unwrap();
+    assert_eq!(history.file_version(), 1);
+    let history = History::read_file(&stamped).unwrap();
+    assert_eq!(history.file_version(), 1);
+    let options = HistoryReadOptions {
+        timestamp_marker: Some(b'#'),
+        ..Default::default()
+    };
+    let history = History::read_file_with_options(&stamped, options).unwrap();
+    assert_eq!(history.file_version(), 1);
+    let history = History::read_file_range(&stamped, 0, Some(2)).unwrap();
+    assert_eq!(history.file_version(), 1);
+
+    let mut history = History::new();
+    history.load_file(&plain, None).unwrap();
+    assert_eq!(history.file_version(), 1);
+    history.load_file_range(&stamped, 0, Some(2), None).unwrap();
+    assert_eq!(history.file_version(), 1);
+
+    // Clearing keeps the recorded version, as in the pinned probe.
+    history.clear();
+    assert_eq!(history.file_version(), 1);
+
+    // A failed load leaves the recorded version unchanged.
+    let missing = history.load_file(dir.path().join("missing"), None);
+    assert!(missing.is_err());
+    assert_eq!(history.file_version(), 1);
+}
+
+#[test]
 fn explicit_hash_marker_recognizes_records_after_a_plain_first_line() {
     // Guarded GNU History 8.3 patch-level-6 observation for the exact
     // `plain-first\n#1700000000\nhash-later\n` fixture: with

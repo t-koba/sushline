@@ -454,8 +454,14 @@ where
                     defer_byte_count_auto_accept = true;
                 }
                 CommandOperation::SetScreenSize(size) => {
-                    self.update_read_screen_size(state, Some(size))?;
-                    posted_message = posted_message && !Self::frame_redrawn_before_message(state);
+                    // Hook-staged geometry never repaints: record the size
+                    // (the hook already reads it back from its staged copy)
+                    // and leave the frame alone. The normal post-command
+                    // redisplay, an explicit forced update, or later typing
+                    // draws at the new geometry. Only host-driven resizes
+                    // repaint through the clear-and-redraw path.
+                    self.screen_size_override = Some(size);
+                    state.display.last_terminal_size = Some(size);
                 }
                 CommandOperation::ListCompletions(key) => {
                     self.list_completions(state, Some(&key), hooks)?;

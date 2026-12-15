@@ -439,9 +439,10 @@ impl ActiveReadConfiguration<'_> {
 /// configuration state, so the genuine moment distinctions stay exactly where
 /// they are: the per-type sealed staging preserves each stage's replay
 /// timing and backing (command dispatch redraws through the active
-/// host-session path while startup stages defer the first render, record
-/// screen sizes before first display, hold messages with completion/search
-/// precedence, and route queued input through the staged input queue).
+/// host-session path while startup stages defer the first render, every
+/// stage records screen sizes without repainting, messages are held with
+/// completion/search precedence, and queued input routes through the staged
+/// input queue).
 /// Callers use one bound and never duplicate helpers per moment.
 /// Moment-only operations stay on their editors: `snapshot` on [`HookEditor`]
 /// (visible on [`StartupEditor`]/[`EventEditor`] via dereference),
@@ -774,12 +775,10 @@ pub trait HookAccess<'a>: sealed::Sealed {
     /// Queue a screen-size change for the active read, applied in order with
     /// the other queued operations.
     ///
-    /// Before the first display the replay only records the raw size so the
-    /// stage's normal first display renders once at the new geometry; later
-    /// stages (including command dispatch) clear the current frame, record the
-    /// size, and redraw at the new geometry. Later rendering (including a
-    /// queued [`HookAccess::force_display_update`] and continued typing) uses
-    /// the new size for this read and later reads. This is the
+    /// The replay only records the raw size at every stage and never repaints:
+    /// the next render (the stage's normal display, a queued
+    /// [`HookAccess::force_display_update`], or continued typing) draws once
+    /// at the new geometry, and later reads keep the size. This is the
     /// `rl_set_screen_size` outcome.
     fn set_screen_size(&mut self, size: TerminalSize) {
         sealed::Sealed::push_screen_size(self, size);

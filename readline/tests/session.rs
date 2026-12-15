@@ -288,7 +288,7 @@ fn pre_prompt_set_screen_size_then_prompt_emits_only_final_prompt() {
     let mut editor = editor(24);
     let output = editor.terminal_mut().capture_output();
     let mut hooks = ResizePrompt;
-    let read = editor
+    let mut read = editor
         .start_read_line(Prompt::new("old> "), &mut hooks)
         .unwrap();
     let rendered = output.lock().unwrap().clone();
@@ -297,6 +297,20 @@ fn pre_prompt_set_screen_size_then_prompt_emits_only_final_prompt() {
         "pre-prompt resize painted the pre-hook prompt early: {rendered:?}"
     );
     assert_eq!(read.snapshot().unwrap().line, b"");
+    // `new> abcde` is 10 cells: one flat row at 80 columns, but exactly at
+    // the staged 10-column margin, so typing proves the staged size governs
+    // the read without any extra repaint.
+    assert_eq!(
+        read.feed(bytes(b"abcde"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let typed = output.lock().unwrap().clone();
+    assert_eq!(
+        &typed[rendered.len()..],
+        "new> abcde\r\n",
+        "typed line did not wrap at the staged width: {typed:?}"
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"abcde");
     drop(read);
 }
 
@@ -366,6 +380,230 @@ fn command_set_screen_size_resizes_the_active_read() {
         read.feed(bytes(b"\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"abcdefghijklmn".to_vec()))
     );
+}
+
+#[test]
+fn command_set_screen_size_alone_skips_the_extra_repaint() {
+    struct ResizeCommand {
+        resize: bool,
+        force: bool,
+        before: Cell<Option<(u16, u16)>>,
+        after: Cell<Option<(u16, u16)>>,
+    }
+
+    impl Hooks for ResizeCommand {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "resize");
+            let before = editor.screen_size();
+            self.before.set(Some((before.columns, before.rows)));
+            if self.resize {
+                editor.set_screen_size(readline::TerminalSize {
+                    columns: 17,
+                    rows: 9,
+                });
+            }
+            if self.force {
+                editor.force_display_update();
+            }
+            // The staged size reads back immediately within the same hook.
+            let after = editor.screen_size();
+            self.after.set(Some((after.columns, after.rows)));
+        }
+    }
+
+    // `s> abcdefghijklmn` is 17 cells: one flat row at 80 columns, but
+    // exactly at the staged 17-column margin, so the first render at the new
+    // geometry emits its wrap sequence where the 80-column render emits none.
+    for (resize, force, expected_after, expected_delta) in [
+        (false, false, (80, 24), "s> abcdefghijklmn"),
+        (true, false, (17, 9), "s> abcdefghijklmn\r\n"),
+        (
+            true,
+            true,
+            (17, 9),
+            "s> abcdefghijklmn\r\ns> abcdefghijklmn\r\n",
+        ),
+    ] {
+        let mut editor = editor(24);
+        editor
+            .bind_api()
+            .bind_application_command("\"\\C-g\"", "resize")
+            .unwrap();
+        let output = editor.terminal_mut().capture_output();
+        let mut hooks = ResizeCommand {
+            resize,
+            force,
+            before: Cell::new(None),
+            after: Cell::new(None),
+        };
+        let mut read = editor
+            .start_read_line(Prompt::new("s> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            read.feed(bytes(b"abcdefghijklmn"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        let before_resize = output.lock().unwrap().clone();
+        assert!(!before_resize.contains("\r\n"));
+        assert_eq!(
+            read.feed(bytes(b"\x07"), &mut hooks).unwrap(),
+            Poll::Pending
+        );
+        assert_eq!(hooks.before.get(), Some((80, 24)));
+        assert_eq!(hooks.after.get(), Some(expected_after));
+        // A resize alone repaints only through the normal post-command
+        // redisplay at the new geometry: one copy of the rewrapped line,
+        // exactly like the no-op command's single flat render. Only an
+        // explicit forced update draws a second time.
+        let after_command = output.lock().unwrap().clone();
+        assert_eq!(
+            after_command[before_resize.len()..],
+            *expected_delta,
+            "resize={resize} force={force}"
+        );
+        assert_eq!(read.snapshot().unwrap().line, b"abcdefghijklmn");
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"abcdefghijklmn".to_vec()))
+        );
+        drop(read);
+        if resize && !force {
+            // The staged size outlives the read: a later read still wraps at
+            // 17 columns even though the backend still reports 80x24.
+            let output = editor.terminal_mut().capture_output();
+            let mut hooks = ResizeCommand {
+                resize: false,
+                force: false,
+                before: Cell::new(None),
+                after: Cell::new(None),
+            };
+            let mut read = editor
+                .start_read_line(Prompt::new("s> "), &mut hooks)
+                .unwrap();
+            assert_eq!(
+                read.feed(bytes(b"abcdefghijklmn"), &mut hooks).unwrap(),
+                Poll::Pending
+            );
+            assert!(output.lock().unwrap().contains("\r\n"));
+            drop(read);
+        }
+    }
+}
+
+#[test]
+fn pre_input_set_message_with_screen_size_keeps_single_message_prompt() {
+    struct ResizeMessage {
+        message_first: bool,
+        before: Cell<Option<(u16, u16)>>,
+        after: Cell<Option<(u16, u16)>>,
+    }
+
+    impl Hooks for ResizeMessage {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            let before = editor.screen_size();
+            self.before.set(Some((before.columns, before.rows)));
+            if self.message_first {
+                editor.set_message("message");
+                editor.set_screen_size(readline::TerminalSize {
+                    columns: 17,
+                    rows: 9,
+                });
+            } else {
+                editor.set_screen_size(readline::TerminalSize {
+                    columns: 17,
+                    rows: 9,
+                });
+                editor.set_message("message");
+            }
+            let after = editor.screen_size();
+            self.after.set(Some((after.columns, after.rows)));
+        }
+    }
+
+    for message_first in [true, false] {
+        let mut editor = editor(24);
+        let output = editor.terminal_mut().capture_output();
+        let mut hooks = ResizeMessage {
+            message_first,
+            before: Cell::new(None),
+            after: Cell::new(None),
+        };
+        let mut read = editor
+            .start_read_line(Prompt::new("s> "), &mut hooks)
+            .unwrap();
+        assert_eq!(hooks.before.get(), Some((80, 24)));
+        assert_eq!(hooks.after.get(), Some((17, 9)));
+        // Either order leaves the queued message for the normal end-of-hook
+        // replay: one prompt plus the message, with no extra repaint and no
+        // swallowed message.
+        assert_eq!(
+            output.lock().unwrap().clone(),
+            "s> message",
+            "message_first={message_first}"
+        );
+        assert_eq!(read.snapshot().unwrap().line, b"");
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(Vec::new()))
+        );
+    }
+}
+
+#[test]
+fn event_hook_set_screen_size_alone_emits_nothing_until_typing() {
+    struct IdleResize {
+        before: Cell<Option<(u16, u16)>>,
+        after: Cell<Option<(u16, u16)>>,
+    }
+
+    impl Hooks for IdleResize {
+        fn event_hook_interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            let before = editor.screen_size();
+            self.before.set(Some((before.columns, before.rows)));
+            editor.set_screen_size(readline::TerminalSize {
+                columns: 17,
+                rows: 9,
+            });
+            let after = editor.screen_size();
+            self.after.set(Some((after.columns, after.rows)));
+        }
+    }
+
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = IdleResize {
+        before: Cell::new(None),
+        after: Cell::new(None),
+    };
+    let mut read = editor
+        .start_read_line(Prompt::new("s> "), &mut hooks)
+        .unwrap();
+    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
+    output.lock().unwrap().clear();
+    std::thread::sleep(read.next_timeout().unwrap());
+    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
+    assert_eq!(hooks.before.get(), Some((80, 24)));
+    assert_eq!(hooks.after.get(), Some((17, 9)));
+    // An idle resize stages the geometry without repainting: the poll emits
+    // no terminal bytes at all.
+    assert!(
+        output.lock().unwrap().is_empty(),
+        "idle resize repainted: {:?}",
+        output.lock().unwrap().clone()
+    );
+    // `s> abcdefghijklmn` is 17 cells, so continued typing proves the staged
+    // size governs the next redraw.
+    assert_eq!(
+        read.feed(bytes(b"cdefghijklmn"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(output.lock().unwrap().clone(), "s> abcdefghijklmn\r\n");
+    assert_eq!(read.snapshot().unwrap().line, b"abcdefghijklmn");
+    drop(read);
 }
 
 #[test]

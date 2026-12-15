@@ -726,25 +726,14 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     state.set_exact_char_count_limit(limit);
                 }
                 StartupOperation::SetScreenSize(size) => {
-                    if let Some(next) = frame.message.take() {
-                        state.display.message = next;
-                    }
-                    // Pre-display startup stages have no rendered frame yet:
-                    // record the geometry without painting so the stage's
-                    // normal first display renders once at the new size.
-                    // This mirrors the display-invalidation suppression
-                    // below; later stages keep the immediate repaint.
-                    if matches!(
-                        frame.stage,
-                        HookStage::PrePrompt { .. } | HookStage::PreInput
-                    ) {
-                        self.screen_size_override = Some(size);
-                        state.display.last_terminal_size = Some(size);
-                    } else {
-                        self.update_read_screen_size(state, Some(size))?;
-                        posted_message =
-                            posted_message && !Self::frame_redrawn_before_message(state);
-                    }
+                    // Hook-staged geometry never repaints at any stage:
+                    // record the size and leave any queued message for the
+                    // normal end-of-hook replay so the stage's next render
+                    // (or later typing, or an explicit forced update) draws
+                    // once at the new geometry. Only host-driven resizes
+                    // repaint through the clear-and-redraw path.
+                    self.screen_size_override = Some(size);
+                    state.display.last_terminal_size = Some(size);
                 }
                 StartupOperation::Shared(operation) => {
                     // A dispatched named command owns its follow-on state

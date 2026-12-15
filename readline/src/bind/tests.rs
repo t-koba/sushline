@@ -1380,3 +1380,20 @@ fn bind_f_in_file_set_keymap_still_switches_target() {
         in_emacs.output
     );
 }
+
+#[test]
+fn public_unbind_key_keeps_the_general_key_grammar() {
+    // The public unbind_key shares bind_application_command's key
+    // grammar (`C-a` names control-A); the rl_parse_keyseq grammar
+    // belongs only to the `bind -r` operand boundary.
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    api.bind_application_command("C-a", "cmd").unwrap();
+    assert!(api.unbind_key("C-a").unwrap());
+    assert_eq!(api.print(BindQuery::PrintApplicationCommandsReusable), "");
+
+    api.bind_application_command("C-a", "cmd").unwrap();
+    assert!(api.unbind_application_command("C-a").unwrap());
+    assert_eq!(api.print(BindQuery::PrintApplicationCommandsReusable), "");
+}

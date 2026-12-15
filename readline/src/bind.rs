@@ -457,7 +457,7 @@ impl<'a> BindApi<'a> {
             success = true;
         }
         for key in &remove_keys {
-            if let Err(err) = self.unbind_key(key).map(|_| ()) {
+            if let Err(err) = self.unbind_keyseq_operand(key).map(|_| ()) {
                 diagnostics.push(err);
             }
         }
@@ -583,9 +583,17 @@ impl<'a> BindApi<'a> {
 
     /// Unbind key.
     pub fn unbind_key(&mut self, key: &str) -> Result<bool, BindError> {
-        // `bind -r` parses like GNU `rl_parse_keyseq`: a double-quoted key
-        // or a bare escape sequence reads as escape sequences, while key
-        // names such as `C-a` stay literal bytes.
+        let seq = KeySequence::parse(key).map_err(BindError::from)?;
+        Ok(self.keymap.unbind_key(&self.target_map, &seq).is_some())
+    }
+
+    fn unbind_keyseq_operand(&mut self, key: &str) -> Result<bool, BindError> {
+        // The `bind -r` operand parses like GNU `rl_parse_keyseq`: a
+        // double-quoted key or a bare escape sequence reads as escape
+        // sequences, while key names such as `C-a` stay literal bytes.
+        // This grammar belongs to the builtin boundary only; the public
+        // unbind_key keeps the general key grammar it shares with
+        // bind_application_command.
         let seq = KeySequence::parse_keyseq(key).map_err(BindError::from)?;
         Ok(self.keymap.unbind_key(&self.target_map, &seq).is_some())
     }

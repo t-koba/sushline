@@ -1298,11 +1298,17 @@ return. `ReadLineSession::feed` and `poll` cover the C callback interface
 with editor-owned session cleanup; there is no separate `rl_callback_sigcleanup`.
 
 `Hooks::timeout_event_hook(TimeoutEvent::ReadDeadline, editor)` runs before
-final display cleanup. In a local GNU Readline 8.3 observation, the hook saw
-`draft` at point 4, inserted `!` to get `draf!t` at 5, and `readline` still
-returned NULL. Sushline queues that edit on `&mut HookEditor` and redraws
-on return; `snapshot()` retains the hook-entry values. The result stays
-`TimedOut`. Sushline also calls the hook for `TimeoutEvent::KeySequence`
+final display cleanup. The guarded GNU Readline 8.3 patchlevel 6 probe
+([C](.github/scripts/readline-timeout-hook-draft.c),
+[driver](.github/scripts/readline-timeout-hook-draft.py),
+[pinned build](.github/scripts/install-readline-oracle.sh)) with source
+SHA-256 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` measures the deadline moment with a draft present: the
+`rl_event_hook` fired by `rl_set_timeout` expiry saw `draft` at point 4,
+`rl_insert_text("!")` returned 1 leaving `draf!t` at point 5 (redisplayed
+before return), `readline` still returned NULL, and the next read began
+with an empty line at point 0. Sushline queues that edit on `&mut HookEditor`
+and redraws on return; `snapshot()` retains the hook-entry values. The
+result stays `TimedOut`. Sushline also calls the hook for `TimeoutEvent::KeySequence`
 with the pending prefix visible before fallback. This is a Rust extension;
 only `ReadDeadline` fires when both are due.
 `next_timeout` returns zero for pending macro replay, input, or events, otherwise the wait

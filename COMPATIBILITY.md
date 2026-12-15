@@ -974,13 +974,20 @@ a line after 2.5 s; and `rl_set_timeout(1, 0)`
 from `rl_startup_hook` likewise left the active `readline` live. Sushline
 matches this: persistent changes made from a bound command or any in-read hook
 only affect later reads, and nested reads sample the stored budget fresh at
-nested start while the suspended outer deadline keeps elapsing. In a local GNU
-8.3 probe, a 90 ms startup exceeded a 50 ms timeout. Remaining time reached zero
-and pre-input still ran. Ready terminal `x` LF timed out with an empty draft,
-but stuffing `x` LF in startup accepted `x` without a timeout notification. The blocking
+nested start while the suspended outer deadline keeps elapsing. The guarded
+GNU Readline 8.3 patchlevel 6 probe
+([C](.github/scripts/readline-timeout-startup-budget.c),
+[driver](.github/scripts/readline-timeout-startup-budget.py),
+[pinned build](.github/scripts/install-readline-oracle.sh)) with source SHA-256
+`fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` measures a 90 ms startup hook against a 50 ms `rl_set_timeout` budget,
+with elapsed times timestamped in the probe at deadline setup: pre-input still
+ran at 90 ms in every case. Ready terminal `x` LF fired
+`rl_timeout_event_hook` and `readline` returned NULL with an empty draft; the
+next read accepted the leftover `x`. Stuffing `x` LF inside the startup hook,
+and stuffing it before the read, each accepted `x` with no timeout
+notification. The blocking
 [regression test](readline/src/editor/tests/signals.rs) uses a controlled clock.
-GNU also accepted `x` LF stuffed before the read when startup exceeded the
-budget. Leading `Editor::queue_input` bytes and startup-hook input get this
+Leading `Editor::queue_input` bytes and startup-hook input get this
 exception, not buffered remainders, deferred terminal events, pending replay
 or input newly queued during dispatch.
 Both return `ReadlineResult::TimedOut` without accepting the line or adding it

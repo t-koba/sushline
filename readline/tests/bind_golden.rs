@@ -950,7 +950,7 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
         "vi-command",
     ] {
         let script = format!(
-            "bind -m {map} -u abort; bind -m {map} -q abort || :; bind -m {map} -P | grep '^abort '"
+            "bind -m {map} -u abort; bind -m {map} -q abort; bind -m {map} -P | grep '^abort '"
         );
         let bash = bash_oracle_command()
             .env("INPUTRC", "/dev/null")
@@ -969,7 +969,30 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
             assert!(outcome.success);
             assert!(outcome.diagnostics.is_empty());
         }
-        let mut rust = bind.apply_builtin_args(&["-m", map, "-q", "abort"]).output;
+        // Bash exits 1 for the unbound query, with the text on stdout
+        // and nothing on stderr; the status is not masked by `|| :`.
+        let bash_query = bash_oracle_command()
+            .env("INPUTRC", "/dev/null")
+            .args([
+                "--noprofile",
+                "--norc",
+                "-i",
+                "-c",
+                &format!("bind -m {map} -u abort; bind -m {map} -q abort"),
+            ])
+            .output()
+            .expect("bash bind oracle");
+        assert_eq!(bash_query.status.code(), Some(1), "{map}");
+        assert!(bash_query.stderr.is_empty(), "{map}");
+        assert_eq!(
+            String::from_utf8_lossy(&bash_query.stdout),
+            "abort is not bound to any keys.\n",
+            "{map}"
+        );
+        let query = bind.apply_builtin_args(&["-m", map, "-q", "abort"]);
+        assert!(!query.success, "{map}: unbound query must fail");
+        assert!(query.diagnostics.is_empty(), "{map}");
+        let mut rust = query.output;
         let printed = bind.apply_builtin_args(&["-m", map, "-P"]).output;
         rust.push_str(
             printed

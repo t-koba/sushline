@@ -1213,6 +1213,37 @@ fn bind_f_unreadable_file_halts_later_specs() {
 }
 
 #[test]
+fn bind_query_status_reflects_bindings() {
+    // Bash 5.3.0: -q on a bound function succeeds; after -u removes
+    // every binding the same query prints "is not bound to any keys."
+    // on stdout, reports no diagnostic, and fails; a later -X phase
+    // still overwrites that failure with success.
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let outcome = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(outcome.success);
+    assert!(outcome.diagnostics.is_empty());
+    assert!(
+        outcome.output.contains("can be invoked via"),
+        "{}",
+        outcome.output
+    );
+
+    let outcome = api.apply_builtin_args(&["-u", "abort"]);
+    assert!(outcome.success);
+    let outcome = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(!outcome.success);
+    assert!(outcome.diagnostics.is_empty());
+    assert_eq!(outcome.output, "abort is not bound to any keys.\n");
+
+    let outcome = api.apply_builtin_args(&["-q", "abort", "-X"]);
+    assert!(outcome.success);
+    assert!(outcome.output.contains("abort is not bound to any keys."));
+}
+
+#[test]
 fn bind_later_phases_overwrite_failed_query_status() {
     // Bash 5.3.0: a successful -r or -X phase overwrites an earlier
     // failed -q/-u status with success, while the diagnostic remains;

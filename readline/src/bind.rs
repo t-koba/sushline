@@ -417,8 +417,15 @@ impl<'a> BindApi<'a> {
                 });
                 success = false;
             } else {
+                // The query status comes from the same lookup as its
+                // stdout: a recognized function with no bindings prints
+                // "is not bound to any keys" and fails, like Bash.
+                let bound = !self
+                    .keymap
+                    .bindings_for_command_name_in_map(&self.target_map, &canonical)
+                    .is_empty();
                 output.push_str(&self.print(BindQuery::QueryFunction(name)));
-                success = true;
+                success = bound;
             }
         }
         for name in &unbind_commands {

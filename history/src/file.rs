@@ -1045,14 +1045,8 @@ impl History {
             if leading_unmarked && !self.entries.is_empty() {
                 let _ = first_timestamp;
                 if let Some(last) = self.entries.last_mut() {
-                    if last.line_bytes.is_empty() {
-                        last.line_bytes = first_line;
-                    } else if first_line.is_empty() {
-                        last.line_bytes.push(b'\n');
-                    } else {
-                        last.line_bytes.push(b'\n');
-                        last.line_bytes.extend_from_slice(&first_line);
-                    }
+                    last.line_bytes.push(b'\n');
+                    last.line_bytes.extend_from_slice(&first_line);
                 }
                 if let (Some(last), Some(mask)) =
                     (self.entries.last(), self.search_masks.last_mut())
@@ -2590,6 +2584,24 @@ mod tests {
             truncated.entries()[0].timestamp.as_deref(),
             Some(b"#5".as_slice())
         );
+    }
+
+    #[test]
+    fn empty_resident_joined_merge_keeps_leading_newline() {
+        // GNU `add_history("")` with `history_multiline_entries` set joins a
+        // following plain `x\ny` load as `"\nx\ny"`: the merge always
+        // appends `"\\n" + segment`, even when the resident entry is empty.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        fs::write(&path, b"x\ny\n").unwrap();
+        for cap in [None, Some(1)] {
+            let mut history = History::new();
+            history.push("");
+            history.set_multiline_entries(1);
+            history.load_file(&path, cap).unwrap();
+            assert_eq!(history.len(), 1);
+            assert_eq!(history.entries()[0].line_bytes, b"\nx\ny");
+        }
     }
 
     #[test]

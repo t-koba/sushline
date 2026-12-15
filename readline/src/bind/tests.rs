@@ -1389,7 +1389,10 @@ fn bind_f_without_m_installs_in_emacs_only() {
 }
 
 #[test]
-fn bind_f_in_file_set_keymap_still_switches_target() {
+fn bind_f_without_m_adopts_in_file_keymap_as_subsequent_target() {
+    // Without `-m`, the file's final `set keymap` becomes the
+    // invocation's subsequent target, matching Bash: a later plain
+    // `-q` queries the file's map, not the pre-invocation one.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("inputrc");
     std::fs::write(&path, "set keymap vi-insert\n\"\\C-x\\C-a\": abort\n").unwrap();
@@ -1404,12 +1407,139 @@ fn bind_f_in_file_set_keymap_still_switches_target() {
 
     let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
     assert!(in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
-    let in_emacs = api.apply_builtin_args(&["-q", "abort"]);
+    // The plain query now follows the file's selection into vi-insert.
+    let subsequent = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(subsequent.success);
+    assert_eq!(subsequent.output, in_vi.output);
+    // The pre-invocation map itself is untouched.
+    let in_emacs = api.apply_builtin_args(&["-m", "emacs", "-q", "abort"]);
     assert!(
         !in_emacs.output.contains("\\C-x\\C-a"),
         "{}",
         in_emacs.output
     );
+}
+
+/// Seed three maps with distinct `abort` keys so `-q abort` output
+/// identifies the queried map, then load a file that starts in the
+/// seeded map and selects `vi-command` mid-file.
+fn seed_third_map_abort_bindings(api: &mut BindApi) {
+    for (map, key) in [
+        ("emacs", "\"\\C-x\\C-a\": abort"),
+        ("vi-insert", "\"\\C-x\\C-b\": abort"),
+        ("vi-command", "\"\\C-x\\C-c\": abort"),
+    ] {
+        let outcome = api.apply_builtin_args(&["-m", map, key]);
+        assert!(outcome.success, "{map}");
+        assert!(outcome.diagnostics.is_empty(), "{map}");
+    }
+}
+
+fn write_third_map_inputrc(dir: &tempfile::TempDir) -> String {
+    let path = dir.path().join("inputrc");
+    std::fs::write(
+        &path,
+        "\"\\C-x\\C-d\": abort\nset keymap vi-command\n\"\\C-x\\C-e\": abort\n",
+    )
+    .unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn bind_f_with_m_keeps_later_phases_on_final_map_but_restores_target() {
+    // Start map A (emacs), `-m` target B (vi-insert), file selects C
+    // (vi-command). The in-invocation `-q` reports C's bindings, while
+    // the next plain `-q` is back on A.
+    let dir = tempfile::tempdir().unwrap();
+    let path_str = write_third_map_inputrc(&dir);
+
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    seed_third_map_abort_bindings(&mut api);
+
+    // The file's first binding lands in the seeded map B.
+    let outcome =
+        api.apply_builtin_args(&["-m", "vi-insert", "-f", path_str.as_str(), "-q", "abort"]);
+    assert!(outcome.success, "{:?}", outcome.diagnostics);
+    assert!(outcome.diagnostics.is_empty());
+    assert!(
+        outcome.output.contains("\\C-x\\C-c"),
+        "seeded C binding missing: {}",
+        outcome.output
+    );
+    assert!(
+        outcome.output.contains("\\C-x\\C-e"),
+        "file C binding missing: {}",
+        outcome.output
+    );
+    assert!(
+        !outcome.output.contains("\\C-x\\C-b"),
+        "seeded B binding leaked into C query: {}",
+        outcome.output
+    );
+    assert!(
+        !outcome.output.contains("\\C-x\\C-d"),
+        "seeded-map file binding leaked into C query: {}",
+        outcome.output
+    );
+
+    // After the invocation the target is back on A (emacs).
+    let after = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(after.success);
+    assert!(
+        after.output.contains("\\C-x\\C-a"),
+        "expected emacs target after -m invocation: {}",
+        after.output
+    );
+    assert!(
+        !after.output.contains("\\C-x\\C-e"),
+        "file C binding leaked past -m invocation: {}",
+        after.output
+    );
+}
+
+#[test]
+fn bind_f_without_m_keeps_later_phases_and_subsequent_target_on_final_map() {
+    // No `-m`: the file's first binding lands in A (emacs) and its
+    // final `set keymap vi-command` governs both the in-invocation
+    // `-q` and the subsequent plain `-q`.
+    let dir = tempfile::tempdir().unwrap();
+    let path_str = write_third_map_inputrc(&dir);
+
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    seed_third_map_abort_bindings(&mut api);
+
+    let outcome = api.apply_builtin_args(&["-f", path_str.as_str(), "-q", "abort"]);
+    assert!(outcome.success, "{:?}", outcome.diagnostics);
+    assert!(outcome.diagnostics.is_empty());
+    assert!(
+        outcome.output.contains("\\C-x\\C-c"),
+        "seeded C binding missing: {}",
+        outcome.output
+    );
+    assert!(
+        outcome.output.contains("\\C-x\\C-e"),
+        "file C binding missing: {}",
+        outcome.output
+    );
+    assert!(
+        !outcome.output.contains("\\C-x\\C-a"),
+        "start-map binding leaked into C query: {}",
+        outcome.output
+    );
+    assert!(
+        !outcome.output.contains("\\C-x\\C-d"),
+        "start-map file binding leaked into C query: {}",
+        outcome.output
+    );
+
+    // After the invocation the subsequent target is C (vi-command).
+    let after = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(after.success);
+    assert_eq!(after.output, outcome.output);
 }
 
 #[test]

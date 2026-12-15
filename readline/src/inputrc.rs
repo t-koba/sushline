@@ -148,13 +148,18 @@ impl InputrcParser {
         variables: &mut Variables,
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
         let initial = keymap.current_builtin();
-        self.parse_file_with_initial_binding_map(path, config, keymap, variables, &initial)
+        let (diagnostics, _) =
+            self.parse_file_with_initial_binding_map(path, config, keymap, variables, &initial)?;
+        Ok(diagnostics)
     }
 
     /// Parse file with an explicit initial binding map.
     ///
     /// `initial` seeds the starting binding map; in-file `set keymap`
     /// directives still switch maps exactly as in [`Self::parse_file`].
+    /// The returned map is the file's final selected binding map, so a
+    /// `bind -f` caller can keep later phases of the same invocation on
+    /// that map.
     pub fn parse_file_with_initial_binding_map(
         &self,
         path: &Path,
@@ -162,7 +167,7 @@ impl InputrcParser {
         keymap: &mut KeyMap,
         variables: &mut Variables,
         initial: &KeyMapName,
-    ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
+    ) -> Result<(Vec<InputrcDiagnostic>, KeyMapName), InputrcError> {
         let bytes = fs::read(path).map_err(|e| {
             InputrcError::new(
                 0,
@@ -180,7 +185,7 @@ impl InputrcParser {
         };
         let mut diagnostics = Vec::new();
         self.parse_bytes_inner(&bytes, &mut ctx, 0, Some(path), &mut diagnostics)?;
-        Ok(diagnostics)
+        Ok((diagnostics, binding_map))
     }
 
     fn parse_bytes_inner(

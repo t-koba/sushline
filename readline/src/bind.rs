@@ -518,7 +518,7 @@ impl<'a> BindApi<'a> {
             return Ok(Vec::new());
         }
         let initial = self.target_map.clone();
-        InputrcParser::new()
+        let (diagnostics, final_map) = InputrcParser::new()
             .parse_file_with_initial_binding_map(
                 std::path::Path::new(path),
                 &self.config,
@@ -526,7 +526,17 @@ impl<'a> BindApi<'a> {
                 self.variables,
                 &initial,
             )
-            .map_err(BindError::from)
+            .map_err(BindError::from)?;
+        // An in-file `set keymap` governs the rest of this invocation, as
+        // in Bash: later phases (-q/-u/-x/operands/-r) run on the file's
+        // final map. With `-m` the seeded target is temporary context, so
+        // the pre-invocation target is restored on return; without `-m`
+        // the file's selection becomes the subsequent target.
+        self.target_map = final_map.clone();
+        if !self.invocation_explicit {
+            self.base_target = final_map;
+        }
+        Ok(diagnostics)
     }
 
     fn render_inputrc_diagnostic(diagnostic: &InputrcDiagnostic) -> String {

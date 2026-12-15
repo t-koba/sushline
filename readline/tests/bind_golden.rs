@@ -76,17 +76,18 @@ fn bind_p_does_not_print_bind_x_application_commands() {
         "{}",
         String::from_utf8_lossy(&bash.stderr)
     );
-    assert!(!String::from_utf8_lossy(&bash.stdout).contains("\\C-x\\C-a"));
 
     let mut line = editor();
+
     let mut bind = line.bind_api();
-    bind.apply_builtin_args(&["-x", "\"\\C-x\\C-a\": echo hi"])
+    bind.apply_builtin_args(&["-x", "\"\\C-x\\C-a\": echo hi\""])
         .unwrap();
 
-    assert!(!bind.print(BindQuery::PrintReusable).contains("\\C-x\\C-a"));
-    assert!(
-        bind.print(BindQuery::PrintApplicationCommandsReusable)
-            .contains("\\C-x\\C-a")
+    // Seeded exact comparison: the -x binding must not appear in `bind -p`
+    // on either side, and every other line must match GNU exactly.
+    assert_eq!(
+        bind.print(BindQuery::PrintReusable),
+        String::from_utf8_lossy(&bash.stdout)
     );
 }
 

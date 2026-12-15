@@ -258,15 +258,27 @@ pub enum HistoryRangePolicy {
 }
 
 /// Read-side history-file policies. Defaults preserve NUL bytes, use the
-/// `#` timestamp marker, group one entry per physical line, and use the GNU
-/// Readline 8.3 patch-level-6 range selection. These options do not affect
-/// file writing.
+/// `#` timestamp marker, group one entry per physical line, use the GNU
+/// Readline 8.3 patch-level-6 range selection, and never trigger the
+/// multiline flip. These options do not affect file writing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HistoryReadOptions {
     /// How physical command lines are grouped into entries.
     pub multiline: HistoryMultiline,
     /// How embedded NUL bytes are handled before interpreting each line.
     pub nul_policy: HistoryNulPolicy,
+    /// Whether this read may trigger the multiline flip.
+    ///
+    /// This is the read-side `history_write_timestamps` knob for
+    /// explicit-options reads: when `true` and the first physical line of
+    /// the file is a marker-plus-digits record for
+    /// [`Self::timestamp_marker`](Self::timestamp_marker), the read
+    /// increments [`History::multiline_entries`] by one before grouping.
+    /// The grouping itself still follows [`Self::multiline`](Self::multiline)
+    /// unchanged, so an explicit [`HistoryMultiline::PerLine`] read with
+    /// `write_timestamps` set flips the counter yet keeps one entry per
+    /// physical line. Defaults to `false`, which never flips.
+    pub write_timestamps: bool,
     /// Marker used to recognize timestamp records. `None` and `Some(0)` use
     /// the implicit default `#`, whose timestamped-file format is selected by
     /// the first physical line. An explicitly selected marker (`Some(b'#')`
@@ -444,6 +456,7 @@ pub struct History {
     clear_generation: usize,
     multiline_entries: i64,
     comment_char: u8,
+    write_timestamps: bool,
 }
 
 impl Default for History {
@@ -461,6 +474,7 @@ impl Default for History {
             clear_generation: 0,
             multiline_entries: 0,
             comment_char: DEFAULT_TIMESTAMP_MARKER,
+            write_timestamps: false,
         }
     }
 }
@@ -1364,24 +1378,43 @@ impl History {
 
     /// Pinned GNU `history_multiline_entries` value.
     ///
-    /// Starts at 0 for a fresh history. Successful file-based reads and
-    /// loads (including ranges) add one when they encounter any timestamp
-    /// record under [`HistoryReadOptions::timestamp_marker`] and the
-    /// effective grouping for that read is not
-    /// [`HistoryMultiline::PerLine`], even when no commands are imported.
-    /// Explicit-options reads use `options.multiline` as the effective
-    /// grouping; default reads and loads use the grouping chosen for that
-    /// same read from the flag and the file format: Joined when the flag is
-    /// nonzero or the file is timestamped-format under the effective marker,
-    /// otherwise PerLine. A Joined load whose leading segment has no preceding
-    /// timestamp record continues the resident last entry instead of starting
-    /// a new entry. Plain files, and any explicit `PerLine` read stamped or
-    /// not, leave the value unchanged. Clearing and file writes preserve it.
-    /// There is no `history_write_timestamps` knob in Sushline read options:
-    /// the C `history_write_timestamps = 0` read sequence maps to an explicit
-    /// per-call [`HistoryMultiline::PerLine`] read in both grouping and
-    /// no-flip, and resetting this value to 0 with
-    /// [`Self::set_multiline_entries`] reproduces an application-side reset.
+    /// Starts at 0 for a fresh history. A successful file-based read or load
+    /// (full, range, capped/suffix, or timestamp-only) adds one exactly when
+    /// the read-side `history_write_timestamps` knob is set and the first
+    /// physical line of the file is a marker-plus-digits record for the
+    /// active recognizer. The peek is always at file line 1 regardless of
+    /// range (`from`/`to`) or cap, so a range starting past the marker still
+    /// flips when the file itself leads with one, and a timestamp-only file
+    /// flips with no entries imported. A `false` knob never flips, and a
+    /// late marker never flips.
+    ///
+    /// The increment happens before grouping. Default (no-options) reads and
+    /// loads use the stored [`Self::write_timestamps`] knob and the stored
+    /// [`Self::comment_char`] recognizer (`0`/`b'#'` keep the implicit `#`,
+    /// any other byte selects that explicit marker), and group that same
+    /// read as [`HistoryMultiline::Joined`] when the post-transition counter
+    /// is nonzero, otherwise [`HistoryMultiline::PerLine`]. Explicit-options
+    /// reads use `options.write_timestamps` for the trigger and keep the
+    /// caller `options.multiline` grouping unchanged, so an explicit
+    /// `PerLine` read with `write_timestamps` set flips yet still splits
+    /// lines. An explicit `Joined` read of a late-stamped file keeps the
+    /// counter unchanged and stays joined.
+    ///
+    /// The recognizer counts a leading `#`-plus-digits line even when the
+    /// stored comment character is `0`; only the active marker counts
+    /// otherwise, so a leading `#` line does not flip when the active marker
+    /// is `!` (pinned s8b), while a leading `!` line flips only for `!`
+    /// (pinned s8a). Generated timestamps keep the existing stored-only
+    /// policy for the implicit marker: `0`/`b'#'` assign no generated stamps
+    /// on reads even when the transition fires, so the trailing lines of a
+    /// leading-stamped file under comment `0` stay untimestamped in Sushline
+    /// while GNU assigns them current-time records.
+    ///
+    /// A Joined load whose leading segment has no preceding timestamp record
+    /// continues the resident last entry instead of starting a new entry.
+    /// Clearing and file writes preserve the value. Resetting this value to 0
+    /// with [`Self::set_multiline_entries`] reproduces an application-side
+    /// reset.
     pub fn multiline_entries(&self) -> i64 {
         self.multiline_entries
     }
@@ -1389,13 +1422,41 @@ impl History {
     /// Set the pinned GNU `history_multiline_entries` value.
     ///
     /// This mirrors assigning GNU's process-global variable. It does not
-    /// reparse or regroup resident entries; it selects the effective
-    /// grouping of the next default (no-options) read or load together with
-    /// the file format: a nonzero value joins, while zero still joins when
-    /// the file itself is timestamped-format and otherwise keeps one entry
-    /// per physical line.
+    /// reparse or regroup resident entries; it is the pre-transition counter
+    /// for the next default read or load, whose post-transition value
+    /// selects that read's grouping (nonzero joins, zero splits per physical
+    /// line) together with the stored [`Self::write_timestamps`] knob and
+    /// the file-leading marker.
     pub fn set_multiline_entries(&mut self, value: i64) {
         self.multiline_entries = value;
+    }
+
+    /// Pinned GNU `history_write_timestamps` value for default reads/loads.
+    ///
+    /// Starts at `false` for a fresh history. Only
+    /// [`Self::set_write_timestamps`] changes it; explicit-options reads use
+    /// [`HistoryReadOptions::write_timestamps`] unchanged and ignore this
+    /// value. When `true`, the next default (no-options) full, range, or
+    /// capped read/load increments [`Self::multiline_entries`] by one before
+    /// grouping if the file's first physical line is a marker-plus-digits
+    /// record for the stored [`Self::comment_char`] recognizer, matching the
+    /// pinned GNU 8.3-p6 `history_write_timestamps = 1` transition. When
+    /// `false`, default reads never flip and a fresh default load stays
+    /// [`HistoryMultiline::PerLine`], matching `history_write_timestamps = 0`.
+    /// This never affects file writing; timestamped writes keep their
+    /// existing explicit `write_timestamps` bool parameters and options.
+    pub fn write_timestamps(&self) -> bool {
+        self.write_timestamps
+    }
+
+    /// Set the pinned GNU `history_write_timestamps` value for default reads.
+    ///
+    /// This mirrors assigning GNU's process-global variable. It does not
+    /// reparse or regroup resident entries; it gates whether the next default
+    /// read or load may increment [`Self::multiline_entries`]. Explicit-options
+    /// reads keep using [`HistoryReadOptions::write_timestamps`] instead.
+    pub fn set_write_timestamps(&mut self, value: bool) {
+        self.write_timestamps = value;
     }
 
     /// Pinned GNU `history_comment_char` value.

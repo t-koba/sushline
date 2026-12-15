@@ -514,14 +514,19 @@ embedder for application policy, including alias expansion.
 
 History files support full and ranged imports, writes, appends, truncation, and
 optional timestamp output. Each `History` tracks GNU's `history_multiline_entries`
-through `History::multiline_entries` and `History::set_multiline_entries`.
-It starts at 0. Each successful read or load whose effective grouping for
-that read is not `PerLine` increments it once when it detects a timestamp
-record, including ranges, capped loads and timestamp-only files; explicit
-`PerLine` reads never increment.
-The implicit `#` marker requires a timestamp on the first physical line; an
-explicit nonzero marker can match later. Plain reads, clears and writes leave
-the value unchanged.
+through `History::multiline_entries` and `History::set_multiline_entries`,
+and GNU's `history_write_timestamps` through `History::write_timestamps` and
+`History::set_write_timestamps` (default `false`) for default reads and loads
+plus `HistoryReadOptions::write_timestamps` (default `false`) for
+explicit-options reads. It starts at 0. A successful read or load (full,
+range, capped/suffix, or timestamp-only) increments it once exactly when the
+read-side knob is set and the first physical line of the file is a
+marker-plus-digits record for the active recognizer; the peek is always at
+file line 1 regardless of range or cap, so a range starting past the marker
+still flips when the file itself leads with one, and a timestamp-only file
+flips with no entries imported. A `false` knob never flips and a late marker
+never flips. The increment happens before grouping. Plain reads, clears and
+writes leave the value unchanged.
 
 Each `History` also tracks GNU's `history_comment_char` through
 `History::comment_char` and `History::set_comment_char`. It starts at `b'#'`;
@@ -540,23 +545,28 @@ stamps. Stored stamp strings always re-emit verbatim regardless of the stored
 value, and a `false` timestamp flag strips all stamps. The pinned probe is
 [`readline-history-comment-char`](.github/scripts/readline-history-comment-char.py).
 
-Default reads and loads choose `HistoryMultiline::Joined` for that same
-read when the flag is nonzero or the file itself is timestamped-format under
-the effective marker (implicit `#`: the first physical line is
-marker-plus-digits; an explicitly selected nonzero marker: any
-marker-plus-digits record applies), otherwise `HistoryMultiline::PerLine`.
-Thus a fresh default load of a timestamped file already joins, and a later
-default plain load with the flag set joins as well. When a Joined load's
-leading segment has no preceding timestamp record and the history already has
-entries, it continues the resident last entry with newline joins and keeps
-that entry's timestamp; timestamp-delimited segments still start new entries.
-This holds for full, capped/suffix, and range Joined loads. Explicit grouping
-overrides the detected grouping for that call: an explicit `Joined` stamped
-read flips the flag like the default, while an explicit `PerLine` stamped read
-keeps the flag unchanged. This models the pinned GNU 8.3-p6
-`history_write_timestamps=1` s2/s2b sequence for the flip, while explicit
-`PerLine` on each read is the `history_write_timestamps=0` analogue in both
-grouping and no-flip. Use `set_multiline_entries(0)` to reset the default.
+Default reads and loads use the stored knob and the stored `comment_char`
+recognizer (`0`/`b'#'` keep the implicit `#`, any other byte selects that
+explicit marker): a leading `#` line counts even when the stored character is
+`0`, while a leading `#` line does not count when the active marker is `!`
+(pinned s8b) and a leading `!` line counts only for `!` (pinned s8a).
+Generated stamps keep the existing stored-only policy for the implicit marker
+(`0`/`b'#'` assign no generated stamps on reads), so the trailing lines of a
+leading-stamped file under comment `0` stay untimestamped in Sushline while
+GNU assigns current-time records. The same read then groups as
+`HistoryMultiline::Joined` when the post-transition counter is nonzero,
+otherwise `HistoryMultiline::PerLine`: a fresh default load with wt=1 of a
+leading-stamped file already joins (pinned s2), wt=0 stays per-line (pinned
+s3), and a later default plain load with the flag set joins as well. When a
+Joined load's leading segment has no preceding timestamp record and the
+history already has entries, it continues the resident last entry with newline
+joins and keeps that entry's timestamp; timestamp-delimited segments still
+start new entries. This holds for full, capped/suffix, and range Joined loads.
+Explicit-options reads use `options.write_timestamps` for the trigger and keep
+the caller `multiline` grouping unchanged: an explicit `PerLine` read with
+`write_timestamps` set flips yet splits, while an explicit `Joined` read of a
+late-stamped file stays joined without flipping. Use `set_multiline_entries(0)`
+to reset the default.
 
 A separate pinned probe ([C](.github/scripts/readline-history-file-version.c),
 [driver](.github/scripts/readline-history-file-version.py)) leaves GNU's other

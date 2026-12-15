@@ -140,17 +140,14 @@ fn load_default_file_from_environment(
 }
 
 impl History {
-    fn default_multiline_for_scan(&self, saw_timestamped: bool) -> HistoryMultiline {
-        if self.multiline_entries != 0 || saw_timestamped {
-            HistoryMultiline::Joined
+    /// Post-transition counter for a read/load: the pre-read counter plus one
+    /// when the write-timestamps knob is set and the file leads with a
+    /// timestamp record, otherwise unchanged. Callers assign this on success.
+    fn transitioned_counter(&self, write_timestamps: bool, leading: bool) -> i64 {
+        if write_timestamps && leading {
+            self.multiline_entries.wrapping_add(1)
         } else {
-            HistoryMultiline::PerLine
-        }
-    }
-
-    fn note_timestamped_read(&mut self, saw_timestamped: bool, effective: HistoryMultiline) {
-        if saw_timestamped && effective != HistoryMultiline::PerLine {
-            self.multiline_entries = self.multiline_entries.wrapping_add(1);
+            self.multiline_entries
         }
     }
 
@@ -212,46 +209,40 @@ impl History {
 
     /// Read file.
     ///
-    /// The grouping for this read is selected from the file itself: Joined
-    /// when the file is timestamped-format under the implicit `#` marker
-    /// (first physical line is marker-plus-digits), otherwise PerLine. A
-    /// nonzero [`Self::multiline_entries`] is always Joined, but a fresh
-    /// history starts at zero so only the file format matters here.
+    /// Fresh defaults carry `write_timestamps=false` and start at
+    /// [`Self::multiline_entries`] zero, so this always groups
+    /// [`HistoryMultiline::PerLine`] and never flips, matching GNU
+    /// `history_write_timestamps = 0` (pinned s3). Use
+    /// [`Self::load_file`] with stored [`Self::write_timestamps`] or
+    /// [`Self::read_file_with_options`] with
+    /// [`HistoryReadOptions::write_timestamps`] to flip and join
+    /// leading-stamped files.
     pub fn read_file(path: impl AsRef<Path>) -> io::Result<Self> {
-        let mut file = fs::File::open(path)?;
-        let stamped = peek_implicit_timestamped(&mut file)?;
-        file.seek(SeekFrom::Start(0))?;
+        let file = fs::File::open(path)?;
         let mut history = Self::new();
-        // A fresh history carries a zero flag, so the peek alone selects the
-        // effective grouping without materializing blocks.
-        if stamped {
-            let (records, _, saw_timestamped, _) =
-                read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, None)?;
-            history.import_records(records, None);
-            history.note_timestamped_read(saw_timestamped, HistoryMultiline::Joined);
-        } else {
-            let saw_timestamped =
-                history.import_per_line_file(file, HistoryNulPolicy::Preserve, None)?;
-            history.note_timestamped_read(saw_timestamped, HistoryMultiline::PerLine);
-        }
+        // A fresh default carries wt=false and ml=0, so the post-transition
+        // counter is 0 (PerLine) and never flips; no leading peek is needed.
+        let _ = history.import_per_line_file(file, HistoryNulPolicy::Preserve, None)?;
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
 
     /// Read file with a multiline policy.
     ///
-    /// The policy decides how the file's physical lines are grouped into
-    /// entries; the default groups one entry per physical line, which is
-    /// GNU's default `history_multiline_entries` mode. With the implicit `#`
-    /// marker (`None`/`Some(0)`), the first physical line selects
-    /// timestamped-file format and later `#` records delimit entries only in
-    /// that format. An explicitly selected marker (`Some(b'#')` or another
-    /// nonzero marker) is recognized throughout the file, including after an
-    /// initial command line, matching the guarded GNU 8.3-p6 `!` and explicit-`#`
-    /// fixtures for `plain-first\n<marker>1700000000\n<later>\n`. The
-    /// options-taking readers then assign a generated
-    /// `<marker><current Unix seconds>` timestamp to entries without an
-    /// explicit record; see [`HistoryReadOptions::timestamp_marker`].
+    /// The caller `multiline` decides grouping unchanged; with the default
+    /// `write_timestamps=false` this never flips
+    /// [`Self::multiline_entries`]. With the implicit `#` marker
+    /// (`None`/`Some(0)`), the first physical line selects timestamped-file
+    /// format and later `#` records delimit entries only in that format. An
+    /// explicitly selected marker (`Some(b'#')` or another nonzero marker) is
+    /// recognized throughout the file, including after an initial command
+    /// line, matching the guarded GNU 8.3-p6 `!` and explicit-`#` fixtures for
+    /// `plain-first\n<marker>1700000000\n<later>\n`. The options-taking
+    /// readers then assign a generated `<marker><current Unix seconds>`
+    /// timestamp to entries without an explicit record; see
+    /// [`HistoryReadOptions::timestamp_marker`]. Use
+    /// [`Self::read_file_with_options`] with `write_timestamps=true` to flip
+    /// on a leading marker.
     pub fn read_file_with_multiline(
         path: impl AsRef<Path>,
         multiline: HistoryMultiline,
@@ -268,33 +259,42 @@ impl History {
     /// Read a file with explicit grouping and NUL policies.
     ///
     /// Format selection follows [`Self::read_file_with_multiline`], after the
-    /// NUL policy is applied to each completed physical line. The range policy
-    /// is ignored for full-file reads and loads; `timestamp_marker` controls
-    /// which record prefix is recognized and, for an explicitly selected
-    /// marker (`Some(b'#')` or another nonzero marker), which generated
+    /// NUL policy is applied to each completed physical line. When
+    /// [`HistoryReadOptions::write_timestamps`] is set and the first physical
+    /// line of the file is a marker-plus-digits record for
+    /// [`HistoryReadOptions::timestamp_marker`], the fresh counter flips to 1
+    /// before grouping; otherwise it stays 0. Grouping still follows the
+    /// caller `multiline` unchanged. The range policy is ignored for
+    /// full-file reads and loads; `timestamp_marker` controls which record
+    /// prefix is recognized and, for an explicitly selected marker
+    /// (`Some(b'#')` or another nonzero marker), which generated
     /// `<marker><current Unix seconds>` timestamps fill entries without an
     /// explicit record.
     pub fn read_file_with_options(
         path: impl AsRef<Path>,
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
-        let file = fs::File::open(path)?;
+        let mut file = fs::File::open(path)?;
+        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
+        file.seek(SeekFrom::Start(0))?;
+        let ml_after = i64::from(options.write_timestamps && leading);
         let mut history = Self::new();
-        let saw_timestamped = if options.multiline == HistoryMultiline::PerLine {
-            history.import_per_line_file(file, options.nul_policy, options.timestamp_marker)?
+        if options.multiline == HistoryMultiline::PerLine {
+            let _ =
+                history.import_per_line_file(file, options.nul_policy, options.timestamp_marker)?;
         } else {
-            let (records, saw_timestamped) = read_history_records(file, options)?;
+            let (records, _) = read_history_records(file, options)?;
             history.import_records(records, None);
-            saw_timestamped
         };
-        history.note_timestamped_read(saw_timestamped, options.multiline);
+        history.multiline_entries = ml_after;
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
 
     /// Read file range.
     ///
-    /// The file is read with the default `HistoryMultiline` grouping. FROM/TO
+    /// Fresh defaults carry `write_timestamps=false`, so this always groups
+    /// [`HistoryMultiline::PerLine`] and never flips. FROM/TO
     /// bounds count physical command lines, including blank lines that carry
     /// no entry; timestamp records are metadata and do not count. This
     /// counting is pinned against GNU History 8.3 patch level 6 for the
@@ -317,6 +317,8 @@ impl History {
     ) -> io::Result<Self> {
         let file = fs::File::open(path)?;
         let mut history = Self::new();
+        // A fresh default carries wt=false and ml=0, so grouping is always
+        // PerLine and the counter never flips.
         let range_policy = HistoryRangePolicy::GnuReadline83;
         let gnu_edge =
             range_policy == HistoryRangePolicy::GnuReadline83 && to.is_some_and(|to| to <= from);
@@ -324,7 +326,7 @@ impl History {
         let limit = to
             .filter(|to| gnu_edge || *to >= from)
             .map(|_| from.saturating_add(count));
-        let (blocks, saw_timestamped) = read_history_blocks(
+        let (blocks, _) = read_history_blocks(
             file,
             from,
             limit,
@@ -332,11 +334,10 @@ impl History {
             None,
             gnu_edge,
         )?;
-        let multiline = history.default_multiline_for_scan(saw_timestamped);
-        let mut records = group_history_blocks(&blocks, multiline, Some((0, count)));
+        let mut records =
+            group_history_blocks(&blocks, HistoryMultiline::PerLine, Some((0, count)));
         fill_missing_timestamps(&mut records, None);
         history.import_records(records, None);
-        history.note_timestamped_read(saw_timestamped, multiline);
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
@@ -377,11 +378,14 @@ impl History {
         to: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
-        let file = fs::File::open(path)?;
+        let mut file = fs::File::open(path)?;
+        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
+        file.seek(SeekFrom::Start(0))?;
+        let ml_after = i64::from(options.write_timestamps && leading);
         let mut history = Self::new();
-        let (records, saw_timestamped) = read_history_range_records(file, from, to, options)?;
+        let (records, _) = read_history_range_records(file, from, to, options)?;
         history.import_records(records, None);
-        history.note_timestamped_read(saw_timestamped, options.multiline);
+        history.multiline_entries = ml_after;
         history.file_loaded_len = history.entries.len();
         Ok(history)
     }
@@ -440,14 +444,17 @@ impl History {
 
     /// Load file.
     ///
-    /// The grouping for this load is selected from the file itself: Joined
-    /// when [`Self::multiline_entries`] is nonzero or the file is
-    /// timestamped-format under the effective marker
-    /// ([`Self::comment_char`]: `0`/`b'#'` keep the implicit `#`, any other
-    /// byte selects that explicit marker), otherwise PerLine.
-    /// A successful timestamped parse increments
-    /// [`Self::multiline_entries`] by one. A leading unmarked Joined segment
-    /// continues the resident last entry instead of starting a new entry.
+    /// When the stored [`Self::write_timestamps`] knob is set and the first
+    /// physical line of the file is a marker-plus-digits record for the
+    /// effective marker ([`Self::comment_char`]: `0`/`b'#'` keep the implicit
+    /// `#`, any other byte selects that explicit marker), a successful load
+    /// increments [`Self::multiline_entries`] by one before grouping,
+    /// including capped loads and timestamp-only files; otherwise the counter
+    /// is unchanged. The same read then groups as
+    /// [`HistoryMultiline::Joined`] when the post-transition counter is
+    /// nonzero, otherwise [`HistoryMultiline::PerLine`]. A leading unmarked
+    /// Joined segment continues the resident last entry instead of starting a
+    /// new entry.
     pub fn load_file(
         &mut self,
         path: impl AsRef<Path>,
@@ -459,9 +466,13 @@ impl History {
 
     /// Load file with a multiline policy.
     ///
-    /// Grouping and file-format selection follow
-    /// [`Self::read_file_with_multiline`]. This imports entries into `self`;
-    /// `max_entries` is applied after grouping.
+    /// The caller `multiline` decides grouping unchanged with
+    /// `write_timestamps=false`, so this never flips
+    /// [`Self::multiline_entries`]; the effective marker comes from the
+    /// stored [`Self::comment_char`]. This imports entries into `self`;
+    /// `max_entries` is applied after grouping. Use
+    /// [`Self::load_file_with_options`] with `write_timestamps=true` to flip
+    /// on a leading marker.
     pub fn load_file_with_multiline(
         &mut self,
         path: impl AsRef<Path>,
@@ -481,24 +492,34 @@ impl History {
     }
 
     /// Load a file with explicit grouping and NUL policies, retaining at most
-    /// `max_entries` entries after import. Format selection follows
-    /// [`Self::read_file_with_options`]; the cap applies after grouping.
+    /// `max_entries` entries after import. When
+    /// [`HistoryReadOptions::write_timestamps`] is set and the first physical
+    /// line of the file is a marker-plus-digits record for
+    /// [`HistoryReadOptions::timestamp_marker`], the counter flips by one
+    /// before grouping (peek at file start, so capped loads keep streaming
+    /// retention); grouping still follows the caller `multiline`, and the
+    /// counter is assigned the post-transition value on success. Format
+    /// selection follows [`Self::read_file_with_options`]; the cap applies
+    /// after grouping.
     pub fn load_file_with_options(
         &mut self,
         path: impl AsRef<Path>,
         max_entries: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<()> {
+        let mut file = fs::File::open(path)?;
+        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
+        file.seek(SeekFrom::Start(0))?;
+        let ml_after = self.transitioned_counter(options.write_timestamps, leading);
         if options.multiline == HistoryMultiline::PerLine {
-            let file = fs::File::open(path)?;
-            let (records, total_records, saw_timestamped) = match max_entries {
+            let (records, total_records, _) = match max_entries {
                 Some(limit) => {
                     read_history_suffix(file, limit, options.nul_policy, options.timestamp_marker)?
                 }
                 None => {
-                    let (records, saw_timestamped) = read_history_records(file, options)?;
+                    let (records, _) = read_history_records(file, options)?;
                     let total_records = records.len();
-                    (records, total_records, saw_timestamped)
+                    (records, total_records, false)
                 }
             };
             let initial_len = self.entries.len();
@@ -513,33 +534,55 @@ impl History {
                 .event_base_offset
                 .saturating_add(omitted_event_evictions);
             self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
-            self.note_timestamped_read(saw_timestamped, options.multiline);
+            self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());
         }
-        let file = fs::File::open(path)?;
         if let Some(limit) = max_entries {
-            return self.load_joined_suffix_capped(
+            // Capped explicit Joined: peek already done above, so stream the
+            // suffix without a second transition check.
+            let (records, total, _, first_full_unmarked) = read_history_joined_suffix_capped(
                 file,
                 limit,
                 options.nul_policy,
                 options.timestamp_marker,
-                max_entries,
-            );
+            )?;
+            let leading_unmarked = first_full_unmarked && total <= limit;
+            let initial_len = self.entries.len();
+            let full_merge = first_full_unmarked && initial_len > 0 && total > 0;
+            let suffix_merge = leading_unmarked && initial_len > 0 && !records.is_empty();
+            let total_new = total.saturating_sub(usize::from(full_merge));
+            let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
+            let full_import =
+                import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
+            let suffix_import =
+                import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
+            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.import_joined_records(records, leading_unmarked, max_entries);
+            self.event_base_offset = self
+                .event_base_offset
+                .saturating_add(omitted_event_evictions);
+            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+            self.multiline_entries = ml_after;
+            self.file_loaded_len = self.entries.len();
+            return Ok(());
         }
         // Uncapped explicit Joined loads stream grouping without retaining
         // physical blocks alongside the grouped entries.
-        let (records, _, saw_timestamped, leading_unmarked) =
+        let (records, _, _, leading_unmarked) =
             read_history_joined_unbounded(file, options.nul_policy, options.timestamp_marker)?;
         self.import_joined_records(records, leading_unmarked, max_entries);
-        self.note_timestamped_read(saw_timestamped, options.multiline);
+        self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
 
     /// Load file range.
     ///
-    /// Uses the grouping of [`Self::load_file`] and bound semantics of
+    /// Uses the post-transition grouping of [`Self::load_file`] (Joined when
+    /// the post-transition counter is nonzero, otherwise PerLine; the
+    /// file-leading peek applies regardless of `from`) and bound semantics of
     /// [`Self::read_file_range`], including the pinned GNU 8.3 patch-level-6
     /// edge selection by default. This imports selected entries into `self`;
     /// `max_entries` is applied after grouping.
@@ -557,9 +600,10 @@ impl History {
     /// Load file range with a multiline policy.
     ///
     /// Bounds and edge cases follow [`Self::read_file_range`]. The selected
-    /// lines are grouped with `multiline`, so a joined range can end with a
-    /// partial block. This imports selected entries into `self`;
-    /// `max_entries` is applied after grouping.
+    /// lines are grouped with `multiline` (never flips; `write_timestamps`
+    /// stays false), so a joined range can end with a partial block. This
+    /// imports selected entries into `self`; `max_entries` is applied after
+    /// grouping.
     pub fn load_file_range_with_multiline(
         &mut self,
         path: impl AsRef<Path>,
@@ -583,7 +627,13 @@ impl History {
     }
 
     /// Load a range with explicit grouping, NUL and range policies, retaining at most
-    /// `max_entries` entries after import. Bounds and grouping follow
+    /// `max_entries` entries after import. When
+    /// [`HistoryReadOptions::write_timestamps`] is set and the first physical
+    /// line of the file is a marker-plus-digits record for
+    /// [`HistoryReadOptions::timestamp_marker`], the counter flips by one
+    /// before grouping (peek at file line 1 regardless of `from`); grouping
+    /// still follows the caller `multiline`, and the counter is assigned the
+    /// post-transition value on success. Bounds and grouping follow
     /// [`Self::read_file_range_with_options`], including the GNU 8.3
     /// patch-level-6 edge default and the explicit `HistoryRangePolicy::Sushline`
     /// opt-out; the cap applies after grouping.
@@ -595,22 +645,24 @@ impl History {
         max_entries: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<()> {
+        let mut file = fs::File::open(path)?;
+        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
+        file.seek(SeekFrom::Start(0))?;
+        let ml_after = self.transitioned_counter(options.write_timestamps, leading);
         if options.multiline != HistoryMultiline::Joined {
-            let file = fs::File::open(path)?;
-            let (records, saw_timestamped) = read_history_range_records(file, from, to, options)?;
+            let (records, _) = read_history_range_records(file, from, to, options)?;
             self.import_records(records, max_entries);
-            self.note_timestamped_read(saw_timestamped, options.multiline);
+            self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());
         }
-        let file = fs::File::open(path)?;
         let gnu_edge = options.range_policy == HistoryRangePolicy::GnuReadline83
             && to.is_some_and(|to| to <= from);
         let count = if gnu_edge { 1 } else { range_count(from, to) };
         let limit = to
             .filter(|to| gnu_edge || *to >= from)
             .map(|_| from.saturating_add(count));
-        let (blocks, saw_timestamped) = read_history_blocks(
+        let (blocks, _) = read_history_blocks(
             file,
             from,
             limit,
@@ -625,7 +677,7 @@ impl History {
             tagged.into_iter().map(|(record, _)| record).collect();
         fill_missing_timestamps(&mut records, options.timestamp_marker);
         self.import_joined_records(records, leading_unmarked, max_entries);
-        self.note_timestamped_read(saw_timestamped, options.multiline);
+        self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -1161,6 +1213,11 @@ impl History {
     /// The retained suffix, totals, detection and merge flags match the
     /// full-parse Joined load below; only memory is bounded. `max_entries` is
     /// the caller's cap, reused for omit accounting and the final trim.
+    /// Stream a capped Joined suffix without touching the multiline counter.
+    ///
+    /// Callers peek the file-leading marker first and assign the
+    /// post-transition counter on success, so the streaming retention here
+    /// stays untouched by the transition.
     fn load_joined_suffix_capped(
         &mut self,
         file: fs::File,
@@ -1169,7 +1226,7 @@ impl History {
         timestamp_marker: Option<u8>,
         max_entries: Option<usize>,
     ) -> io::Result<()> {
-        let (records, total, saw_timestamped, first_full_unmarked) =
+        let (records, total, _, first_full_unmarked) =
             read_history_joined_suffix_capped(file, limit, nul_policy, timestamp_marker)?;
         // Only the overall first entry can come from the undelimited leading
         // block, so a truncated suffix never starts with one.
@@ -1189,20 +1246,16 @@ impl History {
             .event_base_offset
             .saturating_add(omitted_event_evictions);
         self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
-        self.note_timestamped_read(saw_timestamped, HistoryMultiline::Joined);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
 
     /// Capped default load without materializing the file.
     ///
-    /// The effective grouping is Joined when [`Self::multiline_entries`] is
-    /// nonzero; otherwise it follows the implicit stamped format, which the
-    /// first physical line alone decides
-    /// ([`peek_implicit_timestamped`]), so the chosen streaming reader groups
-    /// from line 1. An explicitly selected marker would need a
-    /// detect-then-stream pass because pre-detection lines group differently;
-    /// no default caller selects one, so this keeps the implicit peek.
+    /// The post-transition counter selects the streaming reader: Joined when
+    /// nonzero, otherwise PerLine. The file-leading peek runs before either
+    /// reader, so the transition never breaks streaming retention; the
+    /// counter is assigned the post-transition value on success.
     fn load_blocks_default_capped(
         &mut self,
         file: fs::File,
@@ -1210,28 +1263,22 @@ impl History {
         max_entries: Option<usize>,
     ) -> io::Result<()> {
         let marker = self.effective_read_marker();
-        if self.multiline_entries != 0 {
-            return self.load_joined_suffix_capped(
-                file,
-                limit,
-                HistoryNulPolicy::Preserve,
-                marker,
-                max_entries,
-            );
-        }
         let mut file = file;
-        let stamped = peek_effective_timestamped(&mut file, marker)?;
+        let leading = peek_leading_timestamped(&mut file, marker)?;
         file.seek(SeekFrom::Start(0))?;
-        if stamped {
-            return self.load_joined_suffix_capped(
+        let ml_after = self.transitioned_counter(self.write_timestamps, leading);
+        if ml_after != 0 {
+            self.load_joined_suffix_capped(
                 file,
                 limit,
                 HistoryNulPolicy::Preserve,
                 marker,
                 max_entries,
-            );
+            )?;
+            self.multiline_entries = ml_after;
+            return Ok(());
         }
-        let (records, total_records, saw_timestamped) =
+        let (records, total_records, _) =
             read_history_suffix(file, limit, HistoryNulPolicy::Preserve, marker)?;
         let initial_len = self.entries.len();
         let full_import =
@@ -1245,7 +1292,7 @@ impl History {
             .event_base_offset
             .saturating_add(omitted_event_evictions);
         self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
-        self.note_timestamped_read(saw_timestamped, HistoryMultiline::PerLine);
+        self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -1259,30 +1306,22 @@ impl History {
             return self.load_blocks_default_capped(file, limit, max_entries);
         }
         // Uncapped default loads stream without materializing physical blocks:
-        // the effective format follows the first physical line, so a peek
-        // selects the streaming reader up front. A nonzero flag always joins.
+        // the post-transition counter selects the streaming reader up front.
         let marker = self.effective_read_marker();
-        if self.multiline_entries != 0 {
-            let (records, _, saw_timestamped, first_full_unmarked) =
+        let mut file = file;
+        let leading = peek_leading_timestamped(&mut file, marker)?;
+        file.seek(SeekFrom::Start(0))?;
+        let ml_after = self.transitioned_counter(self.write_timestamps, leading);
+        if ml_after != 0 {
+            let (records, _, _, first_full_unmarked) =
                 read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, marker)?;
             self.import_joined_records(records, first_full_unmarked, max_entries);
-            self.note_timestamped_read(saw_timestamped, HistoryMultiline::Joined);
+            self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());
         }
-        let mut file = file;
-        let stamped = peek_effective_timestamped(&mut file, marker)?;
-        file.seek(SeekFrom::Start(0))?;
-        if stamped {
-            let (records, _, saw_timestamped, first_full_unmarked) =
-                read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, marker)?;
-            self.import_joined_records(records, first_full_unmarked, max_entries);
-            self.note_timestamped_read(saw_timestamped, HistoryMultiline::Joined);
-        } else {
-            let saw_timestamped =
-                self.import_per_line_file(file, HistoryNulPolicy::Preserve, marker)?;
-            self.note_timestamped_read(saw_timestamped, HistoryMultiline::PerLine);
-        }
+        let _ = self.import_per_line_file(file, HistoryNulPolicy::Preserve, marker)?;
+        self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -1302,7 +1341,17 @@ impl History {
             .filter(|to| gnu_edge || *to >= from)
             .map(|_| from.saturating_add(count));
         let marker = self.effective_read_marker();
-        let (blocks, saw_timestamped) = read_history_blocks(
+        let mut file = file;
+        // Range-from>0 still peeks at file line 1 for the transition.
+        let leading = peek_leading_timestamped(&mut file, marker)?;
+        file.seek(SeekFrom::Start(0))?;
+        let ml_after = self.transitioned_counter(self.write_timestamps, leading);
+        let multiline = if ml_after != 0 {
+            HistoryMultiline::Joined
+        } else {
+            HistoryMultiline::PerLine
+        };
+        let (blocks, _) = read_history_blocks(
             file,
             from,
             limit,
@@ -1310,7 +1359,6 @@ impl History {
             marker,
             gnu_edge,
         )?;
-        let multiline = self.default_multiline_for_scan(saw_timestamped);
         let tagged = group_history_blocks_tagged(&blocks, multiline, Some((0, count)));
         let leading_unmarked = tagged.first().map(|(_, flag)| *flag).unwrap_or(false);
         let mut records: Vec<HistoryFileRecord> =
@@ -1321,7 +1369,7 @@ impl History {
         } else {
             self.import_records(records, max_entries);
         }
-        self.note_timestamped_read(saw_timestamped, multiline);
+        self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -1922,35 +1970,26 @@ fn retain_history_suffix(
     suffix.push_back((entry, timestamp));
 }
 
-/// Whether the first completed physical line selects implicit timestamped format.
-///
-/// Default loads use the implicit `#` marker, whose format the first physical
-/// line alone decides (later `#` records delimit entries only in that format),
-/// so one peeked line selects the capped streaming grouping from the start.
-/// This mirrors the decoding of [`scan_history_lines`] with
-/// [`HistoryNulPolicy::Preserve`]: a trailing fragment without LF is ignored
-/// and a trailing CR is stripped. The caller rewinds before the grouped scan.
-fn peek_effective_timestamped(file: &mut fs::File, marker: Option<u8>) -> io::Result<bool> {
-    let marker = marker.unwrap_or(super::DEFAULT_TIMESTAMP_MARKER);
-    if !file.metadata()?.file_type().is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "history read requires a regular file",
-        ));
+/// Map an optional marker to its effective byte: `None`/`Some(0)` keep the
+/// implicit `#`, any other byte selects that explicit marker.
+fn effective_marker_byte(marker: Option<u8>) -> u8 {
+    match marker {
+        Some(byte) if byte != 0 => byte,
+        _ => super::DEFAULT_TIMESTAMP_MARKER,
     }
-    let mut reader = io::BufReader::new(&mut *file);
-    let mut line = Vec::new();
-    if reader.read_until(b'\n', &mut line)? == 0 || !line.ends_with(b"\n") {
-        return Ok(false);
-    }
-    line.pop();
-    if line.ends_with(b"\r") {
-        line.pop();
-    }
-    Ok(is_timestamp_record(&line, marker))
 }
 
-fn peek_implicit_timestamped(file: &mut fs::File) -> io::Result<bool> {
+/// Whether the first completed physical line is a marker-plus-digits record.
+///
+/// The peek is always at file line 1 regardless of range or cap, mirroring
+/// the decoding of [`scan_history_lines`] with
+/// [`HistoryNulPolicy::Preserve`]: a trailing fragment without LF is ignored
+/// and a trailing CR is stripped. The caller rewinds before the grouped scan.
+/// An implicit marker (`None`/`Some(0)`) counts a leading `#` line (even when
+/// the stored comment character is `0`); an explicit marker counts only its
+/// own leading line, so a leading `#` line does not count for `Some(b'!')`
+/// (pinned s8b) while a leading `!` line counts only for `Some(b'!')`.
+fn peek_leading_timestamped(file: &mut fs::File, marker: Option<u8>) -> io::Result<bool> {
     if !file.metadata()?.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -1966,7 +2005,7 @@ fn peek_implicit_timestamped(file: &mut fs::File) -> io::Result<bool> {
     if line.ends_with(b"\r") {
         line.pop();
     }
-    Ok(is_timestamp_record(&line, super::DEFAULT_TIMESTAMP_MARKER))
+    Ok(is_timestamp_record(&line, effective_marker_byte(marker)))
 }
 
 /// Stream a capped Joined load, retaining only the last `limit` grouped entries.
@@ -2661,6 +2700,7 @@ mod tests {
         let expected_stamp = format!("#{}", ENTRIES - 1).into_bytes();
 
         let mut default = History::new();
+        default.set_write_timestamps(true);
         default.load_file(&path, Some(1)).unwrap();
         assert_eq!(default.len(), 1);
         assert_eq!(default.entries()[0].line_bytes, expected_line);
@@ -2672,7 +2712,15 @@ mod tests {
 
         let mut joined = History::new();
         joined
-            .load_file_with_multiline(&path, Some(1), HistoryMultiline::Joined)
+            .load_file_with_options(
+                &path,
+                Some(1),
+                HistoryReadOptions {
+                    multiline: HistoryMultiline::Joined,
+                    write_timestamps: true,
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(joined.len(), 1);
         assert_eq!(joined.entries()[0].line_bytes, expected_line);
@@ -2703,6 +2751,7 @@ mod tests {
         let plain_small = dir.path().join("plain-small");
         fs::write(&plain_small, b"a\nb\n").unwrap();
         let mut continued = History::new();
+        continued.set_write_timestamps(true);
         continued.load_file(&stamped_path, None).unwrap();
         assert_eq!(continued.multiline_entries(), 1);
         continued.load_file(&plain_small, Some(10)).unwrap();
@@ -2717,6 +2766,7 @@ mod tests {
         fs::write(&mixed_path, b"#0\npre\n#5\npost\n").unwrap();
         let mut truncated = History::new();
         truncated.push("resident");
+        truncated.set_write_timestamps(true);
         truncated.load_file(&stamped_path, None).unwrap();
         truncated.load_file(&mixed_path, Some(1)).unwrap();
         // The load cap also trims the history to one entry; without a merge
@@ -2783,16 +2833,25 @@ mod tests {
                 }
                 for mut actual in initial {
                     let mut expected = actual.clone();
-                    let (blocks, saw_timestamped) = read_history_blocks(
+                    let marker = expected.effective_read_marker();
+                    let mut peek_file = fs::File::open(&path).unwrap();
+                    let leading = peek_leading_timestamped(&mut peek_file, marker).unwrap();
+                    let ml_after =
+                        expected.transitioned_counter(expected.write_timestamps, leading);
+                    let multiline = if ml_after != 0 {
+                        HistoryMultiline::Joined
+                    } else {
+                        HistoryMultiline::PerLine
+                    };
+                    let (blocks, _) = read_history_blocks(
                         fs::File::open(&path).unwrap(),
                         0,
                         None,
                         HistoryNulPolicy::Preserve,
-                        None,
+                        marker,
                         false,
                     )
                     .unwrap();
-                    let multiline = expected.default_multiline_for_scan(saw_timestamped);
                     let tagged = group_history_blocks_tagged(&blocks, multiline, None);
                     let total = tagged.len();
                     let first_full_unmarked =
@@ -2809,7 +2868,7 @@ mod tests {
                         .into_iter()
                         .map(|(record, _)| record)
                         .collect();
-                    fill_missing_timestamps(&mut records, None);
+                    fill_missing_timestamps(&mut records, marker);
                     let initial_len = expected.entries.len();
                     if multiline == HistoryMultiline::Joined {
                         let full_merge = first_full_unmarked && initial_len > 0 && total > 0;
@@ -2855,7 +2914,7 @@ mod tests {
                         expected.front_trims =
                             expected.front_trims.saturating_add(omitted_front_trims);
                     }
-                    expected.note_timestamped_read(saw_timestamped, multiline);
+                    expected.multiline_entries = ml_after;
                     expected.file_loaded_len = expected.entries.len();
                     actual.load_file(&path, Some(cap)).unwrap();
                     assert_same_history(&actual, &expected);

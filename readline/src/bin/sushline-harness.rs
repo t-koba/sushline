@@ -1,7 +1,7 @@
 use readline::{
     CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, Config, Editor,
-    History, HistoryBackend, HistoryExpansion, HistoryExpansionContext, HookEditor, Hooks, Prompt,
-    PromptEscapes, ReadlineResult, SigintPolicy, Terminal, TerminalIo,
+    History, HistoryBackend, HistoryExpansion, HistoryExpansionContext, HookAccess, HookEditor,
+    Hooks, Prompt, PromptEscapes, ReadlineResult, SigintPolicy, Terminal, TerminalIo,
     expand_history_with_status_with_state,
 };
 use std::cell::LazyCell;

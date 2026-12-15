@@ -7,8 +7,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
     CompletionRequest, CompletionResponse, Config, Edit, EditingMode, Editor, EventEditor,
-    HighlightSpan, History, HookEditor, Hooks, InputrcPath, KeyMapName, LineHint, Prompt,
-    ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode, ReadLineSnapshot,
+    HighlightSpan, History, HookAccess, HookEditor, Hooks, InputrcPath, KeyMapName, LineHint,
+    Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode, ReadLineSnapshot,
     ReadlineError, ReadlineResult, SavedPrompt, SavedReadLineState, SigintPolicy, StartupEditor,
     TerminalEvent, TimeoutEvent, UndoRecord,
 };

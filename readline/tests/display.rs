@@ -1,7 +1,9 @@
 mod common;
 
 use common::MemoryTerminal;
-use readline::{Config, Editor, History, Prompt, ReadlineResult, TerminalEvent, TerminalSize};
+use readline::{
+    Config, Editor, History, HookAccess, Prompt, ReadlineResult, TerminalEvent, TerminalSize,
+};
 
 fn output_through_last_newline(out: &str) -> &str {
     let end = out

@@ -313,6 +313,7 @@ pub(crate) fn glob_enumerate(word: &[u8], utf8_locale: bool) -> Option<Completio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hooks::HookAccess;
 
     fn hosts_in_line(line: &[u8]) -> Vec<Vec<u8>> {
         host_names_in_line_bytes(line)

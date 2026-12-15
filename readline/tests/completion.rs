@@ -5,8 +5,8 @@ use readline::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
     CompletionFileKind, CompletionOptions, CompletionPickerContext, CompletionQuoteState,
     CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope, Config, Editor,
-    History, HookEditor, Hooks, MenuCompletionEntryResult, Prompt, QuoteContext, ReadlineResult,
-    TerminalEvent, TerminalSize,
+    History, HookAccess, HookEditor, Hooks, MenuCompletionEntryResult, Prompt, QuoteContext,
+    ReadlineResult, TerminalEvent, TerminalSize,
 };
 
 fn completion_line(input: &[u8], function: &str, hooks: &mut impl Hooks) -> ReadlineResult {

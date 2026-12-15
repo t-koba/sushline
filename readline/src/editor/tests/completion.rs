@@ -1,4 +1,5 @@
 use super::*;
+use crate::HookAccess;
 use crate::HookEditor;
 use crate::completion::builtin::glob_enumerate;
 

@@ -2,9 +2,9 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    CommandContext, CommandEditor, Config, Edit, EditingMode, Editor, History, HookEditor, Hooks,
-    InputrcPath, KeyMapName, LineExpansionContext, Prompt, ReadlineResult, SpellCorrectionContext,
-    StartupEditor, TerminalEvent,
+    CommandContext, CommandEditor, Config, Edit, EditingMode, Editor, History, HookAccess,
+    HookEditor, Hooks, InputrcPath, KeyMapName, LineExpansionContext, Prompt, ReadlineResult,
+    SpellCorrectionContext, StartupEditor, TerminalEvent,
 };
 
 fn isolated_config() -> Config {

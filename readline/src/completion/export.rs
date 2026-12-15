@@ -294,6 +294,7 @@ mod tests {
     use super::{exported_candidate_bytes, exported_common_prefix_bytes};
     use crate::completion::CompletionCandidate;
     use crate::completion::filename::FilenameOptions;
+    use crate::hooks::HookAccess;
     use crate::variables::Variables;
     use std::os::unix::fs::PermissionsExt;
 

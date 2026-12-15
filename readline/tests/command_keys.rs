@@ -6,8 +6,8 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
     CompletionOptions, CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor,
-    History, HookEditor, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult, SavedPrompt,
-    SigintPolicy, TerminalEvent, TerminalSize, UndoRecord,
+    History, HookAccess, HookEditor, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult,
+    SavedPrompt, SigintPolicy, TerminalEvent, TerminalSize, UndoRecord,
 };
 use std::num::NonZeroUsize;
 use std::task::Poll;

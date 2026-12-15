@@ -204,7 +204,7 @@ where
     /// because mark-setting commands (`set-mark`,
     /// `exchange-point-and-mark`, and their vi counterparts) change
     /// dispatch state through `state.mark` just as cheaply as a point move,
-    /// and `HookEditor::apply_edit` likewise treats a mark-only change as
+    /// and `crate::HookAccess::apply_edit` likewise treats a mark-only change as
     /// an edit. Everything else the dispatch may touch is ignored:
     /// undo-group registration without a byte change, kill-ring and yank
     /// state, the bell, numeric-argument consumption, display and

@@ -2,8 +2,8 @@ mod common;
 
 use common::MemoryTerminal;
 use readline::{
-    BindQuery, CommandContext, CommandEditor, Config, EditCommand, Editor, History, Hooks,
-    InputrcPath, KeyBinding, KeyMapError, KeyMapName, KeySequence, Prompt, ReadlineResult,
+    BindQuery, CommandContext, CommandEditor, Config, EditCommand, Editor, History, HookAccess,
+    Hooks, InputrcPath, KeyBinding, KeyMapError, KeyMapName, KeySequence, Prompt, ReadlineResult,
     TerminalEvent,
 };
 use std::task::Poll;

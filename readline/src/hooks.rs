@@ -149,16 +149,13 @@ pub struct CommandContext<'a> {
 /// operation. The hook receives neither the full editor nor terminal access;
 /// its [`CommandContext`] describes the line at callback entry.
 ///
-/// Configuration accessors ([`Self::bind_api`], [`Self::bind_api_for_keymap`],
-/// [`Self::variables`], [`Self::variables_mut`], [`Self::load_inputrc_str`],
-/// [`Self::load_inputrc_file`], [`Self::select_keymap`],
-/// [`Self::set_event_hook_interval`], [`Self::set_redisplay_callback`],
-/// [`Self::clear_redisplay_callback`], [`Self::set_read_timeout`],
-/// [`Self::clear_read_timeout`])
-/// act synchronously on the editor's runtime configuration while the hook
-/// runs; the normal post-command redraw observes them. Timeout changes only
-/// affect later reads; the active read keeps its sampled deadline. Queued edit
-/// and output operations keep their existing order.
+/// The coincident hook operations live once on [`HookAccess`] and this editor
+/// implements that trait: queued edits, undo, bell, named-command invocation,
+/// and the synchronous configuration accessors. They act on the editor
+/// runtime configuration while the hook runs; the normal post-command
+/// redisplay observes them. Timeout changes only affect later reads; the
+/// active read keeps its sampled deadline. Queued edit and output operations
+/// keep their existing order.
 pub struct CommandEditor<'a> {
     pub(crate) operations: Vec<CommandOperation>,
     pub(crate) invocation_key: &'a [u8],
@@ -220,25 +217,6 @@ impl CommandEditor<'_> {
     /// operations run, including to nested commands and key continuations.
     pub fn set_event_hook_interval(&mut self, interval: Option<Duration>) -> Option<Duration> {
         self.event_interval.replace(interval).flatten()
-    }
-
-    /// Time left on the line deadline at this call, zero if expired or
-    /// `None` if unlimited. Excludes key-sequence and idle timers.
-    pub fn timeout_remaining(&self) -> Option<Duration> {
-        self.runtime.timeout_remaining()
-    }
-
-    /// Insert bytes at the current point and advance it past them.
-    /// In Emacs mode a single byte inserted or typed at the end of a pending
-    /// insertion joins its undo step if the run holds fewer than 20 bytes.
-    /// Does nothing for an empty slice.
-    /// Returns the number of bytes queued for insertion (`0` for empty),
-    /// mirroring `rl_insert_text`.
-    pub fn insert_text(&mut self, text: &[u8]) -> usize {
-        if let Some(insert) = HookOperation::insert(text) {
-            self.operations.push(CommandOperation::Shared(insert));
-        }
-        text.len()
     }
 
     /// Queue raw input bytes at this point in the operation sequence.
@@ -409,15 +387,6 @@ impl CommandEditor<'_> {
         ));
     }
 
-    /// Queue a bell using the editor's configured bell policy.
-    ///
-    /// The editor retains ownership of terminal output and applies the
-    /// effective `bell-style` and `prefer-visible-bell` settings.
-    pub fn ring_bell(&mut self) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::RingBell));
-    }
-
     /// Accept the current line as with Enter, ignoring any later operations.
     pub fn accept_line(&mut self) {
         self.operations.push(CommandOperation::AcceptLine);
@@ -441,51 +410,6 @@ impl CommandEditor<'_> {
         self.operations.push(CommandOperation::RequestKey);
     }
 
-    /// Apply an [`Edit`] to set the line bytes, point, and/or mark.
-    pub fn apply_edit(&mut self, edit: Edit) {
-        if edit.is_explicit() {
-            self.operations
-                .push(CommandOperation::Shared(HookOperation::Apply(edit)));
-        }
-    }
-
-    /// Queue a group of edits to apply in order as one operation.
-    /// One undo reverses the group's net line change, separately from other edits.
-    /// An empty group does nothing; a group with no text diff adds no undo record.
-    pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
-        if let Some(group) = HookOperation::group(edits) {
-            self.operations.push(CommandOperation::Shared(group));
-        }
-    }
-
-    /// Queue one editor-owned undo at this point in the operation sequence.
-    ///
-    /// The editor applies the undo using its current editing mode and rings
-    /// the configured bell if no undo action is available. This does not
-    /// expose or mutate the undo stack directly.
-    pub fn undo(&mut self) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::Undo));
-    }
-
-    /// Queue one validated, editor-owned inverse edit at this point in the
-    /// operation sequence.
-    ///
-    /// The editor validates `removed` against the line when this operation
-    /// runs, so earlier queued edits are observed. A valid registration
-    /// leaves the line, point, and terminal output unchanged, commits
-    /// pending undo, and appends one undo boundary; the next undo replaces
-    /// the matched `removed` bytes at `start` with `restored`. An invalid
-    /// registration (out-of-range bounds, `removed` mismatch, or both
-    /// slices empty) is ignored with no line, point, or undo change. This
-    /// keeps the undo list editor-owned without exposing raw records.
-    pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::register(
-                start, removed, restored,
-            )));
-    }
-
     /// Invoke another application command by name at this point in the operation
     /// sequence. Its hook sees the then-current line, point, mark, and keymap; its
     /// context has no numeric argument and an empty invocation key. The invoked
@@ -497,159 +421,10 @@ impl CommandEditor<'_> {
         self.operations
             .push(CommandOperation::InvokeApplicationCommand(name.to_owned()));
     }
-
-    /// Invoke a built-in command by name with an explicit count at this
-    /// point in the operation sequence.
-    ///
-    /// `count` is the command's numeric argument, as if typed as an M-count
-    /// prefix: `2` behaves like `M-2`, a negative count reverses motions
-    /// that support reversal, and zero follows each command's existing
-    /// prefix handling (usually a bell with no draft change). Resolution
-    /// reuses named-command dispatch without consulting keymap bindings, so
-    /// an unbound name still runs; application commands never dispatch here
-    /// (use [`Self::invoke_application_command`] for those). The command
-    /// runs with an empty invocation key when the queued operations replay,
-    /// after earlier queued edits and before later ones.
-    ///
-    /// The replay keeps the command's draft, display and undo effects in
-    /// order and normalizes acceptance and macro control outcomes to
-    /// continuation; pair the invocation with [`Self::accept_line`] when
-    /// acceptance is wanted. A resolved invocation counts as an explicit
-    /// draft edit only when it actually changes the draft line bytes, point,
-    /// or mark; a no-op replay (for example `forward-char` at end of line)
-    /// reports unedited.
-    ///
-    /// Returns true when `name` resolved to a built-in command and the
-    /// invocation was queued. Unknown names, including application-command
-    /// names and `vi-set-register` while `sushline-vi-registers` is off,
-    /// return false and queue nothing. At the `ReadDeadline` timeout moment
-    /// invoked completion commands still dispatch and generate, but their
-    /// synchronous display hooks and listings that fit without paging still
-    /// run; confirmation and pager continuations do not start. Export and
-    /// single-match insertion still apply.
-    ///
-    /// Hooks are responsible for terminating chains of invocations, just as
-    /// they are for terminating their own callbacks.
-    pub fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
-        if !crate::command::is_hook_invokable_named_command(name, self.runtime.variables()) {
-            return false;
-        }
-        self.operations.push(CommandOperation::Shared(
-            HookOperation::InvokeNamedCommand {
-                name: name.to_owned(),
-                count,
-            },
-        ));
-        true
-    }
-
-    /// Borrow the runtime keymap and variables for the active keymap.
-    pub fn bind_api(&mut self) -> BindApi<'_> {
-        self.runtime.bind_api()
-    }
-
-    /// Borrow the runtime keymap and variables for `map` without selecting it.
-    pub fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
-        self.runtime.bind_api_for_keymap(map)
-    }
-
-    /// Read-only runtime variables for the active read.
-    pub fn variables(&self) -> &Variables {
-        self.runtime.variables()
-    }
-
-    /// Read-only access to the resident history backend as it stands when
-    /// this hook runs. Queued history operations apply after the hook
-    /// returns, so they are not visible here.
-    pub fn history(&self) -> &dyn HistoryBackend {
-        self.runtime.history()
-    }
-
-    /// Mutable runtime variables for the active read.
-    pub fn variables_mut(&mut self) -> &mut Variables {
-        self.runtime.variables_mut()
-    }
-
-    /// The application identity used by subsequent inputrc conditions.
-    pub fn application_name(&self) -> &str {
-        self.runtime.application_name()
-    }
-
-    /// Replace the application identity used by subsequent inputrc loads.
-    pub fn set_application_name(&mut self, name: impl Into<String>) {
-        self.runtime.set_application_name(name);
-    }
-
-    /// Load inputrc text into the active read's keymap and variables.
-    pub fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
-        self.runtime.load_inputrc_str(source)
-    }
-
-    /// Load an inputrc file into the active read's keymap and variables.
-    pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
-        self.runtime.load_inputrc_file(path)
-    }
-
-    /// Select the active keymap for dispatch.
-    ///
-    /// This is the `rl_set_keymap` outcome: it changes dispatch, unlike
-    /// [`Self::bind_api_for_keymap`], which only borrows another map for
-    /// binding without selecting it. In configured Emacs mode the selection
-    /// remains current for later reads, as in GNU Readline; vi mode starts
-    /// each read in the insertion map.
-    pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
-        self.runtime.select_keymap(map)
-    }
-
-    /// Install a per-editor redisplay replacement for the current read.
-    pub fn set_redisplay_callback(
-        &mut self,
-        callback: impl FnMut(RedisplayContext<'_>, RedisplayIo<'_>) -> io::Result<RedisplayFrame>
-        + Send
-        + 'static,
-    ) {
-        self.runtime.set_redisplay_callback(callback);
-    }
-
-    /// Clear the per-editor redisplay replacement for the current read.
-    pub fn clear_redisplay_callback(&mut self) {
-        self.runtime.clear_redisplay_callback();
-    }
-
-    /// Persistent relative read timeout used by later reads, if any.
-    ///
-    /// This reports the editor's configured timeout, not the active read's
-    /// remaining budget (see [`Self::timeout_remaining`]). It reflects changes
-    /// made earlier in this hook through [`Self::set_read_timeout`].
-    pub fn read_timeout(&self) -> Option<Duration> {
-        self.runtime.read_timeout()
-    }
-
-    /// Set the persistent relative read timeout for subsequent reads.
-    ///
-    /// The active read keeps the deadline sampled when it started, matching
-    /// the measured GNU Readline 8.3-p6 behavior where `rl_set_timeout` from
-    /// a bound command leaves the active `readline` live and only later reads
-    /// expire. An explicit [`crate::Editor::read_line_with_timeout`] deadline
-    /// still wins for its own read. This takes effect for the next blocking
-    /// [`crate::Editor::read_line`] or host-driven
-    /// [`crate::Editor::start_read_line`] (including nested reads).
-    pub fn set_read_timeout(&mut self, timeout: Duration) {
-        self.runtime.set_read_timeout(timeout);
-    }
-
-    /// Clear the persistent relative read timeout.
-    ///
-    /// Later reads are unlimited unless an explicit per-read timeout is
-    /// supplied. The active read keeps its deadline and still expires,
-    /// matching the measured GNU `rl_clear_timeout` behavior.
-    pub fn clear_read_timeout(&mut self) {
-        self.runtime.clear_read_timeout();
-    }
 }
 
 impl ActiveReadConfiguration<'_> {
-    fn timeout_remaining(&self) -> Option<Duration> {
+    pub(crate) fn timeout_remaining(&self) -> Option<Duration> {
         self.read_deadline
             .map(|deadline| deadline.saturating_duration_since(std::time::Instant::now()))
     }
@@ -790,6 +565,550 @@ impl ActiveReadConfiguration<'_> {
     }
 }
 
+/// One reusable capability shape for the hook operations that coincide across moments.
+///
+/// [`CommandEditor`] and [`HookEditor`] implement this trait, so a single helper
+/// function bounded by it compiles and runs unchanged in startup
+/// ([`Hooks::pre_prompt`]), pre-input ([`Hooks::pre_input`]), idle/event
+/// ([`Hooks::event_hook`]), completion-adjacent, and command
+/// ([`Hooks::on_command`]/[`Hooks::on_command_key`]) hooks. [`StartupEditor`]
+/// and [`EventEditor`] forward to the shared [`HookEditor`] state, so they
+/// satisfy the same bound:
+///
+/// ```rust,ignore
+/// use sushline::readline::{HookAccess, Hooks};
+///
+/// fn shared<'a, E: HookAccess<'a>>(editor: &mut E, tag: &[u8]) {
+///     editor
+///         .variables_mut()
+///         .insert("bell-style".to_owned(), "none".to_owned());
+///     editor.undo();
+///     editor.set_application_name("shared-shape");
+///     editor.insert_text(tag);
+/// }
+/// ```
+///
+/// The coincident operations exist once here as defaults: queued draft edits
+/// and undo registration (replayed in [`HookOperation`] order), the bell,
+/// named-command invocation, and the synchronous [`ActiveReadConfiguration`]
+/// accessors. Each editor replays them through its existing staged queues and
+/// configuration state, so the genuine moment distinctions stay exactly where
+/// they are: accept/request-key ordering and suspension, staged apply, no
+/// initial-prompt render from command staging, and the stage-dependent render,
+/// geometry, message, input, and cutoff timing that remain inherent methods on
+/// each editor.
+///
+/// Configuration-only helpers can instead take `&mut ActiveReadConfiguration`
+/// directly and run through [`HookAccess::configuration_mut`] in any hook, or
+/// through
+/// [`ReadLineSession::with_configuration`](crate::ReadLineSession::with_configuration)
+/// in a host-driven session.
+pub trait HookAccess<'a>: sealed::Sealed {
+    /// Synchronous configuration for the active read, without exposing its
+    /// editor or terminal.
+    ///
+    /// Reads observe the configuration as it stands when the hook runs;
+    /// queued edits and output are not visible here.
+    fn configuration(&self) -> &ActiveReadConfiguration<'a>;
+
+    /// Mutable synchronous configuration for the active read.
+    ///
+    /// Mutations take effect before the next stage of the read, with the same
+    /// history-size and inputrc-diagnostic reconciliation as [`Self::bind_api`].
+    /// Persistent timeout changes affect only later reads.
+    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a>;
+
+    /// Time left on the line deadline at this call, zero if expired or
+    /// `None` if unlimited. Excludes key-sequence and idle timers.
+    fn timeout_remaining(&self) -> Option<Duration> {
+        self.configuration().timeout_remaining()
+    }
+
+    /// Insert bytes at the current point and advance it past them.
+    /// In Emacs mode a single byte inserted or typed at the end of a pending
+    /// insertion joins its undo step if the run holds fewer than 20 bytes.
+    /// Does nothing for an empty slice.
+    /// Returns the number of bytes queued for insertion (`0` for empty),
+    /// mirroring `rl_insert_text`.
+    fn insert_text(&mut self, text: &[u8]) -> usize {
+        if !text.is_empty() {
+            sealed::Sealed::push_insert(self, text.to_vec());
+        }
+        text.len()
+    }
+
+    /// Queue a line, point or mark change as one undo group. Edits apply
+    /// when the hook returns, before redisplay. Queuing an explicit edit
+    /// cancels active history searches and ends yank-pop and
+    /// history argument cycling. Pending keys and completion prompts remain.
+    fn apply_edit(&mut self, edit: Edit) {
+        if edit.is_explicit() {
+            sealed::Sealed::push_apply(self, edit);
+        }
+    }
+
+    /// Queue edits in order with the same effects as [`Self::apply_edit`].
+    /// One undo reverses the group's net line change. An unchanged line adds
+    /// no undo record. Empty and all-default groups do nothing.
+    fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
+        let edits: Vec<Edit> = edits.into_iter().filter(Edit::is_explicit).collect();
+        if !edits.is_empty() {
+            sealed::Sealed::push_group(self, edits);
+        }
+    }
+
+    /// Queue an inverse edit in order with edits and undo. `removed` must
+    /// match the line at byte offset `start` when the operation runs.
+    /// Invalid ranges, mismatches and two empty slices are ignored. Otherwise
+    /// the next undo replaces `removed` with `restored`. Registration alone
+    /// does not edit the draft, request redisplay or interrupt an idle search.
+    fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
+        sealed::Sealed::push_register(self, start, removed.to_vec(), restored.to_vec());
+    }
+
+    /// Queue one undo in order with single edits and groups. A successful undo
+    /// has the same redisplay and idle-state effects as an edit. If nothing
+    /// can be undone, only the configured bell rings.
+    fn undo(&mut self) {
+        sealed::Sealed::push_undo(self);
+    }
+
+    /// Queue a bell in order with edits, using the effective `bell-style` and
+    /// `prefer-visible-bell` settings when the hook returns. Ringing does not
+    /// change the draft, interrupt a search or request redisplay.
+    fn ring_bell(&mut self) {
+        sealed::Sealed::push_ring(self);
+    }
+
+    /// Invoke a built-in command by name with an explicit count at this
+    /// point in the operation sequence.
+    ///
+    /// `count` is the command's numeric argument (`2` behaves like `M-2`);
+    /// negative counts reverse motions that support reversal and zero
+    /// follows each command's existing prefix handling. Resolution reuses
+    /// named-command dispatch without consulting keymap bindings, so an
+    /// unbound name still runs; application commands never dispatch here.
+    /// The replay keeps the command's draft, display and undo effects in
+    /// order and normalizes acceptance and macro control outcomes to
+    /// continuation (`StartupEditor` has no accept operation; `EventEditor`
+    /// accepts through [`EventEditor::accept_line`]). A resolved invocation
+    /// counts as an explicit draft edit only when it actually changes the
+    /// draft line bytes, point, or mark; a no-op replay (for example
+    /// `forward-char` at end of line) reports unedited.
+    ///
+    /// Returns true when `name` resolved to a built-in command and the
+    /// invocation was queued. Unknown names, including application-command
+    /// names and `vi-set-register` while `sushline-vi-registers` is off,
+    /// return false and queue nothing. At the `ReadDeadline` timeout moment
+    /// invoked completion commands still dispatch and generate, but their
+    /// synchronous display hooks and listings that fit without paging still
+    /// run; confirmation and pager continuations do not start. Export and
+    /// single-match insertion still apply.
+    ///
+    /// Hooks are responsible for terminating chains of invocations, just as
+    /// they are for terminating their own callbacks.
+    fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
+        if !crate::command::is_hook_invokable_named_command(name, self.configuration().variables())
+        {
+            return false;
+        }
+        sealed::Sealed::push_invoke(self, name.to_owned(), count);
+        true
+    }
+
+    /// Borrow the active keymap and variables through the Readline binding API.
+    fn bind_api(&mut self) -> BindApi<'_>;
+
+    /// Borrow the bindings for `map` without selecting it.
+    ///
+    /// This only chooses where later bindings land and never changes dispatch;
+    /// use [`HookAccess::select_keymap`] for the `rl_set_keymap` dispatch outcome.
+    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError>;
+
+    /// Read-only runtime variables for the active read.
+    fn variables(&self) -> &Variables;
+
+    /// Mutable runtime variables for the active read.
+    fn variables_mut(&mut self) -> &mut Variables;
+
+    /// Read-only access to the resident history backend as it stands when
+    /// this hook runs. Queued history operations apply after the hook
+    /// returns, so they are not visible here.
+    fn history(&self) -> &dyn HistoryBackend;
+
+    /// The application identity used by subsequent inputrc conditions.
+    fn application_name(&self) -> &str;
+
+    /// Replace the application identity used by subsequent inputrc loads.
+    fn set_application_name(&mut self, name: impl Into<String>) {
+        self.configuration_mut().set_application_name(name);
+    }
+
+    /// Load inputrc text into the active read's keymap and variables.
+    fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
+        self.configuration_mut().load_inputrc_str(source)
+    }
+
+    /// Load an inputrc file into the active read's keymap and variables.
+    fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
+        self.configuration_mut().load_inputrc_file(path)
+    }
+
+    /// Select the active keymap for dispatch.
+    ///
+    /// This is the `rl_set_keymap` outcome: it changes which map dispatches
+    /// the next key. In configured Emacs mode the selection remains current
+    /// for later reads, as in GNU Readline; vi mode starts each read in the
+    /// insertion map. It differs from keymap-targeted binding APIs, which
+    /// only choose where later bindings are written without changing
+    /// dispatch.
+    fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
+        self.configuration_mut().select_keymap(map)
+    }
+
+    /// Install a per-editor redisplay replacement for the current read.
+    fn set_redisplay_callback(
+        &mut self,
+        callback: impl FnMut(RedisplayContext<'_>, RedisplayIo<'_>) -> io::Result<RedisplayFrame>
+        + Send
+        + 'static,
+    ) {
+        self.configuration_mut().set_redisplay_callback(callback);
+    }
+
+    /// Clear the per-editor redisplay replacement for the current read.
+    fn clear_redisplay_callback(&mut self) {
+        self.configuration_mut().clear_redisplay_callback();
+    }
+
+    /// Persistent relative read timeout used by later reads, if any.
+    ///
+    /// This reports the editor's configured timeout, not the active read's
+    /// remaining budget (see [`HookAccess::timeout_remaining`]).
+    fn read_timeout(&self) -> Option<Duration> {
+        self.configuration().read_timeout()
+    }
+
+    /// Set the persistent relative read timeout for subsequent reads.
+    ///
+    /// The active read keeps the deadline sampled when it started, matching
+    /// the measured GNU Readline 8.3-p6 behavior where setting the timeout
+    /// from a hook leaves the active read live and only later reads expire.
+    fn set_read_timeout(&mut self, timeout: Duration) {
+        self.configuration_mut().set_read_timeout(timeout);
+    }
+
+    /// Clear the persistent relative read timeout.
+    ///
+    /// Later reads are unlimited unless an explicit per-read timeout is
+    /// supplied. The active read keeps its deadline, matching the measured
+    /// GNU `rl_clear_timeout` behavior.
+    fn clear_read_timeout(&mut self) {
+        self.configuration_mut().clear_read_timeout();
+    }
+}
+
+mod sealed {
+    /// Staged queue behind [`super::HookAccess`].
+    ///
+    /// Routing the shared queued operations through this crate-private trait
+    /// keeps the staged [`super::HookOperation`] queues out of the public trait
+    /// while letting the coincident operations exist once as
+    /// [`super::HookAccess`] defaults. Each editor wraps the queued operation
+    /// in its own staged operation type, preserving its replay order and
+    /// timing. Every payload uses a public type so the sharing adds no new
+    /// public surface.
+    pub trait Sealed {
+        fn push_insert(&mut self, text: Vec<u8>);
+        fn push_apply(&mut self, edit: super::Edit);
+        fn push_group(&mut self, edits: Vec<super::Edit>);
+        fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>);
+        fn push_undo(&mut self);
+        fn push_ring(&mut self);
+        fn push_invoke(&mut self, name: String, count: i32);
+    }
+}
+
+impl sealed::Sealed for CommandEditor<'_> {
+    fn push_insert(&mut self, text: Vec<u8>) {
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::InsertText(text)));
+    }
+
+    fn push_apply(&mut self, edit: Edit) {
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::Apply(edit)));
+    }
+
+    fn push_group(&mut self, edits: Vec<Edit>) {
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::Group(edits)));
+    }
+
+    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::RegisterUndoEdit {
+                start,
+                removed,
+                restored,
+            }));
+    }
+
+    fn push_undo(&mut self) {
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::Undo));
+    }
+
+    fn push_ring(&mut self) {
+        self.operations
+            .push(CommandOperation::Shared(HookOperation::RingBell));
+    }
+
+    fn push_invoke(&mut self, name: String, count: i32) {
+        self.operations.push(CommandOperation::Shared(
+            HookOperation::InvokeNamedCommand { name, count },
+        ));
+    }
+}
+
+impl<'a> HookAccess<'a> for CommandEditor<'a> {
+    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
+        &self.runtime
+    }
+
+    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+        &mut self.runtime
+    }
+
+    fn bind_api(&mut self) -> BindApi<'_> {
+        self.runtime.bind_api()
+    }
+
+    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.runtime.bind_api_for_keymap(map)
+    }
+
+    fn variables(&self) -> &Variables {
+        self.runtime.variables()
+    }
+
+    fn variables_mut(&mut self) -> &mut Variables {
+        self.runtime.variables_mut()
+    }
+
+    fn history(&self) -> &dyn HistoryBackend {
+        self.runtime.history()
+    }
+
+    fn application_name(&self) -> &str {
+        self.runtime.application_name()
+    }
+}
+
+impl sealed::Sealed for HookEditor<'_> {
+    fn push_insert(&mut self, text: Vec<u8>) {
+        self.operations
+            .push(StartupOperation::Shared(HookOperation::InsertText(text)));
+    }
+
+    fn push_apply(&mut self, edit: Edit) {
+        self.operations
+            .push(StartupOperation::Shared(HookOperation::Apply(edit)));
+    }
+
+    fn push_group(&mut self, edits: Vec<Edit>) {
+        self.operations
+            .push(StartupOperation::Shared(HookOperation::Group(edits)));
+    }
+
+    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
+        self.operations
+            .push(StartupOperation::Shared(HookOperation::RegisterUndoEdit {
+                start,
+                removed,
+                restored,
+            }));
+    }
+
+    fn push_undo(&mut self) {
+        self.operations
+            .push(StartupOperation::Shared(HookOperation::Undo));
+    }
+
+    fn push_ring(&mut self) {
+        self.operations
+            .push(StartupOperation::Shared(HookOperation::RingBell));
+    }
+
+    fn push_invoke(&mut self, name: String, count: i32) {
+        self.operations.push(StartupOperation::Shared(
+            HookOperation::InvokeNamedCommand { name, count },
+        ));
+    }
+}
+
+impl<'a> HookAccess<'a> for HookEditor<'a> {
+    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
+        &self.runtime
+    }
+
+    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+        self.configuration_access()
+    }
+
+    fn bind_api(&mut self) -> BindApi<'_> {
+        self.configuration_access().bind_api()
+    }
+
+    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.configuration_access().bind_api_for_keymap(map)
+    }
+
+    fn variables(&self) -> &Variables {
+        self.runtime.variables()
+    }
+
+    fn variables_mut(&mut self) -> &mut Variables {
+        self.configuration_access().variables_mut()
+    }
+
+    fn history(&self) -> &dyn HistoryBackend {
+        self.runtime.history()
+    }
+
+    fn application_name(&self) -> &str {
+        self.runtime.application_name()
+    }
+}
+
+impl sealed::Sealed for StartupEditor<'_> {
+    fn push_insert(&mut self, text: Vec<u8>) {
+        self.shared.push_insert(text);
+    }
+
+    fn push_apply(&mut self, edit: Edit) {
+        self.shared.push_apply(edit);
+    }
+
+    fn push_group(&mut self, edits: Vec<Edit>) {
+        self.shared.push_group(edits);
+    }
+
+    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
+        self.shared.push_register(start, removed, restored);
+    }
+
+    fn push_undo(&mut self) {
+        self.shared.push_undo();
+    }
+
+    fn push_ring(&mut self) {
+        self.shared.push_ring();
+    }
+
+    fn push_invoke(&mut self, name: String, count: i32) {
+        self.shared.push_invoke(name, count);
+    }
+}
+
+impl<'a> HookAccess<'a> for StartupEditor<'a> {
+    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
+        self.shared.configuration()
+    }
+
+    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+        self.shared.configuration_mut()
+    }
+
+    fn bind_api(&mut self) -> BindApi<'_> {
+        self.shared.bind_api()
+    }
+
+    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.shared.bind_api_for_keymap(map)
+    }
+
+    fn variables(&self) -> &Variables {
+        self.shared.variables()
+    }
+
+    fn variables_mut(&mut self) -> &mut Variables {
+        self.shared.variables_mut()
+    }
+
+    fn history(&self) -> &dyn HistoryBackend {
+        self.shared.history()
+    }
+
+    fn application_name(&self) -> &str {
+        self.shared.application_name()
+    }
+}
+
+impl sealed::Sealed for EventEditor<'_> {
+    fn push_insert(&mut self, text: Vec<u8>) {
+        self.startup.push_insert(text);
+    }
+
+    fn push_apply(&mut self, edit: Edit) {
+        self.startup.push_apply(edit);
+    }
+
+    fn push_group(&mut self, edits: Vec<Edit>) {
+        self.startup.push_group(edits);
+    }
+
+    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
+        self.startup.push_register(start, removed, restored);
+    }
+
+    fn push_undo(&mut self) {
+        self.startup.push_undo();
+    }
+
+    fn push_ring(&mut self) {
+        self.startup.push_ring();
+    }
+
+    fn push_invoke(&mut self, name: String, count: i32) {
+        self.startup.push_invoke(name, count);
+    }
+}
+
+impl<'a> HookAccess<'a> for EventEditor<'a> {
+    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
+        self.startup.configuration()
+    }
+
+    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+        self.startup.configuration_mut()
+    }
+
+    fn bind_api(&mut self) -> BindApi<'_> {
+        self.startup.bind_api()
+    }
+
+    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
+        self.startup.bind_api_for_keymap(map)
+    }
+
+    fn variables(&self) -> &Variables {
+        self.startup.variables()
+    }
+
+    fn variables_mut(&mut self) -> &mut Variables {
+        self.startup.variables_mut()
+    }
+
+    fn history(&self) -> &dyn HistoryBackend {
+        self.startup.history()
+    }
+
+    fn application_name(&self) -> &str {
+        self.startup.application_name()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum DisplayOperation {
     ClearVisibleLine,
@@ -818,23 +1137,6 @@ pub(crate) enum HookOperation {
 }
 
 impl HookOperation {
-    fn insert(text: &[u8]) -> Option<Self> {
-        (!text.is_empty()).then(|| Self::InsertText(text.to_vec()))
-    }
-
-    fn register(start: usize, removed: &[u8], restored: &[u8]) -> Self {
-        Self::RegisterUndoEdit {
-            start,
-            removed: removed.to_vec(),
-            restored: restored.to_vec(),
-        }
-    }
-
-    fn group(edits: impl IntoIterator<Item = Edit>) -> Option<Self> {
-        let edits: Vec<_> = edits.into_iter().filter(Edit::is_explicit).collect();
-        (!edits.is_empty()).then_some(Self::Group(edits))
-    }
-
     /// Whether replay counts this operation as an explicit draft edit.
     ///
     /// Mirrors [`crate::command::Editor::apply_hook_operation`]: insert,
@@ -894,6 +1196,8 @@ pub(crate) enum StartupOperation {
 /// Configuration takes effect before the next stage of the read. No hook
 /// exposes the terminal or the full editor. While completion confirmation or
 /// paging owns the screen, explicit display controls have no effect.
+/// The coincident operations are shared with [`CommandEditor`] through
+/// [`HookAccess`].
 pub struct HookEditor<'a> {
     pub(crate) event_interval: Option<Option<Duration>>,
     pub(crate) state: &'a crate::state::EditorState,
@@ -922,19 +1226,6 @@ impl<'a> HookEditor<'a> {
         self.event_interval.replace(interval).flatten()
     }
 
-    /// Time left on the line deadline at this call, zero if expired or
-    /// `None` if unlimited. Excludes key-sequence and idle timers.
-    pub fn timeout_remaining(&self) -> Option<Duration> {
-        self.runtime.timeout_remaining()
-    }
-
-    /// Read-only access to the resident history backend as it stands when
-    /// this hook runs. Queued history operations apply after the hook
-    /// returns, so they are not visible here.
-    pub fn history(&self) -> &dyn HistoryBackend {
-        self.runtime.history()
-    }
-
     /// Borrow the draft and dispatch state as they were on entry to this hook.
     /// Queued edits are not visible until the hook returns: [`Hooks::pre_input`]
     /// sees edits made by [`Hooks::pre_prompt`]. The line is raw bytes, not
@@ -958,7 +1249,7 @@ impl<'a> HookEditor<'a> {
 
     /// Record resident history state, then borrow the runtime configuration.
     /// Mutating configuration through this helper has the same history-size
-    /// and inputrc-diagnostic reconciliation as [`Self::bind_api`].
+    /// and inputrc-diagnostic reconciliation as [`HookAccess::bind_api`].
     fn configuration_access(&mut self) -> &mut ActiveReadConfiguration<'a> {
         self.history_before.get_or_insert_with(|| {
             (
@@ -999,104 +1290,6 @@ impl<'a> HookEditor<'a> {
         if !bytes.is_empty() {
             self.input.push(bytes.to_vec());
         }
-    }
-
-    fn queue(&mut self, operation: HookOperation) {
-        self.operations.push(StartupOperation::Shared(operation));
-    }
-
-    /// Insert raw bytes at the point reached by earlier queued operations.
-    /// This advances point and groups undo like [`CommandEditor::insert_text`].
-    /// Empty slices do nothing. Nonempty insertions
-    /// have the same effects as [`Self::apply_edit`].
-    /// Returns the number of bytes queued for insertion (`0` for empty),
-    /// mirroring `rl_insert_text`.
-    pub fn insert_text(&mut self, text: &[u8]) -> usize {
-        if let Some(insert) = HookOperation::insert(text) {
-            self.queue(insert);
-        }
-        text.len()
-    }
-
-    /// Queue a line, point or mark change as one undo group. Edits apply
-    /// when the hook returns, before redisplay. Queuing an explicit edit
-    /// cancels active history searches and ends yank-pop and
-    /// history argument cycling. Pending keys and completion prompts remain.
-    pub fn apply_edit(&mut self, edit: Edit) {
-        if edit.is_explicit() {
-            self.queue(HookOperation::Apply(edit));
-        }
-    }
-
-    /// Queue edits in order with the same effects as [`Self::apply_edit`].
-    /// One undo reverses the group's net line change. An unchanged line adds
-    /// no undo record. Empty and all-default groups do nothing.
-    pub fn apply_edit_group(&mut self, edits: impl IntoIterator<Item = Edit>) {
-        if let Some(group) = HookOperation::group(edits) {
-            self.queue(group);
-        }
-    }
-
-    /// Queue an inverse edit in order with edits and undo. As with
-    /// [`CommandEditor::register_undo_edit`], `removed` must match the line
-    /// at byte offset `start` when the operation runs. Invalid ranges,
-    /// mismatches and two empty slices are ignored. Otherwise the next undo
-    /// replaces `removed` with `restored`. Registration alone does not edit
-    /// the draft, request redisplay or interrupt an idle search.
-    pub fn register_undo_edit(&mut self, start: usize, removed: &[u8], restored: &[u8]) {
-        self.queue(HookOperation::register(start, removed, restored));
-    }
-
-    /// Queue one undo in order with single edits and groups. A successful undo
-    /// has the same redisplay and idle-state effects as an edit. If nothing
-    /// can be undone, only the configured bell rings.
-    pub fn undo(&mut self) {
-        self.queue(HookOperation::Undo);
-    }
-
-    /// Queue a bell in order with edits, using the effective `bell-style` and
-    /// `prefer-visible-bell` settings when the hook returns. Ringing does not
-    /// change the draft, interrupt a search or request redisplay.
-    pub fn ring_bell(&mut self) {
-        self.queue(HookOperation::RingBell);
-    }
-
-    /// Invoke a built-in command by name with an explicit count at this
-    /// point in the operation sequence, as in
-    /// [`CommandEditor::invoke_named_command`].
-    ///
-    /// `count` is the command's numeric argument (`2` behaves like `M-2`);
-    /// negative counts reverse motions that support reversal and zero
-    /// follows each command's existing prefix handling. Resolution reuses
-    /// named-command dispatch without consulting keymap bindings, so an
-    /// unbound name still runs; application commands never dispatch here.
-    /// The replay keeps the command's draft, display and undo effects in
-    /// order and normalizes acceptance and macro control outcomes to
-    /// continuation (`StartupEditor` has no accept operation; `EventEditor`
-    /// accepts through [`EventEditor::accept_line`]). A resolved invocation
-    /// counts as an explicit draft edit only when it actually changes the
-    /// draft line bytes, point, or mark; a no-op replay (for example
-    /// `forward-char` at end of line) reports unedited.
-    ///
-    /// Returns true when `name` resolved to a built-in command and the
-    /// invocation was queued. Unknown names, including application-command
-    /// names and `vi-set-register` while `sushline-vi-registers` is off,
-    /// return false and queue nothing. At the `ReadDeadline` timeout moment
-    /// invoked completion commands still dispatch and generate, but their
-    /// synchronous display hooks and listings that fit without paging still
-    /// run; confirmation and pager continuations do not start. Export and
-    /// single-match insertion still apply.
-    /// `StartupEditor` and `EventEditor` inherit this method through
-    /// dereference.
-    pub fn invoke_named_command(&mut self, name: &str, count: i32) -> bool {
-        if !crate::command::is_hook_invokable_named_command(name, self.runtime.variables()) {
-            return false;
-        }
-        self.queue(HookOperation::InvokeNamedCommand {
-            name: name.to_owned(),
-            count,
-        });
-        true
     }
 
     /// Queue clearing the visible edit rows without changing the draft.
@@ -1199,103 +1392,6 @@ impl<'a> HookEditor<'a> {
         self.set_prompt(prompt.into_prompt());
     }
 
-    /// Borrow the runtime keymap and variables for the active keymap.
-    pub fn bind_api(&mut self) -> BindApi<'_> {
-        self.configuration_access().bind_api()
-    }
-
-    /// Borrow the bindings for `map` without selecting it.
-    ///
-    /// This only chooses where later bindings land and never changes dispatch;
-    /// use [`Self::select_keymap`] for the `rl_set_keymap` dispatch outcome.
-    pub fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
-        self.configuration_access().bind_api_for_keymap(map)
-    }
-
-    /// Select the active keymap for dispatch.
-    ///
-    /// This is the `rl_set_keymap` outcome: it changes which map dispatches
-    /// the next key. In configured Emacs mode the selection remains current
-    /// for later reads, as in GNU Readline; vi mode starts each read in the
-    /// insertion map. It differs from keymap-targeted binding APIs, which
-    /// only choose where later bindings are written without changing
-    /// dispatch.
-    pub fn select_keymap(&mut self, map: &KeyMapName) -> Result<(), KeyMapError> {
-        self.runtime_mut().select_keymap(map)
-    }
-
-    /// Read-only runtime variables for the active read.
-    pub fn variables(&self) -> &Variables {
-        self.runtime.variables()
-    }
-
-    /// Mutable runtime variables for the active read.
-    pub fn variables_mut(&mut self) -> &mut Variables {
-        self.configuration_access().variables_mut()
-    }
-
-    /// The application identity used by subsequent inputrc conditions.
-    pub fn application_name(&self) -> &str {
-        self.runtime.application_name()
-    }
-
-    /// Replace the application identity used by subsequent inputrc loads.
-    pub fn set_application_name(&mut self, name: impl Into<String>) {
-        self.configuration_access().set_application_name(name);
-    }
-
-    /// Load inputrc text into the active read's keymap and variables.
-    pub fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
-        self.configuration_access().load_inputrc_str(source)
-    }
-
-    /// Load an inputrc file into the active read's keymap and variables.
-    pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
-        self.configuration_access().load_inputrc_file(path)
-    }
-
-    /// Install a per-editor redisplay replacement for the current read.
-    pub fn set_redisplay_callback(
-        &mut self,
-        callback: impl FnMut(RedisplayContext<'_>, RedisplayIo<'_>) -> io::Result<RedisplayFrame>
-        + Send
-        + 'static,
-    ) {
-        self.runtime.set_redisplay_callback(callback);
-    }
-
-    /// Clear the per-editor redisplay replacement for the current read.
-    pub fn clear_redisplay_callback(&mut self) {
-        self.runtime.clear_redisplay_callback();
-    }
-
-    /// Persistent relative read timeout used by later reads, if any.
-    ///
-    /// This reports the editor's configured timeout, not the active read's
-    /// remaining budget (see [`Self::timeout_remaining`]).
-    pub fn read_timeout(&self) -> Option<Duration> {
-        self.runtime.read_timeout()
-    }
-
-    /// Set the persistent relative read timeout for subsequent reads.
-    ///
-    /// The active read keeps the deadline sampled when it started, matching
-    /// the measured GNU Readline 8.3-p6 behavior where setting the timeout
-    /// from a startup, input, idle, timeout, signal, or completion hook
-    /// leaves the active read live and only later reads expire.
-    pub fn set_read_timeout(&mut self, timeout: Duration) {
-        self.runtime.set_read_timeout(timeout);
-    }
-
-    /// Clear the persistent relative read timeout.
-    ///
-    /// Later reads are unlimited unless an explicit per-read timeout is
-    /// supplied. The active read keeps its deadline, matching the measured
-    /// GNU `rl_clear_timeout` behavior.
-    pub fn clear_read_timeout(&mut self) {
-        self.runtime.clear_read_timeout();
-    }
-
     /// Replace the active read's per-read raw-byte cutoff.
     ///
     /// The operation applies in queue order, after the hook returns and
@@ -1384,7 +1480,7 @@ pub struct HistoryExpansionContext<'a> {
     /// Line.
     pub line: &'a [u8],
     /// The resident history is read through the paired
-    /// [`HookEditor::history`] accessor, which reflects queued history
+    /// [`HookAccess::history`] accessor, which reflects queued history
     /// operations only after the hook returns and they are replayed.
     /// Histchars.
     pub histchars: HistoryChars,

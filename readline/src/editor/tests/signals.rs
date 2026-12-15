@@ -1,4 +1,5 @@
 use super::*;
+use crate::HookAccess;
 use crate::HookEditor;
 use std::time::Instant;
 
@@ -383,7 +384,9 @@ fn queued_input_follows_an_event_buffered_after_timeout_expiration() {
 
 #[test]
 fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
-    use crate::{CommandContext, CommandEditor, HookEditor, StartupEditor, TimeoutEvent};
+    use crate::{
+        CommandContext, CommandEditor, HookAccess, HookEditor, StartupEditor, TimeoutEvent,
+    };
     use std::cell::Cell;
 
     struct Startup<'a> {

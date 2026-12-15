@@ -36,8 +36,11 @@ def measure(probe, library, env):
         child = subprocess.Popen([probe, library], stdin=slave, stdout=slave, stderr=slave, env=env)
         try:
             expect(b"t> ")
+            typed_at = time.monotonic()
             os.write(master, b"draft\x01\x06\x06\x06\x06")
-            expect(b"[event line=draft point=4 ins=1 line2=draf!t point2=5]")
+            expect(b"[timeout-hook line=draft point=4 ins=1 line2=draf!t point2=5]")
+            if time.monotonic() - typed_at < 1.5:
+                raise SystemExit(f"Timeout hook fired before the 2s deadline: {output!r}")
             expect(b"[result1=null]")
             expect(b"n> ")
             expect(b"[next line= point=0]")

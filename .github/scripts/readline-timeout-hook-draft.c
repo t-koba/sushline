@@ -14,14 +14,14 @@ static const char *buf(void) {
     return rl_line_buffer ? rl_line_buffer : "(null)";
 }
 
-static int on_event(void) {
+static int on_timeout(void) {
     int point_before = rl_point;
     char line_before[32];
     snprintf(line_before, sizeof line_before, "%s", buf());
     int ins = rl_insert_text("!");
-    fprintf(stderr, "[event line=%s point=%d ins=%d line2=%s point2=%d]",
+    fprintf(stderr, "[timeout-hook line=%s point=%d ins=%d line2=%s point2=%d]",
             line_before, point_before, ins, buf(), rl_point);
-    rl_event_hook = NULL;
+    rl_timeout_event_hook = NULL;
     return 0;
 }
 
@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
     free(path);
     rl_initialize();
 
-    rl_event_hook = on_event;
+    rl_timeout_event_hook = on_timeout;
     rl_set_timeout(2, 0);
     char *line = readline("t> ");
     if (line) {

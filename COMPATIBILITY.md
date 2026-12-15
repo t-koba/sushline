@@ -1303,7 +1303,9 @@ final display cleanup. The guarded GNU Readline 8.3 patchlevel 6 probe
 [driver](.github/scripts/readline-timeout-hook-draft.py),
 [pinned build](.github/scripts/install-readline-oracle.sh)) with source
 SHA-256 `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc` measures the deadline moment with a draft present: the
-`rl_event_hook` fired by `rl_set_timeout` expiry saw `draft` at point 4,
+`rl_timeout_event_hook` fired by `rl_set_timeout` expiry (the driver asserts
+it arrives only near the 2-second deadline, not at an idle tick) saw `draft`
+at point 4,
 `rl_insert_text("!")` returned 1 leaving `draf!t` at point 5 (redisplayed
 before return), `readline` still returned NULL, and the next read began
 with an empty line at point 0. Sushline queues that edit on `&mut HookEditor`

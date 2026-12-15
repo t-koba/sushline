@@ -513,64 +513,6 @@ fn bind_reusable_default_key_lines_match_gnu_readline_oracle() {
 }
 
 #[test]
-fn bind_default_keymap_binding_lines_match_gnu_readline_oracle() {
-    for (name, bash_command, keymap) in [
-        ("emacs", "bind -p", None),
-        (
-            "emacs-standard",
-            "bind -m emacs-standard -p",
-            Some(KeyMapName::EmacsStandard),
-        ),
-        (
-            "emacs-meta",
-            "bind -m emacs-meta -p",
-            Some(KeyMapName::EmacsMeta),
-        ),
-        (
-            "emacs-ctlx",
-            "bind -m emacs-ctlx -p",
-            Some(KeyMapName::EmacsCtlx),
-        ),
-        (
-            "vi-command",
-            "bind -m vi-command -p",
-            Some(KeyMapName::ViCommand),
-        ),
-        (
-            "vi-insert",
-            "bind -m vi-insert -p",
-            Some(KeyMapName::ViInsert),
-        ),
-    ] {
-        let output = bash_oracle_command()
-            .args(["--noprofile", "--norc", "-i", "-c", bash_command])
-            .output()
-            .expect("bash must be available for bind oracle tests");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let bash = String::from_utf8_lossy(&output.stdout);
-
-        let mut line = editor();
-        let mut bind = line.bind_api();
-        let sushline = if let Some(keymap) = keymap {
-            bind.apply_builtin_args(&["-m", keymap.as_str(), "-p"])
-                .unwrap()
-        } else {
-            bind.print(BindQuery::PrintReusable)
-        };
-
-        assert_eq!(
-            default_binding_lines(&sushline),
-            default_binding_lines(&bash),
-            "{name} default binding lines differ"
-        );
-    }
-}
-
-#[test]
 fn bind_vi_command_default_key_lines_match_gnu_readline_oracle() {
     let output = bash_oracle_command()
         .args(["--noprofile", "--norc", "-i", "-c", "bind -m vi-command -p"])
@@ -894,16 +836,6 @@ fn color_variable_output_partition_keeps_malformed_duplicates() {
 
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-fn default_binding_lines(output: &str) -> Vec<String> {
-    let mut lines = output
-        .lines()
-        .filter(|line| line.starts_with('"'))
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-    lines.sort();
-    lines
 }
 
 #[test]

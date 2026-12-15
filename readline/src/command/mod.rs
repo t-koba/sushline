@@ -343,12 +343,14 @@ where
             keymap: self.keymap.current().clone(),
         };
         let history_before = (self.history.len(), self.variables.history_size_limit());
+        let screen_size = self.current_read_screen_size(state);
         let mut editor = CommandEditor {
             operations: Vec::new(),
             invocation_key: key,
             event_interval: state.event_interval,
             runtime: self.active_read_configuration(state),
             saved_prompt: SavedPrompt::capture(&state.prompt),
+            screen_size,
         };
         invoke(context, &mut editor);
         state.event_interval = editor.event_interval;
@@ -450,6 +452,10 @@ where
                 CommandOperation::SetExactCharCountLimit(limit) => {
                     state.set_exact_char_count_limit(limit);
                     defer_byte_count_auto_accept = true;
+                }
+                CommandOperation::SetScreenSize(size) => {
+                    self.update_read_screen_size(state, Some(size))?;
+                    posted_message = posted_message && !Self::frame_redrawn_before_message(state);
                 }
                 CommandOperation::ListCompletions(key) => {
                     self.list_completions(state, Some(&key), hooks)?;

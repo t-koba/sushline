@@ -75,6 +75,22 @@ where
             .unwrap_or_else(|| self.usable_terminal_size())
     }
 
+    /// Raw screen dimensions governing the active read, before zero-size and
+    /// wrap-policy normalization. This is the read's cached terminal size when
+    /// set, otherwise the between-read override, otherwise the backend size
+    /// (or the 80-by-24 default when the backend cannot report one).
+    pub(crate) fn current_read_screen_size(&self, state: &EditorState) -> TerminalSize {
+        state
+            .display
+            .last_terminal_size
+            .or(self.screen_size_override)
+            .or_else(|| self.terminal.size().ok())
+            .unwrap_or(TerminalSize {
+                columns: 80,
+                rows: 24,
+            })
+    }
+
     pub(crate) fn set_application_message(
         &mut self,
         state: &mut EditorState,

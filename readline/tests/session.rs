@@ -273,6 +273,120 @@ fn screen_size_override_and_terminal_resize_update_active_read_geometry() {
 }
 
 #[test]
+fn command_set_screen_size_resizes_the_active_read() {
+    struct Resize {
+        before: Cell<Option<(u16, u16)>>,
+        after: Cell<Option<(u16, u16)>>,
+    }
+
+    impl Hooks for Resize {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "resize");
+            let before = editor.screen_size();
+            self.before.set(Some((before.columns, before.rows)));
+            editor.set_screen_size(readline::TerminalSize {
+                columns: 17,
+                rows: 9,
+            });
+            let after = editor.screen_size();
+            self.after.set(Some((after.columns, after.rows)));
+            editor.force_display_update();
+        }
+    }
+
+    let mut editor = editor(24);
+    editor
+        .bind_api()
+        .bind_application_command(r#""\C-g""#, "resize")
+        .unwrap();
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = Resize {
+        before: Cell::new(None),
+        after: Cell::new(None),
+    };
+    let mut read = editor
+        .start_read_line(Prompt::new("s> "), &mut hooks)
+        .unwrap();
+    // `s> abcdefghijklmn` is 17 cells: one flat row at 80 columns.
+    assert_eq!(
+        read.feed(bytes(b"abcdefghijklmn"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    let before_resize = output.lock().unwrap().clone();
+    assert!(!before_resize.contains("\r\n"));
+    assert_eq!(
+        read.feed(bytes(b"\x07"), &mut hooks).unwrap(),
+        Poll::Pending
+    );
+    assert_eq!(hooks.before.get(), Some((80, 24)));
+    assert_eq!(hooks.after.get(), Some((17, 9)));
+    // The forced repaint after the resize re-emits prompt and draft, and the
+    // same 17 cells now end exactly at the 17-column margin, so the renderer
+    // emits its wrap sequence where the 80-column render emitted nothing.
+    let after_command = output.lock().unwrap().clone();
+    let resized = &after_command[before_resize.len()..];
+    assert!(
+        resized.contains("s> abcdefghijklmn"),
+        "forced repaint after the resize did not re-emit prompt and draft: {resized:?}"
+    );
+    assert!(
+        resized.contains("\r\n"),
+        "repaint did not use the new width: {resized:?}"
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"abcdefghijklmn");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abcdefghijklmn".to_vec()))
+    );
+}
+
+#[test]
+fn pre_input_set_screen_size_governs_the_first_render() {
+    struct Shrink {
+        before: Cell<Option<(u16, u16)>>,
+        after: Cell<Option<(u16, u16)>>,
+    }
+
+    impl Hooks for Shrink {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            let before = editor.screen_size();
+            self.before.set(Some((before.columns, before.rows)));
+            editor.set_screen_size(readline::TerminalSize {
+                columns: 6,
+                rows: 4,
+            });
+            let after = editor.screen_size();
+            self.after.set(Some((after.columns, after.rows)));
+            editor.insert_text(b"abcd");
+        }
+    }
+
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = Shrink {
+        before: Cell::new(None),
+        after: Cell::new(None),
+    };
+    let mut read = editor
+        .start_read_line(Prompt::new("> "), &mut hooks)
+        .unwrap();
+    assert_eq!(hooks.before.get(), Some((80, 24)));
+    assert_eq!(hooks.after.get(), Some((6, 4)));
+    // `> abcd` is 6 cells: one flat row at 80 columns, but exactly at the
+    // staged 6-column margin, so the first render emits its wrap sequence.
+    let initial = output.lock().unwrap().clone();
+    assert!(
+        initial.contains("> abcd\r\n"),
+        "first render did not use the staged size: {initial:?}"
+    );
+    assert_eq!(read.snapshot().unwrap().line, b"abcd");
+    assert_eq!(
+        read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"abcd".to_vec()))
+    );
+}
+
+#[test]
 fn session_redisplay_controls_surround_host_output() {
     let mut editor = editor(24);
     editor.terminal_mut().columns = 4;

@@ -10,6 +10,7 @@ use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
 use crate::prompt::{Prompt, SavedPrompt};
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
 use crate::state::{UndoRecord, shifted_history_index};
+use crate::terminal::TerminalSize;
 use crate::variables::Variables;
 use history::HistoryBackend;
 use history::expansion::{
@@ -164,6 +165,7 @@ pub struct CommandEditor<'a> {
     pub(crate) event_interval: Option<Option<Duration>>,
     pub(crate) runtime: ActiveReadConfiguration<'a>,
     pub(crate) saved_prompt: SavedPrompt,
+    pub(crate) screen_size: TerminalSize,
 }
 
 /// Safe configuration access for an active read, without exposing its editor
@@ -202,6 +204,7 @@ pub(crate) enum CommandOperation {
     SetPrompt(Prompt),
     SetExactByteCountLimit(NonZeroUsize),
     SetExactCharCountLimit(NonZeroUsize),
+    SetScreenSize(TerminalSize),
     InvokeApplicationCommand(String),
 }
 
@@ -296,6 +299,29 @@ impl CommandEditor<'_> {
         self.operations.push(CommandOperation::Display(
             DisplayOperation::ForceDisplayUpdate,
         ));
+    }
+
+    /// Raw screen dimensions governing the active read, in backend cells.
+    ///
+    /// This is the size at command entry overlaid with sizes queued through
+    /// [`Self::set_screen_size`] so far in this hook, so a resize reads back
+    /// immediately. Rendering normalizes zero dimensions and the wrap policy
+    /// internally. This is the `rl_get_screen_size` outcome.
+    pub fn screen_size(&self) -> TerminalSize {
+        self.screen_size
+    }
+
+    /// Queue a screen-size change for the active read, applied in order with
+    /// the other queued operations.
+    ///
+    /// The replay reuses the active-read resize path: it clears the current
+    /// frame, records the raw size, and redraws at the new geometry, so
+    /// later rendering (including a queued [`Self::force_display_update`]
+    /// and continued typing) uses the new size for this read and later
+    /// reads. This is the `rl_set_screen_size` outcome.
+    pub fn set_screen_size(&mut self, size: TerminalSize) {
+        self.screen_size = size;
+        self.operations.push(CommandOperation::SetScreenSize(size));
     }
 
     /// Replace the active prompt and redraw it through the editor-owned renderer.
@@ -860,6 +886,7 @@ pub(crate) enum StartupOperation {
     Message(Option<Prompt>),
     SetExactByteCountLimit(NonZeroUsize),
     SetExactCharCountLimit(NonZeroUsize),
+    SetScreenSize(TerminalSize),
 }
 
 /// Non-suspending operations shared by input delivery, timeout, signal, startup, idle,
@@ -876,6 +903,7 @@ pub struct HookEditor<'a> {
     pub(crate) input: Vec<Vec<u8>>,
     pub(crate) history_before: Option<(usize, Option<usize>)>,
     pub(crate) runtime: ActiveReadConfiguration<'a>,
+    pub(crate) screen_size: TerminalSize,
 }
 
 impl<'a> HookEditor<'a> {
@@ -1091,6 +1119,31 @@ impl<'a> HookEditor<'a> {
         self.operations.push(StartupOperation::Display(
             DisplayOperation::ForceDisplayUpdate,
         ));
+    }
+
+    /// Raw screen dimensions governing the active read, in backend cells.
+    ///
+    /// This is the size at hook entry overlaid with sizes queued through
+    /// [`Self::set_screen_size`] so far in this hook, so a resize reads back
+    /// immediately. Rendering normalizes zero dimensions and the wrap policy
+    /// internally. This is the `rl_get_screen_size` outcome.
+    /// [`StartupEditor`] and [`EventEditor`] inherit this through dereference.
+    pub fn screen_size(&self) -> TerminalSize {
+        self.screen_size
+    }
+
+    /// Queue a screen-size change for the active read, applied in order with
+    /// the other queued operations.
+    ///
+    /// The replay reuses the active-read resize path: it clears the current
+    /// frame, records the raw size, and redraws at the new geometry, so
+    /// later rendering (including a queued [`Self::force_display_update`]
+    /// and continued typing) uses the new size for this read and later
+    /// reads. This is the `rl_set_screen_size` outcome.
+    /// [`StartupEditor`] and [`EventEditor`] inherit this through dereference.
+    pub fn set_screen_size(&mut self, size: TerminalSize) {
+        self.screen_size = size;
+        self.operations.push(StartupOperation::SetScreenSize(size));
     }
 
     /// Queue CRLF and start a fresh display frame without editing the draft.
@@ -2202,6 +2255,10 @@ pub(crate) fn with_detached_hook_editor<R>(invoke: impl FnOnce(&mut HookEditor<'
         input: Vec::new(),
         history_before: None,
         runtime,
+        screen_size: state.display.last_terminal_size.unwrap_or(TerminalSize {
+            columns: 80,
+            rows: 24,
+        }),
     };
     invoke(&mut editor)
 }

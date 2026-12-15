@@ -584,6 +584,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         stage: HookStage,
         invoke: impl FnOnce(&mut crate::EventEditor<'_>) -> R,
     ) -> (HookBatch, R) {
+        let screen_size = self.current_read_screen_size(state);
         let mut context = crate::EventEditor {
             startup: crate::StartupEditor {
                 shared: crate::HookEditor {
@@ -595,6 +596,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     input: Vec::new(),
                     history_before: None,
                     runtime: self.active_read_configuration(state),
+                    screen_size,
                 },
             },
             accept: false,
@@ -722,6 +724,13 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 }
                 StartupOperation::SetExactCharCountLimit(limit) => {
                     state.set_exact_char_count_limit(limit);
+                }
+                StartupOperation::SetScreenSize(size) => {
+                    if let Some(next) = frame.message.take() {
+                        state.display.message = next;
+                    }
+                    self.update_read_screen_size(state, Some(size))?;
+                    posted_message = posted_message && !Self::frame_redrawn_before_message(state);
                 }
                 StartupOperation::Shared(operation) => {
                     // A dispatched named command owns its follow-on state

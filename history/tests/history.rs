@@ -7254,6 +7254,9 @@ fn explicit_empty_entries_affect_event_expansion_and_stifling() {
 #[test]
 fn supports_history_library_state_and_stifle_operations() {
     let mut h = History::new();
+    // Byte accounting here assumes unstamped creation; keep the default
+    // add-time marker off so the pushes stay bare.
+    h.set_comment_char(0);
     h.push("one");
     h.push("two");
     h.push("three");
@@ -7294,6 +7297,8 @@ fn supports_history_library_state_and_stifle_operations() {
 #[test]
 fn total_bytes_counts_resident_timestamps() {
     let mut history = History::new();
+    // This test accounts explicit `add_time` bytes; keep creation unstamped.
+    history.set_comment_char(0);
     assert_eq!(history.total_bytes(), 0);
 
     // A line without timestamp counts only its own bytes.
@@ -7398,6 +7403,9 @@ fn replace_bytes_preserves_raw_line_metadata_and_cursor() {
 #[test]
 fn replace_preserves_timestamps_undo_history_and_timestamped_serialization() {
     let mut history = History::new();
+    // The second line must stay unstamped to exercise the bare-write tail,
+    // so creation stamping stays off for both pushes here.
+    history.set_comment_char(0);
     history.push("old timed");
     assert!(history.add_time("#1700000000"));
     history.push("old untimed");
@@ -9868,46 +9876,53 @@ fn default_plain_load_uses_stored_bang_marker() {
 }
 
 #[test]
-fn default_write_of_unstamped_entries_uses_stored_bang_marker() {
+fn push_stamps_entries_at_creation_and_writes_emit_stored_verbatim() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("out");
     let explicit_path = dir.path().join("explicit");
     let mut history = History::new();
     history.set_comment_char(b'!');
+    // The write_timestamps flag selects emission only; stamping happens at
+    // creation either way (pinned GNU A3/A4).
+    history.set_write_timestamps(false);
+    let before = current_unix_seconds_for_marker_tests();
     history.push("alpha");
     history.push("beta");
-    assert!(
-        history
-            .entries()
-            .iter()
-            .all(|entry| entry.timestamp.is_none())
-    );
-    let before = current_unix_seconds_for_marker_tests();
-    history.write_file_with_timestamps(&path, true).unwrap();
     let after = current_unix_seconds_for_marker_tests();
-    let bytes = fs::read(&path).unwrap();
-    let lines: Vec<&[u8]> = bytes.split(|&b| b == b'\n').collect();
-    // Trailing newline leaves an empty final split.
-    assert_eq!(lines.len(), 5);
-    assert_eq!(lines[1], b"alpha");
-    assert_eq!(lines[3], b"beta");
-    assert_eq!(lines[4], b"");
-    for index in [0, 2] {
-        let record = lines[index];
-        assert_eq!(record.first().copied(), Some(b'!'));
-        let digits = &record[1..];
-        assert!(!digits.is_empty() && digits.iter().all(|b| b.is_ascii_digit()));
-        let seconds: u64 = std::str::from_utf8(digits).unwrap().parse().unwrap();
-        assert!(seconds >= before && seconds <= after);
+    for entry in history.entries() {
+        assert_generated_marker_timestamp(entry.timestamp.as_deref(), b'!', before, after);
     }
+    let stored: Vec<Vec<u8>> = history
+        .entries()
+        .iter()
+        .map(|entry| entry.timestamp.clone().expect("push stamps at creation"))
+        .collect();
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&stored[0]);
+    expected.push(b'\n');
+    expected.extend_from_slice(b"alpha");
+    expected.push(b'\n');
+    expected.extend_from_slice(&stored[1]);
+    expected.push(b'\n');
+    expected.extend_from_slice(b"beta");
+    expected.push(b'\n');
+    // Timestamped writes emit the stored creation records verbatim; no
+    // write-time record is generated for any entry.
+    history.write_file_with_timestamps(&path, true).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes, expected);
+    // A repeat write re-emits byte-identical output, killing a
+    // write-time-generation mutant (pinned GNU A2).
+    let second = dir.path().join("second");
+    history.write_file_with_timestamps(&second, true).unwrap();
+    assert_eq!(fs::read(&second).unwrap(), bytes);
     // Timestamped write with wt=0 strips all stamps.
     let stripped = dir.path().join("stripped");
     history
         .write_file_with_timestamps(&stripped, false)
         .unwrap();
     assert_eq!(fs::read(&stripped).unwrap(), b"alpha\nbeta\n");
-    // Explicit-options writes keep the stored-only behavior: unstamped
-    // entries stay bare even with timestamps requested.
+    // Explicit-options writes likewise emit the stored creation records.
     history
         .write_file_with_timestamps_and_options(
             &explicit_path,
@@ -9915,8 +9930,8 @@ fn default_write_of_unstamped_entries_uses_stored_bang_marker() {
             history::HistoryWriteOptions::default(),
         )
         .unwrap();
-    assert_eq!(fs::read(&explicit_path).unwrap(), b"alpha\nbeta\n");
-    // Appends follow the same default/explicit split.
+    assert_eq!(fs::read(&explicit_path).unwrap(), bytes);
+    // Appends reuse the stored creation records on both paths.
     let append_path = dir.path().join("append");
     fs::write(&append_path, b"").unwrap();
     history
@@ -9934,7 +9949,118 @@ fn default_write_of_unstamped_entries_uses_stored_bang_marker() {
             HistoryAppendOptions::default(),
         )
         .unwrap();
-    assert_eq!(fs::read(&explicit_append).unwrap(), b"alpha\nbeta\n");
+    assert_eq!(fs::read(&explicit_append).unwrap(), bytes);
+}
+
+#[test]
+fn push_with_zero_comment_char_stays_unstamped_and_writes_bare() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut history = History::new();
+    history.set_comment_char(0);
+    history.push("abc");
+    assert!(history.entries()[0].timestamp.is_none());
+    // Even with timestamps requested, an unstamped entry never gains a
+    // write-time record (pinned GNU A5).
+    let path = dir.path().join("out");
+    history.write_file_with_timestamps(&path, true).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"abc\n");
+}
+
+#[test]
+fn push_with_default_comment_char_stamps_hash_at_creation() {
+    let mut history = History::new();
+    assert_eq!(history.comment_char(), b'#');
+    let before = current_unix_seconds_for_marker_tests();
+    history.push("abc");
+    let after = current_unix_seconds_for_marker_tests();
+    assert_generated_marker_timestamp(
+        history.entries()[0].timestamp.as_deref(),
+        b'#',
+        before,
+        after,
+    );
+    // The flag plays no role at creation: stamping happens with wt on or off.
+    history.set_write_timestamps(true);
+    let before = current_unix_seconds_for_marker_tests();
+    history.push("def");
+    let after = current_unix_seconds_for_marker_tests();
+    assert_generated_marker_timestamp(
+        history.entries()[1].timestamp.as_deref(),
+        b'#',
+        before,
+        after,
+    );
+}
+
+#[test]
+fn push_then_switch_comment_char_preserves_stored_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut history = History::new();
+    history.set_comment_char(b'!');
+    let before = current_unix_seconds_for_marker_tests();
+    history.push("abc");
+    let after = current_unix_seconds_for_marker_tests();
+    assert_generated_marker_timestamp(
+        history.entries()[0].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
+    let stored = history.entries()[0]
+        .timestamp
+        .clone()
+        .expect("push stamps at creation");
+    // A later switch never rewrites the stored creation record: timestamped
+    // writes under the new marker (or zero) still emit the original bytes
+    // verbatim (pinned GNU A1).
+    for next in [b'#', 0, b'!'] {
+        history.set_comment_char(next);
+        let path = dir.path().join(format!("out-{next}"));
+        history.write_file_with_timestamps(&path, true).unwrap();
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&stored);
+        expected.push(b'\n');
+        expected.extend_from_slice(b"abc\n");
+        assert_eq!(fs::read(&path).unwrap(), expected);
+    }
+    // Appends preserve the stored record across the same switches.
+    for next in [b'#', 0] {
+        history.set_comment_char(next);
+        let path = dir.path().join(format!("append-{next}"));
+        fs::write(&path, b"").unwrap();
+        history.append_file_with_timestamps(&path, 0, true).unwrap();
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&stored);
+        expected.push(b'\n');
+        expected.extend_from_slice(b"abc\n");
+        assert_eq!(fs::read(&path).unwrap(), expected);
+    }
+}
+
+#[test]
+fn delayed_writes_reemit_stored_creation_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut history = History::new();
+    history.set_comment_char(b'!');
+    history.push("abc");
+    let stored = history.entries()[0]
+        .timestamp
+        .clone()
+        .expect("push stamps at creation");
+    let first = dir.path().join("first");
+    history.write_file_with_timestamps(&first, true).unwrap();
+    // Sleep past a second boundary so a write-time-generation mutant would
+    // emit a newer record; the stored creation record must survive verbatim
+    // (pinned GNU A2).
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let second = dir.path().join("second");
+    history.write_file_with_timestamps(&second, true).unwrap();
+    assert_eq!(fs::read(&first).unwrap(), fs::read(&second).unwrap());
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&stored);
+    expected.push(b'\n');
+    expected.extend_from_slice(b"abc\n");
+    assert_eq!(fs::read(&second).unwrap(), expected);
 }
 
 #[test]

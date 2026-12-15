@@ -1,6 +1,7 @@
 use super::{
     History, HistoryAppendOptions, HistoryEntry, HistoryHomeUnsetPolicy, HistoryMultiline,
     HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryWriteOptions,
+    current_unix_seconds,
 };
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -796,11 +797,10 @@ impl History {
     /// Write file with timestamps using the default [`HistoryWriteOptions`]
     /// (100 attempts).
     ///
-    /// When enabled, writes stored timestamp bytes including any NUL suffix,
-    /// and generates `<comment_char><current Unix seconds>` records for
-    /// entries lacking stored stamps unless [`Self::comment_char`] is `0` or
-    /// `b'#'` (stored-only). Stored stamps re-emit verbatim; `false` strips
-    /// all stamps. The `*_with_options` variants keep stored-only output.
+    /// When enabled, writes stored timestamp bytes including any NUL suffix;
+    /// unstamped entries stay bare. Stored stamps re-emit verbatim regardless
+    /// of [`Self::comment_char`]; `false` strips all stamps. Entries gain
+    /// their timestamps at [`Self::push`] creation time, never at write time.
     /// On Unix, with umask 022, full writes create missing destinations with
     /// mode `0o600` and replace existing mode-0644 destinations with mode `0o600`.
     /// On Unix, if `path` is a symlink (or a relative symlink chain) to an
@@ -812,7 +812,7 @@ impl History {
         write_timestamps: bool,
     ) -> io::Result<()> {
         write_atomic(path.as_ref(), HistoryWriteOptions::default(), |file| {
-            self.write_entries_default(file, write_timestamps)
+            self.write_entries(file, write_timestamps)
         })
     }
 
@@ -900,11 +900,9 @@ impl History {
     /// Append file with timestamps, creating a missing destination even if no
     /// entries are selected.
     ///
-    /// When enabled, writes stored timestamp bytes including any NUL suffix,
-    /// and generates `<comment_char><current Unix seconds>` records for
-    /// entries lacking stored stamps unless [`Self::comment_char`] is `0` or
-    /// `b'#'` (stored-only). Stored stamps re-emit verbatim; `false` strips
-    /// all stamps. The `*_with_options` variants keep stored-only output.
+    /// When enabled, writes stored timestamp bytes including any NUL suffix;
+    /// unstamped entries stay bare. Stored stamps re-emit verbatim regardless
+    /// of [`Self::comment_char`]; `false` strips all stamps.
     /// File semantics follow [`Self::append_file_with_options`].
     pub fn append_file_with_timestamps(
         &self,
@@ -1126,41 +1124,12 @@ impl History {
         Ok(())
     }
 
-    fn write_entries_default(&self, file: &mut fs::File, write_timestamps: bool) -> io::Result<()> {
-        let generation = if write_timestamps {
-            self.effective_write_marker()
-        } else {
-            None
-        };
-        let generated =
-            generation.filter(|_| self.entries.iter().any(|entry| entry.timestamp.is_none()));
-        let generated =
-            generated.map(|marker| generated_timestamp_record(marker, current_unix_seconds()));
-        for entry in &self.entries {
-            write_entry_with_generated(file, entry, write_timestamps, generated.as_deref())?;
-        }
-        Ok(())
-    }
-
     fn append_file_default_with_timestamps(
         &self,
         path: impl AsRef<Path>,
         from: usize,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        let generation = if write_timestamps {
-            self.effective_write_marker()
-        } else {
-            None
-        };
-        let generated = generation.filter(|_| {
-            self.entries
-                .iter()
-                .skip(from)
-                .any(|entry| entry.timestamp.is_none())
-        });
-        let generated =
-            generated.map(|marker| generated_timestamp_record(marker, current_unix_seconds()));
         let path = path.as_ref();
         #[cfg(unix)]
         let existed = fs::metadata(path).is_ok();
@@ -1191,12 +1160,7 @@ impl History {
             #[cfg(windows)]
             guard.file_mut().seek(io::SeekFrom::End(0))?;
             for entry in self.entries.iter().skip(from) {
-                write_entry_with_generated(
-                    guard.file_mut(),
-                    entry,
-                    write_timestamps,
-                    generated.as_deref(),
-                )?;
+                write_entry(guard.file_mut(), entry, write_timestamps)?;
             }
             guard.close()
         }
@@ -1204,12 +1168,7 @@ impl History {
         {
             let mut file = file;
             for entry in self.entries.iter().skip(from) {
-                write_entry_with_generated(
-                    &mut file,
-                    entry,
-                    write_timestamps,
-                    generated.as_deref(),
-                )?;
+                write_entry(&mut file, entry, write_timestamps)?;
             }
             close_file(file)
         }
@@ -1768,13 +1727,6 @@ fn explicit_timestamp_marker(timestamp_marker: Option<u8>) -> Option<u8> {
     }
 }
 
-fn current_unix_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
-}
-
 fn generated_timestamp_record(marker: u8, now: u64) -> Vec<u8> {
     let mut record = Vec::with_capacity(1 + 20);
     record.push(marker);
@@ -1823,23 +1775,9 @@ fn write_entry(
     entry: &HistoryEntry,
     write_timestamps: bool,
 ) -> io::Result<()> {
-    write_entry_with_generated(file, entry, write_timestamps, None)
-}
-
-fn write_entry_with_generated(
-    file: &mut fs::File,
-    entry: &HistoryEntry,
-    write_timestamps: bool,
-    generated: Option<&[u8]>,
-) -> io::Result<()> {
-    if write_timestamps {
-        if let Some(timestamp) = &entry.timestamp {
-            file.write_all(timestamp)?;
-            file.write_all(b"\n")?;
-        } else if let Some(generated) = generated {
-            file.write_all(generated)?;
-            file.write_all(b"\n")?;
-        }
+    if write_timestamps && let Some(timestamp) = &entry.timestamp {
+        file.write_all(timestamp)?;
+        file.write_all(b"\n")?;
     }
     file.write_all(&entry.line_bytes)?;
     file.write_all(b"\n")

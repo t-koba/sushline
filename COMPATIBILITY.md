@@ -531,18 +531,23 @@ writes leave the value unchanged.
 Each `History` also tracks GNU's `history_comment_char` through
 `History::comment_char` and `History::set_comment_char`. It starts at `b'#'`;
 only the setter changes it, so clears, file writes, and the timestamped-read
-flip of `multiline_entries` leave it unchanged. The stored character selects
-the timestamp marker for default (no-options) reads and loads and for the
-generated records of default writes and appends: `0` and `b'#'` keep the
-implicit `#` behavior (no generated stamps on reads, stored-only writes even
-when timestamps are requested, while `#` records are still detected like
-`#`); any other byte behaves like an explicit
-`HistoryReadOptions::timestamp_marker` selection for those default reads and
-supplies that byte as the generated-record marker on default timestamped
-writes. Explicit-options reads use `options.timestamp_marker` unchanged and
-ignore the stored value, and explicit-options writes keep emitting only stored
-stamps. Stored stamp strings always re-emit verbatim regardless of the stored
-value, and a `false` timestamp flag strips all stamps. The pinned probe is
+flip of `multiline_entries` leave it unchanged. Like GNU `add_history`, each
+`History::push`/`push_bytes` stamps its new entry at creation with
+`<comment_char><current Unix seconds>` when the stored character is nonzero
+(`b'#'` included) and leaves it unstamped when the character is `0`,
+independent of `History::write_timestamps`. Timestamped writes and appends
+(default and explicit-options alike) only re-emit those stored records
+verbatim when timestamps are requested, regardless of the current character,
+so a later switch (or a zero value) preserves stored `'!'`/`'#'` records;
+unstamped entries stay bare and never gain a write-time record, while a
+`false` flag strips all stamps. For default (no-options) reads and loads the
+stored character selects the timestamp marker: `0`/`b'#'` keep the implicit
+`#` behavior (no generated stamps on reads, while `#` records are still
+detected like `#`); any other byte behaves like an explicit
+`HistoryReadOptions::timestamp_marker` selection for those default reads.
+Explicit-options reads use `options.timestamp_marker` unchanged and ignore
+the stored value. Plain loaded entries under an explicit or stored marker keep
+the existing read-time generation. The pinned probe is
 [`readline-history-comment-char`](.github/scripts/readline-history-comment-char.py).
 
 Default reads and loads use the stored knob and the stored `comment_char`

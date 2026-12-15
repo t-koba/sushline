@@ -14,6 +14,14 @@ use std::num::NonZeroUsize;
 /// Default marker for history timestamp records.
 const DEFAULT_TIMESTAMP_MARKER: u8 = b'#';
 
+/// Current Unix seconds, saturating to zero when the clock is unavailable.
+pub(crate) fn current_unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
 /// Untouched history-file version default reported by [`History::file_version`].
 ///
 /// GNU 8.3 `history.h` marks `history_file_version` reserved for future use.
@@ -490,16 +498,27 @@ impl History {
     /// Preserve the numeric position; an unpositioned end becomes the newly
     /// appended entry if there is room. This matches the measured GNU 8.3
     /// unstifled and stifled append fixtures.
+    ///
+    /// Like GNU `add_history`, the new entry is stamped at creation: when
+    /// [`Self::comment_char`] is nonzero the entry carries
+    /// `<comment_char><current Unix seconds>`, independent of
+    /// [`Self::write_timestamps`]. A zero comment character leaves the entry
+    /// unstamped. Timestamped writes later emit that stored record verbatim;
+    /// they never generate a record for unstamped entries.
     pub fn push(&mut self, line: impl Into<String>) {
         self.push_bytes(line.into().into_bytes());
     }
 
     /// Add a byte-oriented history entry, including an empty line.
     ///
-    /// Preserve the numeric position as in [`Self::push`].
+    /// Preserve the numeric position as in [`Self::push`]. The new entry is
+    /// stamped at creation exactly like [`Self::push`]: a nonzero
+    /// [`Self::comment_char`] stores `<comment_char><current Unix seconds>`,
+    /// `0` stores no timestamp.
     pub fn push_bytes(&mut self, line: Vec<u8>) {
         let position = self.where_history();
-        self.push_entry(line, None, false);
+        let timestamp = self.new_entry_timestamp();
+        self.push_entry(line, timestamp, false);
         self.restore_offset(position);
     }
 
@@ -1444,7 +1463,8 @@ impl History {
     /// `false`, default reads never flip and a fresh default load stays
     /// [`HistoryMultiline::PerLine`], matching `history_write_timestamps = 0`.
     /// This never affects file writing; timestamped writes keep their
-    /// existing explicit `write_timestamps` bool parameters and options.
+    /// existing explicit `write_timestamps` bool parameters and options, and
+    /// emit only stored records (never write-time records) when enabled.
     pub fn write_timestamps(&self) -> bool {
         self.write_timestamps
     }
@@ -1466,18 +1486,21 @@ impl History {
     /// [`Self::multiline_entries`] leave it unchanged.
     ///
     /// The stored character selects the timestamp marker for default
-    /// (no-options) reads and loads and for the generated records of default
-    /// writes and appends: `0` assigns no generated stamps on reads and emits
-    /// no stamp records on timestamped writes even when timestamps are
-    /// requested, while still detecting `#` records like `#` on reads;
+    /// (no-options) reads and loads and the add-time marker for
+    /// [`Self::push`] and [`Self::push_bytes`]: `0` stores no timestamp on
+    /// new entries, while any other byte (including `b'#'`) stores
+    /// `<comment_char><current Unix seconds>` at creation, independent of
+    /// [`Self::write_timestamps`]. For default reads, `0` assigns no
+    /// generated stamps yet still detects `#` records like `#` on reads;
     /// `b'#'` keeps the implicit `#` behavior; any other byte behaves like an
     /// explicit [`HistoryReadOptions::timestamp_marker`] selection for those
-    /// default reads and supplies that byte as the generated-record marker on
-    /// default timestamped writes. Explicit-options reads use
-    /// `options.timestamp_marker` unchanged and ignore this value, and
-    /// explicit-options writes keep emitting only stored stamps. Stored stamp
-    /// strings always re-emit verbatim regardless of this value, and a
-    /// `false` timestamp flag strips all stamps.
+    /// default reads. Timestamped writes and appends only re-emit stored
+    /// records verbatim when timestamps are requested (regardless of the
+    /// current value, so stored `'!'`/`'#'` records survive a later switch
+    /// or a zero value); unstamped entries stay bare even with timestamps
+    /// requested. Explicit-options reads use `options.timestamp_marker`
+    /// unchanged and ignore this value, and explicit-options writes likewise
+    /// emit only stored stamps. A `false` timestamp flag strips all stamps.
     ///
     /// The pinned probe is
     /// `.github/scripts/readline-history-comment-char.py`.
@@ -1489,8 +1512,9 @@ impl History {
     ///
     /// This mirrors assigning GNU's process-global variable. It does not
     /// reparse or regroup resident entries; it selects the effective marker
-    /// of the next default read or load and the generated-record marker of the
-    /// next default timestamped write or append.
+    /// of the next default read or load and the add-time marker of the next
+    /// [`Self::push`] or [`Self::push_bytes`] entry. It never rewrites
+    /// stored timestamps or generates records at write time.
     pub fn set_comment_char(&mut self, comment_char: u8) {
         self.comment_char = comment_char;
     }
@@ -1507,19 +1531,21 @@ impl History {
         }
     }
 
-    /// Generated-record marker for default timestamped writes and appends.
+    /// Add-time timestamp record for a new [`Self::push`] entry.
     ///
-    /// `0` and `b'#'` disable generated records (`None`), preserving the
-    /// existing stored-only write behavior; any other stored byte supplies
-    /// that marker for entries lacking stored stamps. Stored stamps always
-    /// re-emit verbatim when timestamps are requested, and a `false` flag
-    /// strips all stamps.
-    pub(crate) fn effective_write_marker(&self) -> Option<u8> {
-        if self.comment_char == 0 || self.comment_char == DEFAULT_TIMESTAMP_MARKER {
-            None
-        } else {
-            Some(self.comment_char)
+    /// A zero [`Self::comment_char`] stores no timestamp; any other byte
+    /// stores `<comment_char><current Unix seconds>`. This is independent of
+    /// [`Self::write_timestamps`]: the flag only selects whether later
+    /// timestamped writes emit the stored record, never whether creation
+    /// stores one.
+    pub(crate) fn new_entry_timestamp(&self) -> Option<Vec<u8>> {
+        if self.comment_char == 0 {
+            return None;
         }
+        let mut record = Vec::with_capacity(1 + 20);
+        record.push(self.comment_char);
+        record.extend_from_slice(current_unix_seconds().to_string().as_bytes());
+        Some(record)
     }
 
     /// Get 1 based entry by resident ordinal.

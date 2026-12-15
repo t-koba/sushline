@@ -1,3 +1,4 @@
+- Pre-input hooks that clear the visible line or move to a new line no longer repeat the initial prompt, matching GNU; the prompt returns on the next redraw.
 - Colored file listings now match GNU for hard-linked symlinks that resolve to regular files, for hard-linked executables with an inactive executable color, and for non-executable set-ID files with an inactive set-ID color.
 - Symlink listings now use the same built-in socket color as GNU when the socket class is not configured.
 - Directory-target symlinks in completion listings now keep only the `@` marker, matching GNU, instead of adding the directory `/` beside it.

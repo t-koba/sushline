@@ -4546,6 +4546,81 @@ fn idle_no_op_hook_emits_no_output() {
     );
 }
 
+#[derive(Clone, Copy)]
+enum PreInputDisplayControl {
+    Clear,
+    NewLine,
+    NoOp,
+    Force,
+}
+
+struct PreInputDisplayHook(PreInputDisplayControl);
+
+impl Hooks for PreInputDisplayHook {
+    fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+        match self.0 {
+            PreInputDisplayControl::Clear => editor.clear_visible_line(),
+            PreInputDisplayControl::NewLine => editor.on_new_line(),
+            PreInputDisplayControl::NoOp => {}
+            PreInputDisplayControl::Force => editor.force_display_update(),
+        }
+    }
+}
+
+fn run_pre_input_display_control(control: PreInputDisplayControl) -> String {
+    let mut editor = editor(24);
+    let output = editor.terminal_mut().capture_output();
+    let mut hooks = PreInputDisplayHook(control);
+    let read = editor
+        .start_read_line(Prompt::new("P> "), &mut hooks)
+        .unwrap();
+    let rendered = output.lock().unwrap().clone();
+    drop(read);
+    rendered
+}
+
+#[test]
+fn pre_input_clear_visible_line_does_not_repeat_the_initial_prompt() {
+    let control = run_pre_input_display_control(PreInputDisplayControl::Clear);
+    let noop = run_pre_input_display_control(PreInputDisplayControl::NoOp);
+    assert_eq!(
+        noop.matches("P> ").count(),
+        1,
+        "no-op pre-input must render the initial prompt once: {noop:?}"
+    );
+    assert_eq!(
+        control.matches("P> ").count(),
+        1,
+        "pre-input clear must not re-emit the initial prompt like the no-op control: {control:?}"
+    );
+}
+
+#[test]
+fn pre_input_on_new_line_does_not_repeat_the_initial_prompt() {
+    let control = run_pre_input_display_control(PreInputDisplayControl::NewLine);
+    let noop = run_pre_input_display_control(PreInputDisplayControl::NoOp);
+    assert_eq!(
+        noop.matches("P> ").count(),
+        1,
+        "no-op pre-input must render the initial prompt once: {noop:?}"
+    );
+    assert_eq!(
+        control.matches("P> ").count(),
+        1,
+        "pre-input on-new-line must not re-emit the initial prompt like the no-op control: {control:?}"
+    );
+}
+
+#[test]
+fn pre_input_forced_update_still_redraws() {
+    let rendered = run_pre_input_display_control(PreInputDisplayControl::Force);
+    assert_eq!(
+        rendered.matches("P> ").count(),
+        2,
+        "explicit pre-input forced update must still redraw: {rendered:?}"
+    );
+}
+
 #[test]
 fn saved_prompt_and_temporary_message_restore_without_changing_the_line() {
     for horizontal in [false, true] {

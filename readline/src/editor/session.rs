@@ -697,9 +697,20 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     self.apply_display_operation(state, operation)?;
                     // Clearing the visible rows or forgetting the rendered
                     // frame leaves the prompt and draft invisible until the
-                    // next redraw. Request it unless a completion dialog
-                    // owns the display, where controls stay ineffective.
-                    if invalidated && state.completion.display.is_none() {
+                    // next redraw. Request it on the active (idle/event) path
+                    // unless a completion dialog owns the display, where
+                    // controls stay ineffective. Startup and pre-input
+                    // invalidations only erase or forget the frame: GNU
+                    // repaints at the next idle tick, not before first input,
+                    // so they must not re-emit the initial prompt here.
+                    // Explicit forced updates still render at every stage.
+                    if invalidated
+                        && !matches!(
+                            frame.stage,
+                            HookStage::PrePrompt { .. } | HookStage::PreInput
+                        )
+                        && state.completion.display.is_none()
+                    {
                         frame.render = true;
                     }
                     // If the operation rendered the frame again, the next

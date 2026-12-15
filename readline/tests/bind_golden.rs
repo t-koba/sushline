@@ -970,7 +970,7 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
             assert!(outcome.diagnostics.is_empty());
         }
         // Bash exits 1 for the unbound query, with the text on stdout
-        // and nothing on stderr; the status is not masked by `|| :`.
+        // and no bind diagnostic; the status is not masked by `|| :`.
         let bash_query = bash_oracle_command()
             .env("INPUTRC", "/dev/null")
             .args([
@@ -983,7 +983,17 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
             .output()
             .expect("bash bind oracle");
         assert_eq!(bash_query.status.code(), Some(1), "{map}");
-        assert!(bash_query.stderr.is_empty(), "{map}");
+        // Interactive Bash may warn about the missing tty on stderr;
+        // those shell lines are not bind diagnostics. Any other line
+        // (in particular a bind diagnostic) fails the assertion.
+        let bash_stderr = String::from_utf8_lossy(&bash_query.stderr);
+        assert!(
+            bash_stderr
+                .lines()
+                .all(|line| line.contains("cannot set terminal process group")
+                    || line.contains("no job control in this shell")),
+            "{map}: {bash_stderr}"
+        );
         assert_eq!(
             String::from_utf8_lossy(&bash_query.stdout),
             "abort is not bound to any keys.\n",

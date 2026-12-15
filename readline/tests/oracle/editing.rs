@@ -269,18 +269,200 @@ fn assert_named_command_listing_rows(
     );
 }
 
-#[test]
-fn bash_readline_and_sushline_accept_same_basic_emacs_edit() {
-    let keys = b"abc\x01X\r";
+/// Run one no-inputrc editing case on both editors and require each accepted
+/// line to equal `expected`. `case` names the grouped row so a table failure
+/// still identifies which original case diverged.
+fn assert_plain_accept_case(case: &str, keys: &[u8], expected: &str) {
     let bash = run_bash_readline(keys);
     let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("Xabc".to_string()), "{bash}");
+    assert_eq!(
+        accepted_line(&bash),
+        Some(expected.to_string()),
+        "{case}: {bash}"
+    );
     assert_eq!(
         accepted_line(&sushline),
-        Some("Xabc".to_string()),
-        "{sushline}"
+        Some(expected.to_string()),
+        "{case}: {sushline}"
     );
+}
+
+/// Run one bindings/inputrc editing case on both editors and require each
+/// accepted line to equal `expected`. `case` names the grouped row.
+fn assert_bindings_accept_case(case: &str, keys: &[u8], inputrc: &str, expected: &str) {
+    let bash = run_bash_readline_with_bindings(keys, inputrc);
+    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+    assert_eq!(
+        accepted_line(&bash),
+        Some(expected.to_string()),
+        "{case}: {bash}"
+    );
+    assert_eq!(
+        accepted_line(&sushline),
+        Some(expected.to_string()),
+        "{case}: {sushline}"
+    );
+}
+
+/// Run one bindings/inputrc editing case on both editors and require Sushline
+/// to mirror Bash. `case` names the grouped row.
+fn assert_bindings_mirror_case(case: &str, keys: &[u8], inputrc: &str) {
+    let bash = run_bash_readline_with_bindings(keys, inputrc);
+    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "{case}: bash={bash}\nsushline={sushline}"
+    );
+}
+
+/// Run one bindings/inputrc loop row on both editors, pin Bash to `expected`
+/// and require Sushline to mirror Bash. The messages match the loop bodies
+/// this replaces, with `desc` carried through unchanged.
+fn assert_bindings_pin_mirror(desc: &str, keys: &[u8], inputrc: &str, expected: &str) {
+    let bash = run_bash_readline_with_bindings(keys, inputrc);
+    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+    assert_eq!(
+        accepted_line(&bash),
+        Some(expected.to_string()),
+        "{desc}: {bash}"
+    );
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "{desc}: bash={bash}\nsushline={sushline}"
+    );
+}
+
+/// Run one bindings/inputrc loop row on both editors, pin Bash to `expected`
+/// with `bells` bells and require Sushline to mirror both. The messages match
+/// the loop bodies this replaces, with `desc` carried through unchanged.
+fn assert_bindings_pin_bells_mirror(
+    desc: &str,
+    keys: &[u8],
+    inputrc: &str,
+    expected: &str,
+    bells: usize,
+) {
+    let bash = run_bash_readline_with_bindings(keys, inputrc);
+    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+    assert_eq!(
+        accepted_line(&bash),
+        Some(expected.to_string()),
+        "{desc}: {bash}"
+    );
+    assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
+    assert_eq!(
+        accepted_line(&sushline),
+        accepted_line(&bash),
+        "{desc}: bash={bash}\nsushline={sushline}"
+    );
+    assert_eq!(
+        bell_count(&sushline),
+        bells,
+        "{desc}: bash={bash}\nsushline={sushline}"
+    );
+}
+
+/// Basic no-inputrc acceptance cases: each row pins the same accepted line on
+/// both editors. Grouped from single-case tests with identical setup/assert
+/// structure; the row name keeps per-case failure identity.
+#[test]
+fn bash_readline_and_sushline_accept_same_plain_edits() {
+    for (case, keys, expected) in [
+        (
+            "bash_readline_and_sushline_accept_same_basic_emacs_edit",
+            b"abc\x01X\r".as_slice(),
+            "Xabc",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_backspace_edit",
+            b"abc\x7fd\r".as_slice(),
+            "abd",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_wide_character_edit",
+            "あb\u{2}X\r".as_bytes(),
+            "あXb",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_kill_line_edit",
+            b"abc def\x01\x06\x06\x0bX\r".as_slice(),
+            "abX",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_transpose_words_edit",
+            b"one two\x1bt\r".as_slice(),
+            "two one",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_backward_kill_line_edit",
+            b"abc def\x1bb\x18\x7fX\r".as_slice(),
+            "Xdef",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_revert_line_edit",
+            b"abc\x1brX\r".as_slice(),
+            "X",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_exchange_point_and_mark_edit",
+            b"abc\x01\x00\x05\x18\x18X\r".as_slice(),
+            "Xabc",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_keyboard_macro_self_insert_replay",
+            b"\x18(abc\x18)\x18e\r".as_slice(),
+            "abca",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_keyboard_macro_with_command",
+            b"ab\x18(\x01X\x18)\x18e\r".as_slice(),
+            "XXab",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_numeric_self_insert",
+            b"\x1b3x\r".as_slice(),
+            "xxx",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_zero_numeric_delete",
+            b"abc\x01\x1b0\x04\r".as_slice(),
+            "abc",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_numeric_motion",
+            b"abcdef\x1b3\x02X\r".as_slice(),
+            "abcXdef",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_zero_numeric_motion",
+            b"abc\x1b0\x02X\r".as_slice(),
+            "abcX",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_undo_after_midline_insert",
+            b"abc\x02X\x1f\r".as_slice(),
+            "abc",
+        ),
+        (
+            "bash_readline_and_sushline_coalesce_forward_kills",
+            b"abc def\x01\x1bd\x1bdX\x19\r".as_slice(),
+            "Xabc def",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_simple_undo_edit",
+            b"abc\x1f\r".as_slice(),
+            "",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_zero_numeric_self_insert",
+            b"\x1b0x\r".as_slice(),
+            "",
+        ),
+    ] {
+        assert_plain_accept_case(case, keys, expected);
+    }
 }
 
 #[test]
@@ -460,20 +642,6 @@ fn bash_and_sushline_keep_ixon_flow_control_for_ctrl_s_ctrl_q() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_backspace_edit() {
-    let keys = b"abc\x7fd\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("abd".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abd".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_word_motion_honors_numeric_argument() {
     let interior = b"one two three\x01\x06\x06\x06\x06\x06";
     // Expected lines for Meta-f from line start and inside "two", then
@@ -644,20 +812,6 @@ fn emacs_word_class_follows_measured_glibc_alnum() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_wide_character_edit() {
-    let keys = "あb\u{2}X\r".as_bytes();
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("あXb".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("あXb".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_and_sushline_c_locale_backward_char_is_bytewise() {
     assert_character_motion_bytes("中x\x02\x02Y\r".as_bytes(), "59e4b8ad78");
 }
@@ -735,19 +889,87 @@ fn bash_readline_and_sushline_accept_same_combining_character_edit() {
     );
 }
 
+/// Bindings/inputrc acceptance cases: each row pins the same accepted line on
+/// both editors. Grouped from single-case tests with identical setup/assert
+/// structure; the row name keeps per-case failure identity.
 #[test]
-fn bash_readline_and_sushline_accept_same_kill_and_yank_edit() {
-    let keys = b"abc def\x15X\x18\x01\r";
-    let inputrc = r#""\C-x\C-a": yank"#;
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("Xabc def".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xabc def".to_string()),
-        "{sushline}"
-    );
+fn bash_readline_and_sushline_accept_same_bound_edits() {
+    for (case, keys, inputrc, expected) in [
+        (
+            "bash_readline_and_sushline_accept_same_kill_and_yank_edit",
+            b"abc def\x15X\x18\x01\r".as_slice(),
+            r#""\C-x\C-a": yank"#,
+            "Xabc def",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_hex_inputrc_key_binding",
+            b"abc\x18\x01X\r".as_slice(),
+            r#""\x18\x01": beginning-of-line"#,
+            "Xabc",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_octal_inputrc_key_binding",
+            b"abc\x18\x01X\r".as_slice(),
+            r#""\030\001": beginning-of-line"#,
+            "Xabc",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_transpose_edit",
+            b"ab\x18\x01\r".as_slice(),
+            r#""\C-x\C-a": transpose-chars"#,
+            "ba",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_kill_whole_line_edit",
+            b"abc\x18\x01X\r".as_slice(),
+            r#""\C-x\C-a": kill-whole-line"#,
+            "X",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_kill_region_edit",
+            b"abc\x01\x00\x06\x06\x18\x02X\r".as_slice(),
+            "\"\\C-x\\C-b\": kill-region",
+            "Xc",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_copy_region_as_kill_edit",
+            b"abc\x01\x00\x06\x06\x18\x02\x05\x19\r".as_slice(),
+            "\"\\C-x\\C-b\": copy-region-as-kill",
+            "abcab",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_yank_pop_edit",
+            b"one\x15two\x15X\x19\x1d\r".as_slice(),
+            r#""\C-]": yank-pop"#,
+            "Xtwoone",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_vi_character_search",
+            b"abcabc\x1b0fcix\r".as_slice(),
+            "set editing-mode vi",
+            "abxcabc",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_vi_delete_motion",
+            b"abc def\x1b0dw\r".as_slice(),
+            "set editing-mode vi",
+            "def",
+        ),
+        (
+            "bash_readline_and_sushline_vi_insert_at_beginning",
+            b"abc\x1b0iX\r".as_slice(),
+            "set editing-mode vi",
+            "Xabc",
+        ),
+        (
+            "bash_readline_and_sushline_vi_delete_under_cursor",
+            b"abc\x1bhx\r".as_slice(),
+            "set editing-mode vi",
+            "ac",
+        ),
+    ] {
+        assert_bindings_accept_case(case, keys, inputrc, expected);
+    }
 }
 
 #[test]
@@ -769,32 +991,51 @@ fn bash_readline_and_sushline_yank_sets_mark_before_exchange() {
     assert_eq!(accepted_line(&sushline), accepted_line(&bash), "{sushline}");
 }
 
+/// Two-read mirror cases: each row requires Sushline to mirror both Bash
+/// reads and pins both accepted lines. Grouped from single-case tests with
+/// identical setup/assert structure; the row name keeps per-case failure
+/// identity.
 #[test]
-fn bash_readline_and_sushline_keep_last_macro_across_reads() {
-    let keys = b"\x18(ab\x18)\r\x18e\r";
-    let bash = run_bash_readline_two_reads_with_inputrc_file_and_history(keys, "", &[]);
-    let sushline = run_sushline_harness_two_reads_with_inputrc_and_history(keys, "", &[]);
-
-    assert_eq!(
-        accepted_numbered_line(&sushline, 1),
-        accepted_numbered_line(&bash, 1),
-        "first read\nbash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(
-        accepted_numbered_line(&bash, 1),
-        Some("ab".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_numbered_line(&sushline, 2),
-        accepted_numbered_line(&bash, 2),
-        "second read\nbash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(
-        accepted_numbered_line(&bash, 2),
-        Some("a".to_string()),
-        "{bash}"
-    );
+fn bash_readline_and_sushline_mirror_two_reads() {
+    for (case, keys, inputrc, first, second) in [
+        (
+            "bash_readline_and_sushline_keep_last_macro_across_reads",
+            b"\x18(ab\x18)\r\x18e\r".as_slice(),
+            "",
+            "ab",
+            "a",
+        ),
+        (
+            "bash_readline_and_sushline_repeat_vi_char_search_across_reads",
+            b"abcde\x1b0fc\rabcde\x1b0;x\r".as_slice(),
+            "set editing-mode vi",
+            "abcde",
+            "abde",
+        ),
+    ] {
+        let bash = run_bash_readline_two_reads_with_inputrc_file_and_history(keys, inputrc, &[]);
+        let sushline = run_sushline_harness_two_reads_with_inputrc_and_history(keys, inputrc, &[]);
+        assert_eq!(
+            accepted_numbered_line(&sushline, 1),
+            accepted_numbered_line(&bash, 1),
+            "{case} first read\nbash={bash}\nsushline={sushline}"
+        );
+        assert_eq!(
+            accepted_numbered_line(&bash, 1),
+            Some(first.to_string()),
+            "{case}: {bash}"
+        );
+        assert_eq!(
+            accepted_numbered_line(&sushline, 2),
+            accepted_numbered_line(&bash, 2),
+            "{case} second read\nbash={bash}\nsushline={sushline}"
+        );
+        assert_eq!(
+            accepted_numbered_line(&bash, 2),
+            Some(second.to_string()),
+            "{case}: {bash}"
+        );
+    }
 }
 
 #[test]
@@ -883,50 +1124,6 @@ fn bash_readline_and_sushline_keep_killed_text_across_reads() {
         accepted_numbered_line(&sushline, 2),
         accepted_numbered_line(&bash, 2),
         "second read\nbash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_hex_inputrc_key_binding() {
-    let keys = b"abc\x18\x01X\r";
-    let inputrc = r#""\x18\x01": beginning-of-line"#;
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("Xabc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xabc".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_octal_inputrc_key_binding() {
-    let keys = b"abc\x18\x01X\r";
-    let inputrc = r#""\030\001": beginning-of-line"#;
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("Xabc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xabc".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_kill_line_edit() {
-    let keys = b"abc def\x01\x06\x06\x0bX\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("abX".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abX".to_string()),
-        "{sushline}"
     );
 }
 
@@ -1025,21 +1222,6 @@ fn bash_readline_and_sushline_negative_kill_line_bell_parity() {
             assert_eq!(bell_count(output), bells, "keys={keys:?} {name}: {output}");
         }
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_transpose_edit() {
-    let keys = b"ab\x18\x01\r";
-    let inputrc = r#""\C-x\C-a": transpose-chars"#;
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("ba".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("ba".to_string()),
-        "{sushline}"
-    );
 }
 
 #[test]
@@ -1302,20 +1484,6 @@ fn bash_readline_and_sushline_transpose_chars_numeric_arguments() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_transpose_words_edit() {
-    let keys = b"one two\x1bt\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("two one".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("two one".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_transpose_words_from_inside_word() {
     // GNU Readline 8.3 patch level 6 paired PTY on `alpha three`: offset 1 keeps the line and
     // rings, offset 7 swaps whole words without a bell.
@@ -1422,35 +1590,6 @@ fn bash_readline_and_sushline_transpose_words_numeric_arguments() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_backward_kill_line_edit() {
-    let keys = b"abc def\x1bb\x18\x7fX\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("Xdef".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xdef".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_kill_whole_line_edit() {
-    let keys = b"abc\x18\x01X\r";
-    let inputrc = r#""\C-x\C-a": kill-whole-line"#;
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("X".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("X".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_kill_whole_line_ignores_numeric_prefix() {
     let inputrc = r#""\C-o": kill-whole-line"#;
     for keys in [
@@ -1471,20 +1610,6 @@ fn bash_readline_and_sushline_kill_whole_line_ignores_numeric_prefix() {
             assert_eq!(bell_count(output), 0, "{name} keys={keys:?}: {output:?}");
         }
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_revert_line_edit() {
-    let keys = b"abc\x1brX\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("X".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("X".to_string()),
-        "{sushline}"
-    );
 }
 
 #[test]
@@ -1575,50 +1700,6 @@ fn kill_word_leaves_the_mark_at_point() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_exchange_point_and_mark_edit() {
-    let keys = b"abc\x01\x00\x05\x18\x18X\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("Xabc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xabc".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_kill_region_edit() {
-    let keys = b"abc\x01\x00\x06\x06\x18\x02X\r";
-    let inputrc = "\"\\C-x\\C-b\": kill-region";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("Xc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xc".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_copy_region_as_kill_edit() {
-    let keys = b"abc\x01\x00\x06\x06\x18\x02\x05\x19\r";
-    let inputrc = "\"\\C-x\\C-b\": copy-region-as-kill";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("abcab".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abcab".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_accept_same_copy_word_commands() {
     for (command, keys) in [
         ("copy-backward-word", b"one two\x0f\x19\r".as_slice()),
@@ -1634,16 +1715,6 @@ fn bash_readline_and_sushline_accept_same_copy_word_commands() {
             "command={command}\nbash={bash}\nsushline={sushline}"
         );
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_simple_undo_edit() {
-    let keys = b"abc\x1f\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some(String::new()), "{bash}");
-    assert_eq!(accepted_line(&sushline), Some(String::new()), "{sushline}");
 }
 
 #[test]
@@ -1692,34 +1763,6 @@ fn bash_readline_and_sushline_match_single_byte_undo_group_boundaries() {
 
     assert_eq!(accepted_line(&bash).as_deref(), Some("a"), "{bash}");
     assert_eq!(accepted_line(&sushline).as_deref(), Some("a"), "{sushline}");
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_keyboard_macro_self_insert_replay() {
-    let keys = b"\x18(abc\x18)\x18e\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("abca".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abca".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_keyboard_macro_with_command() {
-    let keys = b"ab\x18(\x01X\x18)\x18e\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("XXab".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("XXab".to_string()),
-        "{sushline}"
-    );
 }
 
 #[test]
@@ -2121,18 +2164,31 @@ fn bash_readline_and_sushline_replay_same_keyboard_macro_edge_cases() {
     }
 }
 
+/// Inputrc mirror cases: each row requires Sushline to accept what Bash
+/// accepts. Grouped from single-case tests with identical setup/assert
+/// structure; the row name keeps per-case failure identity.
 #[test]
-fn bash_readline_and_sushline_record_inputrc_macro_binding_same_way() {
-    let inputrc = r#""\C-p": "xy""#;
-    let keys = b"\x18(\x10\x18)\x18e\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+fn bash_readline_and_sushline_mirror_inputrc_edits() {
+    for (case, keys, inputrc) in [
+        (
+            "bash_readline_and_sushline_record_inputrc_macro_binding_same_way",
+            b"\x18(\x10\x18)\x18e\r".as_slice(),
+            r#""\C-p": "xy""#,
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_vi_unix_word_rubout",
+            b"foo/bar\x0f\r".as_slice(),
+            "set editing-mode vi\n\"\\C-o\": vi-unix-word-rubout",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "{case}: bash={bash}\nsushline={sushline}"
+        );
+    }
 }
 
 #[test]
@@ -3207,20 +3263,6 @@ fn bash_readline_and_sushline_tab_insert_numeric_arguments_match_bash_5_3() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_numeric_self_insert() {
-    let keys = b"\x1b3x\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("xxx".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("xxx".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_accept_same_multidigit_numeric_self_insert() {
     // A multi-digit argument (M-1 M-0) repeats like the single-digit form in
     // the tested Bash 5.3 PTY fixtures: the second meta-digit chains onto
@@ -4133,67 +4175,49 @@ fn bash_and_sushline_repeat_noop_universal_digits_by_explicit_count() {
     }
 }
 
+/// Universal-argument sign cases share one inputrc: each row pins the Bash
+/// line and requires Sushline to mirror both the line and the single bell.
+/// Grouped from single-case tests with identical setup/assert structure; the
+/// row name keeps per-case failure identity.
 #[test]
-fn bash_and_sushline_keep_negative_sign_across_universal_argument() {
+fn bash_and_sushline_universal_argument_sign_edits() {
     let inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
-    let keys = b"abcdefghijklmnopqrstuvwxyz\x01\x1b-\x0f\x1b-\x06X\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&bash).as_deref(),
-        Some("Xabcdefghijklmnopqrstuvwxyz"),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(bell_count(&bash), 1, "{bash}");
-    assert_eq!(bell_count(&sushline), bell_count(&bash), "{sushline}");
-}
-
-#[test]
-fn bash_and_sushline_match_post_digit_meta_minus_after_universal_noop() {
-    let inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
-    let keys = b"abcdefghijklmnopqrstuvwxyz\x01\x1b3\x0f\x1b-\x06X\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&bash).as_deref(),
-        Some("-aXbcdefghijklmnopqrstuvwxyz"),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(bell_count(&bash), 1, "{bash}");
-    assert_eq!(bell_count(&sushline), bell_count(&bash), "{sushline}");
-}
-
-#[test]
-fn bash_and_sushline_keep_negative_universal_count_when_followed_by_digit() {
-    let inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
-    let keys = b"abcdefghijklmnopqrstuvwxyz\x01\x1b-\x0f\x1b-\x1b1\x06X\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&bash).as_deref(),
-        Some("Xabcdefghijklmnopqrstuvwxyz"),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(bell_count(&bash), 1, "{bash}");
-    assert_eq!(bell_count(&sushline), bell_count(&bash), "{sushline}");
+    for (case, keys, expected) in [
+        (
+            "bash_and_sushline_keep_negative_sign_across_universal_argument",
+            b"abcdefghijklmnopqrstuvwxyz\x01\x1b-\x0f\x1b-\x06X\r".as_slice(),
+            "Xabcdefghijklmnopqrstuvwxyz",
+        ),
+        (
+            "bash_and_sushline_match_post_digit_meta_minus_after_universal_noop",
+            b"abcdefghijklmnopqrstuvwxyz\x01\x1b3\x0f\x1b-\x06X\r".as_slice(),
+            "-aXbcdefghijklmnopqrstuvwxyz",
+        ),
+        (
+            "bash_and_sushline_keep_negative_universal_count_when_followed_by_digit",
+            b"abcdefghijklmnopqrstuvwxyz\x01\x1b-\x0f\x1b-\x1b1\x06X\r".as_slice(),
+            "Xabcdefghijklmnopqrstuvwxyz",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+        assert_eq!(
+            accepted_line(&bash).as_deref(),
+            Some(expected),
+            "{case}: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "{case}: bash={bash}\nsushline={sushline}"
+        );
+        assert_eq!(bell_count(&bash), 1, "{case}: {bash}");
+        assert_eq!(
+            bell_count(&sushline),
+            bell_count(&bash),
+            "{case}: {sushline}"
+        );
+    }
 }
 
 #[test]
@@ -4231,84 +4255,50 @@ fn bash_and_sushline_match_repeated_and_post_digit_meta_minus() {
     }
 }
 
+/// Bindings/inputrc mirror cases: each row requires Sushline to accept what
+/// Bash accepts. Grouped from single-case tests with identical setup/assert
+/// structure; the row name keeps per-case failure identity.
 #[test]
-fn bash_readline_and_sushline_accept_same_zero_numeric_self_insert() {
-    let keys = b"\x1b0x\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some(String::new()), "{bash}");
-    assert_eq!(accepted_line(&sushline), Some(String::new()), "{sushline}");
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_zero_numeric_delete() {
-    let keys = b"abc\x01\x1b0\x04\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("abc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abc".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_numeric_motion() {
-    let keys = b"abcdef\x1b3\x02X\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("abcXdef".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abcXdef".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_zero_numeric_motion() {
-    let keys = b"abc\x1b0\x02X\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("abcX".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abcX".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_forward_byte_inside_utf8() {
-    let inputrc = r#""\C-o": forward-byte"#;
-    let keys = "éZ\u{1}\u{f}X\r".as_bytes();
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_backward_byte_inside_utf8() {
-    let inputrc = r#""\C-o": backward-byte"#;
-    let keys = "e\u{301}x\u{2}\u{f}Y\r".as_bytes();
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+fn bash_readline_and_sushline_mirror_bound_edits() {
+    for (case, keys, inputrc) in [
+        (
+            "bash_readline_and_sushline_accept_same_forward_byte_inside_utf8",
+            "éZ\u{1}\u{f}X\r".as_bytes(),
+            r#""\C-o": forward-byte"#,
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_backward_byte_inside_utf8",
+            "e\u{301}x\u{2}\u{f}Y\r".as_bytes(),
+            r#""\C-o": backward-byte"#,
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_vi_counted_motion",
+            b"one two three\x1b03wX\r".as_slice(),
+            "set editing-mode vi",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_vi_counted_delete_motion",
+            b"one two three\x1b0d2w\r".as_slice(),
+            "set editing-mode vi",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_vi_put_after_yank",
+            b"abc\x1b0yyp\r".as_slice(),
+            "set editing-mode vi",
+        ),
+        (
+            "bash_readline_and_sushline_leave_vi_register_key_unbound_by_default",
+            b"abc def\x1b0\"ayw\r".as_slice(),
+            "set editing-mode vi",
+        ),
+        (
+            "bash_readline_and_sushline_accept_same_vi_mark_round_trip",
+            b"abc def\x1b0mlw`liX\r".as_slice(),
+            "set editing-mode vi",
+        ),
+    ] {
+        assert_bindings_mirror_case(case, keys, inputrc);
+    }
 }
 
 #[test]
@@ -4326,20 +4316,6 @@ fn bash_readline_and_sushline_accept_same_numeric_kill_word() {
             "keys={keys:?}\nbash={bash}\nsushline={sushline}"
         );
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_undo_after_midline_insert() {
-    let keys = b"abc\x02X\x1f\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("abc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abc".to_string()),
-        "{sushline}"
-    );
 }
 
 #[test]
@@ -4557,21 +4533,6 @@ fn bash_readline_and_sushline_yank_pop_ignores_numeric_argument() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_yank_pop_edit() {
-    let keys = b"one\x15two\x15X\x19\x1d\r";
-    let inputrc = r#""\C-]": yank-pop"#;
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("Xtwoone".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xtwoone".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_yank_pop_cycle_and_invalidation_match() {
     let inputrc = r#""\C-]": yank-pop"#;
 
@@ -4590,20 +4551,6 @@ fn bash_readline_and_sushline_yank_pop_cycle_and_invalidation_match() {
             "keys={keys:?}\nbash={bash}\nsushline={sushline}"
         );
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_coalesce_forward_kills() {
-    let keys = b"abc def\x01\x1bd\x1bdX\x19\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_eq!(accepted_line(&bash), Some("Xabc def".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xabc def".to_string()),
-        "{sushline}"
-    );
 }
 
 #[test]
@@ -4832,52 +4779,6 @@ fn bash_readline_and_sushline_accept_same_direct_vi_complete_binding() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_vi_character_search() {
-    let keys = b"abcabc\x1b0fcix\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("abxcabc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("abxcabc".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_repeat_vi_char_search_across_reads() {
-    // GNU remembers the completed `f` search across reads: `;` repeats it on
-    // the next line instead of dinging, so `x` removes the found `c`.
-    let keys = b"abcde\x1b0fc\rabcde\x1b0;x\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_two_reads_with_inputrc_file_and_history(keys, inputrc, &[]);
-    let sushline = run_sushline_harness_two_reads_with_inputrc_and_history(keys, inputrc, &[]);
-
-    assert_eq!(
-        accepted_numbered_line(&sushline, 1),
-        accepted_numbered_line(&bash, 1),
-        "first read\nbash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(
-        accepted_numbered_line(&bash, 1),
-        Some("abcde".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_numbered_line(&sushline, 2),
-        accepted_numbered_line(&bash, 2),
-        "second read\nbash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(
-        accepted_numbered_line(&bash, 2),
-        Some("abde".to_string()),
-        "{bash}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_repeat_vi_change_across_reads() {
     // GNU replays the completed change across reads: `x` on the first line
     // arms `.` for the next line instead of leaving it unbound.
@@ -4905,21 +4806,6 @@ fn bash_readline_and_sushline_repeat_vi_change_across_reads() {
         accepted_numbered_line(&bash, 2),
         Some("ef".to_string()),
         "{bash}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_vi_delete_motion() {
-    let keys = b"abc def\x1b0dw\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("def".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("def".to_string()),
-        "{sushline}"
     );
 }
 
@@ -5007,20 +4893,6 @@ fn bash_readline_and_sushline_unix_filename_rubout_numeric_arguments_match_bash_
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_vi_counted_motion() {
-    let keys = b"one two three\x1b03wX\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_accept_same_vi_word_and_match_motions() {
     let inputrc = "set editing-mode vi";
     for keys in [
@@ -5045,20 +4917,6 @@ fn bash_readline_and_sushline_accept_same_vi_word_and_match_motions() {
             "keys={keys:?}\nbash={bash}\nsushline={sushline}"
         );
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_vi_counted_delete_motion() {
-    let keys = b"one two three\x1b0d2w\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
 }
 
 #[test]
@@ -5231,20 +5089,6 @@ fn bash_readline_and_sushline_accept_same_vi_compound_redo_and_mark_failure() {
 }
 
 #[test]
-fn bash_readline_and_sushline_accept_same_vi_put_after_yank() {
-    let keys = b"abc\x1b0yyp\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_vi_put_honors_numeric_argument() {
     let inputrc = "set editing-mode vi";
     for (desc, keys, expected) in [
@@ -5335,34 +5179,6 @@ fn bash_readline_and_sushline_reject_hidden_vi_register_named_command() {
     );
     assert_eq!(bell_count(&bash), 1, "{bash}");
     assert_eq!(bell_count(&sushline), 1, "{sushline}");
-}
-
-#[test]
-fn bash_readline_and_sushline_leave_vi_register_key_unbound_by_default() {
-    let keys = b"abc def\x1b0\"ayw\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_vi_mark_round_trip() {
-    let keys = b"abc def\x1b0mlw`liX\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
 }
 
 #[test]
@@ -5498,36 +5314,6 @@ fn vi_search_ignore_case_is_ignored_like_bash_in_utf8_locale() {
 }
 
 #[test]
-fn bash_readline_and_sushline_vi_insert_at_beginning() {
-    let keys = b"abc\x1b0iX\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("Xabc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("Xabc".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_vi_delete_under_cursor() {
-    let keys = b"abc\x1bhx\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("ac".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("ac".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
 fn bash_readline_and_sushline_accept_same_vi_named_history_and_expansion_helpers() {
     let history = ["cmd one two", "cmd alpha beta"];
     for (inputrc, keys) in [
@@ -5553,20 +5339,6 @@ fn bash_readline_and_sushline_accept_same_vi_named_history_and_expansion_helpers
     let keys = b"~/sub\x0f\r";
     let bash = run_bash_readline_with_bindings_and_env(keys, inputrc, &env);
     let sushline = run_sushline_harness_with_inputrc_and_env(keys, inputrc, &env);
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_vi_unix_word_rubout() {
-    let inputrc = "set editing-mode vi\n\"\\C-o\": vi-unix-word-rubout";
-    let keys = b"foo/bar\x0f\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
 
     assert_eq!(
         accepted_line(&sushline),
@@ -8748,18 +8520,7 @@ fn bash_and_sushline_vi_backward_word_stops_at_punctuation_run() {
             "one--Xtwo three",
         ),
     ] {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys, inputrc, expected);
     }
 }
 
@@ -8781,18 +8542,7 @@ fn bash_and_sushline_vi_end_word_stops_at_punctuation_run() {
         ("big_end_unchanged", 2, "EiX", "one--twXo three"),
     ] {
         let keys = format!("one--two three\x1b0{}{}\r", "l".repeat(left), motion);
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -8816,18 +8566,7 @@ fn bash_and_sushline_vi_delete_to_end_keeps_point_on_last_character() {
         ("x_multibyte", "aéb", 2, "xiX", "aXé"),
     ] {
         let keys = format!("{line}\x1b0{}{motion}\r", "l".repeat(left));
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -8844,18 +8583,7 @@ fn bash_and_sushline_vi_delete_stores_text_for_put() {
         ("count_overrun", "abc", 2, "3xp", "abc"),
     ] {
         let keys = format!("{line}\x1b0{}{keys}\r", "l".repeat(left));
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -8883,18 +8611,7 @@ fn bash_and_sushline_vi_change_word_matches_punctuation_runs() {
         ("delete_bigword", 0, "dWiX", "Xthree"),
     ] {
         let keys = format!("one--two three\x1b0{}{}\r", "l".repeat(left), motion);
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -8922,18 +8639,7 @@ fn bash_and_sushline_vi_backward_word_follows_gnu_boundaries() {
         ("one_char_only", "b", 1, "b", "@b"),
     ] {
         let keys = format!("{text}\x1b0{}{motion}i@\r", "l".repeat(left));
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -8952,18 +8658,7 @@ fn bash_and_sushline_vi_end_word_from_whitespace_follows_gnu() {
         ("punctuation", "one--two three", 8, "eiX", "one--two threXe"),
     ] {
         let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(left));
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -8995,18 +8690,7 @@ fn bash_and_sushline_vi_change_word_follows_gnu_whitespace_boundaries() {
         ("word_at_end", "one", 2, "cwX", "onX"),
     ] {
         let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(left));
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -9044,18 +8728,7 @@ fn bash_and_sushline_vi_backward_word_from_end_of_line() {
         ("delete_from_end", "ab ", 3, "bdwiX", "X"),
     ] {
         let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(left));
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_mirror(desc, keys.as_bytes(), inputrc, expected);
     }
 }
 
@@ -9505,24 +9178,7 @@ fn bash_and_sushline_vi_change_case_counts_keep_point_on_final_character() {
         ("final_then_delete", "abc\x1b0ll~x\r", "ab", 0),
         ("multibyte_counted", "a\u{e9}llo\x1b0~~~\r", "A\u{c9}Llo", 0),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -9547,24 +9203,7 @@ fn bash_and_sushline_vi_forward_char_stays_on_last_character() {
         ("backward_at_start", "abc\x1b0h\r", "abc", 1),
         ("empty_line", "\x1bl\r", "", 1),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -9612,24 +9251,7 @@ fn bash_and_sushline_vi_dollar_keeps_point_on_last_character() {
         ("empty_line", "\x1b$\r", "", 0),
         ("redo_after_insert", "abc\x1b0iX\x1b$.\r", "XabXc", 0),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -9648,24 +9270,7 @@ fn bash_and_sushline_vi_forward_char_operator_reaches_line_end() {
         ("counted_from_middle", "abc\x1b0ld2l\r", "a", 0),
         ("multibyte_delete_last", "a\u{e9}\x1b0ldl\r", "a", 0),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -9687,24 +9292,7 @@ fn bash_and_sushline_vi_backward_delete_honors_count_and_rings() {
         ("multibyte_exact", "a\u{e9}\x1b$2X\r", "\u{e9}", 1),
         ("multibyte_overshoot", "a\u{e9}\u{e9}\x1b$3X\r", "\u{e9}", 1),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -9722,24 +9310,7 @@ fn bash_and_sushline_vi_backward_delete_redo_replays_count() {
         ("undo_then_redo", "abc def\x1b$2Xu.\r", "abc f", 0),
         ("redo_after_motion", "abc def\x1b$2X0.\r", "abc f", 1),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -9964,24 +9535,7 @@ fn bash_and_sushline_vi_operator_motions_distinguish_arrow_from_l() {
         ),
         ("operator_space_still_applies", "abc\x1b0hld \r", "ac", 1),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -10022,24 +9576,7 @@ fn bash_and_sushline_vi_operators_cancel_on_non_motion_keys() {
         ("find_backward", "abc def\x1b$dFd\r", "abc f", 0),
         ("till", "abc def\x1b0dte\r", "ef", 0),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -10057,24 +9594,7 @@ fn bash_and_sushline_vi_operators_skip_non_motion_commands() {
         ("redo", "abc def\x1b0ld.\r", "abc def", 0),
         ("delete_to_end", "abc def\x1b0ldD\r", "abc def", 0),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -10095,24 +9615,7 @@ fn bash_and_sushline_vi_char_search_keeps_esc_prefix() {
         ("multibyte_target", "a\u{e9}b\x1b0f\u{e9}x\r", "ab", 0),
         ("failed_search_operator", "abc def\x1b0fqdx\r", "abc def", 1),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -10129,24 +9632,7 @@ fn bash_and_sushline_vi_replace_esc_keeps_key_prefix() {
         ("ordinary_target", "abc\x1b0rZx\r", "bc", 0),
         ("multibyte_target", "a\u{e9}b\x1b0r\u{e9}x\r", "\u{e9}b", 0),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -10171,24 +9657,7 @@ fn bash_and_sushline_vi_csi_word_motions_cancel_operator() {
         ("vi_backward_word", "abc def\x1b0ldbZ\r", "bc def", 1),
         ("vi_forward_word", "abc def\x1b0ldwZ\r", "adef", 1),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -10210,24 +9679,7 @@ fn bash_and_sushline_vi_redo_after_cancelled_operator() {
         ("undo_after_repeated_redo", "abc\x1b0xdq.u.\r", "abc  ", 2),
         ("repeated", "abc\x1b0xd\x1b[C..\r", "bc  ", 2),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -10638,24 +10090,7 @@ fn bash_and_sushline_vi_undo_leaves_point_on_last_character() {
         ("two_undos", "abcdef\x1bxxuux\r", "abcde"),
         ("counted_undo", "abcdef\x1bxx2ux\r", "abcde"),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, 0);
     }
 }
 
@@ -10674,24 +10109,7 @@ fn bash_and_sushline_vi_put_dot_undo_group() {
         ("put_dot_delete_undo", "abc\x1b0xp.xu\r", "baac"),
         ("put_then_insert_undo", "abc\x1b0xpiX\x1bu\r", "bac"),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, 0);
     }
 }
 
@@ -10734,24 +10152,7 @@ fn bash_and_sushline_vi_put_leaves_point_on_last_character() {
         ("counted_insert", "abc\x1b0x2piX\x1b\r", "baXac"),
         ("yanked_insert", "abc\x1byl0p iX\x1b\r", "acXbc"),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), "set editing-mode vi");
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), "set editing-mode vi");
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), "set editing-mode vi", expected, 0);
     }
 }
 
@@ -10769,24 +10170,7 @@ fn bash_and_sushline_vi_put_dot_replay_moves_forward() {
         ("lower_put_after_l", "abc\x1b0xplp\r", "baca"),
         ("put_after_l_undo", "abc\x1b0xplpu\r", "bac"),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), "set editing-mode vi");
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), "set editing-mode vi");
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), "set editing-mode vi", expected, 0);
     }
 }
 
@@ -10799,24 +10183,7 @@ fn bash_and_sushline_vi_put_undo_group_uses_one_byte_yanks() {
         ("single_byte_control", "abc\x1b0xp.u\r", "bc"),
         ("single_byte_count_control", "abc\x1b0x2pu\r", "bc"),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), "set editing-mode vi");
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), "set editing-mode vi");
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), "set editing-mode vi", expected, 0);
     }
 }
 
@@ -10828,24 +10195,7 @@ fn bash_and_sushline_vi_put_undo_group_splits_on_motion() {
         ("line_end", "abc\x1b0xp$.u\r", "bac"),
         ("after_dot", "abc\x1b0xp.0.u\r", "baac"),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), "set editing-mode vi");
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), "set editing-mode vi");
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), "set editing-mode vi", expected, 0);
     }
 }
 
@@ -10887,24 +10237,7 @@ fn bash_and_sushline_vi_put_undo_respects_byte_cap() {
         ("counted_early", "2ppppppppppppppppppp", "bc"),
     ] {
         let keys = format!("abc\x1b0x{ops}u\r");
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), "set editing-mode vi");
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), "set editing-mode vi");
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), "set editing-mode vi", expected, 0);
     }
 }
 
@@ -10959,24 +10292,7 @@ fn bash_and_sushline_vi_insert_undo_keeps_long_run() {
         } else {
             ""
         };
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, 0);
     }
 }
 
@@ -10995,24 +10311,7 @@ fn bash_and_sushline_first_counted_vi_put_respects_byte_cap() {
             "bc",
         ),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), "set editing-mode vi");
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), "set editing-mode vi");
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), "set editing-mode vi", expected, 0);
     }
 }
 
@@ -11085,24 +10384,7 @@ fn bash_and_sushline_counted_vi_put_undo_chunks() {
             "xb漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢",
         ),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), "set editing-mode vi");
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), "set editing-mode vi");
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            0,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), "set editing-mode vi", expected, 0);
     }
 }
 
@@ -11236,24 +10518,7 @@ fn bash_and_sushline_vi_insert_redo_chains_and_counts() {
         ("append_then_append_dot_undo", "a1\x1ba2\x1b.u\r", "a12", 0),
         ("append_then_two_dots", "a1\x1ba2\x1b..\r", "a1222", 0),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 
@@ -11294,24 +10559,7 @@ fn bash_and_sushline_vi_explicit_dot_counts() {
             0,
         ),
     ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bells,
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        assert_bindings_pin_bells_mirror(desc, keys.as_bytes(), inputrc, expected, bells);
     }
 }
 

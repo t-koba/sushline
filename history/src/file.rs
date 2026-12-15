@@ -140,8 +140,8 @@ fn load_default_file_from_environment(
 }
 
 impl History {
-    fn effective_default_multiline(&self) -> HistoryMultiline {
-        if self.multiline_entries != 0 {
+    fn default_multiline_for_scan(&self, saw_timestamped: bool) -> HistoryMultiline {
+        if self.multiline_entries != 0 || saw_timestamped {
             HistoryMultiline::Joined
         } else {
             HistoryMultiline::PerLine
@@ -182,10 +182,14 @@ impl History {
     pub fn read_default_file_with_home_unset_policy(
         policy: HistoryHomeUnsetPolicy,
     ) -> io::Result<Self> {
-        Self::read_default_file_with_options_and_home_unset_policy(
-            HistoryReadOptions::default(),
+        match default_file_path_from_environment_with_home_unset_policy(
+            |name| std::env::var_os(name),
+            cfg!(windows),
             policy,
-        )
+        ) {
+            Some(path) => Self::read_file(path),
+            None => Ok(Self::new()),
+        }
     }
 
     /// Read the default history file with explicit parser options and unset-home policy.
@@ -207,8 +211,24 @@ impl History {
     }
 
     /// Read file.
+    ///
+    /// The grouping for this read is selected from the file itself: Joined
+    /// when the file is timestamped-format under the implicit `#` marker
+    /// (first physical line is marker-plus-digits), otherwise PerLine. A
+    /// nonzero [`Self::multiline_entries`] is always Joined, but a fresh
+    /// history starts at zero so only the file format matters here.
     pub fn read_file(path: impl AsRef<Path>) -> io::Result<Self> {
-        Self::read_file_with_multiline(path, HistoryMultiline::default())
+        let file = fs::File::open(path)?;
+        let mut history = Self::new();
+        let (blocks, saw_timestamped) =
+            read_history_blocks(file, 0, None, HistoryNulPolicy::Preserve, None, false)?;
+        let multiline = history.default_multiline_for_scan(saw_timestamped);
+        let mut records = group_history_blocks(&blocks, multiline, None);
+        fill_missing_timestamps(&mut records, None);
+        history.import_records(records, None);
+        history.note_timestamped_read(saw_timestamped);
+        history.file_loaded_len = history.entries.len();
+        Ok(history)
     }
 
     /// Read file with a multiline policy.
@@ -288,7 +308,30 @@ impl History {
         from: usize,
         to: Option<usize>,
     ) -> io::Result<Self> {
-        Self::read_file_range_with_multiline(path, from, to, HistoryMultiline::default())
+        let file = fs::File::open(path)?;
+        let mut history = Self::new();
+        let range_policy = HistoryRangePolicy::GnuReadline83;
+        let gnu_edge =
+            range_policy == HistoryRangePolicy::GnuReadline83 && to.is_some_and(|to| to <= from);
+        let count = if gnu_edge { 1 } else { range_count(from, to) };
+        let limit = to
+            .filter(|to| gnu_edge || *to >= from)
+            .map(|_| from.saturating_add(count));
+        let (blocks, saw_timestamped) = read_history_blocks(
+            file,
+            from,
+            limit,
+            HistoryNulPolicy::Preserve,
+            None,
+            gnu_edge,
+        )?;
+        let multiline = history.default_multiline_for_scan(saw_timestamped);
+        let mut records = group_history_blocks(&blocks, multiline, Some((0, count)));
+        fill_missing_timestamps(&mut records, None);
+        history.import_records(records, None);
+        history.note_timestamped_read(saw_timestamped);
+        history.file_loaded_len = history.entries.len();
+        Ok(history)
     }
 
     /// Read file range with a multiline policy.
@@ -355,15 +398,15 @@ impl History {
         max_entries: Option<usize>,
         policy: HistoryHomeUnsetPolicy,
     ) -> io::Result<()> {
-        let multiline = self.effective_default_multiline();
-        self.load_default_file_with_options_and_home_unset_policy(
-            max_entries,
-            HistoryReadOptions {
-                multiline,
-                ..Default::default()
-            },
+        if let Some(path) = default_file_path_from_environment_with_home_unset_policy(
+            |name| std::env::var_os(name),
+            cfg!(windows),
             policy,
-        )
+        ) {
+            let file = fs::File::open(path)?;
+            self.load_blocks_default(file, max_entries)?;
+        }
+        Ok(())
     }
 
     /// Load the default history file with explicit parser options and unset-home policy.
@@ -390,17 +433,19 @@ impl History {
 
     /// Load file.
     ///
-    /// The file is grouped with [`HistoryMultiline::Joined`] when
-    /// [`Self::multiline_entries`] is nonzero and with
-    /// [`HistoryMultiline::PerLine`] otherwise; a successful timestamped
-    /// parse increments [`Self::multiline_entries`] by one.
+    /// The grouping for this load is selected from the file itself: Joined
+    /// when [`Self::multiline_entries`] is nonzero or the file is
+    /// timestamped-format under the implicit `#` marker, otherwise PerLine.
+    /// A successful timestamped parse increments
+    /// [`Self::multiline_entries`] by one. A leading unmarked Joined segment
+    /// continues the resident last entry instead of starting a new entry.
     pub fn load_file(
         &mut self,
         path: impl AsRef<Path>,
         max_entries: Option<usize>,
     ) -> io::Result<()> {
-        let multiline = self.effective_default_multiline();
-        self.load_file_with_multiline(path, max_entries, multiline)
+        let file = fs::File::open(path)?;
+        self.load_blocks_default(file, max_entries)
     }
 
     /// Load file with a multiline policy.
@@ -433,31 +478,73 @@ impl History {
         max_entries: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<()> {
+        if options.multiline == HistoryMultiline::PerLine {
+            let file = fs::File::open(path)?;
+            let (records, total_records, saw_timestamped) = match max_entries {
+                Some(limit) => {
+                    read_history_suffix(file, limit, options.nul_policy, options.timestamp_marker)?
+                }
+                None => {
+                    let (records, saw_timestamped) = read_history_records(file, options)?;
+                    let total_records = records.len();
+                    (records, total_records, saw_timestamped)
+                }
+            };
+            let initial_len = self.entries.len();
+            let full_import =
+                import_trim_counts(initial_len, total_records, self.max_entries, max_entries);
+            let suffix_import =
+                import_trim_counts(initial_len, records.len(), self.max_entries, max_entries);
+            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.import_records(records, max_entries);
+            self.event_base_offset = self
+                .event_base_offset
+                .saturating_add(omitted_event_evictions);
+            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+            self.note_timestamped_read(saw_timestamped);
+            self.file_loaded_len = self.entries.len();
+            return Ok(());
+        }
         let file = fs::File::open(path)?;
-        let (records, total_records, saw_timestamped) = match (options.multiline, max_entries) {
-            (HistoryMultiline::PerLine, Some(limit)) => {
-                read_history_suffix(file, limit, options.nul_policy, options.timestamp_marker)?
+        let (blocks, saw_timestamped) = read_history_blocks(
+            file,
+            0,
+            None,
+            options.nul_policy,
+            options.timestamp_marker,
+            false,
+        )?;
+        let tagged = group_history_blocks_tagged(&blocks, HistoryMultiline::Joined, None);
+        let total = tagged.len();
+        let first_full_unmarked = tagged.first().map(|(_, flag)| *flag).unwrap_or(false);
+        let suffix_tagged: Vec<(HistoryFileRecord, bool)> = match max_entries {
+            Some(limit) => {
+                let start = total.saturating_sub(limit);
+                tagged.into_iter().skip(start).collect()
             }
-            (HistoryMultiline::Joined, Some(limit)) => read_history_joined_suffix(
-                file,
-                limit,
-                options.nul_policy,
-                options.timestamp_marker,
-            )?,
-            _ => {
-                let (records, saw_timestamped) = read_history_records(file, options)?;
-                let total_records = records.len();
-                (records, total_records, saw_timestamped)
-            }
+            None => tagged,
         };
+        let leading_unmarked = suffix_tagged
+            .first()
+            .map(|(_, flag)| *flag)
+            .unwrap_or(false);
+        let mut records: Vec<HistoryFileRecord> = suffix_tagged
+            .into_iter()
+            .map(|(record, _)| record)
+            .collect();
+        fill_missing_timestamps(&mut records, options.timestamp_marker);
         let initial_len = self.entries.len();
-        let full_import =
-            import_trim_counts(initial_len, total_records, self.max_entries, max_entries);
+        let full_merge = first_full_unmarked && initial_len > 0 && total > 0;
+        let suffix_merge = leading_unmarked && initial_len > 0 && !records.is_empty();
+        let total_new = total.saturating_sub(usize::from(full_merge));
+        let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
+        let full_import = import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
         let suffix_import =
-            import_trim_counts(initial_len, records.len(), self.max_entries, max_entries);
+            import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
         let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
         let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
-        self.import_records(records, max_entries);
+        self.import_joined_records(records, leading_unmarked, max_entries);
         self.event_base_offset = self
             .event_base_offset
             .saturating_add(omitted_event_evictions);
@@ -480,8 +567,8 @@ impl History {
         to: Option<usize>,
         max_entries: Option<usize>,
     ) -> io::Result<()> {
-        let multiline = self.effective_default_multiline();
-        self.load_file_range_with_multiline(path, from, to, max_entries, multiline)
+        let file = fs::File::open(path)?;
+        self.load_range_blocks_default(file, from, to, max_entries)
     }
 
     /// Load file range with a multiline policy.
@@ -523,9 +610,36 @@ impl History {
         max_entries: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<()> {
+        if options.multiline != HistoryMultiline::Joined {
+            let file = fs::File::open(path)?;
+            let (records, saw_timestamped) = read_history_range_records(file, from, to, options)?;
+            self.import_records(records, max_entries);
+            self.note_timestamped_read(saw_timestamped);
+            self.file_loaded_len = self.entries.len();
+            return Ok(());
+        }
         let file = fs::File::open(path)?;
-        let (records, saw_timestamped) = read_history_range_records(file, from, to, options)?;
-        self.import_records(records, max_entries);
+        let gnu_edge = options.range_policy == HistoryRangePolicy::GnuReadline83
+            && to.is_some_and(|to| to <= from);
+        let count = if gnu_edge { 1 } else { range_count(from, to) };
+        let limit = to
+            .filter(|to| gnu_edge || *to >= from)
+            .map(|_| from.saturating_add(count));
+        let (blocks, saw_timestamped) = read_history_blocks(
+            file,
+            from,
+            limit,
+            options.nul_policy,
+            options.timestamp_marker,
+            gnu_edge,
+        )?;
+        let tagged =
+            group_history_blocks_tagged(&blocks, HistoryMultiline::Joined, Some((0, count)));
+        let leading_unmarked = tagged.first().map(|(_, flag)| *flag).unwrap_or(false);
+        let mut records: Vec<HistoryFileRecord> =
+            tagged.into_iter().map(|(record, _)| record).collect();
+        fill_missing_timestamps(&mut records, options.timestamp_marker);
+        self.import_joined_records(records, leading_unmarked, max_entries);
         self.note_timestamped_read(saw_timestamped);
         self.file_loaded_len = self.entries.len();
         Ok(())
@@ -913,6 +1027,55 @@ impl History {
         self.restore_offset(position);
     }
 
+    /// Import Joined records, appending a leading unmarked continuation to the
+    /// resident last entry instead of starting a new entry.
+    ///
+    /// `leading_unmarked` reports whether the first record came from an
+    /// undelimited leading block (no preceding timestamp record). When the
+    /// history already has entries, that segment continues the resident last
+    /// entry with `\n` joins and keeps the resident timestamp; delimited
+    /// segments still start new entries. Empty histories keep the existing
+    /// single-entry behavior.
+    fn import_joined_records(
+        &mut self,
+        records: Vec<HistoryFileRecord>,
+        leading_unmarked: bool,
+        max_entries: Option<usize>,
+    ) {
+        let position = self.where_history();
+        let mut records = records.into_iter();
+        if let Some((first_line, first_timestamp)) = records.next() {
+            if leading_unmarked && !self.entries.is_empty() {
+                let _ = first_timestamp;
+                if let Some(last) = self.entries.last_mut() {
+                    if last.line_bytes.is_empty() {
+                        last.line_bytes = first_line;
+                    } else if first_line.is_empty() {
+                        last.line_bytes.push(b'\n');
+                    } else {
+                        last.line_bytes.push(b'\n');
+                        last.line_bytes.extend_from_slice(&first_line);
+                    }
+                }
+                if let (Some(last), Some(mask)) =
+                    (self.entries.last(), self.search_masks.last_mut())
+                {
+                    *mask = super::byte_bigram_mask(&last.line_bytes);
+                }
+                for (line, timestamp) in records {
+                    self.push_entry(line, timestamp, false);
+                }
+            } else {
+                self.push_entry(first_line, first_timestamp, false);
+                for (line, timestamp) in records {
+                    self.push_entry(line, timestamp, false);
+                }
+            }
+        }
+        self.enforce_max_len(max_entries);
+        self.restore_offset(position);
+    }
+
     fn import_per_line_file(
         &mut self,
         file: fs::File,
@@ -927,6 +1090,105 @@ impl History {
         fill_missing_history_timestamps(self, timestamp_marker);
         self.restore_offset(position);
         Ok(saw_timestamped)
+    }
+
+    fn load_blocks_default(
+        &mut self,
+        file: fs::File,
+        max_entries: Option<usize>,
+    ) -> io::Result<()> {
+        let (blocks, saw_timestamped) =
+            read_history_blocks(file, 0, None, HistoryNulPolicy::Preserve, None, false)?;
+        let multiline = self.default_multiline_for_scan(saw_timestamped);
+        let tagged = group_history_blocks_tagged(&blocks, multiline, None);
+        let total = tagged.len();
+        let first_full_unmarked = tagged.first().map(|(_, flag)| *flag).unwrap_or(false);
+        let suffix_tagged: Vec<(HistoryFileRecord, bool)> = match max_entries {
+            Some(limit) => {
+                let start = total.saturating_sub(limit);
+                tagged.into_iter().skip(start).collect()
+            }
+            None => tagged,
+        };
+        let leading_unmarked = suffix_tagged
+            .first()
+            .map(|(_, flag)| *flag)
+            .unwrap_or(false);
+        let mut records: Vec<HistoryFileRecord> = suffix_tagged
+            .into_iter()
+            .map(|(record, _)| record)
+            .collect();
+        fill_missing_timestamps(&mut records, None);
+        let initial_len = self.entries.len();
+        if multiline == HistoryMultiline::Joined {
+            let full_merge = first_full_unmarked && initial_len > 0 && total > 0;
+            let suffix_merge = leading_unmarked && initial_len > 0 && !records.is_empty();
+            let total_new = total.saturating_sub(usize::from(full_merge));
+            let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
+            let full_import =
+                import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
+            let suffix_import =
+                import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
+            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.import_joined_records(records, leading_unmarked, max_entries);
+            self.event_base_offset = self
+                .event_base_offset
+                .saturating_add(omitted_event_evictions);
+            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+        } else {
+            let full_import = import_trim_counts(initial_len, total, self.max_entries, max_entries);
+            let suffix_import =
+                import_trim_counts(initial_len, records.len(), self.max_entries, max_entries);
+            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
+            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.import_records(records, max_entries);
+            self.event_base_offset = self
+                .event_base_offset
+                .saturating_add(omitted_event_evictions);
+            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
+        }
+        self.note_timestamped_read(saw_timestamped);
+        self.file_loaded_len = self.entries.len();
+        Ok(())
+    }
+
+    fn load_range_blocks_default(
+        &mut self,
+        file: fs::File,
+        from: usize,
+        to: Option<usize>,
+        max_entries: Option<usize>,
+    ) -> io::Result<()> {
+        let range_policy = HistoryRangePolicy::GnuReadline83;
+        let gnu_edge =
+            range_policy == HistoryRangePolicy::GnuReadline83 && to.is_some_and(|to| to <= from);
+        let count = if gnu_edge { 1 } else { range_count(from, to) };
+        let limit = to
+            .filter(|to| gnu_edge || *to >= from)
+            .map(|_| from.saturating_add(count));
+        let (blocks, saw_timestamped) = read_history_blocks(
+            file,
+            from,
+            limit,
+            HistoryNulPolicy::Preserve,
+            None,
+            gnu_edge,
+        )?;
+        let multiline = self.default_multiline_for_scan(saw_timestamped);
+        let tagged = group_history_blocks_tagged(&blocks, multiline, Some((0, count)));
+        let leading_unmarked = tagged.first().map(|(_, flag)| *flag).unwrap_or(false);
+        let mut records: Vec<HistoryFileRecord> =
+            tagged.into_iter().map(|(record, _)| record).collect();
+        fill_missing_timestamps(&mut records, None);
+        if multiline == HistoryMultiline::Joined {
+            self.import_joined_records(records, leading_unmarked, max_entries);
+        } else {
+            self.import_records(records, max_entries);
+        }
+        self.note_timestamped_read(saw_timestamped);
+        self.file_loaded_len = self.entries.len();
+        Ok(())
     }
 }
 
@@ -1482,52 +1744,6 @@ fn read_history_suffix(
 
 /// Keep only the capped suffix and one incrementally joined block. A plain
 /// block may start with an empty line; timestamped blocks need a carrier first.
-fn read_history_joined_suffix(
-    file: fs::File,
-    limit: usize,
-    nul_policy: HistoryNulPolicy,
-    timestamp_marker: Option<u8>,
-) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
-    let mut suffix = VecDeque::new();
-    let mut total_records = 0usize;
-    let mut joined = Vec::new();
-    let mut timestamp = None;
-    // Byte length alone cannot distinguish one plain blank line from no lines.
-    let mut started = false;
-    let saw_timestamped = scan_history_lines(file, nul_policy, timestamp_marker, |line| {
-        match line {
-            HistoryLine::Timestamp(next) => {
-                if started {
-                    total_records = total_records.saturating_add(1);
-                    retain_history_suffix(&mut suffix, &mut joined, timestamp.take(), limit);
-                    started = false;
-                }
-                timestamp = Some(if limit == 0 { Vec::new() } else { next });
-            }
-            HistoryLine::Command(line) => {
-                if !started && timestamp.is_some() && line.is_empty() {
-                    return true;
-                }
-                if limit > 0 {
-                    if started {
-                        joined.push(b'\n');
-                    }
-                    joined.extend_from_slice(line);
-                }
-                started = true;
-            }
-        }
-        true
-    })?;
-    if started {
-        total_records = total_records.saturating_add(1);
-        retain_history_suffix(&mut suffix, &mut joined, timestamp, limit);
-    }
-    let mut records: Vec<HistoryFileRecord> = suffix.into_iter().collect();
-    fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok((records, total_records, saw_timestamped))
-}
-
 // A buffer fits when it holds at most four times the record it would carry,
 // with a 1 KiB floor so tiny records still recycle their small scan
 // allocations without churn. A 1 MiB record keeps its ~2 MiB scan buffer
@@ -1570,11 +1786,11 @@ fn retain_history_suffix(
 /// The selection bounds the grouping to a run of physical command lines,
 /// including blank lines; timestamp records are not part of the indexed
 /// command lines. Without selection, every block is grouped.
-fn group_history_blocks(
+fn group_history_blocks_tagged(
     blocks: &[HistoryBlock],
     multiline: HistoryMultiline,
     selection: Option<(usize, usize)>,
-) -> Vec<HistoryFileRecord> {
+) -> Vec<(HistoryFileRecord, bool)> {
     let mut records = Vec::new();
     let mut range_index = 0usize;
     for block in blocks {
@@ -1591,7 +1807,7 @@ fn group_history_blocks(
             };
             range_index += block.lines.len();
             if start < end {
-                records.push((block.lines[start..end].join(&b'\n'), None));
+                records.push(((block.lines[start..end].join(&b'\n'), None), true));
             }
             continue;
         }
@@ -1628,7 +1844,7 @@ fn group_history_blocks(
                 && from < range_index
                 && block.lines[from - block_start].is_empty()
             {
-                records.push((Vec::new(), None));
+                records.push(((Vec::new(), None), false));
             }
             continue;
         }
@@ -1664,19 +1880,33 @@ fn group_history_blocks(
                 Some(carrier) if carrier >= start && carrier <= end => block.timestamp.clone(),
                 _ => None,
             };
-            records.push((joined, timestamp));
+            records.push(((joined, timestamp), false));
         } else {
             // One entry per physical command line.
+            let undelimited = block.timestamp.is_none();
             for line in selected {
                 let timestamp = match carrier {
                     Some(carrier) if carrier == line => block.timestamp.clone(),
                     _ => None,
                 };
-                records.push((block.lines[line].clone(), timestamp));
+                records.push(((block.lines[line].clone(), timestamp), undelimited));
             }
         }
     }
     records
+}
+
+/// Group the blocks' physical lines into entries, dropping the undelimited
+/// leading-block flag used for Joined continuation imports.
+fn group_history_blocks(
+    blocks: &[HistoryBlock],
+    multiline: HistoryMultiline,
+    selection: Option<(usize, usize)>,
+) -> Vec<HistoryFileRecord> {
+    group_history_blocks_tagged(blocks, multiline, selection)
+        .into_iter()
+        .map(|(record, _)| record)
+        .collect()
 }
 
 fn history_tmp_path(path: &Path) -> std::path::PathBuf {
@@ -2150,6 +2380,26 @@ mod tests {
                 };
                 let (full, _) =
                     read_history_records(fs::File::open(&path).unwrap(), options).unwrap();
+                // For Joined, the leading unmarked continuation merges into a
+                // non-empty history (GNU s2b); the expected full import must
+                // use the same continuation rule to stay comparable.
+                let leading_full = if multiline == HistoryMultiline::Joined {
+                    let (blocks, _) = read_history_blocks(
+                        fs::File::open(&path).unwrap(),
+                        0,
+                        None,
+                        nul_policy,
+                        None,
+                        false,
+                    )
+                    .unwrap();
+                    // The default marker is implicit here (None), matching the
+                    // options used for this matrix (timestamp_marker is None).
+                    let tagged = group_history_blocks_tagged(&blocks, multiline, None);
+                    tagged.first().map(|(_, flag)| *flag).unwrap_or(false)
+                } else {
+                    false
+                };
                 for cap in [0, 1, 2, 10, 100, usize::MAX] {
                     let mut initial = vec![History::new()];
                     let mut empty_stifled = History::new();
@@ -2162,7 +2412,11 @@ mod tests {
                     }
                     for mut actual in initial {
                         let mut expected = actual.clone();
-                        expected.import_records(full.clone(), Some(cap));
+                        if multiline == HistoryMultiline::Joined {
+                            expected.import_joined_records(full.clone(), leading_full, Some(cap));
+                        } else {
+                            expected.import_records(full.clone(), Some(cap));
+                        }
                         expected.file_loaded_len = expected.entries.len();
                         actual
                             .load_file_with_options(&path, Some(cap), options)

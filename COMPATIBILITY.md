@@ -521,15 +521,22 @@ The implicit `#` marker requires a timestamp on the first physical line; an
 explicit nonzero marker can match later. Plain reads, clears and writes leave
 the value unchanged.
 
-Default loads choose `HistoryMultiline::PerLine` at zero and
-`HistoryMultiline::Joined` otherwise, before parsing. Thus the first default
-timestamped read still groups per line; the next default load joins even a
-plain file into one entry. Explicit grouping overrides the current value for
-that call without suppressing the increment. This models the pinned GNU
-8.3-p6 `history_write_timestamps=1` sequence. Rust read options have no
-`history_write_timestamps` switch: for the GNU `history_write_timestamps=0`
-sequence, choose explicit `PerLine` on each read and use
-`set_multiline_entries(0)` to reset the default.
+Default reads and loads choose `HistoryMultiline::Joined` for that same
+read when the flag is nonzero or the file itself is timestamped-format under
+the effective marker (implicit `#`: the first physical line is
+marker-plus-digits; an explicitly selected nonzero marker: any
+marker-plus-digits record applies), otherwise `HistoryMultiline::PerLine`.
+Thus a fresh default load of a timestamped file already joins, and a later
+default plain load with the flag set joins as well. When a Joined load's
+leading segment has no preceding timestamp record and the history already has
+entries, it continues the resident last entry with newline joins and keeps
+that entry's timestamp; timestamp-delimited segments still start new entries.
+This holds for full, capped/suffix, and range Joined loads. Explicit grouping
+overrides the detected grouping for that call without suppressing the
+increment. This models the pinned GNU 8.3-p6 `history_write_timestamps=1`
+s2/s2b sequence. Rust read options have no `history_write_timestamps` switch:
+for the GNU `history_write_timestamps=0` sequence, choose explicit `PerLine`
+on each read and use `set_multiline_entries(0)` to reset the default.
 
 A separate pinned probe ([C](.github/scripts/readline-history-file-version.c),
 [driver](.github/scripts/readline-history-file-version.py)) finds GNU's other

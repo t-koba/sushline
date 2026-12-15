@@ -1337,8 +1337,12 @@ impl History {
     /// Starts at 0 for a fresh history. Successful file-based reads and
     /// loads (including ranges) add one if they encounter any timestamp
     /// record under [`HistoryReadOptions::timestamp_marker`], even when no
-    /// commands are imported. Grouping is chosen before that increment.
-    /// Plain files leave the value unchanged. Clearing
+    /// commands are imported. Default grouping is chosen for that same read
+    /// from the flag and the file format: Joined when the flag is nonzero or
+    /// the file is timestamped-format under the effective marker, otherwise
+    /// PerLine. A Joined load whose leading segment has no preceding
+    /// timestamp record continues the resident last entry instead of starting
+    /// a new entry. Plain files leave the value unchanged. Clearing
     /// and file writes preserve it. There is no `history_write_timestamps`
     /// knob in Sushline read options: the C `history_write_timestamps = 0`
     /// read sequence maps to an explicit per-call [`HistoryMultiline::PerLine`]
@@ -1352,8 +1356,10 @@ impl History {
     ///
     /// This mirrors assigning GNU's process-global variable. It does not
     /// reparse or regroup resident entries; it selects the effective
-    /// grouping of the next default (no-options) read or load: a nonzero
-    /// value joins, zero keeps one entry per physical line.
+    /// grouping of the next default (no-options) read or load together with
+    /// the file format: a nonzero value joins, while zero still joins when
+    /// the file itself is timestamped-format and otherwise keeps one entry
+    /// per physical line.
     pub fn set_multiline_entries(&mut self, value: i64) {
         self.multiline_entries = value;
     }

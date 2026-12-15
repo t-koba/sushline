@@ -2089,10 +2089,11 @@ fn history_files_join_timestamp_delimited_multiline_and_preserve_blanks() {
     // The exact Readline 8.3-p6 fixture in
     // `.github/scripts/history-multiline-blank.sh` uses these same bytes.
     // This assertion covers the Sushline side of that joined-entry comparison.
-    // The default grouping is one entry per physical line: the first line
+    // Explicit PerLine is one entry per physical line: the first line
     // after a timestamp record carries the timestamp, the lines after it
-    // carry none, and a blank line carries no entry.
-    let loaded = History::read_file(&path).unwrap();
+    // carry none, and a blank line carries no entry. The default read now
+    // joins this timestamped fixture same-read (GNU s2).
+    let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(
         loaded
             .entries()
@@ -2162,10 +2163,12 @@ fn history_files_group_physical_lines_by_multiline_policy() {
     let path = dir.path().join("history");
     fs::write(&path, "#123\none\ntwo\n#456\nthree\nfour\n").unwrap();
 
-    // The default grouping is one entry per physical line, GNU's default
+    // Explicit PerLine keeps one entry per physical line, GNU's default
     // `history_multiline_entries` mode: the first line of a timestamp block
-    // carries the timestamp, the lines after it carry none.
-    let per_line = History::read_file(&path).unwrap();
+    // carries the timestamp, the lines after it carry none. The default
+    // `read_file` now joins this timestamped fixture same-read (GNU s2), so
+    // PerLine coverage uses the explicit policy here.
+    let per_line = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(
         per_line
             .entries()
@@ -2235,13 +2238,17 @@ fn history_multiline_joined_joins_plain_range_file() {
 
 #[test]
 fn timestamped_load_changes_only_subsequent_default_grouping() {
+    // Pinned GNU s2: a fresh default load of a timestamped file already joins
+    // (same-read detection), not only subsequent loads.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     fs::write(&path, b"#123\none\ntwo\n#456\nthree\n").unwrap();
     let mut history = History::new();
     assert_eq!(history.multiline_entries(), 0);
     history.load_file(&path, None).unwrap();
-    assert_eq!(history.len(), 3);
+    assert_eq!(history.len(), 2);
+    assert_eq!(history.entries()[0].line_bytes, b"one\ntwo");
+    assert_eq!(history.entries()[1].line_bytes, b"three");
     assert_eq!(history.multiline_entries(), 1);
     history.write_file(&path).unwrap();
     assert_eq!(history.multiline_entries(), 1);
@@ -2251,6 +2258,80 @@ fn timestamped_load_changes_only_subsequent_default_grouping() {
     assert_eq!(history.len(), 1);
     assert_eq!(history.entries()[0].line_bytes, b"one\ntwo\nthree");
     assert_eq!(history.multiline_entries(), 1);
+}
+
+#[test]
+fn default_loads_detect_timestamped_format_and_continue_joined_plain_loads() {
+    // Pinned GNU s2/s2b: a fresh default load of the timestamped fixture
+    // joins same-read (2 entries), and a following default plain load with
+    // the flag set appends to the resident last entry instead of adding one.
+    let dir = tempfile::tempdir().unwrap();
+    let stamped = dir.path().join("stamped");
+    let plain = dir.path().join("plain");
+    fs::write(
+        &stamped,
+        b"#1700000000\ncmd1\n#1700000001\ncmd2 line1\ncmd2 line2\n",
+    )
+    .unwrap();
+    fs::write(&plain, b"a\nb\n").unwrap();
+
+    // (a) Fresh default load of the stamped fixture joins.
+    let mut history = History::new();
+    assert_eq!(history.multiline_entries(), 0);
+    history.load_file(&stamped, None).unwrap();
+    assert_eq!(history.multiline_entries(), 1);
+    assert_eq!(history.len(), 2);
+    assert_eq!(history.entries()[0].line_bytes, b"cmd1");
+    assert_eq!(
+        history.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000" as &[u8])
+    );
+    assert_eq!(history.entries()[1].line_bytes, b"cmd2 line1\ncmd2 line2");
+    assert_eq!(
+        history.entries()[1].timestamp.as_deref(),
+        Some(b"#1700000001" as &[u8])
+    );
+
+    // (b) A default plain load with Joined grouping continues the last entry.
+    history.load_file(&plain, None).unwrap();
+    assert_eq!(history.multiline_entries(), 1);
+    assert_eq!(history.len(), 2);
+    assert_eq!(history.entries()[0].line_bytes, b"cmd1");
+    assert_eq!(
+        history.entries()[1].line_bytes,
+        b"cmd2 line1\ncmd2 line2\na\nb"
+    );
+    assert_eq!(
+        history.entries()[1].timestamp.as_deref(),
+        Some(b"#1700000001" as &[u8])
+    );
+
+    // (c) Explicit PerLine keeps three entries but still flips the flag.
+    let mut per_line = History::new();
+    per_line
+        .load_file_with_options(
+            &stamped,
+            None,
+            HistoryReadOptions {
+                multiline: HistoryMultiline::PerLine,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(per_line.multiline_entries(), 1);
+    assert_eq!(per_line.len(), 3);
+    assert_eq!(per_line.entries()[0].line_bytes, b"cmd1");
+    assert_eq!(per_line.entries()[1].line_bytes, b"cmd2 line1");
+    assert_eq!(per_line.entries()[2].line_bytes, b"cmd2 line2");
+
+    // (d) Joined load of a plain file into an empty history stays one entry.
+    let mut joined_empty = History::new();
+    joined_empty
+        .load_file_with_multiline(&plain, None, HistoryMultiline::Joined)
+        .unwrap();
+    assert_eq!(joined_empty.len(), 1);
+    assert_eq!(joined_empty.entries()[0].line_bytes, b"a\nb");
+    assert_eq!(joined_empty.entries()[0].timestamp, None);
 }
 
 #[test]
@@ -2301,13 +2382,16 @@ fn multiline_setting_controls_plain_loads_without_detecting_late_hashes() {
 
 #[test]
 fn load_file_variants_take_the_multiline_policy() {
+    // Default loads detect timestamped format same-read (GNU s2), so the
+    // fresh default load below already joins like explicit Joined.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     fs::write(&path, "#123\none\ntwo\n").unwrap();
 
     let mut loaded = History::new();
     loaded.load_file(&path, None).unwrap();
-    assert_eq!(loaded.entries().len(), 2);
+    assert_eq!(loaded.entries().len(), 1);
+    assert_eq!(loaded.entries()[0].line_bytes, b"one\ntwo");
     assert_eq!(
         loaded.entries()[0].timestamp.as_deref(),
         Some(b"#123" as &[u8])
@@ -2893,7 +2977,9 @@ fn history_files_preserve_embedded_nul_bytes() {
     );
 
     std::fs::write(&path, b"#123\nalpha\0tail\nbeta\n#456\nlast\n").unwrap();
-    let loaded = History::read_file(&path).unwrap();
+    // Explicit PerLine: the default read now joins this timestamped fixture
+    // same-read (GNU s2).
+    let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(loaded.entries().len(), 3);
     assert_eq!(
         loaded.entries()[0].timestamp.as_deref(),
@@ -2923,9 +3009,10 @@ fn history_files_preserve_embedded_nul_bytes() {
     assert_eq!(joined.entries()[1].line_bytes, b"last");
 
     // Retain timestamp metadata while exposing the pinned GNU 8.3 text view;
-    // command-line NUL bytes remain covered separately above.
+    // command-line NUL bytes remain covered separately above. Explicit
+    // PerLine: the default now joins this timestamped fixture (GNU s2).
     std::fs::write(&path, b"#1700000000\0suffix\nalpha\nbeta\n").unwrap();
-    let loaded = History::read_file(&path).unwrap();
+    let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(loaded.entries().len(), 2);
     assert_eq!(
         loaded.entries()[0].timestamp.as_deref(),
@@ -2949,7 +3036,8 @@ fn history_files_preserve_embedded_nul_bytes() {
         std::fs::read(&path).unwrap(),
         b"#1700000000\0suffix\nalpha\nbeta\n"
     );
-    let roundtrip = History::read_file(&path).unwrap();
+    // Explicit PerLine to match `loaded`; the default now joins (GNU s2).
+    let roundtrip = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(roundtrip.entries().len(), 2);
     assert_eq!(
         roundtrip.entries()[0].timestamp.as_deref(),
@@ -3130,13 +3218,21 @@ fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
             assert_eq!(entry.line_bytes, line);
             assert_eq!(entry.timestamp.as_deref(), timestamp);
         }
+        // The default Preserve read now joins timestamped fixtures same-read
+        // (GNU s2), so it matches explicit Joined there and explicit PerLine
+        // for plain fixtures.
         let preserved = History::read_file(&path).unwrap();
-        assert_eq!(
-            preserved.entries(),
-            History::read_file_with_options(&path, HistoryReadOptions::default())
-                .unwrap()
-                .entries()
-        );
+        let default_is_joined = bytes.len() >= 2 && bytes[0] == b'#' && bytes[1].is_ascii_digit();
+        let expected_preserved = History::read_file_with_multiline(
+            &path,
+            if default_is_joined {
+                HistoryMultiline::Joined
+            } else {
+                HistoryMultiline::PerLine
+            },
+        )
+        .unwrap();
+        assert_eq!(preserved.entries(), expected_preserved.entries());
         // Writing remains independent: stored command and timestamp NUL bytes
         // from a preserving read are emitted unchanged.
         preserved.write_file_with_timestamps(&path, true).unwrap();
@@ -3508,11 +3604,13 @@ fn timestamp_records_survive_a_write_and_read() {
 
 #[test]
 fn treats_digits_with_trailing_junk_as_timestamp() {
+    // Explicit PerLine: the default read now joins this timestamped fixture
+    // same-read (GNU s2).
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     fs::write(&path, "#1700000000abc\nfoo\n# not timestamp\n").unwrap();
 
-    let loaded = History::read_file(&path).unwrap();
+    let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(
         loaded
             .entries()
@@ -3542,11 +3640,13 @@ fn treats_digits_with_trailing_junk_as_timestamp() {
 
 #[test]
 fn recognizes_timestamp_delimiters_before_utf8_decoding() {
+    // Explicit PerLine: the default read now joins this timestamped fixture
+    // same-read (GNU s2).
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     fs::write(&path, b"#123\xff\none\ntwo\n#456\nlast\n").unwrap();
 
-    let loaded = History::read_file(&path).unwrap();
+    let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(loaded.entries().len(), 3);
     assert_eq!(
         loaded.entries()[0].timestamp.as_deref(),
@@ -3588,7 +3688,8 @@ fn recognizes_timestamp_delimiters_before_utf8_decoding() {
         fs::read(&output).unwrap(),
         b"#123\xff\none\ntwo\n#456\nlast\n"
     );
-    let reread = History::read_file(&output).unwrap();
+    // Explicit PerLine to match `loaded` above; the default now joins (GNU s2).
+    let reread = History::read_file_with_multiline(&output, HistoryMultiline::PerLine).unwrap();
     assert_eq!(reread.entries(), loaded.entries());
 }
 
@@ -3661,7 +3762,9 @@ fn preserves_timestamped_history_file_records() {
     )
     .unwrap();
 
-    let mut loaded = History::read_file(&path).unwrap();
+    // Explicit PerLine: the default read now joins this timestamped fixture
+    // same-read (GNU s2).
+    let mut loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(
         loaded
             .entries()
@@ -4197,8 +4300,11 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
     fs::write(&path, "#1700000000\none\n#1700000001\ntwo\nthree\n").unwrap();
 
     // The range bounds count physical command lines: "one", "two" and
-    // "three".
-    let ranged = History::read_file_range(&path, 1, Some(3)).unwrap();
+    // "three". Explicit PerLine keeps the per-line view; the default now
+    // joins timestamped ranges same-read (GNU s2).
+    let ranged =
+        History::read_file_range_with_multiline(&path, 1, Some(3), HistoryMultiline::PerLine)
+            .unwrap();
     assert_eq!(
         ranged
             .entries()
@@ -4211,7 +4317,9 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
         ]
     );
 
-    let single = History::read_file_range(&path, 1, Some(2)).unwrap();
+    let single =
+        History::read_file_range_with_multiline(&path, 1, Some(2), HistoryMultiline::PerLine)
+            .unwrap();
     assert_eq!(
         single
             .entries()
@@ -4221,7 +4329,8 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
         vec![(Some(b"#1700000001" as &[u8]), "two".to_string())]
     );
 
-    let to_end = History::read_file_range(&path, 1, None).unwrap();
+    let to_end =
+        History::read_file_range_with_multiline(&path, 1, None, HistoryMultiline::PerLine).unwrap();
     assert_eq!(
         to_end
             .entries()
@@ -4589,7 +4698,20 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
                     History::read_file_range_with_multiline(&path, from, Some(to), multiline)
                         .unwrap();
                 assert_eq!(read.entries(), convenience.entries(), "{label}");
-                if multiline == PerLine {
+                // Default ranges detect timestamped format same-read (GNU s2):
+                // they match explicit PerLine only for plain files and explicit
+                // Joined for timestamped files.
+                let file_bytes = fs::read(&path).unwrap_or_default();
+                let first_line_end = file_bytes
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .unwrap_or(file_bytes.len());
+                let first_line = &file_bytes[..first_line_end];
+                let default_is_joined = first_line.len() >= 2
+                    && first_line[0] == b'#'
+                    && first_line[1].is_ascii_digit();
+                let expected_default = if default_is_joined { Joined } else { PerLine };
+                if multiline == expected_default {
                     let simple = History::read_file_range(&path, from, Some(to)).unwrap();
                     assert_eq!(read.entries(), simple.entries(), "{label}");
                 }
@@ -4607,7 +4729,17 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
                         .load_file_range_with_multiline(&path, from, Some(to), cap, multiline)
                         .unwrap();
                     assert_eq!(loaded.entries(), convenience.entries(), "{label}");
-                    if multiline == PerLine {
+                    let file_bytes = fs::read(&path).unwrap_or_default();
+                    let first_line_end = file_bytes
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .unwrap_or(file_bytes.len());
+                    let first_line = &file_bytes[..first_line_end];
+                    let default_is_joined = first_line.len() >= 2
+                        && first_line[0] == b'#'
+                        && first_line[1].is_ascii_digit();
+                    let expected_default = if default_is_joined { Joined } else { PerLine };
+                    if multiline == expected_default {
                         let mut simple = History::new();
                         simple.load_file_range(&path, from, Some(to), cap).unwrap();
                         assert_eq!(loaded.entries(), simple.entries(), "{label}");
@@ -4749,8 +4881,11 @@ fn range_bounds_match_the_measured_gnu_range_call() {
     fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\nB2\n").unwrap();
 
     // The bounds count the command lines A0, A1 and B0: the TO bound is
-    // exclusive, so B1 is outside the range.
-    let per_line = History::read_file_range(&path, 0, Some(3)).unwrap();
+    // exclusive, so B1 is outside the range. Explicit PerLine keeps the
+    // per-line view; the default now joins this timestamped range (GNU s2).
+    let per_line =
+        History::read_file_range_with_multiline(&path, 0, Some(3), HistoryMultiline::PerLine)
+            .unwrap();
     assert_eq!(
         per_line
             .entries()
@@ -4795,10 +4930,15 @@ fn timestamped_range_bounds_count_blank_lines() {
     let path = dir.path().join("history");
     fs::write(&path, "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n").unwrap();
 
-    let blank_only = History::read_file_range(&path, 1, Some(1)).unwrap();
+    // Explicit PerLine: the default now joins timestamped ranges (GNU s2).
+    let blank_only =
+        History::read_file_range_with_multiline(&path, 1, Some(1), HistoryMultiline::PerLine)
+            .unwrap();
     assert!(blank_only.entries().is_empty());
 
-    let history = History::read_file_range(&path, 0, Some(3)).unwrap();
+    let history =
+        History::read_file_range_with_multiline(&path, 0, Some(3), HistoryMultiline::PerLine)
+            .unwrap();
     assert_eq!(
         history
             .entries()
@@ -5039,7 +5179,10 @@ fn ranges_beyond_eof_match_the_pinned_gnu_fixtures() {
     fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\nB2\n").unwrap();
     let beyond_from = History::read_file_range(&path, 5, Some(9)).unwrap();
     assert!(lines(&beyond_from).is_empty());
-    let beyond_to = History::read_file_range(&path, 3, Some(9)).unwrap();
+    // Explicit PerLine: the default now joins this timestamped range (GNU s2).
+    let beyond_to =
+        History::read_file_range_with_multiline(&path, 3, Some(9), HistoryMultiline::PerLine)
+            .unwrap();
     assert_eq!(lines(&beyond_to), vec!["B1".to_string(), "B2".to_string()]);
 
     fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
@@ -7503,8 +7646,9 @@ fn timestamped_reads_strip_leading_blanks_and_drop_blank_only_gaps() {
     let joined = History::read_file_with_multiline(&path, HistoryMultiline::Joined).unwrap();
     assert_eq!(joined.entries()[0].line_bytes, b"line one\n\nline two");
 
-    // The default grouping drops the blank line and splits the block.
-    let loaded = History::read_file(&path).unwrap();
+    // Explicit PerLine drops the blank line and splits the block; the
+    // default now joins it (GNU s2).
+    let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(loaded.entries().len(), 2);
     assert_eq!(loaded.entries()[0].line_bytes, b"line one");
     assert_eq!(loaded.entries()[1].line_bytes, b"line two");
@@ -7544,9 +7688,10 @@ fn ignores_unterminated_trailing_fragment_like_gnu() {
     let loaded = History::read_file(&path).unwrap();
     assert!(loaded.entries().is_empty());
 
-    // Timestamped control keeps one entry per physical line by default.
+    // Timestamped control keeps one entry per physical line with explicit
+    // PerLine (the default now joins this fixture same-read, GNU s2).
     std::fs::write(&path, "#123\none\ntwo\n").unwrap();
-    let loaded = History::read_file(&path).unwrap();
+    let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
     assert_eq!(
         loaded
             .entries()

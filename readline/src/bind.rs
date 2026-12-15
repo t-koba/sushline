@@ -427,22 +427,22 @@ impl<'a> BindApi<'a> {
             }
         }
         if let Some(name) = query_name {
-            let canonical = self.canonical_function_name(&name);
-            if !is_bindable_function_name_with_registers(&canonical, self.vi_registers_enabled()) {
-                diagnostics.push(BindError {
-                    message: format!("`{name}': unknown function name"),
-                });
-                success = false;
-            } else {
-                // The query status comes from the same lookup as its
-                // stdout: a recognized function with no bindings prints
-                // "is not bound to any keys" and fails, like Bash.
-                let bound = !self
-                    .keymap
-                    .bindings_for_command_name_in_map(&self.target_map, &canonical)
-                    .is_empty();
-                output.push_str(&self.print(BindQuery::QueryFunction(name)));
-                success = bound;
+            // Status and output share one enumeration: the helper renders
+            // the query line from the same binding lookup that decides
+            // success, so `-q` never materializes the bindings twice.
+            // A recognized function with no bindings prints
+            // "is not bound to any keys" and fails, like Bash.
+            match self.query_function_result(&name) {
+                None => {
+                    diagnostics.push(BindError {
+                        message: format!("`{name}': unknown function name"),
+                    });
+                    success = false;
+                }
+                Some((line, bound)) => {
+                    output.push_str(&line);
+                    success = bound;
+                }
             }
         }
         for name in &unbind_commands {
@@ -760,45 +760,39 @@ impl<'a> BindApi<'a> {
         format!("\n{}\n", lines.join("\n"))
     }
 
-    fn print_query_function(&self, name: &str) -> String {
+    fn query_function_result(&self, name: &str) -> Option<(String, bool)> {
+        // One enumeration yields both the rendered `-q` line and the bound
+        // flag: a single normalization, validation, and binding lookup.
+        // `None` means the name is not a bindable function.
         let canonical = self.canonical_function_name(name);
         if !is_bindable_function_name_with_registers(&canonical, self.vi_registers_enabled()) {
-            return format!("{name} is not a function\n");
+            return None;
         }
-        self.function_binding_line(name, FunctionLineKind::Query) + "\n"
+        let mut sequences = self
+            .keymap
+            .bindings_for_command_name_in_map(&self.target_map, &canonical);
+        sequences.sort();
+        sequences.dedup();
+        let bound = !sequences.is_empty();
+        let line = format_function_binding_line(name, &sequences, FunctionLineKind::Query) + "\n";
+        Some((line, bound))
+    }
+
+    fn print_query_function(&self, name: &str) -> String {
+        match self.query_function_result(name) {
+            Some((line, _)) => line,
+            None => format!("{name} is not a function\n"),
+        }
     }
 
     fn function_binding_line(&self, command: &str, kind: FunctionLineKind) -> String {
-        // GNU lists a function's keys in raw-byte order, showing at most
-        // five before ", ..." (with no final period) when more are bound.
         let lookup_name = self.canonical_function_name(command);
         let mut sequences = self
             .keymap
             .bindings_for_command_name_in_map(&self.target_map, &lookup_name);
         sequences.sort();
         sequences.dedup();
-        if sequences.is_empty() {
-            let suffix = match kind {
-                FunctionLineKind::Print => "",
-                FunctionLineKind::Query => ".",
-            };
-            format!("{command} is not bound to any keys{suffix}")
-        } else {
-            let phrase = match kind {
-                FunctionLineKind::Print => "can be found on",
-                FunctionLineKind::Query => "can be invoked via",
-            };
-            let shown: Vec<String> = sequences
-                .iter()
-                .take(5)
-                .map(|seq| seq.display_inputrc())
-                .collect();
-            if sequences.len() > shown.len() {
-                format!("{command} {phrase} {}, ...", shown.join(", "))
-            } else {
-                format!("{command} {phrase} {}.", shown.join(", "))
-            }
-        }
+        format_function_binding_line(command, &sequences, kind)
     }
 
     fn print_variables(&self, reusable: bool) -> String {
@@ -872,6 +866,37 @@ impl<'a> BindApi<'a> {
         lines.sort_by(|left, right| left.0.cmp(&right.0));
         let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
         lines.join("\n") + optional_newline(!lines.is_empty())
+    }
+}
+
+fn format_function_binding_line(
+    command: &str,
+    sequences: &[KeySequence],
+    kind: FunctionLineKind,
+) -> String {
+    // GNU lists a function's keys in raw-byte order, showing at most
+    // five before ", ..." (with no final period) when more are bound.
+    if sequences.is_empty() {
+        let suffix = match kind {
+            FunctionLineKind::Print => "",
+            FunctionLineKind::Query => ".",
+        };
+        format!("{command} is not bound to any keys{suffix}")
+    } else {
+        let phrase = match kind {
+            FunctionLineKind::Print => "can be found on",
+            FunctionLineKind::Query => "can be invoked via",
+        };
+        let shown: Vec<String> = sequences
+            .iter()
+            .take(5)
+            .map(|seq| seq.display_inputrc())
+            .collect();
+        if sequences.len() > shown.len() {
+            format!("{command} {phrase} {}, ...", shown.join(", "))
+        } else {
+            format!("{command} {phrase} {}.", shown.join(", "))
+        }
     }
 }
 

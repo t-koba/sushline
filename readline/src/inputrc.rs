@@ -147,24 +147,8 @@ impl InputrcParser {
         keymap: &mut KeyMap,
         variables: &mut Variables,
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
-        let bytes = fs::read(path).map_err(|e| {
-            InputrcError::new(
-                0,
-                format!("{}: cannot read: {}", path.display(), io_error_reason(&e)),
-            )
-        })?;
-        let mut binding_map = keymap.current_builtin();
-        let mut ctx = ParseContext {
-            config,
-            keymap,
-            variables,
-            binding_map: &mut binding_map,
-            active_stack: vec![true],
-            condition_stack: Vec::new(),
-        };
-        let mut diagnostics = Vec::new();
-        self.parse_bytes_inner(&bytes, &mut ctx, 0, Some(path), &mut diagnostics)?;
-        Ok(diagnostics)
+        let initial = keymap.current_builtin();
+        self.parse_file_with_initial_binding_map(path, config, keymap, variables, &initial)
     }
 
     /// Parse file with an explicit initial binding map.

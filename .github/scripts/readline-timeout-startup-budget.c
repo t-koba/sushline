@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
 #include <time.h>
 #include <unistd.h>
 #include <readline/readline.h>
@@ -41,6 +42,17 @@ static int on_pre_input(void) {
 
 static int startup_sleep(void) {
     usleep(90000);
+    if (mode == 0) {
+        /* The driver enqueues x LF before spawning, so terminal input must
+           already be ready when this hook returns. */
+        fd_set ready;
+        FD_ZERO(&ready);
+        FD_SET(fileno(rl_instream), &ready);
+        struct timeval none = {0, 0};
+        int is_ready = select(fileno(rl_instream) + 1, &ready, NULL, NULL, &none) > 0 &&
+                       FD_ISSET(fileno(rl_instream), &ready);
+        fprintf(stderr, "[startup-ready=%d]", is_ready);
+    }
     if (mode == 1) {
         rl_stuff_char('x');
         rl_stuff_char('\n');

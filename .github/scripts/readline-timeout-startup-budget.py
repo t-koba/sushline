@@ -53,12 +53,16 @@ def measure(probe, library, env):
 
     try:
         # No setraw: Readline must prep the terminal itself, as in the other timeout probes.
+        # Enqueue the ready-input line before the probe starts: terminal input
+        # is then queued before the startup hook can return in every schedule.
+        os.write(master, b"x\n")
         child = subprocess.Popen([probe, library], stdin=slave, stdout=slave, stderr=slave, env=env)
         try:
             expect(b"a> ")
-            os.write(master, b"x\n")
             expect(b"[result-a=null]")
             expect_elapsed_at_least(0, 50)
+            if b"[startup-ready=1]" not in segment(b"[startup-ready=", b"[result-a=null]"):
+                raise SystemExit(f"Terminal input was not ready before the startup hook returned: {output!r}")
             if b"[timeout-fired" not in segment(b"[preinput-0", b"[result-a=null]"):
                 raise SystemExit(f"Expected a timeout notification in the ready-input read: {output!r}")
             expect(b"a2> ")

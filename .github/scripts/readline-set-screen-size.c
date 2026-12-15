@@ -28,6 +28,20 @@ static int check_line(const char *label, const char *prompt, const char *expecte
     return ok ? 0 : EXIT_FAILURE;
 }
 
+static int command_resize_only(int count, int key) {
+    (void)count;
+    (void)key;
+    int before_rows = -1, before_cols = -1, after_rows = -1, after_cols = -1;
+    rl_get_screen_size(&before_rows, &before_cols);
+    rl_set_screen_size(9, 17);
+    rl_get_screen_size(&after_rows, &after_cols);
+    fprintf(stderr, "[resize-only before=%dx%d after=%dx%d]", before_rows, before_cols,
+            after_rows, after_cols);
+    /* No forced redisplay: without it the resize alone must not repaint, and
+     * the plain post-command redisplay emits nothing either. */
+    return 0;
+}
+
 static int command_resize(int count, int key) {
     (void)count;
     (void)key;
@@ -53,10 +67,22 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     free(path);
     rl_initialize();
+    if (rl_bind_key(0x06, command_resize_only))
+        return EXIT_FAILURE;
     if (rl_bind_key(0x07, command_resize))
         return EXIT_FAILURE;
 
     if (check_line("line1", "s> ", "abcd"))
+        return EXIT_FAILURE;
+
+    /* Restore the known size outside the read so the forced-update stage
+     * starts from 24x80 again. */
+    int restored_rows = -1, restored_cols = -1;
+    rl_set_screen_size(24, 80);
+    rl_get_screen_size(&restored_rows, &restored_cols);
+    fprintf(stderr, "[restored=%dx%d]", restored_rows, restored_cols);
+
+    if (check_line("line2", "s> ", "abcd"))
         return EXIT_FAILURE;
 
     fputs("[done]", stderr);

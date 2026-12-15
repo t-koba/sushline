@@ -389,6 +389,9 @@ borrowed `ReadLineSnapshot` of the draft and dispatch state at hook entry.
 Use `line` as raw bytes (not necessarily UTF-8) and `point` and `mark` as byte
 offsets. `editor.insert_text(bytes)` inserts raw bytes at the point left by
 previous queued operations and advances point past them. Empty slices do nothing.
+It returns the number of bytes queued (`0` for an empty slice), mirroring
+`rl_insert_text`; the insertion itself applies in queued-operation order when
+the hook returns.
 In Emacs mode, a single byte inserted or typed at the end of a pending insertion
 joins its undo step if the run holds fewer than 20 bytes. A longer slice starts
 its own step. An explicit edit, nonempty edit group or successful undo registration

@@ -229,10 +229,13 @@ impl CommandEditor<'_> {
     /// In Emacs mode a single byte inserted or typed at the end of a pending
     /// insertion joins its undo step if the run holds fewer than 20 bytes.
     /// Does nothing for an empty slice.
-    pub fn insert_text(&mut self, text: &[u8]) {
+    /// Returns the number of bytes queued for insertion (`0` for empty),
+    /// mirroring `rl_insert_text`.
+    pub fn insert_text(&mut self, text: &[u8]) -> usize {
         if let Some(insert) = HookOperation::insert(text) {
             self.operations.push(CommandOperation::Shared(insert));
         }
+        text.len()
     }
 
     /// Queue raw input bytes at this point in the operation sequence.
@@ -978,10 +981,13 @@ impl<'a> HookEditor<'a> {
     /// This advances point and groups undo like [`CommandEditor::insert_text`].
     /// Empty slices do nothing. Nonempty insertions
     /// have the same effects as [`Self::apply_edit`].
-    pub fn insert_text(&mut self, text: &[u8]) {
+    /// Returns the number of bytes queued for insertion (`0` for empty),
+    /// mirroring `rl_insert_text`.
+    pub fn insert_text(&mut self, text: &[u8]) -> usize {
         if let Some(insert) = HookOperation::insert(text) {
             self.queue(insert);
         }
+        text.len()
     }
 
     /// Queue a line, point or mark change as one undo group. Edits apply

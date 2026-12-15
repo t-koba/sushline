@@ -527,7 +527,9 @@ fn session_exposes_nested_requests_and_acceptance_discards_all_suspended_operati
     impl Hooks for Chain {
         fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
             match ctx.command {
-                "ask" => editor.insert_text(b"A"),
+                "ask" => {
+                    editor.insert_text(b"A");
+                }
                 "inner" => {
                     assert!(ctx.key.is_empty());
                     assert_eq!(ctx.line, b"AB");
@@ -2234,4 +2236,32 @@ fn blocking_char_cutoff_update_waits_for_requested_key_continuation() {
         editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
         ReadlineResult::Line(b"tail".to_vec())
     );
+}
+
+#[test]
+fn application_command_insert_text_returns_queued_byte_count() {
+    struct InsertReturns {
+        nonempty: Option<usize>,
+        empty: Option<usize>,
+    }
+
+    impl Hooks for InsertReturns {
+        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
+            assert_eq!(ctx.command, "ask");
+            self.nonempty = Some(editor.insert_text(b"QQ"));
+            self.empty = Some(editor.insert_text(b""));
+        }
+    }
+
+    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"\x0f\r")]));
+    let mut hooks = InsertReturns {
+        nonempty: None,
+        empty: None,
+    };
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"QQ".to_vec())
+    );
+    assert_eq!(hooks.nonempty, Some(2));
+    assert_eq!(hooks.empty, Some(0));
 }

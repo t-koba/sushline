@@ -828,7 +828,9 @@ fn application_commands_can_invoke_named_commands_in_order_with_current_context(
                     editor.insert_text(b"B");
                     editor.invoke_application_command("inner");
                 }
-                "inner" => editor.insert_text(b"C"),
+                "inner" => {
+                    editor.insert_text(b"C");
+                }
                 _ => unreachable!("unexpected application command"),
             }
         }

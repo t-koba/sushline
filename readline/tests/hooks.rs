@@ -53,8 +53,12 @@ impl Hooks for SelectOnFirstRead {
 
     fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
         match context.command {
-            "first-marker" => editor.insert_text(b"FIRST"),
-            "second-marker" => editor.insert_text(b"SECOND"),
+            "first-marker" => {
+                editor.insert_text(b"FIRST");
+            }
+            "second-marker" => {
+                editor.insert_text(b"SECOND");
+            }
             other => panic!("unexpected command {other}"),
         }
     }
@@ -416,7 +420,9 @@ fn pre_input_bind_api_for_keymap_leaves_dispatch_in_base_map() {
                     editor.select_keymap(&self.second.clone()).unwrap();
                     editor.insert_text(b"FIRST");
                 }
-                "second-marker" => editor.insert_text(b"SECOND"),
+                "second-marker" => {
+                    editor.insert_text(b"SECOND");
+                }
                 other => panic!("unexpected command {other}"),
             }
         }
@@ -4309,4 +4315,37 @@ fn pre_input_char_cutoff_accepts_prefilled_line_before_reading_input() {
             .unwrap(),
         ReadlineResult::Line("あいう".as_bytes().to_vec())
     );
+}
+
+#[test]
+fn pre_input_insert_text_returns_queued_byte_count() {
+    struct InsertProbe {
+        nonempty: Option<usize>,
+        empty: Option<usize>,
+    }
+
+    impl Hooks for InsertProbe {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            self.nonempty = Some(editor.insert_text(b"XYZ"));
+            self.empty = Some(editor.insert_text(b""));
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let mut hooks = InsertProbe {
+        nonempty: None,
+        empty: None,
+    };
+
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"XYZ".to_vec())
+    );
+    assert_eq!(hooks.nonempty, Some(3));
+    assert_eq!(hooks.empty, Some(0));
 }

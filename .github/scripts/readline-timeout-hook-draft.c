@@ -5,6 +5,10 @@
  * diagnostics go to stderr, which the driver reads on a separate pipe, so
  * diagnostic text can never satisfy a terminal-stream assertion. stderr is
  * explicitly unbuffered so diagnostics stay ordered with the read.
+ * Immediately after the first readline returns, the probe emits a fixed
+ * return marker on rl_outstream (the PTY stream, flushed) before starting
+ * the second readline, so the driver can order the hook redisplay against
+ * the end of the first read on that single stream.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -70,6 +74,8 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     fputs("[result1=null]", stderr);
+    fputs("\r\n[returned]\r\n", rl_outstream);
+    fflush(rl_outstream);
 
     rl_pre_input_hook = on_next_pre_input;
     line = readline("n> ");

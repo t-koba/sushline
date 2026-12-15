@@ -3,11 +3,17 @@
 
 The C probe reports hook timing and buffer snapshots on stderr while
 readline's terminal stream (prompt, echo, redisplay) stays on the PTY. The
+probe emits a fixed `[returned]` return marker on the PTY stream immediately
+after the first readline returns, before the second readline starts. The
 driver asserts the diagnostic markers on the stderr channel and asserts
 independently on the PTY channel that the hook's `rl_insert_text("!")` edit
-was redisplayed before the read returned: the terminal bytes `!t\\x08` must
-appear after the typed `draft` echo and before the next `n> ` prompt. The
-diagnostic channel cannot satisfy the PTY assertion.
+was redisplayed during the read: the terminal bytes `!t\\x08` must appear
+after the typed `draft` echo with the matching occurrence ending before the
+`[returned]` marker starts, and the next `n> ` prompt must follow the
+marker. The pinned inputrc disables bracketed paste, so no bracketed-paste
+boundary exists in pinned runs and the marker is the read-return boundary.
+The diagnostic channel cannot satisfy the PTY assertion, and the marker must
+never appear on the stderr channel.
 """
 
 import errno
@@ -86,13 +92,26 @@ def measure(probe, library, env):
                         f"terminal={bytes(terminal)!r} report={bytes(report)!r}"
                     )
                 expect(b"[result1=null]", "report")
+                expect(b"[returned]", "terminal")
                 expect(b"n> ", "terminal")
+                if b"[returned]" in report:
+                    raise SystemExit(
+                        "Return marker leaked onto the diagnostics channel: "
+                        f"terminal={bytes(terminal)!r} report={bytes(report)!r}"
+                    )
                 head = bytes(terminal).split(b"n> ", 1)[0]
+                marker_at = head.find(b"[returned]")
                 draft_at = head.find(b"draft")
-                edit_at = head.find(b"!t\x08", draft_at + len(b"draft") if draft_at >= 0 else 0)
-                if draft_at < 0 or edit_at < 0:
+                edit = b"!t\x08"
+                edit_at = head.find(edit, draft_at + len(b"draft") if draft_at >= 0 else 0)
+                if draft_at < 0 or edit_at < 0 or marker_at < 0:
                     raise SystemExit(
                         "Timeout-hook edit was not redisplayed before the next prompt: "
+                        f"terminal={bytes(terminal)!r}"
+                    )
+                if edit_at + len(edit) > marker_at:
+                    raise SystemExit(
+                        "Timeout-hook edit landed after the first read returned: "
                         f"terminal={bytes(terminal)!r}"
                     )
                 expect(b"[next line= point=0]", "report")

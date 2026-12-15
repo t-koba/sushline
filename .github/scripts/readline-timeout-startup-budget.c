@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &setup_ts);
     line = readline("a2> ");
     fprintf(stderr, "[a2=%s]", line ? line : "null");
-    int ok_a2 = line && (strcmp(line, "x") == 0 || strcmp(line, "") == 0);
+    int ok_a2 = line && strcmp(line, "x") == 0;
     free(line);
 
     /* B: x LF stuffed inside the startup hook. */

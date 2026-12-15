@@ -66,14 +66,9 @@ def measure(probe, library, env):
             if b"[timeout-fired" not in segment(b"[preinput-0", b"[result-a=null]"):
                 raise SystemExit(f"Expected a timeout notification in the ready-input read: {output!r}")
             expect(b"a2> ")
-            deadline = time.monotonic() + 1.0
-            while b"[a2=" not in output and time.monotonic() < deadline:
-                pump(deadline)
-            if b"[a2=" not in output:
-                os.write(master, b"\r")
-                expect(b"[a2=]")
-            elif b"[a2=x]" not in output and b"[a2=]" not in output:
-                raise SystemExit(f"Unexpected leftover-read outcome: {output!r}")
+            # No further input may be sent: the leftover x LF must be accepted
+            # by this read on its own, or the queued line was lost.
+            expect(b"[a2=x]")
             expect(b"b> ")
             expect(b"[result-b=x]")
             expect_elapsed_at_least(1, 50)

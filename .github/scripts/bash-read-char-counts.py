@@ -13,25 +13,21 @@ OUTPUT_LIMIT = 65536
 STAGE_TIMEOUT = 10
 WAIT_WINDOW = 0.6
 
-# LC_ALL=C.UTF-8, TERM=xterm, INPUTRC=/dev/null as in the recorded observation.
-SCRIPT = (
-    "printf '[stage-e-n]'; IFS= read -r -e -n 2 v; printf '[e-n=%s]' \"$v\"; "
-    "printf '[stage-e-N]'; IFS= read -r -e -N 2 v; printf '[e-N=%s]' \"$v\"; "
-    "printf '[stage-n]'; IFS= read -r -n 2 v; printf '[n=%s]' \"$v\"; "
-    "printf '[stage-N]'; IFS= read -r -N 2 v; printf '[N=%s]' \"$v\"; "
-    "printf '[stage-e-n-a]'; IFS= read -r -e -n 2 v; printf '[e-n-a=%s]' \"$v\"; "
-    "printf '[stage-e-N-a]'; IFS= read -r -e -N 2 v; printf '[e-N-a=%s]' \"$v\"; "
-    "printf '[stage-n-a]'; IFS= read -r -n 2 v; printf '[n-a=%s]' \"$v\"; "
-    "printf '[stage-N-a]'; IFS= read -r -N 2 v; printf '[N-a=%s]' \"$v\"; "
-    "printf '[done]'"
-)
-
 A_HIRAGANA = "あ".encode()
 I_HIRAGANA = "い".encode()
 PREFIX = A_HIRAGANA[:2]  # e381
 
 
-def measure(bash, env):
+def run_stage(bash, env, options, sends, waited):
+    """Run one read in a fresh Bash process on a fresh PTY.
+
+    A read that stops at the bytewise cutoff leaves the rest of the fed
+    scalar in the terminal queue, so stages must not share a session.
+    """
+    script = (
+        f"printf '[stage]'; IFS= read -r {options} v; "
+        "printf '[result=%s]' \"$v\""
+    )
     master, slave = pty.openpty()
     output = bytearray()
 
@@ -53,50 +49,63 @@ def measure(bash, env):
             if time.monotonic() >= deadline or not pump(deadline):
                 raise SystemExit(f"Timeout waiting for {marker!r}: {output!r}")
 
-    def expect_absent(marker):
-        deadline = time.monotonic() + WAIT_WINDOW
-        while time.monotonic() < deadline:
-            pump(deadline)
-        if marker in output:
-            raise SystemExit(f"Read returned before the second character: {output!r}")
-
-    def stage(name, first, second, waited):
-        expect(f"[stage-{name}]".encode())
-        os.write(master, first)
-        if waited:
-            expect_absent(f"[{name}=".encode())
-            os.write(master, second)
-        expect(b"[" + name.encode() + b"=")
-
     try:
         child = subprocess.Popen(
-            [str(bash), "--norc", "-c", SCRIPT], stdin=slave, stdout=slave, stderr=slave, env=env
+            [str(bash), "--norc", "-c", script], stdin=slave, stdout=slave, stderr=slave, env=env
         )
         try:
-            # With -e, Readline's bytewise cutoff returns after two bytes of あ.
-            stage("e-n", A_HIRAGANA, None, waited=False)
-            expect(b"[e-n=" + PREFIX + b"]")
-            stage("e-N", A_HIRAGANA, None, waited=False)
-            expect(b"[e-N=" + PREFIX + b"]")
-            # Without -e, Bash counts characters and waits for a second scalar.
-            stage("n", A_HIRAGANA, I_HIRAGANA, waited=True)
-            expect(b"[n=" + A_HIRAGANA + I_HIRAGANA + b"]")
-            stage("N", A_HIRAGANA, I_HIRAGANA, waited=True)
-            expect(b"[N=" + A_HIRAGANA + I_HIRAGANA + b"]")
-            # Every mode waits after one ASCII character.
-            for name in ("e-n-a", "e-N-a", "n-a", "N-a"):
-                stage(name, b"a", b"b", waited=True)
-                expect(f"[{name}=ab]".encode())
-            expect(b"[done]")
+            expect(b"[stage]")
+            os.write(master, sends[0])
+            if waited:
+                deadline = time.monotonic() + WAIT_WINDOW
+                while time.monotonic() < deadline:
+                    pump(deadline)
+                if b"[result=" in output:
+                    raise SystemExit(f"Read {options} returned after one character: {output!r}")
+                os.write(master, sends[1])
+            expect(b"[result=")
+            deadline = time.monotonic() + STAGE_TIMEOUT
+            while output.find(b"]", output.index(b"[result=")) < 0:
+                if time.monotonic() >= deadline or not pump(deadline):
+                    raise SystemExit(f"Timeout waiting for the result value: {output!r}")
+            segment = bytes(
+                output[output.index(b"[result=") + len(b"[result="):output.index(b"]", output.index(b"[result="))]
+            )
             if child.wait(timeout=STAGE_TIMEOUT):
-                raise SystemExit(f"Bash read probe failed: {output!r}")
+                raise SystemExit(f"Bash read {options} failed: {output!r}")
+            return segment
         finally:
             child.kill()
             child.wait(timeout=STAGE_TIMEOUT)
     finally:
         os.close(master)
         os.close(slave)
-    print(f"Bash 5.3 pinned host read counts: {bytes(output)!r}")
+
+
+def measure(bash, env):
+    observed = {}
+
+    def check(name, options, sends, waited, expected):
+        segment = run_stage(bash, env, options, sends, waited)
+        observed[name] = segment
+        if segment != expected:
+            raise SystemExit(f"read {options}: expected {expected!r}, observed {segment!r}")
+
+    # With -e, Readline's bytewise cutoff returns after two bytes of あ.
+    check("e-n", "-e -n 2", [A_HIRAGANA], waited=False, expected=PREFIX)
+    check("e-N", "-e -N 2", [A_HIRAGANA], waited=False, expected=PREFIX)
+    # Without -e, Bash counts characters and waits for a second scalar.
+    check("n", "-n 2", [A_HIRAGANA, I_HIRAGANA], waited=True, expected=A_HIRAGANA + I_HIRAGANA)
+    check("N", "-N 2", [A_HIRAGANA, I_HIRAGANA], waited=True, expected=A_HIRAGANA + I_HIRAGANA)
+    # Every mode waits after one ASCII character.
+    for name, options in (
+        ("e-n-a", "-e -n 2"),
+        ("e-N-a", "-e -N 2"),
+        ("n-a", "-n 2"),
+        ("N-a", "-N 2"),
+    ):
+        check(name, options, [b"a", b"b"], waited=True, expected=b"ab")
+    print(f"Bash 5.3 pinned host read counts: {observed!r}")
 
 
 PINS = {
@@ -115,6 +124,7 @@ def main():
     if not bash.is_file() or any(os.environ.get(key) != value for key, value in PINS.items()):
         raise SystemExit("Requires the pinned Bash 5.3.0 oracle host and configuration")
     with tempfile.TemporaryDirectory() as scratch:
+        # LC_ALL=C.UTF-8, TERM=xterm, INPUTRC=/dev/null as in the recorded observation.
         env = dict(
             PATH=os.defpath,
             HOME=scratch,

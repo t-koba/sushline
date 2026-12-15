@@ -14,3 +14,4 @@
 - Idle hooks that clear the visible line or move to a new line now redisplay the prompt and draft, matching GNU.
 - Embedders can set a per-editor timeout for subsequent reads from commands and hooks, while host sessions can still adjust the active read deadline.
 - Hook `insert_text` now returns the number of bytes queued for insertion, like GNU `rl_insert_text`.
+- `BindApi::apply_builtin_args` now returns a `BindOutcome` carrying output, ordered diagnostics, and success status independently, matching GNU `bind`: recoverable line diagnostics no longer discard the output or fail the invocation, and an unreadable `-f` file still fails distinctly.

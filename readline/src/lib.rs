@@ -21,7 +21,7 @@ mod terminal;
 mod variables;
 mod width;
 
-pub use bind::{BindApi, BindError, BindQuery};
+pub use bind::{BindApi, BindError, BindOutcome, BindQuery};
 pub use buffer::{LineBuffer, WordStyle};
 pub use completion::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,

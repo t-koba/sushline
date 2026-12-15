@@ -207,11 +207,13 @@ fn names_are_validated_and_inputrc_cannot_target_a_custom_default() {
         Err(KeyMapError::UnknownName("Prompt".into()))
     );
     assert_eq!(KeyMapName::parse(map.as_str()), None);
-    assert!(
-        editor
-            .bind_api()
-            .apply_builtin_args(&["-m", map.as_str()])
-            .is_err()
+    let outcome = editor.bind_api().apply_builtin_args(&["-m", map.as_str()]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(
+        outcome.diagnostics[0].message,
+        format!("`{}': invalid keymap name", map.as_str())
     );
     editor.select_keymap(&map).unwrap();
     assert_eq!(

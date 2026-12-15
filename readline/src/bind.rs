@@ -43,6 +43,17 @@ pub struct BindError {
     pub message: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// BindOutcome.
+pub struct BindOutcome {
+    /// Output.
+    pub output: String,
+    /// Diagnostics.
+    pub diagnostics: Vec<BindError>,
+    /// Success.
+    pub success: bool,
+}
+
 impl From<String> for BindError {
     fn from(message: String) -> Self {
         Self { message }
@@ -204,7 +215,7 @@ impl<'a> BindApi<'a> {
     }
 
     /// Apply builtin args.
-    pub fn apply_builtin_args(&mut self, args: &[&str]) -> Result<String, BindError> {
+    pub fn apply_builtin_args(&mut self, args: &[&str]) -> BindOutcome {
         self.target_map = self.base_target.clone();
         self.invocation_explicit = false;
         let result = self.apply_builtin_args_inner(args);
@@ -213,7 +224,7 @@ impl<'a> BindApi<'a> {
         result
     }
 
-    fn apply_builtin_args_inner(&mut self, args: &[&str]) -> Result<String, BindError> {
+    fn apply_builtin_args_inner(&mut self, args: &[&str]) -> BindOutcome {
         let mut show_l = false;
         let mut show_p = false;
         let mut show_cap_p = false;
@@ -223,12 +234,9 @@ impl<'a> BindApi<'a> {
         let mut show_cap_v = false;
         let mut show_cap_x = false;
         let mut query_name: Option<String> = None;
-        enum Deferred {
-            LoadFile(String),
-            UnbindCommand(String),
-            BindApp(String),
-        }
-        let mut deferred: Vec<Deferred> = Vec::new();
+        let mut last_file: Option<String> = None;
+        let mut unbind_commands: Vec<String> = Vec::new();
+        let mut bindapp_specs: Vec<String> = Vec::new();
         let mut remove_keys: Vec<String> = Vec::new();
         let mut operands: Vec<String> = Vec::new();
         let mut idx = 0;
@@ -297,32 +305,52 @@ impl<'a> BindApi<'a> {
                             attached.to_string()
                         } else {
                             idx += 1;
-                            let next = args.get(idx).ok_or_else(|| BindError {
-                                message: format!("-{c}: option requires an argument"),
-                            })?;
-                            (*next).to_string()
+                            match args.get(idx) {
+                                Some(next) => (*next).to_string(),
+                                None => {
+                                    return BindOutcome {
+                                        output: String::new(),
+                                        diagnostics: vec![BindError {
+                                            message: format!("-{c}: option requires an argument"),
+                                        }],
+                                        success: false,
+                                    };
+                                }
+                            }
                         };
                         match c {
-                            'f' => deferred.push(Deferred::LoadFile(value)),
-                            'm' => {
-                                let map = KeyMapName::parse(&value).ok_or_else(|| BindError {
-                                    message: format!("`{value}': invalid keymap name"),
-                                })?;
-                                self.target_map = map;
-                                self.invocation_explicit = true;
-                            }
+                            'f' => last_file = Some(value),
+                            'm' => match KeyMapName::parse(&value) {
+                                Some(map) => {
+                                    self.target_map = map;
+                                    self.invocation_explicit = true;
+                                }
+                                None => {
+                                    return BindOutcome {
+                                        output: String::new(),
+                                        diagnostics: vec![BindError {
+                                            message: format!("`{value}': invalid keymap name"),
+                                        }],
+                                        success: false,
+                                    };
+                                }
+                            },
                             'q' => query_name = Some(value),
-                            'u' => deferred.push(Deferred::UnbindCommand(value)),
+                            'u' => unbind_commands.push(value),
                             'r' => remove_keys.push(value),
-                            'x' => deferred.push(Deferred::BindApp(value)),
+                            'x' => bindapp_specs.push(value),
                             _ => unreachable!(),
                         }
                         break;
                     }
                     _ => {
-                        return Err(BindError {
-                            message: format!("-{c}: invalid option"),
-                        });
+                        return BindOutcome {
+                            output: String::new(),
+                            diagnostics: vec![BindError {
+                                message: format!("-{c}: invalid option"),
+                            }],
+                            success: false,
+                        };
                     }
                 }
             }
@@ -358,64 +386,80 @@ impl<'a> BindApi<'a> {
         if show_cap_v {
             output.push_str(&self.print(BindQuery::PrintVariables));
         }
+        let mut diagnostics: Vec<BindError> = Vec::new();
+        let mut success = true;
+        if let Some(path) = last_file {
+            match self.load_inputrc_file(&path) {
+                Err(err) => {
+                    diagnostics.push(err);
+                    return BindOutcome {
+                        output,
+                        diagnostics,
+                        success: false,
+                    };
+                }
+                Ok(file_diagnostics) => {
+                    for diagnostic in &file_diagnostics {
+                        diagnostics.push(BindError {
+                            message: Self::render_inputrc_diagnostic(diagnostic),
+                        });
+                    }
+                }
+            }
+        }
         if let Some(name) = query_name {
-            output.push_str(&self.print(BindQuery::QueryFunction(name)));
-        }
-        let mut first_error: Option<BindError> = None;
-        let mut halted = false;
-        for action in &deferred {
-            if halted {
-                break;
+            let canonical = self.canonical_function_name(&name);
+            if !is_bindable_function_name_with_registers(&canonical, self.vi_registers_enabled()) {
+                diagnostics.push(BindError {
+                    message: format!("`{name}': unknown function name"),
+                });
+                success = false;
+            } else {
+                output.push_str(&self.print(BindQuery::QueryFunction(name)));
+                success = true;
             }
-            match action {
-                Deferred::LoadFile(path) => match self.load_inputrc_file(path) {
-                    Err(err) => {
-                        if first_error.is_none() {
-                            first_error = Some(err);
-                        }
-                        halted = true;
-                    }
-                    Ok(diagnostics) => {
-                        if let Some(first) = diagnostics.first() {
-                            first_error.get_or_insert(BindError {
-                                message: Self::render_inputrc_diagnostic(first),
-                            });
-                        }
-                    }
-                },
-                Deferred::UnbindCommand(name) => {
-                    if let Err(err) = self.unbind_command(name) {
-                        first_error.get_or_insert(err);
-                    }
+        }
+        for name in &unbind_commands {
+            match self.unbind_command(name) {
+                Err(err) => {
+                    diagnostics.push(err);
+                    success = false;
                 }
-                Deferred::BindApp(spec) => {
-                    if let Err(err) = self.bind_application_command_spec(spec) {
-                        first_error.get_or_insert(err);
-                    }
+                Ok(_) => {
+                    success = true;
                 }
             }
         }
-        if !halted && !show_p && !show_cap_p {
+        for spec in &bindapp_specs {
+            match self.bind_application_command_spec(spec) {
+                Err(err) => {
+                    diagnostics.push(err);
+                    success = false;
+                }
+                Ok(_) => {
+                    success = true;
+                }
+            }
+        }
+        if !show_p && !show_cap_p {
             for spec in &operands {
                 if let Err(err) = self.apply_line(spec) {
-                    first_error.get_or_insert(err);
+                    diagnostics.push(err);
                 }
             }
         }
-        if !halted {
-            for key in &remove_keys {
-                if let Err(err) = self.unbind_key(key).map(|_| ()) {
-                    first_error.get_or_insert(err);
-                }
+        for key in &remove_keys {
+            if let Err(err) = self.unbind_key(key).map(|_| ()) {
+                diagnostics.push(err);
             }
         }
-        if !halted && show_cap_x {
+        if show_cap_x {
             output.push_str(&self.print(BindQuery::PrintApplicationCommandsReusable));
         }
-        if let Some(err) = first_error {
-            Err(err)
-        } else {
-            Ok(output)
+        BindOutcome {
+            output,
+            diagnostics,
+            success,
         }
     }
     fn print_filtered_reusable(&self, names: &[String]) -> String {

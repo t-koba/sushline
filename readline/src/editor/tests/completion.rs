@@ -616,9 +616,13 @@ fn application_command_binding_passes_readline_context_and_applies_edit() {
     let terminal =
         MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abc\x1b2\x0f\r".to_vec())]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.bind_api()
-        .apply_builtin_args(&["-x", "\"\\C-o\": __widget"])
-        .unwrap();
+    {
+        let outcome = line
+            .bind_api()
+            .apply_builtin_args(&["-x", "\"\\C-o\": __widget"]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     let mut hooks = ApplicationCommandHook { seen: Vec::new() };
 
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();

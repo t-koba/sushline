@@ -84,7 +84,7 @@ fn bind_x_builtin_args_query_and_remove_application_commands() {
 
     let output = api
         .apply_builtin_args(&["-x", "\"\\C-o\": \"echo $READLINE_LINE\"", "-X"])
-        .unwrap();
+        .output;
     assert_eq!(output, "\"\\C-o\" \"echo $READLINE_LINE\"\n");
     assert_eq!(
         api.print(BindQuery::PrintApplicationCommands),
@@ -101,12 +101,16 @@ fn bind_x_reusable_output_can_be_read_back() {
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     let output = api
         .apply_builtin_args(&["-x", "\"\\C-x\\C-a\": echo hi", "-X"])
-        .unwrap();
+        .output;
 
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    api.apply_builtin_args(&["-x", output.trim()]).unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-x", output.trim()]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
 
     assert_eq!(
         api.print(BindQuery::PrintApplicationCommandsReusable),
@@ -120,23 +124,33 @@ fn bind_builtin_args_cover_common_query_options() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
 
-    let output = api.apply_builtin_args(&["-q", "yank"]).unwrap();
+    let output = api.apply_builtin_args(&["-q", "yank"]).output;
     assert_eq!(output, "yank can be invoked via \"\\C-y\".\n");
-    api.apply_builtin_args(&["-r", "\"\\C-y\""]).unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-r", "\"\\C-y\""]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert_eq!(
-        api.apply_builtin_args(&["-q", "yank"]).unwrap(),
+        api.apply_builtin_args(&["-q", "yank"]).output,
         "yank is not bound to any keys.\n"
     );
-    api.apply_builtin_args(&["-m", "vi-insert", "-r", "\"\\C-y\""])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-m", "vi-insert", "-r", "\"\\C-y\""]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert_eq!(
-        api.apply_builtin_args(&["-q", "yank"]).unwrap(),
+        api.apply_builtin_args(&["-q", "yank"]).output,
         "yank is not bound to any keys.\n"
     );
-    api.apply_builtin_args(&["-m", "vi-command", "-r", "\"\\C-y\""])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-m", "vi-command", "-r", "\"\\C-y\""]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert_eq!(
-        api.apply_builtin_args(&["-q", "yank"]).unwrap(),
+        api.apply_builtin_args(&["-q", "yank"]).output,
         "yank is not bound to any keys.\n"
     );
 }
@@ -154,8 +168,11 @@ fn bind_f_builtin_arg_reads_inputrc_file() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    api.apply_builtin_args(&["-f", path.to_str().unwrap()])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-f", path.to_str().unwrap()]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
 
     let query = api.print(BindQuery::QueryFunction("beginning-of-line".to_string()));
     assert!(query.contains("\"\\C-a\""));
@@ -176,8 +193,11 @@ fn bind_f_uses_runtime_config_for_conditionals() {
         ..Default::default()
     };
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    api.apply_builtin_args(&["-f", file.to_str().unwrap()])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-f", file.to_str().unwrap()]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
 
     assert!(
         api.print(BindQuery::QueryFunction("end-of-line".to_string()))
@@ -196,8 +216,11 @@ fn bind_f_resolves_absolute_includes() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    api.apply_builtin_args(&["-f", path.to_str().unwrap()])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-f", path.to_str().unwrap()]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
 
     let query = api.print(BindQuery::QueryFunction("end-of-line".to_string()));
     assert!(query.contains("\"\\C-p\""));
@@ -208,8 +231,11 @@ fn bind_x_accepts_named_key_specs() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    api.apply_builtin_args(&["-x", "Control-x: echo bound"])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-x", "Control-x: echo bound"]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert!(
         api.print(BindQuery::PrintApplicationCommands)
             .contains("echo bound")
@@ -222,7 +248,7 @@ fn bind_builtin_args_support_compound_print_options() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
 
-    let output = api.apply_builtin_args(&["-lp"]).unwrap();
+    let output = api.apply_builtin_args(&["-lp"]).output;
     assert!(output.starts_with("abort\naccept-line\n"));
     assert!(output.contains("\"\\C-a\": beginning-of-line"));
 }
@@ -233,8 +259,12 @@ fn bind_builtin_args_reject_compound_options_that_need_arguments() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
 
+    let outcome = api.apply_builtin_args(&["-lq"]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
     assert_eq!(
-        api.apply_builtin_args(&["-lq"]).unwrap_err().message,
+        outcome.diagnostics[0].message,
         "-q: option requires an argument"
     );
 }
@@ -246,15 +276,21 @@ fn bind_api_emacs_submap_queries_and_mutations_use_relative_sequences() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default())
         .with_target(KeyMapName::EmacsMeta);
-    api.apply_builtin_args(&["-m", "emacs-meta", r#""a": "META""#])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-m", "emacs-meta", r#""a": "META""#]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert_eq!(
         api.print(BindQuery::PrintMacrosReusable),
         "\"a\": \"META\"\n"
     );
     api = api.with_target(KeyMapName::Emacs);
-    api.apply_builtin_args(&["-m", "emacs", r#""\ea": "ROOT""#])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-m", "emacs", r#""\ea": "ROOT""#]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert_eq!(
         api.print(BindQuery::PrintMacrosReusable),
         "\"\\ea\": \"ROOT\"\n"
@@ -289,14 +325,20 @@ fn bind_api_emacs_submap_queries_and_mutations_use_relative_sequences() {
     api = api.with_target(KeyMapName::Emacs);
     assert!(api.unbind_application_command(r#""\ez""#).unwrap());
     api = api.with_target(KeyMapName::EmacsCtlx);
-    api.apply_builtin_args(&["-m", "emacs-ctlx", r#""a": "CTLX""#])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-m", "emacs-ctlx", r#""a": "CTLX""#]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert_eq!(
         api.print(BindQuery::PrintMacrosReusable),
         "\"a\": \"CTLX\"\n"
     );
-    api.apply_builtin_args(&["-m", "emacs", "-r", r#""\C-xa""#])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-m", "emacs", "-r", r#""\C-xa""#]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     api = api.with_target(KeyMapName::Emacs);
     assert_eq!(api.print(BindQuery::PrintMacrosReusable), "");
 }
@@ -313,15 +355,19 @@ fn bind_unbound_query_period_does_not_change_function_listing() {
         let mut keymap = KeyMap::emacs_default();
         let mut vars = Variables::new();
         let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-        api.apply_builtin_args(&["-m", map, "-u", "abort"]).unwrap();
+        {
+            let outcome = api.apply_builtin_args(&["-m", map, "-u", "abort"]);
+            assert!(outcome.success);
+            assert!(outcome.diagnostics.is_empty());
+        }
         assert_eq!(
-            api.apply_builtin_args(&["-m", map, "-q", "abort"]).unwrap(),
+            api.apply_builtin_args(&["-m", map, "-q", "abort"]).output,
             "abort is not bound to any keys.\n",
             "{map}"
         );
         assert_eq!(
             api.apply_builtin_args(&["-m", map, "-P"])
-                .unwrap()
+                .output
                 .lines()
                 .find(|line| line.starts_with("abort ")),
             Some("abort is not bound to any keys"),
@@ -337,23 +383,29 @@ fn bind_submap_macro_formats_keep_ordinary_order_and_put_fallback_last() {
         let mut vars = Variables::new();
         let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
         let root = format!(r#""{prefix}": "ROOT""#);
-        api.apply_builtin_args(&["-m", "emacs-standard", &root])
-            .unwrap();
-        api.apply_builtin_args(&[
-            "-m",
-            map,
-            r#""z": "LAST""#,
-            r#""\C-xa": "CHILD""#,
-            r#""a": "FIRST""#,
-        ])
-        .unwrap();
+        {
+            let outcome = api.apply_builtin_args(&["-m", "emacs-standard", &root]);
+            assert!(outcome.success);
+            assert!(outcome.diagnostics.is_empty());
+        }
+        {
+            let outcome = api.apply_builtin_args(&[
+                "-m",
+                map,
+                r#""z": "LAST""#,
+                r#""\C-xa": "CHILD""#,
+                r#""a": "FIRST""#,
+            ]);
+            assert!(outcome.success);
+            assert!(outcome.diagnostics.is_empty());
+        }
         assert_eq!(
-            api.apply_builtin_args(&["-m", map, "-s"]).unwrap(),
+            api.apply_builtin_args(&["-m", map, "-s"]).output,
             "\"\\C-xa\": \"CHILD\"\n\"a\": \"FIRST\"\n\"z\": \"LAST\"\n\"\": \"ROOT\"\n",
             "{map}"
         );
         assert_eq!(
-            api.apply_builtin_args(&["-m", map, "-S"]).unwrap(),
+            api.apply_builtin_args(&["-m", map, "-S"]).output,
             "\\C-xa outputs CHILD\na outputs FIRST\nz outputs LAST\n outputs ROOT\n",
             "{map}"
         );
@@ -417,15 +469,18 @@ fn bind_print_modes_list_keys_in_raw_byte_order() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    api.apply_builtin_args(&[
-        "-x",
-        "\"\\C-h\": echo a",
-        "-x",
-        "\"\\C-?\": echo b",
-        "-x",
-        "\"\\ea\": echo c",
-    ])
-    .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&[
+            "-x",
+            "\"\\C-h\": echo a",
+            "-x",
+            "\"\\C-?\": echo b",
+            "-x",
+            "\"\\ea\": echo c",
+        ]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     assert_eq!(
         api.print(BindQuery::PrintApplicationCommandsReusable),
         "\"\\C-h\" \"echo a\"\n\"\\ea\" \"echo c\"\n\"\\C-?\" \"echo b\"\n"
@@ -442,7 +497,7 @@ fn bind_p_filtered_prints_only_named_function_in_byte_order() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert_eq!(
-        api.apply_builtin_args(&["-p", "abort"]).unwrap(),
+        api.apply_builtin_args(&["-p", "abort"]).output,
         "\"\\C-g\": abort\n\"\\C-x\\C-g\": abort\n\"\\e\\C-g\": abort\n"
     );
 }
@@ -454,11 +509,11 @@ fn bind_p_filtered_preserves_arg_order_and_duplicates() {
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     let output = api
         .apply_builtin_args(&["-p", "self-insert", "abort"])
-        .unwrap();
+        .output;
     assert!(output.starts_with("\" \": self-insert\n"), "{output:?}");
     assert!(output.contains("\"\\C-g\": abort\n"));
     let abort_block = "\"\\C-g\": abort\n\"\\C-x\\C-g\": abort\n\"\\e\\C-g\": abort\n";
-    let duplicated = api.apply_builtin_args(&["-p", "abort", "abort"]).unwrap();
+    let duplicated = api.apply_builtin_args(&["-p", "abort", "abort"]).output;
     assert_eq!(duplicated, format!("{abort_block}{abort_block}"));
 }
 
@@ -468,11 +523,11 @@ fn bind_p_and_cap_p_filtered_unknown_reports_not_bound() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert_eq!(
-        api.apply_builtin_args(&["-p", "nosuchfunc"]).unwrap(),
+        api.apply_builtin_args(&["-p", "nosuchfunc"]).output,
         "# nosuchfunc (not bound)\n"
     );
     assert_eq!(
-        api.apply_builtin_args(&["-P", "nosuchfunc"]).unwrap(),
+        api.apply_builtin_args(&["-P", "nosuchfunc"]).output,
         "nosuchfunc is not bound to any keys\n"
     );
 }
@@ -483,7 +538,7 @@ fn bind_cap_p_filtered_prints_descriptive_line() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert_eq!(
-        api.apply_builtin_args(&["-P", "abort"]).unwrap(),
+        api.apply_builtin_args(&["-P", "abort"]).output,
         "abort can be found on \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
     );
 }
@@ -495,7 +550,7 @@ fn bind_p_filtered_in_vi_insert_reports_not_bound() {
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert_eq!(
         api.apply_builtin_args(&["-m", "vi-insert", "-p", "abort"])
-            .unwrap(),
+            .output,
         "# abort (not bound)\n"
     );
 }
@@ -507,17 +562,17 @@ fn bind_attached_and_clustered_options_match_separate_args() {
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert_eq!(
         api.apply_builtin_args(&["-mvi-insert", "-p", "abort"])
-            .unwrap(),
+            .output,
         "# abort (not bound)\n"
     );
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let separate = api.apply_builtin_args(&["-q", "abort"]).unwrap();
+    let separate = api.apply_builtin_args(&["-q", "abort"]).output;
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    assert_eq!(api.apply_builtin_args(&["-qabort"]).unwrap(), separate);
+    assert_eq!(api.apply_builtin_args(&["-qabort"]).output, separate);
 }
 
 #[test]
@@ -527,11 +582,14 @@ fn bind_combined_print_order_follows_fixed_sequence() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
     api.apply_line(r#""\C-a": "AB""#).unwrap();
-    api.apply_builtin_args(&["-x", r#""\C-o": echo hi"#])
-        .unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-x", r#""\C-o": echo hi"#]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     let output = api
         .apply_builtin_args(&["-s", "-S", "-v", "-V", "-q", "abort", "-X"])
-        .unwrap();
+        .output;
     let reusable_macro = output.find("\"\\C-a\": \"AB\"").expect("reusable macro");
     let descriptive_macro = output.find("\\C-a outputs AB").expect("descriptive macro");
     let reusable_var = output.find("set bell-style").expect("reusable var");
@@ -554,24 +612,24 @@ fn bind_prints_run_before_deferred_and_specs() {
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     let output = api
         .apply_builtin_args(&["-u", "abort", "-q", "abort"])
-        .unwrap();
+        .output;
     assert_eq!(
         output,
         "abort can be invoked via \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
     );
     assert_eq!(
-        api.apply_builtin_args(&["-q", "abort"]).unwrap(),
+        api.apply_builtin_args(&["-q", "abort"]).output,
         "abort is not bound to any keys.\n"
     );
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert_eq!(
-        api.apply_builtin_args(&["-s", r#""\C-a": "AB""#]).unwrap(),
+        api.apply_builtin_args(&["-s", r#""\C-a": "AB""#]).output,
         ""
     );
     assert_eq!(
-        api.apply_builtin_args(&["-s"]).unwrap(),
+        api.apply_builtin_args(&["-s"]).output,
         "\"\\C-a\": \"AB\"\n"
     );
 }
@@ -581,9 +639,16 @@ fn bind_spec_errors_are_tolerated_but_recorded() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    assert!(api.apply_builtin_args(&["zz", r#""\C-a": "AB""#]).is_err());
+    let outcome = api.apply_builtin_args(&["zz", r#""\C-a": "AB""#]);
+    assert!(outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
     assert_eq!(
-        api.apply_builtin_args(&["-s"]).unwrap(),
+        outcome.diagnostics[0].message,
+        "zz: no key sequence terminator"
+    );
+    assert_eq!(
+        api.apply_builtin_args(&["-s"]).output,
         "\"\\C-a\": \"AB\"\n"
     );
 }
@@ -593,7 +658,11 @@ fn bind_double_dash_treats_dash_p_as_spec() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    assert!(api.apply_builtin_args(&["--", "-p"]).is_err());
+    let outcome = api.apply_builtin_args(&["--", "-p"]);
+    assert!(outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].message, "-p: unknown key modifier");
 }
 
 #[test]
@@ -602,16 +671,16 @@ fn bind_filtered_print_matches_function_names_case_insensitively() {
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
     assert_eq!(
-        api.apply_builtin_args(&["-p", "ABORT"]).unwrap(),
+        api.apply_builtin_args(&["-p", "ABORT"]).output,
         "\"\\C-g\": ABORT\n\"\\C-x\\C-g\": ABORT\n\"\\e\\C-g\": ABORT\n"
     );
     assert_eq!(
-        api.apply_builtin_args(&["-P", "ABORT"]).unwrap(),
+        api.apply_builtin_args(&["-P", "ABORT"]).output,
         "ABORT can be found on \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
     );
 
     assert_eq!(
-        api.apply_builtin_args(&["-q", "ABORT"]).unwrap(),
+        api.apply_builtin_args(&["-q", "ABORT"]).output,
         "ABORT can be invoked via \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
     );
 
@@ -677,7 +746,7 @@ fn bind_explicit_keymap_reports_target_map_canonical_name() {
     let config = Config::default();
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let output = api.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
+    let output = api.apply_builtin_args(&["-m", "vi-insert", "-v"]).output;
     assert!(
         output.lines().any(|line| line == "set keymap vi-insert"),
         "{output:?}"
@@ -690,7 +759,7 @@ fn bind_explicit_keymap_reports_target_map_canonical_name() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let output = api.apply_builtin_args(&["-m", "emacs-meta", "-V"]).unwrap();
+    let output = api.apply_builtin_args(&["-m", "emacs-meta", "-V"]).output;
     assert!(
         output
             .lines()
@@ -706,7 +775,7 @@ fn bind_stored_keymap_persists_without_explicit_target() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
     api.apply_line("set keymap vi-insert").unwrap();
-    let output = api.apply_builtin_args(&["-v"]).unwrap();
+    let output = api.apply_builtin_args(&["-v"]).output;
     assert!(
         output.lines().any(|line| line == "set keymap vi-insert"),
         "{output:?}"
@@ -792,19 +861,23 @@ fn bind_rejected_set_keeps_explicit_keymap_target() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
 
-    let err = api
-        .apply_builtin_args(&[
-            "-m",
-            "vi-insert",
-            "set editing-mode banana",
-            "\"\\C-o\": abort",
-        ])
-        .unwrap_err();
-    assert_eq!(err.message, "editing-mode: could not set value to `banana'");
+    let outcome = api.apply_builtin_args(&[
+        "-m",
+        "vi-insert",
+        "set editing-mode banana",
+        "\"\\C-o\": abort",
+    ]);
+    assert!(outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(
+        outcome.diagnostics[0].message,
+        "editing-mode: could not set value to `banana'"
+    );
 
     let output = api
         .apply_builtin_args(&["-m", "vi-insert", "-q", "abort"])
-        .unwrap();
+        .output;
     assert!(
         output.contains("\"\\C-o\""),
         "rejected set must not move the -m target: {output:?}"
@@ -818,12 +891,12 @@ fn bind_m_option_is_invocation_local_for_variables() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
 
-    let first = api.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
+    let first = api.apply_builtin_args(&["-m", "vi-insert", "-v"]).output;
     assert!(
         first.lines().any(|line| line == "set keymap vi-insert"),
         "{first:?}"
     );
-    let second = api.apply_builtin_args(&["-v"]).unwrap();
+    let second = api.apply_builtin_args(&["-v"]).output;
     let keymap_lines: Vec<&str> = second
         .lines()
         .filter(|line| line.starts_with("set keymap "))
@@ -838,7 +911,7 @@ fn bind_set_keymap_line_persists_as_base_target() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
     api.apply_line("set keymap vi-insert").unwrap();
-    let output = api.apply_builtin_args(&["-v"]).unwrap();
+    let output = api.apply_builtin_args(&["-v"]).output;
     assert!(
         output.lines().any(|line| line == "set keymap vi-insert"),
         "{output:?}"
@@ -853,12 +926,12 @@ fn bind_with_target_survives_later_m_invocation() {
     let mut vars = Variables::default_for_config(&config);
     let mut api =
         BindApi::with_config(&mut keymap, &mut vars, &config).with_target(KeyMapName::ViInsert);
-    let via_m = api.apply_builtin_args(&["-m", "emacs", "-v"]).unwrap();
+    let via_m = api.apply_builtin_args(&["-m", "emacs", "-v"]).output;
     assert!(
         via_m.lines().any(|line| line == "set keymap emacs"),
         "{via_m:?}"
     );
-    let restored = api.apply_builtin_args(&["-v"]).unwrap();
+    let restored = api.apply_builtin_args(&["-v"]).output;
     let keymap_lines: Vec<&str> = restored
         .lines()
         .filter(|line| line.starts_with("set keymap "))
@@ -873,16 +946,20 @@ fn bind_m_target_does_not_leak_into_direct_operations() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
 
-    api.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
+    {
+        let outcome = api.apply_builtin_args(&["-m", "vi-insert", "-v"]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     api.apply_line("\"\\C-x\\C-z\": abort").unwrap();
-    let emacs_query = api.apply_builtin_args(&["-q", "abort"]).unwrap();
+    let emacs_query = api.apply_builtin_args(&["-q", "abort"]).output;
     assert!(
         emacs_query.contains("\\C-x\\C-z"),
         "direct apply_line after -m must bind in the base map: {emacs_query:?}"
     );
     let vi_query = api
         .apply_builtin_args(&["-m", "vi-insert", "-q", "abort"])
-        .unwrap();
+        .output;
     assert!(
         !vi_query.contains("\\C-x\\C-z"),
         "the -m map must not receive the direct binding: {vi_query:?}"
@@ -892,9 +969,13 @@ fn bind_m_target_does_not_leak_into_direct_operations() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    assert!(api.apply_builtin_args(&["-m", "vi-insert", "-z"]).is_err());
+    let outcome = api.apply_builtin_args(&["-m", "vi-insert", "-z"]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].message, "-z: invalid option");
     api.apply_line("\"\\C-x\\C-z\": abort").unwrap();
-    let emacs_query = api.apply_builtin_args(&["-q", "abort"]).unwrap();
+    let emacs_query = api.apply_builtin_args(&["-q", "abort"]).output;
     assert!(
         emacs_query.contains("\\C-x\\C-z"),
         "error-exit -m must not leak either: {emacs_query:?}"
@@ -920,15 +1001,20 @@ fn bind_f_missing_file_reports_cannot_read_and_empty_path_is_noop() {
     let missing = unique.join("missing.inputrc");
     assert!(!missing.exists());
     let missing = missing.to_str().unwrap();
+    let outcome = api.apply_builtin_args(&["-f", missing]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
     assert_eq!(
-        api.apply_builtin_args(&["-f", missing])
-            .unwrap_err()
-            .message,
+        outcome.diagnostics[0].message,
         format!("{missing}: cannot read: No such file or directory")
     );
     let _ = std::fs::remove_dir_all(&unique);
     // GNU treats an empty -f path as a silent no-op.
-    assert!(api.apply_builtin_args(&["-f", ""]).is_ok());
+    let outcome = api.apply_builtin_args(&["-f", ""]);
+    assert!(outcome.success);
+    assert!(outcome.diagnostics.is_empty());
+    assert!(outcome.output.is_empty());
 }
 
 #[cfg(unix)]
@@ -941,8 +1027,12 @@ fn bind_f_directory_reports_cannot_read_is_a_directory() {
 
     let dir = std::env::temp_dir();
     let dir = dir.to_str().unwrap();
+    let outcome = api.apply_builtin_args(&["-f", dir]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
     assert_eq!(
-        api.apply_builtin_args(&["-f", dir]).unwrap_err().message,
+        outcome.diagnostics[0].message,
         format!("{dir}: cannot read: Is a directory")
     );
 }
@@ -997,13 +1087,13 @@ fn bind_f_with_diagnostic_file_still_applies_later_specs() {
     let config = Config::default();
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let err = api
-        .apply_builtin_args(&["-f", path_str.as_str(), "\"\\C-o\": abort"])
-        .unwrap_err()
-        .message;
+    let outcome = api.apply_builtin_args(&["-f", path_str.as_str(), "\"\\C-o\": abort"]);
     // First-error rendering names the file, line, variable and message.
+    assert!(outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
     assert_eq!(
-        err,
+        outcome.diagnostics[0].message,
         format!("{path_str}: line 1: nosuchvar: unknown variable name")
     );
     // The good line in the file and the operand after `-f` still applied.
@@ -1042,12 +1132,12 @@ fn bind_f_unreadable_file_halts_later_specs() {
     let config = Config::default();
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let err = api
-        .apply_builtin_args(&["-f", missing_str.as_str(), "\"\\C-o\": abort"])
-        .unwrap_err()
-        .message;
+    let outcome = api.apply_builtin_args(&["-f", missing_str.as_str(), "\"\\C-o\": abort"]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
     assert_eq!(
-        err,
+        outcome.diagnostics[0].message,
         format!("{missing_str}: cannot read: No such file or directory")
     );
     let seq = crate::keymap::KeySequence::parse("\"\\C-o\"").unwrap();
@@ -1058,4 +1148,60 @@ fn bind_f_unreadable_file_halts_later_specs() {
         ))
     ));
     let _ = std::fs::remove_dir_all(&unique);
+}
+
+#[test]
+fn bind_f_with_diagnostics_still_queries_loaded_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inputrc");
+    std::fs::write(
+        &path,
+        "set nosuchvar on\n\"\\C-x\\C-a\": abort\nx-y: abort\n",
+    )
+    .unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    let mut keymap = KeyMap::emacs_default();
+    let config = Config::default();
+    let mut vars = Variables::default_for_config(&config);
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+    let outcome = api.apply_builtin_args(&["-q", "abort", "-f", path_str.as_str()]);
+    assert!(outcome.success);
+    assert_eq!(outcome.diagnostics.len(), 2);
+    assert_eq!(
+        outcome.diagnostics[0].message,
+        format!("{path_str}: line 1: nosuchvar: unknown variable name")
+    );
+    assert_eq!(
+        outcome.diagnostics[1].message,
+        format!("{path_str}: line 3: x-y: unknown key modifier")
+    );
+    // The query runs after the file load, so its output already lists
+    // the newly bound key.
+    let after = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(after.success);
+    assert!(after.diagnostics.is_empty());
+    assert_eq!(outcome.output, after.output);
+    assert!(
+        outcome.output.contains("\"\\C-x\\C-a\""),
+        "{output:?}",
+        output = outcome.output
+    );
+    let seq = crate::keymap::KeySequence::parse("\"\\C-x\\C-a\"").unwrap();
+    assert!(matches!(
+        api.binding_for_key_sequence(&seq),
+        Some(crate::keymap::KeyBinding::Command(
+            crate::keymap::EditCommand::Abort
+        ))
+    ));
+
+    // An unreadable file still halts the query with no output.
+    let outcome = api.apply_builtin_args(&["-q", "abort", "-f", "/nonexistent-definitely-missing"]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(
+        outcome.diagnostics[0].message,
+        "/nonexistent-definitely-missing: cannot read: No such file or directory"
+    );
 }

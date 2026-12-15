@@ -54,7 +54,7 @@ fn bind_x_reusable_output_matches_gnu_readline_oracle() {
     let mut bind = line.bind_api();
     let sushline = bind
         .apply_builtin_args(&["-x", "\"\\C-x\\C-a\": echo hi", "-X"])
-        .unwrap();
+        .output;
 
     assert_eq!(sushline, String::from_utf8_lossy(&bash.stdout));
 }
@@ -80,8 +80,11 @@ fn bind_p_does_not_print_bind_x_application_commands() {
     let mut line = editor();
 
     let mut bind = line.bind_api();
-    bind.apply_builtin_args(&["-x", "\"\\C-x\\C-a\": echo hi\""])
-        .unwrap();
+    {
+        let outcome = bind.apply_builtin_args(&["-x", "\"\\C-x\\C-a\": echo hi\""]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
 
     // Seeded exact comparison: the -x binding must not appear in `bind -p`
     // on either side, and every other line must match GNU exactly.
@@ -339,7 +342,7 @@ fn bind_p_descriptive_output_matches_gnu_readline_oracle() {
         let mut bind = line.bind_api();
         let sushline = if let Some(keymap) = keymap {
             bind.apply_builtin_args(&["-m", keymap.as_str(), "-P"])
-                .unwrap()
+                .output
         } else {
             bind.print(BindQuery::PrintFunctions)
         };
@@ -393,7 +396,7 @@ fn bind_p_reusable_output_matches_gnu_readline_oracle() {
         let mut bind = line.bind_api();
         let sushline = if let Some(keymap) = keymap {
             bind.apply_builtin_args(&["-m", keymap.as_str(), "-p"])
-                .unwrap()
+                .output
         } else {
             bind.print(BindQuery::PrintReusable)
         };
@@ -426,8 +429,11 @@ fn bind_p_full_listing_excludes_macros_like_gnu_readline_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
-    bind.apply_builtin_args(&["\"\\C-o\": \"echo hi\""])
-        .unwrap();
+    {
+        let outcome = bind.apply_builtin_args(&["\"\\C-o\": \"echo hi\""]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     let sushline = format!(
         "{}---S\n{}",
         bind.print(BindQuery::PrintReusable),
@@ -460,8 +466,12 @@ fn bind_macro_and_application_print_order_matches_gnu_readline_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
-    bind.apply_builtin_args(&[r#""\C-h": "AB""#, r#""\C-?": "CD""#, r#""\ea": "EF""#])
-        .unwrap();
+    {
+        let outcome =
+            bind.apply_builtin_args(&[r#""\C-h": "AB""#, r#""\C-?": "CD""#, r#""\ea": "EF""#]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
     let sushline = bind
         .apply_builtin_args(&[
             "-x",
@@ -471,7 +481,7 @@ fn bind_macro_and_application_print_order_matches_gnu_readline_oracle() {
             "-x",
             r#""\ea": echo c"#,
         ])
-        .unwrap();
+        .output;
     assert_eq!(sushline, "");
     let sushline = format!(
         "{}---S\n{}---X\n{}",
@@ -520,7 +530,11 @@ fn bind_abnormal_diagnostics_match_gnu_readline_representative_cases() {
         ),
     ] {
         let bash = bash_bind_stderr(&args);
-        let sushline = bind.apply_builtin_args(&args.to_vec()).unwrap_err().message;
+        let outcome = bind.apply_builtin_args(&args.to_vec());
+        assert!(!outcome.success, "{args:?}");
+        assert!(outcome.output.is_empty(), "{args:?}");
+        assert_eq!(outcome.diagnostics.len(), 1, "{args:?}");
+        let sushline = &outcome.diagnostics[0].message;
         assert!(bash.contains(expected), "{args:?}: {bash}");
         assert_eq!(sushline, expected, "{args:?}");
     }
@@ -530,10 +544,11 @@ fn bind_abnormal_diagnostics_match_gnu_readline_representative_cases() {
     let expected = format!("{dir}: cannot read: Is a directory");
     let bash = bash_bind_stderr(&["-f", dir]);
     assert!(bash.contains(&expected), "-f {dir}: {bash}");
-    assert_eq!(
-        bind.apply_builtin_args(&["-f", dir]).unwrap_err().message,
-        expected
-    );
+    let outcome = bind.apply_builtin_args(&["-f", dir]);
+    assert!(!outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].message, expected);
 
     // GNU treats an empty -f path as a silent no-op.
     let output = bash_oracle_command()
@@ -541,7 +556,10 @@ fn bind_abnormal_diagnostics_match_gnu_readline_representative_cases() {
         .output()
         .expect("bash must be available for bind diagnostic oracle tests");
     assert!(output.status.success(), "empty -f path must succeed in GNU");
-    assert!(bind.apply_builtin_args(&["-f", ""]).is_ok());
+    let outcome = bind.apply_builtin_args(&["-f", ""]);
+    assert!(outcome.success);
+    assert!(outcome.diagnostics.is_empty());
+    assert!(outcome.output.is_empty());
 }
 
 #[test]
@@ -576,7 +594,11 @@ fn bind_invalid_set_values_report_gnu_diagnostics() {
         let expected = bash_set_diagnostic(spec);
         let mut line = editor();
         let mut bind = line.bind_api();
-        let sushline = bind.apply_builtin_args(&[spec]).unwrap_err().message;
+        let outcome = bind.apply_builtin_args(&[spec]);
+        assert!(outcome.success, "{spec}");
+        assert!(outcome.output.is_empty(), "{spec}");
+        assert_eq!(outcome.diagnostics.len(), 1, "{spec}");
+        let sushline = outcome.diagnostics[0].message.as_str();
         assert_eq!(sushline, expected, "{spec}");
     }
 }
@@ -763,7 +785,7 @@ bind -m emacs -r '\C-xa'; bind -m emacs-ctlx -s
         ],
     ] {
         for args in batch {
-            rust.push_str(&bind.apply_builtin_args(&args).unwrap());
+            rust.push_str(&bind.apply_builtin_args(&args).output);
         }
     }
     assert_eq!(rust, String::from_utf8_lossy(&bash.stdout));
@@ -806,20 +828,26 @@ fn bind_nonreusable_macro_rendering_matches_bash_for_escaped_keys_and_payloads()
     let mut line = editor();
     let mut bind = line.bind_api();
     for spec in specs {
-        bind.apply_builtin_args(&["-m", "emacs", spec]).unwrap();
+        {
+            let outcome = bind.apply_builtin_args(&["-m", "emacs", spec]);
+            assert!(outcome.success);
+            assert!(outcome.diagnostics.is_empty());
+        }
     }
-    let nonreusable = bind.apply_builtin_args(&["-m", "emacs", "-S"]).unwrap();
-    let reusable = bind.apply_builtin_args(&["-m", "emacs", "-s"]).unwrap();
-    bind.apply_builtin_args(&["-m", "emacs-standard", root])
-        .unwrap();
-    bind.apply_builtin_args(&["-m", "emacs-meta", child])
-        .unwrap();
-    let submap_nonreusable = bind
-        .apply_builtin_args(&["-m", "emacs-meta", "-S"])
-        .unwrap();
-    let submap_reusable = bind
-        .apply_builtin_args(&["-m", "emacs-meta", "-s"])
-        .unwrap();
+    let nonreusable = bind.apply_builtin_args(&["-m", "emacs", "-S"]).output;
+    let reusable = bind.apply_builtin_args(&["-m", "emacs", "-s"]).output;
+    {
+        let outcome = bind.apply_builtin_args(&["-m", "emacs-standard", root]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
+    {
+        let outcome = bind.apply_builtin_args(&["-m", "emacs-meta", child]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
+    let submap_nonreusable = bind.apply_builtin_args(&["-m", "emacs-meta", "-S"]).output;
+    let submap_reusable = bind.apply_builtin_args(&["-m", "emacs-meta", "-s"]).output;
     // GNU `bind -s` orders keys by raw bytes: \C-a (0x01), \C-xa (0x18 0x61),
     // \" (0x22), \\ (0x5c), a (0x61), m (0x6d) -- not by formatted text.
     let reusable_lines = [specs[1], specs[2], specs[3], specs[4], specs[0], specs[5]];
@@ -850,10 +878,17 @@ fn bind_emacs_submap_root_fallback_macro_is_printed_as_empty_sequence_like_bash(
         );
         let mut line = editor();
         let mut bind = line.bind_api();
-        bind.apply_builtin_args(&["-m", "emacs-standard", &root])
-            .unwrap();
-        bind.apply_builtin_args(&["-m", map, child]).unwrap();
-        let rust = bind.apply_builtin_args(&["-m", map, "-s"]).unwrap();
+        {
+            let outcome = bind.apply_builtin_args(&["-m", "emacs-standard", &root]);
+            assert!(outcome.success);
+            assert!(outcome.diagnostics.is_empty());
+        }
+        {
+            let outcome = bind.apply_builtin_args(&["-m", map, child]);
+            assert!(outcome.success);
+            assert!(outcome.diagnostics.is_empty());
+        }
+        let rust = bind.apply_builtin_args(&["-m", map, "-s"]).output;
         let bash = String::from_utf8_lossy(&bash.stdout);
         assert!(bash.contains("\"\": \"ROOT\"\n"));
         assert_eq!(rust, bash, "{map}");
@@ -929,12 +964,13 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
         );
         let mut line = editor();
         let mut bind = line.bind_api();
-        bind.apply_builtin_args(&["-m", map, "-u", "abort"])
-            .unwrap();
-        let mut rust = bind
-            .apply_builtin_args(&["-m", map, "-q", "abort"])
-            .unwrap();
-        let printed = bind.apply_builtin_args(&["-m", map, "-P"]).unwrap();
+        {
+            let outcome = bind.apply_builtin_args(&["-m", map, "-u", "abort"]);
+            assert!(outcome.success);
+            assert!(outcome.diagnostics.is_empty());
+        }
+        let mut rust = bind.apply_builtin_args(&["-m", map, "-q", "abort"]).output;
+        let printed = bind.apply_builtin_args(&["-m", map, "-P"]).output;
         rust.push_str(
             printed
                 .lines()
@@ -980,9 +1016,9 @@ fn bind_case_variant_names_match_gnu_readline_oracle() {
         let mut line = editor();
         let mut bind = line.bind_api();
         bind.apply_line("\"\\C-o\": vi-bword").unwrap();
-        let mut sushline = bind.apply_builtin_args(args).unwrap();
+        let mut sushline = bind.apply_builtin_args(args).output;
         if args[0] == "-u" {
-            sushline.push_str(&bind.apply_builtin_args(&["-q", "vi-bword"]).unwrap());
+            sushline.push_str(&bind.apply_builtin_args(&["-q", "vi-bword"]).output);
         }
         assert_eq!(sushline, bash, "args {args:?}");
     }
@@ -1021,7 +1057,7 @@ fn bind_p_filtered_matches_gnu_readline_oracle() {
         let mut bind = line.bind_api();
         let mut sush_args = vec!["-p"];
         sush_args.extend(operands.iter().copied());
-        let sushline = bind.apply_builtin_args(&sush_args).unwrap();
+        let sushline = bind.apply_builtin_args(&sush_args).output;
         assert_eq!(sushline, bash, "operands {operands:?}");
     }
 }
@@ -1054,7 +1090,7 @@ fn bind_cap_p_filtered_matches_gnu_readline_oracle() {
         let mut bind = line.bind_api();
         let mut sush_args = vec!["-P"];
         sush_args.extend(operands.iter().copied());
-        let sushline = bind.apply_builtin_args(&sush_args).unwrap();
+        let sushline = bind.apply_builtin_args(&sush_args).output;
         assert_eq!(sushline, bash, "operands {operands:?}");
     }
 }
@@ -1078,7 +1114,7 @@ fn bind_vi_insert_filtered_matches_gnu_readline_oracle() {
         let parts: Vec<&str> = query.split_whitespace().collect();
         let mut args = vec!["-m", "vi-insert"];
         args.extend(parts);
-        let sushline = bind.apply_builtin_args(&args).unwrap();
+        let sushline = bind.apply_builtin_args(&args).output;
         assert_eq!(sushline, bash, "{query}");
     }
 }
@@ -1106,9 +1142,17 @@ fn bind_combined_print_order_matches_gnu_readline_oracle() {
     let bash = String::from_utf8_lossy(&output.stdout).into_owned();
     let mut line = editor();
     let mut bind = line.bind_api();
-    bind.apply_builtin_args(&[preset_macro]).unwrap();
-    bind.apply_builtin_args(&["-x", preset_app]).unwrap();
-    let sushline = bind.apply_builtin_args(&final_args).unwrap();
+    {
+        let outcome = bind.apply_builtin_args(&[preset_macro]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
+    {
+        let outcome = bind.apply_builtin_args(&["-x", preset_app]);
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+    }
+    let sushline = bind.apply_builtin_args(&final_args).output;
     assert_eq!(
         comparable_variable_output_without_colors(&sushline),
         comparable_variable_output_without_colors(&bash)
@@ -1137,7 +1181,7 @@ fn bind_attached_keymap_matches_gnu_readline_oracle() {
     let mut bind = line.bind_api();
     let sushline = bind
         .apply_builtin_args(&["-mvi-insert", "-p", "abort"])
-        .unwrap();
+        .output;
     assert_eq!(sushline, bash);
 }
 
@@ -1164,7 +1208,7 @@ fn bind_keymap_canonical_names_match_gnu_readline_oracle() {
             let mut line = editor();
             let mut bind = line.bind_api();
             bind.apply_line(spec).unwrap();
-            let sushline = bind.apply_builtin_args(&[query]).unwrap();
+            let sushline = bind.apply_builtin_args(&[query]).output;
 
             assert_eq!(
                 selected_variable_lines(&sushline, &["keymap"]),
@@ -1192,7 +1236,7 @@ fn bind_keymap_canonical_names_match_gnu_readline_oracle() {
 
         let mut line = editor();
         let mut bind = line.bind_api();
-        let sushline = bind.apply_builtin_args(&args).unwrap();
+        let sushline = bind.apply_builtin_args(&args).output;
 
         assert_eq!(
             selected_variable_lines(&sushline, &["keymap"]),
@@ -1231,8 +1275,8 @@ fn bind_keymap_canonical_names_match_gnu_readline_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
-    let first = bind.apply_builtin_args(&["-m", "vi-insert", "-v"]).unwrap();
-    let second = bind.apply_builtin_args(&["-v"]).unwrap();
+    let first = bind.apply_builtin_args(&["-m", "vi-insert", "-v"]).output;
+    let second = bind.apply_builtin_args(&["-v"]).output;
     let first_keymaps: Vec<String> = first
         .lines()
         .filter(|line| line.starts_with("set keymap "))
@@ -1280,7 +1324,11 @@ fn bind_gnu_binding_diagnostics_and_state_match_oracle() {
         ),
     ] {
         let bash = bash_operand_stderr(spec);
-        let sushline = bind.apply_builtin_args(&[spec]).unwrap_err().message;
+        let outcome = bind.apply_builtin_args(&[spec]);
+        assert!(outcome.success, "{spec:?}");
+        assert!(outcome.output.is_empty(), "{spec:?}");
+        assert_eq!(outcome.diagnostics.len(), 1, "{spec:?}");
+        let sushline = outcome.diagnostics[0].message.as_str();
         assert!(bash.contains(expected), "{spec:?}: {bash:?}");
         assert_eq!(sushline, expected, "{spec:?}");
     }
@@ -1312,12 +1360,12 @@ fn bind_gnu_binding_diagnostics_and_state_match_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
-    let sushline_err = bind
-        .apply_builtin_args(&["-f", path_str.as_str()])
-        .unwrap_err()
-        .message;
-    assert_eq!(sushline_err, expected);
-    let sushline_q = bind.apply_builtin_args(&["-q", "abort"]).unwrap();
+    let outcome = bind.apply_builtin_args(&["-f", path_str.as_str()]);
+    assert!(outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].message, expected);
+    let sushline_q = bind.apply_builtin_args(&["-q", "abort"]).output;
     assert_eq!(sushline_q, bash_q);
     assert!(sushline_q.contains("\"\\C-p\""), "{sushline_q:?}");
 
@@ -1344,12 +1392,12 @@ fn bind_gnu_binding_diagnostics_and_state_match_oracle() {
 
     let mut line = editor();
     let mut bind = line.bind_api();
-    let sushline_err2 = bind
-        .apply_builtin_args(&["-f", path2_str.as_str()])
-        .unwrap_err()
-        .message;
-    assert_eq!(sushline_err2, expected2_full);
-    let sushline_q2 = bind.apply_builtin_args(&["-q", "abort"]).unwrap();
+    let outcome = bind.apply_builtin_args(&["-f", path2_str.as_str()]);
+    assert!(outcome.success);
+    assert!(outcome.output.is_empty());
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].message, expected2_full);
+    let sushline_q2 = bind.apply_builtin_args(&["-q", "abort"]).output;
     assert_eq!(sushline_q2, bash_q_stdout);
     assert!(sushline_q2.contains("\"\\C-p\""));
 
@@ -1362,7 +1410,7 @@ fn bind_gnu_binding_diagnostics_and_state_match_oracle() {
     let mut line = editor();
     let mut bind = line.bind_api();
     let _ = bind.apply_builtin_args(&["-f", path2_str.as_str()]);
-    let sushline_v = bind.apply_builtin_args(&["-V"]).unwrap();
+    let sushline_v = bind.apply_builtin_args(&["-V"]).output;
     assert_eq!(
         selected_variable_lines(&sushline_v, &["bell-style"]),
         selected_variable_lines(&bash_v, &["bell-style"])

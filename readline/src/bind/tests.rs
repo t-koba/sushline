@@ -1151,7 +1151,6 @@ fn bind_f_unreadable_file_halts_later_specs() {
 }
 
 #[test]
-#[test]
 fn bind_later_phases_overwrite_failed_query_status() {
     // Bash 5.3.0: a successful -r or -X phase overwrites an earlier
     // failed -q/-u status with success, while the diagnostic remains;
@@ -1245,5 +1244,77 @@ fn bind_f_with_diagnostics_still_queries_loaded_bindings() {
     assert_eq!(
         outcome.diagnostics[0].message,
         "/nonexistent-definitely-missing: cannot read: No such file or directory"
+    );
+}
+
+#[test]
+fn bind_f_with_m_vi_insert_installs_in_vi_insert_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inputrc");
+    std::fs::write(&path, "\"\\C-x\\C-a\": abort\n").unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let outcome = api.apply_builtin_args(&["-m", "vi-insert", "-f", path_str.as_str()]);
+    assert!(outcome.success);
+    assert!(outcome.diagnostics.is_empty());
+
+    let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
+    assert!(in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
+    let in_emacs = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(
+        !in_emacs.output.contains("\\C-x\\C-a"),
+        "{}",
+        in_emacs.output
+    );
+}
+
+#[test]
+fn bind_f_without_m_installs_in_emacs_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inputrc");
+    std::fs::write(&path, "\"\\C-x\\C-a\": abort\n").unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let outcome = api.apply_builtin_args(&["-f", path_str.as_str()]);
+    assert!(outcome.success);
+    assert!(outcome.diagnostics.is_empty());
+
+    let in_emacs = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(
+        in_emacs.output.contains("\\C-x\\C-a"),
+        "{}",
+        in_emacs.output
+    );
+    let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
+    assert!(!in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
+}
+
+#[test]
+fn bind_f_in_file_set_keymap_still_switches_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inputrc");
+    std::fs::write(&path, "set keymap vi-insert\n\"\\C-x\\C-a\": abort\n").unwrap();
+    let path_str = path.to_str().unwrap().to_string();
+
+    let mut keymap = KeyMap::emacs_default();
+    let mut vars = Variables::new();
+    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+    let outcome = api.apply_builtin_args(&["-f", path_str.as_str()]);
+    assert!(outcome.success);
+    assert!(outcome.diagnostics.is_empty());
+
+    let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
+    assert!(in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
+    let in_emacs = api.apply_builtin_args(&["-q", "abort"]);
+    assert!(
+        !in_emacs.output.contains("\\C-x\\C-a"),
+        "{}",
+        in_emacs.output
     );
 }

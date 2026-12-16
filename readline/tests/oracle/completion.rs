@@ -3715,13 +3715,14 @@ struct BatchedCase {
     expected: Vec<u8>,
 }
 
-// Reuse PTY sessions only for cases sharing inputrc, environment, and candidates.
-// Each edit still has its own line-buffer comparison and exact-byte expectation.
+// Reuse PTY sessions only for cases sharing inputrc, environment, candidates,
+// and Bash setup. Each edit keeps its own exact-byte expectation.
 #[cfg(unix)]
 fn assert_batched_completion_cases(
     cwd: &std::path::Path,
     inputrc: &str,
     env: &[(&str, &str)],
+    bash_setup: &str,
     cases: &[BatchedCase],
 ) {
     assert!(!cases.is_empty(), "empty completion batch");
@@ -3729,8 +3730,15 @@ fn assert_batched_completion_cases(
     // One inputrc file per group; it matches none of the fixture
     // prefixes, so every case sees the same completion candidates.
     fs::write(cwd.join("inputrc"), inputrc).expect("write inputrc");
-    let mut bash_script = String::from(
-        r#"set +H; stty status undef dsusp undef lnext undef 2>/dev/null || true; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"';"#,
+    let mut bash_script = String::from("set +H;");
+    if !bash_setup.is_empty() {
+        bash_script.push(' ');
+        bash_script.push_str(bash_setup);
+        bash_script.push(';');
+    }
+    bash_script.push(' ');
+    bash_script.push_str(
+        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"';"#,
     );
     for (index, _) in cases.iter().enumerate() {
         let read_idx = index + 1;
@@ -4014,7 +4022,7 @@ set page-completions off"#;
     }
     let batch_len = cases.len();
     assert_eq!(batch_len, 42, "all original shell-operator cases ran");
-    assert_batched_completion_cases(&cwd, inputrc, &[], &cases);
+    assert_batched_completion_cases(&cwd, inputrc, &[], "", &cases);
 }
 
 #[cfg(unix)]
@@ -4072,7 +4080,7 @@ set page-completions off"#;
         }
     }
 
-    assert_batched_completion_cases(cwd, inputrc, &[], &cases);
+    assert_batched_completion_cases(cwd, inputrc, &[], "", &cases);
 }
 
 #[cfg(unix)]
@@ -6575,6 +6583,7 @@ fn complete_filename_quotes_extglob_patterns_like_bash_5_3() {
 
     // Runtime-only Bash 5.3 PTY probe b05892bb3ddf4ba5ab1d5cd49b8eb47a under LC_ALL=C.
     let root = tempfile::tempdir().expect("temp completion root");
+    let cwd = root.path();
     let fixtures = [
         (
             "at",
@@ -6608,51 +6617,53 @@ set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
 
-    for (fixture, basename, expected_unquoted) in fixtures {
-        let dir = root.path().join(fixture);
+    for &(fixture, basename, _) in &fixtures {
+        let dir = cwd.join(fixture);
         fs::create_dir(&dir).expect("create extglob fixture directory");
         fs::write(dir.join(OsString::from_vec(basename.to_vec())), "")
             .expect("write extglob fixture");
-        for extglob in ["on", "off"] {
-            let bash_setup = if extglob == "on" {
-                "shopt -s extglob; set +H"
-            } else {
-                "shopt -u extglob; set +H"
-            };
-            for (form, filename_prefix, quote) in [
-                ("unquoted", b"safe-".as_slice(), None),
-                ("single-quoted", b"safe-".as_slice(), Some(b'\'')),
-                ("double-quoted", b"safe-".as_slice(), Some(b'"')),
+    }
+
+    for (extglob, bash_setup) in [("on", "shopt -s extglob"), ("off", "shopt -u extglob")] {
+        let mut cases = Vec::with_capacity(fixtures.len() * 3);
+        for &(fixture, basename, expected_unquoted) in &fixtures {
+            for (form, quote) in [
+                ("unquoted", None),
+                ("single-quoted", Some(b'\'')),
+                ("double-quoted", Some(b'"')),
             ] {
                 let mut prefix = Vec::new();
                 if let Some(quote) = quote {
                     prefix.push(quote);
                 }
-                prefix.extend_from_slice(filename_prefix);
+                prefix.extend_from_slice(fixture.as_bytes());
+                prefix.extend_from_slice(b"/safe-");
                 let mut expected = Vec::new();
                 if let Some(quote) = quote {
                     expected.push(quote);
+                    expected.extend_from_slice(fixture.as_bytes());
+                    expected.push(b'/');
                     expected.extend_from_slice(basename);
                     expected.push(quote);
                     expected.push(b' ');
                 } else {
+                    expected.extend_from_slice(fixture.as_bytes());
+                    expected.push(b'/');
                     expected.extend_from_slice(expected_unquoted);
                 }
                 let mut bash_keys = prefix.clone();
                 bash_keys.extend_from_slice(b"\x0f\x07\r");
                 let mut sushline_keys = prefix;
                 sushline_keys.extend_from_slice(b"\x0f\r");
-                let (bash, sushline) = run_filename_line_buffer_hex_pair(
-                    &dir,
-                    inputrc,
-                    &bash_keys,
-                    &sushline_keys,
-                    bash_setup,
-                );
-                let context = format!("{fixture}/extglob-{extglob}/{form}");
-                assert_filename_line_buffer_bytes(&bash, &sushline, &expected, &context);
+                cases.push(BatchedCase {
+                    context: format!("{fixture}/extglob-{extglob}/{form}"),
+                    bash_keys,
+                    sushline_keys,
+                    expected,
+                });
             }
         }
+        assert_batched_completion_cases(cwd, inputrc, &[], bash_setup, &cases);
     }
 }
 
@@ -9588,7 +9599,7 @@ fn quoted_directory_slashes_match_bash_5_3_for_completion_commands() {
                     }
                 }
                 total_cases += cases.len();
-                assert_batched_completion_cases(&cwd, &inputrc, &env, &cases);
+                assert_batched_completion_cases(&cwd, &inputrc, &env, "", &cases);
             }
         }
     }

@@ -257,11 +257,8 @@ def check_routes(text):
                 ("Install the pinned bash oracle host", None),
                 ("Measure double-quoted quick substitution against pinned History", None),
                 ("Run the oracle suite", None),
-                ("Measure the pinned release's full-file late timestamp rule", None),
                 ("Measure no-LF History truncation against the pinned release", None),
                 ("Upload no-LF History truncation measurement", "always()"),
-                ("Collect full-file late-timestamp comparison reports", "always()"),
-                ("Upload full-file late-timestamp comparison reports", "always()"),
                 ("Collect pinned oracle measurement reports", REFRESH_ALWAYS),
                 ("Upload pinned oracle measurement reports", REFRESH_ALWAYS),
             ):
@@ -454,9 +451,6 @@ def route_self_test(text):
          "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "54 opt-in"),
         ("      - name: Install the pinned Readline release\n",
          "      - name: Install the pinned Readline release\n        if: always()\n", "evidence route"),
-        ("      - name: Measure the pinned release's full-file late timestamp rule\n",
-         "      - name: Measure the pinned release's full-file late timestamp rule\n"
-         "        if: " + REFRESH_IF + "\n", "54 opt-in"),
         ("      - name: Upload no-LF History truncation measurement\n",
          "      - name: Upload no-LF History report\n",
          "Expected one step: Upload no-LF History truncation measurement"),

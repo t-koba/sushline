@@ -4023,43 +4023,56 @@ fn assert_filename_quote_fixtures(kind: &str, fixtures: &[(&str, &[u8], &[u8])])
     use std::os::unix::ffi::OsStringExt;
 
     let root = tempfile::tempdir().expect("temp completion root");
+    let cwd = root.path();
     let inputrc = r#""\C-o": complete-filename
 set expand-tilde off
 set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
+    let mut cases = Vec::with_capacity(fixtures.len() * 3);
 
     for &(fixture, basename, expected_unquoted) in fixtures {
-        let dir = root.path().join(fixture);
+        let dir = cwd.join(fixture);
         fs::create_dir(&dir).unwrap_or_else(|error| {
             panic!("create {kind} fixture directory: {error}");
         });
         fs::write(dir.join(OsString::from_vec(basename.to_vec())), "")
             .unwrap_or_else(|error| panic!("write {kind} fixture: {error}"));
-        for (form, prefix, quote) in [
-            ("unquoted", b"safe-".as_slice(), None),
-            ("single-quoted", b"'safe-".as_slice(), Some(b'\'')),
-            ("double-quoted", b"\"safe-".as_slice(), Some(b'\"')),
+        for (form, opening, quote) in [
+            ("unquoted", b"".as_slice(), None),
+            ("single-quoted", b"'".as_slice(), Some(b'\'')),
+            ("double-quoted", b"\"".as_slice(), Some(b'"')),
         ] {
+            let mut prefix = opening.to_vec();
+            prefix.extend_from_slice(fixture.as_bytes());
+            prefix.extend_from_slice(b"/safe-");
             let mut expected = Vec::new();
             if let Some(quote) = quote {
                 expected.push(quote);
+                expected.extend_from_slice(fixture.as_bytes());
+                expected.push(b'/');
                 expected.extend_from_slice(basename);
                 expected.push(quote);
                 expected.push(b' ');
             } else {
+                expected.extend_from_slice(fixture.as_bytes());
+                expected.push(b'/');
                 expected.extend_from_slice(expected_unquoted);
             }
-            let mut bash_keys = prefix.to_vec();
+            let mut bash_keys = prefix.clone();
             bash_keys.extend_from_slice(b"\x0f\x07\r");
-            let mut sushline_keys = prefix.to_vec();
+            let mut sushline_keys = prefix;
             sushline_keys.extend_from_slice(b"\x0f\r");
-            let (bash, sushline) =
-                run_filename_line_buffer_hex_pair(&dir, inputrc, &bash_keys, &sushline_keys, "");
-            let context = format!("{fixture}/{form} completion");
-            assert_filename_line_buffer_bytes(&bash, &sushline, &expected, &context);
+            cases.push(BatchedCase {
+                context: format!("{kind}/{fixture}/{form} completion"),
+                bash_keys,
+                sushline_keys,
+                expected,
+            });
         }
     }
+
+    assert_batched_completion_cases(cwd, inputrc, &[], &cases);
 }
 
 #[cfg(unix)]

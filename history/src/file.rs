@@ -567,9 +567,9 @@ impl History {
             // the effective retained limit (call cap intersect stifle), while
             // `max_entries` stays the call cap for omit accounting and the
             // final trim.
-            let (records, total, _, first_full_unmarked) = read_history_joined_suffix_capped(
+            let (records, total, _, first_full_unmarked) = read_history_joined(
                 file,
-                limit,
+                Some(limit),
                 options.nul_policy,
                 options.timestamp_marker,
             )?;
@@ -597,7 +597,7 @@ impl History {
         // Uncapped explicit Joined loads stream grouping without retaining
         // physical blocks alongside the grouped entries.
         let (records, _, _, leading_unmarked) =
-            read_history_joined_unbounded(file, options.nul_policy, options.timestamp_marker)?;
+            read_history_joined(file, None, options.nul_policy, options.timestamp_marker)?;
         self.import_joined_records(records, leading_unmarked, max_entries);
         self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
@@ -1275,7 +1275,7 @@ impl History {
         max_entries: Option<usize>,
     ) -> io::Result<()> {
         let (records, total, _, first_full_unmarked) =
-            read_history_joined_suffix_capped(file, limit, nul_policy, timestamp_marker)?;
+            read_history_joined(file, Some(limit), nul_policy, timestamp_marker)?;
         // Only the overall first entry can come from the undelimited leading
         // block, so a truncated suffix never starts with one.
         let leading_unmarked = first_full_unmarked && total <= limit;
@@ -1362,7 +1362,7 @@ impl History {
         let ml_after = self.transitioned_counter(self.write_timestamps, leading);
         if ml_after != 0 {
             let (records, _, _, first_full_unmarked) =
-                read_history_joined_unbounded(file, HistoryNulPolicy::Preserve, marker)?;
+                read_history_joined(file, None, HistoryNulPolicy::Preserve, marker)?;
             self.import_joined_records(records, first_full_unmarked, max_entries);
             self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
@@ -1833,7 +1833,7 @@ fn read_history_records(
         return read_history_per_line_records(file, options.nul_policy, options.timestamp_marker);
     }
     let (records, _, saw_timestamped, _) =
-        read_history_joined_unbounded(file, options.nul_policy, options.timestamp_marker)?;
+        read_history_joined(file, None, options.nul_policy, options.timestamp_marker)?;
     Ok((records, saw_timestamped))
 }
 
@@ -2123,28 +2123,46 @@ fn peek_leading_timestamped(file: &mut fs::File, marker: Option<u8>) -> io::Resu
     Ok(is_timestamp_record(&line, effective_marker_byte(marker)))
 }
 
-/// Stream a capped Joined load, retaining only the last `limit` grouped entries.
+/// Store one completed Joined entry using the caller's retention policy.
 ///
-/// Each timestamp record opens a new entry; the physical lines that follow make
-/// one entry with leading blanks dropped and interior blanks (including
-/// trailing ones) preserved, while lines before the first record join into a
-/// single undelimited leading entry. This mirrors
-/// [`group_history_blocks_tagged`] with no selection, including the rule that
-/// a timestamped block without a command line carries no entry. Only the
-/// retained suffix plus one in-progress entry is held; completed entries
-/// recycle their buffers through [`retain_history_suffix`].
+/// A capped load recycles buffers through [`retain_history_suffix`]; an
+/// unbounded load moves each completed entry directly into its result.
+fn retain_joined_entry(
+    records: &mut Vec<HistoryFileRecord>,
+    suffix: &mut VecDeque<HistoryFileRecord>,
+    joined: &mut Vec<u8>,
+    timestamp: Option<Vec<u8>>,
+    retain_limit: Option<usize>,
+) {
+    if let Some(limit) = retain_limit {
+        retain_history_suffix(suffix, joined, timestamp, limit);
+    } else {
+        records.push((std::mem::take(joined), timestamp));
+    }
+}
+
+/// Stream Joined history grouping with either unbounded retention or a capped
+/// suffix. Timestamp records open entries; following physical lines form one
+/// entry with leading timestamped blanks dropped and interior blanks preserved,
+/// while leading undelimited lines form one plain entry. Timestamp-only blocks
+/// carry no entry.
 ///
-/// Returns the retained records, the total grouped entry count for omit
-/// accounting, whether any marker-plus-digits record was selected, and whether
-/// the first grouped entry overall came from the undelimited leading block
-/// (for continuation-merge accounting). A zero `limit` still scans to EOF for
-/// totals and detection without retaining payloads.
-fn read_history_joined_suffix_capped(
+/// A zero retention limit still scans through EOF for totals and timestamp
+/// detection but retains no payload. Capped reads retain only the requested
+/// suffix plus one in-progress entry and recycle fitting buffers; unbounded
+/// reads move completed entries into the result without retaining physical
+/// blocks alongside them.
+///
+/// Returns retained records, total grouped entries for omit accounting, whether
+/// a marker-plus-digits record was seen, and whether the first grouped entry
+/// came from the undelimited leading block for continuation-merge accounting.
+fn read_history_joined(
     file: fs::File,
-    limit: usize,
+    retain_limit: Option<usize>,
     nul_policy: HistoryNulPolicy,
     timestamp_marker: Option<u8>,
 ) -> io::Result<(Vec<HistoryFileRecord>, usize, bool, bool)> {
+    let mut records: Vec<HistoryFileRecord> = Vec::new();
     let mut suffix: VecDeque<HistoryFileRecord> = VecDeque::new();
     let mut total_records = 0usize;
     let mut first_full_unmarked = false;
@@ -2160,11 +2178,22 @@ fn read_history_joined_suffix_capped(
                     if total_records == 1 {
                         first_full_unmarked = pending.is_none();
                     }
-                    retain_history_suffix(&mut suffix, &mut joined, pending.take(), limit);
+                    retain_joined_entry(
+                        &mut records,
+                        &mut suffix,
+                        &mut joined,
+                        pending.take(),
+                        retain_limit,
+                    );
                     started = false;
                 }
-                // With nothing retained the record bytes are dropped as well.
-                pending = Some(if limit == 0 { Vec::new() } else { next });
+                // With no retained payload the marker still identifies a
+                // timestamped block without keeping its bytes alive.
+                pending = Some(if retain_limit == Some(0) {
+                    Vec::new()
+                } else {
+                    next
+                });
             }
             HistoryLine::Command(line) => {
                 // Leading blanks of a timestamped block carry no entry; plain
@@ -2172,7 +2201,7 @@ fn read_history_joined_suffix_capped(
                 if !started && pending.is_some() && line.is_empty() {
                     return true;
                 }
-                if limit > 0 {
+                if retain_limit != Some(0) {
                     if started {
                         joined.push(b'\n');
                     }
@@ -2188,65 +2217,16 @@ fn read_history_joined_suffix_capped(
         if total_records == 1 {
             first_full_unmarked = pending.is_none();
         }
-        retain_history_suffix(&mut suffix, &mut joined, pending.take(), limit);
+        retain_joined_entry(
+            &mut records,
+            &mut suffix,
+            &mut joined,
+            pending.take(),
+            retain_limit,
+        );
     }
-    let mut records: Vec<HistoryFileRecord> = suffix.into_iter().collect();
-    fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok((records, total_records, saw_timestamped, first_full_unmarked))
-}
-
-/// Collect a full Joined load without materializing physical blocks.
-///
-/// This streams the same grouping as [`read_history_joined_suffix_capped`]
-/// with unbounded retention: each completed joined entry is moved into the
-/// returned records while only one in-progress `joined` buffer is held.
-/// Physical lines are never retained alongside the grouped entries; the
-/// grouped entries themselves are inherently retained.
-fn read_history_joined_unbounded(
-    file: fs::File,
-    nul_policy: HistoryNulPolicy,
-    timestamp_marker: Option<u8>,
-) -> io::Result<(Vec<HistoryFileRecord>, usize, bool, bool)> {
-    let mut records: Vec<HistoryFileRecord> = Vec::new();
-    let mut total_records = 0usize;
-    let mut first_full_unmarked = false;
-    let mut joined: Vec<u8> = Vec::new();
-    let mut pending: Option<Vec<u8>> = None;
-    let mut started = false;
-    let saw_timestamped = scan_history_lines(file, nul_policy, timestamp_marker, |line| {
-        match line {
-            HistoryLine::Timestamp(next) => {
-                if started {
-                    total_records = total_records.saturating_add(1);
-                    if total_records == 1 {
-                        first_full_unmarked = pending.is_none();
-                    }
-                    records.push((std::mem::take(&mut joined), pending.take()));
-                    started = false;
-                }
-                pending = Some(next);
-            }
-            HistoryLine::Command(line) => {
-                // Leading blanks of a timestamped block carry no entry; plain
-                // leading blanks still start the undelimited entry.
-                if !started && pending.is_some() && line.is_empty() {
-                    return true;
-                }
-                if started {
-                    joined.push(b'\n');
-                }
-                joined.extend_from_slice(line);
-                started = true;
-            }
-        }
-        true
-    })?;
-    if started {
-        total_records = total_records.saturating_add(1);
-        if total_records == 1 {
-            first_full_unmarked = pending.is_none();
-        }
-        records.push((std::mem::take(&mut joined), pending.take()));
+    if retain_limit.is_some() {
+        records = suffix.into_iter().collect();
     }
     fill_missing_timestamps(&mut records, timestamp_marker);
     Ok((records, total_records, saw_timestamped, first_full_unmarked))

@@ -2031,66 +2031,84 @@ fn completion_tolower_byte(byte: u8) -> u8 {
     byte.to_ascii_lowercase()
 }
 
-pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
-    fn inner(pattern: &[char], value: &[char]) -> bool {
-        match (pattern.split_first(), value.split_first()) {
-            (None, None) => true,
-            (None, Some(_)) => false,
-            (Some((&'\\', rest)), Some((&v, value_rest))) => {
-                if let Some((&escaped, pattern_rest)) = rest.split_first() {
-                    escaped == v && inner(pattern_rest, value_rest)
-                } else {
-                    v == '\\' && inner(rest, value_rest)
-                }
-            }
-            (Some((&'*', rest)), _) => {
-                inner(rest, value) || (!value.is_empty() && inner(pattern, &value[1..]))
-            }
-            (Some((&'?', rest)), Some((_, value_rest))) => inner(rest, value_rest),
-            (Some((&'[', rest)), Some((&v, value_rest))) => {
-                if let Some((matched, after_class)) = match_bracket_class(rest, v) {
-                    matched && inner(after_class, value_rest)
-                } else {
-                    v == '[' && inner(rest, value_rest)
-                }
-            }
-            (Some((&p, rest)), Some((&v, value_rest))) if p == v => inner(rest, value_rest),
-            _ => false,
-        }
+trait GlobUnit: Copy + PartialEq {
+    const ESCAPE: Self;
+    const STAR: Self;
+    const ANY: Self;
+    const OPEN_CLASS: Self;
+
+    fn match_class(pattern_after_open: &[Self], value: Self) -> Option<(bool, &[Self])>;
+}
+
+impl GlobUnit for char {
+    const ESCAPE: Self = '\\';
+    const STAR: Self = '*';
+    const ANY: Self = '?';
+    const OPEN_CLASS: Self = '[';
+
+    fn match_class(pattern_after_open: &[Self], value: Self) -> Option<(bool, &[Self])> {
+        match_bracket_class(pattern_after_open, value)
     }
-    inner(
-        &pattern.chars().collect::<Vec<_>>(),
-        &value.chars().collect::<Vec<_>>(),
-    )
+}
+
+impl GlobUnit for u8 {
+    const ESCAPE: Self = b'\\';
+    const STAR: Self = b'*';
+    const ANY: Self = b'?';
+    const OPEN_CLASS: Self = b'[';
+
+    fn match_class(pattern_after_open: &[Self], value: Self) -> Option<(bool, &[Self])> {
+        match_bracket_class_bytes(pattern_after_open, value)
+    }
+}
+
+fn glob_match_units<T: GlobUnit>(pattern: &[T], value: &[T]) -> bool {
+    match (pattern.split_first(), value.split_first()) {
+        (None, None) => true,
+        (None, Some(_)) => false,
+        (Some((&pattern_unit, rest)), Some((&value_unit, value_rest)))
+            if pattern_unit == T::ESCAPE =>
+        {
+            if let Some((&escaped, pattern_rest)) = rest.split_first() {
+                escaped == value_unit && glob_match_units(pattern_rest, value_rest)
+            } else {
+                value_unit == T::ESCAPE && glob_match_units(rest, value_rest)
+            }
+        }
+        (Some((&pattern_unit, rest)), _) if pattern_unit == T::STAR => {
+            glob_match_units(rest, value)
+                || (!value.is_empty() && glob_match_units(pattern, &value[1..]))
+        }
+        (Some((&pattern_unit, rest)), Some((_, value_rest))) if pattern_unit == T::ANY => {
+            glob_match_units(rest, value_rest)
+        }
+        (Some((&pattern_unit, rest)), Some((&value_unit, value_rest)))
+            if pattern_unit == T::OPEN_CLASS =>
+        {
+            if let Some((matched, after_class)) = T::match_class(rest, value_unit) {
+                matched && glob_match_units(after_class, value_rest)
+            } else {
+                value_unit == T::OPEN_CLASS && glob_match_units(rest, value_rest)
+            }
+        }
+        (Some((&pattern_unit, rest)), Some((&value_unit, value_rest)))
+            if pattern_unit == value_unit =>
+        {
+            glob_match_units(rest, value_rest)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
+    let pattern: Vec<_> = pattern.chars().collect();
+    let value: Vec<_> = value.chars().collect();
+    glob_match_units(&pattern, &value)
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn glob_match_bytes(pattern: &[u8], value: &[u8]) -> bool {
-    match (pattern.split_first(), value.split_first()) {
-        (None, None) => true,
-        (None, Some(_)) => false,
-        (Some((&b'\\', rest)), Some((&v, value_rest))) => {
-            if let Some((&escaped, pattern_rest)) = rest.split_first() {
-                escaped == v && glob_match_bytes(pattern_rest, value_rest)
-            } else {
-                v == b'\\' && glob_match_bytes(rest, value_rest)
-            }
-        }
-        (Some((&b'*', rest)), _) => {
-            glob_match_bytes(rest, value)
-                || (!value.is_empty() && glob_match_bytes(pattern, &value[1..]))
-        }
-        (Some((&b'?', rest)), Some((_, value_rest))) => glob_match_bytes(rest, value_rest),
-        (Some((&b'[', rest)), Some((&v, value_rest))) => {
-            if let Some((matched, after_class)) = match_bracket_class_bytes(rest, v) {
-                matched && glob_match_bytes(after_class, value_rest)
-            } else {
-                v == b'[' && glob_match_bytes(rest, value_rest)
-            }
-        }
-        (Some((&p, rest)), Some((&v, value_rest))) if p == v => glob_match_bytes(rest, value_rest),
-        _ => false,
-    }
+    glob_match_units(pattern, value)
 }
 
 pub(crate) fn glob_match_filename_bytes(pattern: &[u8], value: &[u8], utf8_locale: bool) -> bool {

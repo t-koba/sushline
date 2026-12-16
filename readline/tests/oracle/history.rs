@@ -806,50 +806,35 @@ fn bash_readline_and_sushline_history_search_forward_restores_edit() {
 }
 
 #[test]
-fn bash_readline_and_sushline_history_navigation_preserves_edited_entry() {
-    let inputrc = "set revert-all-at-newline off";
-    let history = ["alpha old", "alpha new"];
-    // Edit the newest entry, visit the older one, and return. Readline 8.3
-    // preserves the modified history line while traversing away from it.
-    let keys = b"\x10\x05 EDIT\x10\x0e\r";
-    let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
+fn bash_readline_and_sushline_navigation_and_prefix_search_preserve_edits() {
+    for (inputrc, history, keys, expected) in [
+        (
+            "set revert-all-at-newline off",
+            &["alpha old", "alpha new"][..],
+            b"\x10\x05 EDIT\x10\x0e\r".as_slice(),
+            "alpha new EDIT",
+        ),
+        (
+            "set revert-all-at-newline off\nset history-preserve-point on\n\"\\C-]\": history-search-backward\n\"\\C-^\": history-search-forward",
+            &["alpha old", "alpha new"][..],
+            b"alp\x1d\x05 EDIT\x01\x06\x06\x06\x1d\x1e\r".as_slice(),
+            "alpha new EDIT",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
+        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
 
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha new EDIT".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_prefix_search_preserves_edited_entry() {
-    let inputrc = r#"set revert-all-at-newline off
-set history-preserve-point on
-"\C-]": history-search-backward
-"\C-^": history-search-forward"#;
-    let history = ["alpha old", "alpha new"];
-    // Search to the newest match, edit it, then search away and back using
-    // the same prefix. Readline 8.3 preserves the edit on its history entry.
-    let keys = b"alp\x1d\x05 EDIT\x01\x06\x06\x06\x1d\x1e\r";
-    let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha new EDIT".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+        assert_eq!(
+            accepted_line(&bash),
+            Some(expected.to_string()),
+            "{keys:?}: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "{keys:?}: bash={bash}\nsushline={sushline}"
+        );
+    }
 }
 
 fn assert_saved_history_projection(
@@ -1682,111 +1667,66 @@ fn history_forward_incremental_search_ignore_case_matches_pinned_utf8_fixture() 
 }
 
 #[test]
-fn history_forward_incremental_search_matches_pinned_utf8_no_expansion_fixture() {
+fn history_incremental_search_matches_pinned_utf8_fixtures() {
     if !c_utf8_locale_available() {
         return;
     }
 
-    // Match only the direct Readline 8.3 primary/fresh-replica fixture:
-    // C-p twice selects `prior`; the failed `ss` search leaves it accepted.
-    let history = ["prior", "ß entry"];
-    let keys = b"\x10\x10\x0fss\n\n";
-    let inputrc = "set search-ignore-case on\n\"\\C-o\": forward-search-history\n";
+    // Direct Readline 8.3 primary/fresh-replica fixtures: failed `ss` and
+    // `ß`-against-`SS` searches leave the selected line accepted. The C-p
+    // cases select `prior`; the C-r cases fail on a single entry and accept
+    // an empty line after two newlines.
     let locale_env = [("LC_ALL", "C.UTF-8")];
-    let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-        keys,
-        inputrc,
-        &history,
-        &locale_env,
-    );
-    let sushline =
-        run_sushline_harness_with_inputrc_and_history_and_env(keys, inputrc, &history, &locale_env);
+    for (history, keys, inputrc, expected) in [
+        (
+            &["prior", "ß entry"][..],
+            b"\x10\x10\x0fss\n\n".as_slice(),
+            "set search-ignore-case on\n\"\\C-o\": forward-search-history\n",
+            "prior",
+        ),
+        (
+            &["ß entry"][..],
+            b"\x12ss\x12\n\n".as_slice(),
+            "set search-ignore-case on",
+            "",
+        ),
+        (
+            &["SS"][..],
+            b"\x12\xc3\x9f\n\n".as_slice(),
+            "set search-ignore-case on",
+            "",
+        ),
+        (
+            &["prior", "SS"][..],
+            b"\x10\x10\x0f\xc3\x9f\n\n".as_slice(),
+            "set search-ignore-case on\n\"\\C-o\": forward-search-history\n",
+            "prior",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
+            keys,
+            inputrc,
+            history,
+            &locale_env,
+        );
+        let sushline = run_sushline_harness_with_inputrc_and_history_and_env(
+            keys,
+            inputrc,
+            history,
+            &locale_env,
+        );
 
-    assert_eq!(accepted_line(&bash), Some("prior".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("prior".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn history_reverse_incremental_search_matches_pinned_utf8_no_expansion_fixture() {
-    if !c_utf8_locale_available() {
-        return;
+        assert_eq!(
+            accepted_line(&bash),
+            Some(expected.to_string()),
+            "{keys:?}: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline),
+            Some(expected.to_string()),
+            "{keys:?}: {sushline}"
+        );
     }
-
-    // Match the direct Readline 8.3 primary/fresh-replica fixture, including
-    // C-r to repeat the failed search and two newlines to exit and accept.
-    let history = ["ß entry"];
-    let keys = b"\x12ss\x12\n\n";
-    let inputrc = "set search-ignore-case on";
-    let locale_env = [("LC_ALL", "C.UTF-8")];
-    let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-        keys,
-        inputrc,
-        &history,
-        &locale_env,
-    );
-    let sushline =
-        run_sushline_harness_with_inputrc_and_history_and_env(keys, inputrc, &history, &locale_env);
-
-    assert_eq!(accepted_line(&bash), Some(String::new()), "{bash}");
-    assert_eq!(accepted_line(&sushline), Some(String::new()), "{sushline}");
-}
-
-#[test]
-fn history_reverse_incremental_search_matches_pinned_utf8_query_expansion_fixture() {
-    if !c_utf8_locale_available() {
-        return;
-    }
-
-    // Direct Readline 8.3 primary/fresh-replica fixture: query ß against SS
-    // fails, leaving a non-null empty line after two newlines.
-    let history = ["SS"];
-    let keys = b"\x12\xc3\x9f\n\n";
-    let inputrc = "set search-ignore-case on";
-    let locale_env = [("LC_ALL", "C.UTF-8")];
-    let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-        keys,
-        inputrc,
-        &history,
-        &locale_env,
-    );
-    let sushline =
-        run_sushline_harness_with_inputrc_and_history_and_env(keys, inputrc, &history, &locale_env);
-
-    assert_eq!(accepted_line(&bash), Some(String::new()), "{bash}");
-    assert_eq!(accepted_line(&sushline), Some(String::new()), "{sushline}");
-}
-
-#[test]
-fn history_forward_incremental_search_matches_pinned_utf8_query_expansion_fixture() {
-    if !c_utf8_locale_available() {
-        return;
-    }
-
-    // Direct Readline 8.3 primary/fresh-replica fixture: C-p twice selects
-    // prior; the failed query ß against SS leaves prior accepted.
-    let history = ["prior", "SS"];
-    let keys = b"\x10\x10\x0f\xc3\x9f\n\n";
-    let inputrc = "set search-ignore-case on\n\"\\C-o\": forward-search-history\n";
-    let locale_env = [("LC_ALL", "C.UTF-8")];
-    let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-        keys,
-        inputrc,
-        &history,
-        &locale_env,
-    );
-    let sushline =
-        run_sushline_harness_with_inputrc_and_history_and_env(keys, inputrc, &history, &locale_env);
-
-    assert_eq!(accepted_line(&bash), Some("prior".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("prior".to_string()),
-        "{sushline}"
-    );
 }
 
 #[test]
@@ -2002,41 +1942,26 @@ fn search_ignore_case_falls_back_to_ascii_in_c_locale() {
 }
 
 #[test]
-fn bash_readline_and_sushline_reverse_search_accepts_match() {
-    let keys = b"\x12two\r";
+fn bash_readline_and_sushline_reverse_search_finds_matches() {
     let history = ["alpha one", "beta", "alpha two"];
-    let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
+    for (keys, expected) in [
+        (b"\x12two\r".as_slice(), "alpha two"),
+        (b"\x12alpha\x12\r".as_slice(), "alpha one"),
+    ] {
+        let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
+        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
 
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha two".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("alpha two".to_string()),
-        "{sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_reverse_search_repeats_to_older_match() {
-    let keys = b"\x12alpha\x12\r";
-    let history = ["alpha one", "beta", "alpha two"];
-    let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha one".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("alpha one".to_string()),
-        "{sushline}"
-    );
+        assert_eq!(
+            accepted_line(&bash),
+            Some(expected.to_string()),
+            "{keys:?}: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline),
+            Some(expected.to_string()),
+            "{keys:?}: {sushline}"
+        );
+    }
 }
 
 #[test]
@@ -2247,39 +2172,33 @@ fn bash_readline_and_sushline_keep_incremental_and_nonincremental_search_memory_
 }
 
 #[test]
-fn bash_readline_and_sushline_nonincremental_search_again_steps_past_match() {
-    let inputrc = r#""\C-o": non-incremental-reverse-search-history
-"\C-]": non-incremental-reverse-search-history-again"#;
+fn bash_readline_and_sushline_nonincremental_search_again_steps_past_matches() {
     let history = ["foo old", "bar old", "foo new", "bar new"];
-    let keys = b"\x10\x0ffoo\r\x1d\r";
-    let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
+    // Repeating a completed non-incremental search steps past the match it
+    // just found; the forward case starts mid-history so it must pass
+    // `bar old` and find `bar new`.
+    for (inputrc, keys, expected) in [
+        (
+            "\"\\C-o\": non-incremental-reverse-search-history\n\"\\C-]\": non-incremental-reverse-search-history-again",
+            b"\x10\x0ffoo\r\x1d\r".as_slice(),
+            "foo old",
+        ),
+        (
+            "\"\\C-o\": non-incremental-forward-search-history\n\"\\C-]\": non-incremental-forward-search-history-again",
+            b"\x10\x10\x10\x10\x0fbar\r\x1d\r".as_slice(),
+            "bar new",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
+        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
 
-    assert_eq!(accepted_line(&bash), Some("foo old".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_nonincremental_forward_search_again_steps_past_match() {
-    let inputrc = r#""\C-o": non-incremental-forward-search-history
-"\C-]": non-incremental-forward-search-history-again"#;
-    let history = ["foo old", "bar old", "foo new", "bar new"];
-    // C-p x4 starts on `foo old`; forward search finds `bar old`, then -again
-    // must pass that match and find `bar new`.
-    let keys = b"\x10\x10\x10\x10\x0fbar\r\x1d\r";
-    let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-
-    assert_eq!(accepted_line(&bash), Some("bar new".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+        assert_eq!(accepted_line(&bash), Some(expected.to_string()), "{bash}");
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "bash={bash}\nsushline={sushline}"
+        );
+    }
 }
 
 #[test]
@@ -2506,7 +2425,7 @@ fn bash_history_and_sushline_accept_print_modifier_after_prefixes() {
 }
 
 #[test]
-fn bash_readline_and_sushline_expand_bare_percent_last_match() {
+fn bash_readline_and_sushline_expand_bare_percent_and_short_suffixes() {
     let inputrc = r#""\C-x\C-a": history-expand-line"#;
     let history = ["alpha beta", "gamma delta"];
 
@@ -2516,28 +2435,6 @@ fn bash_readline_and_sushline_expand_bare_percent_last_match() {
         ("!%:q", "''"),
         ("!?alpha? !%", "alpha beta alpha"),
         ("!?alpha? !%:h", "alpha beta alpha"),
-    ] {
-        let keys = format!("{typed}\x18\x01\r");
-        let bash = run_bash_history_expand(typed, &history);
-        let sushline =
-            run_sushline_harness_with_inputrc_and_history(keys.as_bytes(), inputrc, &history);
-
-        assert_eq!(bash, expected, "{typed}");
-        assert_eq!(
-            accepted_line(&sushline),
-            Some(expected.to_string()),
-            "{typed}: {sushline}"
-        );
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_keep_short_form_history_suffixes_literal() {
-    // Bash 5.3 runtime fixture, not a claim about other GNU releases.
-    let inputrc = r#""\C-x\C-a": history-expand-line"#;
-    let history = ["alpha beta", "gamma delta"];
-
-    for (typed, expected) in [
         ("!%$", "$"),
         ("!%*", "*"),
         ("!%^", "^"),
@@ -2568,7 +2465,7 @@ fn bash_readline_and_sushline_keep_short_form_history_suffixes_literal() {
 }
 
 #[test]
-fn bash_readline_and_sushline_expand_short_form_caret_ranges() {
+fn bash_readline_and_sushline_expand_caret_ranges() {
     let inputrc = r#""\C-x\C-a": history-expand-line"#;
     for (entry, cases, failures) in [
         (
@@ -2596,36 +2493,6 @@ fn bash_readline_and_sushline_expand_short_form_caret_ranges() {
             vec![("!^-", ""), ("!^-$", "delta"), ("!^-1", "delta")],
             vec!["!^-2"],
         ),
-    ] {
-        let history = [entry];
-        for (typed, expected) in cases {
-            let keys = format!("{typed}\x18\x01\r");
-            let bash = run_bash_history_expand(typed, &history);
-            let sushline =
-                run_sushline_harness_with_inputrc_and_history(keys.as_bytes(), inputrc, &history);
-            assert_eq!(bash, expected, "{entry}: {typed}");
-            assert_eq!(
-                accepted_line(&sushline),
-                Some(expected.to_string()),
-                "{entry}: {typed}: {sushline}"
-            );
-        }
-        // Interactive failure hooks differ; use history -p's status and error.
-        for typed in failures {
-            let (stdout, stderr) = run_bash_history_expand_failure(typed, &history);
-            assert!(stdout.is_empty(), "{entry}: {typed}: {stdout}");
-            assert!(
-                stderr.contains(&format!("{typed}: history expansion failed")),
-                "{entry}: {typed}: {stderr}"
-            );
-        }
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_expand_colon_form_caret_ranges() {
-    let inputrc = r#""\C-x\C-a": history-expand-line"#;
-    for (entry, cases, failures) in [
         (
             "cmd a b c d",
             vec![
@@ -2661,6 +2528,7 @@ fn bash_readline_and_sushline_expand_colon_form_caret_ranges() {
                 "{entry}: {typed}: {sushline}"
             );
         }
+        // Interactive failure hooks differ; use history -p's status and error.
         for typed in failures {
             let (stdout, stderr) = run_bash_history_expand_failure(typed, &history);
             assert!(stdout.is_empty(), "{entry}: {typed}: {stdout}");
@@ -2781,60 +2649,44 @@ fn bash_readline_and_sushline_expand_prefixed_paths_with_punctuation() {
 }
 
 #[test]
-fn bash_readline_and_sushline_terminate_event_prefix_on_metacharacters() {
-    // GNU ends a `!string` prefix on shell metacharacters: the event
-    // expands and the metacharacter with the rest stays literal. This uses
-    // the real-prompt Bash path because `history -p` scans `;` into the
-    // prefix while the prompt path terminates on it.
+fn bash_readline_and_sushline_expand_event_prefix_and_omitted_needle() {
+    // GNU ends a `!string` prefix on shell metacharacters, and without a
+    // closing `?` it scans the needle to the end of the line. The real-prompt
+    // path covers both because `history -p` scans `;` into the prefix.
     let inputrc = r#""\C-x\C-a": history-expand-line"#;
-    let history = ["foo wrong"];
-
-    for (typed, expected) in [
-        ("!foo;bar", "foo wrong;bar"),
-        ("!foo&bar", "foo wrong&bar"),
-        ("!foo|bar", "foo wrong|bar"),
-        ("!foo<in", "foo wrong<in"),
-        ("!foo>out", "foo wrong>out"),
-        ("!foo(bar", "foo wrong(bar"),
-        ("!foo)bar", "foo wrong)bar"),
+    for (history, typed, expected) in [
+        (&["foo wrong"][..], "!foo;bar", "foo wrong;bar"),
+        (&["foo wrong"][..], "!foo&bar", "foo wrong&bar"),
+        (&["foo wrong"][..], "!foo|bar", "foo wrong|bar"),
+        (&["foo wrong"][..], "!foo<in", "foo wrong<in"),
+        (&["foo wrong"][..], "!foo>out", "foo wrong>out"),
+        (&["foo wrong"][..], "!foo(bar", "foo wrong(bar"),
+        (&["foo wrong"][..], "!foo)bar", "foo wrong)bar"),
+        (
+            &["alpha beta", "gamma delta here", "/usr/local/bin/tool arg"][..],
+            "!?delta here",
+            "gamma delta here",
+        ),
+        (
+            &["alpha beta", "gamma delta here", "/usr/local/bin/tool arg"][..],
+            "!?delta? here",
+            "gamma delta here here",
+        ),
+        (
+            &["alpha beta", "gamma delta here", "/usr/local/bin/tool arg"][..],
+            "!?delta:p",
+            "!?delta:p",
+        ),
+        (
+            &["alpha beta", "gamma delta here", "/usr/local/bin/tool arg"][..],
+            "!?arg1 qux",
+            "!?arg1 qux",
+        ),
     ] {
         let keys = format!("{typed}\x18\x01\r");
-        let bash = run_bash_prompt_with_history(keys.as_bytes(), inputrc, &history);
+        let bash = run_bash_prompt_with_history(keys.as_bytes(), inputrc, history);
         let sushline =
-            run_sushline_harness_with_inputrc_and_history(keys.as_bytes(), inputrc, &history);
-
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{typed}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{typed}: bash={bash}\nsushline={sushline}"
-        );
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_scan_omitted_question_needle_to_end_of_line() {
-    // Without a closing `?`, GNU scans the needle to the end of the line,
-    // so a trailing space or `:p` belongs to the needle instead of staying
-    // literal or applying as a modifier. The real-prompt path also covers
-    // the failing expansions, which leave the line unchanged on both sides.
-    let inputrc = r#""\C-x\C-a": history-expand-line"#;
-    let history = ["alpha beta", "gamma delta here", "/usr/local/bin/tool arg"];
-
-    for (typed, expected) in [
-        ("!?delta here", "gamma delta here"),
-        ("!?delta? here", "gamma delta here here"),
-        ("!?delta:p", "!?delta:p"),
-        ("!?arg1 qux", "!?arg1 qux"),
-    ] {
-        let keys = format!("{typed}\x18\x01\r");
-        let bash = run_bash_prompt_with_history(keys.as_bytes(), inputrc, &history);
-        let sushline =
-            run_sushline_harness_with_inputrc_and_history(keys.as_bytes(), inputrc, &history);
+            run_sushline_harness_with_inputrc_and_history(keys.as_bytes(), inputrc, history);
 
         assert_eq!(
             accepted_line(&bash),
@@ -3746,7 +3598,7 @@ fn bash_readline_and_sushline_yank_last_arg_repeats_same_history_cycle() {
 }
 
 #[test]
-fn bash_and_sushline_insert_last_argument_alias_repeats_and_resets_like_bash() {
+fn bash_and_sushline_insert_last_argument_matches_like_bash() {
     let inputrc = "\"\\C-o\": insert-last-argument";
     for (desc, history, keys, expected, bells) in [
         (
@@ -3777,24 +3629,6 @@ fn bash_and_sushline_insert_last_argument_alias_repeats_and_resets_like_bash() {
             "betabeta",
             0,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output),
-                Some(expected.to_string()),
-                "{desc}: {editor}: {output}"
-            );
-            assert_eq!(bell_count(output), bells, "{desc}: {editor}: {output}");
-        }
-    }
-}
-
-#[test]
-fn bash_and_sushline_repeated_yank_keeps_word_number_with_numeric_prefix() {
-    let inputrc = "\"\\C-o\": insert-last-argument";
-    for (desc, history, keys, expected, bells) in [
         (
             "repeat_with_one",
             &["cmd one two", "cmd alpha beta"][..],
@@ -4261,81 +4095,93 @@ fn bash_readline_and_sushline_forward_isearch_starts_from_cursor() {
 }
 
 #[test]
-fn failed_history_navigation_search_rings_bell_like_bash() {
+fn history_navigation_search_bell_matches_like_bash() {
     if !c_utf8_locale_available() {
         return;
     }
 
-    // Failed prefix/substring navigation rings once in the tested Bash 5.3
-    // PTY fixtures; this is runtime observation, not GNU source proof.
+    // Failed prefix/substring navigation rings once while successful
+    // ignore-case navigation stays silent in the tested Bash 5.3 PTY
+    // fixtures. Runtime observation, not GNU source proof.
     let locale_env = [("LC_ALL", "C.UTF-8")];
-    for command in [
-        "history-search-backward",
-        "history-substring-search-backward",
+    for (desc, prefix, expected_back, expected_fwd, bells) in [
+        ("miss", "", "alpha", "alpha", 1),
+        (
+            "hit",
+            "set search-ignore-case on\n",
+            "ALPHA old",
+            "ALPHA new",
+            0,
+        ),
     ] {
-        let inputrc = format!("\"\\C-o\": {command}");
-        let history = ["ALPHA old"];
-        let mut keys = b"alpha".to_vec();
-        keys.extend_from_slice(b"\x0f\r");
-        let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        let sushline = run_sushline_harness_with_inputrc_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        assert_eq!(
-            accepted_line(&bash),
-            Some("alpha".to_string()),
-            "{command}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 1, "{command}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{command}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 1, "{command}: {sushline}");
-    }
+        for command in [
+            "history-search-backward",
+            "history-substring-search-backward",
+        ] {
+            let inputrc = format!("{prefix}\"\\C-o\": {command}");
+            let history = ["ALPHA old"];
+            let mut keys = b"alpha".to_vec();
+            keys.extend_from_slice(b"\x0f\r");
+            let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
+                &keys,
+                &inputrc,
+                &history,
+                &locale_env,
+            );
+            let sushline = run_sushline_harness_with_inputrc_and_history_and_env(
+                &keys,
+                &inputrc,
+                &history,
+                &locale_env,
+            );
+            assert_eq!(
+                accepted_line(&bash),
+                Some(expected_back.to_string()),
+                "{desc}/{command}: {bash}"
+            );
+            assert_eq!(bell_count(&bash), bells, "{desc}/{command}: {bash}");
+            assert_eq!(
+                accepted_line(&sushline),
+                accepted_line(&bash),
+                "{desc}/{command}: bash={bash}\nsushline={sushline}"
+            );
+            assert_eq!(bell_count(&sushline), bells, "{desc}/{command}: {sushline}");
+        }
 
-    for (binding, command, key) in [
-        ("\"\\C-^\"", "history-search-forward", 0x1eu8),
-        ("\"\\C-o\"", "history-substring-search-forward", 0x0fu8),
-    ] {
-        let inputrc = format!("{binding}: {command}");
-        let history = ["alpha old", "ALPHA new"];
-        let mut keys = b"\x10\x10\x01\x0balpha".to_vec();
-        keys.push(key);
-        keys.push(b'\r');
-        let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        let sushline = run_sushline_harness_with_inputrc_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        assert_eq!(
-            accepted_line(&bash),
-            Some("alpha".to_string()),
-            "{command}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 1, "{command}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{command}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 1, "{command}: {sushline}");
+        for (binding, command, key) in [
+            ("\"\\C-^\"", "history-search-forward", 0x1eu8),
+            ("\"\\C-o\"", "history-substring-search-forward", 0x0fu8),
+        ] {
+            let inputrc = format!("{prefix}{binding}: {command}");
+            let history = ["alpha old", "ALPHA new"];
+            let mut keys = b"\x10\x10\x01\x0balpha".to_vec();
+            keys.push(key);
+            keys.push(b'\r');
+            let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
+                &keys,
+                &inputrc,
+                &history,
+                &locale_env,
+            );
+            let sushline = run_sushline_harness_with_inputrc_and_history_and_env(
+                &keys,
+                &inputrc,
+                &history,
+                &locale_env,
+            );
+            assert_eq!(
+                accepted_line(&bash),
+                Some(expected_fwd.to_string()),
+                "{desc}/{command}: {bash}"
+            );
+            assert_eq!(bell_count(&bash), bells, "{desc}/{command}: {bash}");
+            assert_eq!(
+                accepted_line(&sushline),
+                accepted_line(&bash),
+                "{desc}/{command}: bash={bash}\nsushline={sushline}"
+            );
+            assert_eq!(bell_count(&sushline), bells, "{desc}/{command}: {sushline}");
+        }
     }
 }
 
@@ -4393,86 +4239,6 @@ fn empty_history_substring_search_matches_like_bash() {
             "{desc}: bash={bash}\nsushline={sushline}"
         );
         assert_eq!(bell_count(&sushline), bells, "{desc}: {sushline}");
-    }
-}
-
-#[test]
-fn successful_history_navigation_search_stays_silent_like_bash() {
-    if !c_utf8_locale_available() {
-        return;
-    }
-
-    // Successful prefix/substring navigation stays silent in the tested Bash
-    // 5.3 PTY fixtures; this guards the failure bell without over-ringing.
-    // Runtime observation, not GNU source proof.
-    let locale_env = [("LC_ALL", "C.UTF-8")];
-    for command in [
-        "history-search-backward",
-        "history-substring-search-backward",
-    ] {
-        let inputrc = format!("set search-ignore-case on\n\"\\C-o\": {command}");
-        let history = ["ALPHA old"];
-        let mut keys = b"alpha".to_vec();
-        keys.extend_from_slice(b"\x0f\r");
-        let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        let sushline = run_sushline_harness_with_inputrc_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        assert_eq!(
-            accepted_line(&bash),
-            Some("ALPHA old".to_string()),
-            "{command}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{command}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{command}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "{command}: {sushline}");
-    }
-
-    for (binding, command, key) in [
-        ("\"\\C-^\"", "history-search-forward", 0x1eu8),
-        ("\"\\C-o\"", "history-substring-search-forward", 0x0fu8),
-    ] {
-        let inputrc = format!("set search-ignore-case on\n{binding}: {command}");
-        let history = ["alpha old", "ALPHA new"];
-        let mut keys = b"\x10\x10\x01\x0balpha".to_vec();
-        keys.push(key);
-        keys.push(b'\r');
-        let bash = run_bash_readline_with_inputrc_file_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        let sushline = run_sushline_harness_with_inputrc_and_history_and_env(
-            &keys,
-            &inputrc,
-            &history,
-            &locale_env,
-        );
-        assert_eq!(
-            accepted_line(&bash),
-            Some("ALPHA new".to_string()),
-            "{command}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{command}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{command}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "{command}: {sushline}");
     }
 }
 
@@ -4556,122 +4322,87 @@ fn history_navigation_search_uses_text_before_cursor_like_bash() {
 }
 
 #[test]
-fn history_navigation_search_honors_numeric_argument_like_bash() {
-    // A numeric argument repeats prefix/substring navigation in the tested
-    // Bash 5.3 PTY fixtures. Runtime observation, not GNU source proof.
-    for (desc, inputrc, keys, history, expected) in [
+fn history_navigation_search_counts_and_out_of_range_match_like_bash() {
+    // Numeric arguments repeat prefix/substring navigation, excessive counts
+    // stop at the oldest/newest match without ringing, negative counts run
+    // the opposite direction, zero counts are silent no-ops, and out-of-range
+    // fetch-history numbers fetch the first entry in the tested Bash 5.3 PTY
+    // fixtures. Runtime observation, not GNU source proof.
+    for (desc, inputrc, keys, history, expected, bells) in [
         (
-            "back_prefix",
+            "honors/back_prefix",
             "\"\\C-o\": history-search-backward",
             b"alpha\x1b2\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha two",
+            0,
         ),
         (
-            "back_substring",
+            "honors/back_substring",
             "\"\\C-o\": history-substring-search-backward",
             b"alpha\x1b2\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha two",
+            0,
         ),
         (
-            "fwd_prefix",
+            "honors/fwd_prefix",
             "\"\\C-^\": history-search-forward",
             b"\x10\x10\x10\x01\x0balpha\x1b2\x1e\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha three",
+            0,
         ),
         (
-            "fwd_substring",
+            "honors/fwd_substring",
             "\"\\C-o\": history-substring-search-forward",
             b"\x10\x10\x10\x01\x0balpha\x1b2\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha three",
+            0,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "{desc}: {sushline}");
-    }
-}
-
-#[test]
-fn history_navigation_search_excessive_count_stays_silent_like_bash() {
-    // An excessive count stops at the oldest/newest match without ringing in
-    // the tested Bash 5.3 PTY fixtures; only a total miss rings.
-    // Runtime observation, not GNU source proof.
-    for (desc, inputrc, keys, history, expected) in [
         (
-            "back_excess",
+            "excessive/back_excess",
             "\"\\C-o\": history-search-backward",
             b"alpha\x1b5\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha one",
+            0,
         ),
         (
-            "back_partial",
+            "excessive/back_partial",
             "\"\\C-o\": history-search-backward",
             b"alpha\x1b2\x0f\r".as_slice(),
             &["alpha one", "beta"][..],
             "alpha one",
+            0,
         ),
         (
-            "fwd_excess",
+            "excessive/fwd_excess",
             "\"\\C-^\": history-search-forward",
             b"\x10\x10\x10\x01\x0balpha\x1b5\x1e\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha three",
+            0,
         ),
         (
-            "back_substring_excess",
+            "excessive/back_substring_excess",
             "\"\\C-o\": history-substring-search-backward",
             b"alpha\x1b5\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha one",
+            0,
         ),
         (
-            "fwd_substring_excess",
+            "excessive/fwd_substring_excess",
             "\"\\C-o\": history-substring-search-forward",
             b"\x10\x10\x10\x01\x0balpha\x1b5\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha three",
+            0,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "{desc}: {sushline}");
-    }
-}
-
-#[test]
-fn history_navigation_search_negative_count_reverses_direction_like_bash() {
-    // A negative count runs the opposite direction's search in the tested
-    // Bash 5.3 PTY fixtures. Runtime observation, not GNU source proof.
-    for (desc, inputrc, keys, history, expected, bells) in [
         (
-            "back_prefix_neg1_from_oldest_finds_newer",
+            "negative/back_prefix_neg1_from_oldest_finds_newer",
             "\"\\C-o\": history-search-backward",
             b"\x10\x10\x10\x01\x0balpha\x1b-1\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
@@ -4679,7 +4410,7 @@ fn history_navigation_search_negative_count_reverses_direction_like_bash() {
             0,
         ),
         (
-            "back_prefix_neg2_from_end_bells",
+            "negative/back_prefix_neg2_from_end_bells",
             "\"\\C-o\": history-search-backward",
             b"alpha\x1b-2\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
@@ -4687,7 +4418,7 @@ fn history_navigation_search_negative_count_reverses_direction_like_bash() {
             1,
         ),
         (
-            "back_substring_neg1_from_oldest_finds_newer",
+            "negative/back_substring_neg1_from_oldest_finds_newer",
             "\"\\C-o\": history-substring-search-backward",
             b"\x10\x10\x10\x01\x0balpha\x1b-1\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
@@ -4695,7 +4426,7 @@ fn history_navigation_search_negative_count_reverses_direction_like_bash() {
             0,
         ),
         (
-            "back_substring_neg2_from_end_bells",
+            "negative/back_substring_neg2_from_end_bells",
             "\"\\C-o\": history-substring-search-backward",
             b"alpha\x1b-2\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
@@ -4703,7 +4434,7 @@ fn history_navigation_search_negative_count_reverses_direction_like_bash() {
             1,
         ),
         (
-            "fwd_prefix_neg1_from_end_finds_newer",
+            "negative/fwd_prefix_neg1_from_end_finds_newer",
             "\"\\C-^\": history-search-forward",
             b"alpha\x1b-1\x1e\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
@@ -4711,11 +4442,75 @@ fn history_navigation_search_negative_count_reverses_direction_like_bash() {
             0,
         ),
         (
-            "fwd_substring_neg1_from_end_finds_newer",
+            "negative/fwd_substring_neg1_from_end_finds_newer",
             "\"\\C-o\": history-substring-search-forward",
             b"alpha\x1b-1\x0f\r".as_slice(),
             &["alpha one", "alpha two", "alpha three"][..],
             "alpha three",
+            0,
+        ),
+        (
+            "zero/back_prefix",
+            "\"\\C-o\": history-search-backward",
+            b"alpha\x1b0\x0f\r".as_slice(),
+            &["alpha one", "beta"][..],
+            "alpha",
+            0,
+        ),
+        (
+            "zero/back_substring",
+            "\"\\C-o\": history-substring-search-backward",
+            b"alpha\x1b0\x0f\r".as_slice(),
+            &["alpha one", "beta"][..],
+            "alpha",
+            0,
+        ),
+        (
+            "zero/fwd_prefix",
+            "\"\\C-^\": history-search-forward",
+            b"\x10\x10\x01\x0balpha\x1b0\x1e\r".as_slice(),
+            &["alpha one", "beta"][..],
+            "alpha",
+            0,
+        ),
+        (
+            "zero/fwd_substring",
+            "\"\\C-o\": history-substring-search-forward",
+            b"\x10\x10\x01\x0balpha\x1b0\x0f\r".as_slice(),
+            &["alpha one", "beta"][..],
+            "alpha",
+            0,
+        ),
+        (
+            "fetch/arg0",
+            "\"\\C-o\": fetch-history",
+            b"\x1b0\x0f\r".as_slice(),
+            &["one", "two", "three"][..],
+            "one",
+            0,
+        ),
+        (
+            "fetch/arg4",
+            "\"\\C-o\": fetch-history",
+            b"\x1b4\x0f\r".as_slice(),
+            &["one", "two", "three"][..],
+            "one",
+            0,
+        ),
+        (
+            "fetch/arg6",
+            "\"\\C-o\": fetch-history",
+            b"\x1b6\x0f\r".as_slice(),
+            &["one", "two", "three"][..],
+            "one",
+            0,
+        ),
+        (
+            "fetch/empty",
+            "\"\\C-o\": fetch-history",
+            b"\x1b1\x0f\r".as_slice(),
+            &[][..],
+            "",
             0,
         ),
     ] {
@@ -4733,105 +4528,6 @@ fn history_navigation_search_negative_count_reverses_direction_like_bash() {
             "{desc}: bash={bash}\nsushline={sushline}"
         );
         assert_eq!(bell_count(&sushline), bells, "{desc}: {sushline}");
-    }
-}
-
-#[test]
-fn history_navigation_search_zero_count_is_silent_noop_like_bash() {
-    // A zero count leaves the line unchanged without ringing in the tested
-    // Bash 5.3 PTY fixtures. Runtime observation, not GNU source proof.
-    for (desc, inputrc, keys, history) in [
-        (
-            "back_prefix",
-            "\"\\C-o\": history-search-backward",
-            b"alpha\x1b0\x0f\r".as_slice(),
-            &["alpha one", "beta"][..],
-        ),
-        (
-            "back_substring",
-            "\"\\C-o\": history-substring-search-backward",
-            b"alpha\x1b0\x0f\r".as_slice(),
-            &["alpha one", "beta"][..],
-        ),
-        (
-            "fwd_prefix",
-            "\"\\C-^\": history-search-forward",
-            b"\x10\x10\x01\x0balpha\x1b0\x1e\r".as_slice(),
-            &["alpha one", "beta"][..],
-        ),
-        (
-            "fwd_substring",
-            "\"\\C-o\": history-substring-search-forward",
-            b"\x10\x10\x01\x0balpha\x1b0\x0f\r".as_slice(),
-            &["alpha one", "beta"][..],
-        ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
-        assert_eq!(
-            accepted_line(&bash),
-            Some("alpha".to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "{desc}: {sushline}");
-    }
-}
-
-#[test]
-fn fetch_history_out_of_range_fetches_first_entry_like_bash() {
-    // An out-of-range fetch-history number (including 0) fetches the first
-    // entry silently in the tested Bash 5.3 PTY fixtures; an empty history
-    // stays put. Runtime observation, not GNU source proof.
-    for (desc, inputrc, keys, history, expected) in [
-        (
-            "arg0",
-            "\"\\C-o\": fetch-history",
-            b"\x1b0\x0f\r".as_slice(),
-            &["one", "two", "three"][..],
-            "one",
-        ),
-        (
-            "arg4",
-            "\"\\C-o\": fetch-history",
-            b"\x1b4\x0f\r".as_slice(),
-            &["one", "two", "three"][..],
-            "one",
-        ),
-        (
-            "arg6",
-            "\"\\C-o\": fetch-history",
-            b"\x1b6\x0f\r".as_slice(),
-            &["one", "two", "three"][..],
-            "one",
-        ),
-        (
-            "empty",
-            "\"\\C-o\": fetch-history",
-            b"\x1b1\x0f\r".as_slice(),
-            &[][..],
-            "",
-        ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "{desc}: {sushline}");
     }
 }
 

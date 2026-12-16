@@ -656,178 +656,58 @@ fn history_import_cursor_matches_pinned_gnu_cases() {
 }
 
 #[test]
-fn forward_history_search_includes_current_position() {
-    // Like GNU `history_search`, the positioned entry is included in both
-    // directions; repeat commands step past it at their own call sites.
-    let mut h = History::new();
-    h.push("needle one");
-    h.push("needle two");
-    h.set_pos(0);
-
-    let found = h
-        .history_search_bytes(b"needle", HistoryDirection::Next)
-        .expect("next match");
-    assert_eq!(found.entry_index, 0);
-    assert_eq!(found.line_bytes, b"needle one");
-}
-
-#[test]
-fn history_search_offsets_match_pinned_single_entry_fixture() {
-    // Mirrors history-search-offset.sh's primary/fresh-replica GNU 8.3 fixture.
-    let mut h = History::new();
-    let line = b"echo alpha-first alpha-last";
-    h.push_bytes(line.to_vec());
-    assert_eq!(h.len(), 1);
-    assert_eq!(line.len(), 27);
-
-    for (direction, offset) in [
-        (HistoryDirection::Previous, 17),
-        (HistoryDirection::Next, 5),
-    ] {
-        assert!(h.set_pos(0));
-        assert_eq!(h.where_history(), 0);
-        let found = h.history_search_bytes(b"alpha", direction).expect("match");
-        assert_eq!(found.byte_offset, offset);
-        assert_eq!(found.entry_index, 0);
-        assert_eq!(found.line_bytes, line);
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.current_history().unwrap().line_bytes, line);
+fn single_entry_history_search_matches_pinned_fixtures() {
+    // Pinned GNU 8.3 `history_search` rows: forward finds first, backward finds last.
+    use HistoryDirection::{Next as N, Previous as P};
+    let a1: &[&str] = &["echo alpha-first alpha-last"];
+    let u1: &[&str] = &["\u{03bb} alpha \u{03bb} alpha"];
+    assert_eq!((a1[0].len(), u1[0].len()), (27, 17));
+    let n2: &[&str] = &["needle one", "needle two"];
+    let p2: &[&str] = &["echo alpha-first alpha-last", "echo second"];
+    let cases: [(_, _, _, &[u8], _, _); 17] = [
+        ("alpha prev", a1, Some(0), b"alpha", P, Some((0, 17))),
+        ("alpha next", a1, Some(0), b"alpha", N, Some((0, 5))),
+        ("utf8 prev", u1, Some(0), b"alpha", P, Some((0, 12))),
+        ("utf8 next", u1, Some(0), b"alpha", N, Some((0, 3))),
+        ("missing prev", a1, Some(0), b"missing", P, None),
+        ("missing next", a1, Some(0), b"missing", N, None),
+        ("case prev", a1, Some(0), b"ALPHA", P, None),
+        ("case next", a1, Some(0), b"ALPHA", N, None),
+        ("empty prev", a1, Some(0), b"", P, None),
+        ("empty next", a1, Some(0), b"", N, None),
+        ("nul prev", a1, Some(0), b"alpha\0suffix", P, None),
+        ("nul next", a1, Some(0), b"alpha\0suffix", N, None),
+        ("needle next", n2, Some(0), b"needle", N, Some((0, 0))),
+        ("pos end prev", p2, None, b"alpha", P, Some((0, 17))),
+        ("pos next", p2, Some(0), b"alpha", N, Some((0, 5))),
+        ("pos ahead", p2, Some(1), b"second", N, Some((1, 5))),
+        ("pos prev", p2, Some(0), b"alpha", P, Some((0, 17))),
+    ];
+    for (name, entries, pos, query, dir, expected) in cases {
+        let mut h = History::new();
+        for entry in entries {
+            h.push(*entry);
+        }
+        assert_eq!(h.len(), entries.len(), "{name}");
+        if let Some(target) = pos {
+            assert!(h.set_pos(target), "{name}");
+            assert_eq!(h.where_history(), target, "{name}");
+        }
+        match h.history_search_bytes(query, dir) {
+            Some(found) => {
+                let (index, offset) = expected.expect("{name}");
+                assert_eq!(found.entry_index, index, "{name}");
+                assert_eq!(found.byte_offset, offset, "{name}");
+                assert_eq!(found.line_bytes, entries[index].as_bytes(), "{name}");
+            }
+            None => assert_eq!(expected, None, "{name}"),
+        }
+        if entries.len() == 1 {
+            assert_eq!(h.where_history(), 0, "{name}");
+            let cur = h.current_history().unwrap();
+            assert_eq!(cur.line_bytes, entries[0].as_bytes(), "{name}");
+        }
     }
-}
-
-#[test]
-fn failed_nonempty_history_search_matches_pinned_single_entry_fixture() {
-    // GNU 8.3 returns -1 in both directions and preserves this cursor and entry.
-    let mut h = History::new();
-    let line = b"echo alpha-first alpha-last";
-    h.push_bytes(line.to_vec());
-    assert_eq!(h.len(), 1);
-    assert_eq!(line.len(), 27);
-
-    for direction in [HistoryDirection::Previous, HistoryDirection::Next] {
-        assert!(h.set_pos(0));
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.history_search_bytes(b"missing", direction), None);
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.current_history().unwrap().line_bytes, line);
-    }
-}
-
-#[test]
-fn history_search_is_case_sensitive_in_pinned_single_entry_fixture() {
-    // GNU 8.3 does not match uppercase ALPHA against lowercase history text.
-    let mut h = History::new();
-    let line = b"echo alpha-first alpha-last";
-    h.push_bytes(line.to_vec());
-
-    for direction in [HistoryDirection::Previous, HistoryDirection::Next] {
-        assert!(h.set_pos(0));
-        assert_eq!(h.history_search_bytes(b"ALPHA", direction), None);
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.current_history().unwrap().line_bytes, line);
-    }
-}
-
-#[test]
-fn history_search_offsets_match_pinned_utf8_single_entry_fixture() {
-    // Mirrors history-search-offset.sh's primary/fresh-replica GNU 8.3 fixture.
-    let mut h = History::new();
-    let line = b"\xce\xbb alpha \xce\xbb alpha";
-    h.push_bytes(line.to_vec());
-    assert_eq!(h.len(), 1);
-    assert_eq!(line.len(), 17);
-
-    for (direction, offset) in [
-        (HistoryDirection::Previous, 12),
-        (HistoryDirection::Next, 3),
-    ] {
-        assert!(h.set_pos(0));
-        assert_eq!(h.where_history(), 0);
-        let found = h.history_search_bytes(b"alpha", direction).expect("match");
-        assert_eq!(found.byte_offset, offset);
-        assert_eq!(found.entry_index, 0);
-        assert_eq!(found.line_bytes, line);
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.current_history().unwrap().line_bytes, line);
-    }
-}
-
-#[test]
-fn empty_history_search_matches_pinned_single_entry_fixture() {
-    // GNU 8.3 returns -1 in both directions for this positioned-entry fixture.
-    let mut h = History::new();
-    let line = b"echo alpha-first alpha-last";
-    h.push_bytes(line.to_vec());
-    assert_eq!(h.len(), 1);
-    assert_eq!(line.len(), 27);
-
-    for direction in [HistoryDirection::Previous, HistoryDirection::Next] {
-        assert!(h.set_pos(0));
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.history_search_bytes(b"", direction), None);
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.current_history().unwrap().line_bytes, line);
-    }
-}
-
-#[test]
-fn history_search_nul_query_uses_full_byte_slice_in_single_entry_fixture() {
-    // Rust byte-slice behavior, not the GNU C-string result in the NUL-query probe.
-    let mut h = History::new();
-    let line = b"echo alpha-first alpha-last";
-    h.push_bytes(line.to_vec());
-    assert_eq!(h.len(), 1);
-    assert_eq!(line.len(), 27);
-
-    for direction in [HistoryDirection::Previous, HistoryDirection::Next] {
-        assert!(h.set_pos(0));
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.history_search_bytes(b"alpha\0suffix", direction), None);
-        assert_eq!(h.where_history(), 0);
-        assert_eq!(h.current_history().unwrap().line_bytes, line);
-    }
-}
-
-#[test]
-fn history_search_includes_positioned_entry_with_directional_offsets() {
-    // GNU `history_search` fixtures: the positioned entry is included in
-    // both directions, forward offsets are the first occurrence, and
-    // backward offsets are the last occurrence in the line.
-    let mut h = History::new();
-    h.push("echo alpha-first alpha-last");
-    h.push("echo second");
-
-    // End position 2, backward alpha: entry 0, last-occurrence offset 17.
-    let backward = h
-        .history_search_bytes(b"alpha", HistoryDirection::Previous)
-        .expect("backward match");
-    assert_eq!(backward.entry_index, 0);
-    assert_eq!(backward.byte_offset, 17);
-    assert_eq!(backward.line_bytes, b"echo alpha-first alpha-last");
-
-    // Position 0, forward alpha: entry 0, first-occurrence offset 5.
-    h.set_pos(0);
-    let forward = h
-        .history_search_bytes(b"alpha", HistoryDirection::Next)
-        .expect("forward match");
-    assert_eq!(forward.entry_index, 0);
-    assert_eq!(forward.byte_offset, 5);
-
-    // Position 1, forward second: entry 1, offset 5.
-    h.set_pos(1);
-    let ahead = h
-        .history_search_bytes(b"second", HistoryDirection::Next)
-        .expect("forward match");
-    assert_eq!(ahead.entry_index, 1);
-    assert_eq!(ahead.byte_offset, 5);
-
-    // Position 0, backward alpha: entry 0, last-occurrence offset 17.
-    h.set_pos(0);
-    let behind = h
-        .history_search_bytes(b"alpha", HistoryDirection::Previous)
-        .expect("backward match");
-    assert_eq!(behind.entry_index, 0);
-    assert_eq!(behind.byte_offset, 17);
 }
 
 #[test]

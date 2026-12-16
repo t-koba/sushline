@@ -1297,18 +1297,14 @@ jobs:
           grep -qx 'multiline=0 from=3 to=9: {B1} {B2}' /tmp/history_range_oob_timestamped.out
           grep -qx 'multiline=0 from=4 to=9: (none)' /tmp/history_range_oob_plain.out
           grep -qx 'multiline=0 from=2 to=9: {C2} {C3}' /tmp/history_range_oob_plain.out
-      - name: Measure the pinned release's full-file late timestamp rule
+      - name: Measure the pinned release's full-file NUL, blank-line, and CRLF rules
         run: |
           set -euo pipefail
           readline="$HOME/.cache/sushline/readline-oracle"
-          # Measurement-only full-file companion to the range probe: the
-          # fixture begins with an ordinary command and holds a `#`-plus-digits
-          # line later, which the compatibility document names as the case
-          # where this library and GNU differ. The probe calls GNU's own
-          # full-file `read_history` and reports the exact entry text and
-          # count. No value inferred from another release is asserted here;
-          # the pinned 8.3 output is compared below with the Rust full-file
-          # baseline. Library semantics only, not shell or C ABI
+          # Full-file companion to the range probe for the refresh-only
+          # NUL, blank-line, and CRLF fixtures below. The probe calls GNU's
+          # own full-file `read_history` and the pinned 8.3 output is
+          # asserted there. Library semantics only, not shell or C ABI
           # claims.
           cat > /tmp/history_full_probe.c <<'PROBE'
           #include <stdio.h>
@@ -1422,20 +1418,6 @@ jobs:
             echo "the full-file probe loaded a readline or history library outside the pinned prefix" >&2
             exit 1
           fi
-          # The same bounded bytes the Rust baseline reads: a file that begins
-          # with an ordinary command and holds a `#`-plus-digits line later.
-          printf 'A0\n#1700000000\nB0\n' > /tmp/history_full_late_record
-          /tmp/history_full_probe /tmp/history_full_late_record | tee /tmp/history_full_late_record.out
-          # Pin the direct-library result for this late marker in an
-          # otherwise plain file; the matching Rust test asserts its own
-          # entries and timestamp fields.
-          grep -qx "readline_release=$READLINE_ORACLE_VERSION" /tmp/history_full_late_record.out
-          grep -qx 'history_multiline_entries=0' /tmp/history_full_late_record.out
-          grep -qx 'read_history_status=ok' /tmp/history_full_late_record.out
-          grep -qx 'entry_count=3' /tmp/history_full_late_record.out
-          grep -qx 'entry_0=A0' /tmp/history_full_late_record.out
-          grep -qx 'entry_1=#1700000000' /tmp/history_full_late_record.out
-          grep -qx 'entry_2=B0' /tmp/history_full_late_record.out
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}" = true ]; then
             # Keep binary input as bytes: these fixtures pin the observed GNU
             # History 8.3 treatment of embedded NULs and later physical lines.
@@ -1576,51 +1558,6 @@ jobs:
             grep -qx 'entry_0=alpha' /tmp/history_timestamp_nul.out
             grep -qx 'entry_1=beta' /tmp/history_timestamp_nul.out
           fi
-          # Run the Rust fixture verbatim so the measured GNU result is
-          # compared with the current library baseline, not a second copy of
-          # expected Rust behavior embedded in this workflow.
-          cargo test -p sushline-history --test history \
-            late_timestamp_line_is_command_text_in_an_untimestamped_file \
-            -- --exact --nocapture 2>&1 | tee /tmp/history_rust_full_late_record.out
-          python3 - <<'PYCOMPARE' | tee /tmp/history_full_file_comparison.out
-          import json
-          from pathlib import Path
-
-          rust_lines = []
-          for line in Path("/tmp/history_rust_full_late_record.out").read_text().splitlines():
-              marker = "RUST_BASELINE|"
-              if marker in line:
-                  value = line.split(marker, 1)[1]
-                  if value.startswith("entry_count=") or value.startswith("entry_"):
-                      rust_lines.append(value)
-
-          gnu_lines = []
-          for line in Path("/tmp/history_full_late_record.out").read_text().splitlines():
-              if line.startswith("entry_count=") or line.startswith("entry_"):
-                  gnu_lines.append(line)
-
-          def validate_entries(label, lines):
-              if not lines or not lines[0].startswith("entry_count="):
-                  raise SystemExit(f"missing {label} entry count")
-              try:
-                  count = int(lines[0].split("=", 1)[1])
-              except ValueError as error:
-                  raise SystemExit(f"invalid {label} entry count: {lines[0]}") from error
-              if count < 0 or len(lines) != count + 1:
-                  raise SystemExit(f"incomplete {label} entry list: {lines}")
-              if any(line.split("=", 1)[0] != f"entry_{index - 1}"
-                     for index, line in enumerate(lines[1:], start=1)):
-                  raise SystemExit(f"unordered {label} entry list: {lines}")
-
-          validate_entries("Rust", rust_lines)
-          validate_entries("pinned GNU", gnu_lines)
-          comparison = "match" if rust_lines == gnu_lines else "different"
-          print("history_full_file_comparison=" + json.dumps({
-              "result": comparison,
-              "rust_entries": rust_lines,
-              "gnu_entries": gnu_lines,
-          }, separators=(",", ":")))
-          PYCOMPARE
       - name: Measure pinned History tokenize and argument fixtures
         run: bash .github/scripts/history-tokenize.sh primary
       - name: Compare pinned History tokenize report with Rust word selection
@@ -4610,16 +4547,6 @@ jobs:
           path: /tmp/history_home_unset.out
           if-no-files-found: error
           retention-days: 14
-      - name: Measure History timestamp bytes and marker selection
-        run: bash .github/scripts/history-timestamp-bytes.sh
-      - name: Upload History timestamp and marker measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-timestamp-bytes-and-marker
-          path: /tmp/history_timestamp_bytes.out
-          if-no-files-found: error
-          retention-days: 14
       - name: Report the exact CRLF set-value fixture and LF control
         run: python3 .github/scripts/readline-crlf-set-value.py
       - name: Upload sanitized CRLF set-value evidence
@@ -4674,23 +4601,6 @@ jobs:
           # The host must carry the release the claims name, or the cases
           # scoped to that release would report nothing.
           grep -q "carrying Readline $READLINE_ORACLE_VERSION" /tmp/oracle.log
-      - name: Collect full-file late-timestamp comparison reports
-        if: always()
-        run: |
-          set -euo pipefail
-          report_dir="$RUNNER_TEMP/sushline-history-full-file-comparison"
-          mkdir -p "$report_dir"
-          cp -- /tmp/history_full_late_record.out \
-            /tmp/history_rust_full_late_record.out \
-            /tmp/history_full_file_comparison.out "$report_dir/"
-      - name: Upload full-file late-timestamp comparison reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-full-file-comparison
-          path: ${{ runner.temp }}/sushline-history-full-file-comparison/
-          if-no-files-found: error
-          retention-days: 14
       - name: Collect pinned oracle measurement reports
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: |

@@ -1,3 +1,4 @@
+#![allow(unused_variables)] // `dir` from tmp_history_path() is an RAII guard; only `path` is read.
 use std::fs;
 #[cfg(unix)]
 use std::num::NonZeroUsize;
@@ -20,6 +21,35 @@ fn write_options_with_hops(hops: usize) -> HistoryWriteOptions {
     let mut options = HistoryWriteOptions::default();
     options.maximum_symlink_hops = NonZeroUsize::new(hops).unwrap();
     options
+}
+
+fn tmp_history_path() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history");
+    (dir, path)
+}
+
+fn per_line_opts() -> HistoryReadOptions {
+    HistoryReadOptions {
+        multiline: HistoryMultiline::PerLine,
+        ..Default::default()
+    }
+}
+
+fn joined_opts() -> HistoryReadOptions {
+    HistoryReadOptions {
+        multiline: HistoryMultiline::Joined,
+        write_timestamps: true,
+        ..Default::default()
+    }
+}
+
+fn timestamped_opts(marker: u8, write_timestamps: bool) -> HistoryReadOptions {
+    HistoryReadOptions {
+        timestamp_marker: Some(marker),
+        write_timestamps,
+        ..Default::default()
+    }
 }
 
 #[cfg(unix)]
@@ -491,8 +521,7 @@ fn append_clears_current_edit_and_preserves_import_cursor() {
         Some(Vec::new())
     );
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "imported\n").unwrap();
     let mut history = History::new();
     history.push("old");
@@ -515,8 +544,7 @@ fn history_import_cursor_matches_pinned_gnu_cases() {
     ];
     const STIFLED: &[&str] = &["file-beta", "file-gamma"];
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "file-alpha\nfile-beta\nfile-gamma\n").unwrap();
 
     // Mirror the full-read and range-read rows in the pinned GNU fixture.
@@ -1305,8 +1333,7 @@ fn forward_index_substring_search_handles_after_boundaries_without_overflow() {
 
 #[test]
 fn reads_writes_appends_and_truncates_history_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
 
     let mut h = History::new();
     h.push("one");
@@ -1531,8 +1558,7 @@ fn concurrent_history_appends_keep_whole_batches_intact_across_processes() {
 
 #[test]
 fn truncate_file_preserves_noop_bytes_and_truncates_when_needed() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let cases: &[(&[u8], usize, &[u8])] = &[
         (b"", 0, b""),
         (b"unterminated", 0, b""),
@@ -1562,8 +1588,7 @@ fn truncate_file_preserves_noop_bytes_and_truncates_when_needed() {
 
 #[test]
 fn truncate_file_streams_across_buffers_with_exact_suffixes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let mut inputs = vec![vec![b'\n'; 20_000], vec![0xff; 40_000]];
     // Put LF and CRLF boundaries on either side of the 64 KiB scan buffer,
     // including a CRLF split across buffers; retain a long non-text tail too.
@@ -1603,8 +1628,7 @@ fn truncate_file_streams_across_buffers_with_exact_suffixes() {
 
 #[test]
 fn truncate_file_scans_back_across_multiple_buffers_with_unterminated_tail() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let scan_buffer = 64 * 1024;
     let prefix = b"discarded\n";
     let tail = b"unterminated";
@@ -1646,8 +1670,7 @@ fn truncate_crlf_history_preserves_measured_gnu_bytes() {
             ],
         ),
     ];
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     for &(input, expected_by_limit) in cases {
         for (limit, &expected) in expected_by_limit.iter().enumerate() {
             fs::write(&path, input).unwrap();
@@ -1682,8 +1705,7 @@ fn appends_to_unterminated_history_file_tails() {
             ],
         ),
     ];
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let mut history = History::new();
     history.push("new1");
     history.add_time("#1700000001");
@@ -1712,8 +1734,7 @@ fn appends_to_unterminated_history_file_tails() {
 fn oversized_append_history_count_matches_pinned_fixture() {
     // GNU History 8.3 append_history(3) selects both available entries and
     // does not separate the first appended line from this unterminated tail.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"old-tail").unwrap();
 
     let mut history = History::new();
@@ -1726,8 +1747,7 @@ fn oversized_append_history_count_matches_pinned_fixture() {
 
 #[test]
 fn failed_full_write_cleans_up_sibling_tmp() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::create_dir(&path).unwrap();
 
     let mut h = History::new();
@@ -1816,8 +1836,7 @@ fn append_file_sync_data_option_defaults_off_and_writes_through() {
 
 #[test]
 fn append_new_missing_path_failure_preserves_boundary_and_timestamp_selection() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let options = HistoryAppendOptions {
         create_missing: false,
         sync_data: false,
@@ -1919,8 +1938,7 @@ fn append_file_follows_relative_symlink_to_existing_target() {
 #[cfg(unix)]
 fn full_write_creates_restrictive_file_mode_for_missing_path() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let mut h = History::new();
     h.push("two");
     h.write_file(&path).unwrap();
@@ -1955,8 +1973,7 @@ fn full_write_creates_restrictive_file_mode_for_missing_path() {
 #[cfg(unix)]
 fn full_write_preserves_restrictive_file_mode() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let mut h = History::new();
     h.push("one");
     h.write_file(&path).unwrap();
@@ -1980,8 +1997,7 @@ fn full_write_preserves_restrictive_file_mode() {
 #[cfg(unix)]
 fn full_write_resets_wider_existing_file_mode_to_owner_only() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "one\n").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     let mut h = History::new();
@@ -1999,8 +2015,7 @@ fn full_write_resets_wider_existing_file_mode_to_owner_only() {
 #[cfg(unix)]
 fn truncate_file_preserves_mode_for_noop_and_sets_owner_only_for_rewrite() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     for (limit, expected, expected_mode) in [(2, &b"A\nB\n"[..], 0o644), (1, &b"B\n"[..], 0o600)] {
         fs::write(&path, b"A\nB\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
@@ -2015,8 +2030,7 @@ fn truncate_file_preserves_mode_for_noop_and_sets_owner_only_for_rewrite() {
 
 #[test]
 fn load_file_limits_entries_and_append_new_tracks_loaded_boundary() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
 
     let mut initial = History::new();
     initial.push("one");
@@ -2058,8 +2072,7 @@ fn push_preserves_adjacent_duplicates() {
 
 #[test]
 fn history_files_write_readline_compatible_raw_multiline_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let mut h = History::new();
     h.push("printf 'one\ntwo'");
     h.write_file(&path).unwrap();
@@ -2078,8 +2091,7 @@ fn history_files_write_readline_compatible_raw_multiline_entries() {
 
 #[test]
 fn history_files_join_timestamp_delimited_multiline_and_preserve_blanks() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(
         &path,
         "#1700000000\nline one\n\nline two\n#1700000001\nnext\n",
@@ -2159,8 +2171,7 @@ fn history_files_join_timestamp_delimited_multiline_and_preserve_blanks() {
 
 #[test]
 fn history_files_group_physical_lines_by_multiline_policy() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#123\none\ntwo\n#456\nthree\nfour\n").unwrap();
 
     // Explicit PerLine keeps one entry per physical line, GNU's default
@@ -2201,8 +2212,7 @@ fn history_files_group_physical_lines_by_multiline_policy() {
 
 #[test]
 fn joined_file_import_stifles_timestamped_blocks_like_pinned_gnu() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\n").unwrap();
 
     let mut history = History::new();
@@ -2219,8 +2229,7 @@ fn joined_file_import_stifles_timestamped_blocks_like_pinned_gnu() {
 
 #[test]
 fn history_multiline_joined_joins_plain_range_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
 
     let joined =
@@ -2241,8 +2250,7 @@ fn timestamped_load_changes_only_subsequent_default_grouping() {
     // Pinned GNU s2 with wt=1: a fresh default load of a leading-stamped file
     // flips 0->1 and joins same-read; the second load with the flag set joins
     // across the whole file. wt=0 stays PerLine (pinned s3).
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"#123\none\ntwo\n#456\nthree\n").unwrap();
     let mut history = History::new();
     history.set_write_timestamps(true);
@@ -2314,14 +2322,7 @@ fn default_loads_detect_timestamped_format_and_continue_joined_plain_loads() {
     // PerLine.
     let mut per_line = History::new();
     per_line
-        .load_file_with_options(
-            &stamped,
-            None,
-            HistoryReadOptions {
-                multiline: HistoryMultiline::PerLine,
-                ..Default::default()
-            },
-        )
+        .load_file_with_options(&stamped, None, per_line_opts())
         .unwrap();
     assert_eq!(per_line.multiline_entries(), 0);
     assert_eq!(per_line.len(), 3);
@@ -2337,15 +2338,7 @@ fn default_loads_detect_timestamped_format_and_continue_joined_plain_loads() {
     // (c2) Explicit Joined stamped load with wt=1 flips the flag and joins.
     let mut joined_stamped = History::new();
     joined_stamped
-        .load_file_with_options(
-            &stamped,
-            None,
-            HistoryReadOptions {
-                multiline: HistoryMultiline::Joined,
-                write_timestamps: true,
-                ..Default::default()
-            },
-        )
+        .load_file_with_options(&stamped, None, joined_opts())
         .unwrap();
     assert_eq!(joined_stamped.multiline_entries(), 1);
     assert_eq!(joined_stamped.len(), 2);
@@ -2369,8 +2362,7 @@ fn default_loads_detect_timestamped_format_and_continue_joined_plain_loads() {
 fn explicit_per_line_skips_flip_while_joined_flips() {
     // Leading-only transition: stamped-only and leading-stamped files flip
     // when wt=1, late markers never flip, and wt=0 never flips.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"#123\n").unwrap();
     // Stamped-only flips via an explicit wt=1 range read (peek at file line 1).
     let mut history = History::read_file_range_with_options(
@@ -2388,14 +2380,7 @@ fn explicit_per_line_skips_flip_while_joined_flips() {
     fs::write(&path, b"#123\none\ntwo\n").unwrap();
     // Explicit PerLine with wt=0 never flips.
     history
-        .load_file_with_options(
-            &path,
-            Some(2),
-            HistoryReadOptions {
-                multiline: HistoryMultiline::PerLine,
-                ..Default::default()
-            },
-        )
+        .load_file_with_options(&path, Some(2), per_line_opts())
         .unwrap();
     assert_eq!(history.len(), 2);
     assert_eq!(history.multiline_entries(), 1);
@@ -2407,15 +2392,7 @@ fn explicit_per_line_skips_flip_while_joined_flips() {
     // Explicit Joined stamped load with wt=1 flips from a fresh history.
     let mut joined = History::new();
     joined
-        .load_file_with_options(
-            &path,
-            None,
-            HistoryReadOptions {
-                multiline: HistoryMultiline::Joined,
-                write_timestamps: true,
-                ..Default::default()
-            },
-        )
+        .load_file_with_options(&path, None, joined_opts())
         .unwrap();
     assert_eq!(joined.multiline_entries(), 1);
     assert_eq!(joined.entries().len(), 1);
@@ -2426,8 +2403,7 @@ fn explicit_per_line_skips_flip_while_joined_flips() {
 fn leading_transition_probe_matrix_auditor() {
     // (a) Explicit `!` wt-on Joined read of a late-stamped file stays joined
     // without flipping: the late `!123` record never triggers the transition.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"x\nz\n!123\ny\nw\n").unwrap();
     let late = History::read_file_with_options(
         &path,
@@ -2480,8 +2456,7 @@ fn leading_transition_probe_matrix_auditor() {
 
 #[test]
 fn leading_transition_forces_flip_without_forcing_grouping() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"#123\nx\ny\n").unwrap();
 
     // Explicit PerLine with wt=1 on a leading-stamped file flips yet splits.
@@ -2533,26 +2508,12 @@ fn leading_transition_forces_flip_without_forcing_grouping() {
     // Recognizer: leading `#` does not count for `Some(b'!')` (pinned s8b),
     // while leading `!` counts only for `!`.
     fs::write(&path, b"#123\nx\ny\n").unwrap();
-    let hash_under_bang = History::read_file_with_options(
-        &path,
-        HistoryReadOptions {
-            timestamp_marker: Some(b'!'),
-            write_timestamps: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let hash_under_bang =
+        History::read_file_with_options(&path, timestamped_opts(b'!', true)).unwrap();
     assert_eq!(hash_under_bang.multiline_entries(), 0);
     fs::write(&path, b"!123\nx\ny\n").unwrap();
-    let bang_under_bang = History::read_file_with_options(
-        &path,
-        HistoryReadOptions {
-            timestamp_marker: Some(b'!'),
-            write_timestamps: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let bang_under_bang =
+        History::read_file_with_options(&path, timestamped_opts(b'!', true)).unwrap();
     assert_eq!(bang_under_bang.multiline_entries(), 1);
 
     // Leading `#` counts even with stored comment 0; generated stamps stay
@@ -2570,8 +2531,7 @@ fn leading_transition_forces_flip_without_forcing_grouping() {
 
 #[test]
 fn multiline_setting_controls_plain_loads_without_detecting_late_hashes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"one\n#123\ntwo\n").unwrap();
     let mut history = History::read_file(&path).unwrap();
     assert_eq!(history.multiline_entries(), 0);
@@ -2592,8 +2552,7 @@ fn multiline_setting_controls_plain_loads_without_detecting_late_hashes() {
 fn load_file_variants_take_the_multiline_policy() {
     // Default loads with wt=1 join leading-stamped files same-read (GNU s2);
     // wt=0 stays PerLine (GNU s3).
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#123\none\ntwo\n").unwrap();
 
     let mut loaded = History::new();
@@ -2623,8 +2582,7 @@ fn load_file_variants_take_the_multiline_policy() {
 
 #[test]
 fn joined_timestamped_import_with_one_entry_cap_keeps_last_group() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"#1700000000\nA0\nA1\n#1700000001\nB0\nB1\n").unwrap();
 
     // Pinned GNU History 8.3 primary/replica retain this exact second group.
@@ -2638,8 +2596,7 @@ fn joined_timestamped_import_with_one_entry_cap_keeps_last_group() {
 
 #[test]
 fn plain_joined_full_file_import_matches_pinned_eof_fixtures() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
 
     // Pinned GNU History 8.3 primary/replica agree on both exact EOF fixtures.
     for (input, expected) in [
@@ -2658,8 +2615,7 @@ fn plain_joined_full_file_import_matches_pinned_eof_fixtures() {
 
 #[test]
 fn plain_joined_loads_selected_physical_lines_and_handles_empty_ranges() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"\nA\n\nB\n\nunterminated").unwrap();
 
     let mut loaded = History::new();
@@ -2693,8 +2649,7 @@ fn plain_joined_loads_selected_physical_lines_and_handles_empty_ranges() {
 
 #[test]
 fn history_files_preserve_non_utf8_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let mut h = History::new();
     h.push_bytes(vec![b'a', 0xff, b'\n', b'b']);
     h.write_file(&path).unwrap();
@@ -2741,8 +2696,7 @@ fn assert_generated_marker_timestamp(
 
 #[test]
 fn custom_timestamp_marker_recognizes_records_after_a_plain_first_line() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let custom = HistoryReadOptions {
         timestamp_marker: Some(b'!'),
         ..Default::default()
@@ -2906,8 +2860,7 @@ fn custom_marker_assigns_generated_timestamps_to_plain_commands() {
     // timestamp for its unmarked entry. This per-line test also exercises
     // Sushline's policy across multiple entries without claiming that this
     // exact multi-entry fixture was measured against GNU.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let custom = HistoryReadOptions {
         timestamp_marker: Some(b'!'),
         ..Default::default()
@@ -3060,8 +3013,7 @@ fn explicit_hash_marker_recognizes_records_after_a_plain_first_line() {
     // `None`/`Some(0)` readers keep the three-command result; the explicit
     // `Some(b'#')` readers below exercise full, ranged, and capped option
     // reads.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"plain-first\n#1700000000\nhash-later\n").unwrap();
 
     for options in [
@@ -3162,8 +3114,7 @@ fn history_files_preserve_embedded_nul_bytes() {
     // The pinned GNU History 8.3 direct-library fixtures truncate each tested
     // command at its first NUL, skip a leading-NUL command, and read later
     // lines. The default Rust reader preserves the raw file bytes.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
 
     std::fs::write(&path, b"one\0two\nthree\n").unwrap();
     let loaded = History::read_file(&path).unwrap();
@@ -3261,8 +3212,7 @@ fn history_files_preserve_embedded_nul_bytes() {
 
 #[test]
 fn timestamp_marker_option_applies_to_full_range_and_capped_loads() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let custom = HistoryReadOptions {
         timestamp_marker: Some(b'!'),
         ..Default::default()
@@ -3386,8 +3336,7 @@ fn timestamp_marker_option_applies_to_full_range_and_capped_loads() {
 
 #[test]
 fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let options = HistoryReadOptions {
         nul_policy: HistoryNulPolicy::TruncateAtNul,
         ..Default::default()
@@ -3471,8 +3420,7 @@ fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
 
 #[test]
 fn pinned_gnu_history_8_3_nul_eof_fixture_matches_sushline_policies() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let preserve_options = HistoryReadOptions {
         multiline: HistoryMultiline::PerLine,
         nul_policy: HistoryNulPolicy::Preserve,
@@ -3531,8 +3479,7 @@ fn pinned_gnu_history_8_3_nul_eof_fixture_matches_sushline_policies() {
 
 #[test]
 fn joined_nul_eof_inputs_match_both_sushline_policies() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let preserve_options = HistoryReadOptions {
         multiline: HistoryMultiline::Joined,
         nul_policy: HistoryNulPolicy::Preserve,
@@ -3586,8 +3533,7 @@ fn joined_nul_eof_inputs_match_both_sushline_policies() {
 
 #[test]
 fn nul_policies_apply_to_range_capped_and_joined_reads() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(
         &path,
         b"#1\0suffix\nalpha\0tail\n\0hidden\nbeta\0tail\n#2\nlast\0tail\n",
@@ -3778,8 +3724,7 @@ fn gnu_timestamp_seconds_respects_explicit_comment_marker() {
 
 #[test]
 fn history_file_entries_expose_their_timestamp_seconds() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#0\nepoch\n#1700000000\nlater\n").unwrap();
 
     let loaded = History::read_file(&path).unwrap();
@@ -3789,8 +3734,7 @@ fn history_file_entries_expose_their_timestamp_seconds() {
 
 #[test]
 fn timestamp_records_survive_a_write_and_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let mut history = History::new();
     history.push("echo one");
     assert!(history.add_time("#1700000000"));
@@ -3809,8 +3753,7 @@ fn timestamp_records_survive_a_write_and_read() {
 fn treats_digits_with_trailing_junk_as_timestamp() {
     // Explicit PerLine: the default read now joins this timestamped fixture
     // same-read (GNU s2).
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000abc\nfoo\n# not timestamp\n").unwrap();
 
     let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
@@ -3845,8 +3788,7 @@ fn treats_digits_with_trailing_junk_as_timestamp() {
 fn recognizes_timestamp_delimiters_before_utf8_decoding() {
     // Explicit PerLine: the default read now joins this timestamped fixture
     // same-read (GNU s2).
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"#123\xff\none\ntwo\n#456\nlast\n").unwrap();
 
     let loaded = History::read_file_with_multiline(&path, HistoryMultiline::PerLine).unwrap();
@@ -3903,8 +3845,7 @@ fn preserves_non_utf8_timestamp_record_bytes_like_pinned_gnu() {
     // a `#1700000000` record with a trailing `0xff` byte stamps
     // `plain-entry`. This asserts the measured read/write/reread bytes for
     // that fixture only, not general GNU equivalence for other byte values.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let fixture = b"#1700000000\xff\nplain-entry\n";
     fs::write(&path, fixture).unwrap();
 
@@ -3939,8 +3880,7 @@ fn preserves_non_utf8_timestamp_record_bytes_like_pinned_gnu() {
 
 #[test]
 fn add_time_bytes_writes_raw_timestamp_record_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let fixture = b"#1700000000\xff\nplain-entry\n";
     let mut history = History::new();
     history.push("plain-entry");
@@ -3957,8 +3897,7 @@ fn add_time_bytes_writes_raw_timestamp_record_bytes() {
 
 #[test]
 fn preserves_timestamped_history_file_records() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(
         &path,
         "#1700000000\necho one\n# not timestamp\n#1700000001\nprintf two\n",
@@ -4397,8 +4336,7 @@ fn symlinked_special_history_discards_and_preserves_link() {
 #[cfg_attr(not(unix), ignore = "requires /dev/null and symlinks")]
 fn non_regular_history_reads_error_like_gnu() {
     use std::io::ErrorKind;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "one\ntwo\n").unwrap();
 
     // Regular positive control for all four read/load paths.
@@ -4498,8 +4436,7 @@ fn truncate_non_regular_destination_errors() {
 
 #[test]
 fn reads_history_file_ranges_and_controls_timestamp_writes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000\none\n#1700000001\ntwo\nthree\n").unwrap();
 
     // The range bounds count physical command lines: "one", "two" and
@@ -4584,8 +4521,7 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
 
 #[test]
 fn finite_ranges_preserve_carriers_and_grouping_at_crlf_boundaries() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     // Blanks count toward the bound, consecutive timestamps do not, and
     // the final unterminated fragment is never a command line.
     fs::write(
@@ -4658,8 +4594,7 @@ fn finite_ranges_preserve_carriers_and_grouping_at_crlf_boundaries() {
 
 #[test]
 fn finite_timestamped_ranges_discard_carriers_but_not_block_grouping() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"#1\nold\n\n\nB\n\n#2\n#3\n\nC\n\n#4\nfragment").unwrap();
     type Entries = &'static [(&'static str, Option<&'static [u8]>)];
     let cases: &[(usize, usize, Entries, Entries)] = &[
@@ -4702,8 +4637,7 @@ fn finite_timestamped_ranges_discard_carriers_but_not_block_grouping() {
 
 #[test]
 fn finite_plain_joined_ranges_keep_blanks_and_later_timestamp_text() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     // A blank first line selects plain format, even when the selected
     // range starts at a later timestamp-shaped command line.
     fs::write(&path, b"\r\nA\r\n#2\r\n\r\nB\r\nfragment").unwrap();
@@ -4737,8 +4671,7 @@ fn finite_plain_joined_ranges_keep_blanks_and_later_timestamp_text() {
 
 #[test]
 fn suffix_timestamped_ranges_preserve_carriers_and_grouping() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     type Entries = &'static [(&'static str, Option<&'static [u8]>)];
     let cases: &[(usize, Entries, Entries)] = &[
         // Skipping only a blank leaves the first command's carrier intact.
@@ -4826,8 +4759,7 @@ fn suffix_timestamped_ranges_preserve_carriers_and_grouping() {
 
 #[test]
 fn suffix_plain_ranges_preserve_blanks_and_timestamp_text() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"\r\nA\r\n#2\r\n\r\nB\r\n\r\nfragment").unwrap();
     for (from, per_line, joined) in [
         (2, vec!["#2", "B"], vec!["#2\n\nB\n"]),
@@ -4879,8 +4811,7 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
     use HistoryMultiline::{Joined, PerLine};
     use HistoryRangePolicy::{GnuReadline83, Sushline};
     assert_eq!(HistoryReadOptions::default().range_policy, GnuReadline83);
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let check = |multiline, from, to, sushline: &[&str], gnu: &[&str]| {
         for (range_policy, expected) in [(Sushline, sushline), (GnuReadline83, gnu)] {
             let options = HistoryReadOptions {
@@ -5001,8 +4932,7 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
 
 #[test]
 fn range_policy_does_not_change_full_file_imports_or_explicit_suffixes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     for contents in [
         "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
         "A0\n\nA1\nB0\nB1\n",
@@ -5061,8 +4991,7 @@ fn range_bounds_match_the_measured_gnu_range_call() {
     // range can end with a partial block. The oracle job measures the same
     // against the pinned release, and there the pinned release's own range
     // call answers and selects the same command lines.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\nB2\n").unwrap();
 
     // The bounds count the command lines A0, A1 and B0: the TO bound is
@@ -5111,8 +5040,7 @@ fn range_bounds_match_the_measured_gnu_range_call() {
 
 #[test]
 fn timestamped_range_bounds_count_blank_lines() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n").unwrap();
 
     // Explicit PerLine: the default now joins timestamped ranges (GNU s2).
@@ -5197,8 +5125,7 @@ fn joined_blank_only_ranges_preserve_one_untimestamped_entry() {
 
 #[test]
 fn timestamped_joined_ranges_do_not_create_entries_for_multiple_blanks() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000\nA0\n\n\nA1\n").unwrap();
     let joined =
         History::read_file_range_with_multiline(&path, 1, Some(3), HistoryMultiline::Joined)
@@ -5261,8 +5188,7 @@ fn explicit_sushline_range_edges_at_blank_physical_lines() {
 
 #[test]
 fn plain_range_bounds_count_blank_lines_in_both_modes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "A0\n\nA1\nB0\nB1\n").unwrap();
 
     let per_line = History::read_file_range(&path, 0, Some(3)).unwrap();
@@ -5294,8 +5220,7 @@ fn explicit_sushline_policy_keeps_equal_and_reversed_range_rules() {
     // equal/reversed bounds, but returns the FROM line for the tested plain
     // file bounds. Sushline retains its product rule: equal bounds select the
     // command line at FROM and a TO below FROM leaves the range open to EOF.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\nB2\n").unwrap();
 
     let lines = |history: &History| -> Vec<String> {
@@ -5351,8 +5276,7 @@ fn ranges_beyond_eof_match_the_pinned_gnu_fixtures() {
     // The pinned GNU Readline 8.3-p6 out-of-file fixtures record these bounds;
     // FROM beyond EOF is empty, while TO beyond EOF selects the remaining
     // command lines, for both timestamped and plain files.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     let lines = |history: &History| -> Vec<String> {
         history
             .entries()
@@ -5382,8 +5306,7 @@ fn range_bounds_count_physical_command_lines() {
     // FROM/TO bounds count physical command lines, including blanks; timestamp
     // records are metadata and do not count. The fixture has three nonempty
     // commands and one blank line across two timestamped blocks.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(
         &path,
         "#1700000000\nline one\n\nline two\n#1700000001\nnext\n",
@@ -5529,8 +5452,7 @@ fn truncates_timestamped_history_with_measured_gnu_bytes() {
             b"#1700000000\nA\n#1700000001",
         ),
     ];
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     for &(input, limit, expected) in cases {
         fs::write(&path, input).unwrap();
         History::truncate_file(&path, limit).unwrap();
@@ -5547,8 +5469,7 @@ fn late_timestamp_line_is_command_text_in_an_untimestamped_file() {
     // The pinned GNU History 8.3 full-file and range probes both read this
     // input's late timestamp-looking line as command text: the first physical
     // line selects the file format.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "A0\n#1700000000\nB0\n").unwrap();
 
     let loaded = History::read_file(&path).unwrap();
@@ -5587,8 +5508,7 @@ fn late_timestamp_line_is_command_text_in_an_untimestamped_file() {
 
 #[test]
 fn append_new_can_suppress_timestamp_writes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "#1700000000\none\n").unwrap();
 
     let mut loaded = History::read_file(&path).unwrap();
@@ -7440,8 +7360,7 @@ fn replace_preserves_timestamps_undo_history_and_timestamped_serialization() {
     assert_eq!(history.entries().len(), 2);
     assert_eq!(history.entries()[1].line_bytes, b"new untimed");
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     history.write_file_with_timestamps(&path, true).unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
@@ -7783,8 +7702,7 @@ fn quick_substitution_expands_and_escapes_replacement_ampersands() {
 
 #[test]
 fn timestamped_reads_strip_leading_blanks_and_drop_blank_only_gaps() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
 
     // Leading blank after a timestamp is stripped like Bash.
     std::fs::write(&path, "#1700000000\n\nfoo\n#1700000001\nbar\n").unwrap();
@@ -7849,8 +7767,7 @@ fn timestamped_reads_strip_leading_blanks_and_drop_blank_only_gaps() {
 
 #[test]
 fn ignores_unterminated_trailing_fragment_like_gnu() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
 
     // Newline-terminated controls load every line.
     std::fs::write(&path, "one\ntwo\n").unwrap();
@@ -7932,8 +7849,7 @@ fn ignores_unterminated_trailing_fragment_like_gnu() {
 
 #[test]
 fn remove_adjusts_append_new_boundary_for_loaded_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     std::fs::write(&path, "old1\nold2\n").unwrap();
 
     // Removing a loaded entry keeps the surviving unsaved entry in append-new.
@@ -9371,8 +9287,7 @@ fn beyond_end_of_empty_stifled_history_is_safe() {
 
 #[test]
 fn file_import_preserves_numeric_cursor() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, "file-alpha\nfile-beta\nfile-gamma\n").unwrap();
 
     for ranged in [false, true] {
@@ -9856,8 +9771,7 @@ fn comment_char_getter_setter_roundtrip() {
 
 #[test]
 fn default_plain_load_uses_stored_bang_marker() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"alpha\nbeta\n").unwrap();
     let mut history = History::new();
     history.set_comment_char(b'!');
@@ -10171,8 +10085,7 @@ fn stored_stamps_survive_comment_char_changes() {
 
 #[test]
 fn explicit_options_reads_ignore_stored_comment_char() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("history");
+    let (dir, path) = tmp_history_path();
     fs::write(&path, b"plain-first\n#1700000000\nhash-later\n").unwrap();
     let mut history = History::new();
     history.set_comment_char(b'!');
@@ -10380,10 +10293,7 @@ fn stifle_effective_streaming_matches_callcap_parity() {
     }
 
     // Options PerLine into empty and seeded stifled histories.
-    let perline = HistoryReadOptions {
-        multiline: HistoryMultiline::PerLine,
-        ..Default::default()
-    };
+    let perline = per_line_opts();
     load_options_pair(&plain, perline, &[]);
     load_options_pair(&stamped, perline, &[]);
     load_options_pair(&plain, perline, &["old-a", "old-b"]);

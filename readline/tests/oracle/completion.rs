@@ -9138,6 +9138,7 @@ fn menu_completion_handles_partial_and_unmatched_quoted_suffixes_like_bash_5_3()
         let inputrc = format!(
             "\"\\C-o\": menu-complete\nset skip-completed-text {skip_completed_text}\nset menu-complete-display-prefix off\nset show-all-if-ambiguous off\nset page-completions off\nset completion-query-items 999"
         );
+        let mut batched_cases = Vec::new();
         for quote in &quotes {
             for filename in &filenames {
                 for suffix in &suffixes {
@@ -9167,26 +9168,19 @@ fn menu_completion_handles_partial_and_unmatched_quoted_suffixes_like_bash_5_3()
                         suffix.full
                     });
                     expected.push(quote.closing);
-                    let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                        &cwd,
-                        &inputrc,
-                        &bash_keys,
-                        &sushline_keys,
-                        "set +H",
-                        &env,
-                    );
-                    assert_filename_line_buffer_bytes(
-                        &bash,
-                        &sushline,
-                        &expected,
-                        &format!(
+                    batched_cases.push(BatchedCase {
+                        context: format!(
                             "quoted suffix skip={skip_completed_text} quote={} filename={} suffix={}",
                             quote.name, filename.name, suffix.name
                         ),
-                    );
+                        bash_keys,
+                        sushline_keys,
+                        expected,
+                    });
                 }
             }
         }
+        assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &batched_cases, Some(0));
     }
 }
 

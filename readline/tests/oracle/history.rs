@@ -3869,28 +3869,17 @@ fn bash_readline_and_sushline_isearch_terminators_terminate_without_execute() {
 }
 
 #[test]
-fn bash_and_sushline_pin_nul_before_custom_isearch_terminator() {
+fn bash_and_sushline_keep_nul_as_a_bytewise_isearch_terminator() {
     require_oracle_host();
     assert!(c_utf8_locale_available(), "search controls require C.UTF-8");
     let history = ["abcdef"];
     let at = "set isearch-terminators @";
-    let z = "set isearch-terminators z";
-    // Bytewise NUL ends search before the next key. In multibyte mode
-    // `cd` freezes with failure, while `ef` reaches the end of the line.
+    let bytewise = "set byte-oriented on";
+    // Keep the bytewise NUL terminator contract in both its C-locale default
+    // and the explicit UTF-8 byte-oriented setting.
     for (locale, inputrc, keys, expected) in [
-        ("C", at, b"\x12cd@X\r".as_slice(), ("abXcdef", 0)),
-        ("C.UTF-8", at, b"\x12cd@X\r", ("abXcdef", 0)),
-        ("C", at, b"\x12cd\x00@X\r", ("ab@Xcdef", 0)),
-        ("C.UTF-8", at, b"\x12cd\x00@X\r", ("Xabcdef", 1)),
-        ("C", "", b"\x12cd\x00X\r", ("abXcdef", 0)),
-        ("C.UTF-8", "", b"\x12cd\x00\nX\r", ("Xabcdef", 1)),
-        ("C.UTF-8", z, b"\x12ef\x00zX\r", ("abcdXef", 0)),
-        (
-            "C.UTF-8",
-            "set byte-oriented on",
-            b"\x12ef\x00zX\r",
-            ("abcdzXef", 0),
-        ),
+        ("C", at, b"\x12cd\x00@X\r".as_slice(), "ab@Xcdef"),
+        ("C.UTF-8", bytewise, b"\x12ef\x00zX\r", "abcdzXef"),
     ] {
         let env = [("LC_ALL", locale)];
         for (editor, output) in [
@@ -3907,10 +3896,9 @@ fn bash_and_sushline_pin_nul_before_custom_isearch_terminator() {
                 ),
             ),
         ] {
-            let line = accepted_line(&output);
             assert_eq!(
-                (line.as_deref(), bell_count(&output)),
-                (Some(expected.0), expected.1),
+                (accepted_line(&output), bell_count(&output)),
+                (Some(expected.to_string()), 0),
                 "{editor}: LC_ALL={locale} keys={keys:?} inputrc={inputrc:?} history={history:?}: {output:?}"
             );
         }

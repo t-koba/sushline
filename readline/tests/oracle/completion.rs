@@ -8877,6 +8877,7 @@ fn menu_completion_appends_quoted_filename_separators_like_bash_5_3() {
         let inputrc = format!(
             "\"\\C-o\": menu-complete\nset skip-completed-text {skip_completed_text}\nset menu-complete-display-prefix off\nset show-all-if-ambiguous off\nset page-completions off\nset completion-query-items 999"
         );
+        let mut batched_cases = Vec::new();
         for (index, case) in cases.iter().enumerate() {
             let mut bash_keys = case.line.to_vec();
             let mut sushline_keys = case.line.to_vec();
@@ -8886,21 +8887,16 @@ fn menu_completion_appends_quoted_filename_separators_like_bash_5_3() {
             }
             bash_keys.extend_from_slice(b"\x0f\x07\r");
             sushline_keys.extend_from_slice(b"\x0f\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            assert_filename_line_buffer_bytes(
-                &bash,
-                &sushline,
-                case.expected,
-                &format!("quoted menu filename separator skip={skip_completed_text} case={index}"),
-            );
+            batched_cases.push(BatchedCase {
+                context: format!(
+                    "quoted menu filename separator skip={skip_completed_text} case={index}"
+                ),
+                bash_keys,
+                sushline_keys,
+                expected: case.expected.to_vec(),
+            });
         }
+        assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &batched_cases, Some(0));
     }
 }
 

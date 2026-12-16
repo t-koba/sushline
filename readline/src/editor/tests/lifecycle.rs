@@ -279,34 +279,109 @@ fn resize_columns_change_recomputes_prompt_wrap() {
     assert_eq!(wide_rows, 0);
 }
 
-#[test]
-fn batched_numeric_continuation_matches_fragmented_reads() {
-    // Live batching may deliver `1\x1bl` (digit run plus terminator)
-    // in one `Bytes` chunk after `M--`; the one-byte path saw `1` then
-    // `ESC l` separately. Both must yield `FOO bar`.
-    for terminal in [
-        // Fragmented (one `read` per byte, pre-batch shape).
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(b"FOO BAR".to_vec()),
-            TerminalEvent::Bytes(vec![0x1b, b'-']),
-            TerminalEvent::Bytes(b"1".to_vec()),
-            TerminalEvent::Bytes(vec![0x1b, b'l']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-        // Batched (one `read` returns run plus terminator).
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(b"FOO BAR".to_vec()),
-            TerminalEvent::Bytes(vec![0x1b, b'-', b'1', 0x1b, b'l']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"FOO bar".to_vec()),
-            "batched and fragmented numeric continuations must agree"
+// Shared harness for the batched-read lifecycle tests below: feed `chunks`
+// as one `Bytes` event each, accept the line, and return the accepted result
+// plus terminal output (for bell-count assertions). Each table preserves the
+// original cases' exact expected lines and assertion strength; the row name
+// carries the original `batched_*` case.
+fn batched_run(
+    inputrc: Option<&str>,
+    history: History,
+    utf8_io: bool,
+    bind_vi_register: bool,
+    chunks: Vec<Vec<u8>>,
+) -> (ReadlineResult, String) {
+    let events = chunks.into_iter().map(TerminalEvent::Bytes).collect();
+    let terminal = MemoryTerminal::with_events(events);
+    let terminal = if utf8_io {
+        terminal.with_utf8_byte_io()
+    } else {
+        terminal
+    };
+    let mut line = Editor::new(Config::default(), terminal, history);
+    if let Some(text) = inputrc {
+        line.load_inputrc_str(text).unwrap();
+    }
+    if bind_vi_register {
+        line.keymap.bind(
+            &crate::keymap::KeyMapName::ViCommand,
+            crate::keymap::KeySequence::new(b"Q".to_vec()),
+            crate::keymap::KeyBinding::NamedCommand("vi-set-register".to_string()),
         );
+    }
+    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+    (result, line.terminal.out.clone())
+}
+
+fn history_with_invalid_search_entry() -> History {
+    let mut history = History::new();
+    history.push_bytes(vec![0xFF]);
+    history.push("A");
+    history
+}
+
+fn history_with_search_pair() -> History {
+    let mut history = History::new();
+    history.push("A_first");
+    history.push("A_second");
+    history
+}
+
+fn history_with_search_pair_at_cursor() -> History {
+    let mut history = history_with_search_pair();
+    history.reset_cursor();
+    history
+}
+
+#[test]
+fn batched_plain_input_matches_fragmented_reads() {
+    // Live batching may deliver several keys in one `Bytes` chunk; the
+    // one-byte path saw them separately. Rows merge
+    // `batched_numeric_continuation_matches_fragmented_reads` ("numeric") and
+    // `batched_mixed_control_and_multibyte_matches_fragmented_reads` ("mixed").
+    let cases = [
+        (
+            "numeric",
+            false,
+            vec![
+                b"FOO BAR".to_vec(),
+                vec![0x1b, b'-'],
+                b"1".to_vec(),
+                vec![0x1b, b'l'],
+                b"\r".to_vec(),
+            ],
+            vec![
+                b"FOO BAR".to_vec(),
+                vec![0x1b, b'-', b'1', 0x1b, b'l'],
+                b"\r".to_vec(),
+            ],
+            b"FOO bar".to_vec(),
+        ),
+        (
+            "mixed",
+            true,
+            vec![
+                b"a".to_vec(),
+                vec![0x01],
+                "é".as_bytes().to_vec(),
+                b"\r".to_vec(),
+            ],
+            vec![
+                [b"a".as_slice(), &[0x01], "é".as_bytes()].concat(),
+                b"\r".to_vec(),
+            ],
+            "éa".as_bytes().to_vec(),
+        ),
+    ];
+    for (case, utf8_io, fragmented, batched, expected) in cases {
+        for (shape, chunks) in [("fragmented", fragmented), ("batched", batched)] {
+            let (result, _) = batched_run(None, History::new(), utf8_io, false, chunks);
+            assert_eq!(
+                result,
+                ReadlineResult::Line(expected.clone()),
+                "{case}/{shape}: batched and fragmented input must agree"
+            );
+        }
     }
 }
 
@@ -342,81 +417,52 @@ fn batched_noop_universal_digits_match_fragmented_reads() {
 }
 
 #[test]
-fn batched_unbound_csi_prefix_matches_fragmented_reads() {
-    // A keymap miss on `ESC [ 9` rings once and drops those three bytes
-    // whether they arrive together or one at a time; trailing text is kept.
-    for (label, terminal) in [
+fn batched_unbound_prefix_matches_fragmented_reads() {
+    // A keymap miss rings once and drops the prefix whether the bytes arrive
+    // together or one at a time; later text is kept. Rows merge
+    // `batched_unbound_csi_prefix_matches_fragmented_reads` ("csi") and
+    // `batched_unbound_ctrl_x_matches_fragmented_reads` ("ctrl-x").
+    let cases = [
         (
-            "fragmented",
-            MemoryTerminal::with_events(vec![
-                TerminalEvent::Bytes(b"abc".to_vec()),
-                TerminalEvent::Bytes(vec![0x1b]),
-                TerminalEvent::Bytes(b"[".to_vec()),
-                TerminalEvent::Bytes(b"9".to_vec()),
-                TerminalEvent::Bytes(b"9~X".to_vec()),
-                TerminalEvent::Bytes(b"\r".to_vec()),
-            ]),
+            "csi",
+            vec![
+                b"abc".to_vec(),
+                vec![0x1b],
+                b"[".to_vec(),
+                b"9".to_vec(),
+                b"9~X".to_vec(),
+                b"\r".to_vec(),
+            ],
+            vec![b"abc\x1b[99~X".to_vec(), b"\r".to_vec()],
+            b"abc9~X".to_vec(),
         ),
         (
-            "batched",
-            MemoryTerminal::with_events(vec![
-                TerminalEvent::Bytes(b"abc\x1b[99~X".to_vec()),
-                TerminalEvent::Bytes(b"\r".to_vec()),
-            ]),
+            "ctrl-x",
+            vec![
+                b"abc".to_vec(),
+                vec![0x18],
+                b"q".to_vec(),
+                b"X".to_vec(),
+                b"\r".to_vec(),
+            ],
+            vec![b"abc\x18qX".to_vec(), b"\r".to_vec()],
+            b"abcX".to_vec(),
         ),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"abc9~X".to_vec()),
-            "{label}: unbound CSI miss must accept abc9~X"
-        );
-        assert_eq!(
-            line.terminal.out.matches("\x07").count(),
-            1,
-            "{label}: unbound CSI miss must ring once: {:?}",
-            line.terminal.out
-        );
-    }
-}
-
-#[test]
-fn batched_unbound_ctrl_x_matches_fragmented_reads() {
-    // An unbound C-x key rings once and consumes both prefix and leaf,
-    // whether delivered in one chunk or separately; later input is kept.
-    for (label, terminal) in [
-        (
-            "fragmented",
-            MemoryTerminal::with_events(vec![
-                TerminalEvent::Bytes(b"abc".to_vec()),
-                TerminalEvent::Bytes(vec![0x18]),
-                TerminalEvent::Bytes(b"q".to_vec()),
-                TerminalEvent::Bytes(b"X".to_vec()),
-                TerminalEvent::Bytes(b"\r".to_vec()),
-            ]),
-        ),
-        (
-            "batched",
-            MemoryTerminal::with_events(vec![
-                TerminalEvent::Bytes(b"abc\x18qX".to_vec()),
-                TerminalEvent::Bytes(b"\r".to_vec()),
-            ]),
-        ),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"abcX".to_vec()),
-            "{label}: unbound C-x must accept abcX"
-        );
-        assert_eq!(
-            line.terminal.out.matches("\x07").count(),
-            1,
-            "{label}: unbound C-x must ring exactly once: {:?}",
-            line.terminal.out
-        );
+    ];
+    for (case, fragmented, batched, expected) in cases {
+        for (shape, chunks) in [("fragmented", fragmented), ("batched", batched)] {
+            let (result, out) = batched_run(None, History::new(), false, false, chunks);
+            assert_eq!(
+                result,
+                ReadlineResult::Line(expected.clone()),
+                "{case}/{shape}: unbound prefix must keep later text"
+            );
+            assert_eq!(
+                out.matches("\x07").count(),
+                1,
+                "{case}/{shape}: unbound prefix must ring once: {out:?}"
+            );
+        }
     }
 }
 
@@ -443,70 +489,70 @@ fn batched_invalid_multibyte_chunk_preserves_both_bytes() {
 }
 
 #[test]
-fn batched_mixed_control_and_multibyte_matches_fragmented_reads() {
-    // Live batching may deliver `a`, `C-a` (beginning-of-line) and `é`
-    // in one `Bytes` chunk; the one-byte path saw them separately. Both
-    // must dispatch `C-a` as a command instead of swallowing it in a
-    // bulk multibyte insert, yielding `éa`.
-    let mixed = [b"a".as_slice(), &[0x01], "é".as_bytes()].concat();
-    for terminal in [
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(b"a".to_vec()),
-            TerminalEvent::Bytes(vec![0x01]),
-            TerminalEvent::Bytes("é".as_bytes().to_vec()),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ])
-        .with_utf8_byte_io(),
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(mixed),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ])
-        .with_utf8_byte_io(),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line("éa".as_bytes().to_vec()),
-            "batched and fragmented mixed control/multibyte must agree"
-        );
-    }
-}
-
-#[test]
-fn batched_invalid_search_chunk_preserves_ascii_like_fragmented_reads() {
-    // Incremental search accumulation must keep ASCII non-controls even
-    // when the chunk as a whole is invalid UTF-8. History holds `[0xFF]`
-    // and `A`; batched `[0xFF, A]` must query both bytes (no match,
-    // original line) exactly like split `[0xFF]` + `[A]` reads.
-    fn history_with_invalid_entry() -> History {
-        let mut history = History::new();
-        history.push_bytes(vec![0xFF]);
-        history.push("A");
-        history
-    }
-    for terminal in [
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x12]),
-            TerminalEvent::Bytes(vec![0xFF, b'A']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ])
-        .with_utf8_byte_io(),
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x12]),
-            TerminalEvent::Bytes(vec![0xFF]),
-            TerminalEvent::Bytes(vec![b'A']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ])
-        .with_utf8_byte_io(),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, history_with_invalid_entry());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"".to_vec()),
-            "batched and fragmented invalid search chunks must agree"
-        );
+fn batched_search_accumulation_matches_fragmented_reads() {
+    // Search accumulation must treat a batched query chunk like split reads.
+    // Rows merge
+    // `batched_invalid_search_chunk_preserves_ascii_like_fragmented_reads`
+    // ("invalid"),
+    // `batched_invalid_non_incremental_search_chunk_matches_fragmented_reads`
+    // ("non-incremental-invalid"),
+    // `batched_search_control_matches_fragmented_reads` ("direction-toggle"),
+    // and `batched_non_incremental_query_plus_enter_matches_fragmented_reads`
+    // ("enter").
+    let cases = [
+        (
+            "invalid",
+            history_with_invalid_search_entry as fn() -> History,
+            true,
+            vec![vec![0x12], vec![0xFF], vec![b'A'], b"\r".to_vec()],
+            vec![vec![0x12], vec![0xFF, b'A'], b"\r".to_vec()],
+            b"".to_vec(),
+        ),
+        (
+            "non-incremental-invalid",
+            history_with_invalid_search_entry as fn() -> History,
+            false,
+            vec![
+                vec![0x1b, b'p'],
+                vec![0xFF],
+                vec![b'A'],
+                b"\r".to_vec(),
+                b"\r".to_vec(),
+            ],
+            vec![
+                vec![0x1b, b'p'],
+                vec![0xFF, b'A'],
+                b"\r".to_vec(),
+                b"\r".to_vec(),
+            ],
+            b"".to_vec(),
+        ),
+        (
+            "direction-toggle",
+            history_with_search_pair as fn() -> History,
+            false,
+            vec![vec![0x12], vec![b'A'], vec![0x12], b"\r".to_vec()],
+            vec![vec![0x12], vec![b'A', 0x12], b"\r".to_vec()],
+            b"A_first".to_vec(),
+        ),
+        (
+            "enter",
+            history_with_search_pair_at_cursor as fn() -> History,
+            false,
+            vec![vec![0x1b, b'p'], vec![b'A'], b"\r".to_vec(), b"\r".to_vec()],
+            vec![vec![0x1b, b'p'], vec![b'A', b'\r'], b"\r".to_vec()],
+            b"A_second".to_vec(),
+        ),
+    ];
+    for (case, make_history, utf8_io, fragmented, batched, expected) in cases {
+        for (shape, chunks) in [("fragmented", fragmented), ("batched", batched)] {
+            let (result, _) = batched_run(None, make_history(), utf8_io, false, chunks);
+            assert_eq!(
+                result,
+                ReadlineResult::Line(expected.clone()),
+                "{case}/{shape}: batched and fragmented search must agree"
+            );
+        }
     }
 }
 
@@ -529,152 +575,13 @@ fn valid_query_after_raw_history_match_keeps_the_match_on_accept() {
 }
 
 #[test]
-fn batched_invalid_non_incremental_search_chunk_matches_fragmented_reads() {
-    // Same ASCII-preservation rule for non-incremental search accumulation.
-    fn history_with_invalid_entry() -> History {
-        let mut history = History::new();
-        history.push_bytes(vec![0xFF]);
-        history.push("A");
-        history
-    }
-    for terminal in [
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x1b, b'p']),
-            TerminalEvent::Bytes(vec![0xFF, b'A']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x1b, b'p']),
-            TerminalEvent::Bytes(vec![0xFF]),
-            TerminalEvent::Bytes(vec![b'A']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, history_with_invalid_entry());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"".to_vec()),
-            "batched and fragmented non-incremental search must agree"
-        );
-    }
-}
-
-#[test]
-fn batched_search_control_matches_fragmented_reads() {
-    // Reviewer repro: history ["A_first", "A_second"], C-r then [A, C-r]
-    // batched must agree with [A], [C-r] fragmented reads (both accept
-    // "A_first"); the whole-chunk match previously swallowed the direction
-    // toggle and stayed on "A_second".
-    fn history() -> History {
-        let mut history = History::new();
-        history.push("A_first");
-        history.push("A_second");
-        history
-    }
-    for terminal in [
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x12]),
-            TerminalEvent::Bytes(vec![b'A', 0x12]),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x12]),
-            TerminalEvent::Bytes(vec![b'A']),
-            TerminalEvent::Bytes(vec![0x12]),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, history());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"A_first".to_vec()),
-            "batched and fragmented search direction toggles must agree"
-        );
-    }
-}
-
-#[test]
-fn batched_non_incremental_query_plus_enter_matches_fragmented_reads() {
-    // Non-incremental search must execute an embedded Enter instead of
-    // swallowing it as query text: [A, CR] batched agrees with [A], [CR].
-    fn history() -> History {
-        let mut history = History::new();
-        history.push("A_first");
-        history.push("A_second");
-        history.reset_cursor();
-        history
-    }
-    for terminal in [
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x1b, b'p']),
-            TerminalEvent::Bytes(vec![b'A', b'\r']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-        super::MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(vec![0x1b, b'p']),
-            TerminalEvent::Bytes(vec![b'A']),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]),
-    ] {
-        let mut line = Editor::new(Config::default(), terminal, history());
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"A_second".to_vec()),
-            "batched and fragmented non-incremental Enter must agree"
-        );
-    }
-}
-
-#[test]
-fn batched_search_query_draws_like_split_reads() {
-    // Sushline should render the same search display whether the search
-    // key and query arrive in one input batch or in separate reads.
-    fn run(events: Vec<TerminalEvent>) -> (String, Vec<u16>) {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        (
-            line.terminal.out.clone(),
-            line.terminal.moved_columns.clone(),
-        )
-    }
-    let split = run(vec![
-        TerminalEvent::Bytes(vec![0x12]),
-        TerminalEvent::Bytes(b"ab".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"\x12ab".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert!(
-        split.0.contains("reverse-i-search)`ab"),
-        "the split reads must draw the query: {:?}",
-        split.0
-    );
-    assert!(
-        batched.0.contains("reverse-i-search)`ab"),
-        "the batched reads must draw the query: {:?}",
-        batched.0
-    );
-    assert_eq!(
-        batched, split,
-        "the batched query must draw like the split reads"
-    );
-}
-
-#[test]
 fn batched_display_changes_draw_like_split_reads() {
     // A key that changes the display without running a command, like the
     // query of a search or the target of the vi character search, redraws
     // at once, so a batch that carries such a key with the command
-    // before it draws like the split reads.
+    // before it draws like the split reads. Rows also merge
+    // `batched_search_query_draws_like_split_reads` ("incremental-query"),
+    // whose drawings must additionally show the query text.
     fn run(inputrc: &str, events: Vec<Vec<u8>>) -> (String, Vec<u16>) {
         let terminal = super::MemoryTerminal::with_events(
             events.into_iter().map(TerminalEvent::Bytes).collect(),
@@ -687,141 +594,194 @@ fn batched_display_changes_draw_like_split_reads() {
             line.terminal.moved_columns.clone(),
         )
     }
-    type Case = (&'static str, Vec<Vec<u8>>, Vec<Vec<u8>>);
-    let cases: [Case; 3] = [
+    type Case = (
+        &'static str,
+        Option<&'static str>,
+        Vec<Vec<u8>>,
+        Vec<Vec<u8>>,
+    );
+    let cases: [Case; 4] = [
+        // The incremental search query.
+        (
+            "",
+            Some("reverse-i-search)`ab"),
+            vec![vec![0x12], b"ab".to_vec(), vec![b'\r']],
+            vec![b"\x12ab".to_vec(), vec![b'\r']],
+        ),
         // The non-incremental search query.
         (
             "",
+            None,
             vec![vec![0x1b, b'p'], b"ab".to_vec(), vec![b'\r'], vec![b'\r']],
             vec![b"\x1bpab".to_vec(), vec![b'\r'], vec![b'\r']],
         ),
         // The vi character search target.
         (
             "set editing-mode vi",
+            None,
             vec![b"abc,def\x1b0f".to_vec(), vec![b','], vec![b'\r']],
             vec![b"abc,def\x1b0f,".to_vec(), vec![b'\r']],
         ),
         // The vi overwrite-mode replacement.
         (
             "set editing-mode vi",
+            None,
             vec![b"abc\x1b0r".to_vec(), vec![b'X'], vec![b'\r']],
             vec![b"abc\x1b0rX".to_vec(), vec![b'\r']],
         ),
     ];
-    for (inputrc, split, batched) in cases {
+    for (inputrc, query, split, batched) in cases {
         let split_drawing = run(inputrc, split.clone());
         let batched_drawing = run(inputrc, batched.clone());
+        if let Some(query) = query {
+            assert!(
+                split_drawing.0.contains(query),
+                "the split reads must draw the query: {:?}",
+                split_drawing.0
+            );
+            assert!(
+                batched_drawing.0.contains(query),
+                "the batched reads must draw the query: {:?}",
+                batched_drawing.0
+            );
+        }
         assert_eq!(
             batched_drawing, split_drawing,
             "the batched drawing must match the split drawing for {split:?}"
         );
     }
 }
-
 #[test]
-fn batched_vi_replace_remainder_matches_fragmented_reads() {
-    // `r` consumes one replacement char; trailing bytes are separate input.
-    // Batched [X,d,l] must replace with X then delete like split reads
-    // (both accept "bc"), instead of dropping the trailing operator.
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
+fn batched_vi_pending_unit_matches_fragmented_reads() {
+    // A pending vi key consumes one unit (`r` replaces, `f` searches, `m`
+    // marks, `Q` selects the Sushline register); trailing bytes are separate
+    // input. Rows merge
+    // `batched_vi_replace_remainder_matches_fragmented_reads` ("replace"),
+    // `batched_vi_char_search_remainder_matches_fragmented_reads`
+    // ("char-search"), `batched_vi_mark_remainder_matches_fragmented_reads`
+    // ("mark"), `batched_vi_register_remainder_matches_fragmented_reads`
+    // ("register"),
+    // `batched_vi_pending_invalid_chunk_matches_fragmented_reads`
+    // ("mark-invalid"),
+    // `batched_vi_replace_invalid_chunk_matches_fragmented_reads`
+    // ("replace-invalid"),
+    // `batched_vi_char_search_invalid_chunk_matches_fragmented_reads`
+    // ("char-search-invalid"), and
+    // `batched_vi_register_invalid_chunk_matches_fragmented_reads`
+    // ("register-invalid").
+    const VI: &str = "set editing-mode vi";
+    const VI_REGISTERS: &str = "set editing-mode vi\nset sushline-vi-registers on";
+    let cases = [
+        (
+            "replace",
+            VI,
+            false,
+            b"abc".to_vec(),
+            b"r".to_vec(),
+            vec![b"X".to_vec(), b"d".to_vec(), b"l".to_vec()],
+            b"Xdl".to_vec(),
+            b"bc".to_vec(),
+        ),
+        (
+            "char-search",
+            VI,
+            false,
+            b"abc,def".to_vec(),
+            b"f".to_vec(),
+            vec![b",".to_vec(), b"d".to_vec(), b"l".to_vec()],
+            b",dl".to_vec(),
+            b"abcdef".to_vec(),
+        ),
+        (
+            "mark",
+            VI,
+            false,
+            b"abc".to_vec(),
+            b"m".to_vec(),
+            vec![b"a".to_vec(), b"i".to_vec(), b"Z".to_vec()],
+            b"aiZ".to_vec(),
+            b"Zabc".to_vec(),
+        ),
+        (
+            "register",
+            VI_REGISTERS,
+            true,
+            b"abc".to_vec(),
+            b"Q".to_vec(),
+            vec![b"a".to_vec(), b"i".to_vec(), b"Z".to_vec()],
+            b"aiZ".to_vec(),
+            b"Zabc".to_vec(),
+        ),
+        (
+            "mark-invalid",
+            VI,
+            false,
+            b"abc".to_vec(),
+            b"m".to_vec(),
+            vec![vec![0xFF], b"i".to_vec(), b"Z".to_vec()],
+            vec![0xFF, b'i', b'Z'],
+            b"Zabc".to_vec(),
+        ),
+        (
+            "replace-invalid",
+            VI,
+            false,
+            b"abc".to_vec(),
+            b"r".to_vec(),
+            vec![vec![0xFF], b"d".to_vec(), b"l".to_vec()],
+            vec![0xFF, b'd', b'l'],
+            b"bc".to_vec(),
+        ),
+        (
+            "char-search-invalid",
+            VI,
+            false,
+            b"abc,def".to_vec(),
+            b"f".to_vec(),
+            vec![vec![0xFF], b"d".to_vec(), b"l".to_vec()],
+            vec![0xFF, b'd', b'l'],
+            b"bc,def".to_vec(),
+        ),
+        (
+            "register-invalid",
+            VI_REGISTERS,
+            true,
+            b"abc".to_vec(),
+            b"Q".to_vec(),
+            vec![vec![0xFF], b"i".to_vec(), b"Z".to_vec()],
+            vec![0xFF, b'i', b'Z'],
+            b"Zabc".to_vec(),
+        ),
+    ];
+    for (case, inputrc, bind_register, initial, pending, rest_split, rest_batched, expected) in
+        cases
+    {
+        let prefix = vec![initial, vec![0x1b], b"0".to_vec(), pending];
+        let mut fragmented = prefix.clone();
+        fragmented.extend(rest_split);
+        fragmented.push(b"\r".to_vec());
+        let mut batched = prefix;
+        batched.push(rest_batched);
+        batched.push(b"\r".to_vec());
+        let (fragmented_result, _) = batched_run(
+            Some(inputrc),
+            History::new(),
+            false,
+            bind_register,
+            fragmented,
+        );
+        assert_eq!(
+            fragmented_result,
+            ReadlineResult::Line(expected.clone()),
+            "{case}: fragmented vi pending unit must accept the expected line"
+        );
+        let (batched_result, _) =
+            batched_run(Some(inputrc), History::new(), false, bind_register, batched);
+        assert_eq!(
+            batched_result, fragmented_result,
+            "{case}: batched and fragmented vi pending units must agree"
+        );
     }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"r".to_vec()),
-        TerminalEvent::Bytes(b"X".to_vec()),
-        TerminalEvent::Bytes(b"d".to_vec()),
-        TerminalEvent::Bytes(b"l".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"r".to_vec()),
-        TerminalEvent::Bytes(b"Xdl".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"bc".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi replace remainder must agree"
-    );
-}
-
-#[test]
-fn batched_vi_char_search_remainder_matches_fragmented_reads() {
-    // `f` consumes one search key; trailing bytes are separate input.
-    // Batched [,,d,l] must move to `,` then delete like split reads.
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc,def".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"f".to_vec()),
-        TerminalEvent::Bytes(b",".to_vec()),
-        TerminalEvent::Bytes(b"d".to_vec()),
-        TerminalEvent::Bytes(b"l".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc,def".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"f".to_vec()),
-        TerminalEvent::Bytes(b",dl".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"abcdef".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi char-search remainder must agree"
-    );
-}
-
-#[test]
-fn batched_vi_mark_remainder_matches_fragmented_reads() {
-    // `m` consumes one mark name; trailing bytes are separate input.
-    // Batched [a,i,Z] must set mark a then enter insert like split reads.
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"m".to_vec()),
-        TerminalEvent::Bytes(b"a".to_vec()),
-        TerminalEvent::Bytes(b"i".to_vec()),
-        TerminalEvent::Bytes(b"Z".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"m".to_vec()),
-        TerminalEvent::Bytes(b"aiZ".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"Zabc".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi mark remainder must agree"
-    );
 }
 
 #[test]
@@ -910,266 +870,72 @@ fn vi_register_extension_runs_through_execute_named_command() {
 }
 
 #[test]
-fn batched_vi_register_remainder_matches_fragmented_reads() {
-    // The explicitly enabled Sushline extension consumes one register name;
-    // trailing bytes are separate input. Batched [a,i,Z] must select
-    // register a then enter insert like split reads.
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi\nset sushline-vi-registers on")
-            .unwrap();
-        line.keymap.bind(
-            &crate::keymap::KeyMapName::ViCommand,
-            crate::keymap::KeySequence::new(b"Q".to_vec()),
-            crate::keymap::KeyBinding::NamedCommand("vi-set-register".to_string()),
+fn batched_named_command_matches_fragmented_reads() {
+    // Named-command text mixed with Enter or invalid bytes in one chunk must
+    // behave like split reads. Rows merge
+    // `batched_named_command_enter_matches_fragmented_reads` ("enter") and
+    // `batched_named_command_invalid_chunk_matches_fragmented_reads`
+    // ("invalid-query").
+    const INPUTRC: &str = "\"\\C-o\": execute-named-command";
+    let cases = [
+        (
+            "enter",
+            vec![
+                b"abc".to_vec(),
+                vec![0x0f],
+                b"beginning-of-line".to_vec(),
+                b"\r".to_vec(),
+                b"X".to_vec(),
+                b"\r".to_vec(),
+            ],
+            vec![
+                b"abc".to_vec(),
+                vec![0x0f],
+                b"beginning-of-line\r".to_vec(),
+                b"X".to_vec(),
+                b"\r".to_vec(),
+            ],
+            b"Xabc".to_vec(),
+        ),
+        (
+            "invalid-query",
+            vec![
+                b"abc".to_vec(),
+                vec![0x0f],
+                vec![0xFF],
+                b"beginning-of-line".to_vec(),
+                b"\r".to_vec(),
+                b"X".to_vec(),
+                b"\r".to_vec(),
+            ],
+            vec![
+                b"abc".to_vec(),
+                vec![0x0f],
+                {
+                    let mut query = vec![0xFF];
+                    query.extend_from_slice(b"beginning-of-line\r");
+                    query
+                },
+                b"X".to_vec(),
+                b"\r".to_vec(),
+            ],
+            b"abcX".to_vec(),
+        ),
+    ];
+    for (case, fragmented, batched, expected) in cases {
+        let (fragmented_result, _) =
+            batched_run(Some(INPUTRC), History::new(), false, false, fragmented);
+        assert_eq!(
+            fragmented_result,
+            ReadlineResult::Line(expected.clone()),
+            "{case}: fragmented named command must accept the expected line"
         );
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"Q".to_vec()),
-        TerminalEvent::Bytes(b"a".to_vec()),
-        TerminalEvent::Bytes(b"i".to_vec()),
-        TerminalEvent::Bytes(b"Z".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"Q".to_vec()),
-        TerminalEvent::Bytes(b"aiZ".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"Zabc".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi register remainder must agree"
-    );
-}
-
-#[test]
-fn batched_named_command_enter_matches_fragmented_reads() {
-    // Named-command text mixed with Enter in one chunk must execute like
-    // split reads instead of swallowing the terminator as query text.
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("\"\\C-o\": execute-named-command")
-            .unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"beginning-of-line".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-        TerminalEvent::Bytes(b"X".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"beginning-of-line\r".to_vec()),
-        TerminalEvent::Bytes(b"X".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"Xabc".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented named-command Enter must agree"
-    );
-}
-
-#[test]
-fn batched_vi_pending_invalid_chunk_matches_fragmented_reads() {
-    // Pending vi mark consumes one unit; an invalid byte dings and trailing
-    // bytes are separate input. Batched [0xFF,i,Z] must agree with split
-    // [0xFF],[i],[Z] reads (both accept "Zabc").
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"m".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF]),
-        TerminalEvent::Bytes(b"i".to_vec()),
-        TerminalEvent::Bytes(b"Z".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"m".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF, b'i', b'Z']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"Zabc".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi pending invalid chunks must agree"
-    );
-}
-
-#[test]
-fn batched_vi_register_invalid_chunk_matches_fragmented_reads() {
-    // Pending vi register consumes one unit; an invalid byte dings and
-    // trailing bytes are separate input. Batched [0xFF,i,Z] must agree with
-    // split [0xFF],[i],[Z] reads (both accept "Zabc").
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi\nset sushline-vi-registers on")
-            .unwrap();
-        line.keymap.bind(
-            &crate::keymap::KeyMapName::ViCommand,
-            crate::keymap::KeySequence::new(b"Q".to_vec()),
-            crate::keymap::KeyBinding::NamedCommand("vi-set-register".to_string()),
+        let (batched_result, _) = batched_run(Some(INPUTRC), History::new(), false, false, batched);
+        assert_eq!(
+            batched_result, fragmented_result,
+            "{case}: batched and fragmented named commands must agree"
         );
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
     }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"Q".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF]),
-        TerminalEvent::Bytes(b"i".to_vec()),
-        TerminalEvent::Bytes(b"Z".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"Q".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF, b'i', b'Z']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"Zabc".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi register invalid chunks must agree"
-    );
-}
-
-#[test]
-fn batched_vi_replace_invalid_chunk_matches_fragmented_reads() {
-    // Pending vi replace consumes one unit; an invalid byte replaces with
-    // that byte and trailing bytes are separate input. Batched [0xFF,d,l]
-    // must agree with split [0xFF],[d],[l] reads (both accept "bc").
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"r".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF]),
-        TerminalEvent::Bytes(b"d".to_vec()),
-        TerminalEvent::Bytes(b"l".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"r".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF, b'd', b'l']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"bc".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi replace invalid chunks must agree"
-    );
-}
-
-#[test]
-fn batched_vi_char_search_invalid_chunk_matches_fragmented_reads() {
-    // Pending vi char-search consumes one unit; an unfound invalid key
-    // cancels and trailing bytes are separate input. Batched [0xFF,d,l]
-    // must agree with split [0xFF],[d],[l] reads (both accept "bc,def").
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("set editing-mode vi").unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc,def".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"f".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF]),
-        TerminalEvent::Bytes(b"d".to_vec()),
-        TerminalEvent::Bytes(b"l".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc,def".to_vec()),
-        TerminalEvent::Bytes(vec![0x1b]),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"f".to_vec()),
-        TerminalEvent::Bytes(vec![0xFF, b'd', b'l']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"bc,def".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented vi char-search invalid chunks must agree"
-    );
-}
-
-#[test]
-fn batched_named_command_invalid_chunk_matches_fragmented_reads() {
-    // An invalid byte stays in the query as a replacement scalar, so the
-    // following name is unknown and the original line is restored before X
-    // is appended. Batched [0xFF, "beginning-of-line", CR] must agree with
-    // split [0xFF], ["beginning-of-line"], [CR] reads (both accept "abcX").
-    fn run(events: Vec<TerminalEvent>) -> ReadlineResult {
-        let terminal = super::MemoryTerminal::with_events(events);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("\"\\C-o\": execute-named-command")
-            .unwrap();
-        line.read_line(Prompt::new("> "), &mut ()).unwrap()
-    }
-    let fragmented = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0xFF]),
-        TerminalEvent::Bytes(b"beginning-of-line".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-        TerminalEvent::Bytes(b"X".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut batched_query = vec![0xFF];
-    batched_query.extend_from_slice(b"beginning-of-line\r");
-    let batched = run(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(batched_query),
-        TerminalEvent::Bytes(b"X".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    assert_eq!(fragmented, ReadlineResult::Line(b"abcX".to_vec()));
-    assert_eq!(
-        batched, fragmented,
-        "batched and fragmented named-command invalid chunks must agree"
-    );
 }
 
 #[test]

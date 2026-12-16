@@ -336,60 +336,51 @@ fn pre_input_can_bind_key_before_first_dispatch() {
 }
 
 #[test]
-fn pre_input_select_keymap_persists_across_emacs_reads() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"a\r".to_vec()),
-        TerminalEvent::Bytes(b"a\r".to_vec()),
-    ]);
-    let config = Config {
-        inputrc_path: readline::InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-    let second = marker_maps(&mut editor, &KeyMapName::EmacsStandard);
-    let mut hooks = SelectOnFirstRead {
-        target: second,
-        calls: 0,
-    };
+fn pre_input_select_keymap_persistence_across_reads() {
+    for (mode, base, second_expected, note) in [
+        (
+            None,
+            KeyMapName::EmacsStandard,
+            b"SECOND".as_slice(),
+            "emacs persists the selected map",
+        ),
+        (
+            Some(readline::EditingMode::Vi),
+            KeyMapName::ViInsert,
+            b"FIRST".as_slice(),
+            "vi resets to the base map",
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(b"a\r".to_vec()),
+            TerminalEvent::Bytes(b"a\r".to_vec()),
+        ]);
+        let mut config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        if let Some(mode) = mode {
+            config.editing_mode = mode;
+        }
+        let mut editor = Editor::new(config, terminal, History::new());
+        let second = marker_maps(&mut editor, &base);
+        let mut hooks = SelectOnFirstRead {
+            target: second,
+            calls: 0,
+        };
 
-    assert_eq!(
-        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"SECOND".to_vec())
-    );
-    assert_eq!(
-        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"SECOND".to_vec())
-    );
-    assert_eq!(hooks.calls, 2);
-}
-
-#[test]
-fn pre_input_select_keymap_resets_between_vi_reads() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"a\r".to_vec()),
-        TerminalEvent::Bytes(b"a\r".to_vec()),
-    ]);
-    let config = Config {
-        editing_mode: readline::EditingMode::Vi,
-        inputrc_path: readline::InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-    let second = marker_maps(&mut editor, &KeyMapName::ViInsert);
-    let mut hooks = SelectOnFirstRead {
-        target: second,
-        calls: 0,
-    };
-
-    assert_eq!(
-        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"SECOND".to_vec())
-    );
-    assert_eq!(
-        editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"FIRST".to_vec())
-    );
-    assert_eq!(hooks.calls, 2);
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+            ReadlineResult::Line(b"SECOND".to_vec()),
+            "{note}"
+        );
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+            ReadlineResult::Line(second_expected.to_vec()),
+            "{note}"
+        );
+        assert_eq!(hooks.calls, 2, "{note}");
+    }
 }
 
 #[test]
@@ -448,58 +439,53 @@ fn pre_input_bind_api_for_keymap_leaves_dispatch_in_base_map() {
 }
 
 #[test]
-fn pre_input_can_set_exact_byte_count_before_input() {
-    struct ExactCutoff;
+fn pre_input_exact_byte_cutoffs_apply_before_input() {
+    struct ExactCutoff {
+        prefill: Option<(Vec<u8>, usize)>,
+    }
 
     impl Hooks for ExactCutoff {
         fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            if let Some((line, point)) = self.prefill.clone() {
+                editor.apply_edit(Edit {
+                    line: Some(line),
+                    point: Some(point),
+                    mark: None,
+                });
+            }
             editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abcd".to_vec())]);
-    let config = Config {
-        inputrc_path: readline::InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-
-    assert_eq!(
-        editor
-            .read_line(Prompt::new("> "), &mut ExactCutoff)
-            .unwrap(),
-        ReadlineResult::Line(b"ab".to_vec())
-    );
-}
-
-#[test]
-fn pre_input_cutoff_accepts_prefilled_line_before_reading_input() {
-    struct PrefilledCutoff;
-
-    impl Hooks for PrefilledCutoff {
-        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            editor.apply_edit(Edit {
-                line: Some(b"already long".to_vec()),
-                point: Some(12),
-                mark: None,
-            });
-            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
-        }
+    for (prefill, input, expected, note) in [
+        (
+            None,
+            b"abcd".as_slice(),
+            b"ab".as_slice(),
+            "typed input is cut off",
+        ),
+        (
+            Some((b"already long".to_vec(), 12)),
+            b"x".as_slice(),
+            b"already long".as_slice(),
+            "prefilled line is accepted",
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
+        let mut hooks = ExactCutoff {
+            prefill: prefill.clone(),
+        };
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+            ReadlineResult::Line(expected.to_vec()),
+            "{note}"
+        );
     }
-
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x".to_vec())]);
-    let config = Config {
-        inputrc_path: readline::InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-
-    assert_eq!(
-        editor
-            .read_line(Prompt::new("> "), &mut PrefilledCutoff)
-            .unwrap(),
-        ReadlineResult::Line(b"already long".to_vec())
-    );
 }
 
 #[test]
@@ -1341,8 +1327,9 @@ fn glob_expand_uses_byte_patterns() {
 }
 
 #[test]
-fn glob_expand_edit_cancels_insertion() {
+fn glob_expand_edits_cancel_insertion() {
     struct EditingGlobHook {
+        decline: bool,
         edited: bool,
     }
     impl Hooks for EditingGlobHook {
@@ -1353,49 +1340,28 @@ fn glob_expand_edit_cancels_insertion() {
         ) -> Option<Vec<Vec<u8>>> {
             self.edited = true;
             editor.insert_text(b"X");
-            Some(vec![b"match".to_vec()])
+            (!self.decline).then(|| vec![b"match".to_vec()])
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"pre*".to_vec()),
-        TerminalEvent::Bytes(vec![0x18, b'*']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = EditingGlobHook { edited: false };
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert!(hooks.edited);
-    assert_eq!(result, ReadlineResult::Line(b"pre*X".to_vec()));
-}
-
-#[test]
-fn glob_expand_none_with_edit_cancels_insertion() {
-    struct DecliningEditingGlobHook {
-        edited: bool,
+    for (decline, note) in [
+        (false, "an edit cancels insertion even with matches"),
+        (true, "an edit cancels insertion when declining"),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(b"pre*".to_vec()),
+            TerminalEvent::Bytes(vec![0x18, b'*']),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut hooks = EditingGlobHook {
+            decline,
+            edited: false,
+        };
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert!(hooks.edited, "{note}");
+        assert_eq!(result, ReadlineResult::Line(b"pre*X".to_vec()), "{note}");
     }
-    impl Hooks for DecliningEditingGlobHook {
-        fn glob_expand(
-            &mut self,
-            _pattern: &[u8],
-            editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<Vec<u8>>> {
-            self.edited = true;
-            editor.insert_text(b"X");
-            None
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"pre*".to_vec()),
-        TerminalEvent::Bytes(vec![0x18, b'*']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = DecliningEditingGlobHook { edited: false };
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert!(hooks.edited);
-    assert_eq!(result, ReadlineResult::Line(b"pre*X".to_vec()));
 }
 
 #[test]
@@ -1437,7 +1403,7 @@ fn glob_expand_failed_undo_still_expands() {
 }
 
 #[test]
-fn quote_completion_edit_cancels_insertion() {
+fn word_selection_hook_edits_cancel_completion() {
     struct EditingQuoteHook {
         edited: bool,
     }
@@ -1464,16 +1430,6 @@ fn quote_completion_edit_cancels_insertion() {
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = EditingQuoteHook { edited: false };
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert!(hooks.edited);
-    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
-}
-
-#[test]
-fn completion_quote_characters_edit_cancels_completion() {
     struct EditingQuoteCharsHook {
         edited: bool,
     }
@@ -1496,9 +1452,16 @@ fn completion_quote_characters_edit_cancels_completion() {
         }
     }
 
+    let mut hooks = EditingQuoteHook { edited: false };
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
+    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+    assert!(hooks.edited);
+    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
+
     let mut hooks = EditingQuoteCharsHook { edited: false };
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\t\r".to_vec())]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert!(hooks.edited);
     assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
@@ -1997,12 +1960,13 @@ fn fullquote_ansi_c_completion_overrides_noquote() {
 }
 
 #[test]
-fn menu_nospace_ansi_c_completion_inserts_without_separator() {
-    struct MenuHook {
+fn nospace_ansi_c_completion_handles_single_and_multiple_matches() {
+    struct NospaceHook {
         noquote: bool,
+        completion_type: CompletionType,
         called: bool,
     }
-    impl Hooks for MenuHook {
+    impl Hooks for NospaceHook {
         fn complete(
             &mut self,
             request: CompletionRequest,
@@ -2011,109 +1975,73 @@ fn menu_nospace_ansi_c_completion_inserts_without_separator() {
             assert_eq!(request.context.line, b"echo $'saf");
             assert_eq!(request.context.point, request.context.line.len());
             assert_eq!(request.context.word, b"saf");
+            assert_eq!(request.context.completion_type, self.completion_type);
+            self.called = true;
+            Some(CompletionResponse {
+                common_prefix: None,
+                candidates: vec![
+                    CompletionCandidate::plain(b"saf file-one".to_vec()),
+                    CompletionCandidate::plain(b"saf file-two".to_vec()),
+                ],
+                options: CompletionOptions {
+                    filenames: true,
+                    noquote: self.noquote,
+                    nospace: true,
+                    ..Default::default()
+                },
+            })
+        }
+    }
+
+    for (completion_type, keys, menu_complete, expected, bells, note) in [
+        (
+            CompletionType::MenuComplete,
+            b"\x0fX\r".as_slice(),
+            true,
+            b"echo $'saf file-one'X".as_slice(),
+            0,
+            "menu inserts without separator",
+        ),
+        (
+            CompletionType::Complete,
+            b"\tX\r".as_slice(),
+            false,
+            b"echo $'saf file-X".as_slice(),
+            1,
+            "ambiguous completion keeps the common prefix open",
+        ),
+    ] {
+        for noquote in [false, true] {
+            let terminal = MemoryTerminal::with_events(vec![
+                TerminalEvent::Bytes(b"echo $'saf".to_vec()),
+                TerminalEvent::Bytes(keys.to_vec()),
+            ]);
+            let mut line = Editor::new(Config::default(), terminal, History::new());
+            if menu_complete {
+                line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+            }
+            let mut hooks = NospaceHook {
+                noquote,
+                completion_type,
+                called: false,
+            };
+            let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
             assert_eq!(
-                request.context.completion_type,
-                CompletionType::MenuComplete
+                result,
+                ReadlineResult::Line(expected.to_vec()),
+                "{note} noquote={noquote}"
             );
-            self.called = true;
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: vec![
-                    CompletionCandidate::plain(b"saf file-one".to_vec()),
-                    CompletionCandidate::plain(b"saf file-two".to_vec()),
-                ],
-                options: CompletionOptions {
-                    filenames: true,
-                    noquote: self.noquote,
-                    nospace: true,
-                    ..Default::default()
-                },
-            })
+            assert!(hooks.called, "{note} noquote={noquote}");
+            assert_eq!(
+                line.terminal()
+                    .out
+                    .bytes()
+                    .filter(|byte| *byte == b'\x07')
+                    .count(),
+                bells,
+                "{note} noquote={noquote}"
+            );
         }
-    }
-
-    for noquote in [false, true] {
-        let terminal = MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(b"echo $'saf".to_vec()),
-            TerminalEvent::Bytes(b"\x0fX\r".to_vec()),
-        ]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-        let mut hooks = MenuHook {
-            noquote,
-            called: false,
-        };
-        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(b"echo $'saf file-one'X".to_vec())
-        );
-        assert!(hooks.called);
-        assert_eq!(
-            line.terminal()
-                .out
-                .bytes()
-                .filter(|byte| *byte == b'\x07')
-                .count(),
-            0
-        );
-    }
-}
-
-#[test]
-fn ambiguous_nospace_ansi_c_completion_keeps_common_prefix_open() {
-    struct AmbiguousHook {
-        noquote: bool,
-        called: bool,
-    }
-    impl Hooks for AmbiguousHook {
-        fn complete(
-            &mut self,
-            request: CompletionRequest,
-            _: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            assert_eq!(request.context.line, b"echo $'saf");
-            assert_eq!(request.context.point, request.context.line.len());
-            assert_eq!(request.context.word, b"saf");
-            assert_eq!(request.context.completion_type, CompletionType::Complete);
-            self.called = true;
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: vec![
-                    CompletionCandidate::plain(b"saf file-one".to_vec()),
-                    CompletionCandidate::plain(b"saf file-two".to_vec()),
-                ],
-                options: CompletionOptions {
-                    filenames: true,
-                    noquote: self.noquote,
-                    nospace: true,
-                    ..Default::default()
-                },
-            })
-        }
-    }
-
-    for noquote in [false, true] {
-        let terminal = MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(b"echo $'saf".to_vec()),
-            TerminalEvent::Bytes(b"\tX\r".to_vec()),
-        ]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        let mut hooks = AmbiguousHook {
-            noquote,
-            called: false,
-        };
-        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        assert_eq!(result, ReadlineResult::Line(b"echo $'saf file-X".to_vec()));
-        assert!(hooks.called);
-        assert_eq!(
-            line.terminal()
-                .out
-                .bytes()
-                .filter(|byte| *byte == b'\x07')
-                .count(),
-            1
-        );
     }
 }
 
@@ -2355,14 +2283,14 @@ fn fullquote_escaped_ansi_c_suffix_preserves_raw_overlap_behavior() {
 }
 
 #[test]
-fn fullquote_ansi_c_completion_preserves_radix_escape_suffixes_at_cursor_splits() {
-    struct RadixSuffixHook {
+fn fullquote_ansi_c_completion_preserves_radix_splits_with_and_without_closer() {
+    struct RadixSplitHook {
         input: Vec<u8>,
         point: usize,
         completion_type: CompletionType,
         called: bool,
     }
-    impl Hooks for RadixSuffixHook {
+    impl Hooks for RadixSplitHook {
         fn complete(
             &mut self,
             request: CompletionRequest,
@@ -2388,169 +2316,73 @@ fn fullquote_ansi_c_completion_preserves_radix_escape_suffixes_at_cursor_splits(
 
     let cases = [
         (
-            "hex before escape",
-            b"\\x20tail".as_slice(),
+            "hex before escape open",
+            b"echo $'safe\\x20tail".as_slice(),
             8,
             b"\\x20tail".as_slice(),
         ),
         (
-            "hex after x",
-            b"\\x20tail".as_slice(),
+            "hex after x open",
+            b"echo $'safe\\x20tail".as_slice(),
             6,
             b"20tail".as_slice(),
         ),
         (
-            "hex after first digit",
-            b"\\x20tail".as_slice(),
+            "hex after first digit open",
+            b"echo $'safe\\x20tail".as_slice(),
             5,
             b"0tail".as_slice(),
         ),
         (
-            "hex after escape",
-            b"\\x20tail".as_slice(),
+            "hex after escape open",
+            b"echo $'safe\\x20tail".as_slice(),
             4,
             b"tail".as_slice(),
         ),
         (
-            "octal before escape",
-            b"\\040tail".as_slice(),
+            "octal before escape open",
+            b"echo $'safe\\040tail".as_slice(),
             8,
             b"\\040tail".as_slice(),
         ),
         (
-            "octal after zero",
-            b"\\040tail".as_slice(),
+            "octal after zero open",
+            b"echo $'safe\\040tail".as_slice(),
             6,
             b"40tail".as_slice(),
         ),
         (
-            "octal after second digit",
-            b"\\040tail".as_slice(),
+            "octal after second digit open",
+            b"echo $'safe\\040tail".as_slice(),
             5,
             b"0tail".as_slice(),
         ),
         (
-            "octal after escape",
-            b"\\040tail".as_slice(),
+            "octal after escape open",
+            b"echo $'safe\\040tail".as_slice(),
             4,
             b"tail".as_slice(),
         ),
-    ];
-    let modes = [
         (
-            "complete",
-            CompletionType::Complete,
-            b"\tX\r".as_slice(),
-            false,
-        ),
-        (
-            "menu-complete",
-            CompletionType::MenuComplete,
-            b"\x0fX\r".as_slice(),
-            true,
-        ),
-    ];
-
-    for skip in ["on", "off"] {
-        for (mode, completion_type, completion_keys, menu_complete) in modes {
-            for (case, escape, left_count, suffix) in cases {
-                let mut input = b"echo $'safe".to_vec();
-                input.extend_from_slice(escape);
-                let mut events = vec![TerminalEvent::Bytes(input.clone())];
-                for _ in 0..left_count {
-                    events.push(TerminalEvent::Bytes(b"\x1b[D".to_vec()));
-                }
-                events.push(TerminalEvent::Bytes(completion_keys.to_vec()));
-                let terminal = MemoryTerminal::with_events(events);
-                let mut line = Editor::new(Config::default(), terminal, History::new());
-                if menu_complete {
-                    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-                }
-                line.variables_mut()
-                    .insert("skip-completed-text".to_string(), skip.to_string());
-                let point = input.len() - left_count;
-                let mut hooks = RadixSuffixHook {
-                    input,
-                    point,
-                    completion_type,
-                    called: false,
-                };
-                let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-                let mut expected = b"echo $'safe space-tail'X".to_vec();
-                expected.extend_from_slice(suffix);
-                assert_eq!(
-                    result,
-                    ReadlineResult::Line(expected),
-                    "mode={mode} skip={skip} case={case}"
-                );
-                assert!(hooks.called);
-                assert_eq!(
-                    line.terminal()
-                        .out
-                        .bytes()
-                        .filter(|byte| *byte == b'\x07')
-                        .count(),
-                    0,
-                    "mode={mode} skip={skip} case={case}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn fullquote_ansi_c_completion_preserves_radix_suffix_before_closer() {
-    struct RadixCloserHook {
-        input: Vec<u8>,
-        point: usize,
-        completion_type: CompletionType,
-        called: bool,
-    }
-    impl Hooks for RadixCloserHook {
-        fn complete(
-            &mut self,
-            request: CompletionRequest,
-            _: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            assert_eq!(request.context.line, self.input);
-            assert_eq!(request.context.point, self.point);
-            assert_eq!(request.context.completion_type, self.completion_type);
-            self.called = true;
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: vec![CompletionCandidate::plain(b"safe space-tail".to_vec())],
-                options: CompletionOptions {
-                    filenames: true,
-                    fullquote: true,
-                    noquote: true,
-                    nospace: true,
-                    ..Default::default()
-                },
-            })
-        }
-    }
-
-    let cases = [
-        (
-            "hex after x",
+            "hex after x closed",
             b"echo $'safe\\x20tail'".as_slice(),
             7,
             b"20tail'".as_slice(),
         ),
         (
-            "hex after escape",
+            "hex after escape closed",
             b"echo $'safe\\x20tail'".as_slice(),
             5,
             b"tail'".as_slice(),
         ),
         (
-            "octal after zero",
+            "octal after zero closed",
             b"echo $'safe\\040tail'".as_slice(),
             7,
             b"40tail'".as_slice(),
         ),
         (
-            "octal after escape",
+            "octal after escape closed",
             b"echo $'safe\\040tail'".as_slice(),
             5,
             b"tail'".as_slice(),
@@ -2586,7 +2418,7 @@ fn fullquote_ansi_c_completion_preserves_radix_suffix_before_closer() {
                 }
                 line.variables_mut()
                     .insert("skip-completed-text".to_string(), skip.to_string());
-                let mut hooks = RadixCloserHook {
+                let mut hooks = RadixSplitHook {
                     input: input.to_vec(),
                     point: input.len() - left_count,
                     completion_type,
@@ -3249,10 +3081,11 @@ fn nospace_ansi_c_completion_respects_skip_completed_text_suffix() {
 }
 
 #[test]
-fn nospace_ansi_c_filename_completion_suppresses_trailing_space() {
+fn nospace_ansi_c_filename_completion_handles_existing_closer() {
     struct FilenameHook {
         candidate: Vec<u8>,
         line: Vec<u8>,
+        point_offset: usize,
         called: bool,
     }
     impl Hooks for FilenameHook {
@@ -3262,7 +3095,7 @@ fn nospace_ansi_c_filename_completion_suppresses_trailing_space() {
             _: &mut HookEditor<'_>,
         ) -> Option<CompletionResponse> {
             assert_eq!(request.context.line, self.line);
-            assert_eq!(request.context.point, self.line.len());
+            assert_eq!(request.context.point, self.line.len() - self.point_offset);
             self.called = true;
             Some(CompletionResponse {
                 common_prefix: None,
@@ -3282,105 +3115,58 @@ fn nospace_ansi_c_filename_completion_suppresses_trailing_space() {
     let directory_path = root.path().join("saf dir");
     std::fs::create_dir(&directory_path).unwrap();
     let prefix = root.path().join("saf");
-    let input = format!("echo $'{}", prefix.display()).into_bytes();
 
-    for (candidate_path, mark_directories, suffix) in [
-        (&file_path, "on", ""),
-        (&directory_path, "on", "/"),
-        (&directory_path, "off", ""),
+    for (closer, keys, point_offset, note) in [
+        (
+            "",
+            b"\tX\r".as_slice(),
+            0,
+            "open word suppresses the trailing space",
+        ),
+        (
+            "'",
+            b"\x1b[D\tX\r".as_slice(),
+            1,
+            "existing closer is preserved",
+        ),
     ] {
-        let terminal = MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(input.clone()),
-            TerminalEvent::Bytes(b"\tX\r".to_vec()),
-        ]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.variables_mut()
-            .insert("mark-directories".to_string(), mark_directories.to_string());
-        let mut hooks = FilenameHook {
-            candidate: candidate_path.to_string_lossy().into_owned().into_bytes(),
-            line: input.clone(),
-            called: false,
-        };
-        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        let expected = format!("echo $'{}'{suffix}X", candidate_path.display());
-        assert_eq!(result, ReadlineResult::Line(expected.into_bytes()));
-        assert!(hooks.called);
-        assert_eq!(
-            line.terminal()
-                .out
-                .bytes()
-                .filter(|byte| *byte == b'\x07')
-                .count(),
-            0
-        );
-    }
-}
-
-#[test]
-fn nospace_ansi_c_filename_completion_preserves_existing_closer() {
-    struct FilenameHook {
-        candidate: Vec<u8>,
-        line: Vec<u8>,
-        called: bool,
-    }
-    impl Hooks for FilenameHook {
-        fn complete(
-            &mut self,
-            request: CompletionRequest,
-            _: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            assert_eq!(request.context.line, self.line);
-            assert_eq!(request.context.point, self.line.len() - 1);
-            self.called = true;
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
-                options: CompletionOptions {
-                    filenames: true,
-                    nospace: true,
-                    ..Default::default()
-                },
-            })
+        let input = format!("echo $'{}{closer}", prefix.display()).into_bytes();
+        for (candidate_path, mark_directories, suffix) in [
+            (&file_path, "on", ""),
+            (&directory_path, "on", "/"),
+            (&directory_path, "off", ""),
+        ] {
+            let terminal = MemoryTerminal::with_events(vec![
+                TerminalEvent::Bytes(input.clone()),
+                TerminalEvent::Bytes(keys.to_vec()),
+            ]);
+            let mut line = Editor::new(Config::default(), terminal, History::new());
+            line.variables_mut()
+                .insert("mark-directories".to_string(), mark_directories.to_string());
+            let mut hooks = FilenameHook {
+                candidate: candidate_path.to_string_lossy().into_owned().into_bytes(),
+                line: input.clone(),
+                point_offset,
+                called: false,
+            };
+            let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+            let expected = format!("echo $'{}'{suffix}X", candidate_path.display());
+            assert_eq!(
+                result,
+                ReadlineResult::Line(expected.into_bytes()),
+                "{note}"
+            );
+            assert!(hooks.called, "{note}");
+            assert_eq!(
+                line.terminal()
+                    .out
+                    .bytes()
+                    .filter(|byte| *byte == b'\x07')
+                    .count(),
+                0,
+                "{note}"
+            );
         }
-    }
-
-    let root = tempfile::tempdir().unwrap();
-    let file_path = root.path().join("saf file");
-    std::fs::write(&file_path, b"").unwrap();
-    let directory_path = root.path().join("saf dir");
-    std::fs::create_dir(&directory_path).unwrap();
-    let prefix = root.path().join("saf");
-    let input = format!("echo $'{}'", prefix.display()).into_bytes();
-
-    for (candidate_path, mark_directories, suffix) in [
-        (&file_path, "on", ""),
-        (&directory_path, "on", "/"),
-        (&directory_path, "off", ""),
-    ] {
-        let terminal = MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(input.clone()),
-            TerminalEvent::Bytes(b"\x1b[D\tX\r".to_vec()),
-        ]);
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.variables_mut()
-            .insert("mark-directories".to_string(), mark_directories.to_string());
-        let mut hooks = FilenameHook {
-            candidate: candidate_path.to_string_lossy().into_owned().into_bytes(),
-            line: input.clone(),
-            called: false,
-        };
-        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        let expected = format!("echo $'{}'{suffix}X", candidate_path.display());
-        assert_eq!(result, ReadlineResult::Line(expected.into_bytes()));
-        assert!(hooks.called);
-        assert_eq!(
-            line.terminal()
-                .out
-                .bytes()
-                .filter(|byte| *byte == b'\x07')
-                .count(),
-            0
-        );
     }
 }
 
@@ -3649,55 +3435,14 @@ fn noquote_ansi_c_completion_preserves_existing_closer_and_suffix() {
 }
 
 #[test]
-fn plain_application_completion_preserves_ansi_c_quote_context() {
-    struct PlainHook {
-        called: bool,
-    }
-    impl Hooks for PlainHook {
-        fn complete(
-            &mut self,
-            request: CompletionRequest,
-            _: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            assert_eq!(request.context.line, b"echo $'saf");
-            assert_eq!(request.context.point, request.context.line.len());
-            assert_eq!(request.context.word, b"saf");
-            assert_eq!(request.context.completion_type, CompletionType::Complete);
-            self.called = true;
-            Some(CompletionResponse {
-                common_prefix: None,
-                candidates: vec![CompletionCandidate::plain(b"saf file".to_vec())],
-                options: CompletionOptions::default(),
-            })
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"echo $'saf".to_vec()),
-        TerminalEvent::Bytes(b"\tX\r".to_vec()),
-    ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = PlainHook { called: false };
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"echo $'saf file' X".to_vec()));
-    assert!(hooks.called);
-    assert_eq!(
-        line.terminal()
-            .out
-            .bytes()
-            .filter(|byte| *byte == b'\x07')
-            .count(),
-        0
-    );
-}
-
-#[test]
-fn noquote_filename_completion_preserves_ansi_c_quote_context() {
-    struct NoquoteHook {
+fn application_completion_preserves_ansi_c_quote_context() {
+    struct QuoteContextHook {
         candidate: Vec<u8>,
+        filenames: bool,
+        noquote: bool,
         called: bool,
     }
-    impl Hooks for NoquoteHook {
+    impl Hooks for QuoteContextHook {
         fn complete(
             &mut self,
             request: CompletionRequest,
@@ -3712,37 +3457,59 @@ fn noquote_filename_completion_preserves_ansi_c_quote_context() {
                 common_prefix: None,
                 candidates: vec![CompletionCandidate::plain(self.candidate.clone())],
                 options: CompletionOptions {
-                    filenames: true,
-                    noquote: true,
+                    filenames: self.filenames,
+                    noquote: self.noquote,
                     ..Default::default()
                 },
             })
         }
     }
 
-    for (candidate, expected) in [
-        (b"saf file".as_slice(), b"echo $'saf file' X".as_slice()),
-        (b"saf'file".as_slice(), b"echo $'saf'file' X".as_slice()),
+    for (filenames, noquote, candidate, expected, note) in [
+        (
+            false,
+            false,
+            b"saf file".as_slice(),
+            b"echo $'saf file' X".as_slice(),
+            "plain completion keeps the quote context",
+        ),
+        (
+            true,
+            true,
+            b"saf file".as_slice(),
+            b"echo $'saf file' X".as_slice(),
+            "noquote filename completion keeps the quote context",
+        ),
+        (
+            true,
+            true,
+            b"saf'file".as_slice(),
+            b"echo $'saf'file' X".as_slice(),
+            "embedded quote is preserved raw",
+        ),
     ] {
         let terminal = MemoryTerminal::with_events(vec![
             TerminalEvent::Bytes(b"echo $'saf".to_vec()),
             TerminalEvent::Bytes(b"\tX\r".to_vec()),
         ]);
         let mut line = Editor::new(Config::default(), terminal, History::new());
-        let mut hooks = NoquoteHook {
+        let mut hooks = QuoteContextHook {
             candidate: candidate.to_vec(),
+            filenames,
+            noquote,
             called: false,
         };
         let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        assert_eq!(result, ReadlineResult::Line(expected.to_vec()));
-        assert!(hooks.called);
+        assert_eq!(result, ReadlineResult::Line(expected.to_vec()), "{note}");
+        assert!(hooks.called, "{note}");
         assert_eq!(
             line.terminal()
                 .out
                 .bytes()
                 .filter(|byte| *byte == b'\x07')
                 .count(),
-            0
+            0,
+            "{note}"
         );
     }
 }
@@ -4259,62 +4026,57 @@ fn hook_invoked_yank_pop_uses_the_yank_it_just_made() {
 }
 
 #[test]
-fn pre_input_can_set_exact_char_count_before_input() {
-    struct ExactCutoff;
+fn pre_input_exact_char_cutoffs_apply_before_input() {
+    struct ExactCutoff {
+        prefill: Option<(Vec<u8>, usize)>,
+    }
 
     impl Hooks for ExactCutoff {
         fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            if let Some((line, point)) = self.prefill.clone() {
+                editor.apply_edit(Edit {
+                    line: Some(line),
+                    point: Some(point),
+                    mark: None,
+                });
+            }
             editor.set_exact_char_count_limit(std::num::NonZeroUsize::new(2).unwrap());
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abcd".to_vec())]);
-    let config = Config {
-        inputrc_path: readline::InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-
-    assert_eq!(
-        editor
-            .read_line_with_char_count(
-                Prompt::new("> "),
-                std::num::NonZeroUsize::new(4).unwrap(),
-                &mut ExactCutoff,
-            )
-            .unwrap(),
-        ReadlineResult::Line(b"ab".to_vec())
-    );
-}
-
-#[test]
-fn pre_input_char_cutoff_accepts_prefilled_line_before_reading_input() {
-    struct PrefilledCutoff;
-
-    impl Hooks for PrefilledCutoff {
-        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            editor.apply_edit(Edit {
-                line: Some("あいう".as_bytes().to_vec()),
-                point: Some(9),
-                mark: None,
-            });
-            editor.set_exact_char_count_limit(std::num::NonZeroUsize::new(2).unwrap());
-        }
+    for (prefill, input, char_budget, expected, note) in [
+        (
+            None,
+            b"abcd".as_slice(),
+            Some(std::num::NonZeroUsize::new(4).unwrap()),
+            b"ab".as_slice(),
+            "typed input is cut off",
+        ),
+        (
+            Some(("あいう".as_bytes().to_vec(), 9)),
+            b"x".as_slice(),
+            None,
+            "あいう".as_bytes(),
+            "prefilled line is accepted",
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+        let config = Config {
+            inputrc_path: readline::InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
+        let mut hooks = ExactCutoff {
+            prefill: prefill.clone(),
+        };
+        let result = match char_budget {
+            Some(budget) => editor
+                .read_line_with_char_count(Prompt::new("> "), budget, &mut hooks)
+                .unwrap(),
+            None => editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        };
+        assert_eq!(result, ReadlineResult::Line(expected.to_vec()), "{note}");
     }
-
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x".to_vec())]);
-    let config = Config {
-        inputrc_path: readline::InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-
-    assert_eq!(
-        editor
-            .read_line(Prompt::new("> "), &mut PrefilledCutoff)
-            .unwrap(),
-        ReadlineResult::Line("あいう".as_bytes().to_vec())
-    );
 }
 
 #[test]

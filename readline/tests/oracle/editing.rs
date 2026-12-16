@@ -17182,33 +17182,51 @@ fn bash_readline_and_sushline_isearch_termination_keeps_selected_occurrence() {
     }
 }
 
+fn assert_isearch_termination_case(
+    case: &str,
+    history: &[&str],
+    keys: &[u8],
+    expected_line: &str,
+    expected_bells: usize,
+) {
+    require_oracle_host();
+    if !host_carries_measured_release() {
+        eprintln!("{case} was measured on Readline 8.3");
+        return;
+    }
+    for (editor, output) in [
+        (
+            "Bash",
+            run_bash_readline_with_bindings_and_history(keys, "", history),
+        ),
+        (
+            "Sushline",
+            run_sushline_harness_with_inputrc_and_history(keys, "", history),
+        ),
+    ] {
+        let context = format!("{case}: {editor} keys={keys:?}: {output:?}");
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some(expected_line),
+            "{context}"
+        );
+        assert_eq!(bell_count(&output), expected_bells, "{context}");
+    }
+}
+
 /// GNU Readline 8.3 selects the later `abc` in the stored `abcabc`, but the
 /// live buffer was shortened to `abc`; LF terminates at the query in the
 /// accepted buffer, so the following `!` lands before it. Both hosts ring no
 /// bell.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Search termination after a live edit was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabc"];
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(accepted_line(&output).as_deref(), Some("!abc"), "{context}");
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "shortened live edit",
+        &["abcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\n!\r",
+        "!abc",
+        0,
+    );
 }
 
 /// The stored match is the last `abc` in `abcabcabc` (byte 6), but the live
@@ -17217,31 +17235,13 @@ fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit() {
 /// `abc!abc`. Both hosts ring no bell.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_last_occurrence() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Search termination after a shortened live edit was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabcabc"];
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("abc!abc"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "shortened live edit at the last occurrence",
+        &["abcabcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\n!\r",
+        "abc!abc",
+        0,
+    );
 }
 
 /// One repeat steps from the stored last `abc` (byte 6) to byte 3 in
@@ -17249,31 +17249,13 @@ fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_last
 /// that selection to byte 0 of the accepted buffer, so `!` lands at its start.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_one_repeat() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Search termination after a repeat was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabcabc"];
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\x12\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("!abcabc"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "one repeat after a shortened live edit",
+        &["abcabcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\x12\n!\r",
+        "!abcabc",
+        0,
+    );
 }
 
 /// A second repeat exhausts the occurrences in the history entry committed
@@ -17281,33 +17263,13 @@ fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_one_
 /// Only the accepted line and the measured bell counts are pinned.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_two_repeats() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Search termination after two repeats was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabcabc"];
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\x12\x12\n!\r";
-    for (editor, output, bells) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-            1,
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-            1,
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("!abcabc"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), bells, "{context}");
-    }
+    assert_isearch_termination_case(
+        "two repeats after a shortened live edit",
+        &["abcabcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\x12\x12\n!\r",
+        "!abcabc",
+        1,
+    );
 }
 
 /// With a prefix, the selected stored byte 4 shifts to byte 1 of the
@@ -17315,31 +17277,13 @@ fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_two_
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_one_repeat_with_prefix()
 {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Prefixed search termination after a repeat was measured on Readline 8.3");
-        return;
-    }
-    let history = ["xabcabcabc"];
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\x12\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("x!abcabc"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "one repeat after a shortened live edit with prefix",
+        &["xabcabcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\x12\n!\r",
+        "x!abcabc",
+        0,
+    );
 }
 
 /// A prefix with the point moved to the end starts the reverse search at the
@@ -17347,31 +17291,13 @@ fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_one_
 /// `xabc!abc` with no bell.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_prepend_and_end() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Prepend with end point was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabc"];
-    let keys = b"\x10\x01x\x1b[F\x12abc\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("xabc!abc"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "prepend and end point",
+        &["abcabc"],
+        b"\x10\x01x\x1b[F\x12abc\n!\r",
+        "xabc!abc",
+        0,
+    );
 }
 
 /// GNU's reverse byte scan starts at the search point and finds the
@@ -17379,31 +17305,13 @@ fn bash_readline_and_sushline_isearch_termination_after_prepend_and_end() {
 /// would select byte 0. Both hosts accept `a!aaX` with no bell.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_keeps_an_overlapping_occurrence() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Overlapping search point was measured on Readline 8.3");
-        return;
-    }
-    let history = ["aaa"];
-    let keys = b"\x10X\x01\x06\x12aa\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("a!aaX"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "overlapping occurrence",
+        &["aaa"],
+        b"\x10X\x01\x06\x12aa\n!\r",
+        "a!aaX",
+        0,
+    );
 }
 
 /// GNU's reverse byte scan steps backwards from the search point. When the
@@ -17687,62 +17595,26 @@ fn bash_readline_and_sushline_forward_isearch_termination_uses_the_start_point()
 /// copy on both hosts with no bell.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_appended_query_copy() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Appended query copy was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabc"];
-    let keys = b"\x10\x1b[Fabc\x12abc\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("abcabc!abc"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "appended query copy",
+        &["abcabc"],
+        b"\x10\x1b[Fabc\x12abc\n!\r",
+        "abcabc!abc",
+        0,
+    );
 }
 
 /// A repeated reverse search on an edited multibyte line steps to the middle
 /// occurrence in the stored entry and in the accepted buffer.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_multibyte_appended_suffix() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Multibyte appended suffix was measured on Readline 8.3");
-        return;
-    }
-    let history = ["äxäxäx"];
-    let keys = b"\x10\x1b[FZ\x12\xc3\xa4\x12\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("äx!äxäxZ"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "multibyte appended suffix",
+        &["äxäxäx"],
+        b"\x10\x1b[FZ\x12\xc3\xa4\x12\n!\r",
+        "äx!äxäxZ",
+        0,
+    );
 }
 
 /// Single reverse searches after one- and two-byte tail removals, and after a
@@ -17802,31 +17674,13 @@ fn bash_readline_and_sushline_isearch_termination_after_partial_tail_edits() {
 /// termination resumes at byte 6 and `!` lands before the final group.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_appended_live_edit_last_occurrence() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Search termination after an appended suffix was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabcabc"];
-    let keys = b"\x10\x1b[FX\x12abc\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("abcabc!abcX"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "appended live edit at the last occurrence",
+        &["abcabcabc"],
+        b"\x10\x1b[FX\x12abc\n!\r",
+        "abcabc!abcX",
+        0,
+    );
 }
 
 /// One repeat steps to the middle `abc` of the stored entry and of the
@@ -17834,64 +17688,26 @@ fn bash_readline_and_sushline_isearch_termination_after_appended_live_edit_last_
 /// with no bell.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_appended_live_edit_one_repeat() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!(
-            "Search termination after an appended suffix and a repeat was measured on Readline 8.3"
-        );
-        return;
-    }
-    let history = ["abcabcabc"];
-    let keys = b"\x10\x1b[FX\x12abc\x12\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("abc!abcabcX"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "one repeat after an appended live edit",
+        &["abcabcabc"],
+        b"\x10\x1b[FX\x12abc\x12\n!\r",
+        "abc!abcabcX",
+        0,
+    );
 }
 
 /// Prepending a byte keeps the first `abc` of the accepted line selected on
 /// both hosts; the stored last occurrence is not rebased across the prefix.
 #[test]
 fn bash_readline_and_sushline_isearch_termination_after_prepended_live_edit() {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("Search termination after a prepended prefix was measured on Readline 8.3");
-        return;
-    }
-    let history = ["abcabcabc"];
-    let keys = b"\x10\x01X\x12abc\n!\r";
-    for (editor, output) in [
-        (
-            "Bash",
-            run_bash_readline_with_bindings_and_history(keys, "", &history),
-        ),
-        (
-            "Sushline",
-            run_sushline_harness_with_inputrc_and_history(keys, "", &history),
-        ),
-    ] {
-        let context = format!("{editor} keys={keys:?}: {output:?}");
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("X!abcabcabc"),
-            "{context}"
-        );
-        assert_eq!(bell_count(&output), 0, "{context}");
-    }
+    assert_isearch_termination_case(
+        "prepended live edit",
+        &["abcabcabc"],
+        b"\x10\x01X\x12abc\n!\r",
+        "X!abcabcabc",
+        0,
+    );
 }
 
 /// Folded multibyte query characters arrive one at a time through a PTY. The

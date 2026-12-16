@@ -8066,6 +8066,8 @@ fn bash_readline_and_sushline_menu_completion_numeric_exhaustion_matches_bash_5_
     fs::write(dir.path().join("alpine"), "").expect("write alpine");
     let typed = format!("{}/al", dir.path().display());
     let path_prefix = format!("{}/", dir.path().display());
+    let inputrc_dir = tempfile::tempdir().expect("inputrc tempdir");
+    let inputrc_path = inputrc_dir.path().join("inputrc");
 
     for (command, cases) in [
         ("menu-complete", &forward[..]),
@@ -8073,41 +8075,42 @@ fn bash_readline_and_sushline_menu_completion_numeric_exhaustion_matches_bash_5_
         ("old-menu-complete", &old[..]),
     ] {
         let inputrc = format!("\"\\C-o\": {command}");
-        for case in cases {
-            let mut keys = typed.as_bytes().to_vec();
-            keys.extend_from_slice(case.argument);
-            keys.extend_from_slice(b"\x0fX\r");
-            let bash = run_bash_readline_with_bindings(&keys, &inputrc);
-            let sushline = run_sushline_harness_with_inputrc(&keys, &inputrc);
-            let tail = |output: &str| {
-                accepted_line(output)
-                    .and_then(|line| line.strip_prefix(&path_prefix).map(str::to_owned))
-            };
-            assert_eq!(
-                tail(&bash),
-                Some(case.expected.to_string()),
-                "{command}/{} Bash",
-                case.name
-            );
-            assert_eq!(
-                tail(&sushline),
-                Some(case.expected.to_string()),
-                "{command}/{} Sushline",
-                case.name
-            );
-            assert_eq!(
-                bell_count(&bash),
-                case.bells,
-                "{command}/{} Bash",
-                case.name
-            );
-            assert_eq!(
-                bell_count(&sushline),
-                case.bells,
-                "{command}/{} Sushline",
-                case.name
-            );
-        }
+        let batched_cases = cases
+            .iter()
+            .map(|case| {
+                let mut keys = typed.as_bytes().to_vec();
+                keys.extend_from_slice(case.argument);
+                keys.extend_from_slice(b"\x0fX\r");
+                let mut expected = path_prefix.as_bytes().to_vec();
+                expected.extend_from_slice(case.expected.as_bytes());
+                BatchedCase {
+                    context: format!("{command}/{}", case.name),
+                    bash_keys: keys.clone(),
+                    sushline_keys: keys,
+                    expected,
+                }
+            })
+            .collect::<Vec<_>>();
+        let shared_cases = batched_cases
+            .iter()
+            .zip(cases)
+            .map(|(batch, case)| BatchedReadCase {
+                context: &batch.context,
+                bash_keys: &batch.bash_keys,
+                sushline_keys: &batch.sushline_keys,
+                expected: &batch.expected,
+                expected_bells: Some(case.bells),
+            })
+            .collect::<Vec<_>>();
+        assert_batched_read_cases(
+            dir.path(),
+            &inputrc_path,
+            &inputrc,
+            &[],
+            "",
+            BatchedBashCapture::Accepted,
+            &shared_cases,
+        );
     }
 }
 

@@ -3319,27 +3319,44 @@ fn pending_argument_row(editor: &str, output: &str, indicator: &str) -> String {
 fn host_carries_measured_release() -> bool {
     super::host_readline::host_carries(super::host_readline::MEASURED_RELEASE)
 }
-#[test]
-fn bash_and_sushline_draw_the_pending_numeric_argument_in_place_of_the_prompt() {
+/// Compare one pending-argument rendering case between Bash and Sushline.
+fn assert_pending_argument_case(
+    keys: &[u8],
+    inputrc: Option<&str>,
+    indicator: &str,
+    expected_row: &str,
+    expected_row_message: &str,
+) {
     if !host_carries_measured_release() {
         eprintln!(
             "the pending argument rendering was measured on Readline 8.3, and the host carries another release, so this case reports nothing"
         );
         return;
     }
-    let keys = b"\x1b3\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    let bash_row = pending_argument_row("Bash", &bash, "(arg: 3)");
-    let sushline_row = pending_argument_row("Sushline", &sushline, "(arg: 3)");
+    let (bash, sushline) = match inputrc {
+        Some(inputrc) => (
+            run_bash_readline_with_inputrc_file(keys, inputrc),
+            run_sushline_harness_with_inputrc(keys, inputrc),
+        ),
+        None => (run_bash_readline(keys), run_sushline_harness(keys)),
+    };
+    let bash_row = pending_argument_row("Bash", &bash, indicator);
+    let sushline_row = pending_argument_row("Sushline", &sushline, indicator);
     assert_eq!(
         bash_row, sushline_row,
         "the drawn indicator must match the host"
     );
-    assert_eq!(
-        bash_row, "(arg: 3)",
-        "the indicator must take the place of the prompt"
+    assert_eq!(bash_row, expected_row, "{expected_row_message}");
+}
+
+#[test]
+fn bash_and_sushline_draw_the_pending_numeric_argument_in_place_of_the_prompt() {
+    assert_pending_argument_case(
+        b"\x1b3\r",
+        None,
+        "(arg: 3)",
+        "(arg: 3)",
+        "the indicator must take the place of the prompt",
     );
 }
 
@@ -3349,76 +3366,36 @@ fn bash_and_sushline_draw_the_pending_numeric_argument_in_place_of_the_prompt() 
 /// like any other value.
 #[test]
 fn bash_and_sushline_draw_the_zero_pending_numeric_argument() {
-    if !host_carries_measured_release() {
-        eprintln!(
-            "the pending argument rendering was measured on Readline 8.3, and the host carries another release, so this case reports nothing"
-        );
-        return;
-    }
-    let keys = b"\x1b0\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    let bash_row = pending_argument_row("Bash", &bash, "(arg: 0)");
-    let sushline_row = pending_argument_row("Sushline", &sushline, "(arg: 0)");
-    assert_eq!(
-        bash_row, sushline_row,
-        "the drawn indicator must match the host"
-    );
-    assert_eq!(
-        bash_row, "(arg: 0)",
-        "the indicator must carry the pending argument"
+    assert_pending_argument_case(
+        b"\x1b0\r",
+        None,
+        "(arg: 0)",
+        "(arg: 0)",
+        "the indicator must carry the pending argument",
     );
 }
 
 /// The indicator grows with the pending argument.
 #[test]
 fn bash_and_sushline_draw_the_growing_pending_numeric_argument() {
-    if !host_carries_measured_release() {
-        eprintln!(
-            "the pending argument rendering was measured on Readline 8.3, and the host carries another release, so this case reports nothing"
-        );
-        return;
-    }
-    let keys = b"\x1b3\x1b4\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    let bash_row = pending_argument_row("Bash", &bash, "(arg: 34)");
-    let sushline_row = pending_argument_row("Sushline", &sushline, "(arg: 34)");
-    assert_eq!(
-        bash_row, sushline_row,
-        "the drawn indicator must match the host"
-    );
-    assert_eq!(
-        bash_row, "(arg: 34)",
-        "the indicator must carry the pending argument"
+    assert_pending_argument_case(
+        b"\x1b3\x1b4\r",
+        None,
+        "(arg: 34)",
+        "(arg: 34)",
+        "the indicator must carry the pending argument",
     );
 }
 
 /// The universal argument is drawn in place of the prompt.
 #[test]
 fn bash_and_sushline_draw_the_pending_universal_argument_in_place_of_the_prompt() {
-    if !host_carries_measured_release() {
-        eprintln!(
-            "the pending argument rendering was measured on Readline 8.3, and the host carries another release, so this case reports nothing"
-        );
-        return;
-    }
-    let inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
-    let keys = b"\x0f\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    let bash_row = pending_argument_row("Bash", &bash, "(arg: 4)");
-    let sushline_row = pending_argument_row("Sushline", &sushline, "(arg: 4)");
-    assert_eq!(
-        bash_row, sushline_row,
-        "the drawn indicator must match the host"
-    );
-    assert_eq!(
-        bash_row, "(arg: 4)",
-        "the indicator must carry the universal argument"
+    assert_pending_argument_case(
+        b"\x0f\r",
+        Some("set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n"),
+        "(arg: 4)",
+        "(arg: 4)",
+        "the indicator must carry the universal argument",
     );
 }
 
@@ -3428,77 +3405,36 @@ fn bash_and_sushline_draw_the_pending_universal_argument_in_place_of_the_prompt(
 /// it as well (Bash 5.3 PTY observation).
 #[test]
 fn bash_and_sushline_replace_the_mode_indicator_with_the_pending_argument() {
-    if !host_carries_measured_release() {
-        eprintln!(
-            "the pending argument rendering was measured on Readline 8.3, and the host carries another release, so this case reports nothing"
-        );
-        return;
-    }
-    let inputrc =
-        "set editing-mode vi\nset show-mode-in-prompt on\n\"\\C-o\": universal-argument\n";
-    let keys = b"\x0f";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    let bash_row = pending_argument_row("Bash", &bash, "(arg: 4)");
-    let sushline_row = pending_argument_row("Sushline", &sushline, "(arg: 4)");
-    assert_eq!(
-        bash_row, sushline_row,
-        "the drawn indicator must match the host"
-    );
-    assert_eq!(
-        bash_row, "(arg: 4)",
-        "the indicator must take the place of the prompt"
+    assert_pending_argument_case(
+        b"\x0f",
+        Some("set editing-mode vi\nset show-mode-in-prompt on\n\"\\C-o\": universal-argument\n"),
+        "(arg: 4)",
+        "(arg: 4)",
+        "the indicator must take the place of the prompt",
     );
 }
 
 /// The line's text follows the indicator.
 #[test]
 fn bash_and_sushline_draw_the_pending_numeric_argument_before_the_line_text() {
-    if !host_carries_measured_release() {
-        eprintln!(
-            "the pending argument rendering was measured on Readline 8.3, and the host carries another release, so this case reports nothing"
-        );
-        return;
-    }
-    let keys = b"abc\x1b3\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    let bash_row = pending_argument_row("Bash", &bash, "(arg: 3)");
-    let sushline_row = pending_argument_row("Sushline", &sushline, "(arg: 3)");
-    assert_eq!(
-        bash_row, sushline_row,
-        "the drawn indicator must match the host"
-    );
-    assert_eq!(
-        bash_row, "(arg: 3) abc",
-        "the line's text must follow the indicator"
+    assert_pending_argument_case(
+        b"abc\x1b3\r",
+        None,
+        "(arg: 3)",
+        "(arg: 3) abc",
+        "the line's text must follow the indicator",
     );
 }
 
 /// The sign-only prefix draws the sign of the pending argument.
 #[test]
 fn bash_and_sushline_draw_the_negative_pending_numeric_argument() {
-    if !host_carries_measured_release() {
-        eprintln!(
-            "the pending argument rendering was measured on Readline 8.3, and the host carries another release, so this case reports nothing"
-        );
-        return;
-    }
-    let keys = b"\x1b-\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    let bash_row = pending_argument_row("Bash", &bash, "(arg: -1)");
-    let sushline_row = pending_argument_row("Sushline", &sushline, "(arg: -1)");
-    assert_eq!(
-        bash_row, sushline_row,
-        "the drawn indicator must match the host"
-    );
-    assert_eq!(
-        bash_row, "(arg: -1)",
-        "the indicator must carry the sign of the pending argument"
+    assert_pending_argument_case(
+        b"\x1b-\r",
+        None,
+        "(arg: -1)",
+        "(arg: -1)",
+        "the indicator must carry the sign of the pending argument",
     );
 }
 

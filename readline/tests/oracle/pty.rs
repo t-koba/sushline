@@ -2057,6 +2057,255 @@ pub(super) fn run_pty_steps_in_dir_with_size_raw_until_count(
     )
 }
 
+/// Which Bash line snapshot a batched oracle compares: a bound key before
+/// Enter, or the line returned by `read -e` after Enter.
+#[derive(Clone, Copy)]
+pub(super) enum BatchedBashCapture {
+    BeforeAccept,
+    Accepted,
+}
+
+pub(super) struct BatchedReadCase<'a> {
+    pub(super) context: &'a str,
+    pub(super) bash_keys: &'a [u8],
+    pub(super) sushline_keys: &'a [u8],
+    pub(super) expected: &'a [u8],
+    /// Exact per-read count when the existing oracle asserts bells.
+    pub(super) expected_bells: Option<usize>,
+}
+
+/// Compare several independent reads in one Bash and one Sushline PTY per
+/// shared inputrc, environment, cwd, and Bash setup, retaining optional bell
+/// expectations for each read.
+pub(super) fn assert_batched_read_cases(
+    cwd: &Path,
+    inputrc_path: &Path,
+    inputrc: &str,
+    env: &[(&str, &str)],
+    bash_setup: &str,
+    bash_capture: BatchedBashCapture,
+    cases: &[BatchedReadCase<'_>],
+) {
+    assert!(!cases.is_empty(), "empty batched oracle cases");
+    fs::write(inputrc_path, inputrc).expect("write batched oracle inputrc");
+
+    let mut bash_script = String::from("set +H;");
+    if !bash_setup.is_empty() {
+        bash_script.push(' ');
+        bash_script.push_str(bash_setup);
+        bash_script.push(';');
+    }
+    bash_script.push_str(" stty status undef dsusp undef lnext undef 2>/dev/null || true;");
+    if matches!(bash_capture, BatchedBashCapture::BeforeAccept) {
+        bash_script.push_str(
+            r#" bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'";"#,
+        );
+    }
+    for index in 1..=cases.len() {
+        bash_script.push_str(&format!(
+            r#" IFS= read -r -e -p "{READY_PROMPT}{index}:" line{index};"#
+        ));
+        if matches!(bash_capture, BatchedBashCapture::Accepted) {
+            bash_script.push_str(&format!(
+                r#" printf 'BASH_ACCEPTED_HEX:'; printf '%s' "$line{index}" | od -An -v -tx1 | tr -d ' \n'; printf '\n';"#
+            ));
+        }
+        bash_script.push_str(" printf 'BASH_DONE:\\n';");
+    }
+    bash_script.push_str(" :");
+    let mut bash_command = CommandBuilder::new("bash");
+    bash_command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
+    bash_command.env("LC_ALL", "C");
+    for (name, value) in env {
+        bash_command.env(name, value);
+    }
+    bash_command.args(["--noprofile", "--norc", "-i", "-c", &bash_script]);
+
+    let mut sushline_command = sushline_harness_command();
+    sushline_command.env("SUSHLINE_INPUTRC", inputrc);
+    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sushline_command.env("SUSHLINE_HISTORY", "");
+    sushline_command.env("SUSHLINE_ACCEPTED_HEX", "1");
+    sushline_command.env("SUSHLINE_READS", cases.len().to_string());
+    sushline_command.env("SUSHLINE_NUMBERED_PROMPTS", "1");
+    sushline_command.env("LC_ALL", "C");
+    for (name, value) in env {
+        sushline_command.env(name, value);
+    }
+
+    let size = PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    // Distinct prompts are readiness barriers: redisplay can repeat the
+    // current prompt, so output-idle timing cannot safely advance a batch.
+    let prompts = (1..=cases.len())
+        .map(|index| format!("{READY_PROMPT}{index}:"))
+        .collect::<Vec<_>>();
+    let bash_steps = cases
+        .iter()
+        .zip(&prompts)
+        .map(|(case, prompt)| (prompt.as_str(), case.bash_keys))
+        .collect::<Vec<_>>();
+    let bash = run_pty_steps_in_dir_with_size_raw_until_count(
+        bash_command,
+        &bash_steps,
+        cwd,
+        size,
+        "BASH_DONE:",
+        cases.len(),
+        PTY_HANG_BOUND,
+    );
+    let sushline_steps = cases
+        .iter()
+        .zip(&prompts)
+        .map(|(case, prompt)| (prompt.as_str(), case.sushline_keys))
+        .collect::<Vec<_>>();
+    let sushline = run_pty_steps_in_dir_with_size_raw_until_count(
+        sushline_command,
+        &sushline_steps,
+        cwd,
+        size,
+        "SUSHLINE_ACCEPTED_HEX:",
+        cases.len(),
+        PTY_HANG_BOUND,
+    );
+
+    let bash_line_marker = match bash_capture {
+        BatchedBashCapture::BeforeAccept => b"BASH_READLINE_HEX:".as_slice(),
+        BatchedBashCapture::Accepted => b"BASH_ACCEPTED_HEX:".as_slice(),
+    };
+    let bash_rows = batched_hex_lines_with_bells(&bash, bash_line_marker);
+    let check_bells = cases[0].expected_bells.is_some();
+    assert!(
+        cases
+            .iter()
+            .all(|case| case.expected_bells.is_some() == check_bells),
+        "mixed bell expectations in a batched oracle"
+    );
+    let bash_bell_rows = check_bells.then(|| batched_hex_lines_with_bells(&bash, b"BASH_DONE:"));
+    let sushline_rows = batched_hex_lines_with_bells(&sushline, b"SUSHLINE_ACCEPTED_HEX:");
+    let first_context = cases[0].context;
+    assert_eq!(
+        bash_rows.len(),
+        cases.len(),
+        "Bash line count for batch starting with {first_context}"
+    );
+    if let Some(bash_bell_rows) = &bash_bell_rows {
+        assert_eq!(
+            bash_bell_rows.len(),
+            cases.len(),
+            "Bash bell-boundary count for batch starting with {first_context}"
+        );
+    }
+    assert_eq!(
+        sushline_rows.len(),
+        cases.len(),
+        "Sushline accepted-line count for batch starting with {first_context}"
+    );
+    if let Some(expected_total_bells) = cases
+        .iter()
+        .map(|case| case.expected_bells)
+        .sum::<Option<usize>>()
+    {
+        assert_eq!(
+            bash.iter().filter(|byte| **byte == b'\x07').count(),
+            expected_total_bells,
+            "unaccounted Bash bells in batch starting with {first_context}"
+        );
+        assert_eq!(
+            sushline.iter().filter(|byte| **byte == b'\x07').count(),
+            expected_total_bells,
+            "unaccounted Sushline bells in batch starting with {first_context}"
+        );
+    }
+    for (index, case) in cases.iter().enumerate() {
+        let expected_hex = batched_hex(case.expected);
+        let (bash_hex, _) = bash_rows[index];
+        let (sushline_hex, sushline_bells) = sushline_rows[index];
+        assert_eq!(
+            bash_hex,
+            expected_hex.as_bytes(),
+            "Bash accepted line for {}: keys={:?}",
+            case.context,
+            case.bash_keys
+        );
+        assert_eq!(
+            sushline_hex,
+            expected_hex.as_bytes(),
+            "Sushline accepted line for {}: keys={:?}",
+            case.context,
+            case.sushline_keys
+        );
+        if let Some(expected_bells) = case.expected_bells {
+            let (bash_boundary, bash_bells) = &bash_bell_rows.as_ref().unwrap()[index];
+            assert!(
+                bash_boundary.is_empty(),
+                "nonempty Bash bell boundary marker"
+            );
+            assert_eq!(
+                *bash_bells, expected_bells,
+                "Bash bells for {}: keys={:?}",
+                case.context, case.bash_keys
+            );
+            assert_eq!(
+                sushline_bells, expected_bells,
+                "Sushline bells for {}: keys={:?}",
+                case.context, case.sushline_keys
+            );
+            assert_eq!(
+                *bash_bells, sushline_bells,
+                "bell mismatch for {}",
+                case.context
+            );
+        }
+        assert_eq!(bash_hex, sushline_hex, "line mismatch for {}", case.context);
+    }
+}
+
+fn batched_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Return each marker's payload and the bell count since the preceding marker;
+/// the first interval also accounts for any startup output.
+fn batched_hex_lines_with_bells<'a>(output: &'a [u8], marker: &[u8]) -> Vec<(&'a [u8], usize)> {
+    let mut rows = Vec::new();
+    let mut search_from = 0;
+    let mut preceding_line_end = 0;
+    while search_from + marker.len() <= output.len() {
+        let Some(offset) = output[search_from..]
+            .windows(marker.len())
+            .position(|window| window == marker)
+        else {
+            break;
+        };
+        let marker_start = search_from + offset;
+        let value_start = marker_start + marker.len();
+        let value_end = output[value_start..]
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(output.len(), |offset| value_start + offset);
+        let mut line_end = value_end;
+        while output
+            .get(line_end)
+            .is_some_and(|byte| matches!(*byte, b'\r' | b'\n'))
+        {
+            line_end += 1;
+        }
+        let bells = output[preceding_line_end..marker_start]
+            .iter()
+            .filter(|byte| **byte == b'\x07')
+            .count();
+        rows.push((&output[value_start..value_end], bells));
+        preceding_line_end = line_end;
+        search_from = line_end;
+    }
+    rows
+}
+
 struct PtyStepRun<'a> {
     cwd: &'a std::path::Path,
     size: PtySize,

@@ -3724,156 +3724,27 @@ fn assert_batched_completion_cases(
     env: &[(&str, &str)],
     bash_setup: &str,
     cases: &[BatchedCase],
+    expected_bells: Option<usize>,
 ) {
-    assert!(!cases.is_empty(), "empty completion batch");
-    let batch_len = cases.len();
-    // Keep the group inputrc outside all case-specific fixture directories.
-    fs::write(cwd.join("inputrc"), inputrc).expect("write inputrc");
-    let mut bash_script = String::from("set +H;");
-    if !bash_setup.is_empty() {
-        bash_script.push(' ');
-        bash_script.push_str(bash_setup);
-        bash_script.push(';');
-    }
-    bash_script.push(' ');
-    bash_script.push_str(
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"';"#,
-    );
-    for (index, _) in cases.iter().enumerate() {
-        let read_idx = index + 1;
-        bash_script.push_str(&format!(
-            r#" IFS= read -r -e -p "{READY_PROMPT}{read_idx}:" line{read_idx}; printf 'BASH_DONE_{read_idx}:%s\n' "$line{read_idx}";"#
-        ));
-    }
-    bash_script.push_str(" :");
-    let mut bash_command = portable_pty::CommandBuilder::new("bash");
-    bash_command.env("INPUTRC", cwd.join("inputrc").to_string_lossy().as_ref());
-    bash_command.env("LC_ALL", "C");
-    for (name, value) in env {
-        bash_command.env(name, value);
-    }
-    bash_command.args(["--noprofile", "--norc", "-i", "-c", &bash_script]);
-    let mut sushline_command = sushline_harness_command();
-    sushline_command.env("SUSHLINE_INPUTRC", inputrc);
-    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sushline_command.env("SUSHLINE_HISTORY", "");
-    sushline_command.env("SUSHLINE_ACCEPTED_HEX", "1");
-    sushline_command.env("SUSHLINE_READS", batch_len.to_string());
-    sushline_command.env("SUSHLINE_NUMBERED_PROMPTS", "1");
-    sushline_command.env("LC_ALL", "C");
-    for (name, value) in env {
-        sushline_command.env(name, value);
-    }
-    let size = portable_pty::PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    // A shared prompt can reappear during redisplay of the current
-    // edit, before its accepted-hex line (and even its newline) is
-    // printed. Only the next read's distinct prompt is readiness to
-    // send more input; otherwise canonical-mode echo can contaminate
-    // the previous result. Never use output-idle timing as a barrier.
-    let prompts: Vec<String> = (1..=batch_len)
-        .map(|read_idx| format!("{READY_PROMPT}{read_idx}:"))
-        .collect();
-    let bash_steps: Vec<(&str, &[u8])> = cases
+    let shared_cases = cases
         .iter()
-        .zip(&prompts)
-        .map(|(case, prompt)| (prompt.as_str(), case.bash_keys.as_slice()))
-        .collect();
-    let bash_stop = format!("BASH_DONE_{batch_len}:");
-    let bash = run_pty_steps_in_dir_with_size_raw_until_count(
-        bash_command,
-        &bash_steps,
+        .map(|case| BatchedReadCase {
+            context: &case.context,
+            bash_keys: &case.bash_keys,
+            sushline_keys: &case.sushline_keys,
+            expected: &case.expected,
+            expected_bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_read_cases(
         cwd,
-        size,
-        &bash_stop,
-        1,
-        super::pty::PTY_HANG_BOUND,
+        &cwd.join("inputrc"),
+        inputrc,
+        env,
+        bash_setup,
+        BatchedBashCapture::BeforeAccept,
+        &shared_cases,
     );
-    let sushline_steps: Vec<(&str, &[u8])> = cases
-        .iter()
-        .zip(&prompts)
-        .map(|(case, prompt)| (prompt.as_str(), case.sushline_keys.as_slice()))
-        .collect();
-    let sushline = run_pty_steps_in_dir_with_size_raw_until_count(
-        sushline_command,
-        &sushline_steps,
-        cwd,
-        size,
-        "SUSHLINE_ACCEPTED_HEX:",
-        batch_len,
-        super::pty::PTY_HANG_BOUND,
-    );
-    let bash_hexes = hex_lines_after_marker_all(&bash, b"BASH_READLINE_HEX:");
-    let sushline_hexes = hex_lines_after_marker_all(&sushline, b"SUSHLINE_ACCEPTED_HEX:");
-    assert_eq!(
-        bash_hexes.len(),
-        batch_len,
-        "Bash hex count for batch starting with {}",
-        cases[0].context
-    );
-    assert_eq!(
-        sushline_hexes.len(),
-        batch_len,
-        "Sushline hex count for batch starting with {}",
-        cases[0].context
-    );
-    assert!(
-        raw_bell_count(&bash) == 0 && raw_bell_count(&sushline) == 0,
-        "unexpected completion bell in batch starting with {}",
-        cases[0].context
-    );
-    for (index, case) in cases.iter().enumerate() {
-        let context = &case.context;
-        assert!(
-            bash_hexes[index] == sushline_hexes[index],
-            "Bash and Sushline line-buffer hex differed for {context}: Bash={}, Sushline={}",
-            String::from_utf8_lossy(bash_hexes[index]),
-            String::from_utf8_lossy(sushline_hexes[index]),
-        );
-        assert!(
-            decode_hex_line(sushline_hexes[index]).as_deref() == Some(case.expected.as_slice()),
-            "accepted bytes differed for {context}"
-        );
-    }
-}
-
-#[cfg(unix)]
-fn hex_lines_after_marker_all<'a>(output: &'a [u8], marker: &[u8]) -> Vec<&'a [u8]> {
-    let mut lines = Vec::new();
-    let mut pos = 0;
-    while pos + marker.len() <= output.len() {
-        let Some(offset) = output[pos..]
-            .windows(marker.len())
-            .position(|window| window == marker)
-        else {
-            break;
-        };
-        let start = pos + offset + marker.len();
-        let rest = &output[start..];
-        let end = rest
-            .iter()
-            .position(|byte| matches!(byte, b'\r' | b'\n'))
-            .unwrap_or(rest.len());
-        lines.push(&rest[..end]);
-        pos = start + end;
-    }
-    lines
-}
-
-#[cfg(unix)]
-fn decode_hex_line(hex: &[u8]) -> Option<Vec<u8>> {
-    let (pairs, remainder) = hex.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return None;
-    }
-    pairs
-        .iter()
-        .map(|pair| Some((hex_digit(pair[0])? << 4) | hex_digit(pair[1])?))
-        .collect()
 }
 
 #[cfg(unix)]
@@ -4021,7 +3892,7 @@ set page-completions off"#;
     }
     let batch_len = cases.len();
     assert_eq!(batch_len, 42, "all original shell-operator cases ran");
-    assert_batched_completion_cases(&cwd, inputrc, &[], "", &cases);
+    assert_batched_completion_cases(&cwd, inputrc, &[], "", &cases, Some(0));
 }
 
 #[cfg(unix)]
@@ -4079,7 +3950,7 @@ set page-completions off"#;
         }
     }
 
-    assert_batched_completion_cases(cwd, inputrc, &[], "", &cases);
+    assert_batched_completion_cases(cwd, inputrc, &[], "", &cases, Some(0));
 }
 
 #[cfg(unix)]
@@ -5088,7 +4959,8 @@ fn assert_escaped_quoted_suffix_rows(rows: &[SuffixRow]) {
                 let inputrc = format!(
                     "\"\\C-o\": {command}\n{ignore_case_setting}set skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
                 );
-                assert_batched_completion_cases(&cwd, &inputrc, &env, "", &cases);
+                // The original row oracle checks line bytes, not bell behavior.
+                assert_batched_completion_cases(&cwd, &inputrc, &env, "", &cases, None);
             }
         }
     }
@@ -6653,7 +6525,7 @@ set page-completions off"#;
                 });
             }
         }
-        assert_batched_completion_cases(cwd, inputrc, &[], bash_setup, &cases);
+        assert_batched_completion_cases(cwd, inputrc, &[], bash_setup, &cases, Some(0));
     }
 }
 
@@ -9589,7 +9461,7 @@ fn quoted_directory_slashes_match_bash_5_3_for_completion_commands() {
                     }
                 }
                 total_cases += cases.len();
-                assert_batched_completion_cases(&cwd, &inputrc, &env, "", &cases);
+                assert_batched_completion_cases(&cwd, &inputrc, &env, "", &cases, Some(0));
             }
         }
     }

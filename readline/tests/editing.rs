@@ -2095,54 +2095,128 @@ enum ControlledTildeHome {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires the controlled measurement drivers (per-case controlled HOME/vi/filename drivers)"]
-fn controlled_home_tilde_fixtures() {
-    for (_name, mode) in [
-        ("home-unset", ControlledTildeHome::Unset),
-        ("home-empty", ControlledTildeHome::Empty),
-        ("home-nonempty", ControlledTildeHome::Nonempty),
-        ("named-user", ControlledTildeHome::NamedUser),
-        ("named-user-vi", ControlledTildeHome::NamedUserVi),
-        ("home-unset-vi", ControlledTildeHome::UnsetVi),
-        ("home-empty-vi", ControlledTildeHome::EmptyVi),
-        ("home-nonempty-vi", ControlledTildeHome::NonemptyVi),
-        ("filename-named-user", ControlledTildeHome::NamedFilename),
-        (
-            "filename-named-user-tilde-off",
-            ControlledTildeHome::NamedOffFilename,
-        ),
-        ("filename-home-unset", ControlledTildeHome::UnsetFilename),
-        (
-            "filename-home-nonempty",
-            ControlledTildeHome::NonemptyFilename,
-        ),
-        (
-            "filename-bare-tilde-home-nonempty",
-            ControlledTildeHome::NonemptyBareFilename,
-        ),
-        (
-            "filename-bare-tilde-home-empty",
-            ControlledTildeHome::EmptyBareFilename,
-        ),
-        (
-            "filename-home-nonempty-tilde-off",
-            ControlledTildeHome::NonemptyOffFilename,
-        ),
-        (
-            "filename-bare-tilde-home-nonempty-tilde-off",
-            ControlledTildeHome::NonemptyBareOffFilename,
-        ),
-        (
-            "filename-bare-tilde-home-unset-tilde-off",
-            ControlledTildeHome::UnsetBareOffFilename,
-        ),
-        (
-            "filename-bare-tilde-home-empty-tilde-off",
-            ControlledTildeHome::EmptyBareOffFilename,
-        ),
-    ] {
-        tilde_expand_controlled_home_fixture(mode);
-    }
+#[ignore = "requires the controlled HOME-unset measurement driver"]
+fn tilde_expand_home_unset_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::Unset);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-empty measurement driver"]
+fn tilde_expand_home_empty_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::Empty);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-nonempty measurement driver"]
+fn tilde_expand_home_nonempty_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::Nonempty);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled named-user measurement driver"]
+fn tilde_expand_named_user_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NamedUser);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled named-user vi measurement driver"]
+fn vi_tilde_expand_named_user_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NamedUserVi);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-unset current-user vi measurement driver"]
+fn vi_tilde_expand_home_unset_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::UnsetVi);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-empty current-user vi measurement driver"]
+fn vi_tilde_expand_home_empty_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::EmptyVi);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-nonempty current-user vi measurement driver"]
+fn vi_tilde_expand_home_nonempty_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NonemptyVi);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled named-user filename measurement driver"]
+fn complete_filename_named_user_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NamedFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled named-user expand-tilde off filename measurement driver"]
+fn complete_filename_named_user_tilde_off_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NamedOffFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-unset filename measurement driver"]
+fn complete_filename_home_unset_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::UnsetFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-nonempty filename measurement driver"]
+fn complete_filename_home_nonempty_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NonemptyFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-nonempty bare-tilde filename measurement driver"]
+fn complete_filename_bare_tilde_home_nonempty_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NonemptyBareFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-empty bare-tilde filename measurement driver"]
+fn complete_filename_bare_tilde_home_empty_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::EmptyBareFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-nonempty expand-tilde off filename measurement driver"]
+fn complete_filename_home_nonempty_tilde_off_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NonemptyOffFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-nonempty bare-tilde expand-tilde off filename driver"]
+fn complete_filename_bare_tilde_home_nonempty_tilde_off_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::NonemptyBareOffFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-unset bare-tilde expand-tilde off filename driver"]
+fn complete_filename_bare_tilde_home_unset_tilde_off_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::UnsetBareOffFilename);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the controlled HOME-empty bare-tilde expand-tilde off filename driver"]
+fn complete_filename_bare_tilde_home_empty_tilde_off_fixture() {
+    tilde_expand_controlled_home_fixture(ControlledTildeHome::EmptyBareOffFilename);
 }
 
 #[cfg(target_os = "linux")]

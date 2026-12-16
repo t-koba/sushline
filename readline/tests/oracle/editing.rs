@@ -13951,7 +13951,7 @@ fn bash_and_sushline_vi_replace_inserts_control_and_quoted_bytes() {
     );
     let env = [("LC_ALL", "C.UTF-8")];
     let euro = "\u{20ac}".as_bytes();
-    for (desc, keys, expected, bells, rc) in [
+    let cases = [
         (
             "control",
             b"abc\x1b0R\x01\x1b\r".to_vec(),
@@ -14120,26 +14120,162 @@ fn bash_and_sushline_vi_replace_inserts_control_and_quoted_bytes() {
             0,
             bytewise_rc,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_env(&keys, rc, &env);
-        let sushline = run_sushline_harness_with_inputrc_and_env(&keys, rc, &env);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_owned()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bell_count(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+    ];
+    for inputrc in [charwise_rc, bytewise_rc] {
+        let batch = cases
+            .iter()
+            .filter(|case| case.4 == inputrc)
+            .map(|(desc, keys, expected, bells, _)| (*desc, keys.as_slice(), *expected, *bells))
+            .collect::<Vec<_>>();
+        assert_batched_vi_replace_cases(inputrc, &env, &batch);
     }
+}
+
+/// Reuse one Bash and Sushline PTY per shared vi inputrc while retaining each
+/// case's exact accepted bytes and bell count.
+fn assert_batched_vi_replace_cases(
+    inputrc: &str,
+    env: &[(&str, &str)],
+    cases: &[(&str, &[u8], &str, usize)],
+) {
+    assert!(!cases.is_empty(), "empty vi replace batch");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inputrc_path = dir.path().join("inputrc");
+    fs::write(&inputrc_path, inputrc).expect("write inputrc");
+
+    let mut bash_script =
+        String::from("set +H; stty status undef dsusp undef lnext undef 2>/dev/null || true;");
+    for index in 1..=cases.len() {
+        bash_script.push_str(&format!(
+            r#" IFS= read -r -e -p "{READY_PROMPT}{index}:" line{index}; printf 'BASH_ACCEPTED_HEX:'; printf '%s' "$line{index}" | od -An -v -tx1 | tr -d ' \n'; printf '\n';"#
+        ));
+    }
+    let mut bash_command = portable_pty::CommandBuilder::new("bash");
+    bash_command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
+    for (name, value) in env {
+        bash_command.env(name, value);
+    }
+    bash_command.args(["--noprofile", "--norc", "-i", "-c", &bash_script]);
+
+    let mut sushline_command = sushline_harness_command();
+    sushline_command.env("SUSHLINE_INPUTRC", inputrc);
+    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sushline_command.env("SUSHLINE_HISTORY", "");
+    sushline_command.env("SUSHLINE_ACCEPTED_HEX", "1");
+    sushline_command.env("SUSHLINE_READS", cases.len().to_string());
+    sushline_command.env("SUSHLINE_NUMBERED_PROMPTS", "1");
+    for (name, value) in env {
+        sushline_command.env(name, value);
+    }
+
+    let size = portable_pty::PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    // A distinct prompt prevents redisplay of the current read from sending
+    // the next case before its line has been accepted.
+    let prompts = (1..=cases.len())
+        .map(|index| format!("{READY_PROMPT}{index}:"))
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    let bash_steps = cases
+        .iter()
+        .zip(&prompts)
+        .map(|((_, keys, _, _), prompt)| (prompt.as_str(), *keys))
+        .collect::<Vec<_>>();
+    let bash = run_pty_steps_in_dir_with_size_raw_until_count(
+        bash_command,
+        &bash_steps,
+        &cwd,
+        size,
+        "BASH_ACCEPTED_HEX:",
+        cases.len(),
+        super::pty::PTY_HANG_BOUND,
+    );
+    let sushline_steps = cases
+        .iter()
+        .zip(&prompts)
+        .map(|((_, keys, _, _), prompt)| (prompt.as_str(), *keys))
+        .collect::<Vec<_>>();
+    let sushline = run_pty_steps_in_dir_with_size_raw_until_count(
+        sushline_command,
+        &sushline_steps,
+        &cwd,
+        size,
+        "SUSHLINE_ACCEPTED_HEX:",
+        cases.len(),
+        super::pty::PTY_HANG_BOUND,
+    );
+
+    let bash_rows = hex_lines_with_bells(&bash, b"BASH_ACCEPTED_HEX:");
+    let sushline_rows = hex_lines_with_bells(&sushline, b"SUSHLINE_ACCEPTED_HEX:");
+    assert_eq!(bash_rows.len(), cases.len(), "Bash vi replace result count");
+    assert_eq!(
+        sushline_rows.len(),
+        cases.len(),
+        "Sushline vi replace result count"
+    );
+    for (index, (desc, keys, expected, bells)) in cases.iter().enumerate() {
+        let expected_hex = expected
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let (bash_hex, bash_bells) = bash_rows[index];
+        let (sushline_hex, sushline_bells) = sushline_rows[index];
+        assert_eq!(
+            bash_hex,
+            expected_hex.as_bytes(),
+            "{desc}: Bash keys={keys:?}"
+        );
+        assert_eq!(
+            sushline_hex,
+            expected_hex.as_bytes(),
+            "{desc}: Sushline keys={keys:?}"
+        );
+        assert_eq!(bash_bells, *bells, "{desc}: Bash keys={keys:?}");
+        assert_eq!(sushline_bells, *bells, "{desc}: Sushline keys={keys:?}");
+        assert_eq!(bash_hex, sushline_hex, "{desc}: keys={keys:?}");
+        assert_eq!(bash_bells, sushline_bells, "{desc}: keys={keys:?}");
+    }
+}
+
+/// Parse each accepted hex line and count bells since the preceding read.
+fn hex_lines_with_bells<'a>(output: &'a [u8], marker: &[u8]) -> Vec<(&'a [u8], usize)> {
+    let mut rows = Vec::new();
+    let mut search_from = 0;
+    let mut preceding_line_end = 0;
+    while search_from + marker.len() <= output.len() {
+        let Some(offset) = output[search_from..]
+            .windows(marker.len())
+            .position(|window| window == marker)
+        else {
+            break;
+        };
+        let marker_start = search_from + offset;
+        let value_start = marker_start + marker.len();
+        let value_end = output[value_start..]
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(output.len(), |offset| value_start + offset);
+        let mut line_end = value_end;
+        while output
+            .get(line_end)
+            .is_some_and(|byte| matches!(*byte, b'\r' | b'\n'))
+        {
+            line_end += 1;
+        }
+        let bells = output[preceding_line_end..marker_start]
+            .iter()
+            .filter(|byte| **byte == b'\x07')
+            .count();
+        rows.push((&output[value_start..value_end], bells));
+        preceding_line_end = line_end;
+        search_from = line_end;
+    }
+    rows
 }
 
 /// At line end, a UTF-8 vi word motion must not stop between a base

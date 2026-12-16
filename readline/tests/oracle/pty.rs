@@ -2098,7 +2098,7 @@ pub(super) fn assert_batched_read_cases(
     bash_script.push_str(" stty status undef dsusp undef lnext undef 2>/dev/null || true;");
     if matches!(bash_capture, BatchedBashCapture::BeforeAccept) {
         bash_script.push_str(
-            r#" bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'";"#,
+            r#" bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"';"#,
         );
     }
     for index in 1..=cases.len() {

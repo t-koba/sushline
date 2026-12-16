@@ -332,9 +332,9 @@ fn ls_color_named_code_in(name: &str, colors: &str) -> Option<String> {
 // Editor-backed completion display and paging.
 
 use crate::completion::filename::{
-    FilenameMetadata, cached_filename_listing_marks_directory, filename_display_name,
-    filename_listing_marks_directory, filename_ls_color_code, filename_visible_stats_marker,
-    ls_color_value_decode,
+    FilenameMetadata, LsColorSpec, cached_filename_listing_marks_directory, filename_display_name,
+    filename_listing_marks_directory, filename_ls_color_code_from_spec,
+    filename_visible_stats_marker, ls_color_value_decode,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::state::EditorState;
@@ -701,8 +701,12 @@ where
         ls_colors: &str,
     ) -> Result<(Vec<String>, bool), crate::editor::ReadlineError> {
         let filename_options = response.options.filenames.then(|| self.filename_options());
-        let colors = (response.options.filenames && self.variable_is_on("colored-stats"))
-            .then(|| ls_colors.to_owned());
+        let color_enabled = response.options.filenames && self.variable_is_on("colored-stats");
+        let colors = if color_enabled {
+            LsColorSpec::parse(ls_colors)
+        } else {
+            None
+        };
         let visible_stats_flag = self.variable_is_on("visible-stats");
         let mut items = Vec::with_capacity(response.candidates.len());
         for candidate in response.candidates.iter() {
@@ -806,11 +810,15 @@ where
             }
             let visible_marker_present =
                 visible_marker.is_some_and(|marker| item.ends_with(marker));
-            if let Some(colors) = &colors
-                && !item.contains("\x1b[")
-            {
-                let color =
-                    filename_ls_color_code(word, candidate.replacement_bytes(), metadata, colors);
+            if color_enabled && !item.contains("\x1b[") {
+                let color = colors.as_ref().and_then(|colors| {
+                    filename_ls_color_code_from_spec(
+                        word,
+                        candidate.replacement_bytes(),
+                        metadata,
+                        colors,
+                    )
+                });
                 let color_end = if matches!(metadata, Some(FilenameMetadata::Annotated(_)))
                     && candidate.display.is_some()
                 {
@@ -1380,6 +1388,27 @@ mod tests {
             assert!(
                 emitted.contains(&span(name)),
                 "colored raw listing bytes missing for {name:?}: {emitted:?}"
+            );
+        }
+        let (items, edited) = line
+            .completion_display_items_with_ls_colors(
+                &mut state,
+                &response,
+                word.as_bytes(),
+                &mut (),
+                "fi=34:*",
+            )
+            .unwrap();
+        assert!(!edited);
+        let emitted: Vec<Vec<u8>> = items
+            .iter()
+            .map(|item| rendered_string_to_bytes(item))
+            .collect();
+        let reset_span = |name: &[u8]| [b"match-".as_slice(), name, b"\x1b[0m".as_slice()].concat();
+        for name in [b"\xff".as_slice(), b"\xc3".as_slice(), "é".as_bytes()] {
+            assert!(
+                emitted.contains(&reset_span(name)),
+                "malformed LS_COLORS must suppress styling but retain reset for {name:?}: {emitted:?}"
             );
         }
     }

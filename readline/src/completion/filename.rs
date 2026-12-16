@@ -15,11 +15,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 mod ls_colors;
-pub(super) use ls_colors::ls_color_value_decode;
-use ls_colors::{
-    ls_color_class_value_separator, ls_color_entries, ls_color_entry, ls_color_spec_is_valid,
-    ls_color_suffix_key,
-};
+#[cfg(test)]
+use ls_colors::ls_color_spec_is_valid;
+pub(super) use ls_colors::{LsColorSpec, ls_color_value_decode};
 
 pub(super) struct DirectoryCompletion {
     pub(super) append_slash: bool,
@@ -808,7 +806,10 @@ fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
 }
 
 #[cfg(unix)]
-fn filesystem_multihardlink_style(path: &std::path::Path, colors: &str) -> Option<String> {
+fn filesystem_multihardlink_style(
+    path: &std::path::Path,
+    colors: &LsColorSpec<'_>,
+) -> Option<String> {
     // Measured GNU Readline 8.3 p6 `mh` scope: the lstat path has more than
     // one hard link and is a regular file (direct listing) or a symlink (the
     // visible link of an `ln=target` listing). A present non-empty `mh` wins
@@ -821,7 +822,7 @@ fn filesystem_multihardlink_style(path: &std::path::Path, colors: &str) -> Optio
     if !(file_type.is_file() || file_type.is_symlink()) || metadata.nlink() <= 1 {
         return None;
     }
-    match ls_color_type_code(colors, "mh") {
+    match colors.class_code("mh") {
         Some(multihardlink) if !multihardlink.is_empty() && !ls_color_is_reset(&multihardlink) => {
             Some(multihardlink)
         }
@@ -830,7 +831,10 @@ fn filesystem_multihardlink_style(path: &std::path::Path, colors: &str) -> Optio
 }
 
 #[cfg(not(unix))]
-fn filesystem_multihardlink_style(_path: &std::path::Path, _colors: &str) -> Option<String> {
+fn filesystem_multihardlink_style(
+    _path: &std::path::Path,
+    _colors: &LsColorSpec<'_>,
+) -> Option<String> {
     None
 }
 
@@ -873,13 +877,13 @@ fn filesystem_directory_color_class(metadata: &fs::Metadata) -> &'static str {
 }
 
 fn filesystem_setuid_color_code(
-    colors: &str,
+    colors: &LsColorSpec<'_>,
     setgid: bool,
     executable: bool,
     path: Option<&[u8]>,
     multihardlink: Option<&str>,
 ) -> Option<String> {
-    match ls_color_type_code(colors, "su") {
+    match colors.class_code("su") {
         Some(su) if !su.is_empty() && !ls_color_is_reset(&su) => Some(su),
         Some(_) => {
             // Measured GNU Readline 8.3 p6: a non-executable file without the
@@ -889,10 +893,10 @@ fn filesystem_setuid_color_code(
                 && !setgid
                 && let Some(path) = path
             {
-                return ls_color_regular_file_code(colors, path, multihardlink);
+                return ls_color_regular_file_code_from_spec(colors, path, multihardlink);
             }
             if setgid {
-                match ls_color_type_code(colors, "sg") {
+                match colors.class_code("sg") {
                     Some(sg) if !sg.is_empty() && !ls_color_is_reset(&sg) => {
                         return Some(sg);
                     }
@@ -900,7 +904,7 @@ fn filesystem_setuid_color_code(
                     Some(_) => {}
                 }
             }
-            ls_color_executable_fallback_code(colors, path, multihardlink)
+            ls_color_executable_fallback_code_from_spec(colors, path, multihardlink)
         }
         None => Some("37;41".to_string()),
     }
@@ -917,16 +921,16 @@ enum SymlinkTargetModeColor {
 }
 
 fn filesystem_symlink_target_mode_color_code(
-    colors: &str,
+    colors: &LsColorSpec<'_>,
     mode: u32,
     target_name: Option<&[u8]>,
     multihardlink: Option<&str>,
 ) -> Option<SymlinkTargetModeColor> {
-    let executable = || match ls_color_executable_fallback_code(colors, target_name, multihardlink)
-    {
-        Some(code) => SymlinkTargetModeColor::Color(code),
-        None => SymlinkTargetModeColor::RegularFileFallback,
-    };
+    let executable =
+        || match ls_color_executable_fallback_code_from_spec(colors, target_name, multihardlink) {
+            Some(code) => SymlinkTargetModeColor::Color(code),
+            None => SymlinkTargetModeColor::RegularFileFallback,
+        };
     let inactive_setgid = || {
         if mode & 0o111 == 0 {
             SymlinkTargetModeColor::RegularFileFallback
@@ -934,7 +938,7 @@ fn filesystem_symlink_target_mode_color_code(
             executable()
         }
     };
-    let setgid = |regular_file_fallback| match ls_color_type_code(colors, "sg") {
+    let setgid = |regular_file_fallback| match colors.class_code("sg") {
         Some(style) if filesystem_target_class_style_is_active(&style) => {
             SymlinkTargetModeColor::Color(style)
         }
@@ -946,7 +950,7 @@ fn filesystem_symlink_target_mode_color_code(
 
     match mode & 0o6000 {
         0o2000 => Some(setgid(true)),
-        0o4000 => Some(match ls_color_type_code(colors, "su") {
+        0o4000 => Some(match colors.class_code("su") {
             Some(style) if filesystem_target_class_style_is_active(&style) => {
                 SymlinkTargetModeColor::Color(style)
             }
@@ -955,7 +959,7 @@ fn filesystem_symlink_target_mode_color_code(
             Some(_) => SymlinkTargetModeColor::ContinueWithClass,
             None => SymlinkTargetModeColor::Color("37;41".to_string()),
         }),
-        0o6000 => Some(match ls_color_type_code(colors, "su") {
+        0o6000 => Some(match colors.class_code("su") {
             Some(style) if filesystem_target_class_style_is_active(&style) => {
                 SymlinkTargetModeColor::Color(style)
             }
@@ -967,11 +971,11 @@ fn filesystem_symlink_target_mode_color_code(
     }
 }
 
-fn sticky_directory_fallback_color_code(colors: &str) -> Option<String> {
-    match ls_color_type_code(colors, "ow") {
+fn sticky_directory_fallback_color_code(colors: &LsColorSpec<'_>) -> Option<String> {
+    match colors.class_code("ow") {
         Some(ow) if !ow.is_empty() && !ls_color_is_reset(&ow) => Some(ow),
         None => Some("34;42".to_string()),
-        Some(_) => match ls_color_type_code(colors, "st") {
+        Some(_) => match colors.class_code("st") {
             Some(st) if !st.is_empty() && !ls_color_is_reset(&st) => Some(st),
             None => Some("37;44".to_string()),
             Some(_) => None,
@@ -979,12 +983,14 @@ fn sticky_directory_fallback_color_code(colors: &str) -> Option<String> {
     }
 }
 
-fn directory_di_or_builtin_color_code(colors: &str) -> String {
-    ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string())
+fn directory_di_or_builtin_color_code(colors: &LsColorSpec<'_>) -> String {
+    colors
+        .class_code("di")
+        .unwrap_or_else(|| "01;34".to_string())
 }
 
-fn symlink_target_di_fallback_color_code(colors: &str) -> Option<String> {
-    match ls_color_type_code(colors, "di") {
+fn symlink_target_di_fallback_color_code(colors: &LsColorSpec<'_>) -> Option<String> {
+    match colors.class_code("di") {
         Some(style) if style == "target" => None,
         Some(style) => Some(style),
         None => Some("01;34".to_string()),
@@ -993,7 +999,7 @@ fn symlink_target_di_fallback_color_code(colors: &str) -> Option<String> {
 
 fn directory_class_fallback_color_code(
     kind: &str,
-    colors: &str,
+    colors: &LsColorSpec<'_>,
     is_target: bool,
 ) -> Option<String> {
     // Shared GNU Readline 8.3 p6 `tw`/`ow`/`st` fallback for direct
@@ -1001,7 +1007,7 @@ fn directory_class_fallback_color_code(
     // returned verbatim; target styles map the `target` sentinel to no SGR
     // and ignore the visible-name suffix, matching the measured
     // `ln=target` directory-target matrix.
-    if let Some(style) = ls_color_type_code(colors, kind) {
+    if let Some(style) = colors.class_code(kind) {
         let reset = ls_color_is_reset(&style);
         if matches!(kind, "ow" | "st") && reset {
             // Pinned GNU treats reset-valued `ow`/`st` as inactive and
@@ -1056,15 +1062,12 @@ fn directory_class_fallback_color_code(
     )
 }
 
-pub(super) fn filename_ls_color_code(
+pub(super) fn filename_ls_color_code_from_spec(
     word: &[u8],
     replacement: &[u8],
     metadata: Option<&FilenameMetadata>,
-    colors: &str,
+    colors: &LsColorSpec<'_>,
 ) -> Option<String> {
-    if !ls_color_spec_is_valid(colors) {
-        return None;
-    }
     let path = match metadata {
         Some(FilenameMetadata::Annotated(_)) => None,
         Some(FilenameMetadata::Filesystem { path, .. }) => Some(Cow::Borrowed(path.as_path())),
@@ -1098,11 +1101,15 @@ pub(super) fn filename_ls_color_code(
         // Pinned GNU Readline 8.3 p6 selects a filesystem directory's `di`
         // class before the measured `*.txt` suffix: explicit empty stays
         // empty, and an absent class uses the built-in directory style.
-        return Some(ls_color_type_code(colors, "di").unwrap_or_else(|| "01;34".to_string()));
+        return Some(
+            colors
+                .class_code("di")
+                .unwrap_or_else(|| "01;34".to_string()),
+        );
     }
     if kind == "di"
         && let Some(color) =
-            ls_color_code_from_spec(&filename_display_name(replacement), path, kind, colors)
+            annotated_ls_color_code_from_spec(&filename_display_name(replacement), kind, colors)
     {
         // Portable annotations retain their existing pattern-based color path.
         return Some(color);
@@ -1117,14 +1124,18 @@ pub(super) fn filename_ls_color_code(
         if let Some(multihardlink) = filesystem_multihardlink_style(path, colors) {
             return Some(multihardlink);
         }
-        return ls_color_regular_file_code(colors, path.as_os_str().as_encoded_bytes(), None);
+        return ls_color_regular_file_code_from_spec(
+            colors,
+            path.as_os_str().as_encoded_bytes(),
+            None,
+        );
     }
     if kind == "ex" && !matches!(metadata, Some(FilenameMetadata::Annotated(_))) {
         // Measured GNU `ex` chain for filesystem executables: active verbatim,
         // inactive falls through to `mh` for multi-link files, then
         // suffix/`fi`; absent uses `01;32`.
         let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
-        return ls_color_executable_fallback_code(
+        return ls_color_executable_fallback_code_from_spec(
             colors,
             path.map(|path| path.as_os_str().as_encoded_bytes()),
             multihardlink.as_deref(),
@@ -1150,7 +1161,7 @@ pub(super) fn filename_ls_color_code(
         );
     }
     if kind == "sg" {
-        if let Some(color) = ls_color_type_code(colors, "sg") {
+        if let Some(color) = colors.class_code("sg") {
             if !color.is_empty() && !ls_color_is_reset(&color) {
                 return Some(color);
             }
@@ -1164,13 +1175,21 @@ pub(super) fn filename_ls_color_code(
             let path_bytes = path.map(|path| path.as_os_str().as_encoded_bytes());
             let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
             if !executable && let Some(path_bytes) = path_bytes {
-                return ls_color_regular_file_code(colors, path_bytes, multihardlink.as_deref());
+                return ls_color_regular_file_code_from_spec(
+                    colors,
+                    path_bytes,
+                    multihardlink.as_deref(),
+                );
             }
-            return ls_color_executable_fallback_code(colors, path_bytes, multihardlink.as_deref());
+            return ls_color_executable_fallback_code_from_spec(
+                colors,
+                path_bytes,
+                multihardlink.as_deref(),
+            );
         }
         return Some("30;43".to_string());
     }
-    let color = ls_color_type_code(colors, kind);
+    let color = colors.class_code(kind);
     if matches!(kind, "cd" | "bd") && color.is_none() {
         return Some("01;33".to_string());
     }
@@ -1185,10 +1204,10 @@ pub(super) fn filename_ls_color_code(
         // the failure itself. A present `or` value wins verbatim (even
         // empty, reset, or `target`), else a present `ln` value wins
         // verbatim, else the built-in `01;36` applies.
-        if let Some(orphan) = ls_color_type_code(colors, "or") {
+        if let Some(orphan) = colors.class_code("or") {
             return Some(orphan);
         }
-        if let Some(link) = ls_color_type_code(colors, "ln") {
+        if let Some(link) = colors.class_code("ln") {
             return Some(link);
         }
         return Some("01;36".to_string());
@@ -1234,7 +1253,7 @@ pub(super) fn filename_ls_color_code(
             if let Some(multihardlink) = link_multihardlink.as_deref() {
                 return Some(multihardlink.to_owned());
             }
-            if let Some(suffix) = ls_color_suffix_code(colors, replacement) {
+            if let Some(suffix) = colors.suffix_code(replacement) {
                 return Some(suffix);
             }
         }
@@ -1251,7 +1270,7 @@ pub(super) fn filename_ls_color_code(
             );
             return color.filter(|color| color != "target");
         }
-        let color = ls_color_type_code(colors, target_kind);
+        let color = colors.class_code(target_kind);
         if color.as_deref() == Some("target")
             && (target_kind != "ex" || matches!(metadata, Some(FilenameMetadata::Annotated(_))))
         {
@@ -1265,7 +1284,7 @@ pub(super) fn filename_ls_color_code(
             match color {
                 Some(ex) if !ex.is_empty() && !ls_color_is_reset(&ex) => return Some(ex),
                 Some(_) => {
-                    return ls_color_regular_file_code(
+                    return ls_color_regular_file_code_from_spec(
                         colors,
                         replacement,
                         link_multihardlink.as_deref(),
@@ -1304,40 +1323,15 @@ fn filename_is_executable(metadata: &fs::Metadata) -> bool {
     cfg!(unix) && metadata_is_executable(metadata)
 }
 
-fn ls_color_suffix_code(mut colors: &str, path: &[u8]) -> Option<String> {
-    let mut suffix_color = None;
-    while !colors.is_empty() {
-        let key = colors.strip_prefix('*');
-        let (suffix, tail) = key.map_or((None, colors), ls_color_suffix_key);
-        let (entry, rest) = if key.is_some() {
-            // Suffix values skip backslash-pairs like class values, so an
-            // escaped colon there is not an entry boundary.
-            match tail.strip_prefix('=') {
-                Some(value) => match ls_color_class_value_separator(value) {
-                    Some(end) => {
-                        let (entry, rest) = tail.split_at(1 + end);
-                        (entry, &rest[1..])
-                    }
-                    None => (tail, ""),
-                },
-                None => tail.split_once(':').unwrap_or((tail, "")),
-            }
-        } else {
-            ls_color_entry(colors)
-        };
-        if key.is_some()
-            && let Some(value) = entry.strip_prefix('=')
-            && suffix.is_some_and(|suffix| path.ends_with(&suffix))
-        {
-            suffix_color = Some(ls_color_value_decode(value).into_owned());
-        }
-        colors = rest;
-    }
-    suffix_color
+fn ls_color_is_reset(value: &str) -> bool {
+    // Pinned GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
+    // measured `mh`/`su`/`sg`/`ex` paths, direct and target fallbacks, and
+    // `tw`/`ow`/`st` classes.
+    matches!(value, "0" | "00")
 }
 
-fn ls_color_regular_file_code(
-    colors: &str,
+fn ls_color_regular_file_code_from_spec(
+    colors: &LsColorSpec<'_>,
     path: &[u8],
     multihardlink: Option<&str>,
 ) -> Option<String> {
@@ -1346,76 +1340,84 @@ fn ls_color_regular_file_code(
         return Some(multihardlink.to_owned());
     }
     // The last matching suffix takes precedence over the regular-file class.
-    ls_color_suffix_code(colors, path).or_else(|| ls_color_type_code(colors, "fi"))
+    colors.suffix_code(path).or_else(|| colors.class_code("fi"))
 }
 
-// Decode only suffix keys; class names stay literal while style values decode separately.
-// Readline's get_funky_string stops at an unescaped ':' or '=' in a key.
-fn ls_color_executable_fallback_code(
-    colors: &str,
+fn ls_color_executable_fallback_code_from_spec(
+    colors: &LsColorSpec<'_>,
     path: Option<&[u8]>,
     multihardlink: Option<&str>,
 ) -> Option<String> {
     // Measured GNU Readline 8.3 p6 `ex` chain: active verbatim; present but
-    // inactive (`""`, `0`, `00`) falls through to `mh` for a multi-link path,
+    // inactive (`""`, 0, 00) falls through to `mh` for a multi-link path,
     // then regular-file resolution on the path, or verbatim when no path is
     // available; absent uses `01;32`.
-    match ls_color_type_code(colors, "ex") {
+    match colors.class_code("ex") {
         Some(ex) if !ex.is_empty() && !ls_color_is_reset(&ex) => Some(ex),
         Some(ex) => match path {
-            Some(path) => ls_color_regular_file_code(colors, path, multihardlink),
+            Some(path) => ls_color_regular_file_code_from_spec(colors, path, multihardlink),
             None => Some(ex),
         },
         None => Some("01;32".to_string()),
     }
 }
 
-fn ls_color_is_reset(value: &str) -> bool {
-    // Pinned GNU Readline 8.3 p6 treats exact `0`/`00` as inactive in the
-    // measured `mh`/`su`/`sg`/`ex` paths, direct and target fallbacks, and
-    // `tw`/`ow`/`st` classes.
-    matches!(value, "0" | "00")
-}
-
-fn ls_color_type_code(colors: &str, kind: &str) -> Option<String> {
-    let mut style = None;
-    for (key, value) in ls_color_entries(colors) {
-        if key == kind {
-            style = Some(ls_color_value_decode(value).into_owned());
+fn annotated_ls_color_code_from_spec(
+    name: &str,
+    fallback_kind: &str,
+    colors: &LsColorSpec<'_>,
+) -> Option<String> {
+    // Portable annotations have no filesystem path. Preserve their ordered,
+    // raw-pattern matching before the last class entry, unlike filesystem
+    // suffix matching which decodes keys and gives the last match precedence.
+    for suffix in colors.suffix_styles() {
+        if name.ends_with(suffix.raw_pattern) || ls_colors_glob_match(suffix.raw_pattern, name) {
+            return Some(suffix.style.clone());
         }
     }
-    style
+    colors.class_code(fallback_kind)
 }
 
+#[cfg(test)]
+fn ls_color_type_code(colors: &str, kind: &str) -> Option<String> {
+    LsColorSpec::parse(colors)?.class_code(kind)
+}
+
+#[cfg(test)]
+fn ls_color_suffix_code(colors: &str, path: &[u8]) -> Option<String> {
+    LsColorSpec::parse(colors)?.suffix_code(path)
+}
+
+#[cfg(test)]
+fn ls_color_regular_file_code(
+    colors: &str,
+    path: &[u8],
+    multihardlink: Option<&str>,
+) -> Option<String> {
+    let colors = LsColorSpec::parse(colors)?;
+    ls_color_regular_file_code_from_spec(&colors, path, multihardlink)
+}
+
+#[cfg(test)]
 pub(crate) fn ls_color_code_from_spec(
     name: &str,
-    path: Option<&Path>,
+    _path: Option<&Path>,
     fallback_kind: &str,
     colors: &str,
 ) -> Option<String> {
-    if !ls_color_spec_is_valid(colors) {
-        return None;
-    }
-    let mut fallback = None;
-    for (key, value) in ls_color_entries(colors) {
-        if let Some(pattern) = key.strip_prefix('*')
-            && (name.ends_with(pattern) || ls_colors_glob_match(pattern, name))
-        {
-            return Some(ls_color_value_decode(value).into_owned());
-        }
-        if key == "or"
-            && let Some(path) = path
-            && path.symlink_metadata().is_ok_and(|metadata| {
-                metadata.file_type().is_symlink() && fs::metadata(path).is_err()
-            })
-        {
-            return Some(ls_color_value_decode(value).into_owned());
-        }
-        if key == fallback_kind {
-            fallback = Some(ls_color_value_decode(value).into_owned());
-        }
-    }
-    fallback
+    let colors = LsColorSpec::parse(colors)?;
+    annotated_ls_color_code_from_spec(name, fallback_kind, &colors)
+}
+
+#[cfg(test)]
+pub(super) fn filename_ls_color_code(
+    word: &[u8],
+    replacement: &[u8],
+    metadata: Option<&FilenameMetadata>,
+    colors: &str,
+) -> Option<String> {
+    let colors = LsColorSpec::parse(colors)?;
+    filename_ls_color_code_from_spec(word, replacement, metadata, &colors)
 }
 
 fn filename_stat_kind(
@@ -2499,6 +2501,11 @@ mod tests {
         }
         assert_eq!(color(Directory, "*item=37:di=31").as_deref(), Some("37"));
         assert_eq!(color(RegularFile, "*item=37:fi=34").as_deref(), Some("34"));
+        assert_eq!(
+            ls_color_code_from_spec("virtual-item^", None, "di", r"*item^=37:di=31").as_deref(),
+            Some("37"),
+            "annotated suffix matching retains its raw pattern when key decoding rejects it"
+        );
     }
 
     const LINK_TARGET_COLORS: &str =

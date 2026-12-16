@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 pub(super) fn ls_color_suffix_key(key: &str) -> (Option<Cow<'_, [u8]>>, &str) {
     let mut bytes = key.as_bytes().iter();
@@ -247,21 +248,6 @@ pub(in crate::completion) fn ls_color_value_decode(value: &str) -> Cow<'_, str> 
     Cow::Owned(crate::buffer::bytes_lossless(&decoded))
 }
 
-pub(super) fn ls_color_entries(mut colors: &str) -> impl Iterator<Item = (&str, &str)> {
-    std::iter::from_fn(move || {
-        loop {
-            if colors.is_empty() {
-                return None;
-            }
-            let (entry, rest) = ls_color_entry(colors);
-            colors = rest;
-            if let Some(entry) = entry.split_once('=') {
-                return Some(entry);
-            }
-        }
-    })
-}
-
 fn ls_color_spec_entry_is_valid(entry: &[u8]) -> bool {
     if entry.is_empty() {
         return true;
@@ -300,4 +286,87 @@ pub(super) fn ls_color_spec_is_valid(colors: &str) -> bool {
         index += 1;
     }
     ls_color_spec_entry_is_valid(&bytes[start..])
+}
+
+pub(super) struct LsColorSuffix<'a> {
+    pub(super) raw_pattern: &'a str,
+    // Invalid escapes do not match filesystem paths, but annotated entries
+    // retain their literal-pattern matching behavior.
+    pub(super) pattern: Option<Cow<'a, [u8]>>,
+    pub(super) style: String,
+}
+
+pub(in crate::completion) struct LsColorSpec<'a> {
+    // Replacing a duplicate preserves last-class-entry precedence.
+    class_styles: HashMap<&'a str, String>,
+    // Keep source order: filesystem matching prefers the last hit, annotations
+    // the first.
+    suffix_styles: Vec<LsColorSuffix<'a>>,
+}
+
+impl<'a> LsColorSpec<'a> {
+    // Validate and decode once per listing; the caller reuses this spec for
+    // every candidate in that listing.
+    pub(in crate::completion) fn parse(mut colors: &'a str) -> Option<Self> {
+        if !ls_color_spec_is_valid(colors) {
+            return None;
+        }
+        let mut class_styles = HashMap::new();
+        let mut suffix_styles = Vec::new();
+        while !colors.is_empty() {
+            if let Some(key) = colors.strip_prefix('*') {
+                let (pattern, tail) = ls_color_suffix_key(key);
+                let (entry, rest) = match tail.strip_prefix('=') {
+                    Some(value) => match ls_color_class_value_separator(value) {
+                        Some(end) => {
+                            let (entry, rest) = tail.split_at(1 + end);
+                            (entry, &rest[1..])
+                        }
+                        None => (tail, ""),
+                    },
+                    None => tail.split_once(':').unwrap_or((tail, "")),
+                };
+                if let Some(value) = entry.strip_prefix('=') {
+                    let raw_pattern = &key[..key.len() - tail.len()];
+                    suffix_styles.push(LsColorSuffix {
+                        raw_pattern,
+                        pattern,
+                        style: ls_color_value_decode(value).into_owned(),
+                    });
+                }
+                colors = rest;
+            } else {
+                let (entry, rest) = ls_color_entry(colors);
+                if let Some((key, value)) = entry.split_once('=') {
+                    class_styles.insert(key, ls_color_value_decode(value).into_owned());
+                }
+                colors = rest;
+            }
+        }
+        Some(Self {
+            class_styles,
+            suffix_styles,
+        })
+    }
+
+    pub(super) fn class_code(&self, kind: &str) -> Option<String> {
+        self.class_styles.get(kind).cloned()
+    }
+
+    pub(super) fn suffix_code(&self, path: &[u8]) -> Option<String> {
+        self.suffix_styles
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry
+                    .pattern
+                    .as_ref()
+                    .is_some_and(|pattern| path.ends_with(pattern.as_ref()))
+            })
+            .map(|entry| entry.style.clone())
+    }
+
+    pub(super) fn suffix_styles(&self) -> &[LsColorSuffix<'a>] {
+        &self.suffix_styles
+    }
 }

@@ -851,6 +851,59 @@ mod terminal_signal_options {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+
+    const BACKGROUND_WAKE_PROBE_ENV: &str = "SUSHLINE_BACKGROUND_WAKE_PROBE";
+
+    #[test]
+    fn background_wake_child_probe() {
+        if std::env::var(BACKGROUND_WAKE_PROBE_ENV).as_deref() != Ok("1") {
+            return;
+        }
+        use readline::{Config, Editor, History, Hooks, Prompt, StartupEditor};
+
+        struct Sender;
+        impl Hooks for Sender {
+            fn pre_input(&mut self, _: &mut StartupEditor<'_>) {
+                // Only start once the editor has installed its handler. The
+                // sender targets itself so it cannot interrupt the reader's poll.
+                assert_ne!(current_action(libc::SIGTERM).sa_sigaction, libc::SIG_DFL);
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(200));
+                    assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+                });
+            }
+        }
+
+        set_action(libc::SIGTERM, libc::SIG_DFL);
+        unsafe { libc::alarm(10) };
+        let config = Config {
+            keyseq_timeout_ms: 0,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, Terminal::new(), History::new());
+        let result = editor.read_line(Prompt::new("term> "), &mut Sender);
+        panic!("expected fatal SIGTERM redelivery, got {result:?}");
+    }
+
+    #[test]
+    fn background_thread_sigterm_wakes_blocking_read() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let start = std::time::Instant::now();
+        let output = run_pty_probe(
+            "terminal_signal_options::background_wake_child_probe",
+            BACKGROUND_WAKE_PROBE_ENV,
+        );
+        assert!(
+            output.status.signal() == Some(libc::SIGTERM)
+                && start.elapsed() < Duration::from_secs(5),
+            "background-thread SIGTERM wake probe failed after {:?}: {:?}\n{}\n{}",
+            start.elapsed(),
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[cfg(unix)]

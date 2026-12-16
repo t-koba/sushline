@@ -18,4 +18,4 @@
 
 ## Unix terminal signals
 
-- Resize events continue to reach the editor while a saved embedder `SIGWINCH` handler is chained and restored safely across raw-terminal setup and teardown, including concurrent signal delivery.
+- Caught signals wake blocked Unix reads even when delivered to another thread, so signal handling and terminal restoration do not depend on a keystroke. `SIGWINCH` continues to reach the editor while saved embedder handlers are chained and restored safely across raw-terminal setup and teardown, including concurrent delivery.

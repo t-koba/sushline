@@ -508,9 +508,11 @@ impl TerminalIo for Terminal {
             // Acquire terminal state before installing process-global handlers
             // so a failed entry (for example ENOTTY on non-TTY stdin) leaves
             // no handlers behind and releases the process-wide raw-mode lease.
-            if let Err(error) =
-                enable_readline_mode(&mut self.saved_termios, self.input_meta_enabled)
-            {
+            if let Err(error) = enable_readline_mode(
+                &mut self.saved_termios,
+                self.input_meta_enabled,
+                self.catch_signals || self.catch_sigwinch,
+            ) {
                 RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
                 return Err(error);
             }
@@ -771,6 +773,7 @@ fn prepare_readline_termios(readline: &mut libc::termios, input_meta_enabled: bo
 fn enable_readline_mode(
     saved: &mut Option<libc::termios>,
     input_meta_enabled: bool,
+    catch_any_signal: bool,
 ) -> io::Result<()> {
     let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
     let rc = unsafe { libc::tcgetattr(libc::STDIN_FILENO, termios.as_mut_ptr()) };
@@ -778,6 +781,9 @@ fn enable_readline_mode(
         return Err(io::Error::last_os_error());
     }
 
+    if catch_any_signal {
+        ensure_signal_wake_pipe()?;
+    }
     let original = unsafe { termios.assume_init() };
     if saved.is_none() {
         *saved = Some(original);
@@ -845,6 +851,73 @@ static OLD_SIGNAL_ACTION_SAVED: [AtomicBool; 8] = [
     AtomicBool::new(false),
     AtomicBool::new(false),
 ];
+#[cfg(unix)]
+static SIGNAL_WAKE_READ_FD: AtomicI32 = AtomicI32::new(-1);
+#[cfg(unix)]
+static SIGNAL_WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+
+/// The raw-mode lease serializes creation before any handler is installed.
+/// Keep both ends for the process lifetime: a handler on another thread may
+/// still be writing after restoration, so neither descriptor can be reused.
+#[cfg(unix)]
+fn ensure_signal_wake_pipe() -> io::Result<()> {
+    use std::os::fd::{AsRawFd, IntoRawFd};
+
+    if SIGNAL_WAKE_WRITE_FD.load(Ordering::SeqCst) >= 0 {
+        return Ok(());
+    }
+    let (reader, writer) = io::pipe()?;
+    for fd in [reader.as_raw_fd(), writer.as_raw_fd()] {
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            if flags < 0
+                || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0
+                || libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+    SIGNAL_WAKE_READ_FD.store(reader.into_raw_fd(), Ordering::SeqCst);
+    SIGNAL_WAKE_WRITE_FD.store(writer.into_raw_fd(), Ordering::SeqCst);
+    Ok(())
+}
+
+/// Async-signal-safe wake notification for the installed handlers.
+///
+/// A full pipe already wakes the reader, so write errors are ignored. Only
+/// `write` and atomic loads are used here.
+#[cfg(unix)]
+fn notify_signal_wake() {
+    let fd = SIGNAL_WAKE_WRITE_FD.load(Ordering::SeqCst);
+    if fd < 0 {
+        return;
+    }
+    unsafe {
+        let byte: u8 = 1;
+        let _ = libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
+    }
+}
+
+/// Drains stale wake bytes without blocking.
+///
+/// The pending-signal atomics remain the source of truth; the pipe only
+/// wakes `poll`. Draining is safe at any point: a signal arriving around the
+/// drain leaves its flag set for the next pending check.
+#[cfg(unix)]
+fn drain_signal_wake() {
+    let fd = SIGNAL_WAKE_READ_FD.load(Ordering::SeqCst);
+    if fd < 0 {
+        return;
+    }
+    let mut buf = [0u8; 64];
+    loop {
+        let read = unsafe { libc::read(fd, buf.as_mut_ptr().cast::<libc::c_void>(), buf.len()) };
+        if read <= 0 {
+            break;
+        }
+    }
+}
 
 #[cfg(unix)]
 fn publish_sigwinch_action(action: &libc::sigaction) {
@@ -880,6 +953,7 @@ extern "C" fn handle_sigwinch_siginfo(
     context: *mut libc::c_void,
 ) {
     SIGWINCH_RECEIVED.store(true, Ordering::SeqCst);
+    notify_signal_wake();
     if OLD_SIGWINCH_SAVED.load(Ordering::SeqCst)
         && let Some((handler, flags)) = load_sigwinch_handler()
     {
@@ -911,6 +985,7 @@ unsafe fn call_saved_signal_action(
 #[cfg(unix)]
 extern "C" fn handle_readline_signal(signal: libc::c_int) {
     READLINE_SIGNAL_RECEIVED.store(signal, Ordering::SeqCst);
+    notify_signal_wake();
 }
 
 #[cfg(unix)]
@@ -1103,19 +1178,30 @@ fn poll_for_input(
 #[cfg(unix)]
 fn read_raw_event(timeout: Option<Duration>, pending: &mut Vec<u8>) -> io::Result<TerminalEvent> {
     let started = Instant::now();
-    let mut pollfd = libc::pollfd {
-        fd: libc::STDIN_FILENO,
+    // poll ignores negative descriptors when signal catching was never enabled.
+    let mut fds = [
+        libc::STDIN_FILENO,
+        SIGNAL_WAKE_READ_FD.load(Ordering::SeqCst),
+    ]
+    .map(|fd| libc::pollfd {
+        fd,
         events: libc::POLLIN,
         revents: 0,
-    };
+    });
     match poll_for_input(
         timeout,
         || started.elapsed(),
         |timeout_ms| {
-            pollfd.revents = 0;
-            unsafe { libc::poll(&mut pollfd, 1, timeout_ms) }
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout_ms) };
+            // Wake alone means recheck pending flags against the same deadline.
+            if ready > 0 && fds[0].revents == 0 {
+                0
+            } else {
+                ready
+            }
         },
         || {
+            drain_signal_wake();
             if SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
                 return current_resize_event().map(Some);
             }

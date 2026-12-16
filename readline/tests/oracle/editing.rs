@@ -14117,36 +14117,48 @@ fn bash_and_sushline_vi_replace_inserts_control_and_quoted_bytes() {
         let batch = cases
             .iter()
             .filter(|case| case.4 == inputrc)
-            .map(|(desc, keys, expected, bells, _)| (*desc, keys.as_slice(), *expected, *bells))
+            .map(|(context, keys, expected, bells, _)| BatchedEditingCase {
+                context,
+                keys: keys.clone(),
+                expected,
+                expected_bells: *bells,
+            })
             .collect::<Vec<_>>();
-        assert_batched_vi_replace_cases(inputrc, &env, &batch);
+        let cwd = std::env::current_dir().expect("current directory");
+        assert_batched_editing_cases(&cwd, inputrc, &env, &batch);
     }
 }
 
-/// Reuse one Bash and Sushline PTY per shared vi inputrc while retaining each
-/// case's exact accepted bytes and bell count.
-fn assert_batched_vi_replace_cases(
+struct BatchedEditingCase<'a> {
+    context: &'a str,
+    keys: Vec<u8>,
+    expected: &'a [u8],
+    expected_bells: usize,
+}
+
+/// Reuse one Bash and Sushline PTY per shared inputrc while retaining exact
+/// accepted bytes and per-read bell counts.
+fn assert_batched_editing_cases(
+    cwd: &std::path::Path,
     inputrc: &str,
     env: &[(&str, &str)],
-    cases: &[(&str, &[u8], &[u8], usize)],
+    cases: &[BatchedEditingCase<'_>],
 ) {
-    let cwd = std::env::current_dir().expect("current directory");
+    require_oracle_host();
     let inputrc_dir = tempfile::tempdir().expect("temp inputrc directory");
     let inputrc_path = inputrc_dir.path().join("inputrc");
     let shared_cases = cases
         .iter()
-        .map(
-            |(context, keys, expected, expected_bells)| BatchedReadCase {
-                context,
-                bash_keys: keys,
-                sushline_keys: keys,
-                expected,
-                expected_bells: Some(*expected_bells),
-            },
-        )
+        .map(|case| BatchedReadCase {
+            context: case.context,
+            bash_keys: &case.keys,
+            sushline_keys: &case.keys,
+            expected: case.expected,
+            expected_bells: Some(case.expected_bells),
+        })
         .collect::<Vec<_>>();
     assert_batched_read_cases(
-        &cwd,
+        cwd,
         &inputrc_path,
         inputrc,
         env,
@@ -19260,7 +19272,6 @@ fn bash_readline_and_sushline_isearch_switch_bell_and_failed_repeat() {
 
 #[test]
 fn bash_and_sushline_byte_oriented_delete_char_removes_one_byte() {
-    let env = [("LC_ALL", "C.UTF-8")];
     let byte_rc = concat!(
         "set input-meta on\n",
         "set output-meta on\n",
@@ -19273,46 +19284,47 @@ fn bash_and_sushline_byte_oriented_delete_char_removes_one_byte() {
         "set convert-meta off\n",
         "set byte-oriented off\n",
     );
-    assert_bytewise_editing_bytes(
-        "byte-oriented delete-char removes one raw byte",
-        b"\xc3\xa4b\x01\x04\r",
-        b"\xa4b",
-        0,
-        byte_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "UTF-8 delete-char removes the whole character",
-        b"\xc3\xa4b\x01\x04\r",
-        b"b",
-        0,
-        utf8_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "byte-oriented backward delete removes one raw byte",
-        b"\xc3\xa4b\x01\x06\x7f\r",
-        b"\xa4b",
-        0,
-        byte_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "byte-oriented counted delete forward",
-        b"\xc3\xa4bc\x01\x1b2\x04\r",
-        b"bc",
-        0,
-        byte_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "byte-oriented counted delete backward",
-        b"\xc3\xa4bc\x01\x06\x06\x1b2\x7f\r",
-        b"bc",
-        0,
-        byte_rc,
-        &env,
-    );
+    let byte_cwd = tempfile::tempdir().expect("temp byte-oriented cwd");
+    let byte_home_path = byte_cwd.path().to_string_lossy().into_owned();
+    let byte_env = [("HOME", byte_home_path.as_str()), ("LC_ALL", "C.UTF-8")];
+    let byte_cases = [
+        BatchedEditingCase {
+            context: "byte-oriented delete-char removes one raw byte",
+            keys: b"\xc3\xa4b\x01\x04\r".to_vec(),
+            expected: b"\xa4b",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "byte-oriented backward delete removes one raw byte",
+            keys: b"\xc3\xa4b\x01\x06\x7f\r".to_vec(),
+            expected: b"\xa4b",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "byte-oriented counted delete forward",
+            keys: b"\xc3\xa4bc\x01\x1b2\x04\r".to_vec(),
+            expected: b"bc",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "byte-oriented counted delete backward",
+            keys: b"\xc3\xa4bc\x01\x06\x06\x1b2\x7f\r".to_vec(),
+            expected: b"bc",
+            expected_bells: 0,
+        },
+    ];
+    assert_batched_editing_cases(byte_cwd.path(), byte_rc, &byte_env, &byte_cases);
+
+    let utf8_cwd = tempfile::tempdir().expect("temp UTF-8 cwd");
+    let utf8_home_path = utf8_cwd.path().to_string_lossy().into_owned();
+    let utf8_env = [("HOME", utf8_home_path.as_str()), ("LC_ALL", "C.UTF-8")];
+    let utf8_cases = [BatchedEditingCase {
+        context: "UTF-8 delete-char removes the whole character",
+        keys: b"\xc3\xa4b\x01\x04\r".to_vec(),
+        expected: b"b",
+        expected_bells: 0,
+    }];
+    assert_batched_editing_cases(utf8_cwd.path(), utf8_rc, &utf8_env, &utf8_cases);
 }
 
 #[test]
@@ -19320,7 +19332,6 @@ fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
     // With byte-oriented on, GNU swaps the final two raw bytes of `aä`;
     // UTF-8 mode keeps the two characters intact in both editors.
     let keys = b"a\xc3\xa4\x18\x01\r";
-    let env = [("LC_ALL", "C.UTF-8")];
     let byte_rc = concat!(
         "set input-meta on\n",
         "set output-meta on\n",
@@ -19334,57 +19345,58 @@ fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
         "set convert-meta off\n",
         "\"\\C-x\\C-a\": transpose-chars\n"
     );
-    assert_bytewise_editing_bytes(
-        "byte-oriented transpose-chars",
-        keys,
-        b"\x61\xa4\xc3",
-        0,
-        byte_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "UTF-8 transpose-chars",
-        keys,
-        b"\xc3\xa4\x61",
-        0,
-        utf8_rc,
-        &env,
-    );
+    let utf8_cwd = tempfile::tempdir().expect("temp UTF-8 cwd");
+    let utf8_home_path = utf8_cwd.path().to_string_lossy().into_owned();
+    let utf8_env = [("HOME", utf8_home_path.as_str()), ("LC_ALL", "C.UTF-8")];
+    let utf8_cases = [BatchedEditingCase {
+        context: "UTF-8 transpose-chars",
+        keys: keys.to_vec(),
+        expected: b"\xc3\xa4\x61",
+        expected_bells: 0,
+    }];
+    assert_batched_editing_cases(utf8_cwd.path(), utf8_rc, &utf8_env, &utf8_cases);
+
     // GNU takes the left unit one raw byte back but keeps character-aware
     // right boundaries, so a point at the start of a multibyte character
     // still swaps the whole following character.
-    assert_bytewise_editing_bytes(
-        "point at ASCII and multibyte boundary",
-        b"a\xc3\xa4b\x01\x06\x18\x01\r",
-        b"\xc3\xa4ab",
-        0,
-        byte_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "counted from ASCII and multibyte boundary",
-        b"a\xc3\xa4bc\x01\x06\x1b2\x18\x01\r",
-        b"\xc3\xa4\x62ac",
-        0,
-        byte_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "point inside multibyte character",
-        b"a\xc3\xa4b\x01\x06\x06\x18\x01\r",
-        b"a\xa4\xc3b",
-        0,
-        byte_rc,
-        &env,
-    );
-    assert_bytewise_editing_bytes(
-        "point after multibyte character",
-        b"a\xc3\xa4b\x01\x06\x06\x06\x18\x01\r",
-        b"a\xc3\x62\xa4",
-        0,
-        byte_rc,
-        &env,
-    );
+    let byte_cwd = tempfile::tempdir().expect("temp byte-oriented cwd");
+    let byte_home_path = byte_cwd.path().to_string_lossy().into_owned();
+    let byte_env = [("HOME", byte_home_path.as_str()), ("LC_ALL", "C.UTF-8")];
+    let mut byte_cases = vec![BatchedEditingCase {
+        context: "byte-oriented transpose-chars",
+        keys: keys.to_vec(),
+        expected: b"\x61\xa4\xc3",
+        expected_bells: 0,
+    }];
+    for (context, keys, expected) in [
+        (
+            "point at ASCII and multibyte boundary",
+            b"a\xc3\xa4b\x01\x06\x18\x01\r".as_slice(),
+            b"\xc3\xa4ab".as_slice(),
+        ),
+        (
+            "counted from ASCII and multibyte boundary",
+            b"a\xc3\xa4bc\x01\x06\x1b2\x18\x01\r".as_slice(),
+            b"\xc3\xa4\x62ac".as_slice(),
+        ),
+        (
+            "point inside multibyte character",
+            b"a\xc3\xa4b\x01\x06\x06\x18\x01\r".as_slice(),
+            b"a\xa4\xc3b".as_slice(),
+        ),
+        (
+            "point after multibyte character",
+            b"a\xc3\xa4b\x01\x06\x06\x06\x18\x01\r".as_slice(),
+            b"a\xc3\x62\xa4".as_slice(),
+        ),
+    ] {
+        byte_cases.push(BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected,
+            expected_bells: 0,
+        });
+    }
     // Zero-width combining marks do not satisfy GNU's forward count, while
     // a point inside such a scalar ends at its next byte boundary.
     for (line, expected) in [
@@ -19393,19 +19405,16 @@ fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
         ("\u{301}ab", b"\x81\xcc\x61\x62".as_slice()),
         ("e\u{301}\u{302}b", b"\xcc\x81\xcc\x82\x62\x65".as_slice()),
     ] {
-        let keys = format!("{line}\x01\x06\x18\x01\r");
-        assert_bytewise_editing_bytes(
-            "combining-mark boundary",
-            keys.as_bytes(),
+        byte_cases.push(BatchedEditingCase {
+            context: "combining-mark boundary",
+            keys: format!("{line}\x01\x06\x18\x01\r").into_bytes(),
             expected,
-            0,
-            byte_rc,
-            &env,
-        );
+            expected_bells: 0,
+        });
     }
     // Control scalars satisfy GNU's forward count despite zero render width.
     // The byte is quoted-inserted so the terminal does not act on it.
-    for (name, keys, expected) in [
+    for (context, keys, expected) in [
         (
             "tab",
             b"e\x16\x09b\x01\x06\x18\x01\r".as_slice(),
@@ -19427,8 +19436,14 @@ fn bash_and_sushline_byte_oriented_transpose_chars_is_bytewise() {
             b"\xc2\x85eb".as_slice(),
         ),
     ] {
-        assert_bytewise_editing_bytes(name, keys, expected, 0, byte_rc, &env);
+        byte_cases.push(BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected,
+            expected_bells: 0,
+        });
     }
+    assert_batched_editing_cases(byte_cwd.path(), byte_rc, &byte_env, &byte_cases);
 }
 
 #[test]

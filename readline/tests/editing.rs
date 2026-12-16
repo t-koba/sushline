@@ -2984,18 +2984,47 @@ fn incremental_search_batched_quote_matches_split_reads() {
 
 #[test]
 fn incremental_search_remapped_quoted_insert_quotes() {
-    let mut history = History::new();
-    history.push("foo\x01bar");
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"\x12".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x01]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, history);
-    line.load_inputrc_str("\"\\C-o\": quoted-insert").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"foo\x01bar".to_vec()));
+    for (entry, keys) in [
+        (b"foo\x01bar".as_slice(), b"\x12foo\x0f\x01bar\r".as_slice()),
+        (b"foo\0bar".as_slice(), b"\x12foo\x0f\0bar\r".as_slice()),
+    ] {
+        let mut history = History::new();
+        history.push_bytes(entry.to_vec());
+        let events = keys
+            .iter()
+            .map(|&byte| TerminalEvent::Bytes(vec![byte]))
+            .collect();
+        let terminal = MemoryTerminal::with_events(events).with_utf8_byte_io();
+        let mut line = Editor::new(isolated_config(), terminal, history);
+        line.load_inputrc_str("\"\\\\C-o\": quoted-insert").unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(entry.to_vec()), "{entry:?}");
+    }
+}
+
+#[test]
+fn incremental_search_ignores_unquoted_nul_and_extends_query() {
+    // Sushline deliberate difference from GNU Readline 8.3: an unquoted NUL
+    // does not freeze the incremental-search query. The search stays active
+    // so later printable input extends the query normally in either direction.
+    for (entries, keys) in [
+        (&["abx", "ax"][..], b"\x12a\x00b\r".as_slice()),
+        (
+            &["start", "ax", "abx"][..],
+            b"\x10\x10\x10\x13a\x00b\r".as_slice(),
+        ),
+    ] {
+        let mut history = History::new();
+        for entry in entries {
+            history.push(*entry);
+        }
+        history.reset_cursor();
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())])
+            .with_utf8_byte_io();
+        let mut line = Editor::new(isolated_config(), terminal, history);
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(b"abx".to_vec()), "{keys:?}");
+    }
 }
 
 #[test]

@@ -1287,7 +1287,7 @@ where
 
     pub(crate) fn is_isearch_terminator(&self, bytes: &[u8]) -> bool {
         // Bytewise search recognizes the terminating NUL of even the
-        // default terminator string. Multibyte search freezes instead.
+        // default terminator string. Multibyte search ignores it instead.
         if bytes == [0] {
             return !self.multibyte_isearch();
         }

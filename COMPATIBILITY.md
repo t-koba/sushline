@@ -441,26 +441,16 @@ instead of `z` searches earlier occurrences, then stored history. If it fails,
 the draft stays selected but the scan resumes at byte zero of the oldest
 entry. A hit there keeps the draft; otherwise a backward scan starts again
 from the newest entry. Here DEL then Ctrl-J `X` leaves `abXc` (one bell),
-while `z` then Ctrl-J `X` leaves `Xczz` (two bells). Inserting
-NUL alone before Ctrl-J in UTF-8 character mode rings once and leaves `cXzz`.
+while `z` then Ctrl-J `X` leaves `Xczz` (two bells).
 Editing commands on the selected draft start at the same scan position as
 Ctrl-J, even after a failed forward repeat or extension. For example,
 `qqczz Ctrl-P Ctrl-A Ctrl-S cz Ctrl-R Ctrl-R Ctrl-F X` leaves `qXqczz`:
 Ctrl-F moves from byte zero, not from the earlier match at byte two.
 
-In UTF-8 character mode, an unquoted NUL freezes the incremental search
-unless configured as a terminator. Ctrl-J and editing commands resume on the
-selected line at the scan position. Backward search is silent at a suffix
-match (including an empty query at line end) and keeps its start; otherwise
-it rings and returns to byte zero. Forward search always rings, even for a
-suffix. NUL counts as one more byte in the forward scan. On the draft, the
-scan stops one byte past the last possible match start and never backs up
-on a failed extension. From history, each extension can rescan newer lines,
-including the saved draft, from byte zero if the full query fits. A shorter
-draft keeps the reached offset if it fits, otherwise zero. The selected line
-bounds the final point. For example, with `abc` in history, typing
-`xy Ctrl-P Ctrl-A Ctrl-S cz NUL Ctrl-J X` leaves `aXbc`: `cz` exhausted
-`xy` at byte one, and the extra byte no longer fits.
+In UTF-8 character mode, an unquoted NUL during incremental search is ignored
+and the search stays active, so later input extends the query normally. This
+deliberately differs from GNU Readline 8.3, which freezes the query. Quoted NUL
+input still enters the query literally.
 
 `HistoryBackend` is a synchronous,
 byte-oriented Rust embedding contract; `Editor<T, H = History>` accepts custom

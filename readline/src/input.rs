@@ -9,15 +9,6 @@ use history::{HistoryBackend, HistoryDirection};
 
 const BRACKETED_PASTE_START_SEQUENCE: &[u8] = b"\x1b[200~";
 const BRACKETED_PASTE_END_SEQUENCE: &[u8] = b"\x1b[201~";
-const NUL_FROZEN_KEY_SEQUENCE_MAX: usize = 8;
-/// Single-byte commands measured to leave a NUL-frozen search and act on the
-/// established match line.
-const NUL_FROZEN_LINE_COMMAND_KEYS: &[u8] = &[
-    0x01, 0x02, 0x04, 0x05, 0x06, 0x09, 0x0b, 0x0c, 0x0e, 0x10, 0x14, 0x1e, 0x1f,
-];
-/// Query-editing keys measured to ring once after a successful NUL freeze
-/// while the query stays frozen.
-const NUL_FROZEN_RING_KEYS: &[u8] = &[0x08, 0x17, 0x18, 0x19, 0x1d, 0x7f];
 
 // GNU Readline normalizes CR while collecting bracketed-paste input.
 fn normalize_bracketed_paste_carriage_returns(bytes: &mut [u8]) {
@@ -248,9 +239,6 @@ where
                     drawn,
                 ));
             }
-            // The current byte together with everything still queued, for
-            // key sequences that must be dispatched as one binding.
-            let remaining = &bytes[bytes.len() - rest.len()..];
             let (byte, tail) = rest.split_at(1);
             rest = tail;
             if state.input.command_key.is_some() {
@@ -299,57 +287,6 @@ where
             }
             state.input.applied_command = false;
             state.input.changed_display = false;
-            // A NUL-frozen search ignores further query bytes one at a time,
-            // which would leak the tail of an ESC-prefixed binding into the
-            // line as literal text. Restore the match line and run the whole
-            // bound command instead; lone ESC and other bindings stay on
-            // their existing paths.
-            if let Some((len, binding)) = self.nul_frozen_bound_command(state, remaining) {
-                let mut search = state
-                    .search
-                    .reverse_search
-                    .take()
-                    .expect("NUL-frozen search state");
-                self.restore_isearch_line_for_editing(state, &mut search, true);
-                let outcome = self.apply_key_binding(
-                    state,
-                    binding,
-                    KeyBytes::new(&remaining[..len]),
-                    hooks,
-                )?;
-                rest = &remaining[len..];
-                if state.input.interrupted {
-                    return Ok((outcome, rest.to_vec(), drawn));
-                }
-                if state.input.applied_command || state.input.changed_display {
-                    self.render(state)?;
-                    drawn = true;
-                }
-                if !matches!(outcome, EditorOutcome::Continue) {
-                    return Ok((outcome, rest.to_vec(), drawn));
-                }
-                continue;
-            }
-            // GNU's C-] character search runs on the established match line
-            // when a NUL-frozen search ends. The ordinary pending-character
-            // path decodes the target, including multibyte and split reads.
-            if remaining.first() == Some(&0x1d)
-                && state
-                    .search
-                    .reverse_search
-                    .as_ref()
-                    .is_some_and(|search| search.nul_pending)
-                && let Some(mut search) = state.search.reverse_search.take()
-            {
-                self.restore_isearch_line_for_editing(state, &mut search, true);
-                rest = &remaining[1..];
-                state.vi.pending_char_search = Some(CharSearchMode::Forward);
-                state.vi.pending_char_search_count = Some(1);
-                state.vi.pending_char_search_operator = None;
-                self.render(state)?;
-                drawn = true;
-                continue;
-            }
             // An ESC that shares an input batch with following bytes starts
             // a key sequence in GNU Readline, so it ends the search as a
             // meta prefix rather than as an isearch terminator. Establish
@@ -360,11 +297,6 @@ where
                 && !rest.is_empty()
                 && byte == b"\x1b"
                 && self.is_isearch_terminator(byte)
-                && state
-                    .search
-                    .reverse_search
-                    .as_ref()
-                    .is_some_and(|search| !search.nul_pending)
                 && let Some(mut search) = state.search.reverse_search.take()
             {
                 state.input.changed_display = true;
@@ -406,35 +338,6 @@ where
             EditorOutcome::Continue
         };
         Ok((outcome, Vec::new(), drawn))
-    }
-
-    /// Longest complete control-prefixed binding in `bytes` while an
-    /// incremental search is frozen by NUL. GNU runs the bound action after
-    /// establishing the match line; only plain self-insert is excluded, so
-    /// lone prefixes and incomplete sequences keep their existing paths.
-    fn nul_frozen_bound_command(
-        &self,
-        state: &EditorState,
-        bytes: &[u8],
-    ) -> Option<(usize, KeyBinding)> {
-        if !bytes.first().is_some_and(|byte| byte.is_ascii_control())
-            || !state
-                .search
-                .reverse_search
-                .as_ref()
-                .is_some_and(|search| search.nul_pending)
-        {
-            return None;
-        }
-        let max = bytes.len().min(NUL_FROZEN_KEY_SEQUENCE_MAX);
-        (2..=max).rev().find_map(|len| {
-            let binding = self.keymap.lookup(self.keymap.current(), &bytes[..len])?;
-            if matches!(binding, KeyBinding::Command(EditCommand::SelfInsert)) {
-                None
-            } else {
-                Some((len, binding.clone()))
-            }
-        })
     }
 
     /// Dispatch a macro expansion one byte at a time, sharing the input stream
@@ -1681,14 +1584,7 @@ where
         if bytes.len() > 1 {
             return self.handle_reverse_search_batched(state, bytes, hooks);
         }
-        if state.search.quoted_pending
-            || state
-                .search
-                .reverse_search
-                .as_ref()
-                .is_some_and(|search| search.nul_pending)
-            || !self.multibyte_isearch()
-        {
+        if state.search.quoted_pending || !self.multibyte_isearch() {
             return self.handle_reverse_search_single(state, KeyBytes::new(bytes), hooks);
         }
         // In a UTF-8 locale the query extends one whole character at a time.
@@ -1726,13 +1622,7 @@ where
             if state.search.reverse_search.is_none() {
                 return self.handle_bytes(state, &bytes[pos..], hooks);
             }
-            if state.search.quoted_pending
-                || state
-                    .search
-                    .reverse_search
-                    .as_ref()
-                    .is_some_and(|search| search.nul_pending)
-            {
+            if state.search.quoted_pending {
                 let single = [bytes[pos]];
                 let outcome =
                     self.handle_reverse_search_single(state, KeyBytes::new(&single), hooks)?;
@@ -1867,7 +1757,7 @@ where
 
     /// A failed scan returns to the last selected history index, but leaves
     /// the byte cursor on the last scan line. A subsequent scan can enter newer lines
-    /// afresh only if they fit the whole query (including a freezing NUL).
+    /// afresh only if they fit the whole query.
     fn exhaust_forward_scan(&self, search: &mut ReverseSearchState, len: usize) {
         let end = |bytes: usize| bytes.saturating_sub(len - 1);
         if search.unsaved_line_match
@@ -1942,36 +1832,6 @@ where
         search.query.clear();
     }
 
-    /// Scan one extra byte without appending it to the visible query.
-    /// Backward search can compare the line terminator; forward search
-    /// stops just before that comparison, even for a suffix match.
-    fn freeze_isearch(&self, state: &EditorState, search: &mut ReverseSearchState) {
-        search.nul_pending = true;
-        let len = search.query.len();
-        match search.direction {
-            SearchDirection::Backward => {
-                let suffix = if len == 0 {
-                    (state.buffer.point() == state.buffer.len_chars())
-                        .then_some(state.buffer.point())
-                } else {
-                    search.match_offset.filter(|&offset| {
-                        search.failed_search_line.is_none()
-                            && search
-                                .match_line
-                                .as_ref()
-                                .is_some_and(|line| offset + len == line.len())
-                    })
-                };
-                search.prompt_failed = suffix.is_none();
-                search.scan_point = suffix.unwrap_or(0);
-            }
-            SearchDirection::Forward => {
-                search.prompt_failed = true;
-                self.exhaust_forward_scan(search, len + 1);
-            }
-        }
-    }
-
     /// Restore the selected line and scan position before running any
     /// command that leaves incremental search without accepting the line.
     fn restore_isearch_line_for_editing(
@@ -1981,14 +1841,12 @@ where
         keep_failed_display: bool,
     ) {
         let keep_match = search.query.is_empty() || keep_search_match(search, true);
-        if !search.query.is_empty() || search.nul_pending {
+        if !search.query.is_empty() {
             if !keep_match && !keep_failed_display {
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
             }
-            let point = if search.nul_pending
-                || (search.unsaved_line_match
-                    && (search.exhausted_draft_len.is_some()
-                        || search.failed_search_line.is_some()))
+            let point = if search.unsaved_line_match
+                && (search.exhausted_draft_len.is_some() || search.failed_search_line.is_some())
             {
                 search.scan_point
             } else if search.match_line.is_some() {
@@ -2242,7 +2100,7 @@ where
 
     /// Keep a buffered UTF-8 prefix and the byte that cannot complete it in
     /// the query as raw bytes. Abort keys and ESC stay on their own paths
-    /// without the stale byte, NUL still freezes the query, Ctrl-A keeps the
+    /// without the stale byte, NUL is ignored, Ctrl-A keeps the
     /// stale bytes query-local, and Ctrl-W/Ctrl-Y discard the stale prefix
     /// while staying in the search; other controls join the query as raw
     /// bytes. This split is measured against Readline 8.3's
@@ -2263,8 +2121,7 @@ where
             return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
         if byte == 0x00 {
-            self.append_search_query_bytes(state, pending)?;
-            return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
+            return self.append_search_query_bytes(state, pending);
         }
         if byte == 0x01 {
             return self.append_search_query_bytes(state, pending);
@@ -2295,88 +2152,6 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let bytes = input.as_slice();
-        // In multibyte mode an unquoted NUL freezes the query: after the freeze, following
-        // query-editing input is ignored, whether printable, quoted or
-        // control. Accept, abort, Ctrl-C, Ctrl-U and configured isearch
-        // terminators keep their normal paths. The measured cursor commands
-        // instead leave the search and run on the established line. The
-        // measured editing, history, completion and display keys listed
-        // below also leave the search. C-r and the measured query-editing
-        // control prefixes ring once while staying frozen; other controls
-        // and repeated NUL are silent, and printable or quoted literal bytes
-        // ring once only for a failed freeze.
-        let nul_frozen = state
-            .search
-            .reverse_search
-            .as_ref()
-            .is_some_and(|search| search.nul_pending);
-        if nul_frozen && state.search.quoted_pending {
-            state.search.quoted_pending = false;
-            if state
-                .search
-                .reverse_search
-                .as_ref()
-                .is_some_and(|search| search.prompt_failed)
-            {
-                self.ding()?;
-            }
-            return Ok(EditorOutcome::Continue);
-        }
-        if nul_frozen && self.is_quoted_insert_binding(bytes) {
-            state.search.quoted_pending = true;
-            return Ok(EditorOutcome::Continue);
-        }
-        if nul_frozen
-            && !matches!(bytes, [0x0d] | [0x0a] | [0x07] | [0x03] | [0x15])
-            && !self.is_isearch_terminator(bytes)
-        {
-            // GNU applies the bound cursor commands after the freeze, with
-            // point where the search left it. Only the measured keys are
-            // routed here; unmeasured controls keep the frozen behavior.
-            if bytes.len() == 1
-                && NUL_FROZEN_LINE_COMMAND_KEYS.contains(&bytes[0])
-                && let Some(binding) = self.keymap.lookup(self.keymap.current(), bytes).cloned()
-            {
-                let mut search = state
-                    .search
-                    .reverse_search
-                    .take()
-                    .expect("NUL-frozen search state");
-                self.restore_isearch_line_for_editing(state, &mut search, true);
-                return self.apply_key_binding(state, binding, input, hooks);
-            }
-            let failed = state
-                .search
-                .reverse_search
-                .as_ref()
-                .is_some_and(|search| search.prompt_failed);
-            // GNU rings once for each of these frozen query-editing control
-            // bytes unless the NUL freeze itself already failed and rang. C-r
-            // rings in either case.
-            if bytes.len() == 1 && NUL_FROZEN_RING_KEYS.contains(&bytes[0]) {
-                if !failed {
-                    self.ding()?;
-                }
-                return Ok(EditorOutcome::Continue);
-            }
-            if bytes == [0x12] {
-                self.ding()?;
-                return Ok(EditorOutcome::Continue);
-            }
-            // C-^ has no default binding, yet GNU ends the frozen search and
-            // rings; the following bytes then edit the established line.
-            if bytes == [0x1e]
-                && let Some(mut search) = state.search.reverse_search.take()
-            {
-                self.restore_isearch_line_for_editing(state, &mut search, true);
-                self.ding()?;
-                return Ok(EditorOutcome::Continue);
-            }
-            if failed && !bytes.iter().all(u8::is_ascii_control) {
-                self.ding()?;
-            }
-            return Ok(EditorOutcome::Continue);
-        }
         // Search-scoped quoted-insert: a pending quote consumes the next
         // byte literally into the query, even controls/terminators.
         if state.search.quoted_pending {
@@ -2412,12 +2187,9 @@ where
 
         let outcome = match bytes {
             [0] if !self.is_isearch_terminator(bytes) => {
-                self.freeze_isearch(state, &mut search);
-                let failed = search.prompt_failed;
+                // An unquoted NUL is ignored while the search stays active,
+                // so later printable input extends the query normally.
                 state.search.reverse_search = Some(search);
-                if failed {
-                    self.ding()?;
-                }
                 EditorOutcome::Continue
             }
             bytes if self.is_isearch_terminator(bytes) => {

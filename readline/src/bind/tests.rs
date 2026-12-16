@@ -123,36 +123,24 @@ fn bind_builtin_args_cover_common_query_options() {
     let mut keymap = KeyMap::emacs_default();
     let mut vars = Variables::new();
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-
     let output = api.apply_builtin_args(&["-q", "yank"]).output;
     assert_eq!(output, "yank can be invoked via \"\\C-y\".\n");
-    {
-        let outcome = api.apply_builtin_args(&["-r", "\"\\C-y\""]);
-        assert!(outcome.success);
-        assert!(outcome.diagnostics.is_empty());
+    for args in [
+        &["-r", "\"\\C-y\""][..],
+        &["-m", "vi-insert", "-r", "\"\\C-y\""][..],
+        &["-m", "vi-command", "-r", "\"\\C-y\""][..],
+    ] {
+        {
+            let outcome = api.apply_builtin_args(args);
+            assert!(outcome.success, "{args:?}");
+            assert!(outcome.diagnostics.is_empty(), "{args:?}");
+        }
+        assert_eq!(
+            api.apply_builtin_args(&["-q", "yank"]).output,
+            "yank is not bound to any keys.\n",
+            "{args:?}"
+        );
     }
-    assert_eq!(
-        api.apply_builtin_args(&["-q", "yank"]).output,
-        "yank is not bound to any keys.\n"
-    );
-    {
-        let outcome = api.apply_builtin_args(&["-m", "vi-insert", "-r", "\"\\C-y\""]);
-        assert!(outcome.success);
-        assert!(outcome.diagnostics.is_empty());
-    }
-    assert_eq!(
-        api.apply_builtin_args(&["-q", "yank"]).output,
-        "yank is not bound to any keys.\n"
-    );
-    {
-        let outcome = api.apply_builtin_args(&["-m", "vi-command", "-r", "\"\\C-y\""]);
-        assert!(outcome.success);
-        assert!(outcome.diagnostics.is_empty());
-    }
-    assert_eq!(
-        api.apply_builtin_args(&["-q", "yank"]).output,
-        "yank is not bound to any keys.\n"
-    );
 }
 
 #[test]
@@ -243,30 +231,26 @@ fn bind_x_accepts_named_key_specs() {
 }
 
 #[test]
-fn bind_builtin_args_support_compound_print_options() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-
-    let output = api.apply_builtin_args(&["-lp"]).output;
-    assert!(output.starts_with("abort\naccept-line\n"));
-    assert!(output.contains("\"\\C-a\": beginning-of-line"));
-}
-
-#[test]
-fn bind_builtin_args_reject_compound_options_that_need_arguments() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-
-    let outcome = api.apply_builtin_args(&["-lq"]);
-    assert!(!outcome.success);
-    assert!(outcome.output.is_empty());
-    assert_eq!(outcome.diagnostics.len(), 1);
-    assert_eq!(
-        outcome.diagnostics[0].message,
-        "-q: option requires an argument"
-    );
+fn bind_builtin_args_compound_print_options() {
+    for case in ["success", "needs-arg"] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut vars = Variables::new();
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        if case == "success" {
+            let output = api.apply_builtin_args(&["-lp"]).output;
+            assert!(output.starts_with("abort\naccept-line\n"));
+            assert!(output.contains("\"\\C-a\": beginning-of-line"));
+        } else {
+            let outcome = api.apply_builtin_args(&["-lq"]);
+            assert!(!outcome.success);
+            assert!(outcome.output.is_empty());
+            assert_eq!(outcome.diagnostics.len(), 1);
+            assert_eq!(
+                outcome.diagnostics[0].message,
+                "-q: option requires an argument"
+            );
+        }
+    }
 }
 
 #[test]
@@ -492,14 +476,31 @@ fn bind_print_modes_list_keys_in_raw_byte_order() {
 }
 
 #[test]
-fn bind_p_filtered_prints_only_named_function_in_byte_order() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    assert_eq!(
-        api.apply_builtin_args(&["-p", "abort"]).output,
-        "\"\\C-g\": abort\n\"\\C-x\\C-g\": abort\n\"\\e\\C-g\": abort\n"
-    );
+fn bind_filtered_print_cases_cover_named_and_unknown_functions() {
+    for (args, expected) in [
+        (
+            &["-p", "abort"][..],
+            "\"\\C-g\": abort\n\"\\C-x\\C-g\": abort\n\"\\e\\C-g\": abort\n",
+        ),
+        (&["-p", "nosuchfunc"][..], "# nosuchfunc (not bound)\n"),
+        (
+            &["-P", "nosuchfunc"][..],
+            "nosuchfunc is not bound to any keys\n",
+        ),
+        (
+            &["-P", "abort"][..],
+            "abort can be found on \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n",
+        ),
+        (
+            &["-m", "vi-insert", "-p", "abort"][..],
+            "# abort (not bound)\n",
+        ),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut vars = Variables::new();
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        assert_eq!(api.apply_builtin_args(args).output, expected, "{args:?}");
+    }
 }
 
 #[test]
@@ -515,44 +516,6 @@ fn bind_p_filtered_preserves_arg_order_and_duplicates() {
     let abort_block = "\"\\C-g\": abort\n\"\\C-x\\C-g\": abort\n\"\\e\\C-g\": abort\n";
     let duplicated = api.apply_builtin_args(&["-p", "abort", "abort"]).output;
     assert_eq!(duplicated, format!("{abort_block}{abort_block}"));
-}
-
-#[test]
-fn bind_p_and_cap_p_filtered_unknown_reports_not_bound() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    assert_eq!(
-        api.apply_builtin_args(&["-p", "nosuchfunc"]).output,
-        "# nosuchfunc (not bound)\n"
-    );
-    assert_eq!(
-        api.apply_builtin_args(&["-P", "nosuchfunc"]).output,
-        "nosuchfunc is not bound to any keys\n"
-    );
-}
-
-#[test]
-fn bind_cap_p_filtered_prints_descriptive_line() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    assert_eq!(
-        api.apply_builtin_args(&["-P", "abort"]).output,
-        "abort can be found on \"\\C-g\", \"\\C-x\\C-g\", \"\\e\\C-g\".\n"
-    );
-}
-
-#[test]
-fn bind_p_filtered_in_vi_insert_reports_not_bound() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    assert_eq!(
-        api.apply_builtin_args(&["-m", "vi-insert", "-p", "abort"])
-            .output,
-        "# abort (not bound)\n"
-    );
 }
 
 #[test]
@@ -635,34 +598,31 @@ fn bind_prints_run_before_deferred_and_specs() {
 }
 
 #[test]
-fn bind_spec_errors_are_tolerated_but_recorded() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let outcome = api.apply_builtin_args(&["zz", r#""\C-a": "AB""#]);
-    assert!(outcome.success);
-    assert!(outcome.output.is_empty());
-    assert_eq!(outcome.diagnostics.len(), 1);
-    assert_eq!(
-        outcome.diagnostics[0].message,
-        "zz: no key sequence terminator"
-    );
-    assert_eq!(
-        api.apply_builtin_args(&["-s"]).output,
-        "\"\\C-a\": \"AB\"\n"
-    );
-}
-
-#[test]
-fn bind_double_dash_treats_dash_p_as_spec() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let outcome = api.apply_builtin_args(&["--", "-p"]);
-    assert!(outcome.success);
-    assert!(outcome.output.is_empty());
-    assert_eq!(outcome.diagnostics.len(), 1);
-    assert_eq!(outcome.diagnostics[0].message, "-p: unknown key modifier");
+fn bind_spec_error_cases_are_tolerated_but_recorded() {
+    for (args, message, check_macro) in [
+        (
+            &["zz", r#""\C-a": "AB""#][..],
+            "zz: no key sequence terminator",
+            true,
+        ),
+        (&["--", "-p"][..], "-p: unknown key modifier", false),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut vars = Variables::new();
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        let outcome = api.apply_builtin_args(args);
+        assert!(outcome.success, "{args:?}");
+        assert!(outcome.output.is_empty(), "{args:?}");
+        assert_eq!(outcome.diagnostics.len(), 1, "{args:?}");
+        assert_eq!(outcome.diagnostics[0].message, message, "{args:?}");
+        if check_macro {
+            assert_eq!(
+                api.apply_builtin_args(&["-s"]).output,
+                "\"\\C-a\": \"AB\"\n",
+                "{args:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -742,30 +702,25 @@ fn bind_set_keymap_aliases_store_gnu_canonical_names() {
 
 #[test]
 fn bind_explicit_keymap_reports_target_map_canonical_name() {
-    let mut keymap = KeyMap::emacs_default();
-    let config = Config::default();
-    let mut vars = Variables::default_for_config(&config);
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let output = api.apply_builtin_args(&["-m", "vi-insert", "-v"]).output;
-    assert!(
-        output.lines().any(|line| line == "set keymap vi-insert"),
-        "{output:?}"
-    );
-    assert!(
-        output.lines().any(|line| line == "set editing-mode emacs"),
-        "{output:?}"
-    );
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::default_for_config(&config);
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let output = api.apply_builtin_args(&["-m", "emacs-meta", "-V"]).output;
-    assert!(
-        output
-            .lines()
-            .any(|line| line == "keymap is set to `emacs-meta'"),
-        "{output:?}"
-    );
+    for (args, expected) in [
+        (
+            &["-m", "vi-insert", "-v"][..],
+            vec!["set keymap vi-insert", "set editing-mode emacs"],
+        ),
+        (
+            &["-m", "emacs-meta", "-V"][..],
+            vec!["keymap is set to `emacs-meta'"],
+        ),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let config = Config::default();
+        let mut vars = Variables::default_for_config(&config);
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        let output = api.apply_builtin_args(args).output;
+        for line in expected {
+            assert!(output.lines().any(|l| l == line), "{args:?}: {output:?}");
+        }
+    }
 }
 
 #[test]
@@ -801,27 +756,36 @@ fn bind_apply_line_reports_invalid_set_values_like_gnu() {
     let before_comment = vars.get("comment-begin").cloned().unwrap();
     {
         let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-
-        let err = api.apply_line("set bell-style banana").unwrap_err();
-        assert_eq!(err.message, "bell-style: could not set value to `banana'");
-
-        let err = api.apply_line("set BELL-STYLE banana").unwrap_err();
-        assert_eq!(err.message, "BELL-STYLE: could not set value to `banana'");
-
-        let err = api.apply_line("set nosuch-variable on").unwrap_err();
-        assert_eq!(err.message, "nosuch-variable: unknown variable name");
-
-        let err = api.apply_line("set NO-SUCH-VAR on").unwrap_err();
-        assert_eq!(err.message, "NO-SUCH-VAR: unknown variable name");
-
-        let err = api.apply_line("set keymap nosuchmap").unwrap_err();
-        assert_eq!(err.message, "keymap: could not set value to `nosuchmap'");
-
-        let err = api.apply_line("set editing-mode banana").unwrap_err();
-        assert_eq!(err.message, "editing-mode: could not set value to `banana'");
-
-        let err = api.apply_line("set comment-begin").unwrap_err();
-        assert_eq!(err.message, "comment-begin: could not set value to `'");
+        for (line, expected) in [
+            (
+                "set bell-style banana",
+                "bell-style: could not set value to `banana'",
+            ),
+            (
+                "set BELL-STYLE banana",
+                "BELL-STYLE: could not set value to `banana'",
+            ),
+            (
+                "set nosuch-variable on",
+                "nosuch-variable: unknown variable name",
+            ),
+            ("set NO-SUCH-VAR on", "NO-SUCH-VAR: unknown variable name"),
+            (
+                "set keymap nosuchmap",
+                "keymap: could not set value to `nosuchmap'",
+            ),
+            (
+                "set editing-mode banana",
+                "editing-mode: could not set value to `banana'",
+            ),
+            (
+                "set comment-begin",
+                "comment-begin: could not set value to `'",
+            ),
+        ] {
+            let err = api.apply_line(line).unwrap_err();
+            assert_eq!(err.message, expected, "{line}");
+        }
     }
     assert_eq!(vars.get("bell-style").unwrap(), &before_bell);
     assert_eq!(vars.get("comment-begin").unwrap(), &before_comment);
@@ -832,26 +796,26 @@ fn bind_apply_line_accepts_any_boolean_or_numeric_set_value() {
     let mut keymap = KeyMap::emacs_default();
     let config = Config::default();
     let mut vars = Variables::default_for_config(&config);
-    {
-        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-        api.apply_line("set completion-ignore-case on").unwrap();
+    for (line, key, expected) in [
+        (
+            "set completion-ignore-case on",
+            "completion-ignore-case",
+            "on",
+        ),
+        (
+            "set completion-ignore-case banana",
+            "completion-ignore-case",
+            "off",
+        ),
+        ("set completion-ignore-case", "completion-ignore-case", "on"),
+        ("set history-size banana", "history-size", "0"),
+    ] {
+        {
+            let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+            api.apply_line(line).unwrap();
+        }
+        assert_eq!(vars[key], expected, "{line}");
     }
-    assert_eq!(vars["completion-ignore-case"], "on");
-    {
-        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-        api.apply_line("set completion-ignore-case banana").unwrap();
-    }
-    assert_eq!(vars["completion-ignore-case"], "off");
-    {
-        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-        api.apply_line("set completion-ignore-case").unwrap();
-    }
-    assert_eq!(vars["completion-ignore-case"], "on");
-    {
-        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-        api.apply_line("set history-size banana").unwrap();
-    }
-    assert_eq!(vars["history-size"], "0");
 }
 
 #[test]
@@ -1051,15 +1015,7 @@ fn bind_f_missing_file_reports_cannot_read_and_empty_path_is_noop() {
     let mut vars = Variables::default_for_config(&config);
     let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
 
-    let unique = std::env::temp_dir().join(format!(
-        "sushline-bind-f-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&unique).unwrap();
+    let unique = temp_bind_dir();
     let missing = unique.join("missing.inputrc");
     assert!(!missing.exists());
     let missing = missing.to_str().unwrap();
@@ -1132,15 +1088,7 @@ fn bind_apply_line_unknown_function_unbinds_silently() {
 
 #[test]
 fn bind_f_with_diagnostic_file_still_applies_later_specs() {
-    let unique = std::env::temp_dir().join(format!(
-        "sushline-bind-f-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&unique).unwrap();
+    let unique = temp_bind_dir();
     let path = unique.join("inputrc");
     std::fs::write(&path, "set nosuchvar on\n\"\\C-p\": abort\n").unwrap();
     let path_str = path.to_str().unwrap().to_string();
@@ -1178,15 +1126,7 @@ fn bind_f_with_diagnostic_file_still_applies_later_specs() {
 
 #[test]
 fn bind_f_unreadable_file_halts_later_specs() {
-    let unique = std::env::temp_dir().join(format!(
-        "sushline-bind-f-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&unique).unwrap();
+    let unique = temp_bind_dir();
     let missing = unique.join("missing.inputrc");
     let missing_str = missing.to_str().unwrap().to_string();
 
@@ -1248,40 +1188,33 @@ fn bind_later_phases_overwrite_failed_query_status() {
     // Bash 5.3.0: a successful -r or -X phase overwrites an earlier
     // failed -q/-u status with success, while the diagnostic remains;
     // the standalone failed query remains a failure.
-    let mut keymap = KeyMap::emacs_default();
-    let config = Config::default();
-    let mut vars = Variables::default_for_config(&config);
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let outcome = api.apply_builtin_args(&["-q", "nosuchfunction", "-r", r#""\C-a""#]);
-    assert!(outcome.success);
-    assert_eq!(outcome.diagnostics.len(), 1);
-    assert_eq!(
-        outcome.diagnostics[0].message,
-        "`nosuchfunction': unknown function name"
-    );
-
-    let mut keymap = KeyMap::emacs_default();
-    let config = Config::default();
-    let mut vars = Variables::default_for_config(&config);
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let outcome = api.apply_builtin_args(&["-q", "nosuchfunction", "-X"]);
-    assert!(outcome.success);
-    assert_eq!(outcome.diagnostics.len(), 1);
-
-    let mut keymap = KeyMap::emacs_default();
-    let config = Config::default();
-    let mut vars = Variables::default_for_config(&config);
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let outcome = api.apply_builtin_args(&["-u", "nosuchfunction", "-r", r#""\C-a""#]);
-    assert!(outcome.success);
-    assert_eq!(outcome.diagnostics.len(), 1);
-
-    let mut keymap = KeyMap::emacs_default();
-    let config = Config::default();
-    let mut vars = Variables::default_for_config(&config);
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    let outcome = api.apply_builtin_args(&["-q", "nosuchfunction"]);
-    assert!(!outcome.success);
+    for (args, expect_success, expected_message) in [
+        (
+            &["-q", "nosuchfunction", "-r", r#""\C-a""#][..],
+            true,
+            Some("`nosuchfunction': unknown function name"),
+        ),
+        (&["-q", "nosuchfunction", "-X"][..], true, None::<&str>),
+        (
+            &["-u", "nosuchfunction", "-r", r#""\C-a""#][..],
+            true,
+            None::<&str>,
+        ),
+        (&["-q", "nosuchfunction"][..], false, None::<&str>),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let config = Config::default();
+        let mut vars = Variables::default_for_config(&config);
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
+        let outcome = api.apply_builtin_args(args);
+        assert_eq!(outcome.success, expect_success, "{args:?}");
+        if let Some(message) = expected_message {
+            assert_eq!(outcome.diagnostics.len(), 1, "{args:?}");
+            assert_eq!(outcome.diagnostics[0].message, message, "{args:?}");
+        } else if expect_success {
+            assert_eq!(outcome.diagnostics.len(), 1, "{args:?}");
+        }
+    }
 }
 
 #[test]
@@ -1341,51 +1274,40 @@ fn bind_f_with_diagnostics_still_queries_loaded_bindings() {
 }
 
 #[test]
-fn bind_f_with_m_vi_insert_installs_in_vi_insert_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("inputrc");
-    std::fs::write(&path, "\"\\C-x\\C-a\": abort\n").unwrap();
-    let path_str = path.to_str().unwrap().to_string();
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let outcome = api.apply_builtin_args(&["-m", "vi-insert", "-f", path_str.as_str()]);
-    assert!(outcome.success);
-    assert!(outcome.diagnostics.is_empty());
-
-    let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
-    assert!(in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
-    let in_emacs = api.apply_builtin_args(&["-q", "abort"]);
-    assert!(
-        !in_emacs.output.contains("\\C-x\\C-a"),
-        "{}",
-        in_emacs.output
-    );
-}
-
-#[test]
-fn bind_f_without_m_installs_in_emacs_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("inputrc");
-    std::fs::write(&path, "\"\\C-x\\C-a\": abort\n").unwrap();
-    let path_str = path.to_str().unwrap().to_string();
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let outcome = api.apply_builtin_args(&["-f", path_str.as_str()]);
-    assert!(outcome.success);
-    assert!(outcome.diagnostics.is_empty());
-
-    let in_emacs = api.apply_builtin_args(&["-q", "abort"]);
-    assert!(
-        in_emacs.output.contains("\\C-x\\C-a"),
-        "{}",
-        in_emacs.output
-    );
-    let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
-    assert!(!in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
+fn bind_f_map_flag_selects_install_target() {
+    for with_m in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("inputrc");
+        std::fs::write(&path, "\"\\C-x\\C-a\": abort\n").unwrap();
+        let path_str = path.to_str().unwrap().to_string();
+        let mut keymap = KeyMap::emacs_default();
+        let mut vars = Variables::new();
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        let outcome = if with_m {
+            api.apply_builtin_args(&["-m", "vi-insert", "-f", path_str.as_str()])
+        } else {
+            api.apply_builtin_args(&["-f", path_str.as_str()])
+        };
+        assert!(outcome.success);
+        assert!(outcome.diagnostics.is_empty());
+        let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
+        let in_emacs = api.apply_builtin_args(&["-q", "abort"]);
+        if with_m {
+            assert!(in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
+            assert!(
+                !in_emacs.output.contains("\\C-x\\C-a"),
+                "{}",
+                in_emacs.output
+            );
+        } else {
+            assert!(
+                in_emacs.output.contains("\\C-x\\C-a"),
+                "{}",
+                in_emacs.output
+            );
+            assert!(!in_vi.output.contains("\\C-x\\C-a"), "{}", in_vi.output);
+        }
+    }
 }
 
 #[test]
@@ -1420,6 +1342,19 @@ fn bind_f_without_m_adopts_in_file_keymap_as_subsequent_target() {
     );
 }
 
+fn temp_bind_dir() -> std::path::PathBuf {
+    let unique = std::env::temp_dir().join(format!(
+        "sushline-bind-f-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&unique).unwrap();
+    unique
+}
+
 /// Seed three maps with distinct `abort` keys so `-q abort` output
 /// identifies the queried map, then load a file that starts in the
 /// seeded map and selects `vi-command` mid-file.
@@ -1446,117 +1381,90 @@ fn write_third_map_inputrc(dir: &tempfile::TempDir) -> String {
 }
 
 #[test]
-fn bind_f_with_m_keeps_later_phases_on_final_map_but_restores_target() {
+fn bind_f_final_map_cases_keep_later_phases() {
     // Start map A (emacs), `-m` target B (vi-insert), file selects C
-    // (vi-command). The in-invocation `-q` reports C's bindings, while
-    // the next plain `-q` is back on A.
-    let dir = tempfile::tempdir().unwrap();
-    let path_str = write_third_map_inputrc(&dir);
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    seed_third_map_abort_bindings(&mut api);
-
-    // The file's first binding lands in the seeded map B.
-    let outcome =
-        api.apply_builtin_args(&["-m", "vi-insert", "-f", path_str.as_str(), "-q", "abort"]);
-    assert!(outcome.success, "{:?}", outcome.diagnostics);
-    assert!(outcome.diagnostics.is_empty());
-    assert!(
-        outcome.output.contains("\\C-x\\C-c"),
-        "seeded C binding missing: {}",
-        outcome.output
-    );
-    assert!(
-        outcome.output.contains("\\C-x\\C-e"),
-        "file C binding missing: {}",
-        outcome.output
-    );
-    assert!(
-        !outcome.output.contains("\\C-x\\C-b"),
-        "seeded B binding leaked into C query: {}",
-        outcome.output
-    );
-    assert!(
-        !outcome.output.contains("\\C-x\\C-d"),
-        "seeded-map file binding leaked into C query: {}",
-        outcome.output
-    );
-
-    // The editing map stays on the start map: `-f` never changes `current`.
-    drop(api);
-    assert_eq!(
-        keymap.current(),
-        &crate::keymap::KeyMapName::EmacsStandard,
-        "editing map must stay unchanged by -f with -m",
-    );
-    // After the invocation a fresh handle is back on A (emacs).
-    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let after = fresh.apply_builtin_args(&["-q", "abort"]);
-    assert!(after.success);
-    assert!(
-        after.output.contains("\\C-x\\C-a"),
-        "expected emacs target after -m invocation: {}",
-        after.output
-    );
-    assert!(
-        !after.output.contains("\\C-x\\C-e"),
-        "file C binding leaked past -m invocation: {}",
-        after.output
-    );
-}
-
-#[test]
-fn bind_f_without_m_keeps_later_phases_and_subsequent_target_on_final_map() {
-    // No `-m`: the file's first binding lands in A (emacs) and its
-    // final `set keymap vi-command` governs both the in-invocation
-    // `-q` and the subsequent plain `-q`.
-    let dir = tempfile::tempdir().unwrap();
-    let path_str = write_third_map_inputrc(&dir);
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    seed_third_map_abort_bindings(&mut api);
-
-    let outcome = api.apply_builtin_args(&["-f", path_str.as_str(), "-q", "abort"]);
-    assert!(outcome.success, "{:?}", outcome.diagnostics);
-    assert!(outcome.diagnostics.is_empty());
-    assert!(
-        outcome.output.contains("\\C-x\\C-c"),
-        "seeded C binding missing: {}",
-        outcome.output
-    );
-    assert!(
-        outcome.output.contains("\\C-x\\C-e"),
-        "file C binding missing: {}",
-        outcome.output
-    );
-    assert!(
-        !outcome.output.contains("\\C-x\\C-a"),
-        "start-map binding leaked into C query: {}",
-        outcome.output
-    );
-    assert!(
-        !outcome.output.contains("\\C-x\\C-d"),
-        "start-map file binding leaked into C query: {}",
-        outcome.output
-    );
-
-    // The editing map stays on the start map: `-f` adoption must not
-    // change `current`; only the persistent bind target moves.
-    drop(api);
-    assert_eq!(
-        keymap.current(),
-        &crate::keymap::KeyMapName::EmacsStandard,
-        "editing map must stay unchanged by -f adoption",
-    );
-    // After the invocation a fresh handle adopts the file's C (vi-command).
-    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let after = fresh.apply_builtin_args(&["-q", "abort"]);
-    assert!(after.success);
-    assert_eq!(after.output, outcome.output);
+    // (vi-command). With `-m` the in-invocation `-q` reports C while the
+    // next plain `-q` is back on A; without `-m` the file's final map
+    // governs both the in-invocation and subsequent queries.
+    for with_m in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path_str = write_third_map_inputrc(&dir);
+        let mut keymap = KeyMap::emacs_default();
+        let mut vars = Variables::new();
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        seed_third_map_abort_bindings(&mut api);
+        let outcome = if with_m {
+            api.apply_builtin_args(&["-m", "vi-insert", "-f", path_str.as_str(), "-q", "abort"])
+        } else {
+            api.apply_builtin_args(&["-f", path_str.as_str(), "-q", "abort"])
+        };
+        assert!(outcome.success, "{:?}", outcome.diagnostics);
+        assert!(outcome.diagnostics.is_empty());
+        assert!(
+            outcome.output.contains("\\C-x\\C-c"),
+            "seeded C binding missing: {}",
+            outcome.output
+        );
+        assert!(
+            outcome.output.contains("\\C-x\\C-e"),
+            "file C binding missing: {}",
+            outcome.output
+        );
+        if with_m {
+            assert!(
+                !outcome.output.contains("\\C-x\\C-b"),
+                "seeded B binding leaked into C query: {}",
+                outcome.output
+            );
+            assert!(
+                !outcome.output.contains("\\C-x\\C-d"),
+                "seeded-map file binding leaked into C query: {}",
+                outcome.output
+            );
+        } else {
+            assert!(
+                !outcome.output.contains("\\C-x\\C-a"),
+                "start-map binding leaked into C query: {}",
+                outcome.output
+            );
+            assert!(
+                !outcome.output.contains("\\C-x\\C-d"),
+                "start-map file binding leaked into C query: {}",
+                outcome.output
+            );
+        }
+        drop(api);
+        if with_m {
+            assert_eq!(
+                keymap.current(),
+                &crate::keymap::KeyMapName::EmacsStandard,
+                "editing map must stay unchanged by -f with -m"
+            );
+        } else {
+            assert_eq!(
+                keymap.current(),
+                &crate::keymap::KeyMapName::EmacsStandard,
+                "editing map must stay unchanged by -f adoption"
+            );
+        }
+        let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        let after = fresh.apply_builtin_args(&["-q", "abort"]);
+        assert!(after.success);
+        if with_m {
+            assert!(
+                after.output.contains("\\C-x\\C-a"),
+                "expected emacs target after -m invocation: {}",
+                after.output
+            );
+            assert!(
+                !after.output.contains("\\C-x\\C-e"),
+                "file C binding leaked past -m invocation: {}",
+                after.output
+            );
+        } else {
+            assert_eq!(after.output, outcome.output);
+        }
+    }
 }
 
 #[test]
@@ -1626,157 +1534,101 @@ fn bind_f_with_m_restores_bind_target_after_editing_mode_change() {
     );
 }
 #[test]
-fn bind_m_operand_editing_mode_keeps_subsequent_target_like_bash() {
-    // `bind -m vi-insert 'set editing-mode vi'` must not leak the
-    // editing-mode change into the persistent bind target: the operand
-    // governs later operands in the same invocation via `target_map`,
-    // while a fresh handle and the same handle's subsequent query stay
-    // on the pre-invocation (emacs) map, like Bash. The editing map
-    // (`current`) still follows `set editing-mode`; only the bind target
-    // is scoped.
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    seed_third_map_abort_bindings(&mut api);
-
-    let outcome = api.apply_builtin_args(&[
-        "-m",
-        "vi-insert",
-        "set editing-mode vi",
-        "\"\\C-x\\C-d\": abort",
-    ]);
-    assert!(outcome.success, "{:?}", outcome.diagnostics);
-    assert!(outcome.diagnostics.is_empty());
-
-    // The later operand bound in the invocation's vi-insert map.
-    let in_vi = api.apply_builtin_args(&["-m", "vi-insert", "-q", "abort"]);
-    assert!(in_vi.success);
-    assert!(
-        in_vi.output.contains("\\C-x\\C-b"),
-        "seeded vi-insert binding missing: {}",
-        in_vi.output
-    );
-    assert!(
-        in_vi.output.contains("\\C-x\\C-d"),
-        "operand binding missed the invocation map: {}",
-        in_vi.output
-    );
-    assert!(
-        !in_vi.output.contains("\\C-x\\C-a"),
-        "emacs binding leaked into vi-insert query: {}",
-        in_vi.output
-    );
-
-    // The same handle's subsequent plain query is back on emacs.
-    let after = api.apply_builtin_args(&["-q", "abort"]);
-    assert!(after.success);
-    assert!(
-        after.output.contains("\\C-x\\C-a"),
-        "expected emacs target after -m operand: {}",
-        after.output
-    );
-    assert!(
-        !after.output.contains("\\C-x\\C-b"),
-        "vi-insert binding leaked past -m invocation: {}",
-        after.output
-    );
-    assert!(
-        !after.output.contains("\\C-x\\C-d"),
-        "operand binding leaked past -m invocation: {}",
-        after.output
-    );
-
-    // The editing map follows `set editing-mode`; only the persistent
-    // bind target is scoped.
-    drop(api);
-    assert_eq!(
-        keymap.current(),
-        &crate::keymap::KeyMapName::ViInsert,
-        "editing map must follow set editing-mode",
-    );
-    // A fresh handle is back on emacs.
-    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let fresh_after = fresh.apply_builtin_args(&["-q", "abort"]);
-    assert!(fresh_after.success);
-    assert!(
-        fresh_after.output.contains("\\C-x\\C-a"),
-        "expected emacs target in fresh handle: {}",
-        fresh_after.output
-    );
-    assert!(
-        !fresh_after.output.contains("\\C-x\\C-b"),
-        "vi-insert binding leaked into fresh handle: {}",
-        fresh_after.output
-    );
-    assert!(
-        !fresh_after.output.contains("\\C-x\\C-d"),
-        "operand binding leaked into fresh handle: {}",
-        fresh_after.output
-    );
-}
-
-#[test]
-fn bind_m_operand_keymap_keeps_subsequent_target_like_bash() {
-    // `bind -m vi-insert 'set keymap vi-command'` governs later operands
-    // in the same invocation but must not persist as the subsequent
-    // target: plain queries stay on emacs, like Bash.
-    let mut keymap = KeyMap::emacs_default();
-    let mut vars = Variables::new();
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    seed_third_map_abort_bindings(&mut api);
-
-    let outcome = api.apply_builtin_args(&[
-        "-m",
-        "vi-insert",
-        "set keymap vi-command",
-        "\"\\C-x\\C-e\": abort",
-    ]);
-    assert!(outcome.success, "{:?}", outcome.diagnostics);
-    assert!(outcome.diagnostics.is_empty());
-
-    // The later operand bound in the invocation's vi-command map.
-    let in_vicmd = api.apply_builtin_args(&["-m", "vi-command", "-q", "abort"]);
-    assert!(in_vicmd.success);
-    assert!(
-        in_vicmd.output.contains("\\C-x\\C-c"),
-        "seeded vi-command binding missing: {}",
-        in_vicmd.output
-    );
-    assert!(
-        in_vicmd.output.contains("\\C-x\\C-e"),
-        "operand binding missed the invocation map: {}",
-        in_vicmd.output
-    );
-
-    // The same handle's subsequent plain query is back on emacs.
-    let after = api.apply_builtin_args(&["-q", "abort"]);
-    assert!(after.success);
-    assert!(
-        after.output.contains("\\C-x\\C-a"),
-        "expected emacs target after -m operand: {}",
-        after.output
-    );
-    assert!(
-        !after.output.contains("\\C-x\\C-e"),
-        "operand binding leaked past -m invocation: {}",
-        after.output
-    );
-
-    // A fresh handle is back on emacs.
-    drop(api);
-    let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-    let fresh_after = fresh.apply_builtin_args(&["-q", "abort"]);
-    assert!(fresh_after.success);
-    assert!(
-        fresh_after.output.contains("\\C-x\\C-a"),
-        "expected emacs target in fresh handle: {}",
-        fresh_after.output
-    );
-    assert!(
-        !fresh_after.output.contains("\\C-x\\C-e"),
-        "operand binding leaked into fresh handle: {}",
-        fresh_after.output
-    );
+fn bind_m_operand_cases_keep_subsequent_target_like_bash() {
+    // `bind -m vi-insert` with a `set` operand governs later operands in
+    // the same invocation but must not persist as the subsequent target:
+    // plain queries stay on emacs, like Bash.
+    for (operand, binding, map, seeded, filed) in [
+        (
+            "set editing-mode vi",
+            "\"\\C-x\\C-d\": abort",
+            "vi-insert",
+            "\\C-x\\C-b",
+            "\\C-x\\C-d",
+        ),
+        (
+            "set keymap vi-command",
+            "\"\\C-x\\C-e\": abort",
+            "vi-command",
+            "\\C-x\\C-c",
+            "\\C-x\\C-e",
+        ),
+    ] {
+        let is_editing = operand.starts_with("set editing-mode");
+        let mut keymap = KeyMap::emacs_default();
+        let mut vars = Variables::new();
+        let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        seed_third_map_abort_bindings(&mut api);
+        let outcome = api.apply_builtin_args(&["-m", "vi-insert", operand, binding]);
+        assert!(outcome.success, "{:?}", outcome.diagnostics);
+        assert!(outcome.diagnostics.is_empty());
+        let in_map = api.apply_builtin_args(&["-m", map, "-q", "abort"]);
+        assert!(in_map.success);
+        assert!(
+            in_map.output.contains(seeded),
+            "seeded {map} binding missing: {}",
+            in_map.output
+        );
+        assert!(
+            in_map.output.contains(filed),
+            "operand binding missed the invocation map: {}",
+            in_map.output
+        );
+        if is_editing {
+            assert!(
+                !in_map.output.contains("\\C-x\\C-a"),
+                "emacs binding leaked into vi-insert query: {}",
+                in_map.output
+            );
+        }
+        let after = api.apply_builtin_args(&["-q", "abort"]);
+        assert!(after.success);
+        assert!(
+            after.output.contains("\\C-x\\C-a"),
+            "expected emacs target after -m operand: {}",
+            after.output
+        );
+        assert!(
+            !after.output.contains(filed),
+            "operand binding leaked past -m invocation: {}",
+            after.output
+        );
+        if is_editing {
+            assert!(
+                !after.output.contains("\\C-x\\C-b"),
+                "vi-insert binding leaked past -m invocation: {}",
+                after.output
+            );
+        }
+        drop(api);
+        if is_editing {
+            assert_eq!(
+                keymap.current(),
+                &crate::keymap::KeyMapName::ViInsert,
+                "editing map must follow set editing-mode"
+            );
+        }
+        let mut fresh = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+        let fresh_after = fresh.apply_builtin_args(&["-q", "abort"]);
+        assert!(fresh_after.success);
+        assert!(
+            fresh_after.output.contains("\\C-x\\C-a"),
+            "expected emacs target in fresh handle: {}",
+            fresh_after.output
+        );
+        assert!(
+            !fresh_after.output.contains(filed),
+            "operand binding leaked into fresh handle: {}",
+            fresh_after.output
+        );
+        if is_editing {
+            assert!(
+                !fresh_after.output.contains("\\C-x\\C-b"),
+                "vi-insert binding leaked into fresh handle: {}",
+                fresh_after.output
+            );
+        }
+    }
 }
 
 #[test]
@@ -1864,78 +1716,57 @@ fn bind_r_recovers_nested_modifiers_as_one_byte_before_meta_conversion() {
 }
 
 #[test]
-fn bind_r_complete_meta_respects_convert_meta() {
-    // Complete `\M-x` operands honor `convert-meta` at the `-r` boundary:
+fn bind_r_complete_cases_respect_convert_meta() {
+    // Complete `\M-` forms honor `convert-meta` at the `-r` boundary:
     // off targets raw high-bit bytes, on targets the ESC prefix. Both
-    // spellings (bare `\M-a` and quoted `"\M-a"`) share the `parse_keyseq`
-    // grammar; only the Meta encoding changes.
-    for operand in [r"\M-a", r#""\M-a""#] {
-        for (mode, remaining) in [("off", r#""\ea""#), ("on", r#""\341""#)] {
-            let mut keymap = KeyMap::emacs_default();
-            let mut vars = Variables::new();
-            let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-            api.apply_line("set convert-meta off").unwrap();
-            api.apply_builtin_args(&["-u", "abort"]);
-            api.apply_line(r#""\341": abort"#).unwrap();
-            api.apply_line(r#""\ea": abort"#).unwrap();
-            api.apply_line(&format!("set convert-meta {mode}")).unwrap();
-            let outcome = api.apply_builtin_args(&["-r", operand]);
-            assert!(
-                outcome.success && outcome.diagnostics.is_empty() && outcome.output.is_empty(),
-                "{mode} {operand:?}: {outcome:?}"
-            );
-            let query = api.apply_builtin_args(&["-q", "abort"]);
-            assert!(query.success && query.diagnostics.is_empty());
-            assert_eq!(
-                query.output,
-                format!("abort can be invoked via {remaining}.\n"),
-                "{mode} {operand:?}"
-            );
-            let listing = api.apply_builtin_args(&["-P", "abort"]);
-            assert!(listing.success && listing.diagnostics.is_empty());
-            assert_eq!(
-                listing.output,
-                format!("abort can be found on {remaining}.\n"),
-                "{mode} {operand:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn bind_r_complete_nested_meta_respects_convert_meta() {
-    // Nested complete forms (`\M-\C-a`) combine modifiers before the
-    // `convert-meta` encoding, like the incomplete-operand recovery path:
-    // off targets one raw byte, on targets the ESC prefix.
-    for operand in [r"\M-\C-a", r#""\M-\C-a""#] {
-        for (mode, remaining) in [("off", r#""\e\C-a""#), ("on", r#""\201""#)] {
-            let mut keymap = KeyMap::emacs_default();
-            let mut vars = Variables::new();
-            let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
-            api.apply_line("set convert-meta off").unwrap();
-            api.apply_builtin_args(&["-u", "abort"]);
-            api.apply_line(r#""\201": abort"#).unwrap();
-            api.apply_line(r#""\e\C-a": abort"#).unwrap();
-            api.apply_line(&format!("set convert-meta {mode}")).unwrap();
-            let outcome = api.apply_builtin_args(&["-r", operand]);
-            assert!(
-                outcome.success && outcome.diagnostics.is_empty() && outcome.output.is_empty(),
-                "{mode} {operand:?}: {outcome:?}"
-            );
-            let query = api.apply_builtin_args(&["-q", "abort"]);
-            assert!(query.success && query.diagnostics.is_empty());
-            assert_eq!(
-                query.output,
-                format!("abort can be invoked via {remaining}.\n"),
-                "{mode} {operand:?}"
-            );
-            let listing = api.apply_builtin_args(&["-P", "abort"]);
-            assert!(listing.success && listing.diagnostics.is_empty());
-            assert_eq!(
-                listing.output,
-                format!("abort can be found on {remaining}.\n"),
-                "{mode} {operand:?}"
-            );
+    // spellings (bare and quoted) share the `parse_keyseq` grammar; only
+    // the Meta encoding changes, and nested modifiers combine first.
+    for (operands, bind_high, bind_esc, remain_off, remain_on) in [
+        (
+            &[r"\M-a", r#""\M-a""#][..],
+            r#""\341": abort"#,
+            r#""\ea": abort"#,
+            r#""\ea""#,
+            r#""\341""#,
+        ),
+        (
+            &[r"\M-\C-a", r#""\M-\C-a""#][..],
+            r#""\201": abort"#,
+            r#""\e\C-a": abort"#,
+            r#""\e\C-a""#,
+            r#""\201""#,
+        ),
+    ] {
+        for operand in operands {
+            for (mode, remaining) in [("off", remain_off), ("on", remain_on)] {
+                let mut keymap = KeyMap::emacs_default();
+                let mut vars = Variables::new();
+                let mut api = BindApi::with_config(&mut keymap, &mut vars, &Config::default());
+                api.apply_line("set convert-meta off").unwrap();
+                api.apply_builtin_args(&["-u", "abort"]);
+                api.apply_line(bind_high).unwrap();
+                api.apply_line(bind_esc).unwrap();
+                api.apply_line(&format!("set convert-meta {mode}")).unwrap();
+                let outcome = api.apply_builtin_args(&["-r", operand]);
+                assert!(
+                    outcome.success && outcome.diagnostics.is_empty() && outcome.output.is_empty(),
+                    "{mode} {operand:?}: {outcome:?}"
+                );
+                let query = api.apply_builtin_args(&["-q", "abort"]);
+                assert!(query.success && query.diagnostics.is_empty());
+                assert_eq!(
+                    query.output,
+                    format!("abort can be invoked via {remaining}.\n"),
+                    "{mode} {operand:?}"
+                );
+                let listing = api.apply_builtin_args(&["-P", "abort"]);
+                assert!(listing.success && listing.diagnostics.is_empty());
+                assert_eq!(
+                    listing.output,
+                    format!("abort can be found on {remaining}.\n"),
+                    "{mode} {operand:?}"
+                );
+            }
         }
     }
 }

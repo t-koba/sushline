@@ -64,35 +64,21 @@ fn accepts_the_set_values_gnu_readline_accepts() {
 
 #[test]
 fn final_bare_cr_is_preserved_in_unterminated_binding() {
-    let mut cr_keymap = KeyMap::emacs_default();
-    let mut cr_variables = Variables::new();
-    InputrcParser::new()
-        .parse_bytes(
-            b"\"\\C-o\": backward-char\r",
-            &Config::default(),
-            &mut cr_keymap,
-            &mut cr_variables,
-        )
-        .unwrap();
-    assert!(!matches!(
-        cr_keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(KeyBinding::Command(EditCommand::BackwardChar))
-    ));
-
-    let mut control_keymap = KeyMap::emacs_default();
-    let mut control_variables = Variables::new();
-    InputrcParser::new()
-        .parse_bytes(
-            b"\"\\C-o\": backward-char",
-            &Config::default(),
-            &mut control_keymap,
-            &mut control_variables,
-        )
-        .unwrap();
-    assert_eq!(
-        control_keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Command(EditCommand::BackwardChar))
-    );
+    for (input, binds) in [
+        (b"\"\\C-o\": backward-char\r".as_slice(), false),
+        (b"\"\\C-o\": backward-char".as_slice(), true),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        InputrcParser::new()
+            .parse_bytes(input, &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            binds.then_some(&KeyBinding::Command(EditCommand::BackwardChar)),
+            "{input:?}",
+        );
+    }
 }
 
 #[test]
@@ -192,39 +178,23 @@ fn unquotes_set_values_like_gnu_readline() {
 }
 
 #[test]
-fn empty_quoted_bell_style_value_selects_audible() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
+fn empty_bell_style_values_select_audible() {
+    for suffix in ["\"\"", ""] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
 
-    let diagnostics = InputrcParser::new()
-        .parse_str(
-            "set bell-style none\nset bell-style \"\"\n",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
+        let diagnostics = InputrcParser::new()
+            .parse_str(
+                &format!("set bell-style none\nset bell-style {suffix}\n"),
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
 
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(variables["bell-style"], "audible");
-}
-
-#[test]
-fn empty_bell_style_value_selects_audible() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-
-    let diagnostics = InputrcParser::new()
-        .parse_str(
-            "set bell-style none\nset bell-style\n",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(variables["bell-style"], "audible");
+        assert!(diagnostics.is_empty(), "{suffix:?}: {diagnostics:?}");
+        assert_eq!(variables["bell-style"], "audible", "{suffix:?}");
+    }
 }
 
 #[test]
@@ -541,39 +511,28 @@ fn parses_gnu_style_conditions_and_trailing_function_text() {
 }
 
 #[test]
-fn default_matches_new_for_includes() {
+fn include_directive_spellings_load_child() {
     let dir = tempfile::tempdir().unwrap();
     let include = dir.path().join("included.inputrc");
     fs::write(&include, "set completion-ignore-case on").unwrap();
-    let source = format!("$include {}", include.display());
-
-    for parser in [InputrcParser::new(), InputrcParser::default()] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        parser
-            .parse_str(&source, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        assert!(variables.is_on("completion-ignore-case"));
+    for directive in ["$include", "$INCLUDE"] {
+        for parser in [InputrcParser::new(), InputrcParser::default()] {
+            let mut keymap = KeyMap::emacs_default();
+            let mut variables = Variables::new();
+            parser
+                .parse_str(
+                    &format!("{directive} {}\n", include.display()),
+                    &Config::default(),
+                    &mut keymap,
+                    &mut variables,
+                )
+                .unwrap();
+            assert!(
+                variables.is_on("completion-ignore-case"),
+                "{directive}: {parser:?}"
+            );
+        }
     }
-}
-
-#[test]
-fn uppercase_include_loads_child() {
-    let dir = tempfile::tempdir().unwrap();
-    let include = dir.path().join("included.inputrc");
-    fs::write(&include, "set completion-ignore-case on").unwrap();
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            &format!("$INCLUDE {}\n", include.display()),
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert!(variables.is_on("completion-ignore-case"));
 }
 
 #[test]
@@ -787,45 +746,40 @@ fn bare_cr_include_path_keeps_terminal_cr() {
 }
 
 #[test]
-fn include_paths_leave_dollar_vars_unexpanded() {
-    // GNU does not expand $VAR in $include: the literal `$...` path misses
-    // and is skipped. The pinned $HOME case (child-process env) lives in the
-    // oracle include-path-rules test; no process environment is mutated here.
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "$include $SUSHLINE_INPUTRC_INCLUDE_DIR/included.inputrc\n\"\\C-o\": end-of-line",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    // Would be `on` under env expansion; stays absent when left literal.
-    assert!(!variables.contains_key("completion-ignore-case"));
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Command(EditCommand::EndOfLine))
-    );
-}
-
-#[test]
-fn unknown_tilde_user_include_is_silently_skipped() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "$include ~sushline-nonexistent-user-xyz/definitely-not-present.inputrc\n\"\\C-o\": end-of-line",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Command(EditCommand::EndOfLine))
-    );
+fn unresolvable_includes_are_silently_skipped() {
+    // GNU skips a literal `$...` path without env expansion (the pinned $HOME
+    // case lives in the oracle include-path-rules test; no process environment
+    // is mutated here) and skips an unknown `~user` account the same way.
+    for (include, check_absent) in [
+        (
+            "$include $SUSHLINE_INPUTRC_INCLUDE_DIR/included.inputrc",
+            true,
+        ),
+        (
+            "$include ~sushline-nonexistent-user-xyz/definitely-not-present.inputrc",
+            false,
+        ),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        InputrcParser::new()
+            .parse_str(
+                &format!("{include}\n\"\\C-o\": end-of-line"),
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        if check_absent {
+            // Would be `on` under env expansion; stays absent when left literal.
+            assert!(!variables.contains_key("completion-ignore-case"));
+        }
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Command(EditCommand::EndOfLine)),
+            "{include:?}"
+        );
+    }
 }
 
 #[test]
@@ -886,52 +840,44 @@ fn tilde_user_include_uses_synthetic_nss_home_not_home_variable() {
 }
 
 #[test]
-fn unknown_tilde_user_include_preserves_relative_cwd_marker_path() {
-    let spelling = "~sushline-no-such-user/marker.inputrc";
-    let path = expand_include_path_with_home(spelling, None, |user| {
-        assert_eq!(user, Some(b"sushline-no-such-user".as_slice()));
-        None // Synthetic lookup failure, independent of the host's accounts.
-    })
-    .unwrap();
-    assert_eq!(path, PathBuf::from(spelling));
-    assert!(path.is_relative());
+fn tilde_user_lookup_failures_preserve_relative_cwd_marker_path() {
+    // Absent and failed lookups resolve to a CWD-relative marker path.
+    for (spelling, user, is_error) in [
+        (
+            "~sushline-no-such-user/marker.inputrc",
+            b"sushline-no-such-user".as_slice(),
+            false,
+        ),
+        (
+            "~sushline-lookup-error-inputrc/marker.inputrc",
+            b"sushline-lookup-error-inputrc".as_slice(),
+            true,
+        ),
+    ] {
+        let lookup_error = std::io::Error::from(std::io::ErrorKind::Other);
+        let path = expand_include_path_with_home(spelling, None, |actual| {
+            assert_eq!(actual, Some(user));
+            if is_error {
+                Err::<std::ffi::OsString, _>(lookup_error).ok()
+            } else {
+                None
+            }
+        })
+        .unwrap();
+        assert_eq!(path, PathBuf::from(spelling));
+        assert!(path.is_relative());
 
-    let cwd = tempfile::tempdir().unwrap();
-    let marker_dir = cwd.path().join("~sushline-no-such-user");
-    fs::create_dir(&marker_dir).unwrap();
-    let marker = marker_dir.join("marker.inputrc");
-    let contents = "set completion-ignore-case on\n";
-    fs::write(&marker, contents).unwrap();
-    // Resolve against a test-owned CWD without changing the process CWD.
-    let resolved = cwd.path().join(path);
-    assert_eq!(resolved, marker);
-    assert_eq!(fs::read_to_string(resolved).unwrap(), contents);
-}
-
-#[test]
-fn failed_tilde_user_lookup_preserves_relative_cwd_marker_path() {
-    let spelling = "~sushline-lookup-error-inputrc/marker.inputrc";
-    let lookup_error = std::io::Error::from(std::io::ErrorKind::Other);
-    let path = expand_include_path_with_home(spelling, None, |user| {
-        assert_eq!(user, Some(b"sushline-lookup-error-inputrc".as_slice()));
-        // The resolver receives None for unavailable account data, regardless
-        // of whether lookup failed or the account was simply absent.
-        Err::<std::ffi::OsString, _>(lookup_error).ok()
-    })
-    .unwrap();
-    assert_eq!(path, PathBuf::from(spelling));
-    assert!(path.is_relative());
-
-    let cwd = tempfile::tempdir().unwrap();
-    let marker_dir = cwd.path().join("~sushline-lookup-error-inputrc");
-    fs::create_dir(&marker_dir).unwrap();
-    let marker = marker_dir.join("marker.inputrc");
-    let contents = "set completion-ignore-case on\n";
-    fs::write(&marker, contents).unwrap();
-    // Model CWD-relative resolution without a process-global chdir.
-    let resolved = cwd.path().join(path);
-    assert_eq!(resolved, marker);
-    assert_eq!(fs::read_to_string(resolved).unwrap(), contents);
+        let cwd = tempfile::tempdir().unwrap();
+        let marker_dir = cwd.path().join(spelling.split('/').next().unwrap());
+        fs::create_dir(&marker_dir).unwrap();
+        let marker = marker_dir.join("marker.inputrc");
+        let contents = "set completion-ignore-case on\n";
+        fs::write(&marker, contents).unwrap();
+        // Resolve against a test-owned CWD without changing the process CWD.
+        let resolved = cwd.path().join(path);
+        assert_eq!(resolved, marker);
+        assert_eq!(fs::read_to_string(resolved).unwrap(), contents);
+    }
 }
 
 #[test]
@@ -1012,7 +958,7 @@ fn known_tilde_user_include_loads_a_test_owned_file() {
 }
 
 #[test]
-fn cyclic_include_hits_depth_protection() {
+fn include_cycles_hit_depth_protection() {
     let dir = tempfile::tempdir().unwrap();
     let loop_file = dir.path().join("loop.inputrc");
     fs::write(&loop_file, format!("$include {}", loop_file.display())).unwrap();
@@ -1025,11 +971,7 @@ fn cyclic_include_hits_depth_protection() {
         err.message.contains("include depth exceeded"),
         "unexpected error: {err:?}"
     );
-}
 
-#[test]
-fn mutually_recursive_includes_hit_depth_protection() {
-    let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("first.inputrc");
     let second = dir.path().join("second.inputrc");
     fs::write(&first, format!("$include {}\n", second.display())).unwrap();
@@ -1064,27 +1006,19 @@ fn write_acyclic_include_chain(dir: &std::path::Path, included_files: usize) -> 
 }
 
 #[test]
-fn acyclic_include_chain_at_depth_18_applies_leaf_setting() {
-    let dir = tempfile::tempdir().unwrap();
-    let main = write_acyclic_include_chain(dir.path(), 18);
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_file(&main, &Config::default(), &mut keymap, &mut variables)
-        .expect("measured 18-deep acyclic $include chain is accepted");
-    assert!(variables.is_on("completion-ignore-case"));
-}
-
-#[test]
-fn acyclic_include_chain_at_depth_32_applies_leaf_setting() {
-    let dir = tempfile::tempdir().unwrap();
-    let main = write_acyclic_include_chain(dir.path(), 32);
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_file(&main, &Config::default(), &mut keymap, &mut variables)
-        .expect("measured 32-deep acyclic $include chain is accepted");
-    assert!(variables.is_on("completion-ignore-case"));
+fn acyclic_include_chains_apply_leaf_setting() {
+    for depth in [18, 32] {
+        let dir = tempfile::tempdir().unwrap();
+        let main = write_acyclic_include_chain(dir.path(), depth);
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        InputrcParser::new()
+            .parse_file(&main, &Config::default(), &mut keymap, &mut variables)
+            .unwrap_or_else(|err| {
+                panic!("measured {depth}-deep acyclic $include chain is accepted: {err:?}")
+            });
+        assert!(variables.is_on("completion-ignore-case"), "depth={depth}");
+    }
 }
 
 #[test]
@@ -1149,39 +1083,26 @@ fn finite_recursive_include_observes_variable_changes() {
 }
 
 #[test]
-fn parses_valid_binding_before_non_utf8_trailing_comment() {
-    let mut bytes = br##""\C-o": beginning-of-line # comment "##.to_vec();
-    bytes.push(0xff);
-    bytes.push(b'\n');
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
+fn parses_valid_binding_before_non_utf8_trailing_bytes() {
+    for prefix in [
+        br##""\C-o": beginning-of-line # comment "##.as_slice(),
+        br##""\C-o": beginning-of-line trailing "##.as_slice(),
+    ] {
+        let mut bytes = prefix.to_vec();
+        bytes.push(0xff);
+        bytes.push(b'\n');
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
 
-    InputrcParser::new()
-        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
+        InputrcParser::new()
+            .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
 
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
-}
-
-#[test]
-fn parses_valid_binding_before_bare_non_utf8_trailing_bytes() {
-    let mut bytes = br##""\C-o": beginning-of-line trailing "##.to_vec();
-    bytes.push(0xff);
-    bytes.push(b'\n');
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-
-    InputrcParser::new()
-        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
+        );
+    }
 }
 
 #[test]
@@ -1362,33 +1283,32 @@ fn binds_raw_non_utf8_byte_inside_double_quoted_key() {
     // Measured Bash 5.3 PTY case: a single raw `0xFF` inside a
     // double-quoted key binds as that key byte; the ASCII `\377` form
     // remains supported by the regular UTF-8 parser.
-    let mut bytes = b"\"".to_vec();
-    bytes.push(0xff);
-    bytes.extend_from_slice(b"\": beginning-of-line\n");
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
-    // Escaped `\377` still binds the same byte through the `str` path.
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "\"\\377\": beginning-of-line\n",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
+    let mut raw = b"\"".to_vec();
+    raw.push(0xff);
+    raw.extend_from_slice(b"\": beginning-of-line\n");
+    for (bytes, text) in [
+        (raw.as_slice().to_vec(), None),
+        (
+            b"\"\\377\": beginning-of-line\n".to_vec(),
+            Some("\"\\377\": beginning-of-line\n"),
+        ),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        if let Some(line) = text {
+            InputrcParser::new()
+                .parse_str(line, &Config::default(), &mut keymap, &mut variables)
+                .unwrap();
+        } else {
+            InputrcParser::new()
+                .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
+                .unwrap();
+        }
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
+            Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
+        );
+    }
 }
 
 #[test]
@@ -1553,55 +1473,29 @@ fn non_utf8_comment_bytes_do_not_fail_surrounding_lines() {
 
 #[test]
 fn eight_bit_escapes_do_not_abort_later_lines() {
-    // `"\\400"` wraps to NUL and `"\\x"` stays literal `x` (Bash 5.3
-    // oracle); neither fails the file, so the later `set` still applies.
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "\"\\400\": beginning-of-line\nset bell-style none",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x00]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
-    assert_eq!(variables["bell-style"], "none");
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "\"\\x\": beginning-of-line\nset bell-style none",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, b"x"),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
-    assert_eq!(variables["bell-style"], "none");
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "\"\\777\": beginning-of-line\nset bell-style none",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
-    assert_eq!(variables["bell-style"], "none");
+    // `"\\400"` wraps to NUL and `"\\x"` stays `x`; none fails the file.
+    for (escape, key) in [
+        ("\\400", &[0x00][..]),
+        ("\\x", b"x".as_slice()),
+        ("\\777", &[0xff][..]),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        InputrcParser::new()
+            .parse_str(
+                &format!("\"{escape}\": beginning-of-line\nset bell-style none"),
+                &Config::default(),
+                &mut keymap,
+                &mut variables,
+            )
+            .unwrap();
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, key),
+            Some(&KeyBinding::Command(EditCommand::BeginningOfLine)),
+            "{escape:?}"
+        );
+        assert_eq!(variables["bell-style"], "none", "{escape:?}");
+    }
 }
 
 #[test]
@@ -1878,115 +1772,53 @@ fn pinned_vi_mode_condition_selects_true_branch() {
 }
 
 #[test]
-fn pinned_application_condition_case_mismatch_matches_sushline() {
-    // The pinned GNU 8.3 primary and fresh-replica reports agree for this exact
-    // uppercase-condition/lowercase-application fixture; no broader case-folding
-    // rule is implied.
-    let config = Config {
-        application_name: "sushline-inputrc-conditions-probe".into(),
-        ..Config::default()
-    };
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    let inputrc = concat!(
-        "$if SUSHLINE-INPUTRC-CONDITIONS-PROBE\n",
-        "\"\\C-o\": \"IF_TRUE\"\n",
-        "$else\n",
-        "\"\\C-o\": \"IF_FALSE\"\n",
-        "$endif\n",
-    );
-    let diagnostics = InputrcParser::new()
-        .parse_str(inputrc, &config, &mut keymap, &mut variables)
-        .unwrap();
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"IF_TRUE".to_vec())),
-    );
-}
-
-#[test]
-fn pinned_application_condition_reverse_case_mismatch_matches_sushline() {
-    // The pinned GNU 8.3 primary and fresh-replica reports agree for this exact
-    // lowercase-condition/uppercase-application fixture; no broader case-folding
-    // rule is implied.
-    let config = Config {
-        application_name: "SUSHLINE-INPUTRC-CONDITIONS-PROBE".into(),
-        ..Config::default()
-    };
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    let inputrc = concat!(
-        "$if sushline-inputrc-conditions-probe\n",
-        "\"\\C-o\": \"IF_TRUE\"\n",
-        "$else\n",
-        "\"\\C-o\": \"IF_FALSE\"\n",
-        "$endif\n",
-    );
-    let diagnostics = InputrcParser::new()
-        .parse_str(inputrc, &config, &mut keymap, &mut variables)
-        .unwrap();
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"IF_TRUE".to_vec())),
-    );
-}
-
-#[test]
-fn pinned_application_condition_strict_prefix_selects_false_branch() {
-    // Exact strict-prefix fixture from pinned GNU 8.3 primary/fresh-replica
-    // reports; this does not establish a general prefix-matching rule.
-    let config = Config {
-        application_name: "sushline-inputrc-conditions-probe".into(),
-        ..Config::default()
-    };
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    let inputrc = concat!(
-        "set editing-mode emacs\nset enable-bracketed-paste off\n",
-        "$if sushline-inputrc-conditions\n",
-        "\"\\C-o\": \"IF_TRUE\"\n",
-        "$else\n",
-        "\"\\C-o\": \"IF_FALSE\"\n",
-        "$endif\n",
-    );
-    let diagnostics = InputrcParser::new()
-        .parse_str(inputrc, &config, &mut keymap, &mut variables)
-        .unwrap();
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"IF_FALSE".to_vec())),
-    );
-}
-
-#[test]
-fn pinned_application_name_strict_prefix_selects_false_branch() {
-    // Exact shorter-application/longer-condition fixture from pinned GNU 8.3 primary/fresh-replica
-    // reports; this does not establish a general prefix-matching rule.
-    let config = Config {
-        application_name: "sushline-inputrc-conditions".into(),
-        ..Config::default()
-    };
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    let inputrc = concat!(
-        "set editing-mode emacs\nset enable-bracketed-paste off\n",
-        "$if sushline-inputrc-conditions-probe\n",
-        "\"\\C-o\": \"IF_TRUE\"\n",
-        "$else\n",
-        "\"\\C-o\": \"IF_FALSE\"\n",
-        "$endif\n",
-    );
-    let diagnostics = InputrcParser::new()
-        .parse_str(inputrc, &config, &mut keymap, &mut variables)
-        .unwrap();
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"IF_FALSE".to_vec())),
-    );
+fn pinned_application_conditions_match_sushline() {
+    // Pinned GNU 8.3 fixtures; no broader case-folding or prefix rule.
+    for (application_name, condition, prefix, expected) in [
+        (
+            "sushline-inputrc-conditions-probe",
+            "SUSHLINE-INPUTRC-CONDITIONS-PROBE",
+            "",
+            "IF_TRUE",
+        ),
+        (
+            "SUSHLINE-INPUTRC-CONDITIONS-PROBE",
+            "sushline-inputrc-conditions-probe",
+            "",
+            "IF_TRUE",
+        ),
+        (
+            "sushline-inputrc-conditions-probe",
+            "sushline-inputrc-conditions",
+            "set editing-mode emacs\nset enable-bracketed-paste off\n",
+            "IF_FALSE",
+        ),
+        (
+            "sushline-inputrc-conditions",
+            "sushline-inputrc-conditions-probe",
+            "set editing-mode emacs\nset enable-bracketed-paste off\n",
+            "IF_FALSE",
+        ),
+    ] {
+        let config = Config {
+            application_name: application_name.into(),
+            ..Config::default()
+        };
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        let inputrc = format!(
+            "{prefix}$if {condition}\n\"\\C-o\": \"IF_TRUE\"\n$else\n\"\\C-o\": \"IF_FALSE\"\n$endif\n"
+        );
+        let diagnostics = InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{condition}: {diagnostics:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Macro(expected.as_bytes().to_vec())),
+            "{condition}"
+        );
+    }
 }
 
 #[test]
@@ -2091,11 +1923,16 @@ fn legacy_mode_condition_matches_selectable_emacs_submaps() {
     let config = Config::default();
     // Both selectable Emacs starting submaps stay in the emacs family for
     // `$if mode=`, while the vi maps keep their existing `mode=vi` meaning.
-    for start in [KeyMapName::EmacsMeta, KeyMapName::EmacsCtlx] {
+    for (start, is_emacs) in [
+        (KeyMapName::EmacsMeta, true),
+        (KeyMapName::EmacsCtlx, true),
+        (KeyMapName::ViCommand, false),
+        (KeyMapName::ViInsert, false),
+    ] {
         let mut keymap = KeyMap::emacs_default();
         keymap.set_current(start.clone());
         let variables = Variables::default_for_config(&config);
-        assert!(
+        assert_eq!(
             eval_condition(
                 "mode=emacs",
                 &config,
@@ -2105,12 +1942,17 @@ fn legacy_mode_condition_matches_selectable_emacs_submaps() {
                 "8.3",
                 None,
             ),
+            is_emacs,
             "start={start:?}"
         );
-        assert!(
-            !eval_condition("mode=vi", &config, &keymap, &variables, &start, "8.3", None,),
+        assert_eq!(
+            eval_condition("mode=vi", &config, &keymap, &variables, &start, "8.3", None,),
+            !is_emacs,
             "start={start:?}"
         );
+        if !is_emacs {
+            continue;
+        }
         let mut keymap = KeyMap::emacs_default();
         keymap.set_current(start.clone());
         let mut variables = Variables::default_for_config(&config);
@@ -2132,27 +1974,6 @@ fn legacy_mode_condition_matches_selectable_emacs_submaps() {
         assert_eq!(
             keymap.lookup(&start, &[0x0f]),
             Some(&KeyBinding::Macro(b"IF_TRUE".to_vec())),
-            "start={start:?}"
-        );
-    }
-    for start in [KeyMapName::ViCommand, KeyMapName::ViInsert] {
-        let mut keymap = KeyMap::emacs_default();
-        keymap.set_current(start.clone());
-        let variables = Variables::default_for_config(&config);
-        assert!(
-            !eval_condition(
-                "mode=emacs",
-                &config,
-                &keymap,
-                &variables,
-                &start,
-                "8.3",
-                None,
-            ),
-            "start={start:?}"
-        );
-        assert!(
-            eval_condition("mode=vi", &config, &keymap, &variables, &start, "8.3", None,),
             "start={start:?}"
         );
     }
@@ -2299,66 +2120,54 @@ fn unknown_endif_cr_reports_a_diagnostic_and_keeps_parsing() {
 }
 
 #[test]
-fn bare_endif_reports_a_diagnostic_and_keeps_parsing() {
-    let inputrc = "$endif\n\"\\C-o\": \"X\"\n";
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    let reported = InputrcParser::new()
-        .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-    let actual: Vec<_> = reported
-        .iter()
-        .map(|d| {
-            (
-                d.line,
-                d.variable.as_str(),
-                d.message.as_str(),
-                d.directive_message,
-            )
-        })
-        .collect();
-    assert_eq!(actual, vec![(1, "", "$endif without matching $if", true)]);
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"X".to_vec())),
-        "{inputrc:?}"
-    );
-}
-
-#[test]
-fn bare_endif_after_unknown_endif_cr_reports_both_and_keeps_parsing() {
-    let inputrc = "$endif\r\n\"\\C-o\": backward-char\n$endif\n\"\\C-t\": \"Z\"\n";
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    let reported = InputrcParser::new()
-        .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-    let actual: Vec<_> = reported
-        .iter()
-        .map(|d| {
-            (
-                d.line,
-                d.variable.as_str(),
-                d.message.as_str(),
-                d.directive_message,
-            )
-        })
-        .collect();
-    assert_eq!(
-        actual,
-        vec![
-            (1, "endif\r", "unknown parser directive", false),
-            (3, "", "$endif without matching $if", true),
-        ]
-    );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Command(EditCommand::BackwardChar))
-    );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x14]),
-        Some(&KeyBinding::Macro(b"Z".to_vec()))
-    );
+fn bare_endif_reports_diagnostics_and_keeps_parsing() {
+    for (inputrc, expected, ctrl_o, ctrl_t) in [
+        (
+            "$endif\n\"\\C-o\": \"X\"\n",
+            vec![(1, "", "$endif without matching $if", true)],
+            Some(KeyBinding::Macro(b"X".to_vec())),
+            None,
+        ),
+        (
+            "$endif\r\n\"\\C-o\": backward-char\n$endif\n\"\\C-t\": \"Z\"\n",
+            vec![
+                (1, "endif\r", "unknown parser directive", false),
+                (3, "", "$endif without matching $if", true),
+            ],
+            Some(KeyBinding::Command(EditCommand::BackwardChar)),
+            Some(KeyBinding::Macro(b"Z".to_vec())),
+        ),
+    ] {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let reported = InputrcParser::new()
+            .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
+        let actual: Vec<_> = reported
+            .iter()
+            .map(|d| {
+                (
+                    d.line,
+                    d.variable.as_str(),
+                    d.message.as_str(),
+                    d.directive_message,
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "{inputrc:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            ctrl_o.as_ref(),
+            "{inputrc:?}"
+        );
+        if let Some(want) = ctrl_t.as_ref() {
+            assert_eq!(
+                keymap.lookup(&KeyMapName::EmacsStandard, &[0x14]),
+                Some(want),
+                "{inputrc:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2418,48 +2227,43 @@ fn bare_else_in_include_reports_the_child_path_and_line() {
 }
 
 #[test]
-fn include_shares_conditional_frames_with_its_parent() {
-    let dir = tempfile::tempdir().unwrap();
-    let child = dir.path().join("child.inputrc");
-    let parent = dir.path().join("inputrc");
-    fs::write(&child, "$if mode=emacs\n\"\\C-o\": \"C\"\n").unwrap();
-    fs::write(&parent, format!("$include {}\n$endif\n", child.display())).unwrap();
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    let reported = InputrcParser::new()
-        .parse_file(&parent, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-    assert!(reported.is_empty(), "{reported:?}");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"C".to_vec()))
-    );
-}
-
-#[test]
-fn orphan_else_in_include_toggles_the_parents_open_frame() {
-    let dir = tempfile::tempdir().unwrap();
-    let child = dir.path().join("child.inputrc");
-    let parent = dir.path().join("inputrc");
-    fs::write(&child, "$else\n\"\\C-o\": \"C\"\n").unwrap();
-    fs::write(
-        &parent,
-        format!(
-            "$if mode=emacs\n\"\\C-o\": \"A\"\n$include {}\n$endif\n",
-            child.display()
+fn conditional_frames_span_includes() {
+    for (child_name, child_contents, parent_before, parent_after, expected) in [
+        (
+            "child.inputrc",
+            "$if mode=emacs\n\"\\C-o\": \"C\"\n",
+            "$include ",
+            "\n$endif\n",
+            b"C".as_slice(),
         ),
-    )
-    .unwrap();
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    let reported = InputrcParser::new()
-        .parse_file(&parent, &Config::default(), &mut keymap, &mut variables)
+        (
+            "child2.inputrc",
+            "$else\n\"\\C-o\": \"C\"\n",
+            "$if mode=emacs\n\"\\C-o\": \"A\"\n$include ",
+            "\n$endif\n",
+            b"A".as_slice(),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join(child_name);
+        let parent = dir.path().join("inputrc");
+        fs::write(&child, child_contents).unwrap();
+        fs::write(
+            &parent,
+            format!("{parent_before}{}{parent_after}", child.display()),
+        )
         .unwrap();
-    assert!(reported.is_empty(), "{reported:?}");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"A".to_vec()))
-    );
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let reported = InputrcParser::new()
+            .parse_file(&parent, &Config::default(), &mut keymap, &mut variables)
+            .unwrap();
+        assert!(reported.is_empty(), "{reported:?}");
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            Some(&KeyBinding::Macro(expected.to_vec()))
+        );
+    }
 }
 
 #[test]
@@ -2528,45 +2332,40 @@ fn if_variable_conditions_report_gnu_diagnostics() {
 
 #[test]
 fn if_variable_attached_arg_is_true_and_unknown_operator_is_silent() {
-    let config = Config::default();
-    let keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    variables.insert("completion-ignore-case".into(), "off".into());
-    assert!(eval_condition(
-        "completion-ignore-case =off",
-        &config,
-        &keymap,
-        &variables,
-        &KeyMapName::EmacsStandard,
-        "8.3",
-        None,
-    ));
-    let inputrc = "$if completion-ignore-case =off\nset show-all-if-ambiguous on\n$endif\n";
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    variables.insert("completion-ignore-case".into(), "off".into());
-    let reported = InputrcParser::new()
-        .parse_str(inputrc, &config, &mut keymap, &mut variables)
-        .unwrap();
-    assert!(reported.is_empty(), "{reported:?}");
-    assert_eq!(variables["show-all-if-ambiguous"], "on");
-    assert!(!eval_condition(
-        "nosuchvar > x",
-        &config,
-        &keymap,
-        &variables,
-        &KeyMapName::EmacsStandard,
-        "8.3",
-        None,
-    ));
-    let inputrc = "$if nosuchvar > x\nset show-all-if-ambiguous on\n$endif\n";
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    let reported = InputrcParser::new()
-        .parse_str(inputrc, &config, &mut keymap, &mut variables)
-        .unwrap();
-    assert!(reported.is_empty(), "{reported:?}");
-    assert_eq!(variables["show-all-if-ambiguous"], "off");
+    for (condition, show_expected, eval_expected) in [
+        ("completion-ignore-case =off", "on", true),
+        ("nosuchvar > x", "off", false),
+    ] {
+        let config = Config::default();
+        let keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        variables.insert("completion-ignore-case".into(), "off".into());
+        assert_eq!(
+            eval_condition(
+                condition,
+                &config,
+                &keymap,
+                &variables,
+                &KeyMapName::EmacsStandard,
+                "8.3",
+                None,
+            ),
+            eval_expected,
+            "{condition}"
+        );
+        let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::default_for_config(&config);
+        variables.insert("completion-ignore-case".into(), "off".into());
+        let reported = InputrcParser::new()
+            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
+            .unwrap();
+        assert!(reported.is_empty(), "{condition}: {reported:?}");
+        assert_eq!(
+            variables["show-all-if-ambiguous"], show_expected,
+            "{condition}"
+        );
+    }
 }
 
 #[test]
@@ -2705,11 +2504,22 @@ fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
     let config = Config::default();
     let keymap = KeyMap::emacs_default();
     let variables = Variables::default_for_config(&config);
-    for condition in [
-        "completion-ignore-case = off\r",
-        "term=xterm\r",
-        "mode=emacs\r",
-        "sushline\r",
+    // A trailing CR is ordinary input for most conditions but trailing
+    // garbage for `$if version`.
+    for (condition, term, message) in [
+        (
+            "completion-ignore-case = off\r",
+            Some("xterm-256-color"),
+            None,
+        ),
+        ("term=xterm\r", Some("xterm-256-color"), None),
+        ("mode=emacs\r", Some("xterm-256-color"), None),
+        ("sushline\r", Some("xterm-256-color"), None),
+        (
+            "version > 8.0\r",
+            None,
+            Some("trailing garbage on line: `\r'"),
+        ),
     ] {
         assert!(
             !eval_condition(
@@ -2719,7 +2529,7 @@ fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
                 &variables,
                 &KeyMapName::EmacsStandard,
                 "8.3",
-                Some("xterm-256-color"),
+                term,
             ),
             "{condition:?}"
         );
@@ -2730,28 +2540,16 @@ fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
         let reported = InputrcParser::new()
             .parse_str(&inputrc, &config, &mut keymap, &mut variables)
             .unwrap();
-        assert!(reported.is_empty(), "{condition:?}: {reported:?}");
+        match message {
+            None => assert!(reported.is_empty(), "{condition:?}: {reported:?}"),
+            Some(expected) => {
+                assert_eq!(reported.len(), 1, "{reported:?}");
+                assert_eq!(reported[0].variable, "");
+                assert_eq!(reported[0].message, expected);
+                assert!(reported[0].directive_message);
+            }
+        }
     }
-    let condition = "version > 8.0\r";
-    assert!(!eval_condition(
-        condition,
-        &config,
-        &keymap,
-        &variables,
-        &KeyMapName::EmacsStandard,
-        "8.3",
-        None,
-    ));
-    let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&config);
-    let reported = InputrcParser::new()
-        .parse_str(&inputrc, &config, &mut keymap, &mut variables)
-        .unwrap();
-    assert_eq!(reported.len(), 1, "{reported:?}");
-    assert_eq!(reported[0].variable, "");
-    assert_eq!(reported[0].message, "trailing garbage on line: `\r'");
-    assert!(reported[0].directive_message);
 }
 
 #[test]

@@ -2367,6 +2367,72 @@ fn expand_tilde_word_bytes_with_home(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    fn dir_with_mode(parent: &Path, name: &str, mode: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = parent.join(name);
+        fs::create_dir(&path).expect("mkdir fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod fixture");
+        assert_eq!(
+            fs::metadata(&path)
+                .expect("stat fixture")
+                .permissions()
+                .mode()
+                & 0o7777,
+            mode,
+            "{} lost its mode",
+            path.display()
+        );
+        path
+    }
+
+    #[cfg(unix)]
+    fn file_with_mode(parent: &Path, name: &str, mode: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = parent.join(name);
+        fs::write(&path, b"").expect("write fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod fixture");
+        assert_eq!(
+            fs::metadata(&path)
+                .expect("stat fixture")
+                .permissions()
+                .mode()
+                & 0o7777,
+            mode,
+            "{name} lost its mode"
+        );
+        path
+    }
+
+    #[cfg(unix)]
+    fn assert_ls(
+        path: impl AsRef<Path>,
+        kind: CompletionFileKind,
+        prefix: &[u8],
+        spec: &str,
+        want: Option<&str>,
+    ) {
+        let path = path.as_ref();
+        let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+        assert_eq!(
+            filename_ls_color_code(prefix, &replacement, None, spec).as_deref(),
+            want,
+            "{} with LS_COLORS={spec:?}",
+            path.display()
+        );
+        let metadata = FilenameMetadata::Filesystem {
+            path: path.to_path_buf(),
+            kind,
+            alias: false,
+        };
+        assert_eq!(
+            filename_ls_color_code(prefix, &replacement, Some(&metadata), spec).as_deref(),
+            want,
+            "cached {} with LS_COLORS={spec:?}",
+            path.display()
+        );
+    }
+
     #[test]
     fn regular_file_colors_use_the_last_literal_suffix_before_fi() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -2390,46 +2456,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn filesystem_directory_classes_precede_measured_suffix_colors() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().expect("temp dir");
-        let plain = dir.path().join("match-dir.txt");
-        let sticky = dir.path().join("match-sticky.txt");
-        let other_writable = dir.path().join("match-ow.txt");
-        let sticky_only = dir.path().join("match-st.txt");
-        let file = dir.path().join("match-file.txt");
-        fs::create_dir(&plain).expect("mkdir plain directory fixture");
-        fs::create_dir(&sticky).expect("mkdir sticky directory fixture");
-        fs::create_dir(&other_writable).expect("mkdir other-writable directory fixture");
-        fs::create_dir(&sticky_only).expect("mkdir sticky-only directory fixture");
-        fs::write(&file, b"").expect("write regular-file fixture");
-        fs::set_permissions(&plain, fs::Permissions::from_mode(0o755))
-            .expect("chmod plain directory fixture");
-        fs::set_permissions(&sticky, fs::Permissions::from_mode(0o1777))
-            .expect("chmod sticky directory fixture");
-        fs::set_permissions(&other_writable, fs::Permissions::from_mode(0o777))
-            .expect("chmod other-writable directory fixture");
-        fs::set_permissions(&sticky_only, fs::Permissions::from_mode(0o1700))
-            .expect("chmod sticky-only directory fixture");
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o644))
-            .expect("chmod regular-file fixture");
-        for (path, mode) in [
-            (&plain, 0o755),
-            (&sticky, 0o1777),
-            (&other_writable, 0o777),
-            (&sticky_only, 0o1700),
-        ] {
-            assert_eq!(
-                fs::metadata(path)
-                    .expect("stat directory fixture")
-                    .permissions()
-                    .mode()
-                    & 0o7777,
-                mode,
-                "{} lost its mode",
-                path.display()
-            );
-        }
+        let plain = dir_with_mode(dir.path(), "match-dir.txt", 0o755);
+        let sticky = dir_with_mode(dir.path(), "match-sticky.txt", 0o1777);
+        let other_writable = dir_with_mode(dir.path(), "match-ow.txt", 0o777);
+        let sticky_only = dir_with_mode(dir.path(), "match-st.txt", 0o1700);
+        let file = file_with_mode(dir.path(), "match-file.txt", 0o644);
 
         let fixtures = [
             ("match-dir.txt", &plain, CompletionFileKind::Directory),
@@ -2452,23 +2484,8 @@ mod tests {
             ("di=36:tw=:ow=:st=:*.txt=32", ["36", "36", "36", "36", "32"]),
         ];
         for (spec, expected) in cases {
-            for ((name, path, kind), want) in fixtures.iter().zip(expected) {
-                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                    Some(want),
-                    "{name} with LS_COLORS={spec:?}"
-                );
-                let metadata = FilenameMetadata::Filesystem {
-                    path: path.to_path_buf(),
-                    kind: *kind,
-                    alias: false,
-                };
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                    Some(want),
-                    "cached {name} with LS_COLORS={spec:?}"
-                );
+            for ((_, path, kind), want) in fixtures.iter().zip(expected) {
+                assert_ls(path, *kind, b"mat", spec, Some(want));
             }
         }
     }
@@ -2563,64 +2580,41 @@ mod tests {
     #[test]
     fn ls_color_values_decode_gnu_backslash_escapes() {
         // Single-letter escapes measured on the host PTY.
-        assert_eq!(
-            ls_color_type_code(r"di=3\a1", "di").as_deref(),
-            Some("3\x071")
-        );
-        assert_eq!(
-            ls_color_type_code(r"di=3\e1", "di").as_deref(),
-            Some("3\x1b1")
-        );
-        assert_eq!(ls_color_type_code(r"di=\?", "di").as_deref(), Some("\x7f"));
-        assert_eq!(ls_color_type_code(r"di=\q", "di").as_deref(), Some("q"));
-        // An escaped backslash before the entry colon decodes to one backslash.
-        assert_eq!(
-            ls_color_type_code(r"di=31\\:fi=34", "di").as_deref(),
-            Some("31\\")
-        );
-        // `\x` consumes all following hex digits, value mod 256.
-        assert_eq!(
-            ls_color_type_code(r"di=3\x411", "di").as_deref(),
-            Some("3\u{11}")
-        );
-        // Adjacent escapes spelling valid UTF-8 and isolated high bytes both
-        // round-trip verbatim through the lossless marker encoding.
-        assert_eq!(
-            ls_color_type_code(r"di=\xC3\xA9", "di")
-                .as_deref()
-                .map(crate::buffer::rendered_string_to_bytes),
-            Some(vec![0xc3, 0xa9])
-        );
-        assert_eq!(
-            ls_color_type_code(r"di=\xE9", "di")
-                .as_deref()
-                .map(crate::buffer::rendered_string_to_bytes),
-            Some(vec![0xe9])
-        );
-        // Octal consumes all following octal digits, value mod 256.
-        assert_eq!(ls_color_type_code(r"di=\1011", "di").as_deref(), Some("\t"));
-        assert_eq!(
-            ls_color_type_code(r"di=\00001", "di").as_deref(),
-            Some("\x01")
-        );
-        // `\x` with no hex digits yields NUL; following chars stay literal.
-        assert_eq!(
-            ls_color_type_code(r"di=\xZ1", "di").as_deref(),
-            Some("\0Z1")
-        );
-        // Unknown escapes decode to the escaped char itself.
-        assert_eq!(ls_color_type_code(r"di=\cA", "di").as_deref(), Some("cA"));
-        // A trailing lone backslash contributes nothing, matching the host.
-        assert_eq!(ls_color_type_code("di=31\\", "di").as_deref(), Some("31"));
-        // Suffix values decode identically.
-        assert_eq!(
-            ls_color_suffix_code(r"*file=\x33\x31", b"match-file").as_deref(),
-            Some("31")
-        );
-        assert_eq!(
-            ls_color_suffix_code(r"*file=3\a1", b"match-file").as_deref(),
-            Some("3\x071")
-        );
+        for (spec, expected) in [
+            (r"di=3\a1", "3\x071"),
+            (r"di=3\e1", "3\x1b1"),
+            (r"di=\?", "\x7f"),
+            (r"di=\q", "q"),
+            (r"di=31\\:fi=34", "31\\"),
+            (r"di=3\x411", "3\u{11}"),
+            (r"di=\1011", "\t"),
+            (r"di=\00001", "\x01"),
+            (r"di=\xZ1", "\0Z1"),
+            (r"di=\cA", "cA"),
+            ("di=31\\", "31"),
+        ] {
+            assert_eq!(
+                ls_color_type_code(spec, "di").as_deref(),
+                Some(expected),
+                "{spec:?}"
+            );
+        }
+        for (spec, expected) in [(r"di=\xC3\xA9", vec![0xc3, 0xa9]), (r"di=\xE9", vec![0xe9])] {
+            assert_eq!(
+                ls_color_type_code(spec, "di")
+                    .as_deref()
+                    .map(crate::buffer::rendered_string_to_bytes),
+                Some(expected),
+                "{spec:?}"
+            );
+        }
+        for (spec, expected) in [(r"*file=\x33\x31", "31"), (r"*file=3\a1", "3\x071")] {
+            assert_eq!(
+                ls_color_suffix_code(spec, b"match-file").as_deref(),
+                Some(expected),
+                "{spec:?}"
+            );
+        }
         // GNU caret notation measured on the host PTY: `^X` emits
         // `toupper(X) & 0x1f` (lowercase included), `^?` emits DEL while the
         // `?` stays literal, and `^` before anything else — or at the end of
@@ -2847,38 +2841,24 @@ mod tests {
             let metadata = candidate.filename_metadata();
             filename_ls_color_code(b"vi", name, metadata, spec)
         };
-        let directory = SymlinkWithTarget { target: Directory };
-        assert_eq!(color(directory, "ln=target").as_deref(), Some("01;34"));
-        assert_eq!(color(directory, "ln=target:di=").as_deref(), Some(""));
-        assert_eq!(color(directory, "ln=target:di=34").as_deref(), Some("34"));
-
-        let block_device = SymlinkWithTarget {
-            target: BlockDevice,
-        };
-        assert_eq!(color(block_device, "ln=target").as_deref(), Some("01;33"));
-        assert_eq!(color(block_device, "ln=target:bd=").as_deref(), Some(""));
-        assert_eq!(
-            color(block_device, "ln=target:bd=32").as_deref(),
-            Some("32")
-        );
-
-        let socket = SymlinkWithTarget { target: Socket };
-        assert_eq!(color(socket, "ln=target").as_deref(), Some("01;35"));
-        assert_eq!(color(socket, "ln=target:so=").as_deref(), Some(""));
-        assert_eq!(
-            color(SymlinkWithTarget { target: Missing }, "ln=target",),
-            None
-        );
-
-        assert_eq!(
-            color(
-                SymlinkWithTarget {
-                    target: RegularFile,
-                },
-                "ln=target",
-            ),
-            None
-        );
+        for (target, spec, expected) in [
+            (Directory, "ln=target", Some("01;34")),
+            (Directory, "ln=target:di=", Some("")),
+            (Directory, "ln=target:di=34", Some("34")),
+            (BlockDevice, "ln=target", Some("01;33")),
+            (BlockDevice, "ln=target:bd=", Some("")),
+            (BlockDevice, "ln=target:bd=32", Some("32")),
+            (Socket, "ln=target", Some("01;35")),
+            (Socket, "ln=target:so=", Some("")),
+            (Missing, "ln=target", None),
+            (RegularFile, "ln=target", None),
+        ] {
+            assert_eq!(
+                color(SymlinkWithTarget { target }, spec).as_deref(),
+                expected,
+                "{target:?} with {spec:?}"
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -3387,8 +3367,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn executable_files_use_measured_setuid_and_setgid_classes() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().expect("temp dir");
         let spec = "fi=34:ex=32:su=33:sg=35";
         for (name, mode, expected) in [
@@ -3397,16 +3375,7 @@ mod tests {
             ("match-setgid", 0o2755, "35"),
             ("match-both", 0o6755, "33"),
         ] {
-            let path = dir.path().join(name);
-            fs::write(&path, b"").expect("write executable fixture");
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
-                .expect("chmod executable fixture");
-            let actual = fs::metadata(&path)
-                .expect("stat executable fixture")
-                .permissions()
-                .mode()
-                & 0o7777;
-            assert_eq!(actual, mode, "{name} lost its mode");
+            let path = file_with_mode(dir.path(), name, mode);
             let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
             assert_eq!(
                 filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
@@ -3454,21 +3423,12 @@ mod tests {
         for (spec, expected) in cases {
             for ((name, _), want) in fixtures.iter().zip(expected.iter()) {
                 let path = dir.path().join(name);
-                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                assert_ls(
+                    path,
+                    CompletionFileKind::Executable,
+                    b"mat",
+                    spec,
                     Some(*want),
-                    "{name} with LS_COLORS={spec:?}"
-                );
-                let metadata = FilenameMetadata::Filesystem {
-                    path: path.clone(),
-                    kind: CompletionFileKind::Executable,
-                    alias: false,
-                };
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                    Some(*want),
-                    "cached {name} with LS_COLORS={spec:?}"
                 );
             }
         }
@@ -3599,50 +3559,23 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn empty_special_mode_colors_fall_through_on_measured_maps() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().expect("temp dir");
-        let sticky = dir.path().join("match-tw");
-        fs::create_dir(&sticky).expect("mkdir sticky fixture");
-        fs::set_permissions(&sticky, fs::Permissions::from_mode(0o1777))
-            .expect("chmod sticky fixture");
+        let sticky = dir_with_mode(dir.path(), "match-tw", 0o1777);
         for (spec, expected) in [
             ("di=36:tw=:ow=33:st=35", "33"),
             ("di=36:tw=:ow=:st=35", "35"),
         ] {
-            let replacement = os_str_to_completion_bytes(sticky.as_os_str()).expect("path bytes");
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+            assert_ls(
+                &sticky,
+                CompletionFileKind::Directory,
+                b"mat",
+                spec,
                 Some(expected),
-                "sticky directory with LS_COLORS={spec:?}"
-            );
-            let metadata = FilenameMetadata::Filesystem {
-                path: sticky.clone(),
-                kind: CompletionFileKind::Directory,
-                alias: false,
-            };
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                Some(expected),
-                "cached sticky directory with LS_COLORS={spec:?}"
             );
         }
 
-        let setuid = dir.path().join("match-setuid");
-        let both = dir.path().join("match-both");
-        for (path, mode) in [(&setuid, 0o4755), (&both, 0o6755)] {
-            fs::write(path, b"").expect("write executable fixture");
-            fs::set_permissions(path, fs::Permissions::from_mode(mode))
-                .expect("chmod executable fixture");
-            assert_eq!(
-                fs::metadata(path)
-                    .expect("stat executable fixture")
-                    .permissions()
-                    .mode()
-                    & 0o7777,
-                mode
-            );
-        }
+        let setuid = file_with_mode(dir.path(), "match-setuid", 0o4755);
+        let both = file_with_mode(dir.path(), "match-both", 0o6755);
         // Pinned GNU Readline falls from an empty `su` to non-empty `sg`,
         // then to built-in `sg` if absent; an explicitly empty `sg` falls to `ex`.
         for (spec, setuid_expected, both_expected) in [
@@ -3651,23 +3584,12 @@ mod tests {
             ("ex=32:su=:sg=", "32", "32"),
         ] {
             for (path, expected) in [(&setuid, setuid_expected), (&both, both_expected)] {
-                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                assert_ls(
+                    path,
+                    CompletionFileKind::Executable,
+                    b"mat",
+                    spec,
                     Some(expected),
-                    "{} with LS_COLORS={spec:?}",
-                    path.display()
-                );
-                let metadata = FilenameMetadata::Filesystem {
-                    path: path.clone(),
-                    kind: CompletionFileKind::Executable,
-                    alias: false,
-                };
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                    Some(expected),
-                    "cached {} with LS_COLORS={spec:?}",
-                    path.display()
                 );
             }
         }
@@ -3676,29 +3598,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn reset_special_directory_colors_fall_back_to_di_or_builtin_before_suffix() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().expect("temp dir");
-        let ow = dir.path().join("match-ow.txt");
-        let st = dir.path().join("match-st.txt");
-        let file = dir.path().join("match-file.txt");
-        fs::create_dir(&ow).expect("mkdir other-writable fixture");
-        fs::create_dir(&st).expect("mkdir sticky fixture");
-        fs::write(&file, b"").expect("write regular-file fixture");
-        for (path, mode) in [(&ow, 0o777), (&st, 0o1700), (&file, 0o644)] {
-            fs::set_permissions(path, fs::Permissions::from_mode(mode))
-                .expect("chmod reset fixture");
-            assert_eq!(
-                fs::metadata(path)
-                    .expect("stat reset fixture")
-                    .permissions()
-                    .mode()
-                    & 0o7777,
-                mode,
-                "{} lost its mode",
-                path.display()
-            );
-        }
+        let ow = dir_with_mode(dir.path(), "match-ow.txt", 0o777);
+        let st = dir_with_mode(dir.path(), "match-st.txt", 0o1700);
+        let file = file_with_mode(dir.path(), "match-file.txt", 0o644);
 
         let fixtures = [
             (ow.as_path(), CompletionFileKind::Directory),
@@ -3713,24 +3616,7 @@ mod tests {
         ];
         for (spec, expected) in cases {
             for ((path, kind), expected) in fixtures.iter().zip(expected.iter()) {
-                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                    Some(*expected),
-                    "{} with LS_COLORS={spec:?}",
-                    path.display()
-                );
-                let metadata = FilenameMetadata::Filesystem {
-                    path: path.to_path_buf(),
-                    kind: *kind,
-                    alias: false,
-                };
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                    Some(*expected),
-                    "cached {} with LS_COLORS={spec:?}",
-                    path.display()
-                );
+                assert_ls(path, *kind, b"mat", spec, Some(*expected));
             }
         }
     }
@@ -3738,31 +3624,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn reset_sticky_directory_colors_follow_measured_fallbacks() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().expect("temp dir");
-        let tw = dir.path().join("match-tw.txt");
-        let ow = dir.path().join("match-ow.txt");
-        let st = dir.path().join("match-st.txt");
-        let file = dir.path().join("match-file.txt");
-        for path in [&tw, &ow, &st] {
-            fs::create_dir(path).expect("mkdir directory fixture");
-        }
-        fs::write(&file, b"").expect("write regular-file fixture");
-        for (path, mode) in [(&tw, 0o1777), (&ow, 0o777), (&st, 0o1700), (&file, 0o644)] {
-            fs::set_permissions(path, fs::Permissions::from_mode(mode))
-                .expect("chmod directory-color fixture");
-            assert_eq!(
-                fs::metadata(path)
-                    .expect("stat directory-color fixture")
-                    .permissions()
-                    .mode()
-                    & 0o7777,
-                mode,
-                "{} lost its mode",
-                path.display()
-            );
-        }
+        let tw = dir_with_mode(dir.path(), "match-tw.txt", 0o1777);
+        let ow = dir_with_mode(dir.path(), "match-ow.txt", 0o777);
+        let st = dir_with_mode(dir.path(), "match-st.txt", 0o1700);
+        let file = file_with_mode(dir.path(), "match-file.txt", 0o644);
 
         let fixtures = [
             (tw.as_path(), CompletionFileKind::Directory),
@@ -3781,24 +3647,7 @@ mod tests {
         ];
         for (spec, expected) in cases {
             for ((path, kind), expected) in fixtures.iter().zip(expected.iter()) {
-                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                    Some(*expected),
-                    "{} with LS_COLORS={spec:?}",
-                    path.display()
-                );
-                let metadata = FilenameMetadata::Filesystem {
-                    path: path.to_path_buf(),
-                    kind: *kind,
-                    alias: false,
-                };
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                    Some(*expected),
-                    "cached {} with LS_COLORS={spec:?}",
-                    path.display()
-                );
+                assert_ls(path, *kind, b"mat", spec, Some(*expected));
             }
         }
     }
@@ -3806,7 +3655,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn ln_target_directory_targets_follow_measured_tw_ow_st_fallbacks() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
 
         // Pinned GNU Readline 8.3 p6 `ln=target` matrix for visible `.txt`
         // links to mode-01777/0777/1700 directories. Target modes reuse the
@@ -3818,19 +3667,7 @@ mod tests {
             ("target-ow", 0o0777),
             ("target-st", 0o1700),
         ] {
-            let target = dir.path().join(name);
-            fs::create_dir(&target).expect("mkdir link target");
-            fs::set_permissions(&target, fs::Permissions::from_mode(mode))
-                .expect("chmod link target");
-            assert_eq!(
-                fs::metadata(&target)
-                    .expect("stat link target")
-                    .permissions()
-                    .mode()
-                    & 0o7777,
-                mode,
-                "{name} lost its mode",
-            );
+            dir_with_mode(dir.path(), name, mode);
         }
         for (link, target) in [
             ("match-tw.txt", "target-tw"),
@@ -3914,20 +3751,17 @@ mod tests {
                 .zip(expected)
             {
                 let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                    Some(want),
-                    "{name} with LS_COLORS={spec:?}"
-                );
                 let metadata = FilenameMetadata::Filesystem {
-                    path: path.clone(),
+                    path: path.to_path_buf(),
                     kind: CompletionFileKind::RegularFile,
                     alias: false,
                 };
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+                assert_ls(
+                    path,
+                    CompletionFileKind::RegularFile,
+                    b"mat",
+                    spec,
                     Some(want),
-                    "cached {name} with LS_COLORS={spec:?}"
                 );
                 assert_eq!(
                     crate::hooks::with_detached_hook_editor(|editor| {
@@ -3967,20 +3801,17 @@ mod tests {
         for name in ["match-hard", "match-single"] {
             let path = dir.path().join(name);
             let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
-                Some("32"),
-                "{name} with LS_COLORS={spec:?}"
-            );
             let metadata = FilenameMetadata::Filesystem {
                 path: path.clone(),
                 kind: CompletionFileKind::Executable,
                 alias: false,
             };
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
+            assert_ls(
+                &path,
+                CompletionFileKind::Executable,
+                b"mat",
+                spec,
                 Some("32"),
-                "cached {name} with LS_COLORS={spec:?}"
             );
             assert_eq!(
                 crate::hooks::with_detached_hook_editor(|editor| {
@@ -4146,8 +3977,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn filesystem_directories_use_measured_sticky_classes() {
-        use std::os::unix::fs::PermissionsExt;
-
         // Measured GNU Readline 8.3 p6 matrix with
         // LS_COLORS='di=34:tw=32:ow=33:st=35': 0755 is di, 1777 is tw,
         // 0777 is ow, and 1700 is st.
@@ -4159,31 +3988,13 @@ mod tests {
             ("match-ow", 0o0777, "33"),
             ("match-st", 0o1700, "35"),
         ] {
-            let path = dir.path().join(name);
-            fs::create_dir(&path).expect("mkdir sticky fixture");
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
-                .expect("chmod sticky fixture");
-            let actual = fs::metadata(&path)
-                .expect("stat sticky fixture")
-                .permissions()
-                .mode()
-                & 0o7777;
-            assert_eq!(actual, mode, "{name} lost its mode");
-            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+            let path = dir_with_mode(dir.path(), name, mode);
+            assert_ls(
+                path,
+                CompletionFileKind::Directory,
+                b"mat",
+                spec,
                 Some(expected),
-                "{name} with LS_COLORS={spec:?}"
-            );
-            let metadata = FilenameMetadata::Filesystem {
-                path: path.clone(),
-                kind: CompletionFileKind::Directory,
-                alias: false,
-            };
-            assert_eq!(
-                filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                Some(expected),
-                "cached {name} with LS_COLORS={spec:?}"
             );
         }
         // Portable annotations stay di even when tw/ow/st are defined.
@@ -4202,8 +4013,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn filesystem_directories_follow_measured_fallbacks() {
-        use std::os::unix::fs::PermissionsExt;
-
         // GNU Readline keeps built-in special-class styles for absent keys;
         // explicitly empty keys fall through, reaching di when all are empty.
         let dir = tempfile::tempdir().expect("temp dir");
@@ -4214,16 +4023,7 @@ mod tests {
             ("match-st", 0o1700),
         ];
         for (name, mode) in fixtures {
-            let path = dir.path().join(name);
-            fs::create_dir(&path).expect("mkdir sticky fallback fixture");
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
-                .expect("chmod sticky fallback fixture");
-            let actual = fs::metadata(&path)
-                .expect("stat sticky fallback fixture")
-                .permissions()
-                .mode()
-                & 0o7777;
-            assert_eq!(actual, mode, "{name} lost its mode");
+            dir_with_mode(dir.path(), name, mode);
         }
         let cases: [(&str, [&str; 4]); 5] = [
             ("di=36", ["36", "30;42", "34;42", "37;44"]),
@@ -4235,21 +4035,12 @@ mod tests {
         for (spec, expected) in cases {
             for ((name, _), want) in fixtures.iter().zip(expected.iter()) {
                 let path = dir.path().join(name);
-                let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
+                assert_ls(
+                    path,
+                    CompletionFileKind::Directory,
+                    b"mat",
+                    spec,
                     Some(*want),
-                    "{name} with LS_COLORS={spec:?}"
-                );
-                let metadata = FilenameMetadata::Filesystem {
-                    path: path.clone(),
-                    kind: CompletionFileKind::Directory,
-                    alias: false,
-                };
-                assert_eq!(
-                    filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),
-                    Some(*want),
-                    "cached {name} with LS_COLORS={spec:?}"
                 );
             }
         }

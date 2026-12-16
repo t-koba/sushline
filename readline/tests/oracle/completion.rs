@@ -8266,44 +8266,59 @@ fn menu_completion_consumes_ansi_c_quote_suffixes_like_bash_5_3() {
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
 
-    for (index, case) in cases.iter().enumerate() {
+    let inputrc_path = root.path().join("inputrc");
+    for command in ["menu-complete", "menu-complete-backward"] {
         let inputrc = format!(
-            "\"\\C-o\": {}\nset show-all-if-ambiguous off\nset menu-complete-display-prefix off\nset mark-directories on\nset page-completions off\nset completion-query-items 999",
-            case.command
+            "\"\\C-o\": {command}\nset show-all-if-ambiguous off\nset menu-complete-display-prefix off\nset mark-directories on\nset page-completions off\nset completion-query-items 999"
         );
-        let mut bash_keys = case.line.to_vec();
-        let mut sushline_keys = case.line.to_vec();
-        for _ in 0..case.left_count {
-            bash_keys.push(0x02);
-            sushline_keys.push(0x02);
-        }
-        for _ in 0..case.count {
-            bash_keys.push(0x0f);
-            sushline_keys.push(0x0f);
-        }
-        bash_keys.extend_from_slice(b"\x07\r");
-        sushline_keys.push(b'\r');
-        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
+        let grouped_cases = cases
+            .iter()
+            .enumerate()
+            .filter(|(_, case)| case.command == command)
+            .collect::<Vec<_>>();
+        let batched_cases = grouped_cases
+            .iter()
+            .map(|(index, case)| {
+                let mut bash_keys = case.line.to_vec();
+                let mut sushline_keys = case.line.to_vec();
+                for _ in 0..case.left_count {
+                    bash_keys.push(0x02);
+                    sushline_keys.push(0x02);
+                }
+                for _ in 0..case.count {
+                    bash_keys.push(0x0f);
+                    sushline_keys.push(0x0f);
+                }
+                bash_keys.extend_from_slice(b"\x07\r");
+                sushline_keys.push(b'\r');
+                BatchedCase {
+                    context: format!("ANSI-C menu case {index}"),
+                    bash_keys,
+                    sushline_keys,
+                    expected: case.expected.to_vec(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let shared_cases = batched_cases
+            .iter()
+            .zip(&grouped_cases)
+            .map(|(batch, (_, case))| BatchedReadCase {
+                context: &batch.context,
+                bash_keys: &batch.bash_keys,
+                sushline_keys: &batch.sushline_keys,
+                expected: &batch.expected,
+                expected_bells: Some(case.bells),
+            })
+            .collect::<Vec<_>>();
+        assert_batched_read_cases(
             &cwd,
+            &inputrc_path,
             &inputrc,
-            &bash_keys,
-            &sushline_keys,
-            "set +H",
             &env,
+            "set +H",
+            BatchedBashCapture::BeforeAccept,
+            &shared_cases,
         );
-        let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:");
-        let sushline_hex = raw_accepted_hex_marker(&sushline);
-        assert!(
-            bash_hex.is_some() && bash_hex == sushline_hex,
-            "line-buffer hex differed for ANSI-C menu case {index}"
-        );
-        assert_eq!(
-            raw_accepted_hex(&sushline).as_deref(),
-            Some(case.expected),
-            "accepted bytes differed for ANSI-C menu case {index}"
-        );
-        assert_eq!(raw_bell_count(&bash), case.bells);
-        assert_eq!(raw_bell_count(&sushline), case.bells);
     }
 }
 

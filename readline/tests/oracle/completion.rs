@@ -5022,131 +5022,58 @@ fn multi_candidate_regular_completion_suffix_and_point_match_bash_5_3() {
 }
 
 #[cfg(unix)]
-#[test]
-fn multi_candidate_special_filename_suffix_matches_bash_5_3() {
-    // Runtime-only Bash 5.3 observations; the inserted marker checks point placement.
-    let quotes = [
-        ("unquoted", b"".as_slice(), None),
-        ("single", b"'".as_slice(), Some(b'\'')),
-        ("double", b"\"".as_slice(), Some(b'\"')),
-        ("ansi-c", b"$'".as_slice(), Some(b'\'')),
-    ];
-    let prefixes = [
-        ("exact", b"safe-Al".as_slice(), true),
-        ("case-different", b"safe-al".as_slice(), false),
-    ];
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe-Alpha beta"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe-Alpha betamax"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for (quote_name, opening, closing) in &quotes {
-            for (prefix_name, prefix, exact_prefix) in &prefixes {
-                for ignore_case in ["off", "on"] {
-                    if !exact_prefix && ignore_case == "off" {
-                        continue;
-                    }
-                    for skip_completed_text in ["off", "on"] {
-                        let inputrc = format!(
-                            "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-                        );
-                        let mut line = b"echo ".to_vec();
-                        line.extend_from_slice(opening);
-                        line.extend_from_slice(prefix);
-                        line.extend_from_slice(b"pha");
-                        if let Some(closing) = closing {
-                            line.push(*closing);
-                        }
-                        let mut bash_keys = line.clone();
-                        let mut sushline_keys = line;
-                        for _ in 0..(3 + usize::from(closing.is_some())) {
-                            bash_keys.push(0x02);
-                            sushline_keys.push(0x02);
-                        }
-                        bash_keys.extend_from_slice(b"\x0fX\x07\r");
-                        sushline_keys.extend_from_slice(b"\x0fX\r");
-
-                        let mut expected = b"echo ".to_vec();
-                        expected.extend_from_slice(opening);
-                        if closing.is_none() {
-                            expected.extend_from_slice(b"safe-Alpha\\ betaX");
-                        } else {
-                            expected.extend_from_slice(b"safe-Alpha betaX");
-                        }
-                        if skip_completed_text == "off" || !exact_prefix {
-                            expected.extend_from_slice(b"pha");
-                        }
-                        if let Some(closing) = closing {
-                            expected.push(*closing);
-                        }
-                        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                            &cwd,
-                            &inputrc,
-                            &bash_keys,
-                            &sushline_keys,
-                            "set +H",
-                            &env,
-                        );
-                        let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                            .expect("Bash line-buffer marker");
-                        let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
-                        assert!(bash_hex_remainder.is_empty(), "odd Bash hex marker");
-                        let bash_bytes = bash_hex_pairs
-                            .iter()
-                            .map(|pair| {
-                                (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                                    | hex_digit(pair[1]).expect("Bash hex digit")
-                            })
-                            .collect::<Vec<_>>();
-                        let sushline_bytes =
-                            raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-                        let context = format!(
-                            "special filename {command} quote={quote_name} prefix={prefix_name} ignore-case={ignore_case} skip={skip_completed_text}"
-                        );
-                        assert_eq!(bash_bytes, expected, "Bash bytes for {context}");
-                        assert_eq!(sushline_bytes, expected, "Sushline bytes for {context}");
-                    }
-                }
-            }
-        }
-    }
+struct SuffixRow {
+    name: &'static str,
+    fixtures: [&'static str; 2],
+    typed: Vec<u8>,
+    left: usize,
+    marker: u8,
+    expected_off: &'static [u8],
+    expected_on: &'static [u8],
+    ignore_case: Option<&'static str>,
 }
 
+// Run one multi-candidate suffix row on both shells and require each
+// line buffer to equal the row expectation for its skip setting.
+// `name` keeps per-row failure identity for the grouped cases.
 #[cfg(unix)]
-#[test]
-fn multi_candidate_escaped_filename_suffix_matches_bash_5_3() {
+fn assert_escaped_quoted_suffix_row(row: &SuffixRow) {
     let root = tempfile::tempdir().expect("temp completion root");
     let cwd = root.path().join("cwd");
     let home = root.path().join("home");
     fs::create_dir(&cwd).expect("create fixture cwd");
     fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe space-one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe space-two"), b"").expect("write fixture file");
+    for fixture in row.fixtures {
+        fs::write(cwd.join(fixture), b"").expect("write fixture file");
+    }
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
 
     for command in ["complete", "complete-filename"] {
-        for (skip_completed_text, expected) in [
-            ("off", b"echo safe\\ space-X\\ space-".as_slice()),
-            ("on", b"echo safe\\ space-X".as_slice()),
-        ] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo safe\\ space-".to_vec();
+        for skip_completed_text in ["off", "on"] {
+            let expected = if skip_completed_text == "off" {
+                row.expected_off
+            } else {
+                row.expected_on
+            };
+            let inputrc = match row.ignore_case {
+                Some(ignore_case) => format!(
+                    "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off",
+                ),
+                None => format!(
+                    "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off",
+                ),
+            };
+            let mut bash_keys = row.typed.clone();
             let mut sushline_keys = bash_keys.clone();
-            for _ in 0..8 {
+            for _ in 0..row.left {
                 bash_keys.push(0x02);
                 sushline_keys.push(0x02);
             }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
+            bash_keys.extend_from_slice(&[0x0f, row.marker]);
+            bash_keys.extend_from_slice(b"\x07\r");
+            sushline_keys.extend_from_slice(&[0x0f, row.marker]);
+            sushline_keys.extend_from_slice(b"\r");
             let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
                 &cwd,
                 &inputrc,
@@ -5155,23 +5082,26 @@ fn multi_candidate_escaped_filename_suffix_matches_bash_5_3() {
                 "set +H",
                 &env,
             );
-
             let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
                 .expect("Bash line-buffer marker");
-            assert_eq!(
-                bash_hex.len() % 2,
-                0,
-                "Bash hex for {command}, skip={skip_completed_text}"
+            let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
+            assert!(
+                bash_hex_remainder.is_empty(),
+                "odd Bash hex marker for {}",
+                row.name
             );
-            let bash_bytes = bash_hex
-                .chunks(2)
+            let bash_bytes = bash_hex_pairs
+                .iter()
                 .map(|pair| {
                     (hex_digit(pair[0]).expect("Bash hex digit") << 4)
                         | hex_digit(pair[1]).expect("Bash hex digit")
                 })
                 .collect::<Vec<_>>();
             let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
+            let context = format!(
+                "{} {command}, skip-completed-text={skip_completed_text}",
+                row.name
+            );
             assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
             assert_eq!(
                 sushline_bytes, expected,
@@ -5183,562 +5113,283 @@ fn multi_candidate_escaped_filename_suffix_matches_bash_5_3() {
 
 #[cfg(unix)]
 #[test]
-fn multi_candidate_escaped_glob_suffix_matches_bash_5_3() {
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe*one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe*two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for (skip_completed_text, expected) in [
-            ("off", b"echo safe\\*X\\*".as_slice()),
-            ("on", b"echo safe\\*X".as_slice()),
-        ] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo safe\\*".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..2 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            assert_eq!(
-                bash_hex.len() % 2,
-                0,
-                "Bash hex for {command}, skip={skip_completed_text}"
-            );
-            let bash_bytes = bash_hex
-                .chunks(2)
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes for {context}; {sushline:?}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_escaped_backslash_suffix_matches_bash_5_3() {
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe\\one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe\\two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for (skip_completed_text, expected) in [
-            ("off", b"echo safe\\\\X\\\\".as_slice()),
-            ("on", b"echo safe\\\\X".as_slice()),
-        ] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo safe\\\\".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..2 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            assert_eq!(
-                bash_hex.len() % 2,
-                0,
-                "Bash hex for {command}, skip={skip_completed_text}"
-            );
-            let bash_bytes = bash_hex
-                .chunks(2)
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes for {context}; {sushline:?}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_partial_escaped_glob_suffix_matches_bash_5_3() {
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe*one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe*two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for (skip_completed_text, expected) in [
-            ("off", b"echo safe\\*Y\\*X".as_slice()),
-            ("on", b"echo safe\\*YX".as_slice()),
-        ] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo safe\\*X".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..3 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fY\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fY\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            assert_eq!(
-                bash_hex.len() % 2,
-                0,
-                "Bash hex for {command}, skip={skip_completed_text}"
-            );
-            let bash_bytes = bash_hex
-                .chunks(2)
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes for {context}; {sushline:?}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_double_quoted_escaped_quote_suffix_matches_bash_5_3() {
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe\"one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe\"two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for (skip_completed_text, expected) in [
-            ("off", br#"echo "safe\"X\"""#.as_slice()),
-            ("on", br#"echo "safe\"X""#.as_slice()),
-        ] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo \"safe\\\"\"".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..3 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            assert_eq!(
-                bash_hex.len() % 2,
-                0,
-                "Bash hex for {command}, skip={skip_completed_text}"
-            );
-            let bash_bytes = bash_hex
-                .chunks(2)
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes for {context}; {sushline:?}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_double_quoted_escaped_quote_with_space_suffix_matches_bash_5_3() {
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe\" a-one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe\" a-two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for (skip_completed_text, expected) in [
-            ("off", br#"echo "safe\" a-X\" a-""#.as_slice()),
-            ("on", br#"echo "safe\" a-X""#.as_slice()),
-        ] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo \"safe\\\" a-\"".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..6 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            assert_eq!(
-                bash_hex.len() % 2,
-                0,
-                "Bash hex for {command}, skip={skip_completed_text}"
-            );
-            let bash_bytes = bash_hex
-                .chunks(2)
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes for {context}; {sushline:?}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_ansi_c_backslash_suffix_matches_bash_5_3() {
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe\\one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe\\two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for (skip_completed_text, expected) in [
-            ("off", b"echo $'safe\\X\\\\'".as_slice()),
-            ("on", b"echo $'safe\\X\\'".as_slice()),
-        ] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo $'safe\\\\'".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..3 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            assert_eq!(
-                bash_hex.len() % 2,
-                0,
-                "Bash hex for {command}, skip={skip_completed_text}"
-            );
-            let bash_bytes = bash_hex
-                .chunks(2)
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes for {context}; {sushline:?}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_single_quoted_apostrophe_suffix_matches_bash_5_3() {
-    // Fixture-scoped Bash 5.3 runtime comparison, not source proof.
-    // X exposes the insertion point as well as the exact raw shell spelling.
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe'one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe'two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-    struct SuffixCase {
-        raw_suffix: &'static [u8],
-        left_count: usize,
-        expected_skip_off: &'static [u8],
-        expected_skip_on: &'static [u8],
-    }
-    let suffix_cases = [
-        SuffixCase {
-            raw_suffix: b"'\\'''",
-            left_count: 5,
-            expected_skip_off: br"echo 'safe'\''X\'''",
-            expected_skip_on: br"echo 'safe'\''X'",
+fn multi_candidate_escaped_quoted_suffix_matches_bash_5_3() {
+    // Fixture-scoped Bash 5.3 runtime comparisons, not source proof. The
+    // inserted marker exposes the completion point as well as inserted bytes.
+    let consecutive_apostrophes_typed = {
+        // Preserve the original key order: the closing quote is pushed before
+        // the trailing word is appended.
+        let mut typed = b"echo 'safe".to_vec();
+        typed.extend_from_slice(b"'\\''");
+        typed.extend_from_slice(b"'\\''");
+        typed.push(b'\'');
+        typed.extend_from_slice(b" rest");
+        typed
+    };
+    let rows = [
+        SuffixRow {
+            name: "special_filename unquoted exact ic=off",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo safe-Alpha".to_vec(),
+            left: 3,
+            marker: b'X',
+            expected_off: b"echo safe-Alpha\\ betaXpha",
+            expected_on: b"echo safe-Alpha\\ betaX",
+            ignore_case: Some("off"),
         },
-        SuffixCase {
-            raw_suffix: b"'\\''z'",
-            left_count: 6,
-            expected_skip_off: br"echo 'safe'\''X\''z'",
-            expected_skip_on: br"echo 'safe'\''Xz'",
+        SuffixRow {
+            name: "special_filename unquoted exact ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo safe-Alpha".to_vec(),
+            left: 3,
+            marker: b'X',
+            expected_off: b"echo safe-Alpha\\ betaXpha",
+            expected_on: b"echo safe-Alpha\\ betaX",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "special_filename unquoted case-different ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo safe-alpha".to_vec(),
+            left: 3,
+            marker: b'X',
+            expected_off: b"echo safe-Alpha\\ betaXpha",
+            expected_on: b"echo safe-Alpha\\ betaXpha",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "special_filename single exact ic=off",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo 'safe-Alpha'".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo 'safe-Alpha betaXpha'",
+            expected_on: b"echo 'safe-Alpha betaX'",
+            ignore_case: Some("off"),
+        },
+        SuffixRow {
+            name: "special_filename single exact ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo 'safe-Alpha'".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo 'safe-Alpha betaXpha'",
+            expected_on: b"echo 'safe-Alpha betaX'",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "special_filename single case-different ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo 'safe-alpha'".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo 'safe-Alpha betaXpha'",
+            expected_on: b"echo 'safe-Alpha betaXpha'",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "special_filename double exact ic=off",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo \"safe-Alpha\"".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo \"safe-Alpha betaXpha\"",
+            expected_on: b"echo \"safe-Alpha betaX\"",
+            ignore_case: Some("off"),
+        },
+        SuffixRow {
+            name: "special_filename double exact ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo \"safe-Alpha\"".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo \"safe-Alpha betaXpha\"",
+            expected_on: b"echo \"safe-Alpha betaX\"",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "special_filename double case-different ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo \"safe-alpha\"".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo \"safe-Alpha betaXpha\"",
+            expected_on: b"echo \"safe-Alpha betaXpha\"",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "special_filename ansi-c exact ic=off",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo $'safe-Alpha'".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo $'safe-Alpha betaXpha'",
+            expected_on: b"echo $'safe-Alpha betaX'",
+            ignore_case: Some("off"),
+        },
+        SuffixRow {
+            name: "special_filename ansi-c exact ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo $'safe-Alpha'".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo $'safe-Alpha betaXpha'",
+            expected_on: b"echo $'safe-Alpha betaX'",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "special_filename ansi-c case-different ic=on",
+            fixtures: ["safe-Alpha beta", "safe-Alpha betamax"],
+            typed: b"echo $'safe-alpha'".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: b"echo $'safe-Alpha betaXpha'",
+            expected_on: b"echo $'safe-Alpha betaXpha'",
+            ignore_case: Some("on"),
+        },
+        SuffixRow {
+            name: "multi_candidate_escaped_filename_suffix_matches_bash_5_3",
+            fixtures: ["safe space-one", "safe space-two"],
+            typed: b"echo safe\\ space-".to_vec(),
+            left: 8,
+            marker: b'X',
+            expected_off: b"echo safe\\ space-X\\ space-",
+            expected_on: b"echo safe\\ space-X",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_escaped_glob_suffix_matches_bash_5_3",
+            fixtures: ["safe*one", "safe*two"],
+            typed: b"echo safe\\*".to_vec(),
+            left: 2,
+            marker: b'X',
+            expected_off: b"echo safe\\*X\\*",
+            expected_on: b"echo safe\\*X",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_escaped_backslash_suffix_matches_bash_5_3",
+            fixtures: ["safe\\one", "safe\\two"],
+            typed: b"echo safe\\\\".to_vec(),
+            left: 2,
+            marker: b'X',
+            expected_off: b"echo safe\\\\X\\\\",
+            expected_on: b"echo safe\\\\X",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_partial_escaped_glob_suffix_matches_bash_5_3",
+            fixtures: ["safe*one", "safe*two"],
+            typed: b"echo safe\\*X".to_vec(),
+            left: 3,
+            marker: b'Y',
+            expected_off: b"echo safe\\*Y\\*X",
+            expected_on: b"echo safe\\*YX",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_double_quoted_escaped_quote_suffix_matches_bash_5_3",
+            fixtures: ["safe\"one", "safe\"two"],
+            typed: b"echo \"safe\\\"\"".to_vec(),
+            left: 3,
+            marker: b'X',
+            expected_off: br#"echo "safe\"X\"""#,
+            expected_on: br#"echo "safe\"X""#,
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_double_quoted_escaped_quote_with_space_suffix_matches_bash_5_3",
+            fixtures: ["safe\" a-one", "safe\" a-two"],
+            typed: b"echo \"safe\\\" a-\"".to_vec(),
+            left: 6,
+            marker: b'X',
+            expected_off: br#"echo "safe\" a-X\" a-""#,
+            expected_on: br#"echo "safe\" a-X""#,
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_ansi_c_backslash_suffix_matches_bash_5_3",
+            fixtures: ["safe\\one", "safe\\two"],
+            typed: b"echo $'safe\\\\'".to_vec(),
+            left: 3,
+            marker: b'X',
+            expected_off: b"echo $'safe\\X\\\\'",
+            expected_on: b"echo $'safe\\X\\'",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_single_quoted_apostrophe_suffix_matches_bash_5_3 bare-closer",
+            fixtures: ["safe'one", "safe'two"],
+            typed: b"echo 'safe'\\'''".to_vec(),
+            left: 5,
+            marker: b'X',
+            expected_off: br"echo 'safe'\''X\'''",
+            expected_on: br"echo 'safe'\''X'",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_single_quoted_apostrophe_suffix_matches_bash_5_3 trailing-z",
+            fixtures: ["safe'one", "safe'two"],
+            typed: b"echo 'safe'\\''z'".to_vec(),
+            left: 6,
+            marker: b'X',
+            expected_off: br"echo 'safe'\''X\''z'",
+            expected_on: br"echo 'safe'\''Xz'",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_consecutive_single_quoted_apostrophes_match_bash_5_3 bare-closer",
+            fixtures: ["safe''one", "safe''two"],
+            typed: b"echo 'safe'\\'''\\'''".to_vec(),
+            left: 9,
+            marker: b'X',
+            expected_off: b"echo 'safe'\\'''\\''X\\'''\\'''",
+            expected_on: b"echo 'safe'\\'''\\''X'",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_consecutive_single_quoted_apostrophes_match_bash_5_3 trailing-z",
+            fixtures: ["safe''one", "safe''two"],
+            typed: b"echo 'safe'\\'''\\''z'".to_vec(),
+            left: 10,
+            marker: b'X',
+            expected_off: b"echo 'safe'\\'''\\''X\\'''\\''z'",
+            expected_on: b"echo 'safe'\\'''\\''Xz'",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_single_quoted_closer_matches_bash_5_3",
+            fixtures: ["safe-one", "safe-two"],
+            typed: b"echo 'safe'".to_vec(),
+            left: 1,
+            marker: b'X',
+            expected_off: br"echo 'safe-X'",
+            expected_on: br"echo 'safe-X'",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_single_quote_closer_before_adjacent_text_matches_bash_5_3",
+            fixtures: ["safe-one", "safe-two"],
+            typed: b"echo 'safe'bar".to_vec(),
+            left: 4,
+            marker: b'X',
+            expected_off: br"echo 'safe-X'bar",
+            expected_on: br"echo 'safe-X'bar",
+            ignore_case: None,
+        },
+        SuffixRow {
+            name: "multi_candidate_consecutive_apostrophes_before_space_and_word_match_bash_5_3",
+            fixtures: ["safe''one", "safe''two"],
+            typed: consecutive_apostrophes_typed,
+            left: 9,
+            marker: b'X',
+            expected_off: br"echo safe\'\'X\''' rest",
+            expected_on: br"echo safe\'\'X\''' rest",
+            ignore_case: None,
         },
     ];
-
-    for SuffixCase {
-        raw_suffix,
-        left_count,
-        expected_skip_off,
-        expected_skip_on,
-    } in suffix_cases
-    {
-        for command in ["complete", "complete-filename"] {
-            for (skip_completed_text, expected) in
-                [("off", expected_skip_off), ("on", expected_skip_on)]
-            {
-                let inputrc = format!(
-                    "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-                );
-                let mut bash_keys = b"echo 'safe".to_vec();
-                bash_keys.extend_from_slice(raw_suffix);
-                let mut sushline_keys = bash_keys.clone();
-                for _ in 0..left_count {
-                    bash_keys.push(0x02);
-                    sushline_keys.push(0x02);
-                }
-                bash_keys.extend_from_slice(b"\x0fX\x07\r");
-                sushline_keys.extend_from_slice(b"\x0fX\r");
-                let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                    &cwd,
-                    &inputrc,
-                    &bash_keys,
-                    &sushline_keys,
-                    "set +H",
-                    &env,
-                );
-                let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                    .expect("Bash line-buffer marker");
-                let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
-                assert!(bash_hex_remainder.is_empty(), "odd Bash hex marker");
-                let bash_bytes = bash_hex_pairs
-                    .iter()
-                    .map(|pair| {
-                        (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                            | hex_digit(pair[1]).expect("Bash hex digit")
-                    })
-                    .collect::<Vec<_>>();
-                let sushline_bytes =
-                    raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-                let context = format!(
-                    "suffix={raw_suffix:?}, {command}, skip-completed-text={skip_completed_text}"
-                );
-                assert_eq!(bash_bytes, expected, "Bash bytes and point for {context}");
-                assert_eq!(
-                    sushline_bytes, expected,
-                    "Sushline bytes and point for {context}"
-                );
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_consecutive_single_quoted_apostrophes_match_bash_5_3() {
-    // Fixture-scoped Bash 5.3 runtime comparison, not source proof.
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe''one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe''two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-    struct SuffixCase {
-        raw_suffix: &'static [u8],
-        left_count: usize,
-        expected_skip_off: &'static [u8],
-        expected_skip_on: &'static [u8],
-    }
-    let suffix_cases = [
-        SuffixCase {
-            raw_suffix: concat!("'\\''", "'\\''", "'").as_bytes(),
-            left_count: 9,
-            expected_skip_off: concat!("echo 'safe", "'\\''", "'\\''", "X", "\\'''", "\\'''")
-                .as_bytes(),
-            expected_skip_on: concat!("echo 'safe", "'\\''", "'\\''", "X'").as_bytes(),
-        },
-        SuffixCase {
-            raw_suffix: concat!("'\\''", "'\\''", "z'").as_bytes(),
-            left_count: 10,
-            expected_skip_off: concat!("echo 'safe", "'\\''", "'\\''", "X", "\\'''", "\\''", "z'")
-                .as_bytes(),
-            expected_skip_on: concat!("echo 'safe", "'\\''", "'\\''", "Xz'").as_bytes(),
-        },
-    ];
-
-    for SuffixCase {
-        raw_suffix,
-        left_count,
-        expected_skip_off,
-        expected_skip_on,
-    } in suffix_cases
-    {
-        for command in ["complete", "complete-filename"] {
-            for (skip_completed_text, expected) in
-                [("off", expected_skip_off), ("on", expected_skip_on)]
-            {
-                let inputrc = format!(
-                    "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-                );
-                let mut bash_keys = b"echo 'safe".to_vec();
-                bash_keys.extend_from_slice(raw_suffix);
-                let mut sushline_keys = bash_keys.clone();
-                for _ in 0..left_count {
-                    bash_keys.push(0x02);
-                    sushline_keys.push(0x02);
-                }
-                bash_keys.extend_from_slice(b"\x0fX\x07\r");
-                sushline_keys.extend_from_slice(b"\x0fX\r");
-                let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                    &cwd,
-                    &inputrc,
-                    &bash_keys,
-                    &sushline_keys,
-                    "set +H",
-                    &env,
-                );
-                let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                    .expect("Bash line-buffer marker");
-                let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
-                assert!(bash_hex_remainder.is_empty(), "odd Bash hex marker");
-                let bash_bytes = bash_hex_pairs
-                    .iter()
-                    .map(|pair| {
-                        (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                            | hex_digit(pair[1]).expect("Bash hex digit")
-                    })
-                    .collect::<Vec<_>>();
-                let sushline_bytes =
-                    raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-                let context = format!(
-                    "suffix={raw_suffix:?}, {command}, skip-completed-text={skip_completed_text}"
-                );
-                assert_eq!(bash_bytes, expected, "Bash bytes and point for {context}");
-                assert_eq!(
-                    sushline_bytes, expected,
-                    "Sushline bytes and point for {context}"
-                );
-            }
-        }
+    for row in &rows {
+        assert_escaped_quoted_suffix_row(row);
     }
 }
 
@@ -5792,188 +5443,6 @@ fn initial_open_single_quote_common_prefix_matches_bash_5_3() {
             );
             assert_eq!(raw_bell_count(&bash), 1, "Bash bell for {context}");
             assert_eq!(raw_bell_count(&sushline), 1, "Sushline bell for {context}");
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_single_quoted_closer_matches_bash_5_3() {
-    // Fixture-scoped Bash 5.3 runtime comparison, not source proof.
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe-one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe-two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for skip_completed_text in ["off", "on"] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo 'safe'".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            bash_keys.push(0x02);
-            sushline_keys.push(0x02);
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
-            assert!(bash_hex_remainder.is_empty(), "odd Bash hex marker");
-            let bash_bytes = bash_hex_pairs
-                .iter()
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes =
-                raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            let expected = br"echo 'safe-X'";
-            assert_eq!(bash_bytes, expected, "Bash bytes and point for {context}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes and point for {context}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_single_quote_closer_before_adjacent_text_matches_bash_5_3() {
-    // Fixture-scoped Bash 5.3 runtime comparison, not source proof.
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe-one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe-two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for skip_completed_text in ["off", "on"] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo 'safe'bar".to_vec();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..4 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
-            assert!(bash_hex_remainder.is_empty(), "odd Bash hex marker");
-            let bash_bytes = bash_hex_pairs
-                .iter()
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes =
-                raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            let expected = br"echo 'safe-X'bar";
-            assert_eq!(bash_bytes, expected, "Bash bytes and point for {context}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes and point for {context}"
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn multi_candidate_consecutive_apostrophes_before_space_and_word_match_bash_5_3() {
-    // Fixture-scoped Bash 5.3 runtime comparison, not source proof.
-    // Moving left nine bytes puts point after the second group's closing quote,
-    // before its backslash (the following word adds five bytes to the line).
-    // X exposes the insertion point as well as the exact raw shell spelling.
-    let expected = br"echo safe\'\'X\''' rest";
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    fs::write(cwd.join("safe''one"), b"").expect("write fixture file");
-    fs::write(cwd.join("safe''two"), b"").expect("write fixture file");
-    let home_path = home.to_string_lossy().into_owned();
-    let env = [("HOME", home_path.as_str())];
-
-    for command in ["complete", "complete-filename"] {
-        for skip_completed_text in ["off", "on"] {
-            let inputrc = format!(
-                "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-            );
-            let mut bash_keys = b"echo 'safe".to_vec();
-            bash_keys.extend_from_slice(b"'\\''");
-            bash_keys.extend_from_slice(b"'\\''");
-            bash_keys.push(b'\'');
-            bash_keys.extend_from_slice(b" rest");
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..9 {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
-            }
-            bash_keys.extend_from_slice(b"\x0fX\x07\r");
-            sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            let (pairs, remainder) = bash_hex.as_chunks::<2>();
-            assert!(remainder.is_empty(), "odd Bash hex marker");
-            let bash_bytes = pairs
-                .iter()
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes =
-                raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes and point for {context}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes and point for {context}"
-            );
         }
     }
 }

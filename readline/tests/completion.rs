@@ -1694,19 +1694,35 @@ fn menu_complete_reports_single_match_to_quote_hook() {
 }
 
 #[test]
-fn menu_complete_uses_completion_hook() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = StaticCompletion {
-        expected_type: Some(CompletionType::MenuComplete),
-        ..Default::default()
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("alpha ".as_bytes().to_vec()));
+fn menu_complete_cycles_through_saved_candidates() {
+    for (initial, presses, expected) in [
+        (b"".as_slice(), 1, "alpha "),
+        (b"".as_slice(), 2, "beta "),
+        (b"a".as_slice(), 3, "a"),
+        (b"a".as_slice(), 4, "alpha "),
+    ] {
+        let mut events = Vec::new();
+        if !initial.is_empty() {
+            events.push(TerminalEvent::Bytes(initial.to_vec()));
+        }
+        for _ in 0..presses {
+            events.push(TerminalEvent::Bytes(vec![0x0f]));
+        }
+        events.push(TerminalEvent::Bytes(b"\r".to_vec()));
+        let terminal = MemoryTerminal::with_events(events);
+        let mut hooks = StaticCompletion {
+            expected_type: Some(CompletionType::MenuComplete),
+            ..Default::default()
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "initial={initial:?} presses={presses}"
+        );
+    }
 }
 
 #[test]
@@ -1729,62 +1745,6 @@ fn completion_query_ctrl_c_interrupts_and_clears_transient_prompt() {
             .out
             .contains("Display all 2 possibilities?^C")
     );
-}
-
-#[test]
-fn menu_complete_replaces_previous_candidate() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = StaticCompletion {
-        expected_type: Some(CompletionType::MenuComplete),
-        ..Default::default()
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("beta ".as_bytes().to_vec()));
-}
-
-#[test]
-fn menu_complete_wraps_to_empty_common_prefix_without_erasing_input() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"a".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = StaticCompletion {
-        expected_type: Some(CompletionType::MenuComplete),
-        ..Default::default()
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"a".to_vec()));
-}
-
-#[test]
-fn menu_complete_keeps_state_after_wrapping_to_common_prefix() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"a".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = StaticCompletion {
-        expected_type: Some(CompletionType::MenuComplete),
-        ..Default::default()
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("alpha ".as_bytes().to_vec()));
 }
 
 #[derive(Default)]
@@ -1925,69 +1885,44 @@ fn menu_completion_entry_filename_entry_inserts_space_candidate_raw_like_gnu() {
 }
 
 #[test]
-fn menu_completion_entry_filename_entry_marks_existing_directory() {
-    let directory = tempfile::tempdir().expect("completion fixture directory");
-    std::fs::create_dir(directory.path().join("aldir")).unwrap();
-    let prefix = format!("{}/al", directory.path().display());
-    let candidate = format!("{}/aldir", directory.path().display());
-    let run = |filename: bool| {
-        let terminal = MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
-            TerminalEvent::Bytes(vec![0x0f]),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]);
-        let mut hooks = MenuCompletionEntryHooks {
-            entries: vec![candidate.as_bytes().to_vec()],
-            filename: vec![filename],
-            ..Default::default()
+fn menu_completion_entry_filename_entry_marks_existing_directories() {
+    for (dirname, note) in [
+        ("aldir", "marks an existing directory with a slash"),
+        (
+            "al dir",
+            "inserts an existing directory with a space raw plus a slash, like GNU",
+        ),
+    ] {
+        let directory = tempfile::tempdir().expect("completion fixture directory");
+        std::fs::create_dir(directory.path().join(dirname)).unwrap();
+        let prefix = format!("{}/al", directory.path().display());
+        let candidate = format!("{}/{dirname}", directory.path().display());
+        let run = |filename: bool| {
+            let terminal = MemoryTerminal::with_events(vec![
+                TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
+                TerminalEvent::Bytes(vec![0x0f]),
+                TerminalEvent::Bytes(b"\r".to_vec()),
+            ]);
+            let mut hooks = MenuCompletionEntryHooks {
+                entries: vec![candidate.as_bytes().to_vec()],
+                filename: vec![filename],
+                ..Default::default()
+            };
+            let mut line = Editor::new(Config::default(), terminal, History::new());
+            line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
+            line.read_line(Prompt::new("> "), &mut hooks).unwrap()
         };
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap()
-    };
-    assert_eq!(
-        run(true),
-        ReadlineResult::Line(format!("{candidate}/").into_bytes()),
-        "a filename entry marks an existing directory with a slash",
-    );
-    assert_eq!(
-        run(false),
-        ReadlineResult::Line(format!("{candidate} ").into_bytes()),
-        "a plain entry inserts the same directory bytes with a space",
-    );
-}
-
-#[test]
-fn menu_completion_entry_filename_entry_inserts_directory_with_space_raw() {
-    let directory = tempfile::tempdir().expect("completion fixture directory");
-    std::fs::create_dir(directory.path().join("al dir")).unwrap();
-    let prefix = format!("{}/al", directory.path().display());
-    let candidate = format!("{}/al dir", directory.path().display());
-    let run = |filename: bool| {
-        let terminal = MemoryTerminal::with_events(vec![
-            TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
-            TerminalEvent::Bytes(vec![0x0f]),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ]);
-        let mut hooks = MenuCompletionEntryHooks {
-            entries: vec![candidate.as_bytes().to_vec()],
-            filename: vec![filename],
-            ..Default::default()
-        };
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap()
-    };
-    assert_eq!(
-        run(true),
-        ReadlineResult::Line(format!("{candidate}/").into_bytes()),
-        "a filename entry inserts an existing directory with a space raw plus a slash, like GNU",
-    );
-    assert_eq!(
-        run(false),
-        ReadlineResult::Line(format!("{candidate} ").into_bytes()),
-        "a plain entry inserts the same directory bytes with a space",
-    );
+        assert_eq!(
+            run(true),
+            ReadlineResult::Line(format!("{candidate}/").into_bytes()),
+            "a filename entry {note}",
+        );
+        assert_eq!(
+            run(false),
+            ReadlineResult::Line(format!("{candidate} ").into_bytes()),
+            "a plain entry inserts the same directory bytes with a space",
+        );
+    }
 }
 
 #[test]
@@ -2156,99 +2091,64 @@ fn menu_complete_reuses_initial_completion_response() {
 }
 
 #[test]
-fn menu_complete_backward_and_old_menu_complete_share_cycle_behavior() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x10]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = ThreeCompletion {
-        options: CompletionOptions {
-            nospace: true,
-            ..Default::default()
-        },
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete\n\"\\C-p\": menu-complete-backward")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("".as_bytes().to_vec()));
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = ThreeCompletion {
-        options: CompletionOptions {
-            nospace: true,
-            ..Default::default()
-        },
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": old-menu-complete")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("beta".as_bytes().to_vec()));
+fn menu_complete_motion_commands_cycle_saved_candidates() {
+    for (binding, keys, expected) in [
+        (
+            "\"\\C-o\": menu-complete\n\"\\C-p\": menu-complete-backward",
+            [b"\x0f".as_slice(), b"\x10".as_slice(), b"\r".as_slice()].as_slice(),
+            "",
+        ),
+        (
+            "\"\\C-o\": old-menu-complete",
+            [b"\x0f".as_slice(), b"\x0f".as_slice(), b"\r".as_slice()].as_slice(),
+            "beta",
+        ),
+        (
+            "\"\\e[Z\": menu-complete-backward",
+            [b"\x1b[Z".as_slice(), b"\r".as_slice()].as_slice(),
+            "gamma",
+        ),
+        (
+            "\"\\C-o\": menu-complete",
+            [b"\x1b2".as_slice(), b"\x0f".as_slice(), b"\r".as_slice()].as_slice(),
+            "beta",
+        ),
+        (
+            "\"\\C-o\": menu-complete",
+            [
+                b"\x0f".as_slice(),
+                b"\x1b2".as_slice(),
+                b"\x0f".as_slice(),
+                b"\r".as_slice(),
+            ]
+            .as_slice(),
+            "gamma",
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(
+            keys.iter()
+                .map(|keys| TerminalEvent::Bytes(keys.to_vec()))
+                .collect(),
+        );
+        let mut hooks = ThreeCompletion {
+            options: CompletionOptions {
+                nospace: true,
+                ..Default::default()
+            },
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str(binding).unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "{binding:?} {keys:?}"
+        );
+    }
 }
 
 #[test]
-fn shift_tab_sequence_can_bind_to_menu_complete_backward() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"\x1b[Z".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = ThreeCompletion {
-        options: CompletionOptions {
-            nospace: true,
-            ..Default::default()
-        },
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\e[Z\": menu-complete-backward")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("gamma".as_bytes().to_vec()));
-}
-
-#[test]
-fn menu_complete_numeric_argument_moves_within_saved_candidates() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"\x1b2".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = ThreeCompletion {
-        options: CompletionOptions {
-            nospace: true,
-            ..Default::default()
-        },
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("beta".as_bytes().to_vec()));
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\x1b2".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = ThreeCompletion {
-        options: CompletionOptions {
-            nospace: true,
-            ..Default::default()
-        },
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("gamma".as_bytes().to_vec()));
-}
-
-#[test]
-fn menu_completion_numeric_exhaustion_rings_and_old_menu_keeps_prefix() {
+fn numeric_menu_prefix_exhaustion_rings_once_per_action() {
     type Case = (&'static str, &'static [u8], &'static str);
     let cases: &[Case] = &[
         ("menu-complete", b"\x1b3", "alpX"),
@@ -2258,118 +2158,73 @@ fn menu_completion_numeric_exhaustion_rings_and_old_menu_keeps_prefix() {
         ("old-menu-complete", b"\x1b3", "alX"),
         ("old-menu-complete", b"\x1b0", "alX"),
     ];
-    for (command, argument, expected) in cases {
-        let mut keys = b"al".to_vec();
-        keys.extend_from_slice(argument);
-        keys.extend_from_slice(b"\x0fX\r");
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut hooks = OptionCompletion {
-            options: CompletionOptions {
-                nospace: true,
-                ..Default::default()
-            },
-            candidates: vec![
-                CompletionCandidate::plain(b"alpha".to_vec()),
-                CompletionCandidate::plain(b"alpine".to_vec()),
-            ],
-        };
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str(&format!("\"\\C-o\": {command}"))
-            .unwrap();
-        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(expected.as_bytes().to_vec()),
-            "{command}"
-        );
-        assert_eq!(line.terminal().out.matches('\u{7}').count(), 1, "{command}");
-    }
-}
-
-#[test]
-fn repeated_numeric_menu_prefix_exhaustion_rings_once_per_action() {
-    let cases: &[(&str, &[u8], &str)] = &[
-        ("menu-complete", b"\x1b3", "alpX"),
-        ("menu-complete", b"\x1b0", "alpX"),
-        ("menu-complete-backward", b"\x1b3", "alpX"),
-        ("menu-complete-backward", b"\x1b0", "alpX"),
-        ("old-menu-complete", b"\x1b3", "alX"),
-        ("old-menu-complete", b"\x1b0", "alX"),
-    ];
-    for (command, argument, expected) in cases {
-        let mut keys = b"al".to_vec();
-        keys.extend_from_slice(argument);
-        keys.push(0x0f);
-        keys.extend_from_slice(argument);
-        keys.extend_from_slice(b"\x0fX\r");
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
-        let mut hooks = OptionCompletion {
-            options: CompletionOptions {
-                nospace: true,
-                ..Default::default()
-            },
-            candidates: vec![
-                CompletionCandidate::plain(b"alpha".to_vec()),
-                CompletionCandidate::plain(b"alpine".to_vec()),
-            ],
-        };
-        let mut line = Editor::new(Config::default(), terminal, History::new());
-        line.load_inputrc_str(&format!("\"\\C-o\": {command}"))
-            .unwrap();
-        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(expected.as_bytes().to_vec()),
-            "{command}"
-        );
-        assert_eq!(line.terminal().out.matches('\u{7}').count(), 2, "{command}");
+    for repeat in [false, true] {
+        for (command, argument, expected) in cases {
+            let mut keys = b"al".to_vec();
+            keys.extend_from_slice(argument);
+            if repeat {
+                keys.push(0x0f);
+                keys.extend_from_slice(argument);
+            }
+            keys.extend_from_slice(b"\x0fX\r");
+            let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+            let mut hooks = OptionCompletion {
+                options: CompletionOptions {
+                    nospace: true,
+                    ..Default::default()
+                },
+                candidates: vec![
+                    CompletionCandidate::plain(b"alpha".to_vec()),
+                    CompletionCandidate::plain(b"alpine".to_vec()),
+                ],
+            };
+            let mut line = Editor::new(Config::default(), terminal, History::new());
+            line.load_inputrc_str(&format!("\"\\C-o\": {command}"))
+                .unwrap();
+            let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+            assert_eq!(
+                result,
+                ReadlineResult::Line(expected.as_bytes().to_vec()),
+                "{command} repeat={repeat}"
+            );
+            assert_eq!(
+                line.terminal().out.matches('\u{7}').count(),
+                usize::from(repeat) + 1,
+                "{command} repeat={repeat}"
+            );
+        }
     }
 }
 
 #[test]
 fn menu_complete_display_prefix_is_first_menu_choice() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"a".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions {
-            nospace: true,
-            ..Default::default()
-        },
-        candidates: vec![
-            CompletionCandidate::plain(b"alpha".to_vec()),
-            CompletionCandidate::plain(b"alpine".to_vec()),
-        ],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete\nset menu-complete-display-prefix on")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("alp".as_bytes().to_vec()));
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"a".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions {
-            nospace: true,
-            ..Default::default()
-        },
-        candidates: vec![
-            CompletionCandidate::plain(b"alpha".to_vec()),
-            CompletionCandidate::plain(b"alpine".to_vec()),
-        ],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": menu-complete\nset menu-complete-display-prefix on")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line("alpha".as_bytes().to_vec()));
+    for (presses, expected) in [(1, "alp"), (2, "alpha")] {
+        let mut events = vec![TerminalEvent::Bytes(b"a".to_vec())];
+        for _ in 0..presses {
+            events.push(TerminalEvent::Bytes(vec![0x0f]));
+        }
+        events.push(TerminalEvent::Bytes(b"\r".to_vec()));
+        let terminal = MemoryTerminal::with_events(events);
+        let mut hooks = OptionCompletion {
+            options: CompletionOptions {
+                nospace: true,
+                ..Default::default()
+            },
+            candidates: vec![
+                CompletionCandidate::plain(b"alpha".to_vec()),
+                CompletionCandidate::plain(b"alpine".to_vec()),
+            ],
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": menu-complete\nset menu-complete-display-prefix on")
+            .unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "presses={presses}"
+        );
+    }
 }
 
 #[test]
@@ -2891,33 +2746,28 @@ fn completion_dequotes_and_requotes_current_word() {
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"echo \"al".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OneCompletion;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line("echo \"alpha\" ".as_bytes().to_vec())
-    );
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"cat foo\\ bar".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OneCompletion;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line("cat foo\\ bar\\ baz ".as_bytes().to_vec())
-    );
+    for (keys, expected) in [
+        (b"echo \"al".as_slice(), b"echo \"alpha\" ".as_slice()),
+        (
+            b"cat foo\\ bar".as_slice(),
+            b"cat foo\\ bar\\ baz ".as_slice(),
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(keys.to_vec()),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut hooks = OneCompletion;
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": complete").unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.to_vec()),
+            "keys={keys:?}"
+        );
+    }
 }
 
 #[test]
@@ -3040,93 +2890,41 @@ fn filename_hook_candidates_honor_directory_marking() {
     let replacement = format!("{}/alpha-dir", dir.path().display()).into_bytes();
     let word = format!("{}/alp", dir.path().display());
 
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(word.as_bytes().to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions {
-            filenames: true,
-            ..Default::default()
-        },
-        candidates: vec![CompletionCandidate::plain(replacement.clone())],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line(format!("{}/alpha-dir/", dir.path().display()).into_bytes())
-    );
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(word.as_bytes().to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions {
-            filenames: true,
-            ..Default::default()
-        },
-        candidates: vec![CompletionCandidate::plain(replacement)],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete\nset mark-directories off")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line(format!("{}/alpha-dir", dir.path().display()).into_bytes())
-    );
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(word.as_bytes().to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions {
-            filenames: true,
-            suppress_append: true,
-            ..Default::default()
-        },
-        candidates: vec![CompletionCandidate::plain(
-            format!("{}/alpha-dir", dir.path().display()).into_bytes(),
-        )],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line(format!("{}/alpha-dir/", dir.path().display()).into_bytes())
-    );
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(word.as_bytes().to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions {
-            filenames: true,
-            append_character: Some(':'),
-            ..Default::default()
-        },
-        candidates: vec![CompletionCandidate::plain(
-            format!("{}/alpha-dir", dir.path().display()).into_bytes(),
-        )],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete\nset mark-directories off")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line(format!("{}/alpha-dir", dir.path().display()).into_bytes())
-    );
+    for (suppress_append, append_character, mark_directories_off, suffix) in [
+        (false, None, false, "/"),
+        (false, None, true, ""),
+        (true, None, false, "/"),
+        (false, Some(':'), true, ""),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(word.as_bytes().to_vec()),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut hooks = OptionCompletion {
+            options: CompletionOptions {
+                filenames: true,
+                suppress_append,
+                append_character,
+                ..Default::default()
+            },
+            candidates: vec![CompletionCandidate::plain(replacement.clone())],
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        let mut binding = "\"\\C-o\": complete".to_string();
+        if mark_directories_off {
+            binding.push_str("\nset mark-directories off");
+        }
+        line.load_inputrc_str(&binding).unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(
+                format!("{}/alpha-dir{suffix}", dir.path().display()).into_bytes()
+            ),
+            "suppress_append={suppress_append} append_character={append_character:?} mark_directories_off={mark_directories_off}"
+        );
+    }
 }
 
 fn run_application_filename_completion(
@@ -4057,33 +3855,24 @@ fn glob_complete_marks_directories_but_glob_expand_does_not() {
     std::fs::create_dir(dir.path().join("alpha-dir")).unwrap();
     let word = format!("{}/al*", dir.path().display());
 
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(word.as_bytes().to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": glob-complete-word")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line(format!("{}/alpha-dir/", dir.path().display()).into_bytes())
-    );
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(word.as_bytes().to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": glob-expand-word")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(
-        result,
-        ReadlineResult::Line(format!("{}/alpha-dir", dir.path().display()).into_bytes())
-    );
+    for (command, suffix) in [("glob-complete-word", "/"), ("glob-expand-word", "")] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(word.as_bytes().to_vec()),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str(&format!("\"\\C-o\": {command}"))
+            .unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(
+                format!("{}/alpha-dir{suffix}", dir.path().display()).into_bytes()
+            ),
+            "{command}"
+        );
+    }
 }
 
 #[test]
@@ -4638,12 +4427,12 @@ fn repeated_tab_uses_default_screen_size_when_terminal_reports_zero() {
 }
 
 #[test]
-fn complete_into_braces_prefix_quote_edit_stops_candidate_requoting() {
-    struct EditingBracedQuoteHook {
+fn insertion_quote_edit_in_first_quote_cancels_assembly() {
+    struct EditingQuoteHook {
         quote_calls: usize,
     }
 
-    impl Hooks for EditingBracedQuoteHook {
+    impl Hooks for EditingQuoteHook {
         fn complete(
             &mut self,
             _request: CompletionRequest,
@@ -4669,80 +4458,48 @@ fn complete_into_braces_prefix_quote_edit_stops_candidate_requoting() {
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"al".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = EditingBracedQuoteHook { quote_calls: 0 };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
-    assert_eq!(
-        hooks.quote_calls, 1,
-        "only the prefix requote may run after its edit cancels the insertion"
-    );
+    for (command, keys, message) in [
+        (
+            "\"\\C-o\": complete-into-braces",
+            [b"al".as_slice(), b"\x0f".as_slice(), b"\r".as_slice()].as_slice(),
+            "only the prefix requote may run after its edit cancels the insertion",
+        ),
+        (
+            "\"\\C-o\": insert-completions",
+            [b"al\x0f\r".as_slice()].as_slice(),
+            "a real edit must still stop the insert-completions assembly",
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(
+            keys.iter()
+                .map(|keys| TerminalEvent::Bytes(keys.to_vec()))
+                .collect(),
+        );
+        let mut hooks = EditingQuoteHook { quote_calls: 0 };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str(command).unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()), "{command:?}");
+        assert_eq!(hooks.quote_calls, 1, "{message}");
+    }
 }
 
 #[test]
-fn complete_into_braces_history_recall_identity_quote_keeps_candidates() {
-    struct IdentityBracedQuoteHook {
+fn insertion_quote_probe_decides_candidate_assembly() {
+    #[derive(Clone, Copy, Debug)]
+    enum Probe {
+        Identity,
+        Undo,
+        ForwardChar,
+        BackwardChar,
+    }
+
+    struct ProbedQuoteHook {
+        probe: Probe,
         quote_calls: usize,
     }
 
-    impl Hooks for IdentityBracedQuoteHook {
-        fn complete(
-            &mut self,
-            _request: CompletionRequest,
-            _editor: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: vec![
-                    CompletionCandidate::plain(b"alpha".to_vec()),
-                    CompletionCandidate::plain(b"alpine".to_vec()),
-                ],
-                ..CompletionResponse::default()
-            })
-        }
-
-        fn quote_completion(
-            &mut self,
-            _context: QuoteContext<'_>,
-            _editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<u8>> {
-            self.quote_calls += 1;
-            None
-        }
-    }
-
-    let mut history = History::new();
-    history.push_bytes(b"al".to_vec());
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x10]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = IdentityBracedQuoteHook { quote_calls: 0 };
-    let mut line = Editor::new(Config::default(), terminal, history);
-    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"alp{ha,ine} ".to_vec()));
-    assert_eq!(
-        hooks.quote_calls, 3,
-        "prefix plus one requote per candidate suffix"
-    );
-}
-
-#[test]
-fn complete_into_braces_noop_undo_in_prefix_quote_keeps_candidates() {
-    struct NoopUndoBracedQuoteHook {
-        quote_calls: usize,
-    }
-
-    impl Hooks for NoopUndoBracedQuoteHook {
+    impl Hooks for ProbedQuoteHook {
         fn complete(
             &mut self,
             _request: CompletionRequest,
@@ -4762,245 +4519,94 @@ fn complete_into_braces_noop_undo_in_prefix_quote_keeps_candidates() {
             _context: QuoteContext<'_>,
             editor: &mut HookEditor<'_>,
         ) -> Option<Vec<u8>> {
-            // History recall leaves the undo list empty, so this undo is a
-            // no-op: replay reports unedited and the assembly must continue.
+            // Every probe runs once against the recalled `al`: identity and
+            // no-op probes leave the replay unedited so the assembly
+            // continues, while an effective probe reports edited and stops it.
             if self.quote_calls == 0 {
-                editor.undo();
+                match self.probe {
+                    Probe::Identity => {}
+                    Probe::Undo => {
+                        // History recall leaves the undo list empty, so this undo is a
+                        // no-op: replay reports unedited and the assembly must continue.
+                        editor.undo();
+                    }
+                    Probe::ForwardChar => {
+                        // Point is already at the end of the recalled `al`, so this
+                        // forward motion changes neither bytes nor point: replay must
+                        // report unedited and the assembly must continue.
+                        assert!(editor.invoke_named_command("forward-char", 1));
+                    }
+                    Probe::BackwardChar => {
+                        // Point starts at the end of the recalled `al`, so moving back
+                        // one character is a real point change: replay must report
+                        // edited and stop the braced assembly.
+                        assert!(editor.invoke_named_command("backward-char", 1));
+                    }
+                }
             }
             self.quote_calls += 1;
             None
         }
     }
 
-    let mut history = History::new();
-    history.push_bytes(b"al".to_vec());
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x10]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = NoopUndoBracedQuoteHook { quote_calls: 0 };
-    let mut line = Editor::new(Config::default(), terminal, history);
-    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"alp{ha,ine} ".to_vec()));
-    assert_eq!(
-        hooks.quote_calls, 3,
-        "a no-op undo must not stop the braced assembly"
-    );
-}
-
-#[test]
-fn complete_into_braces_noop_invoked_forward_char_in_prefix_quote_keeps_candidates() {
-    struct NoopInvokedBracedQuoteHook {
-        quote_calls: usize,
+    for (command, probe, expected, calls, message) in [
+        (
+            "\"\\C-o\": complete-into-braces",
+            Probe::Identity,
+            b"alp{ha,ine} ".as_slice(),
+            3,
+            "prefix plus one requote per candidate suffix",
+        ),
+        (
+            "\"\\C-o\": complete-into-braces",
+            Probe::Undo,
+            b"alp{ha,ine} ".as_slice(),
+            3,
+            "a no-op undo must not stop the braced assembly",
+        ),
+        (
+            "\"\\C-o\": complete-into-braces",
+            Probe::ForwardChar,
+            b"alp{ha,ine} ".as_slice(),
+            3,
+            "a no-op invoked motion must not stop the braced assembly",
+        ),
+        (
+            "\"\\C-o\": complete-into-braces",
+            Probe::BackwardChar,
+            b"al".as_slice(),
+            1,
+            "an effective invoked motion must stop the braced assembly",
+        ),
+        (
+            "\"\\C-o\": insert-completions",
+            Probe::Undo,
+            b"alpha alpine ".as_slice(),
+            2,
+            "a no-op undo must not stop the insert-completions assembly",
+        ),
+    ] {
+        let mut history = History::new();
+        history.push_bytes(b"al".to_vec());
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(vec![0x10]),
+            TerminalEvent::Bytes(vec![0x0f]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut hooks = ProbedQuoteHook {
+            probe,
+            quote_calls: 0,
+        };
+        let mut line = Editor::new(Config::default(), terminal, history);
+        line.load_inputrc_str(command).unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.to_vec()),
+            "{command:?} {probe:?}"
+        );
+        assert_eq!(hooks.quote_calls, calls, "{message}");
     }
-
-    impl Hooks for NoopInvokedBracedQuoteHook {
-        fn complete(
-            &mut self,
-            _request: CompletionRequest,
-            _editor: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: vec![
-                    CompletionCandidate::plain(b"alpha".to_vec()),
-                    CompletionCandidate::plain(b"alpine".to_vec()),
-                ],
-                ..CompletionResponse::default()
-            })
-        }
-
-        fn quote_completion(
-            &mut self,
-            _context: QuoteContext<'_>,
-            editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<u8>> {
-            // Point is already at the end of the recalled `al`, so this
-            // forward motion changes neither bytes nor point: replay must
-            // report unedited and the assembly must continue.
-            if self.quote_calls == 0 {
-                assert!(editor.invoke_named_command("forward-char", 1));
-            }
-            self.quote_calls += 1;
-            None
-        }
-    }
-
-    let mut history = History::new();
-    history.push_bytes(b"al".to_vec());
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x10]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = NoopInvokedBracedQuoteHook { quote_calls: 0 };
-    let mut line = Editor::new(Config::default(), terminal, history);
-    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"alp{ha,ine} ".to_vec()));
-    assert_eq!(
-        hooks.quote_calls, 3,
-        "a no-op invoked motion must not stop the braced assembly"
-    );
-}
-
-#[test]
-fn complete_into_braces_effective_invoked_backward_char_in_prefix_quote_cancels() {
-    struct EffectiveInvokedBracedQuoteHook {
-        quote_calls: usize,
-    }
-
-    impl Hooks for EffectiveInvokedBracedQuoteHook {
-        fn complete(
-            &mut self,
-            _request: CompletionRequest,
-            _editor: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: vec![
-                    CompletionCandidate::plain(b"alpha".to_vec()),
-                    CompletionCandidate::plain(b"alpine".to_vec()),
-                ],
-                ..CompletionResponse::default()
-            })
-        }
-
-        fn quote_completion(
-            &mut self,
-            _context: QuoteContext<'_>,
-            editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<u8>> {
-            // Point starts at the end of the recalled `al`, so moving back
-            // one character is a real point change: replay must report
-            // edited and stop the braced assembly.
-            if self.quote_calls == 0 {
-                assert!(editor.invoke_named_command("backward-char", 1));
-            }
-            self.quote_calls += 1;
-            None
-        }
-    }
-
-    let mut history = History::new();
-    history.push_bytes(b"al".to_vec());
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x10]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = EffectiveInvokedBracedQuoteHook { quote_calls: 0 };
-    let mut line = Editor::new(Config::default(), terminal, history);
-    line.load_inputrc_str("\"\\C-o\": complete-into-braces")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"al".to_vec()));
-    assert_eq!(
-        hooks.quote_calls, 1,
-        "an effective invoked motion must stop the braced assembly"
-    );
-}
-
-#[test]
-fn insert_completions_noop_undo_in_first_quote_keeps_all_candidates() {
-    struct NoopUndoInsertQuoteHook {
-        quote_calls: usize,
-    }
-
-    impl Hooks for NoopUndoInsertQuoteHook {
-        fn complete(
-            &mut self,
-            _request: CompletionRequest,
-            _editor: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: vec![
-                    CompletionCandidate::plain(b"alpha".to_vec()),
-                    CompletionCandidate::plain(b"alpine".to_vec()),
-                ],
-                ..CompletionResponse::default()
-            })
-        }
-
-        fn quote_completion(
-            &mut self,
-            _context: QuoteContext<'_>,
-            editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<u8>> {
-            // History recall leaves the undo list empty, so this undo is a
-            // no-op: replay reports unedited and the assembly must continue.
-            if self.quote_calls == 0 {
-                editor.undo();
-            }
-            self.quote_calls += 1;
-            None
-        }
-    }
-
-    let mut history = History::new();
-    history.push_bytes(b"al".to_vec());
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x10]),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = NoopUndoInsertQuoteHook { quote_calls: 0 };
-    let mut line = Editor::new(Config::default(), terminal, history);
-    line.load_inputrc_str("\"\\C-o\": insert-completions")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"alpha alpine ".to_vec()));
-    assert_eq!(
-        hooks.quote_calls, 2,
-        "a no-op undo must not stop the insert-completions assembly"
-    );
-}
-
-#[test]
-fn insert_completions_real_edit_in_first_quote_cancels_insertion() {
-    struct EditingInsertQuoteHook {
-        quote_calls: usize,
-    }
-
-    impl Hooks for EditingInsertQuoteHook {
-        fn complete(
-            &mut self,
-            _request: CompletionRequest,
-            _editor: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: vec![
-                    CompletionCandidate::plain(b"alpha".to_vec()),
-                    CompletionCandidate::plain(b"alpine".to_vec()),
-                ],
-                ..CompletionResponse::default()
-            })
-        }
-
-        fn quote_completion(
-            &mut self,
-            _context: QuoteContext<'_>,
-            editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<u8>> {
-            self.quote_calls += 1;
-            editor.insert_text(b"!");
-            None
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"al\x0f\r".to_vec())]);
-    let mut hooks = EditingInsertQuoteHook { quote_calls: 0 };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": insert-completions")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"al!".to_vec()));
-    assert_eq!(
-        hooks.quote_calls, 1,
-        "a real edit must still stop the insert-completions assembly"
-    );
 }
 
 #[test]
@@ -7591,13 +7197,15 @@ fn sigint_after_completion_confirm_abort_follows_policy() {
 }
 
 #[test]
-fn completion_picker_sees_default_sorted_deduplicated_candidates() {
+fn completion_picker_orders_candidates_per_sort_options() {
     struct Picker {
         seen: Option<Vec<Vec<u8>>>,
         line: Option<Vec<u8>>,
         point: Option<usize>,
         word: Option<Vec<u8>>,
         completion_type: Option<CompletionType>,
+        nosort: bool,
+        preserve_duplicates: bool,
     }
 
     impl Hooks for Picker {
@@ -7611,6 +7219,11 @@ fn completion_picker_sees_default_sorted_deduplicated_candidates() {
                     .into_iter()
                     .map(|word| CompletionCandidate::plain(word.to_vec()))
                     .collect(),
+                options: CompletionOptions {
+                    nosort: self.nosort,
+                    preserve_duplicates: self.preserve_duplicates,
+                    ..CompletionOptions::default()
+                },
                 ..CompletionResponse::default()
             })
         }
@@ -7635,87 +7248,50 @@ fn completion_picker_sees_default_sorted_deduplicated_candidates() {
         }
     }
 
-    let mut hooks = Picker {
-        seen: None,
-        line: None,
-        point: None,
-        word: None,
-        completion_type: None,
-    };
-    // Single common-prefix insertion would otherwise hide the finalized order;
-    // returning `None` keeps the normal path while recording the context.
-    let input = b"cmd ";
-    assert_eq!(
-        complete_line(input, &mut hooks),
-        ReadlineResult::Line(b"cmd ".to_vec())
-    );
-    assert_eq!(
-        hooks.seen,
-        Some(vec![b"aaa".to_vec(), b"bbb".to_vec(), b"ccc".to_vec()])
-    );
-    assert_eq!(hooks.line.as_deref(), Some(b"cmd ".as_slice()));
-    assert_eq!(hooks.point, Some(4));
-    assert_eq!(hooks.word.as_deref(), Some(b"".as_slice()));
-    assert_eq!(hooks.completion_type, Some(CompletionType::Complete));
-}
-
-#[test]
-fn completion_picker_respects_unsorted_and_duplicate_options() {
-    struct Picker {
-        seen: Option<Vec<Vec<u8>>>,
+    for (nosort, preserve_duplicates, expected) in [
+        (
+            false,
+            false,
+            vec![b"aaa".to_vec(), b"bbb".to_vec(), b"ccc".to_vec()],
+        ),
+        (
+            true,
+            true,
+            vec![
+                b"ccc".to_vec(),
+                b"aaa".to_vec(),
+                b"bbb".to_vec(),
+                b"aaa".to_vec(),
+            ],
+        ),
+    ] {
+        let mut hooks = Picker {
+            seen: None,
+            line: None,
+            point: None,
+            word: None,
+            completion_type: None,
+            nosort,
+            preserve_duplicates,
+        };
+        // Single common-prefix insertion would otherwise hide the finalized order;
+        // returning `None` keeps the normal path while recording the context.
+        let input = b"cmd ";
+        assert_eq!(
+            complete_line(input, &mut hooks),
+            ReadlineResult::Line(input.to_vec()),
+            "nosort={nosort} preserve_duplicates={preserve_duplicates}"
+        );
+        assert_eq!(
+            hooks.seen,
+            Some(expected),
+            "nosort={nosort} preserve_duplicates={preserve_duplicates}"
+        );
+        assert_eq!(hooks.line.as_deref(), Some(b"cmd ".as_slice()));
+        assert_eq!(hooks.point, Some(4));
+        assert_eq!(hooks.word.as_deref(), Some(b"".as_slice()));
+        assert_eq!(hooks.completion_type, Some(CompletionType::Complete));
     }
-
-    impl Hooks for Picker {
-        fn complete(
-            &mut self,
-            _request: CompletionRequest,
-            _: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: [b"ccc".as_slice(), b"aaa", b"bbb", b"aaa"]
-                    .into_iter()
-                    .map(|word| CompletionCandidate::plain(word.to_vec()))
-                    .collect(),
-                options: CompletionOptions {
-                    nosort: true,
-                    preserve_duplicates: true,
-                    ..CompletionOptions::default()
-                },
-                ..CompletionResponse::default()
-            })
-        }
-
-        fn select_completion_candidate(
-            &mut self,
-            context: CompletionPickerContext<'_>,
-            _editor: &mut readline::HookEditor<'_>,
-        ) -> Option<usize> {
-            self.seen = Some(
-                context
-                    .candidates
-                    .iter()
-                    .map(|candidate| candidate.replacement_bytes().to_vec())
-                    .collect(),
-            );
-            None
-        }
-    }
-
-    let mut hooks = Picker { seen: None };
-    let input = b"cmd ";
-    assert_eq!(
-        complete_line(input, &mut hooks),
-        ReadlineResult::Line(input.to_vec())
-    );
-    assert_eq!(
-        hooks.seen,
-        Some(vec![
-            b"ccc".to_vec(),
-            b"aaa".to_vec(),
-            b"bbb".to_vec(),
-            b"aaa".to_vec()
-        ])
-    );
 }
 
 #[test]

@@ -893,80 +893,45 @@ fn history_search_pos_preserves_in_range_cursor_for_pinned_cases() {
 }
 
 #[test]
-fn history_search_pos_matches_beginning_and_end_boundaries() {
-    // GNU Readline 8.3 histsearch.c starts at the requested position: position
-    // zero is searchable in both directions; one-past-end searches the newest
-    // entry backward and has no forward entries. history_search_pos restores
-    // the caller's cursor after either result.
+fn history_search_pos_matches_boundaries_and_falls_back_to_cursor() {
+    // GNU Readline 8.3 histsearch.c starts at the requested position, including
+    // both endpoints. A failed set-position leaves the search at the caller's
+    // cursor, which positional searches restore after either result.
+    use HistoryDirection::{Next, Previous};
+
     let mut h = History::new();
     h.push("needle first");
     h.push("middle");
     h.push("needle last");
-    h.set_pos(1);
 
-    assert_eq!(
-        h.history_search_pos("needle", HistoryDirection::Previous, 0)
-            .map(|found| found.entry_index),
-        Some(0)
-    );
-    assert_eq!(
-        h.history_search_pos("needle", HistoryDirection::Next, 0)
-            .map(|found| found.entry_index),
-        Some(0)
-    );
-    assert_eq!(
-        h.history_search_pos("needle", HistoryDirection::Previous, 3)
-            .map(|found| found.entry_index),
-        Some(2)
-    );
-    assert!(
-        h.history_search_pos("needle", HistoryDirection::Next, 3)
-            .is_none()
-    );
-    assert_eq!(
-        h.where_history(),
-        1,
-        "positional search must not move the cursor"
-    );
-}
-
-#[test]
-fn history_search_pos_beyond_end_falls_back_to_cursor() {
-    // GNU History's `history_search_pos` ignores a failed `history_set_pos`,
-    // leaving the search anchored at the pre-existing cursor.
-    let mut h = History::new();
-    h.push("needle first");
-    h.push("middle");
-    h.push("needle last");
-    h.set_pos(1);
-
-    assert_eq!(
-        h.history_search_pos("needle", HistoryDirection::Previous, 99)
-            .map(|found| found.entry_index),
-        Some(0)
-    );
-    assert_eq!(
-        h.history_search_pos("needle", HistoryDirection::Next, 99)
-            .map(|found| found.entry_index),
-        Some(2)
-    );
-    assert!(
-        h.history_search_pos("missing", HistoryDirection::Next, usize::MAX)
-            .is_none()
-    );
-    assert_eq!(h.where_history(), 1);
-
-    h.set_pos(3);
-    assert_eq!(
-        h.history_search_pos("needle", HistoryDirection::Previous, 99)
-            .map(|found| found.entry_index),
-        Some(2)
-    );
-    assert!(
-        h.history_search_pos("needle", HistoryDirection::Next, 99)
-            .is_none()
-    );
-    assert_eq!(h.where_history(), 3);
+    let cases = [
+        ("zero-prev", 1, "needle", Previous, 0, Some(0)),
+        ("zero-next", 1, "needle", Next, 0, Some(0)),
+        ("end-prev", 1, "needle", Previous, 3, Some(2)),
+        ("end-next", 1, "needle", Next, 3, None),
+        ("invalid-prev-middle", 1, "needle", Previous, 99, Some(0)),
+        ("invalid-next-middle", 1, "needle", Next, 99, Some(2)),
+        (
+            "missing-invalid-position",
+            1,
+            "missing",
+            Next,
+            usize::MAX,
+            None,
+        ),
+        ("invalid-prev-end", 3, "needle", Previous, 99, Some(2)),
+        ("invalid-next-end", 3, "needle", Next, 99, None),
+    ];
+    for (name, cursor, needle, direction, position, expected) in cases {
+        h.set_pos(cursor);
+        assert_eq!(
+            h.history_search_pos(needle, direction, position)
+                .map(|found| found.entry_index),
+            expected,
+            "{name}: result"
+        );
+        assert_eq!(h.where_history(), cursor, "{name}: cursor");
+    }
 }
 
 #[test]

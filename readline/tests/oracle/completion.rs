@@ -3715,8 +3715,8 @@ struct BatchedCase {
     expected: Vec<u8>,
 }
 
-// Reuse PTY sessions only for cases sharing inputrc, environment, candidates,
-// and Bash setup. Each edit keeps its own exact-byte expectation.
+// Reuse PTY sessions for cases sharing inputrc, environment, and Bash setup;
+// typed paths may isolate candidate directories. Each edit keeps its exact-byte expectation.
 #[cfg(unix)]
 fn assert_batched_completion_cases(
     cwd: &std::path::Path,
@@ -3727,8 +3727,7 @@ fn assert_batched_completion_cases(
 ) {
     assert!(!cases.is_empty(), "empty completion batch");
     let batch_len = cases.len();
-    // One inputrc file per group; it matches none of the fixture
-    // prefixes, so every case sees the same completion candidates.
+    // Keep the group inputrc outside all case-specific fixture directories.
     fs::write(cwd.join("inputrc"), inputrc).expect("write inputrc");
     let mut bash_script = String::from("set +H;");
     if !bash_setup.is_empty() {
@@ -5024,80 +5023,73 @@ struct SuffixRow {
     ignore_case: Option<&'static str>,
 }
 
-// Run one multi-candidate suffix row on both shells and require each
-// line buffer to equal the row expectation for its skip setting.
-// `name` keeps per-row failure identity for the grouped cases.
+// Batch rows only when their candidate files and Readline settings agree.
+// Each group keeps a separate cwd so completion candidates cannot cross-talk.
 #[cfg(unix)]
-fn assert_escaped_quoted_suffix_row(row: &SuffixRow) {
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
-    let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
-    fs::create_dir(&home).expect("create fixture HOME");
-    for fixture in row.fixtures {
-        fs::write(cwd.join(fixture), b"").expect("write fixture file");
+fn assert_escaped_quoted_suffix_rows(rows: &[SuffixRow]) {
+    let mut groups: Vec<(Option<&'static str>, [&'static str; 2], Vec<&SuffixRow>)> = Vec::new();
+    for row in rows {
+        if let Some((_, _, grouped_rows)) = groups.iter_mut().find(|(ignore_case, fixtures, _)| {
+            *ignore_case == row.ignore_case && *fixtures == row.fixtures
+        }) {
+            grouped_rows.push(row);
+        } else {
+            groups.push((row.ignore_case, row.fixtures, vec![row]));
+        }
     }
+
+    let root = tempfile::tempdir().expect("temp completion root");
+    let home = root.path().join("home");
+    fs::create_dir(&home).expect("create fixture HOME");
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
 
-    for command in ["complete", "complete-filename"] {
-        for skip_completed_text in ["off", "on"] {
-            let expected = if skip_completed_text == "off" {
-                row.expected_off
-            } else {
-                row.expected_on
-            };
-            let inputrc = match row.ignore_case {
-                Some(ignore_case) => format!(
-                    "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off",
-                ),
-                None => format!(
-                    "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off",
-                ),
-            };
-            let mut bash_keys = row.typed.clone();
-            let mut sushline_keys = bash_keys.clone();
-            for _ in 0..row.left {
-                bash_keys.push(0x02);
-                sushline_keys.push(0x02);
+    for (group_index, (ignore_case, fixtures, grouped_rows)) in groups.into_iter().enumerate() {
+        let cwd = root.path().join(format!("group{group_index:02}"));
+        fs::create_dir(&cwd).expect("create fixture cwd");
+        for fixture in fixtures {
+            fs::write(cwd.join(fixture), b"").expect("write fixture file");
+        }
+
+        for command in ["complete", "complete-filename"] {
+            for skip_completed_text in ["off", "on"] {
+                let cases = grouped_rows
+                    .iter()
+                    .map(|row| {
+                        let expected = if skip_completed_text == "off" {
+                            row.expected_off
+                        } else {
+                            row.expected_on
+                        };
+                        let mut bash_keys = row.typed.clone();
+                        let mut sushline_keys = bash_keys.clone();
+                        for _ in 0..row.left {
+                            bash_keys.push(0x02);
+                            sushline_keys.push(0x02);
+                        }
+                        bash_keys.extend_from_slice(&[0x0f, row.marker]);
+                        bash_keys.extend_from_slice(b"\x07\r");
+                        sushline_keys.extend_from_slice(&[0x0f, row.marker]);
+                        sushline_keys.push(b'\r');
+                        BatchedCase {
+                            context: format!(
+                                "{} {command}, skip-completed-text={skip_completed_text}",
+                                row.name
+                            ),
+                            bash_keys,
+                            sushline_keys,
+                            expected: expected.to_vec(),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let ignore_case_setting = ignore_case
+                    .map(|value| format!("set completion-ignore-case {value}\n"))
+                    .unwrap_or_default();
+                let inputrc = format!(
+                    "\"\\C-o\": {command}\n{ignore_case_setting}set skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
+                );
+                assert_batched_completion_cases(&cwd, &inputrc, &env, "", &cases);
             }
-            bash_keys.extend_from_slice(&[0x0f, row.marker]);
-            bash_keys.extend_from_slice(b"\x07\r");
-            sushline_keys.extend_from_slice(&[0x0f, row.marker]);
-            sushline_keys.extend_from_slice(b"\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
-            assert!(
-                bash_hex_remainder.is_empty(),
-                "odd Bash hex marker for {}",
-                row.name
-            );
-            let bash_bytes = bash_hex_pairs
-                .iter()
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line hex");
-            let context = format!(
-                "{} {command}, skip-completed-text={skip_completed_text}",
-                row.name
-            );
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}; {bash:?}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes for {context}; {sushline:?}"
-            );
         }
     }
 }
@@ -5379,9 +5371,7 @@ fn multi_candidate_escaped_quoted_suffix_matches_bash_5_3() {
             ignore_case: None,
         },
     ];
-    for row in &rows {
-        assert_escaped_quoted_suffix_row(row);
-    }
+    assert_escaped_quoted_suffix_rows(&rows);
 }
 
 #[cfg(unix)]

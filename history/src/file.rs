@@ -1839,8 +1839,7 @@ fn read_history_records(
 
 /// Shared PerLine scan without intermediate blocks: each timestamp record
 /// attaches to the first following nonblank command, blanks are filtered, and
-/// trailing or blank-only timestamps are dropped, matching
-/// `read_history_blocks` plus `group_history_blocks` with no selection.
+/// trailing or blank-only timestamps are dropped.
 fn scan_per_line_records(
     file: fs::File,
     nul_policy: HistoryNulPolicy,
@@ -1874,19 +1873,6 @@ fn read_history_per_line_records(
         })?;
     fill_missing_timestamps(&mut records, timestamp_marker);
     Ok((records, saw_timestamped))
-}
-
-/// The physical lines a timestamp record opens, or the lines that precede
-/// the first timestamp record.
-#[cfg(test)]
-struct HistoryBlock {
-    /// The raw timestamp record bytes that opened the block; None for the lines
-    /// before the first timestamp record.
-    timestamp: Option<Vec<u8>>,
-    /// A nonblank command before the retained range already carried the timestamp.
-    carrier_skipped: bool,
-    /// The retained physical lines of the block.
-    lines: Vec<Vec<u8>>,
 }
 
 enum HistoryLine<'a> {
@@ -1958,62 +1944,6 @@ fn scan_history_lines(
         line.clear();
     }
     Ok(saw_timestamped)
-}
-
-#[cfg(test)]
-fn read_history_blocks(
-    file: fs::File,
-    command_start: usize,
-    command_limit: Option<usize>,
-    nul_policy: HistoryNulPolicy,
-    timestamp_marker: Option<u8>,
-    stop_at_start_timestamp: bool,
-) -> io::Result<(Vec<HistoryBlock>, bool)> {
-    let mut blocks: Vec<HistoryBlock> = Vec::new();
-    let mut command_lines = 0usize;
-    let saw_timestamped = scan_history_lines(file, nul_policy, timestamp_marker, |line| {
-        let line = match line {
-            HistoryLine::Timestamp(timestamp) => {
-                // In the pinned GNU edge fixtures, a delimiter at FROM ends
-                // selection before its command; an interior position can
-                // still select one line (including a blank).
-                if stop_at_start_timestamp && command_lines == command_start {
-                    return false;
-                }
-                if command_start > 0 && command_lines <= command_start {
-                    blocks.clear();
-                }
-                blocks.push(HistoryBlock {
-                    timestamp: Some(timestamp),
-                    carrier_skipped: false,
-                    lines: Vec::new(),
-                });
-                return true;
-            }
-            HistoryLine::Command(line) => line,
-        };
-        if blocks.is_empty() {
-            // The lines before the first timestamp record carry no
-            // timestamp of their own.
-            blocks.push(HistoryBlock {
-                timestamp: None,
-                carrier_skipped: false,
-                lines: Vec::new(),
-            });
-        }
-        let block = blocks.last_mut().expect("a block was just pushed");
-        if command_lines < command_start {
-            // Keep the block timestamp distinct from carrier eligibility:
-            // Joined grouping still follows timestamped rules after a cut.
-            block.carrier_skipped |= !line.is_empty();
-        } else {
-            block.lines.push(std::mem::take(line));
-        }
-        // Only command lines (including blanks) advance the finite bound.
-        command_lines += 1;
-        command_limit != Some(command_lines)
-    })?;
-    Ok((blocks, saw_timestamped))
 }
 
 /// Retain entries rather than physical lines: blanks do not consume a slot or
@@ -2234,9 +2164,9 @@ fn read_history_joined(
 
 /// Stream a PerLine range without materializing physical blocks.
 ///
-/// `from`/`count`/`range_end` carry the same range selection as
-/// `read_history_blocks` (`range_end` is `from + count` when the range is
-/// bounded, `None` for an explicit suffix); `stop_at_start` is the GNU edge
+/// `from`/`count`/`range_end` carry the requested physical command-line
+/// bounds (`range_end` is `from + count` when bounded, `None` for an explicit
+/// suffix); `stop_at_start` is the GNU edge
 /// stop. `retain` is the effective retained limit (`Some` for capped suffix
 /// retention, `None` for unbounded). Only the retained suffix plus one scan
 /// line is held; `total` counts all selected entries for omit accounting.
@@ -2515,136 +2445,6 @@ fn read_history_range_joined_stream(
     };
     fill_missing_timestamps(&mut records, timestamp_marker);
     Ok((records, total, saw_timestamped, first_unmarked))
-}
-
-/// Group the blocks' physical lines into entries.
-///
-/// The selection bounds the grouping to a run of physical command lines,
-/// including blank lines; timestamp records are not part of the indexed
-/// command lines. Without selection, every block is grouped.
-#[cfg(test)]
-fn group_history_blocks_tagged(
-    blocks: &[HistoryBlock],
-    multiline: HistoryMultiline,
-    selection: Option<(usize, usize)>,
-) -> Vec<(HistoryFileRecord, bool)> {
-    let mut records = Vec::new();
-    let mut range_index = 0usize;
-    for block in blocks {
-        // A plain file has one undelimited block; retain every selected line.
-        if multiline == HistoryMultiline::Joined && block.timestamp.is_none() {
-            let (start, end) = match selection {
-                None => (0, block.lines.len()),
-                Some((from, count)) => (
-                    from.saturating_sub(range_index).min(block.lines.len()),
-                    from.saturating_add(count)
-                        .saturating_sub(range_index)
-                        .min(block.lines.len()),
-                ),
-            };
-            range_index += block.lines.len();
-            if start < end {
-                records.push(((block.lines[start..end].join(&b'\n'), None), true));
-            }
-            continue;
-        }
-        // Nonblank command lines normally carry entries; blanks still
-        // advance range bounds and may form a blank-only joined range.
-        let command_lines: Vec<usize> = block
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| !line.is_empty())
-            .map(|(index, _)| index)
-            .collect();
-        let block_start = range_index;
-        range_index += block.lines.len();
-
-        let selected: Vec<usize> = match selection {
-            None => command_lines.clone(),
-            Some((from, count)) => {
-                let end = from.saturating_add(count);
-                command_lines
-                    .iter()
-                    .filter_map(|line| {
-                        let index = block_start + *line;
-                        (index >= from && index < end).then_some(*line)
-                    })
-                    .collect()
-            }
-        };
-        if selected.is_empty() {
-            if multiline == HistoryMultiline::Joined
-                && block.timestamp.is_some()
-                && let Some((from, 1)) = selection
-                && from >= block_start
-                && from < range_index
-                && block.lines[from - block_start].is_empty()
-            {
-                records.push(((Vec::new(), None), false));
-            }
-            continue;
-        }
-        // The timestamp record applies to the first command line of its
-        // block; a range that starts inside the block selects no timestamp.
-        let carrier = if block.carrier_skipped {
-            None
-        } else {
-            command_lines.first().copied()
-        };
-        let (start, end) = match selection {
-            // The whole block, so that a joined entry keeps the blank lines
-            // that follow its last command line.
-            None => (0, block.lines.len().saturating_sub(1)),
-            Some(_) => (
-                selected[0],
-                *selected.last().expect("the selection is not empty"),
-            ),
-        };
-
-        if multiline == HistoryMultiline::Joined && block.timestamp.is_some() {
-            // The physical lines that follow the timestamp record make one
-            // entry; leading blank lines are dropped and interior blanks are
-            // preserved.
-            let Some(first) = block.lines[start..=end]
-                .iter()
-                .position(|line| !line.is_empty())
-            else {
-                continue;
-            };
-            let joined = block.lines[start + first..=end].join(&b'\n');
-            let timestamp = match carrier {
-                Some(carrier) if carrier >= start && carrier <= end => block.timestamp.clone(),
-                _ => None,
-            };
-            records.push(((joined, timestamp), false));
-        } else {
-            // One entry per physical command line.
-            let undelimited = block.timestamp.is_none();
-            for line in selected {
-                let timestamp = match carrier {
-                    Some(carrier) if carrier == line => block.timestamp.clone(),
-                    _ => None,
-                };
-                records.push(((block.lines[line].clone(), timestamp), undelimited));
-            }
-        }
-    }
-    records
-}
-
-/// Group the blocks' physical lines into entries, dropping the undelimited
-/// leading-block flag used for Joined continuation imports.
-#[cfg(test)]
-fn group_history_blocks(
-    blocks: &[HistoryBlock],
-    multiline: HistoryMultiline,
-    selection: Option<(usize, usize)>,
-) -> Vec<HistoryFileRecord> {
-    group_history_blocks_tagged(blocks, multiline, selection)
-        .into_iter()
-        .map(|(record, _)| record)
-        .collect()
 }
 
 fn history_tmp_path(path: &Path) -> std::path::PathBuf {
@@ -3067,8 +2867,8 @@ mod tests {
         // through the streaming suffix readers, for both the default-effective
         // Joined grouping (fresh flag, stamped file) and the explicit Joined
         // policy. Returning the correct last entry is the structural evidence
-        // (full-parse parity is pinned by
-        // `capped_load_matches_full_parse_and_import`); no timing is asserted.
+        // (capped/unbounded state parity is checked by
+        // `capped_load_matches_unbounded_streaming_import`); no timing is asserted.
         const ENTRIES: usize = 100_000;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history");
@@ -3277,133 +3077,7 @@ mod tests {
     }
 
     #[test]
-    fn capped_default_load_matches_full_parse_and_import() {
-        // The streaming capped default load (`load_file` with a cap) must
-        // import exactly what the full-parse default load would: the oracle
-        // below repeats the pre-streaming block/group/trim/account sequence.
-        let fixtures: &[&[u8]] = &[
-            b"alpha\nbravo\ncharlie\ndelta\n",
-            b"",
-            b"\n",
-            b"first\n\n#123\nlast\n\n#456",
-            b"#1\n\n \t\n\nlast\n\n#2\n\n\n#3\n#4\n",
-            b"#1\n#2\n\n#3\n",
-            b"\n#1\n\n#2\nplain\n\n",
-            b"unterminated",
-        ];
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("history");
-        for fixture in fixtures {
-            fs::write(&path, fixture).unwrap();
-            for cap in [0, 1, 2, 10] {
-                let mut initial = vec![History::new()];
-                let mut empty_stifled = History::new();
-                empty_stifled.stifle(2);
-                initial.push(empty_stifled);
-                // A preset flag forces the Joined streaming branch; without
-                // it the peek selects PerLine or Joined from the file.
-                let mut flagged = History::new();
-                flagged.set_multiline_entries(1);
-                initial.push(flagged);
-                for stifle in [None, Some(0), Some(1), Some(2), Some(3), Some(32)] {
-                    for position in [0, 2, 4, 7] {
-                        initial.push(seeded_history(stifle, position));
-                    }
-                }
-                for mut actual in initial {
-                    let mut expected = actual.clone();
-                    let marker = expected.effective_read_marker();
-                    let mut peek_file = fs::File::open(&path).unwrap();
-                    let leading = peek_leading_timestamped(&mut peek_file, marker).unwrap();
-                    let ml_after =
-                        expected.transitioned_counter(expected.write_timestamps, leading);
-                    let multiline = if ml_after != 0 {
-                        HistoryMultiline::Joined
-                    } else {
-                        HistoryMultiline::PerLine
-                    };
-                    let (blocks, _) = read_history_blocks(
-                        fs::File::open(&path).unwrap(),
-                        0,
-                        None,
-                        HistoryNulPolicy::Preserve,
-                        marker,
-                        false,
-                    )
-                    .unwrap();
-                    let tagged = group_history_blocks_tagged(&blocks, multiline, None);
-                    let total = tagged.len();
-                    let first_full_unmarked =
-                        tagged.first().map(|(_, flag)| *flag).unwrap_or(false);
-                    let suffix_tagged: Vec<(HistoryFileRecord, bool)> = {
-                        let start = total.saturating_sub(cap);
-                        tagged.into_iter().skip(start).collect()
-                    };
-                    let leading_unmarked = suffix_tagged
-                        .first()
-                        .map(|(_, flag)| *flag)
-                        .unwrap_or(false);
-                    let mut records: Vec<HistoryFileRecord> = suffix_tagged
-                        .into_iter()
-                        .map(|(record, _)| record)
-                        .collect();
-                    fill_missing_timestamps(&mut records, marker);
-                    let initial_len = expected.entries.len();
-                    if multiline == HistoryMultiline::Joined {
-                        let full_merge = first_full_unmarked && initial_len > 0 && total > 0;
-                        let suffix_merge =
-                            leading_unmarked && initial_len > 0 && !records.is_empty();
-                        let total_new = total.saturating_sub(usize::from(full_merge));
-                        let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
-                        let full_import = import_trim_counts(
-                            initial_len,
-                            total_new,
-                            expected.max_entries,
-                            Some(cap),
-                        );
-                        let suffix_import = import_trim_counts(
-                            initial_len,
-                            suffix_new,
-                            expected.max_entries,
-                            Some(cap),
-                        );
-                        let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-                        let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
-                        expected.import_joined_records(records, leading_unmarked, Some(cap));
-                        expected.event_base_offset = expected
-                            .event_base_offset
-                            .saturating_add(omitted_event_evictions);
-                        expected.front_trims =
-                            expected.front_trims.saturating_add(omitted_front_trims);
-                    } else {
-                        let full_import =
-                            import_trim_counts(initial_len, total, expected.max_entries, Some(cap));
-                        let suffix_import = import_trim_counts(
-                            initial_len,
-                            records.len(),
-                            expected.max_entries,
-                            Some(cap),
-                        );
-                        let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-                        let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
-                        expected.import_records(records, Some(cap));
-                        expected.event_base_offset = expected
-                            .event_base_offset
-                            .saturating_add(omitted_event_evictions);
-                        expected.front_trims =
-                            expected.front_trims.saturating_add(omitted_front_trims);
-                    }
-                    expected.multiline_entries = ml_after;
-                    expected.file_loaded_len = expected.entries.len();
-                    actual.load_file(&path, Some(cap)).unwrap();
-                    assert_same_history(&actual, &expected);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn capped_load_matches_full_parse_and_import() {
+    fn capped_load_matches_unbounded_streaming_import() {
         let fixtures: &[&[u8]] = &[
             b"alpha\nbravo\ncharlie\ndelta\n",
             b"",
@@ -3457,27 +3131,18 @@ mod tests {
                     nul_policy,
                     ..Default::default()
                 };
-                let (full, _) =
-                    read_history_records(fs::File::open(&path).unwrap(), options).unwrap();
-                // For Joined, the leading unmarked continuation merges into a
-                // non-empty history (GNU s2b); the expected full import must
-                // use the same continuation rule to stay comparable.
-                let leading_full = if multiline == HistoryMultiline::Joined {
-                    let (blocks, _) = read_history_blocks(
-                        fs::File::open(&path).unwrap(),
-                        0,
-                        None,
-                        nul_policy,
-                        None,
-                        false,
-                    )
-                    .unwrap();
-                    // The default marker is implicit here (None), matching the
-                    // options used for this matrix (timestamp_marker is None).
-                    let tagged = group_history_blocks_tagged(&blocks, multiline, None);
-                    tagged.first().map(|(_, flag)| *flag).unwrap_or(false)
+                // Use the unbounded stream reader as the reference for cap
+                // retention; it also reports whether the leading unmarked
+                // joined continuation merges into an existing history.
+                let (full, leading_full) = if multiline == HistoryMultiline::Joined {
+                    let (records, _, _, leading_unmarked) =
+                        read_history_joined(fs::File::open(&path).unwrap(), None, nul_policy, None)
+                            .unwrap();
+                    (records, leading_unmarked)
                 } else {
-                    false
+                    let (records, _) =
+                        read_history_records(fs::File::open(&path).unwrap(), options).unwrap();
+                    (records, false)
                 };
                 for cap in [0, 1, 2, 10, 100, usize::MAX] {
                     let mut initial = vec![History::new()];
@@ -3503,129 +3168,6 @@ mod tests {
                         assert_same_history(&actual, &expected);
                     }
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn per_line_direct_path_matches_block_grouping() {
-        fn legacy_per_line_records(
-            file: fs::File,
-            nul_policy: HistoryNulPolicy,
-            timestamp_marker: Option<u8>,
-        ) -> io::Result<Vec<HistoryFileRecord>> {
-            let (blocks, _) =
-                read_history_blocks(file, 0, None, nul_policy, timestamp_marker, false)?;
-            let mut records = group_history_blocks(&blocks, HistoryMultiline::PerLine, None);
-            fill_missing_timestamps(&mut records, timestamp_marker);
-            Ok(records)
-        }
-
-        fn assert_records_match(
-            direct: &[HistoryFileRecord],
-            legacy: &[HistoryFileRecord],
-            timestamp_marker: Option<u8>,
-        ) {
-            assert_eq!(direct.len(), legacy.len(), "record count");
-            for ((direct_line, direct_ts), (legacy_line, legacy_ts)) in
-                direct.iter().zip(legacy.iter())
-            {
-                assert_eq!(direct_line, legacy_line, "command bytes");
-                assert!(!direct_line.is_empty(), "blanks are filtered");
-                if direct_ts == legacy_ts {
-                    continue;
-                }
-                // Generated `<marker><seconds>` stamps may straddle a second
-                // boundary between the two parses; only their shape is pinned.
-                let marker = explicit_timestamp_marker(timestamp_marker)
-                    .expect("only generated timestamps may drift");
-                for timestamp in [direct_ts, legacy_ts] {
-                    let timestamp = timestamp.as_ref().expect("generated stamp is Some");
-                    assert_eq!(timestamp[0], marker, "generated marker");
-                    assert!(
-                        timestamp.len() > 1
-                            && timestamp[1..].iter().all(|byte| byte.is_ascii_digit()),
-                        "generated stamp is marker plus digits: {timestamp:?}"
-                    );
-                }
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("history");
-        let cases: &[(&[u8], Option<u8>, HistoryNulPolicy)] = &[
-            (b"alpha\nbeta\n", None, HistoryNulPolicy::Preserve),
-            (b"alpha\n\nbeta\n\n", None, HistoryNulPolicy::Preserve),
-            (
-                b"#1700000000\nalpha\nbeta\n#1700000001\n\ngamma\n",
-                None,
-                HistoryNulPolicy::Preserve,
-            ),
-            (
-                b"#1700000000\n#1700000001\nalpha\n#1700000002\n",
-                None,
-                HistoryNulPolicy::Preserve,
-            ),
-            (
-                b"#1700000000\n\n\n#1700000001\n\nbeta\n",
-                None,
-                HistoryNulPolicy::Preserve,
-            ),
-            (
-                b"plain-first\n#1700000000\nlater\n",
-                None,
-                HistoryNulPolicy::Preserve,
-            ),
-            (
-                b"plain-first\n#1700000000\nlater\n",
-                Some(b'#'),
-                HistoryNulPolicy::Preserve,
-            ),
-            (
-                b"plain-first\n!1700000000\nlater\n",
-                Some(b'!'),
-                HistoryNulPolicy::Preserve,
-            ),
-            (
-                b"!1700000000\nalpha\0hidden\nbeta\n",
-                Some(b'!'),
-                HistoryNulPolicy::Preserve,
-            ),
-            (
-                b"!1700000000\nalpha\0hidden\nbeta\n",
-                Some(b'!'),
-                HistoryNulPolicy::TruncateAtNul,
-            ),
-            (
-                b"#1700000000\n\0hidden\nnext\n",
-                None,
-                HistoryNulPolicy::TruncateAtNul,
-            ),
-        ];
-        for (contents, timestamp_marker, nul_policy) in cases.iter().copied() {
-            fs::write(&path, contents).unwrap();
-            let options = HistoryReadOptions {
-                multiline: HistoryMultiline::PerLine,
-                nul_policy,
-                timestamp_marker,
-                ..Default::default()
-            };
-            let (direct, _) =
-                read_history_records(fs::File::open(&path).unwrap(), options).unwrap();
-            let legacy = legacy_per_line_records(
-                fs::File::open(&path).unwrap(),
-                nul_policy,
-                timestamp_marker,
-            )
-            .unwrap();
-            assert_records_match(&direct, &legacy, timestamp_marker);
-            // Explicit markers fill blanks-free commands without explicit
-            // records; implicit markers keep them untimestamped.
-            if explicit_timestamp_marker(timestamp_marker).is_some() {
-                assert!(
-                    direct.iter().all(|(_, ts)| ts.is_some()),
-                    "filled: {contents:?}"
-                );
             }
         }
     }

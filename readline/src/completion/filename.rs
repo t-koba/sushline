@@ -2063,41 +2063,65 @@ impl GlobUnit for u8 {
 }
 
 fn glob_match_units<T: GlobUnit>(pattern: &[T], value: &[T]) -> bool {
-    match (pattern.split_first(), value.split_first()) {
-        (None, None) => true,
-        (None, Some(_)) => false,
-        (Some((&pattern_unit, rest)), Some((&value_unit, value_rest)))
-            if pattern_unit == T::ESCAPE =>
-        {
-            if let Some((&escaped, pattern_rest)) = rest.split_first() {
-                escaped == value_unit && glob_match_units(pattern_rest, value_rest)
+    // Extend only the latest `*` on a mismatch instead of branching across
+    // every possible split of multiple stars.
+    let (mut pattern_index, mut value_index) = (0, 0);
+    let mut last_star = None;
+
+    while value_index < value.len() {
+        if pattern.get(pattern_index) == Some(&T::STAR) {
+            pattern_index += 1;
+            while pattern.get(pattern_index) == Some(&T::STAR) {
+                pattern_index += 1;
+            }
+            last_star = Some((pattern_index, value_index));
+            continue;
+        }
+
+        if pattern_index < pattern.len() {
+            let unit = pattern[pattern_index];
+            let (matches, next_pattern_index) = if unit == T::ESCAPE {
+                match pattern.get(pattern_index + 1) {
+                    Some(&escaped) => (escaped == value[value_index], pattern_index + 2),
+                    None => (value[value_index] == T::ESCAPE, pattern_index + 1),
+                }
+            } else if unit == T::ANY {
+                (true, pattern_index + 1)
+            } else if unit == T::OPEN_CLASS {
+                let after_open = &pattern[pattern_index + 1..];
+                if let Some((class_matches, after_class)) =
+                    T::match_class(after_open, value[value_index])
+                {
+                    let consumed = after_open.len() - after_class.len();
+                    (class_matches, pattern_index + 1 + consumed)
+                } else {
+                    (value[value_index] == T::OPEN_CLASS, pattern_index + 1)
+                }
             } else {
-                value_unit == T::ESCAPE && glob_match_units(rest, value_rest)
+                (unit == value[value_index], pattern_index + 1)
+            };
+            if matches {
+                pattern_index = next_pattern_index;
+                value_index += 1;
+                continue;
             }
         }
-        (Some((&pattern_unit, rest)), _) if pattern_unit == T::STAR => {
-            glob_match_units(rest, value)
-                || (!value.is_empty() && glob_match_units(pattern, &value[1..]))
-        }
-        (Some((&pattern_unit, rest)), Some((_, value_rest))) if pattern_unit == T::ANY => {
-            glob_match_units(rest, value_rest)
-        }
-        (Some((&pattern_unit, rest)), Some((&value_unit, value_rest)))
-            if pattern_unit == T::OPEN_CLASS =>
+
+        if let Some((star_pattern_index, star_value_index)) = last_star
+            && star_value_index < value.len()
         {
-            if let Some((matched, after_class)) = T::match_class(rest, value_unit) {
-                matched && glob_match_units(after_class, value_rest)
-            } else {
-                value_unit == T::OPEN_CLASS && glob_match_units(rest, value_rest)
-            }
+            value_index = star_value_index + 1;
+            pattern_index = star_pattern_index;
+            last_star = Some((star_pattern_index, value_index));
+        } else {
+            return false;
         }
-        (Some((&pattern_unit, rest)), Some((&value_unit, value_rest)))
-            if pattern_unit == value_unit =>
-        {
-            glob_match_units(rest, value_rest)
-        }
-        _ => false,
     }
+
+    while pattern.get(pattern_index) == Some(&T::STAR) {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
 }
 
 pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
@@ -4472,7 +4496,7 @@ mod tests {
     }
 
     #[test]
-    fn glob_matching_uses_utf8_characters_only_in_utf8_locales() {
+    fn glob_matching_preserves_byte_and_utf8_semantics() {
         assert!(super::glob_match_filename_bytes(
             b"?clair",
             "éclair".as_bytes(),
@@ -4487,6 +4511,16 @@ mod tests {
             b"pre\xff*",
             b"pre\xff-match",
             true,
+        ));
+        assert!(super::glob_match("a*bc*de", "aXXbcYYde"));
+        assert!(super::glob_match(r"a\*b", "a*b"));
+        let multi_star_pattern = "*a*a*a*a*a*a*a*a*b";
+        let near_match = format!("{}c", "a".repeat(20));
+        assert!(!super::glob_match(multi_star_pattern, &near_match));
+        assert!(!super::glob_match_filename_bytes(
+            multi_star_pattern.as_bytes(),
+            near_match.as_bytes(),
+            false,
         ));
     }
 

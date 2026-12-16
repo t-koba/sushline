@@ -11,7 +11,7 @@
 
 ## Completion display
 
-- Filename listings now match GNU for the measured hard-link, set-ID, symlink, socket-default, and `LS_COLORS` cases. Directory-target symlinks show only `@`, and literal U+200B in color values renders like its escaped spelling.
+- Filename listings now match GNU for the measured hard-link, set-ID, symlink, socket-default, and `LS_COLORS` cases. Directory-target symlinks show only `@`, and literal U+200B in color values renders like its escaped spelling. Complex completion globs no longer cause exponential slowdowns.
 
 ## History
 

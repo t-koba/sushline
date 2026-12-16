@@ -8644,6 +8644,7 @@ fn multi_match_backward_and_old_menu_suffix_overlap_match_bash_5_3() {
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
 
+    let inputrc_path = root.path().join("inputrc");
     for (command, filenames, expected_candidate) in [
         (
             "menu-complete-backward",
@@ -8671,16 +8672,17 @@ fn multi_match_backward_and_old_menu_suffix_overlap_match_bash_5_3() {
             ("case-different", case_different_prefix, false),
         ];
 
-        for (quote_name, opening, closing) in &quotes {
-            for (prefix_name, prefix, exact_prefix) in &prefixes {
-                for ignore_case in ["off", "on"] {
-                    if !exact_prefix && ignore_case == "off" {
-                        continue;
-                    }
-                    for skip_completed_text in ["off", "on"] {
-                        let inputrc = format!(
-                            "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset menu-complete-display-prefix off\nset show-all-if-ambiguous off\nset page-completions off\nset completion-query-items 999"
-                        );
+        for ignore_case in ["off", "on"] {
+            for skip_completed_text in ["off", "on"] {
+                let inputrc = format!(
+                    "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset menu-complete-display-prefix off\nset show-all-if-ambiguous off\nset page-completions off\nset completion-query-items 999"
+                );
+                let mut batched_cases = Vec::new();
+                for (quote_name, opening, closing) in &quotes {
+                    for (prefix_name, prefix, exact_prefix) in &prefixes {
+                        if !exact_prefix && ignore_case == "off" {
+                            continue;
+                        }
                         let mut line = b"echo ".to_vec();
                         line.extend_from_slice(opening);
                         line.extend_from_slice(prefix);
@@ -8702,24 +8704,35 @@ fn multi_match_backward_and_old_menu_suffix_overlap_match_bash_5_3() {
                             expected.extend_from_slice(b"pha");
                         }
                         expected.push(*closing);
-                        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                            &cwd,
-                            &inputrc,
-                            &bash_keys,
-                            &sushline_keys,
-                            "set +H",
-                            &env,
-                        );
-                        assert_filename_line_buffer_bytes(
-                            &bash,
-                            &sushline,
-                            &expected,
-                            &format!(
+                        batched_cases.push(BatchedCase {
+                            context: format!(
                                 "multi-match {command} suffix quote={quote_name} prefix={prefix_name} ignore-case={ignore_case} skip={skip_completed_text}"
                             ),
-                        );
+                            bash_keys,
+                            sushline_keys,
+                            expected,
+                        });
                     }
                 }
+                let shared_cases = batched_cases
+                    .iter()
+                    .map(|batch| BatchedReadCase {
+                        context: &batch.context,
+                        bash_keys: &batch.bash_keys,
+                        sushline_keys: &batch.sushline_keys,
+                        expected: &batch.expected,
+                        expected_bells: Some(0),
+                    })
+                    .collect::<Vec<_>>();
+                assert_batched_read_cases(
+                    &cwd,
+                    &inputrc_path,
+                    &inputrc,
+                    &env,
+                    "set +H",
+                    BatchedBashCapture::BeforeAccept,
+                    &shared_cases,
+                );
             }
         }
     }

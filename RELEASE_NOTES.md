@@ -20,3 +20,7 @@
 ## Unix terminal signals
 
 - Caught signals wake blocked Unix reads even when delivered to another thread, so signal handling and terminal restoration do not depend on a keystroke. `SIGWINCH` continues to reach the editor while saved embedder handlers are chained and restored safely across raw-terminal setup and teardown, including concurrent delivery.
+
+## Compatibility guide
+
+- The compatibility overview now summarizes supported behavior and links to focused evidence; the GNU-to-Rust API map and intentional differences remain available in `COMPATIBILITY.md`.

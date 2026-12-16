@@ -364,105 +364,97 @@ fn assert_bindings_pin_bells_mirror(
     );
 }
 
-/// Basic no-inputrc acceptance cases: each row pins the same accepted line on
-/// both editors. Grouped from single-case tests with identical setup/assert
-/// structure; the row name keeps per-case failure identity.
+/// Basic no-inputrc acceptance cases: shared ASCII rows pin accepted lines on
+/// both editors in one read loop. The UTF-8 cursor case stays separate because
+/// the multi-read helper fixes `LC_ALL=C`; row names retain failure identity.
 #[test]
 fn bash_readline_and_sushline_accept_same_plain_edits() {
-    for (case, keys, expected) in [
+    let cases = [
+        ("basic", b"abc\x01X\r".as_slice(), b"Xabc".as_slice()),
+        ("backspace", b"abc\x7fd\r".as_slice(), b"abd".as_slice()),
         (
-            "bash_readline_and_sushline_accept_same_basic_emacs_edit",
-            b"abc\x01X\r".as_slice(),
-            "Xabc",
-        ),
-        (
-            "bash_readline_and_sushline_accept_same_backspace_edit",
-            b"abc\x7fd\r".as_slice(),
-            "abd",
-        ),
-        (
-            "bash_readline_and_sushline_accept_same_wide_character_edit",
-            "あb\u{2}X\r".as_bytes(),
-            "あXb",
-        ),
-        (
-            "bash_readline_and_sushline_accept_same_kill_line_edit",
+            "kill-line",
             b"abc def\x01\x06\x06\x0bX\r".as_slice(),
-            "abX",
+            b"abX".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_accept_same_transpose_words_edit",
+            "transpose",
             b"one two\x1bt\r".as_slice(),
-            "two one",
+            b"two one".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_accept_same_backward_kill_line_edit",
+            "backward-kill",
             b"abc def\x1bb\x18\x7fX\r".as_slice(),
-            "Xdef",
+            b"Xdef".as_slice(),
         ),
+        ("revert", b"abc\x1brX\r".as_slice(), b"X".as_slice()),
         (
-            "bash_readline_and_sushline_accept_same_revert_line_edit",
-            b"abc\x1brX\r".as_slice(),
-            "X",
-        ),
-        (
-            "bash_readline_and_sushline_accept_same_exchange_point_and_mark_edit",
+            "exchange",
             b"abc\x01\x00\x05\x18\x18X\r".as_slice(),
-            "Xabc",
+            b"Xabc".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_accept_same_keyboard_macro_self_insert_replay",
+            "macro",
             b"\x18(abc\x18)\x18e\r".as_slice(),
-            "abca",
+            b"abca".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_accept_same_keyboard_macro_with_command",
+            "macro-command",
             b"ab\x18(\x01X\x18)\x18e\r".as_slice(),
-            "XXab",
+            b"XXab".as_slice(),
         ),
+        ("numeric-insert", b"\x1b3x\r".as_slice(), b"xxx".as_slice()),
         (
-            "bash_readline_and_sushline_accept_same_numeric_self_insert",
-            b"\x1b3x\r".as_slice(),
-            "xxx",
-        ),
-        (
-            "bash_readline_and_sushline_accept_same_zero_numeric_delete",
+            "zero-delete",
             b"abc\x01\x1b0\x04\r".as_slice(),
-            "abc",
+            b"abc".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_accept_same_numeric_motion",
+            "numeric-motion",
             b"abcdef\x1b3\x02X\r".as_slice(),
-            "abcXdef",
+            b"abcXdef".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_accept_same_zero_numeric_motion",
+            "zero-motion",
             b"abc\x1b0\x02X\r".as_slice(),
-            "abcX",
+            b"abcX".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_accept_same_undo_after_midline_insert",
+            "undo-insert",
             b"abc\x02X\x1f\r".as_slice(),
-            "abc",
+            b"abc".as_slice(),
         ),
         (
-            "bash_readline_and_sushline_coalesce_forward_kills",
+            "kill-coalescing",
             b"abc def\x01\x1bd\x1bdX\x19\r".as_slice(),
-            "Xabc def",
+            b"Xabc def".as_slice(),
         ),
-        (
-            "bash_readline_and_sushline_accept_same_simple_undo_edit",
-            b"abc\x1f\r".as_slice(),
-            "",
-        ),
-        (
-            "bash_readline_and_sushline_accept_same_zero_numeric_self_insert",
-            b"\x1b0x\r".as_slice(),
-            "",
-        ),
-    ] {
-        assert_plain_accept_case(case, keys, expected);
-    }
+        ("undo", b"abc\x1f\r".as_slice(), b"".as_slice()),
+        ("zero-insert", b"\x1b0x\r".as_slice(), b"".as_slice()),
+    ]
+    .map(|(context, keys, expected)| BatchedReadCase {
+        context,
+        bash_keys: keys,
+        sushline_keys: keys,
+        expected,
+        expected_bells: None,
+    });
+    let inputrc_dir = tempfile::tempdir().expect("temp inputrc directory");
+    let inputrc_path = inputrc_dir.path().join("inputrc");
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_read_cases(
+        &cwd,
+        &inputrc_path,
+        "",
+        &[],
+        "",
+        BatchedBashCapture::Accepted,
+        &cases,
+    );
+
+    // The multi-read helper uses LC_ALL=C; keep the UTF-8 cursor case on its
+    // original runner so it retains the host locale behavior.
+    assert_plain_accept_case("wide-character", "あb\u{2}X\r".as_bytes(), "あXb");
 }
 
 #[test]

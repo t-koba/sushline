@@ -907,8 +907,8 @@ CI runs the following checks by event:
 
 | Event | Checks and evidence |
 | --- | --- |
-| Push to a non-`mizu` branch or tag, or a pull request | `ci / check`, `ci / msrv`, `ci / oracle`, and `ci / windows-terminal`; required full-file late-timestamp comparison artifact. Upstream-only measurements and the replica job are skipped. |
-| Manual dispatch with `refresh_upstream_measurements: false` (default) | The same four jobs and artifact as a push/PR. |
+| Push to a non-`mizu` branch or tag, or a pull request | `ci / check`, `ci / msrv`, `ci / oracle`, and `ci / windows-terminal`. Upstream-only measurements and the replica job are skipped. |
+| Manual dispatch with `refresh_upstream_measurements: false` (default) | The same four jobs as a push/PR. |
 | Manual dispatch with `refresh_upstream_measurements: true` | `ci / check`, `ci / msrv`, `ci / oracle` (including upstream primary measurements), `ci / windows-terminal`, and `ci / oracle-measurements-replica`; required comparison, primary measurement, and replica report artifacts, plus primary/replica agreement checks. |
 
 For every workflow event, `ci / check` runs formatting, Clippy, and the
@@ -925,10 +925,7 @@ without running GNU fixtures. These are targeted Windows checks, not a full
 workspace test run or a broad GNU compatibility claim. `ci / oracle` builds or
 restores and validates digest-pinned Readline 8.3 patch level 6 and Bash 5.3
 patch level 0, runs `Run the oracle suite`, and
-runs the mixed full-file late-timestamp Rust/GNU comparison. Its required
-`pinned-readline-8.3-full-file-comparison` artifact contains
-`history_full_late_record.out`, `history_rust_full_late_record.out`, and
-`history_full_file_comparison.out`.
+runs the full-file NUL, blank-line, and CRLF history checks.
 
 The dependency-free workflow guard in `ci / check` validates action pins and
 these event routes, with positive and mutation-based negative self-tests. Run

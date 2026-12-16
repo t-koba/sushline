@@ -16,7 +16,7 @@ use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::time::Duration;
 #[cfg(unix)]
 use std::time::Instant;
@@ -823,6 +823,12 @@ static SIGNAL_HANDLERS_INSTALLED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 static OLD_SIGWINCH_SAVED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
+static OLD_SIGWINCH_ACTION_VERSION: AtomicUsize = AtomicUsize::new(0);
+#[cfg(unix)]
+static OLD_SIGWINCH_HANDLER: AtomicUsize = AtomicUsize::new(0);
+#[cfg(unix)]
+static OLD_SIGWINCH_FLAGS: AtomicI32 = AtomicI32::new(0);
+#[cfg(unix)]
 static mut OLD_SIGWINCH_ACTION: std::mem::MaybeUninit<libc::sigaction> =
     std::mem::MaybeUninit::uninit();
 #[cfg(unix)]
@@ -841,53 +847,64 @@ static OLD_SIGNAL_ACTION_SAVED: [AtomicBool; 8] = [
 ];
 
 #[cfg(unix)]
+fn publish_sigwinch_action(action: &libc::sigaction) {
+    // Only the callback pointer and flags are read by the asynchronous handler.
+    // Publish those fields atomically; retain the full action for restoration
+    // on the ordinary thread only.
+    OLD_SIGWINCH_ACTION_VERSION.fetch_add(1, Ordering::SeqCst);
+    OLD_SIGWINCH_HANDLER.store(action.sa_sigaction, Ordering::SeqCst);
+    OLD_SIGWINCH_FLAGS.store(action.sa_flags, Ordering::SeqCst);
+    OLD_SIGWINCH_ACTION_VERSION.fetch_add(1, Ordering::SeqCst);
+}
+
+#[cfg(unix)]
+fn load_sigwinch_handler() -> Option<(usize, libc::c_int)> {
+    let before = OLD_SIGWINCH_ACTION_VERSION.load(Ordering::SeqCst);
+    if before & 1 != 0 {
+        return None;
+    }
+    let handler = OLD_SIGWINCH_HANDLER.load(Ordering::SeqCst);
+    let flags = OLD_SIGWINCH_FLAGS.load(Ordering::SeqCst);
+    (OLD_SIGWINCH_ACTION_VERSION.load(Ordering::SeqCst) == before).then_some((handler, flags))
+}
+
+#[cfg(unix)]
+fn same_sigwinch_callback_action(first: &libc::sigaction, second: &libc::sigaction) -> bool {
+    first.sa_sigaction == second.sa_sigaction && first.sa_flags == second.sa_flags
+}
+
+#[cfg(unix)]
 extern "C" fn handle_sigwinch_siginfo(
     signal: libc::c_int,
     info: *mut libc::siginfo_t,
     context: *mut libc::c_void,
 ) {
     SIGWINCH_RECEIVED.store(true, Ordering::SeqCst);
-    unsafe {
-        if !OLD_SIGWINCH_SAVED.load(Ordering::SeqCst) {
-            return;
-        }
-        let old_action = std::ptr::addr_of!(OLD_SIGWINCH_ACTION)
-            .cast::<libc::sigaction>()
-            .read();
-        call_saved_signal_action(signal, &old_action, info, context);
+    if OLD_SIGWINCH_SAVED.load(Ordering::SeqCst)
+        && let Some((handler, flags)) = load_sigwinch_handler()
+    {
+        unsafe { call_saved_signal_action(signal, handler, flags, info, context) };
     }
 }
 
 #[cfg(unix)]
 unsafe fn call_saved_signal_action(
     signal: libc::c_int,
-    action: &libc::sigaction,
+    handler: usize,
+    flags: libc::c_int,
     info: *mut libc::siginfo_t,
     context: *mut libc::c_void,
 ) {
-    let handler = action.sa_sigaction;
     if handler == libc::SIG_DFL || handler == libc::SIG_IGN || handler == 0 {
         return;
     }
-    // The kernel applied the wrapper's mask, not the saved action's mask.
-    // Mirror the saved action's explicit mask while chaining its callback.
-    // sigprocmask is async-signal-safe; the wrapper still blocks SIGWINCH as
-    // usual while its handler runs.
-    let mut previous_mask: libc::sigset_t = unsafe { std::mem::zeroed() };
-    let restore_mask =
-        unsafe { libc::sigprocmask(libc::SIG_BLOCK, &action.sa_mask, &mut previous_mask) == 0 };
-    if action.sa_flags & libc::SA_SIGINFO != 0 {
+    if flags & libc::SA_SIGINFO != 0 {
         let callback: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
             unsafe { std::mem::transmute(handler) };
         callback(signal, info, context);
     } else {
         let callback: extern "C" fn(libc::c_int) = unsafe { std::mem::transmute(handler) };
         callback(signal);
-    }
-    if restore_mask {
-        unsafe {
-            libc::sigprocmask(libc::SIG_SETMASK, &previous_mask, std::ptr::null_mut());
-        }
     }
 }
 
@@ -921,20 +938,37 @@ fn install_signal_handlers(catch_signals: bool, catch_sigwinch: bool) -> bool {
     let mut caller_sigint_handler = false;
     unsafe {
         if catch_sigwinch {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = handle_sigwinch_siginfo as *const () as usize;
-            libc::sigemptyset(&mut action.sa_mask);
-            action.sa_flags = libc::SA_SIGINFO;
-            let mut old_action: libc::sigaction = std::mem::zeroed();
-            if libc::sigaction(libc::SIGWINCH, &action, &mut old_action) == 0 {
-                if old_action.sa_sigaction == libc::SIG_IGN {
-                    // Mirror GNU `rl_maybe_set_sighandler`: never clobber an
-                    // embedder-ignored disposition, including SIGWINCH.
-                    libc::sigaction(libc::SIGWINCH, &old_action, std::ptr::null_mut());
+            let mut previous_action: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGWINCH, std::ptr::null(), &mut previous_action) == 0
+                && previous_action.sa_sigaction != libc::SIG_IGN
+            {
+                // Publish before installing the wrapper, so a signal delivered
+                // immediately after sigaction cannot observe an uninitialized
+                // saved action.
+                publish_sigwinch_action(&previous_action);
+                OLD_SIGWINCH_SAVED.store(true, Ordering::SeqCst);
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = handle_sigwinch_siginfo as *const () as usize;
+                // Let the kernel apply the saved handler's mask on entry, so
+                // the chained callback needs no mutable mask snapshot.
+                action.sa_mask = previous_action.sa_mask;
+                action.sa_flags = libc::SA_SIGINFO;
+                let mut old_action: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(libc::SIGWINCH, &action, &mut old_action) == 0 {
+                    if old_action.sa_sigaction == libc::SIG_IGN {
+                        // Preserve an embedder disposition changed concurrently
+                        // with installation, including an ignored disposition.
+                        libc::sigaction(libc::SIGWINCH, &old_action, std::ptr::null_mut());
+                        OLD_SIGWINCH_SAVED.store(false, Ordering::SeqCst);
+                    } else {
+                        std::ptr::addr_of_mut!(OLD_SIGWINCH_ACTION)
+                            .write(std::mem::MaybeUninit::new(old_action));
+                        if !same_sigwinch_callback_action(&previous_action, &old_action) {
+                            publish_sigwinch_action(&old_action);
+                        }
+                    }
                 } else {
-                    std::ptr::addr_of_mut!(OLD_SIGWINCH_ACTION)
-                        .write(std::mem::MaybeUninit::new(old_action));
-                    OLD_SIGWINCH_SAVED.store(true, Ordering::SeqCst);
+                    OLD_SIGWINCH_SAVED.store(false, Ordering::SeqCst);
                 }
             }
         }

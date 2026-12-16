@@ -1,23 +1,21 @@
-- Pre-input hooks that clear the visible line or move to a new line no longer repeat the initial prompt, matching GNU; the prompt returns on the next redraw.
-- Colored file listings now match GNU for hard-linked symlinks that resolve to regular files, for hard-linked executables with an inactive executable color, and for non-executable set-ID files with an inactive set-ID color.
-- Symlink listings now use the same built-in socket color as GNU when the socket class is not configured.
-- Directory-target symlinks in completion listings now keep only the `@` marker, matching GNU, instead of adding the directory `/` beside it.
-- `bind -p`, `bind -s`, and `bind -X` listings now order keys exactly as GNU does, and full `bind -p` output begins with the same blank line.
-- `bind -p` and `bind -P` now accept function names and print only those bindings, matching GNU.
-- Binding specs and `bind` name queries now resolve function names case-insensitively like GNU, including its alias names.
-- `bind -v` and `bind -V` now report the same canonical keymap name GNU reports after `set keymap` aliases and with `-m`.
-- `bind` specs with invalid variable values now report the error GNU reports instead of being silently ignored.
-- `bind -f` now reports GNU's diagnostics for malformed `$if` conditions and matches GNU's `term`/`version` condition rules.
-- `bind -f` now reports GNU's `cannot read` diagnostic for directories and unreadable files, and ignores an empty path like GNU.
-- Inputrc binding lines now match GNU's grammar: space-separated and unquoted keys bind, unknown functions unbind, and bad lines are reported without stopping the file.
-- `bind -p` no longer lists macro bindings, matching GNU; macros appear only in `bind -s`.
-- Completion listings with literal U+200B sequences in `LS_COLORS` values now emit the same terminal bytes as their escaped spelling, matching GNU.
-- Idle hooks that clear the visible line or move to a new line now redisplay the prompt and draft, matching GNU.
-- Embedders can set a per-editor timeout for subsequent reads from commands and hooks, while host sessions can still adjust the active read deadline.
-- Hook `insert_text` now returns the number of bytes queued for insertion, like GNU `rl_insert_text`.
-- `BindApi::apply_builtin_args` now returns a `BindOutcome` carrying output, ordered diagnostics, and success status independently, matching GNU `bind`: recoverable line diagnostics no longer discard the output or fail the invocation, and an unreadable `-f` file still fails distinctly.
-- Bound commands and other in-read hooks can now resize the active read with `set_screen_size` and read it back with `screen_size`, matching GNU `rl_set_screen_size` and `rl_get_screen_size`.
-- Hook editors now share one `HookAccess` capability shape, so a single helper for the coincident edits, bell, named-command invocation, configuration access, prompt/message/display/geometry/input/cutoff/interval operations runs unchanged in startup, pre-input, idle/event, completion-adjacent, and command hooks.
-- Timestamped history reads now increment `History::multiline_entries()` only for a file-leading marker when the read-side `history_write_timestamps` knob is set (`History::write_timestamps`/`set_write_timestamps` for default reads/loads, `HistoryReadOptions::write_timestamps` for explicit reads), grouping that same read as joined when the post-transition counter is nonzero and per-line otherwise; a leading `#` counts even with comment `0` while a leading `#` never counts for `!`.
-- `History::file_version()` now reports the history-file format version, matching GNU's constant `history_file_version == 1` from the pinned 8.3-p6 probe.
-- Each `History` now stamps `push`/`push_bytes` entries at creation like GNU `add_history` (`<comment_char><current Unix seconds>` when `History::comment_char` is nonzero, unstamped when `0`, independent of `History::write_timestamps`); timestamped writes/appends only re-emit stored records verbatim and never generate write-time records, matching the pinned 8.3-p6 comment-char probe.
+## Editing and hooks
+
+- Startup, pre-input, and idle hooks now redraw the prompt and draft correctly after clearing or moving the line. Hooks share one `HookAccess` capability shape for the operations available at each point; embedders can also resize the active read, set a per-editor timeout, and get the byte count queued by `insert_text`.
+- `BindApi::apply_builtin_args` returns a `BindOutcome` that keeps output, ordered diagnostics, and invocation success separate. Recoverable `bind` diagnostics no longer discard output; an unreadable `-f` file still fails.
+
+## Bindings and inputrc
+
+- `bind -p`, `-P`, `-s`, and `-X` now match GNU ordering and formatting; `-p` lists functions rather than macros. Binding names resolve case-insensitively, aliases work in name queries, and `bind -v`/`-V` report canonical keymap names.
+- Inputrc parsing and `bind -f` now follow GNU's binding grammar, condition rules, and diagnostics for invalid values, malformed conditions, and unreadable files. Unknown functions unbind their keys, bad lines are reported without aborting the file, and an empty path is ignored.
+
+## Completion display
+
+- Filename listings now match GNU for the measured hard-link, set-ID, symlink, socket-default, and `LS_COLORS` cases. Directory-target symlinks show only `@`, and literal U+200B in color values renders like its escaped spelling.
+
+## History
+
+- `History::file_version()` reports format version 1. New entries receive their timestamp from the current comment character; later writes preserve stored records. History reads group timestamped entries according to the read-side timestamp option and the file's leading marker.
+
+## Unix terminal signals
+
+- Resize events continue to reach the editor while a saved embedder `SIGWINCH` handler is chained and restored safely across raw-terminal setup and teardown, including concurrent signal delivery.

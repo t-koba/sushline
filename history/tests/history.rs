@@ -833,70 +833,9 @@ fn history_search_ignore_case_folds_ascii_bytes_only() {
 }
 
 #[test]
-fn history_search_pos_preserves_in_range_cursor_for_pinned_cases() {
-    // Mirrors the pinned GNU 8.3 history-position-search-pos fixture.
-    let mut h = History::new();
-    h.push("needle first");
-    h.push("middle");
-    h.push("needle last");
-    h.set_pos(1);
-
-    let cases = [
-        (
-            "pos0_previous",
-            "needle",
-            HistoryDirection::Previous,
-            0,
-            Some(0),
-        ),
-        ("pos0_next", "needle", HistoryDirection::Next, 0, Some(0)),
-        (
-            "pos3_previous",
-            "needle",
-            HistoryDirection::Previous,
-            3,
-            Some(2),
-        ),
-        ("pos3_next_miss", "needle", HistoryDirection::Next, 3, None),
-        (
-            "pos99_previous_fallback",
-            "needle",
-            HistoryDirection::Previous,
-            99,
-            Some(0),
-        ),
-        (
-            "pos99_next_fallback",
-            "needle",
-            HistoryDirection::Next,
-            99,
-            Some(2),
-        ),
-        (
-            "pos99_previous_miss",
-            "missing",
-            HistoryDirection::Previous,
-            99,
-            None,
-        ),
-    ];
-    for (name, needle, direction, pos, expected) in cases {
-        assert_eq!(h.where_history(), 1, "{name}: before");
-        assert_eq!(
-            h.history_search_pos(needle, direction, pos)
-                .map(|found| found.entry_index),
-            expected,
-            "{name}: result"
-        );
-        assert_eq!(h.where_history(), 1, "{name}: after");
-    }
-}
-
-#[test]
-fn history_search_pos_matches_boundaries_and_falls_back_to_cursor() {
-    // GNU Readline 8.3 histsearch.c starts at the requested position, including
-    // both endpoints. A failed set-position leaves the search at the caller's
-    // cursor, which positional searches restore after either result.
+fn history_search_pos_preserves_cursor_across_boundaries_and_fallbacks() {
+    // Mirrors the pinned GNU 8.3 position-search cases. Position zero and the
+    // end are searchable; an invalid position falls back to the caller cursor.
     use HistoryDirection::{Next, Previous};
 
     let mut h = History::new();
@@ -911,26 +850,21 @@ fn history_search_pos_matches_boundaries_and_falls_back_to_cursor() {
         ("end-next", 1, "needle", Next, 3, None),
         ("invalid-prev-middle", 1, "needle", Previous, 99, Some(0)),
         ("invalid-next-middle", 1, "needle", Next, 99, Some(2)),
-        (
-            "missing-invalid-position",
-            1,
-            "missing",
-            Next,
-            usize::MAX,
-            None,
-        ),
+        ("missing-prev", 1, "missing", Previous, 99, None),
+        ("missing-next-max", 1, "missing", Next, usize::MAX, None),
         ("invalid-prev-end", 3, "needle", Previous, 99, Some(2)),
         ("invalid-next-end", 3, "needle", Next, 99, None),
     ];
     for (name, cursor, needle, direction, position, expected) in cases {
         h.set_pos(cursor);
+        assert_eq!(h.where_history(), cursor, "{name}: before");
         assert_eq!(
             h.history_search_pos(needle, direction, position)
                 .map(|found| found.entry_index),
             expected,
             "{name}: result"
         );
-        assert_eq!(h.where_history(), cursor, "{name}: cursor");
+        assert_eq!(h.where_history(), cursor, "{name}: after");
     }
 }
 

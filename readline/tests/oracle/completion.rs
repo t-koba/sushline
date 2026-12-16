@@ -329,15 +329,71 @@ fn export_filename_suffix_records_match_readline_8_3() {
 }
 
 #[cfg(unix)]
+fn assert_batched_empty_prefix_quotes(
+    root: &std::path::Path,
+    inputrc_path: &std::path::Path,
+    env: &[(&str, &str)],
+    quote_prefix: &[u8],
+    fixtures: &[(&str, &[&str], &[u8], usize)],
+) {
+    for &(fixture, names, expected, expected_bells) in fixtures {
+        let cwd = root.join(fixture);
+        fs::create_dir(&cwd).expect("create fixture cwd");
+        for name in names.iter().copied() {
+            fs::write(cwd.join(name), b"").expect("write fixture file");
+        }
+        for skip_completed_text in ["off", "on"] {
+            let inputrc = format!(
+                "\"\\C-o\": complete\n\"\\C-p\": complete-filename\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
+            );
+            let complete_context =
+                format!("{fixture}, complete, skip-completed-text={skip_completed_text}");
+            let filename_context =
+                format!("{fixture}, complete-filename, skip-completed-text={skip_completed_text}");
+            let mut complete_keys = quote_prefix.to_vec();
+            complete_keys.extend_from_slice(b"\x0fX\r");
+            let mut filename_keys = quote_prefix.to_vec();
+            filename_keys.extend_from_slice(b"\x10X\r");
+            let cases = [
+                BatchedReadCase {
+                    context: &complete_context,
+                    bash_keys: &complete_keys,
+                    sushline_keys: &complete_keys,
+                    expected,
+                    expected_bells: Some(expected_bells),
+                },
+                BatchedReadCase {
+                    context: &filename_context,
+                    bash_keys: &filename_keys,
+                    sushline_keys: &filename_keys,
+                    expected,
+                    expected_bells: Some(expected_bells),
+                },
+            ];
+            assert_batched_read_cases(
+                &cwd,
+                inputrc_path,
+                &inputrc,
+                env,
+                "",
+                BatchedBashCapture::Accepted,
+                &cases,
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn empty_initial_single_quote_prefix_matches_bash_5_3() {
-    // Keep the inputrc file outside cwd so it cannot affect the empty-prefix matches.
-    // X marks the insertion point; these are fixture-scoped Bash PTY observations.
+    // Keep inputrc outside cwd so it cannot affect the empty-prefix matches.
+    // X marks the insertion point; each fixture remains isolated by cwd.
     let root = tempfile::tempdir().expect("temp completion root");
     let home = root.path().join("home");
     fs::create_dir(&home).expect("create fixture HOME");
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
+    let inputrc_path = root.path().join("inputrc");
     let fixtures: [(&str, &[&str], &[u8], usize); 4] = [
         ("safe-prefix", &["safe-one", "safe-two"], b"echo 'safe-X", 1),
         (
@@ -349,56 +405,19 @@ fn empty_initial_single_quote_prefix_matches_bash_5_3() {
         ("unique-match", &["safe-one"], b"echo 'safe-one' X", 0),
         ("no-common-prefix", &["safe-one", "tall-two"], b"echo 'X", 1),
     ];
-    for (fixture, names, expected, expected_bells) in fixtures {
-        let cwd = root.path().join(fixture);
-        fs::create_dir(&cwd).expect("create fixture cwd");
-        for name in names.iter().copied() {
-            fs::write(cwd.join(name), b"").expect("write fixture file");
-        }
-        for command in ["complete", "complete-filename"] {
-            for skip_completed_text in ["off", "on"] {
-                let inputrc = format!(
-                    "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-                );
-                let keys = b"echo '\x0fX\r";
-                let bash =
-                    run_bash_readline_with_inputrc_file_and_env_in_dir(keys, &inputrc, &env, &cwd);
-                let sushline =
-                    run_sushline_harness_with_inputrc_and_env_in_dir(keys, &inputrc, &env, &cwd);
-                let context =
-                    format!("{fixture}, {command}, skip-completed-text={skip_completed_text}");
-                let expected = Some(String::from_utf8(expected.to_vec()).unwrap());
-                assert_eq!(accepted_line(&bash), expected, "Bash line for {context}");
-                assert_eq!(
-                    accepted_line(&sushline),
-                    expected,
-                    "Sushline line for {context}"
-                );
-                assert_eq!(
-                    bell_count(&bash),
-                    expected_bells,
-                    "Bash bells for {context}"
-                );
-                assert_eq!(
-                    bell_count(&sushline),
-                    expected_bells,
-                    "Sushline bells for {context}"
-                );
-            }
-        }
-    }
+    assert_batched_empty_prefix_quotes(root.path(), &inputrc_path, &env, b"echo '", &fixtures);
 }
 
 #[cfg(unix)]
 #[test]
 fn empty_initial_ansi_c_quote_prefix_matches_bash_5_3() {
-    // Bash PTY runtime observations for isolated filenames; X marks the cursor
-    // position after completion, not GNU source behavior.
+    // X marks the insertion point; each fixture remains isolated by cwd.
     let root = tempfile::tempdir().expect("temp completion root");
     let home = root.path().join("home");
     fs::create_dir(&home).expect("create fixture HOME");
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
+    let inputrc_path = root.path().join("inputrc");
     let fixtures: [(&str, &[&str], &[u8], usize); 3] = [
         (
             "common-prefix",
@@ -414,56 +433,7 @@ fn empty_initial_ansi_c_quote_prefix_matches_bash_5_3() {
             1,
         ),
     ];
-    for (fixture, names, expected, expected_bells) in fixtures {
-        let cwd = root.path().join(fixture);
-        fs::create_dir(&cwd).expect("create fixture cwd");
-        for name in names {
-            fs::write(cwd.join(name), b"").expect("write fixture file");
-        }
-        for command in ["complete", "complete-filename"] {
-            for skip_completed_text in ["off", "on"] {
-                let inputrc = format!(
-                    "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-                );
-                let context =
-                    format!("{fixture}, {command}, skip-completed-text={skip_completed_text}");
-                let keys = b"echo $'\x0fX\r";
-                let bash =
-                    run_bash_readline_with_inputrc_file_and_env_in_dir(keys, &inputrc, &env, &cwd);
-                let sushline =
-                    run_sushline_harness_with_inputrc_and_env_in_dir(keys, &inputrc, &env, &cwd);
-                let bash_line = accepted_line(&bash);
-                let sushline_line = accepted_line(&sushline);
-                assert_eq!(
-                    bash_line.as_deref().map(str::as_bytes),
-                    Some(expected),
-                    "Bash bytes for {context}"
-                );
-                assert_eq!(
-                    sushline_line.as_deref().map(str::as_bytes),
-                    Some(expected),
-                    "Sushline bytes for {context}"
-                );
-                let bash_cursor = bash_line
-                    .as_deref()
-                    .and_then(|line| line.as_bytes().iter().position(|byte| *byte == b'X'));
-                let sushline_cursor = sushline_line
-                    .as_deref()
-                    .and_then(|line| line.as_bytes().iter().position(|byte| *byte == b'X'));
-                assert_eq!(sushline_cursor, bash_cursor, "cursor for {context}");
-                assert_eq!(
-                    bell_count(&bash),
-                    expected_bells,
-                    "Bash bells for {context}"
-                );
-                assert_eq!(
-                    bell_count(&sushline),
-                    expected_bells,
-                    "Sushline bells for {context}"
-                );
-            }
-        }
-    }
+    assert_batched_empty_prefix_quotes(root.path(), &inputrc_path, &env, b"echo $'", &fixtures);
 }
 
 #[cfg(unix)]

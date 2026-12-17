@@ -748,6 +748,17 @@ pub(super) fn bash_readline_with_inputrc_and_env_command(
     (command, dir)
 }
 
+pub(super) fn bash_readline_with_inputrc_and_history_env_command(
+    inputrc: &str,
+    home: &Path,
+    history_file: &Path,
+) -> (CommandBuilder, tempfile::TempDir) {
+    let home = home.to_string_lossy().into_owned();
+    let history_file = history_file.to_string_lossy().into_owned();
+    let env = [("HOME", home.as_str()), ("HISTFILE", history_file.as_str())];
+    bash_readline_with_inputrc_and_env_command(inputrc, &env)
+}
+
 pub(super) fn run_bash_readline_with_inputrc_file_and_env_in_dir(
     keys: &[u8],
     inputrc: &str,

@@ -96,13 +96,11 @@ set page-completions off"#;
     };
     let steps = [(READY_PROMPT, b"echo al\x0f".as_slice())];
 
-    let bash_home = home.to_string_lossy().into_owned();
-    let bash_history = root.path().join("history").to_string_lossy().into_owned();
-    let bash_env = [
-        ("HOME", bash_home.as_str()),
-        ("HISTFILE", bash_history.as_str()),
-    ];
-    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+        inputrc,
+        &home,
+        &root.path().join("history"),
+    );
     let bash = run_pty_steps_then_resize_until(
         bash,
         &steps,
@@ -4916,14 +4914,11 @@ set page-completions on"#;
             ("--More--", answer),
         ];
 
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -4992,13 +4987,11 @@ set page-completions on"#;
     let keys = format!("{}/al\x0f", cwd.display());
     let steps = [(READY_PROMPT, keys.as_bytes())];
 
-    let bash_home = home.to_string_lossy().into_owned();
-    let bash_history = root.path().join("history").to_string_lossy().into_owned();
-    let bash_env = [
-        ("HOME", bash_home.as_str()),
-        ("HISTFILE", bash_history.as_str()),
-    ];
-    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+        inputrc,
+        &home,
+        &root.path().join("history"),
+    );
     let bash = run_pty_steps_then_resize_until(
         bash,
         &steps,
@@ -9058,14 +9051,11 @@ set page-completions off"#;
             (READY_PROMPT, completion_keys.as_bytes()),
             ("Display all", answer.as_slice()),
         ];
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9147,14 +9137,11 @@ set page-completions on"#,
             (READY_PROMPT, completion_keys.as_bytes()),
             (marker, b"z".as_slice()),
         ];
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9229,14 +9216,11 @@ set print-completions-horizontally off
 set page-completions on"#
         );
         let steps = [(READY_PROMPT, completion_keys.as_bytes()), (marker, answer)];
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(&inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            &inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9331,14 +9315,11 @@ set page-completions off"#
                 1,
             ),
         ] {
-            let bash_home = home.to_string_lossy().into_owned();
-            let bash_history = root.path().join("history").to_string_lossy().into_owned();
-            let bash_env = [
-                ("HOME", bash_home.as_str()),
-                ("HISTFILE", bash_history.as_str()),
-            ];
-            let (bash, _bash_inputrc_dir) =
-                bash_readline_with_inputrc_and_env_command(&inputrc, &bash_env);
+            let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+                &inputrc,
+                &home,
+                &root.path().join("history"),
+            );
             let mut sushline = sushline_harness_command();
             sushline.env("SUSHLINE_INPUTRC", &inputrc);
             sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9402,14 +9383,11 @@ set page-completions on"#;
     let steps = [(READY_PROMPT, completion_keys.as_bytes())];
 
     for (label, rows, cols, expected_highest) in [("taller", 16, 40, 22), ("narrower", 8, 20, 14)] {
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9489,14 +9467,11 @@ set print-completions-horizontally off"#;
     let steps = [(READY_PROMPT, line.as_bytes())];
 
     for (label, rows, cols) in [("taller", 14, 40), ("narrow", 8, 20)] {
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9584,14 +9559,11 @@ set completion-display-width 21"#;
             pixel_width: 0,
             pixel_height: 0,
         };
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9651,14 +9623,11 @@ set print-completions-horizontally on"#;
         };
         let keys = format!("{line}\x0f\r");
         let steps = [(READY_PROMPT, keys.as_bytes())];
-        let bash_home = home.to_string_lossy().into_owned();
-        let bash_history = root.path().join("history").to_string_lossy().into_owned();
-        let bash_env = [
-            ("HOME", bash_home.as_str()),
-            ("HISTFILE", bash_history.as_str()),
-        ];
-        let (bash, _bash_inputrc_dir) =
-            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+            inputrc,
+            &home,
+            &root.path().join("history"),
+        );
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9715,13 +9684,11 @@ set print-completions-horizontally on"#;
     let line = format!("{}/al", cwd.display());
     let keys = format!("{line}\x0f\r");
 
-    let bash_home = root.path().join("home").to_string_lossy().into_owned();
-    let bash_history = root.path().join("history").to_string_lossy().into_owned();
-    let bash_env = [
-        ("HOME", bash_home.as_str()),
-        ("HISTFILE", bash_history.as_str()),
-    ];
-    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
+        inputrc,
+        &root.path().join("home"),
+        &root.path().join("history"),
+    );
     let mut sushline = sushline_harness_command();
     sushline.env("SUSHLINE_INPUTRC", inputrc);
     sushline.env("SUSHLINE_PROMPT", READY_PROMPT);

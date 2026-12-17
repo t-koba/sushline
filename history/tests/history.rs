@@ -5658,56 +5658,59 @@ fn history_expansion_short_form_events_keep_colonless_suffixes_literal() {
     }
 }
 
-#[test]
-fn history_expansion_short_form_caret_ranges() {
+fn assert_caret_range_cases(entry: &str, cases: &[(&str, &str)], failures: &[(&str, &str)]) {
+    let mut history = History::new();
+    history.push(entry);
     let histchars = HistoryChars::parse("!^#");
     let policy = HistoryExpansionPolicy::default();
-    for (entry, cases, failures) in [
-        (
-            "cmd a b c d",
-            vec![
-                ("!^-", "a b c"),
-                ("!^-1", "a"),
-                ("!^-2", "a b"),
-                ("!^-3", "a b c"),
-                ("!^-4", "a b c d"),
-                ("!^-2$", "a b$"),
-                ("!^-$", "a b c d"),
-                ("!^-^", "a"),
-                ("!^-^^", "a^"),
-                ("!^-^aa", "aaa"),
-                ("!^-x", "a b cx"),
-                ("!^", "a"),
-                ("!^*", "a b c d"),
-                ("!^*$", "a b c d$"),
-            ],
-            vec![("!^-0", "^-0")],
-        ),
-        (
-            "gamma delta",
-            vec![("!^-", ""), ("!^-$", "delta"), ("!^-1", "delta")],
-            vec![("!^-2", "^-2")],
-        ),
-    ] {
-        let mut history = History::new();
-        history.push(entry);
-        for (typed, expected) in cases {
-            assert_eq!(
-                expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false).unwrap(),
-                expected.as_bytes(),
-                "{entry}: {typed}"
-            );
-        }
-        for (typed, spec) in failures {
-            assert_eq!(
-                expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false),
-                Err(HistoryExpansionError::BadWordSpecifier(spec.to_string())),
-                "{entry}: {typed}"
-            );
-        }
+
+    for (typed, expected) in cases {
+        assert_eq!(
+            expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false).unwrap(),
+            expected.as_bytes(),
+            "{entry}: {typed}"
+        );
     }
+    for (typed, spec) in failures {
+        assert_eq!(
+            expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false),
+            Err(HistoryExpansionError::BadWordSpecifier(spec.to_string())),
+            "{entry}: {typed}"
+        );
+    }
+}
+
+#[test]
+fn history_expansion_short_form_caret_ranges() {
+    assert_caret_range_cases(
+        "cmd a b c d",
+        &[
+            ("!^-", "a b c"),
+            ("!^-1", "a"),
+            ("!^-2", "a b"),
+            ("!^-3", "a b c"),
+            ("!^-4", "a b c d"),
+            ("!^-2$", "a b$"),
+            ("!^-$", "a b c d"),
+            ("!^-^", "a"),
+            ("!^-^^", "a^"),
+            ("!^-^aa", "aaa"),
+            ("!^-x", "a b cx"),
+            ("!^", "a"),
+            ("!^*", "a b c d"),
+            ("!^*$", "a b c d$"),
+        ],
+        &[("!^-0", "^-0")],
+    );
+    assert_caret_range_cases(
+        "gamma delta",
+        &[("!^-", ""), ("!^-$", "delta"), ("!^-1", "delta")],
+        &[("!^-2", "^-2")],
+    );
 
     let empty = History::new();
+    let histchars = HistoryChars::parse("!^#");
+    let policy = HistoryExpansionPolicy::default();
     assert_eq!(
         expand_history(b"!^-1", &empty, histchars, &policy, |_| false),
         Err(HistoryExpansionError::EventNotFound("!^".to_string()))
@@ -5716,48 +5719,27 @@ fn history_expansion_short_form_caret_ranges() {
 
 #[test]
 fn history_expansion_colon_form_caret_ranges() {
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    for (entry, cases, failures) in [
-        (
-            "cmd a b c d",
-            vec![
-                ("!!:^-", "a b c"),
-                ("!!:^-1", "a"),
-                ("!!:^-2", "a b"),
-                ("!!:^-4", "a b c d"),
-                ("!!:^-$", "a b c d"),
-                ("!!:^-^", "a"),
-                ("!!:^-^^", "a^"),
-                ("!!:^-x", "a b cx"),
-                ("!!:^-*", "a b c*"),
-                ("!!:^-$x", "a b c dx"),
-            ],
-            vec![("!!:^-5", "^-5")],
-        ),
-        (
-            "gamma delta",
-            vec![("!!:^-", ""), ("!!:^-1", "delta"), ("!!:^-$", "delta")],
-            vec![("!!:^-2", "^-2")],
-        ),
-    ] {
-        let mut history = History::new();
-        history.push(entry);
-        for (typed, expected) in cases {
-            assert_eq!(
-                expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false).unwrap(),
-                expected.as_bytes(),
-                "{entry}: {typed}"
-            );
-        }
-        for (typed, spec) in failures {
-            assert_eq!(
-                expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false),
-                Err(HistoryExpansionError::BadWordSpecifier(spec.to_string())),
-                "{entry}: {typed}"
-            );
-        }
-    }
+    assert_caret_range_cases(
+        "cmd a b c d",
+        &[
+            ("!!:^-", "a b c"),
+            ("!!:^-1", "a"),
+            ("!!:^-2", "a b"),
+            ("!!:^-4", "a b c d"),
+            ("!!:^-$", "a b c d"),
+            ("!!:^-^", "a"),
+            ("!!:^-^^", "a^"),
+            ("!!:^-x", "a b cx"),
+            ("!!:^-*", "a b c*"),
+            ("!!:^-$x", "a b c dx"),
+        ],
+        &[("!!:^-5", "^-5")],
+    );
+    assert_caret_range_cases(
+        "gamma delta",
+        &[("!!:^-", ""), ("!!:^-1", "delta"), ("!!:^-$", "delta")],
+        &[("!!:^-2", "^-2")],
+    );
 }
 
 #[test]

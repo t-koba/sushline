@@ -129,6 +129,8 @@ jobs:
         run: cargo test -p sushline-history --lib --no-default-features --locked default_file_path -- --test-threads=1
       - name: Serialize concurrent history appends on Windows
         run: cargo test -p sushline-history --test history concurrent_history_appends_keep_whole_batches_intact --no-default-features --locked -- --test-threads=1
+      - name: Preserve history appends across atomic truncation on Windows
+        run: cargo test -p sushline-history --lib --no-default-features --locked file::tests::coordinated_truncate_orders_waiting_append_new_on_replacement -- --exact --test-threads=1
       - name: Preserve Unicode and reject unrepresentable tilde paths
         run: cargo test -p sushline-readline --lib --no-default-features --locked command::editing::tests -- --test-threads=1
       - name: Exercise native console modes, events, Unicode, cleanup and wrap redisplay

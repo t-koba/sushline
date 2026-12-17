@@ -13625,40 +13625,36 @@ fn bash_and_sushline_vi_word_motion_final_combining_grapheme() {
         "set byte-oriented on\n"
     );
     let env = [("LC_ALL", "C.UTF-8")];
-    for (desc, keys, expected, bells, rc) in [
-        (
-            "w_insert",
-            "abe\u{301}\x1b0wiX\x1b\r".as_bytes(),
-            "abXe\u{301}",
-            0,
-            charwise_rc,
-        ),
-        (
-            "bigword_insert",
-            "abe\u{301}\x1b0WiX\x1b\r".as_bytes(),
-            "abXe\u{301}",
-            0,
-            charwise_rc,
-        ),
-        (
-            "w_delete_final_char",
-            "abe\u{301}\x1b0wx\x1b\r".as_bytes(),
-            "ab",
-            0,
-            charwise_rc,
-        ),
-        (
-            "bytewise_w_insert",
-            "abe\u{301}\x1b0wiX\x1b\r".as_bytes(),
-            "abeX\u{301}",
-            0,
-            bytewise_rc,
-        ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_env(keys, rc, &env);
-        let sushline = run_sushline_harness_with_inputrc_and_env(keys, rc, &env);
-        assert_bash_sushline_line_and_bells(desc, expected, bells, &bash, &sushline);
-    }
+    let charwise_cases = [
+        BatchedEditingCase {
+            context: "w_insert",
+            keys: "abe\u{301}\x1b0wiX\x1b\r".as_bytes().to_vec(),
+            expected: "abXe\u{301}".as_bytes(),
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "bigword_insert",
+            keys: "abe\u{301}\x1b0WiX\x1b\r".as_bytes().to_vec(),
+            expected: "abXe\u{301}".as_bytes(),
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "w_delete_final_char",
+            keys: "abe\u{301}\x1b0wx\x1b\r".as_bytes().to_vec(),
+            expected: b"ab",
+            expected_bells: 0,
+        },
+    ];
+    let bytewise_cases = [BatchedEditingCase {
+        context: "bytewise_w_insert",
+        keys: "abe\u{301}\x1b0wiX\x1b\r".as_bytes().to_vec(),
+        expected: "abeX\u{301}".as_bytes(),
+        expected_bells: 0,
+    }];
+
+    let cwd = std::path::Path::new("/");
+    assert_batched_editing_cases(cwd, charwise_rc, &env, &charwise_cases);
+    assert_batched_editing_cases(cwd, bytewise_rc, &env, &bytewise_cases);
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for the vi replace register: `r` makes

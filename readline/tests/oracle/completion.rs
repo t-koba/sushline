@@ -5,6 +5,9 @@
 //! GNU API/source proof or broad Bash builtin compatibility. Named shell-word
 //! movement, kill, and transpose cases also live in this module.
 
+use super::assert_bash_sushline_line;
+#[cfg(unix)]
+use super::assert_bash_sushline_line_and_bells;
 #[cfg(unix)]
 use super::host::require_oracle_host;
 use super::pty::*;
@@ -710,27 +713,13 @@ fn initial_open_double_quote_common_prefix_matches_bash_5_3() {
                     "{}, {command}, skip-completed-text={skip_completed_text}",
                     fixture.name
                 );
-                let expected_line =
-                    Some(String::from_utf8(fixture.expected_line.to_vec()).unwrap());
-                assert_eq!(
-                    accepted_line(&bash),
-                    expected_line,
-                    "Bash line for {context}"
-                );
-                assert_eq!(
-                    accepted_line(&sushline),
-                    expected_line,
-                    "Sushline line for {context}"
-                );
-                assert_eq!(
-                    bell_count(&bash),
+                let expected_line = String::from_utf8(fixture.expected_line.to_vec()).unwrap();
+                assert_bash_sushline_line_and_bells(
+                    &context,
+                    &expected_line,
                     fixture.expected_bells,
-                    "Bash bells for {context}"
-                );
-                assert_eq!(
-                    bell_count(&sushline),
-                    fixture.expected_bells,
-                    "Sushline bells for {context}"
+                    &bash,
+                    &sushline,
                 );
             }
         }
@@ -767,18 +756,8 @@ fn bash_readline_and_sushline_skip_completed_filename_text_like_bash_5_3() {
             run_bash_readline_with_inputrc_file_and_env_in_dir(&keys, &inputrc, &[], dir.path());
         let sushline =
             run_sushline_harness_with_inputrc_and_env_in_dir(&keys, &inputrc, &[], dir.path());
-        let expected = Some(expected.to_string());
-
-        assert_eq!(
-            accepted_line(&bash),
-            expected,
-            "skip-completed-text={skip_completed}, initial={initial:?}\n{bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            expected,
-            "skip-completed-text={skip_completed}, initial={initial:?}\n{sushline}"
-        );
+        let context = format!("skip-completed-text={skip_completed}, initial={initial:?}");
+        assert_bash_sushline_line(&context, expected, &bash, &sushline);
     }
 }
 
@@ -965,16 +944,7 @@ fn bash_readline_and_sushline_accept_same_named_command_word_motion() {
     let bash = run_bash_readline_with_bindings(keys, inputrc);
     let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
 
-    assert_eq!(
-        accepted_line(&bash),
-        Some("one Xtwo/three".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("one Xtwo/three".to_string()),
-        "{sushline}"
-    );
+    assert_bash_sushline_line("shell-backward-word", "one Xtwo/three", &bash, &sushline);
 }
 
 #[test]
@@ -1077,16 +1047,7 @@ fn bash_readline_and_sushline_shell_transpose_words_numeric_arguments() {
         let bash = run_bash_readline_with_bindings(&keys, inputrc);
         let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
 
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{name}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            Some(expected.to_string()),
-            "{name}: {sushline}"
-        );
+        assert_bash_sushline_line(name, expected, &bash, &sushline);
     }
 }
 
@@ -1102,8 +1063,12 @@ fn bash_readline_and_sushline_complete_filename_ignoring_case() {
     let bash = run_bash_readline_with_inputrc_file(typed.as_bytes(), inputrc);
     let sushline = run_sushline_harness_with_inputrc(typed.as_bytes(), inputrc);
 
-    assert_eq!(accepted_line(&bash), Some(expected.clone()), "{bash}");
-    assert_eq!(accepted_line(&sushline), Some(expected), "{sushline}");
+    assert_bash_sushline_line(
+        "completion-ignore-case filename",
+        &expected,
+        &bash,
+        &sushline,
+    );
 }
 
 #[test]
@@ -1125,8 +1090,7 @@ fn completion_ignore_case_matches_utf8_case_pairs_only_in_utf8_locale() {
     let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &locale_env);
     let sushline =
         run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &locale_env);
-    assert_eq!(accepted_line(&bash), Some(matched.clone()), "{bash}");
-    assert_eq!(accepted_line(&sushline), Some(matched), "{sushline}");
+    assert_bash_sushline_line("C.UTF-8 case-fold match", &matched, &bash, &sushline);
 
     let locale_env = [("LC_ALL", "C")];
     let c_typed = format!("{}/alp\t\r", dir.path().display());
@@ -1135,8 +1099,12 @@ fn completion_ignore_case_matches_utf8_case_pairs_only_in_utf8_locale() {
         run_bash_readline_with_inputrc_file_and_env(c_typed.as_bytes(), inputrc, &locale_env);
     let sushline =
         run_sushline_harness_with_inputrc_and_env(c_typed.as_bytes(), inputrc, &locale_env);
-    assert_eq!(accepted_line(&bash), Some(c_unmatched.clone()), "{bash}");
-    assert_eq!(accepted_line(&sushline), Some(c_unmatched), "{sushline}");
+    assert_bash_sushline_line(
+        "C-locale case remains distinct",
+        &c_unmatched,
+        &bash,
+        &sushline,
+    );
     // Bash preserves the non-ASCII typed pair in C. Sushline's input-meta
     // policy is separately byte-oriented there, so its matcher is covered by
     // the direct C-locale unit test instead of this PTY input path.
@@ -1484,12 +1452,15 @@ fn glob_complete_word_matches_one_utf8_character_under_utf8_locale() {
         &env,
         dir.path(),
     );
-    let expected = Some(format!("{}/éclair ", dir.path().display()));
+    let expected = format!("{}/éclair ", dir.path().display());
 
-    assert_eq!(accepted_line(&bash), expected);
-    assert_eq!(accepted_line(&sushline), expected);
-    assert_eq!(bell_count(&bash), 0);
-    assert_eq!(bell_count(&sushline), 0);
+    assert_bash_sushline_line_and_bells(
+        "glob completion of one UTF-8 character",
+        &expected,
+        0,
+        &bash,
+        &sushline,
+    );
 }
 
 #[cfg(unix)]
@@ -8977,27 +8948,8 @@ fn closed_and_reopened_double_quote_filename_completion_matches_bash_5_3() {
         keys.extend_from_slice(b"\x0fX\r");
         let bash = run_bash_readline_with_inputrc_file_and_env_in_dir(&keys, inputrc, &env, &cwd);
         let sushline = run_sushline_harness_with_inputrc_and_env_in_dir(&keys, inputrc, &env, &cwd);
-        let expected = Some(expected_line.to_string());
-        assert_eq!(
-            accepted_line(&bash),
-            expected,
-            "Bash line for {fixture}\n{bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            expected,
-            "Sushline line for {fixture}\n{sushline}"
-        );
-        assert_eq!(
-            bell_count(&bash),
-            expected_bells,
-            "Bash bells for {fixture}\n{bash}"
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            expected_bells,
-            "Sushline bells for {fixture}\n{sushline}"
-        );
+        let expected = expected_line.to_string();
+        assert_bash_sushline_line_and_bells(fixture, &expected, expected_bells, &bash, &sushline);
     }
 }
 

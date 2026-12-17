@@ -4,6 +4,7 @@
 //! limits. Named shell-word movement, kill, and transpose cases live in
 //! `completion.rs`.
 
+use super::assert_bash_sushline_line_and_bells;
 use super::host::require_oracle_host;
 use super::pty::*;
 use super::screen::Screen;
@@ -338,32 +339,6 @@ fn assert_bindings_pin_mirror(desc: &str, keys: &[u8], inputrc: &str, expected: 
     assert_eq!(
         accepted_line(&sushline),
         accepted_line(&bash),
-        "{desc}: bash={bash}\nsushline={sushline}"
-    );
-}
-
-/// Assert the pinned Bash result and that Sushline mirrors its line and bells.
-fn assert_bash_sushline_line_and_bells(
-    desc: &str,
-    expected: &str,
-    bells: usize,
-    bash: &str,
-    sushline: &str,
-) {
-    assert_eq!(
-        accepted_line(bash),
-        Some(expected.to_string()),
-        "{desc}: {bash}"
-    );
-    assert_eq!(bell_count(bash), bells, "{desc}: {bash}");
-    assert_eq!(
-        accepted_line(sushline),
-        accepted_line(bash),
-        "{desc}: bash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(
-        bell_count(sushline),
-        bells,
         "{desc}: bash={bash}\nsushline={sushline}"
     );
 }

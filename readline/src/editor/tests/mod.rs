@@ -191,7 +191,7 @@ impl Hooks for TestHistoryHook {
 }
 
 #[derive(Default)]
-struct MemoryTerminal {
+pub(crate) struct MemoryTerminal {
     events: VecDeque<TerminalEvent>,
     read_error: Option<io::Error>,
     out: String,

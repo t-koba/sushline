@@ -285,160 +285,40 @@ impl FilenameOptions {
 pub(crate) fn complete_filenames_bytes(
     word: &[u8],
     opts: &FilenameOptions,
-    hooks: &mut dyn Hooks,
+    hooks: &mut impl Hooks,
 ) -> CompletionResponse {
-    crate::hooks::with_detached_hook_editor(|editor| {
-        match_filenames(word, word, None, opts, hooks, false, editor)
-    })
+    test_filename_matches(word, opts, hooks, false)
 }
 
-/// Detached/test-only filename enumeration without a live read: there is no
-/// replay here, so the pre-replay predicate keeps its historical role for
-/// scratch editors. Live reads use [`Editor::match_filenames_batched`].
 #[cfg(test)]
-pub(crate) fn match_filenames(
+pub(crate) fn complete_directories_bytes(
     word: &[u8],
-    display_word_source: &[u8],
-    context: Option<&CompletionContext>,
     opts: &FilenameOptions,
-    hooks: &mut dyn Hooks,
-    directories_only: bool,
-    editor: &mut HookEditor,
 ) -> CompletionResponse {
-    let tilde_context = context.map_or(LeadingTildeContext::Unquoted, leading_tilde_context);
-    if word.starts_with(b"~/") && tilde_context == LeadingTildeContext::Escaped {
-        return filenames_response(Vec::new());
-    }
-    // In the measured Bash 5.3 cases, an unquoted ~/ resolves against HOME
-    // for lookup regardless of expand-tilde, while the option controls whether
-    // that expanded path is inserted. A quoted ~/ also resolves and inserts
-    // the HOME path with the option off. Escaped leading tilde paths are not
-    // expanded by the context-aware entry point.
-    let rewritten_lookup = word != display_word_source;
-    let lookup_word = expand_filename_lookup_word(word, opts, tilde_context);
-    let display_word = if opts.expand_tilde || tilde_context == LeadingTildeContext::Quoted {
-        if !rewritten_lookup {
-            Cow::Borrowed(lookup_word.as_slice())
-        } else {
-            Cow::Owned(expand_filename_lookup_word(
-                display_word_source,
-                opts,
-                tilde_context,
-            ))
-        }
-    } else {
-        Cow::Borrowed(display_word_source)
-    };
-    let (dir_bytes, prefix, _) = split_word_path_bytes(&lookup_word);
-    let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
-    let rewritten_directory = hooks.rewrite_filename_directory(&dir_bytes, editor);
-    if editor.has_queued_explicit_edit() {
-        return filenames_response(Vec::new());
-    }
-    let lookup_directory = rewritten_directory.as_deref().unwrap_or(&dir_bytes);
-    let Some(dir) = path_from_bytes(lookup_directory) else {
-        return filenames_response(Vec::new());
-    };
-    let rewritten_display = hooks.rewrite_filename_display_directory(&display_dir, editor);
-    if editor.has_queued_explicit_edit() {
-        return filenames_response(Vec::new());
-    }
-    let output_dir = rewritten_display.as_deref().unwrap_or(&display_dir);
-    let has_display_dir = !display_dir.is_empty() || !output_dir.is_empty();
-    let preserve_metadata =
-        rewritten_lookup || lookup_directory != dir_bytes || output_dir != display_dir;
-    let locale_lowercase = if opts.ignore_case && opts.utf8_locale {
-        opts.lc_ctype.as_deref().and_then(LocaleLowercase::new)
-    } else {
-        None
-    };
-    let mut candidates = Vec::new();
-    let mut directory_candidate_count = 0;
-    if let Ok(entries) = fs::read_dir(&dir) {
-        let rewritten_prefix = hooks.rewrite_filename_prefix(prefix, editor);
-        if editor.has_queued_explicit_edit() {
-            return filenames_response(Vec::new());
-        }
-        let prefix = rewritten_prefix.as_deref().unwrap_or(prefix);
-        // read_dir omits the dot entries. Offer them to the hook too, but
-        // exclude the spellings `.` and `..` when completing an empty prefix.
-        let names = entries
-            .flatten()
-            .map(|entry| entry.file_name())
-            .chain([".", ".."].map(std::ffi::OsString::from));
-        for os_name in names {
-            if editor.has_queued_explicit_edit() {
-                return filenames_response(Vec::new());
-            }
-            let Some(original) = os_str_to_completion_bytes(&os_name) else {
-                continue;
-            };
-            let rewritten = hooks.rewrite_filename_entry(&original, editor);
-            if editor.has_queued_explicit_edit() {
-                return filenames_response(Vec::new());
-            }
-            let name = rewritten.as_deref().unwrap_or(&original);
-            if (name.first() == Some(&b'.')
-                && !opts.match_hidden_files
-                && prefix.first() != Some(&b'.'))
-                || (prefix.is_empty() && matches!(name, b"." | b".."))
-                || !completion_prefix_matches_bytes(name, prefix, opts, locale_lowercase.as_ref())
-            {
-                continue;
-            }
+    test_filename_matches(word, opts, &mut (), true)
+}
 
-            let path = dir.join(os_name);
-            let kind = CompletionFileKind::read(&path);
-            if directories_only && !kind.is_directory() {
-                continue;
-            }
-            let replacement = join_display_dir(output_dir, name);
-            let alias = name != original.as_slice();
-            let metadata = FilenameMetadata::Filesystem { path, kind, alias };
-            // The stat path override affects suffix classification, not matching.
-            // A rewritten basename (alias) classifies from the visible
-            // spelling by default so a missing alias is not a directory; an
-            // explicit stat-path alternate still overrides either case.
-            let classified_kind = if opts.mark_directories || alias {
-                filename_stat_kind(
-                    &display_word,
-                    &replacement,
-                    Some(&metadata),
-                    hooks,
-                    editor,
-                    std::convert::identity,
-                    CompletionFileKind::read,
-                )
-                .unwrap_or(kind)
-            } else {
-                kind
-            };
-            let is_directory = classified_kind.is_directory();
-            directory_candidate_count += usize::from(is_directory);
-            let display = (is_directory || has_display_dir).then(|| {
-                let mut label = filename_display_name(name);
-                if is_directory && opts.mark_directories {
-                    label.push('/');
-                }
-                label
-            });
-            if preserve_metadata || name != original {
-                candidates.push(CompletionCandidate::rendered_filename_candidate(
-                    replacement,
-                    display,
-                    metadata,
-                ));
-            } else {
-                candidates.push(CompletionCandidate::rendered_plain_filename_candidate(
-                    replacement,
-                    display,
-                ));
-            }
-        }
-    }
-    let mut response = filenames_response(candidates);
-    response.options.nospace = directory_candidate_count == 1 && response.candidates.len() == 1;
-    response
+#[cfg(test)]
+fn test_filename_matches(
+    word: &[u8],
+    opts: &FilenameOptions,
+    hooks: &mut impl Hooks,
+    directories_only: bool,
+) -> CompletionResponse {
+    let config = crate::Config {
+        inputrc_path: crate::InputrcPath::Disabled,
+        ..crate::Config::default()
+    };
+    let mut editor = Editor::new(
+        config,
+        crate::editor::MemoryTerminal::default(),
+        history::History::new(),
+    );
+    let mut state = EditorState::new(crate::Prompt::new(""), Some(word.to_vec()));
+    editor
+        .match_filenames_batched(&mut state, word, word, None, opts, hooks, directories_only)
+        .expect("filename completion failed")
+        .expect("unexpected cancellation by a filename hook")
 }
 
 impl<T, H: HistoryBackend> Editor<T, H>
@@ -686,16 +566,6 @@ pub(crate) fn join_display_dir(display_dir: &[u8], name: &[u8]) -> Vec<u8> {
     replacement.extend_from_slice(display_dir);
     replacement.extend_from_slice(name);
     replacement
-}
-
-#[cfg(test)]
-pub(crate) fn complete_directories_bytes(
-    word: &[u8],
-    opts: &FilenameOptions,
-) -> CompletionResponse {
-    crate::hooks::with_detached_hook_editor(|editor| {
-        match_filenames(word, word, None, opts, &mut (), true, editor)
-    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

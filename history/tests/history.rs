@@ -5488,9 +5488,23 @@ fn history_expansion_tracks_escaped_quotes_in_context() {
     }
 }
 
+fn assert_history_modifier_cases(event: &str, cases: &[(&[u8], &[u8])]) {
+    let mut history = History::new();
+    history.push(event);
+    let histchars = HistoryChars::parse("!^#");
+    let policy = HistoryExpansionPolicy::default();
+
+    for (modifier, expected) in cases {
+        assert_eq!(
+            expand_history(modifier, &history, histchars, &policy, |_| false).unwrap(),
+            *expected,
+            "event={event:?} modifier={modifier:?}"
+        );
+    }
+}
+
 #[test]
 fn history_root_and_extension_modifiers_search_the_entire_selected_text() {
-    let mut history = History::new();
     for (event, expected_root, expected_extension) in [
         ("a.b/c", "a", ".b/c"),
         ("foo", "foo", "foo"),
@@ -5498,30 +5512,18 @@ fn history_root_and_extension_modifiers_search_the_entire_selected_text() {
         ("/", "/", "/"),
         ("echo foo", "echo foo", "echo foo"),
     ] {
-        history.push(event);
-        for (modifier, expected) in [
-            (b"!!:r".as_slice(), expected_root.as_bytes()),
-            (b"!!:e".as_slice(), expected_extension.as_bytes()),
-        ] {
-            assert_eq!(
-                expand_history(
-                    modifier,
-                    &history,
-                    HistoryChars::parse("!^#"),
-                    &HistoryExpansionPolicy::default(),
-                    |_| false,
-                )
-                .unwrap(),
-                expected,
-                "event={event:?} modifier={modifier:?}"
-            );
-        }
+        assert_history_modifier_cases(
+            event,
+            &[
+                (b"!!:r".as_slice(), expected_root.as_bytes()),
+                (b"!!:e".as_slice(), expected_extension.as_bytes()),
+            ],
+        );
     }
 }
 
 #[test]
 fn history_head_and_tail_modifiers_use_byte_string_slash_rules() {
-    let mut history = History::new();
     for (event, expected_head, expected_tail) in [
         ("foo", "foo", "foo"),
         ("/foo", "", "foo"),
@@ -5530,24 +5532,13 @@ fn history_head_and_tail_modifiers_use_byte_string_slash_rules() {
         ("a//", "a/", ""),
         ("a//b", "a/", "b"),
     ] {
-        history.push(event);
-        for (modifier, expected) in [
-            (b"!!:h".as_slice(), expected_head.as_bytes()),
-            (b"!!:t".as_slice(), expected_tail.as_bytes()),
-        ] {
-            assert_eq!(
-                expand_history(
-                    modifier,
-                    &history,
-                    HistoryChars::parse("!^#"),
-                    &HistoryExpansionPolicy::default(),
-                    |_| false,
-                )
-                .unwrap(),
-                expected,
-                "event={event:?} modifier={modifier:?}"
-            );
-        }
+        assert_history_modifier_cases(
+            event,
+            &[
+                (b"!!:h".as_slice(), expected_head.as_bytes()),
+                (b"!!:t".as_slice(), expected_tail.as_bytes()),
+            ],
+        );
     }
 }
 

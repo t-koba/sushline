@@ -1,5 +1,5 @@
 use crate::buffer::{bytes_lossless, escape_raw_marker, utf8_sequence_len};
-use crate::width::char_width;
+use crate::width::{char_width, text_width};
 
 /// The backslash sequences a prompt's text is read as.
 ///
@@ -215,9 +215,10 @@ impl Prompt {
 
     /// The logical visible width of the prompt's last line.
     ///
-    /// An unmarked tab counts as one logical prompt column. Redisplay measures
-    /// the terminal's tab expansion separately when positioning the cursor.
-    /// Invalid bytes count one cell each.
+    /// Valid UTF-8 text uses Unicode grapheme-cluster widths. An unmarked tab
+    /// counts as one logical prompt column; redisplay measures its terminal
+    /// expansion separately when positioning the cursor. Invalid bytes count
+    /// one cell each.
     pub fn width(&self) -> usize {
         self.width
     }
@@ -500,22 +501,36 @@ fn decode_shell_bytes(bytes: &[u8]) -> Vec<(PromptUnit, bool)> {
 fn visible_bytes_and_width(units: &[(PromptUnit, bool)]) -> (Vec<u8>, usize) {
     let mut visible = Vec::new();
     let mut width = 0usize;
+    let mut run = String::new();
+    let flush = |run: &mut String, width: &mut usize| {
+        *width += text_width(run);
+        run.clear();
+    };
     for (unit, hidden) in units {
         match *unit {
             PromptUnit::Char(ch) => {
                 if ch == '\n' {
+                    flush(&mut run, &mut width);
                     width = 0;
                 } else if !hidden {
-                    width += if matches!(ch, '\x1b' | '\t') {
-                        1
+                    if ch.is_control() {
+                        flush(&mut run, &mut width);
+                        width += if matches!(ch, '\x1b' | '\t') {
+                            1
+                        } else {
+                            char_width(ch)
+                        };
                     } else {
-                        char_width(ch)
-                    };
+                        run.push(ch);
+                    }
+                } else {
+                    flush(&mut run, &mut width);
                 }
                 let mut buf = [0; 4];
                 visible.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
             }
             PromptUnit::Raw(byte) => {
+                flush(&mut run, &mut width);
                 if !hidden {
                     width += 1;
                 }
@@ -523,6 +538,7 @@ fn visible_bytes_and_width(units: &[(PromptUnit, bool)]) -> (Vec<u8>, usize) {
             }
         }
     }
+    flush(&mut run, &mut width);
     (visible, width)
 }
 

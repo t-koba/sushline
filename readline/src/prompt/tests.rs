@@ -334,3 +334,24 @@ fn genuine_marker_and_private_use_are_not_raw_bytes() {
         vec![b'a', 0xff, b'b']
     );
 }
+
+#[test]
+fn prompt_width_counts_grapheme_clusters_once() {
+    for cluster in ["👨‍👩‍👧‍👦", "🇯🇵", "1\u{fe0f}\u{20e3}", "\u{263a}\u{fe0f}"]
+    {
+        let prompt = Prompt::new(format!("P>{cluster}"));
+        assert_eq!(prompt.width(), 4, "{cluster:?}");
+        assert_eq!(
+            prompt.horizontal_line().width,
+            prompt.width(),
+            "{cluster:?}"
+        );
+        assert_eq!(
+            crate::width::visible_width(prompt.visible()),
+            prompt.width(),
+            "{cluster:?}"
+        );
+        let marked = Prompt::new(format!("\x01\x1b[31m\x02P>{cluster}\x01\x1b[0m\x02"));
+        assert_eq!(marked.width(), 4, "{cluster:?}");
+    }
+}

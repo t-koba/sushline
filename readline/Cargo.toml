@@ -26,6 +26,7 @@ libc = "0.2"
 # advances one column for each. `char_width` overrides only those two scalars
 # without a blanket dependency upgrade. See `COMPATIBILITY.md`.
 unicode-width = "0.1"
+unicode-segmentation = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Console", "Win32_System_Threading"] }

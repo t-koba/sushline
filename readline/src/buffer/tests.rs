@@ -578,3 +578,88 @@ fn line_buffer_remains_sync_and_cache_is_not_state() {
     assert_eq!(warm, LineBuffer::from("ab"));
     assert_eq!(warm.clone(), LineBuffer::from("ab"));
 }
+
+#[test]
+fn grapheme_cluster_width_maps_cursor_positions_and_wrap_geometry() {
+    let options = RenderOptions::default();
+    for cluster in ["👨‍👩‍👧‍👦", "🇯🇵", "1\u{fe0f}\u{20e3}", "\u{263a}\u{fe0f}"]
+    {
+        let text = format!("a{cluster}b");
+        let before = 1;
+        let end = before + cluster.len();
+        let mut expectations = vec![(0, 0), (before, 1)];
+        let mut cursor = before;
+        for ch in cluster.chars() {
+            let scalar_start = cursor;
+            cursor += ch.len_utf8();
+            if cursor < end {
+                expectations.push((cursor, 3));
+            }
+            if scalar_start == before {
+                for interior in (scalar_start + 1)..cursor {
+                    expectations.push((interior, 1));
+                }
+            }
+        }
+        expectations.push((end, 3));
+        expectations.push((end + 1, 4));
+        let mut buffer = LineBuffer::from(&text);
+        for (point, expected) in expectations {
+            buffer.set_point(point);
+            let (rendered, point_width) = buffer.render_text(None, options.clone(), 0);
+            assert_eq!(rendered_string_to_bytes(&rendered), text.as_bytes());
+            assert_eq!(point_width, expected, "{cluster:?} point={point}");
+            let line = buffer.horizontal_line(None, options.clone(), 0);
+            assert_eq!(line.point, expected, "{cluster:?} point={point}");
+            assert_eq!(line.width, 4, "{cluster:?}");
+            assert_eq!(
+                buffer.rendered_position(point, 0, 80, options.clone()),
+                (0, expected),
+                "{cluster:?} point={point}"
+            );
+        }
+
+        let columns = 3;
+        buffer.set_point(end);
+        let (rendered, _) = buffer.render_text(None, options.clone(), 0);
+        let (last_row, point_row, point_col) =
+            buffer.rendered_rows_and_point(0, columns, options.clone());
+        let (measured_rows, pending_wrap) =
+            crate::width::measured_rows_for_output(&rendered, columns);
+        assert_eq!(measured_rows, last_row as u16, "{cluster:?}");
+        assert!(!pending_wrap, "{cluster:?}");
+        assert_eq!(
+            buffer.rendered_position(end, 0, columns, options.clone()),
+            (point_row, point_col),
+            "{cluster:?}"
+        );
+    }
+
+    let cluster = "🇯🇵";
+    for options in [
+        RenderOptions {
+            byte_oriented: true,
+            ..RenderOptions::default()
+        },
+        RenderOptions {
+            utf8_locale: false,
+            ..RenderOptions::default()
+        },
+    ] {
+        let mut buffer = LineBuffer::from(cluster);
+        for (point, expected_width) in [(0, 0), (1, 1), (4, 4), (5, 5), (8, 8)] {
+            buffer.set_point(point);
+            let (rendered, point_width) = buffer.render_text(None, options.clone(), 0);
+            assert_eq!(rendered_string_to_bytes(&rendered), cluster.as_bytes());
+            assert_eq!(
+                point_width, expected_width,
+                "point={point} options={options:?}"
+            );
+            assert_eq!(
+                buffer.rendered_position(point, 0, 80, options.clone()),
+                (0, expected_width),
+                "point={point} options={options:?}"
+            );
+        }
+    }
+}

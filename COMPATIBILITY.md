@@ -949,15 +949,20 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
 ## Deliberate choices and known differences
 
 - **Input and display.** Lines remain byte-oriented, including invalid UTF-8
-  and byte edits inside a character. The PTY fixtures check a clean prompt tail
+  and byte edits inside a character. Valid UTF-8 display geometry measures
+  Unicode grapheme clusters as units, including joined emoji, flags, keycaps,
+  and variation-selector sequences; scalar boundaries inside a cluster share
+  its trailing cell. Byte-oriented and non-UTF-8 rendering retain byte-split
+  geometry. This is not a claim of parity with every terminal's Unicode-width
+  policy. The PTY fixtures check a clean prompt tail
   and accepted input after a specific unterminated-output prelude (GNU patch
   004), and accepted input for a specific long wrapped prompt that previously
   aborted GNU (patch 005). A separate fixture checks one wrapped prompt with
   invisible runs after PTY growth. The
   [paired Linux fixture](readline/tests/oracle/display.rs) compares the initial
   row and cursor for a width-2 `界` prompt that wraps from column 7 on an
-  eight-column terminal; this is evidence for that case, not general Unicode
-  width behavior. Readline 8.3 patch 006 also recomputes
+  eight-column terminal; this is evidence for that case, not general terminal
+  Unicode-width parity. Readline 8.3 patch 006 also recomputes
   wrapped-prompt metadata on every handled `SIGWINCH`. A paired Linux fixture
   widens the multiline wrapped prompt `LONGPROMPT012\n3456789>` with input
   `abcdefghijklmnop` from 12 to 40 columns and compares the automatic SIGWINCH
@@ -980,7 +985,8 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   restores green; both render the 16 typed input cells at default foreground.
   This narrow difference is a rendering improvement, not general prompt-color
   parity. These fixed prompt/input width cases are not general
-  automatic-resize or Unicode-width parity, and redraw bytes are not compared.
+  automatic-resize or terminal-wide Unicode-width parity, and redraw bytes are
+  not compared.
   A separate paired Linux PTY fixture uses `LC_ALL=C`, 80 columns, a
   correctly bracketed green ANSI prompt, and a 90-byte ASCII line. Its
   first four screen/cursor checkpoints match; at the final point-zero

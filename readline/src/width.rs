@@ -4,6 +4,9 @@
 //! ANSI-aware output measurement, buffer render measurement, and prompt marker
 //! parsing. The rules differ and should not be collapsed into one function.
 
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
 /// Returns the terminal cell width of a Unicode scalar value.
 ///
 /// Control characters are explicitly zero width so measurement does not
@@ -21,18 +24,57 @@ pub(crate) fn char_width(ch: char) -> usize {
     unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
 }
 
+/// Returns the terminal cell width of one grapheme cluster.
+///
+/// The cluster is measured as a string so emoji ZWJ, regional-indicator,
+/// keycap and variation-selector sequences occupy one display cell range.
+/// Controls keep their scalar zero width, and the halfwidth katakana voicing
+/// override from [`char_width`] is retained.
+pub(crate) fn cluster_width(cluster: &str) -> usize {
+    let mut chars = cluster.chars();
+    let Some(first) = chars.next() else {
+        return 0;
+    };
+    if chars.next().is_none() {
+        return char_width(first);
+    }
+    if cluster.chars().any(char::is_control) {
+        return cluster.chars().map(char_width).sum();
+    }
+    let mut width = cluster.width();
+    for ch in cluster.chars() {
+        if matches!(ch, '\u{ff9e}' | '\u{ff9f}') {
+            width += 1;
+        }
+    }
+    width
+}
+
+/// Returns the terminal cell width of text after segmenting it into grapheme
+/// clusters.
+pub(crate) fn text_width(text: &str) -> usize {
+    text.graphemes(true).map(cluster_width).sum()
+}
+
 /// Returns visible width after removing readline hidden prompt markers and
 /// terminal escape sequences.
 pub(crate) fn visible_width(value: &str) -> usize {
     let mut width = 0;
+    let mut run = String::new();
+    let flush = |run: &mut String, width: &mut usize| {
+        *width += text_width(run);
+        run.clear();
+    };
     let mut chars = value.chars().peekable();
     let mut hidden = false;
     while let Some(ch) = chars.next() {
         if ch == '\x01' {
+            flush(&mut run, &mut width);
             hidden = true;
             continue;
         }
         if ch == '\x02' {
+            flush(&mut run, &mut width);
             hidden = false;
             continue;
         }
@@ -40,11 +82,13 @@ pub(crate) fn visible_width(value: &str) -> usize {
             continue;
         }
         if ch == '\x1b' {
+            flush(&mut run, &mut width);
             consume_escape_tail(&mut chars);
         } else {
-            width += char_width(ch);
+            run.push(ch);
         }
     }
+    flush(&mut run, &mut width);
     width
 }
 
@@ -166,14 +210,46 @@ fn measure_output_with_tab_interval(
     let mut col = start_col.min(columns.saturating_sub(1));
     let mut pending_wrap = false;
     let mut chars = output.chars().peekable();
+    let mut run = String::new();
+    let flush = |run: &mut String,
+                 row: &mut usize,
+                 line_row: &mut usize,
+                 col: &mut usize,
+                 pending_wrap: &mut bool| {
+        for cluster in run.graphemes(true) {
+            let width = cluster_width(cluster);
+            let (added, next) = advance_cell(*col, width, columns);
+            *row += added;
+            *line_row += added;
+            *col = next;
+            if width > 0 {
+                *pending_wrap = *col == 0;
+            }
+        }
+        run.clear();
+    };
     while let Some(ch) = chars.next() {
         if ch == '\x1b' {
+            flush(
+                &mut run,
+                &mut row,
+                &mut line_row,
+                &mut col,
+                &mut pending_wrap,
+            );
             consume_escape_tail(&mut chars);
             continue;
         }
         if ch == '\t'
             && let Some(interval) = tab_interval
         {
+            flush(
+                &mut run,
+                &mut row,
+                &mut line_row,
+                &mut col,
+                &mut pending_wrap,
+            );
             // A host-written HT moves to the next stop without wrapping. If
             // the preceding printable cell left a deferred wrap, restore the
             // physical last column before applying the stop and right-margin
@@ -189,6 +265,13 @@ fn measure_output_with_tab_interval(
             continue;
         }
         if ch == '\r' || ch == '\n' {
+            flush(
+                &mut run,
+                &mut row,
+                &mut line_row,
+                &mut col,
+                &mut pending_wrap,
+            );
             // Exact-width output eagerly counts the deferred wrap so callers
             // can size a rendered frame. CR cancels it; LF realizes one row,
             // not both the wrap and the line feed.
@@ -204,15 +287,15 @@ fn measure_output_with_tab_interval(
             col = 0;
             continue;
         }
-        let width = char_width(ch);
-        let (added, next) = advance_cell(col, width, columns);
-        row += added;
-        line_row += added;
-        col = next;
-        if width > 0 {
-            pending_wrap = col == 0;
-        }
+        run.push(ch);
     }
+    flush(
+        &mut run,
+        &mut row,
+        &mut line_row,
+        &mut col,
+        &mut pending_wrap,
+    );
     OutputMetrics {
         rows: row as u16,
         pending_wrap,
@@ -223,8 +306,8 @@ fn measure_output_with_tab_interval(
 #[cfg(test)]
 mod tests {
     use super::{
-        last_line_width_for_output_with_tab_interval_from,
-        measured_rows_for_output_with_tab_interval_from,
+        last_line_width_for_output_with_tab_interval_from, measured_rows_for_output,
+        measured_rows_for_output_with_tab_interval_from, text_width, visible_width,
     };
 
     #[test]
@@ -251,6 +334,35 @@ mod tests {
             last_line_width_for_output_with_tab_interval_from("x\nab", 80, 8, 79),
             2,
             "an explicit newline resets the following row to column zero"
+        );
+    }
+
+    #[test]
+    fn output_metrics_count_grapheme_clusters_once() {
+        for (cluster, width) in [
+            ("👨‍👩‍👧‍👦", 2),
+            ("🇯🇵", 2),
+            ("1\u{fe0f}\u{20e3}", 2),
+            ("\u{263a}\u{fe0f}", 2),
+        ] {
+            assert_eq!(visible_width(cluster), width, "{cluster:?}");
+            let output = format!("a{cluster}");
+            assert_eq!(
+                measured_rows_for_output(&output, width + 2),
+                (0, false),
+                "{cluster:?}"
+            );
+            assert_eq!(
+                measured_rows_for_output(&output, width + 1),
+                (1, true),
+                "{cluster:?}"
+            );
+        }
+        let voiced_kana = "ｶﾞ";
+        assert_eq!(
+            text_width(voiced_kana),
+            voiced_kana.chars().map(super::char_width).sum::<usize>(),
+            "the existing halfwidth voicing-mark override remains in force"
         );
     }
 }

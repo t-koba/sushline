@@ -2,8 +2,9 @@
 //! viewport; indicators replace cells, rather than being added to its width.
 
 use crate::buffer::{RAW_BYTE_MARKER, bytes_lossless, rendered_string_to_bytes};
-use crate::width::{advance_cell, char_width};
+use crate::width::{advance_cell, char_width, cluster_width};
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HorizontalViewport {
@@ -42,7 +43,7 @@ struct Unit {
 }
 
 impl DisplayLine {
-    /// An indivisible rendered character (including a control/meta expansion).
+    /// An indivisible rendered grapheme (including a control/meta expansion).
     pub(crate) fn push_cell(&mut self, text: String, width: usize) {
         // Count terminal bytes, not rendered-text bytes: a raw byte is a
         // marker plus placeholder in rendered text but one byte on the wire.
@@ -103,12 +104,16 @@ impl DisplayLine {
     /// hidden spans are supplied separately by the prompt parser at zero width.
     pub(crate) fn push_prompt_text(&mut self, text: &str) {
         let mut chars = text.char_indices().peekable();
+        let mut run = String::new();
         while let Some((start, ch)) = chars.next() {
             if ch == '\n' {
+                self.push_text_run(&mut run);
                 self.finish_prompt_line("\n");
             } else if ch == '\r' {
+                self.push_text_run(&mut run);
                 self.finish_prompt_line("\r");
             } else if ch == '\x1b' {
+                self.push_text_run(&mut run);
                 match chars.next().map(|(_, ch)| ch) {
                     Some('[') => {
                         for (_, ch) in chars.by_ref() {
@@ -131,6 +136,7 @@ impl DisplayLine {
                 let end = chars.peek().map_or(text.len(), |(idx, _)| *idx);
                 self.push_prompt_escape(text[start..end].to_string());
             } else if ch == RAW_BYTE_MARKER {
+                self.push_text_run(&mut run);
                 match chars.peek().map(|(_, next)| *next) {
                     Some(RAW_BYTE_MARKER) => {
                         chars.next();
@@ -148,10 +154,24 @@ impl DisplayLine {
                     }
                     _ => self.push_cell(ch.to_string(), 0),
                 }
-            } else {
+            } else if ch.is_control() {
+                self.push_text_run(&mut run);
                 self.push_cell(ch.to_string(), char_width(ch));
+            } else {
+                run.push(ch);
             }
         }
+        self.push_text_run(&mut run);
+    }
+
+    fn push_text_run(&mut self, run: &mut String) {
+        if run.is_empty() {
+            return;
+        }
+        for cluster in UnicodeSegmentation::graphemes(run.as_str(), true) {
+            self.push_cell(cluster.to_string(), cluster_width(cluster));
+        }
+        run.clear();
     }
 
     /// Unmarked prompt escape: logical columns count like `Prompt::width`
@@ -896,6 +916,29 @@ mod tests {
         assert_eq!(prompt.width(), 2);
         let mut viewport = HorizontalViewport::default();
         assert_eq!(viewport.layout(&prompt.horizontal_line(), 12).0, "hiddenP>");
+    }
+
+    #[test]
+    fn horizontal_scroll_does_not_strand_grapheme_cluster_tails() {
+        for cluster in ["👨‍👩‍👧‍👦", "🇯🇵", "1\u{fe0f}\u{20e3}", "\u{263a}\u{fe0f}"]
+        {
+            let text = cluster.repeat(20);
+            for columns in [4, 7, 12] {
+                let mut viewport = HorizontalViewport::default();
+                let layout = line("P>", &text, text.len());
+                let (out, col) = viewport.layout(&layout, columns);
+                assert!(col < columns, "{cluster:?} columns={columns}");
+                assert!(
+                    visible_width(&out) < columns,
+                    "{cluster:?} columns={columns}"
+                );
+                let remainder = out.replace(cluster, "");
+                assert!(
+                    remainder.chars().all(|ch| " <>".contains(ch)),
+                    "cluster={cluster:?} columns={columns} out={out:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -8,8 +8,9 @@ use super::{
     utf8_sequence_len,
 };
 use crate::hooks::{HighlightSpan, is_valid_sgr};
-use crate::width::{advance_cell, char_width, visible_width};
+use crate::width::{advance_cell, char_width, cluster_width, visible_width};
 use std::borrow::Cow;
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone)]
 pub struct RenderOptions<'a> {
@@ -526,6 +527,111 @@ impl LineBuffer {
     }
 }
 
+#[derive(Debug, Clone)]
+enum RenderUnitKind<'a> {
+    Decoded(DecodedUnit),
+    Cluster {
+        text: &'a str,
+        first_scalar_len: usize,
+        width: usize,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct RenderUnit<'a> {
+    start: usize,
+    end: usize,
+    kind: RenderUnitKind<'a>,
+}
+
+impl RenderUnit<'_> {
+    fn point_offset(&self, point: usize, options: &RenderOptions<'_>) -> usize {
+        match &self.kind {
+            RenderUnitKind::Cluster {
+                first_scalar_len,
+                width,
+                ..
+            } => {
+                if point - self.start < *first_scalar_len {
+                    0
+                } else {
+                    *width
+                }
+            }
+            RenderUnitKind::Decoded(DecodedUnit::Char(ch))
+                if renders_byte_split(*ch, options.byte_oriented, options.utf8_locale) =>
+            {
+                byte_split_prefix_width(*ch, point - self.start, options.output_meta)
+            }
+            RenderUnitKind::Decoded(_) => 0,
+        }
+    }
+}
+
+fn push_render_units<'a>(
+    bytes: &'a [u8],
+    base: usize,
+    character_mode: bool,
+    out: &mut Vec<RenderUnit<'a>>,
+) {
+    let mut units = decoded_units(bytes).peekable();
+    while let Some((idx, next, unit)) = units.next() {
+        if character_mode
+            && let DecodedUnit::Char(ch) = unit
+            && !ch.is_control()
+        {
+            let mut run_end = next;
+            while let Some(&(_, peek_end, DecodedUnit::Char(next_ch))) = units.peek() {
+                if next_ch.is_control() {
+                    break;
+                }
+                units.next();
+                run_end = peek_end;
+            }
+            let text = std::str::from_utf8(&bytes[idx..run_end])
+                .expect("a run of decoded characters is valid UTF-8");
+            for (offset, cluster) in text.grapheme_indices(true) {
+                let start = base + idx + offset;
+                let end = start + cluster.len();
+                let first = cluster.chars().next().expect("graphemes are nonempty");
+                let first_scalar_len = first.len_utf8();
+                let kind = if cluster.len() == first_scalar_len {
+                    RenderUnitKind::Decoded(DecodedUnit::Char(first))
+                } else {
+                    RenderUnitKind::Cluster {
+                        text: cluster,
+                        first_scalar_len,
+                        width: cluster_width(cluster),
+                    }
+                };
+                out.push(RenderUnit { start, end, kind });
+            }
+            continue;
+        }
+        out.push(RenderUnit {
+            start: base + idx,
+            end: base + next,
+            kind: RenderUnitKind::Decoded(unit),
+        });
+    }
+}
+
+fn snap_region_to_units(
+    region: Option<(usize, usize)>,
+    units: &[RenderUnit<'_>],
+) -> Option<(usize, usize)> {
+    let (mut start, mut end) = region?;
+    for unit in units {
+        if unit.start < start && start < unit.end {
+            start = unit.start;
+        }
+        if unit.start < end && end < unit.end {
+            end = unit.end;
+        }
+    }
+    Some((start, end))
+}
+
 /// Temporary display buffer, with the suffix logically appended after the edit line.
 /// Decode the two segments separately so a hint cannot change the last input
 /// glyph or the cursor geometry by completing a partial UTF-8 sequence.
@@ -542,12 +648,13 @@ impl DisplayBuffer<'_> {
         self.line.bytes.len() + self.suffix.len()
     }
 
-    fn units(&self) -> impl Iterator<Item = (usize, usize, DecodedUnit)> + '_ {
-        let end = self.line.bytes.len();
-        decoded_units(&self.line.bytes).chain(
-            decoded_units(self.suffix)
-                .map(move |(start, next, unit)| (end + start, end + next, unit)),
-        )
+    fn render_units(&self, options: RenderOptions<'_>) -> Vec<RenderUnit<'_>> {
+        let character_mode = !options.byte_oriented && options.utf8_locale;
+        let line_end = self.line.bytes.len();
+        let mut units = Vec::new();
+        push_render_units(&self.line.bytes, 0, character_mode, &mut units);
+        push_render_units(self.suffix, line_end, character_mode, &mut units);
+        units
     }
 
     fn screen_positions(
@@ -563,62 +670,93 @@ impl DisplayBuffer<'_> {
         // this basis with `render_text` so cursor math and output agree.
         let mut abs_col = prompt_width;
         positions.push((0, (row, col)));
-        for (idx, next, unit) in self.units() {
+        for unit in self.render_units(options.clone()) {
             let start_row = row;
             let start_col = col;
-            let display = match unit {
-                DecodedUnit::Char(ch) => display_char(
-                    ch,
-                    options.output_meta,
-                    options.byte_oriented,
-                    options.utf8_locale,
-                    abs_col,
-                ),
-                DecodedUnit::Raw(byte) => display_raw_byte(byte, options.output_meta),
-            };
-            for rendered in display.chars() {
-                if rendered == '\n' {
-                    row += 1;
-                    col = 0;
-                    // A newline also restarts the tab-stop basis like a row.
-                    abs_col = 0;
-                    continue;
+            match &unit.kind {
+                RenderUnitKind::Cluster {
+                    width,
+                    first_scalar_len,
+                    ..
+                } => {
+                    let (added, next_col) = advance_cell(col, *width, columns);
+                    row += added;
+                    col = next_col;
+                    abs_col += *width;
+                    // Scalar boundaries inside a grapheme share the trailing
+                    // cell; bytes inside a scalar keep the scalar-start cell.
+                    let first_scalar_end = unit.start + first_scalar_len;
+                    for interior in (unit.start + 1)..unit.end {
+                        positions.push((
+                            interior,
+                            if interior < first_scalar_end {
+                                (start_row, start_col)
+                            } else {
+                                (row, col)
+                            },
+                        ));
+                    }
+                    positions.push((unit.end, (row, col)));
                 }
-                let (added, next) = advance_cell(col, char_width(rendered), columns);
-                row += added;
-                col = next;
-                abs_col += char_width(rendered);
-            }
-            // Byte-wise motion can rest inside a valid UTF-8 sequence. Record
-            // each interior byte so point lookups stay exact; the rendered
-            // bytes are unchanged, only the position table gains entries.
-            // UTF-8 scalar rendering keeps the scalar start (matching
-            // `render_text` and `horizontal_line`); byte-split rendering
-            // advances by the rendered prefix.
-            if next > idx + 1 {
-                if let DecodedUnit::Char(ch) = unit
-                    && renders_byte_split(ch, options.byte_oriented, options.utf8_locale)
-                {
-                    let byte_len = next - idx;
-                    for prefix_len in 1..byte_len {
-                        let prefix = byte_split_prefix(ch, prefix_len, options.output_meta);
-                        let mut row_k = start_row;
-                        let mut col_k = start_col;
-                        for rendered in prefix.chars() {
-                            let (added, next_col) =
-                                advance_cell(col_k, char_width(rendered), columns);
-                            row_k += added;
-                            col_k = next_col;
+                RenderUnitKind::Decoded(decoded) => {
+                    let display = match decoded {
+                        DecodedUnit::Char(ch) => display_char(
+                            *ch,
+                            options.output_meta,
+                            options.byte_oriented,
+                            options.utf8_locale,
+                            abs_col,
+                        ),
+                        DecodedUnit::Raw(byte) => display_raw_byte(*byte, options.output_meta),
+                    };
+                    for rendered in display.chars() {
+                        if rendered == '\n' {
+                            row += 1;
+                            col = 0;
+                            // A newline also restarts the tab-stop basis like a row.
+                            abs_col = 0;
+                            continue;
                         }
-                        positions.push((idx + prefix_len, (row_k, col_k)));
+                        let (added, next) = advance_cell(col, char_width(rendered), columns);
+                        row += added;
+                        col = next;
+                        abs_col += char_width(rendered);
                     }
-                } else {
-                    for interior in (idx + 1)..next {
-                        positions.push((interior, (start_row, start_col)));
+                    // Byte-wise motion can rest inside a valid UTF-8 sequence.
+                    // Record each interior byte so point lookups stay exact;
+                    // the rendered bytes are unchanged, only the position
+                    // table gains entries. UTF-8 scalar rendering keeps the
+                    // scalar start; byte-split rendering advances by the
+                    // rendered prefix.
+                    let idx = unit.start;
+                    let next = unit.end;
+                    if next > idx + 1 {
+                        if let DecodedUnit::Char(ch) = decoded
+                            && renders_byte_split(*ch, options.byte_oriented, options.utf8_locale)
+                        {
+                            let byte_len = next - idx;
+                            for prefix_len in 1..byte_len {
+                                let prefix =
+                                    byte_split_prefix(*ch, prefix_len, options.output_meta);
+                                let mut row_k = start_row;
+                                let mut col_k = start_col;
+                                for rendered in prefix.chars() {
+                                    let (added, next_col) =
+                                        advance_cell(col_k, char_width(rendered), columns);
+                                    row_k += added;
+                                    col_k = next_col;
+                                }
+                                positions.push((idx + prefix_len, (row_k, col_k)));
+                            }
+                        } else {
+                            for interior in (idx + 1)..next {
+                                positions.push((interior, (start_row, start_col)));
+                            }
+                        }
                     }
+                    positions.push((next, (row, col)));
                 }
             }
-            positions.push((next, (row, col)));
         }
         positions
     }
@@ -631,11 +769,14 @@ impl DisplayBuffer<'_> {
         highlights: &[HighlightSpan],
     ) -> crate::display::horizontal::DisplayLine {
         let mut line = crate::display::horizontal::DisplayLine::default();
-        let region = self.line.region(mark, options.active_region);
+        let units = self.render_units(options.clone());
+        let region = snap_region_to_units(self.line.region(mark, options.active_region), &units);
         let mut highlight_index = 0;
         let mut current_highlight = None;
         let mut region_active = false;
-        for (idx, next, unit) in self.units() {
+        for unit in &units {
+            let idx = unit.start;
+            let next = unit.end;
             while highlights
                 .get(highlight_index)
                 .is_some_and(|span| span.end <= idx)
@@ -673,39 +814,28 @@ impl DisplayBuffer<'_> {
             }
             if idx == self.point {
                 line.point = line.width;
-            } else {
-                if self.point > idx && self.point < next {
-                    // Interior of a valid sequence: UTF-8 scalar mode keeps
-                    // the cell start; byte-split mode advances by the rendered
-                    // prefix so the cursor sits between the constituent bytes.
-                    line.point = line.width
-                        + match unit {
-                            DecodedUnit::Char(ch)
-                                if renders_byte_split(
-                                    ch,
-                                    options.byte_oriented,
-                                    options.utf8_locale,
-                                ) =>
-                            {
-                                byte_split_prefix_width(ch, self.point - idx, options.output_meta)
-                            }
-                            _ => 0,
-                        };
-                }
+            } else if self.point > idx && self.point < next {
+                line.point = line.width + unit.point_offset(self.point, &options);
             }
             // Keep horizontal mode on one row even for quoted newlines.
-            let display = match unit {
-                DecodedUnit::Char('\n') => "^J".to_string(),
-                DecodedUnit::Char(ch) => display_char(
-                    ch,
-                    options.output_meta,
-                    options.byte_oriented,
-                    options.utf8_locale,
-                    base_col + line.width,
-                ),
-                DecodedUnit::Raw(byte) => display_raw_byte(byte, options.output_meta),
+            let (display, width) = match &unit.kind {
+                RenderUnitKind::Cluster { text, width, .. } => (escape_raw_marker(text), *width),
+                RenderUnitKind::Decoded(decoded) => {
+                    let display = match decoded {
+                        DecodedUnit::Char('\n') => "^J".to_string(),
+                        DecodedUnit::Char(ch) => display_char(
+                            *ch,
+                            options.output_meta,
+                            options.byte_oriented,
+                            options.utf8_locale,
+                            base_col + line.width,
+                        ),
+                        DecodedUnit::Raw(byte) => display_raw_byte(*byte, options.output_meta),
+                    };
+                    let width = display.chars().map(char_width).sum();
+                    (display, width)
+                }
             };
-            let width = display.chars().map(char_width).sum();
             let bytes = next - idx;
             line.push_buffer_cell(display, width, bytes);
         }
@@ -729,7 +859,8 @@ impl DisplayBuffer<'_> {
         base_col: usize,
         highlights: &[HighlightSpan],
     ) -> (String, usize) {
-        let region = self.line.region(mark, options.active_region);
+        let units = self.render_units(options.clone());
+        let region = snap_region_to_units(self.line.region(mark, options.active_region), &units);
         let mut out = String::new();
         let mut width = 0;
         let mut point_width = 0;
@@ -739,7 +870,9 @@ impl DisplayBuffer<'_> {
         let mut highlight_index = 0;
         let mut current_highlight = None;
         let mut region_active = false;
-        for (idx, next, unit) in self.units() {
+        for unit in &units {
+            let idx = unit.start;
+            let next = unit.end;
             while highlights
                 .get(highlight_index)
                 .is_some_and(|span| span.end <= idx)
@@ -777,46 +910,39 @@ impl DisplayBuffer<'_> {
             }
             if idx == self.point {
                 point_width = width;
-            } else {
-                if self.point > idx && self.point < next {
-                    // Interior of a valid sequence without changing rendered
-                    // bytes: UTF-8 scalar mode keeps the unit start (only
-                    // reachable via byte commands); byte-split mode advances
-                    // by the rendered prefix.
-                    point_width = width
-                        + match unit {
-                            DecodedUnit::Char(ch)
-                                if renders_byte_split(
-                                    ch,
-                                    options.byte_oriented,
-                                    options.utf8_locale,
-                                ) =>
-                            {
-                                byte_split_prefix_width(ch, self.point - idx, options.output_meta)
-                            }
-                            _ => 0,
-                        };
+            } else if self.point > idx && self.point < next {
+                point_width = width + unit.point_offset(self.point, &options);
+            }
+            match &unit.kind {
+                RenderUnitKind::Cluster { text, width: w, .. } => {
+                    let display = escape_raw_marker(text);
+                    let w = *w;
+                    width += w;
+                    tab_col += w;
+                    out.push_str(&display);
+                }
+                RenderUnitKind::Decoded(decoded) => {
+                    let display = match decoded {
+                        DecodedUnit::Char(ch) => display_char(
+                            *ch,
+                            options.output_meta,
+                            options.byte_oriented,
+                            options.utf8_locale,
+                            tab_col,
+                        ),
+                        DecodedUnit::Raw(byte) => display_raw_byte(*byte, options.output_meta),
+                    };
+                    if matches!(decoded, DecodedUnit::Char('\n')) {
+                        out.push_str(&display);
+                        tab_col = 0;
+                        continue;
+                    }
+                    let w = display.chars().map(char_width).sum::<usize>();
+                    width += w;
+                    tab_col += w;
+                    out.push_str(&display);
                 }
             }
-            let display = match unit {
-                DecodedUnit::Char(ch) => display_char(
-                    ch,
-                    options.output_meta,
-                    options.byte_oriented,
-                    options.utf8_locale,
-                    tab_col,
-                ),
-                DecodedUnit::Raw(byte) => display_raw_byte(byte, options.output_meta),
-            };
-            if matches!(unit, DecodedUnit::Char('\n')) {
-                out.push_str(&display);
-                tab_col = 0;
-                continue;
-            }
-            let w = display.chars().map(char_width).sum::<usize>();
-            width += w;
-            tab_col += w;
-            out.push_str(&display);
         }
         if self.point == self.len() {
             point_width = width;

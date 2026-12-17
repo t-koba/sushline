@@ -1379,6 +1379,8 @@ mod tests {
         ] {
             let path = dir.path().join(case);
             fs::write(&path, initial).unwrap();
+            let mut history = History::read_file(&path).unwrap();
+            history.push("appended");
 
             let (truncate_locked, truncate_locked_wait) = sync_channel(0);
             let (truncate_resume, truncate_resume_wait) = sync_channel(0);
@@ -1396,8 +1398,6 @@ mod tests {
             let (append_opened, append_opened_wait) = sync_channel(0);
             let (append_resume, append_resume_wait) = sync_channel(0);
             let append_path = path.clone();
-            let mut history = History::read_file(&path).unwrap();
-            history.push("appended");
             let appender = thread::spawn(move || {
                 APPEND_AFTER_OPEN.with(|slot| {
                     *slot.borrow_mut() = Some((append_opened, append_resume_wait));

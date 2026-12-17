@@ -453,14 +453,14 @@ impl Drop for AppendGuard {
 // retries against the current path instead of writing the replaced file.
 #[cfg(any(unix, windows))]
 fn same_locked_file(file: &fs::File, path: &Path) -> io::Result<bool> {
-    let file_metadata = file.metadata()?;
-    let path_metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
     #[cfg(unix)]
     {
+        let file_metadata = file.metadata()?;
+        let path_metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
         use std::os::unix::fs::MetadataExt;
         Ok(
             file_metadata.dev() == path_metadata.dev()
@@ -469,21 +469,35 @@ fn same_locked_file(file: &fs::File, path: &Path) -> io::Result<bool> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        let file_identity = file_metadata
-            .volume_serial_number()
-            .zip(file_metadata.file_index());
-        let path_identity = path_metadata
-            .volume_serial_number()
-            .zip(path_metadata.file_index());
-        match (file_identity, path_identity) {
-            (Some(file), Some(path)) => Ok(file == path),
-            _ => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "history file identity is unavailable",
-            )),
-        }
+        use std::os::windows::fs::OpenOptionsExt;
+
+        // Query the named file's identity without requiring data-read access.
+        let path_file = match fs::OpenOptions::new().access_mode(0).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(windows_file_identity(file)? == windows_file_identity(&path_file)?)
     }
+}
+
+#[cfg(windows)]
+fn windows_file_identity(file: &fs::File) -> io::Result<(u32, u32, u32)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` holds a valid open handle and `info` points to writable memory.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
 }
 
 fn truncate_requires_regular_file() -> io::Error {

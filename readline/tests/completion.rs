@@ -77,6 +77,26 @@ fn completion_context_exposes_editor_quote_metadata() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn builtin_filename_completion_matches_ansi_c_prefix_with_ordinary_quotes() {
+    let directory = tempfile::tempdir_in(".").unwrap();
+    std::fs::write(directory.path().join("safe\\x20tail"), b"").unwrap();
+    let prefix = directory.path().join("safe\\x20");
+    let input = format!("echo $'{}", prefix.display()).into_bytes();
+    let inputrc = "\"\\C-o\": complete-filename";
+    let mut hooks = ();
+    assert_eq!(
+        completion_line_with_inputrc(&input, inputrc, &mut hooks),
+        ReadlineResult::Line(
+            format!(
+                "echo '{}tail' ",
+                directory.path().join("safe\\x20").display()
+            )
+            .into_bytes()
+        )
+    );
+}
 #[test]
 fn completion_quote_delimiters_select_word_without_changing_shell_dequoting() {
     #[derive(Default)]
@@ -286,38 +306,6 @@ fn filename_quote_bytes_extend_unquoted_completions_when_quoting_is_desired() {
             ReadlineResult::Line(expected.to_vec())
         );
     }
-}
-
-#[test]
-fn filename_quote_bytes_prevent_unquoting_a_closed_ansi_c_filename() {
-    struct FilenameQuote;
-
-    impl Hooks for FilenameQuote {
-        fn filename_quote_characters(&mut self, _editor: &mut HookEditor<'_>) -> Option<Vec<u8>> {
-            Some(vec![0xff])
-        }
-
-        fn complete(
-            &mut self,
-            _request: CompletionRequest,
-            _: &mut HookEditor<'_>,
-        ) -> Option<CompletionResponse> {
-            Some(CompletionResponse {
-                candidates: vec![CompletionCandidate::plain(b"safe\xff".to_vec())],
-                options: CompletionOptions {
-                    filenames: true,
-                    suppress_append: true,
-                    ..CompletionOptions::default()
-                },
-                ..CompletionResponse::default()
-            })
-        }
-    }
-
-    assert_eq!(
-        complete_line(b"$'a'", &mut FilenameQuote),
-        ReadlineResult::Line(b"$'safe\xff'".to_vec())
-    );
 }
 
 #[test]
@@ -1341,7 +1329,7 @@ fn completion_responses_can_suppress_generated_closing_quotes() {
     );
     assert_eq!(
         run(b"echo $'a", "complete", options(true, true), &[b"alpha"],),
-        ReadlineResult::Line(b"echo $'alpha".to_vec())
+        ReadlineResult::Line(b"echo 'alpha".to_vec())
     );
     assert_eq!(
         run(
@@ -2420,7 +2408,7 @@ fn menu_completion_respects_explicit_append_character_inside_quotes() {
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("\"\\C-o\": menu-complete").unwrap();
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"echo $'alpha':".to_vec()));
+    assert_eq!(result, ReadlineResult::Line(b"echo 'alpha':".to_vec()));
 }
 
 #[test]
@@ -2569,7 +2557,7 @@ fn menu_completion_preserves_existing_ansi_c_quote_from_quote_hook() {
 }
 
 #[test]
-fn menu_completion_preserves_ansi_c_tail_for_case_insensitive_prefix_match() {
+fn menu_completion_preserves_ansi_c_match_suffix_with_ordinary_quotes() {
     struct CaseInsensitiveCompletion;
 
     impl Hooks for CaseInsensitiveCompletion {
@@ -2608,7 +2596,7 @@ fn menu_completion_preserves_ansi_c_tail_for_case_insensitive_prefix_match() {
     let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
     assert_eq!(
         result,
-        ReadlineResult::Line(b"echo $'safe-Alphapha'".to_vec())
+        ReadlineResult::Line(b"echo 'safe-Alphapha'".to_vec())
     );
 }
 

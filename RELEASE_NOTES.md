@@ -10,6 +10,12 @@
 - `bind -p`, `-P`, `-s`, and `-X` now match GNU ordering and formatting; `-p` lists functions rather than macros. Binding names resolve case-insensitively, aliases work in name queries, and `bind -v`/`-V` report canonical keymap names.
 - Inputrc parsing and `bind -f` now follow GNU's binding grammar, condition rules, and diagnostics for invalid values, malformed conditions, and unreadable files. Unknown functions unbind their keys, bad lines are reported without aborting the file, and an empty path is ignored.
 
+## Completion quoting
+
+- ANSI-C `$'…'` words remain recognized for matching, but default completion
+  insertion uses ordinary quote handling instead of Bash-specific ANSI-C quoting.
+  Applications can customize shell-specific output with `Hooks::quote_completion`.
+
 ## Completion display
 
 - Filename listings apply GNU-compatible `LS_COLORS` styling to hard-linked files, set-ID files, symlinks, and sockets. Directory-target symlinks show only `@`, and literal U+200B in color values renders like its escaped spelling. Colored listings reuse one `LS_COLORS` setting across candidates, and complex completion globs stay responsive.

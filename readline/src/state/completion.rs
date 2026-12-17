@@ -26,6 +26,7 @@ pub(crate) struct MenuCompletionState {
     pub(crate) edit: CompletionEdit,
     pub(crate) end: usize,
     pub(crate) original: Vec<u8>,
-    pub(crate) ansi_c_quote_closer_available: bool,
+    // Retain the original closer when cycling a custom ANSI-C spelling.
+    pub(crate) quote_hook_ansi_c_closer_available: bool,
     pub(crate) response: CompletionResponse,
 }

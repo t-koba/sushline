@@ -565,8 +565,11 @@ carries a `CompletionContext` describing the current line, point, word range,
 triggering key, completion type, quote metadata, and any application-supplied
 quoted byte ranges. By default `quote_character` and `found_quote` reflect
 Sushline's completion parser, including its apostrophe marker for ANSI-C `$'`
-completion. The opt-in `Hooks::completion_quote_state` can instead supply
-absolute raw-line byte ranges and those two metadata fields for an application
+completion. ANSI-C delimiters are removed for matching while escape spellings
+remain raw; default insertion uses ordinary quote handling rather than Bash-specific
+ANSI-C quoting. Applications can provide shell-specific spelling through
+`Hooks::quote_completion`. The opt-in `Hooks::completion_quote_state` can instead
+supply absolute raw-line byte ranges and those two metadata fields for an application
 parser; Sushline does not parse that syntax. Invalid ranges discard the entire
 override. `Hooks::dequote_completion_word` remains responsible for any
 application-specific decoded word bytes. `CompletionResponse`

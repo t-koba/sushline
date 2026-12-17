@@ -16,48 +16,7 @@ use history::HistoryBackend;
 pub(super) struct CompletionReplacement {
     pub(super) bytes: Vec<u8>,
     pub(super) is_directory: bool,
-    pub(super) ansi_c_suffix_bytes: usize,
     pub(super) quote_hook_used: bool,
-    pub(super) extra_escaped_bytes: Vec<u8>,
-}
-
-pub(super) fn closed_ansi_c_safe_candidate(
-    edit: &CompletionEdit,
-    candidate: &CompletionCandidate,
-    completion_type: CompletionType,
-    is_directory: bool,
-    quote_hook_used: bool,
-    extra_escaped_bytes: &[u8],
-    suffix: &[u8],
-) -> Option<Vec<u8>> {
-    let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
-    let closed_ansi_c_word = raw_word.len() > 2
-        && raw_word.starts_with(b"$'")
-        && raw_word.last() == Some(&b'\'')
-        && edit.point == edit.end;
-    let safe_unquoted_candidate =
-        quote_filename_bytes(candidate.replacement_bytes(), true, true, true).as_slice()
-            == candidate.replacement_bytes()
-            && !candidate
-                .replacement_bytes()
-                .iter()
-                .any(|byte| extra_escaped_bytes.contains(byte));
-    // An explicit application quote hook owns its spelling, even for a safe word.
-    (edit.ansi_c_quote
-        && matches!(
-            completion_type,
-            CompletionType::Complete
-                | CompletionType::Filename
-                | CompletionType::MenuComplete
-                | CompletionType::MenuCompleteBackward
-        )
-        && closed_ansi_c_word
-        && safe_unquoted_candidate
-        && !quote_hook_used
-        && !candidate.replacement_bytes().is_empty()
-        && suffix.is_empty()
-        && !is_directory)
-        .then(|| candidate.replacement_bytes().to_vec())
 }
 
 pub(super) fn should_append_completion_char(
@@ -78,14 +37,35 @@ pub(super) fn should_append_completion_char(
     }
 }
 
+pub(super) fn has_ansi_c_closer(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(b"$'") {
+        return false;
+    }
+    let mut preceding_backslashes = 0;
+    for &byte in &bytes[2..] {
+        if byte == b'\'' && preceding_backslashes % 2 == 0 {
+            return true;
+        }
+        if byte == b'\\' {
+            preceding_backslashes += 1;
+        } else {
+            preceding_backslashes = 0;
+        }
+    }
+    false
+}
+
 pub(super) fn preserve_quoted_filename_closer(
     response: &CompletionResponse,
     edit: &CompletionEdit,
     is_directory: bool,
     suffix: &[u8],
     replacement: &mut Vec<u8>,
+    quote_hook_used: bool,
 ) -> usize {
-    if edit.ansi_c_quote || !response.options.filenames || !response.options.quote_filename() {
+    let custom_ansi_c_quote =
+        quote_hook_used && edit.ansi_c_quote && replacement.starts_with(b"$'");
+    if !custom_ansi_c_quote && (!response.options.filenames || !response.options.quote_filename()) {
         return 0;
     }
     let Some(quote @ ('\'' | '"')) = edit.quote else {
@@ -117,10 +97,7 @@ pub(super) fn leave_quoted_filename_suffix_open(
         completion_type,
         CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
     );
-    // Programmable ANSI-C filename candidates close before unconsumed suffix
-    // text; built-in completion keeps that suffix inside its original quote.
-    if (edit.ansi_c_quote && !edit.builtin_filename_completion && !menu_completion)
-        || suffix_overlap >= suffix.len()
+    if suffix_overlap >= suffix.len()
         || (menu_completion && should_append_completion_char(response, edit, candidate))
         || !response.options.filenames
         || !response.options.quote_filename()
@@ -141,7 +118,6 @@ pub(super) struct RequoteOptions {
     pub(super) quote_filename: bool,
     pub(super) filename_candidates: bool,
     pub(super) close_quote: bool,
-    pub(super) close_ansi_c_quote: bool,
     pub(super) slash_after_quote: bool,
     pub(super) multiple_matches: bool,
 }
@@ -268,8 +244,6 @@ where
         if response.candidates.len() == 1 {
             let candidate = &response.candidates[0];
             let suffix = completion_suffix_bytes(edit, state);
-            let ansi_c_quoted_completion = edit.ansi_c_quote && response.options.quote_filename();
-            let ansi_c_filename_completion = edit.ansi_c_quote && response.options.filenames;
             // Only an exact typed filename prefix can justify consuming its right suffix.
             let filename_case_insensitive_prefix_only_match = skip_completed_text
                 && response.options.filenames
@@ -283,28 +257,7 @@ where
                 && !candidate
                     .replacement_bytes()
                     .starts_with(edit.matching_word());
-            // Radix escapes remain raw in the typed ANSI-C word. If that raw
-            // prefix does not match the candidate, an equal right suffix is
-            // not evidence that Bash should consume the user's existing text.
-            let ansi_c_filename_prefix_mismatch = ansi_c_filename_completion
-                && !candidate
-                    .replacement_bytes()
-                    .starts_with(edit.matching_word());
-            let mut ansi_c_suffix_overlap = if skip_completed_text
-                && ansi_c_filename_completion
-                && !filename_case_insensitive_prefix_only_match
-                && !ansi_c_filename_prefix_mismatch
-            {
-                completed_suffix_overlap_len(candidate.replacement_bytes(), &suffix)
-            } else {
-                0
-            };
-            let next_byte = if ansi_c_suffix_overlap > 0 {
-                suffix.get(ansi_c_suffix_overlap).copied()
-            } else {
-                suffix.first().copied()
-            };
-            let original = state.buffer.range_bytes(edit.start, edit.end);
+            let next_byte = suffix.first().copied();
             let filename_options = self.filename_options();
             let expand_tilde = self.variables.is_on("expand-tilde");
             let (replacement_data, edited) =
@@ -330,56 +283,22 @@ where
             let CompletionReplacement {
                 bytes: mut replacement_bytes,
                 is_directory,
-                ansi_c_suffix_bytes,
                 quote_hook_used,
-                extra_escaped_bytes,
             } = replacement_data;
-            if let Some(unquoted) = closed_ansi_c_safe_candidate(
-                edit,
-                candidate,
-                completion_type,
-                is_directory,
-                quote_hook_used,
-                &extra_escaped_bytes,
-                &suffix,
-            ) {
-                // A closed ANSI-C word needs no delimiters around a shell-safe
-                // match. Keep open quotes, suffixes, and directory
-                // cases on their existing paths so closers and separators survive.
-                replacement_bytes = unquoted;
-            }
-            let has_quote_suffix = suffix.get(ansi_c_suffix_overlap) == Some(&b'\'')
-                && suffix.len() == ansi_c_suffix_overlap + 1;
-            let has_existing_ansi_c_quote = ansi_c_quoted_completion
-                && ansi_c_suffix_bytes > 0
-                && suffix.get(ansi_c_suffix_overlap) == Some(&b'\'');
-            let mut preserves_existing_ansi_c_quote = has_existing_ansi_c_quote;
-            if has_existing_ansi_c_quote {
-                ansi_c_suffix_overlap += 1;
-                if ansi_c_suffix_bytes > 1 && suffix.get(ansi_c_suffix_overlap) == Some(&b'/') {
-                    ansi_c_suffix_overlap += 1;
-                }
-            } else if ansi_c_quoted_completion
-                && ansi_c_suffix_bytes == 0
-                && (has_quote_suffix || ansi_c_quote_suffix_bytes(&original) > 0)
-            {
-                replacement_bytes.push(b'\'');
-                if has_quote_suffix {
-                    ansi_c_suffix_overlap += 1;
-                }
-                preserves_existing_ansi_c_quote = true;
-            }
             let quoted_filename_suffix_overlap = if is_directory
                 || matches!(
                     completion_type,
                     CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
-                ) {
+                )
+                || (quote_hook_used && edit.ansi_c_quote)
+            {
                 preserve_quoted_filename_closer(
                     &response,
                     edit,
                     is_directory,
                     &suffix,
                     &mut replacement_bytes,
+                    quote_hook_used,
                 )
             } else {
                 0
@@ -405,8 +324,6 @@ where
             } else if skip_completed_text && !suffix.is_empty() {
                 let overlap = if filename_case_insensitive_prefix_only_match {
                     0
-                } else if ansi_c_filename_completion {
-                    ansi_c_suffix_overlap
                 } else {
                     completed_suffix_overlap_len(&replacement_bytes, &suffix)
                 };
@@ -434,27 +351,8 @@ where
                     {
                         extend_with_trailing_char(&mut replacement_bytes, &response.options);
                     }
-                } else if ansi_c_filename_completion {
-                    // Keep the quoted completion intact and consume only the
-                    // overlapping part of the existing suffix.
-                    replacement_end += overlap;
                 } else {
                     replacement_bytes.truncate(replacement_bytes.len().saturating_sub(overlap));
-                }
-            } else if preserves_existing_ansi_c_quote {
-                // The closing quote is syntax, not completed filename text;
-                // consume it even when skip-completed-text is disabled.
-                replacement_end += ansi_c_suffix_overlap;
-                if suffix.len() == ansi_c_suffix_overlap
-                    && !state
-                        .buffer
-                        .as_bytes()
-                        .get(replacement_end)
-                        .is_some_and(u8::is_ascii_whitespace)
-                    && !is_directory
-                    && append_completion_char
-                {
-                    extend_with_trailing_char(&mut replacement_bytes, &response.options);
                 }
             } else if suffix.is_empty()
                 && !state
@@ -467,7 +365,7 @@ where
             {
                 extend_with_trailing_char(&mut replacement_bytes, &response.options);
             }
-            if !is_directory {
+            if !is_directory && !quote_hook_used {
                 leave_quoted_filename_suffix_open(
                     &response,
                     edit,
@@ -667,7 +565,6 @@ where
             quote_filename: response.options.quote_filename(),
             filename_candidates: response.options.filenames,
             close_quote: !response.options.suppress_quote,
-            close_ansi_c_quote: !response.options.suppress_quote,
             slash_after_quote: false,
             multiple_matches: true,
         };
@@ -784,7 +681,7 @@ where
         hooks: &mut impl Hooks,
         editor: &mut HookEditor,
         expand_tilde: bool,
-    ) -> (Vec<u8>, bool, Vec<u8>) {
+    ) -> (Vec<u8>, bool) {
         // Quote hooks still replace the full callback word. Present a full
         // semantic value, not the built-in provider's segment-relative candidate.
         let full_value = edit.filename_segment.as_ref().map(|segment| {
@@ -815,16 +712,24 @@ where
             },
             editor,
         ) {
-            return (quoted, true, Vec::new());
+            let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
+            let mut quoted = quoted;
+            if edit.ansi_c_quote
+                && quoted.starts_with(b"$'")
+                && !has_ansi_c_closer(&quoted)
+                && has_ansi_c_closer(raw_word)
+            {
+                quoted.push(b'\'');
+            }
+            return (quoted, true);
         }
         // A queued no-op replays as unedited, so always consult the hook; a
         // replayed edit discards this requote with its batch.
-        let extra_escaped_bytes =
-            if options.quote_filename && (edit.quote.is_none() || edit.ansi_c_quote) {
-                hooks.filename_quote_characters(editor).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+        let extra_escaped_bytes = if options.quote_filename && edit.quote.is_none() {
+            hooks.filename_quote_characters(editor).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let raw_start = edit
             .filename_segment
             .as_ref()
@@ -867,33 +772,6 @@ where
         // Preserve Bash's backslash-LF spelling for an unexpanded `~/` path.
         let single_quote_line_feeds = !(raw_word.starts_with(b"~/") && value.starts_with(b"~/"));
         let replacement = match edit.quote {
-            Some('\'') if edit.ansi_c_quote => {
-                let slash_after_quote = options.filename_candidates
-                    && options.slash_after_quote
-                    && value.ends_with(b"/");
-                let quoted_value = if slash_after_quote {
-                    &value[..value.len() - 1]
-                } else {
-                    value
-                };
-                let mut quoted = if options.quote_filename {
-                    quote_ansi_c_quoted_filename_bytes(quoted_value)
-                } else {
-                    // Keep the active ANSI-C syntax while passing candidate bytes
-                    // through when filename quoting is disabled.
-                    let mut raw = b"$'".to_vec();
-                    raw.extend_from_slice(quoted_value);
-                    raw.push(b'\'');
-                    raw
-                };
-                if !options.close_ansi_c_quote {
-                    quoted.pop();
-                }
-                if slash_after_quote {
-                    quoted.push(b'/');
-                }
-                quoted
-            }
             Some('\'') => {
                 let slash_after_quote = options.slash_after_quote && value.ends_with(b"/");
                 let quoted_value = if slash_after_quote {
@@ -958,7 +836,7 @@ where
         } else {
             replacement
         };
-        (replacement, false, extra_escaped_bytes)
+        (replacement, false)
     }
 
     pub(super) fn requote_common_prefix(
@@ -1004,8 +882,6 @@ where
                 close_quote: !response.options.suppress_quote
                     && edit.filename_segment.is_none()
                     && !(edit.builtin_filename_completion && edit.has_initial_open_quote()),
-                // Bash also leaves ANSI-C quotes open after ambiguous common-prefix insertion.
-                close_ansi_c_quote: false,
                 slash_after_quote: false,
                 multiple_matches: response.candidates.len() > 1,
             },
@@ -1051,83 +927,41 @@ where
                 && !candidate.replacement_bytes().ends_with(b"/")
                 && next_byte != Some(b'/')
         });
-        let quoted_directory = !edit.ansi_c_quote
-            && edit.quote.is_some()
+        let quoted_directory = edit.quote.is_some()
             && response.options.filenames
             && response.options.quote_filename()
             && filename_directory.is_some();
-        let ansi_c_directory_completion =
-            edit.ansi_c_quote && response.options.filenames && filename_directory.is_some();
-        let ansi_c_directory = ansi_c_directory_completion && response.options.quote_filename();
-        // ANSI-C directory completions stay open unless filename quoting requires
-        // closing the quote so an appended slash can follow escaped text.
-        let directory_needs_quote = (quoted_directory || ansi_c_directory)
+        let directory_needs_quote = quoted_directory
             && quote_filename_bytes(candidate.replacement_bytes(), true, true, true).as_slice()
                 != candidate.replacement_bytes();
         let close_quote =
             !response.options.suppress_quote && (!quoted_directory || directory_needs_quote);
-        // Unquoted insertion keeps any right-hand text inside the existing
-        // ANSI-C quote rather than closing it before the cursor.
-        let preserve_ansi_c_suffix =
-            edit.ansi_c_quote && !response.options.quote_filename() && next_byte.is_some();
-        let close_ansi_c_quote = !response.options.suppress_quote
-            && (!ansi_c_directory_completion || directory_needs_quote)
-            && !preserve_ansi_c_suffix;
         let mut raw = candidate.replacement_bytes().to_vec();
         if append_slash {
             raw.push(b'/');
         }
-        let (replacement, quote_hook_used, extra_escaped_bytes) =
-            Self::requote_completion_bytes_with_hook(
-                &raw,
-                edit,
-                completion_type,
-                RequoteOptions {
-                    quote_filename: response.options.quote_filename(),
-                    filename_candidates: response.options.filenames,
-                    close_quote,
-                    close_ansi_c_quote,
-                    slash_after_quote: append_slash && directory_needs_quote,
-                    multiple_matches: selection.multiple_matches,
-                },
-                hooks,
-                editor,
-                expand_tilde,
-            );
+        let (replacement, quote_hook_used) = Self::requote_completion_bytes_with_hook(
+            &raw,
+            edit,
+            completion_type,
+            RequoteOptions {
+                quote_filename: response.options.quote_filename(),
+                filename_candidates: response.options.filenames,
+                close_quote,
+                slash_after_quote: append_slash && directory_needs_quote,
+                multiple_matches: selection.multiple_matches,
+            },
+            hooks,
+            editor,
+            expand_tilde,
+        );
         let is_directory =
             filename_directory.is_some() || candidate.replacement_bytes().ends_with(b"/");
-        let ansi_c_suffix_bytes = if edit.ansi_c_quote && response.options.quote_filename() {
-            ansi_c_quote_suffix_bytes(&replacement)
-        } else {
-            0
-        };
         CompletionReplacement {
             bytes: replacement,
             is_directory,
-            ansi_c_suffix_bytes,
             quote_hook_used,
-            extra_escaped_bytes,
         }
-    }
-}
-
-pub(super) fn ansi_c_quote_suffix_bytes(bytes: &[u8]) -> usize {
-    let (quote_index, suffix_bytes) = if bytes.ends_with(b"'/") {
-        (bytes.len() - 2, 2)
-    } else if bytes.last() == Some(&b'\'') {
-        (bytes.len() - 1, 1)
-    } else {
-        return 0;
-    };
-    let preceding_backslashes = bytes[..quote_index]
-        .iter()
-        .rev()
-        .take_while(|&&byte| byte == b'\\')
-        .count();
-    if preceding_backslashes % 2 == 0 {
-        suffix_bytes
-    } else {
-        0
     }
 }
 

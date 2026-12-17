@@ -418,16 +418,6 @@ pub(super) fn quote_single_quoted_bytes(value: &[u8]) -> Vec<u8> {
     out
 }
 
-// Bash PTY probes use `$'…'` spelling and leave backslashes raw; apostrophes
-// use the same shell quote-concatenation form as ordinary single quotes.
-pub(super) fn quote_ansi_c_quoted_filename_bytes(value: &[u8]) -> Vec<u8> {
-    let quoted = quote_single_quoted_bytes(value);
-    let mut out = Vec::with_capacity(quoted.len() + 1);
-    out.push(b'$');
-    out.extend_from_slice(&quoted);
-    out
-}
-
 pub(super) fn quote_double_quoted_bytes(value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len() + 2);
     out.push(b'"');

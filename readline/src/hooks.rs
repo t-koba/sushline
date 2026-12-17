@@ -2283,13 +2283,14 @@ pub trait Hooks {
 
     /// Quotes a completion candidate for insertion.
     ///
-    /// Returned bytes supply the replacement spelling. During ANSI-C filename
-    /// candidate insertion, an open spelling reuses any existing closing delimiter;
-    /// an appended completion separator follows that delimiter. The context's
-    /// [`QuoteContext::multiple_matches`] distinguishes an ambiguous completion
-    /// from a single selected match. Called during completion inside a read;
-    /// explicit draft edits cancel the surrounding completion operation;
-    /// feedback and configuration do not.
+    /// Returned bytes supply the replacement spelling. ANSI-C `$'…'` words are
+    /// recognized for matching, but default insertion uses ordinary quote
+    /// handling; applications can provide shell-specific spelling here. When
+    /// an ANSI-C spelling leaves a closer open, an existing closer in the
+    /// replaced word is retained. The context's [`QuoteContext::multiple_matches`]
+    /// distinguishes an ambiguous completion from a single selected match.
+    /// Called during completion inside a read; explicit draft edits cancel the
+    /// surrounding completion operation; feedback and configuration do not.
     fn quote_completion(
         &mut self,
         _context: QuoteContext<'_>,

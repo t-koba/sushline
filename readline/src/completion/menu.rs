@@ -1,8 +1,8 @@
 use crate::completion::filename::filename_candidate_prefix_len;
 use crate::completion::insert::{
-    CandidateSelection, CompletionReplacement, ansi_c_quote_suffix_bytes,
-    closed_ansi_c_safe_candidate, extend_with_trailing_char, leave_quoted_filename_suffix_open,
-    preserve_quoted_filename_closer, should_append_completion_char,
+    CandidateSelection, CompletionReplacement, extend_with_trailing_char, has_ansi_c_closer,
+    leave_quoted_filename_suffix_open, preserve_quoted_filename_closer,
+    should_append_completion_char,
 };
 use crate::completion::quoting::{
     CompletionEdit, completion_suffix_bytes_at, completion_suffix_overlap_len,
@@ -20,7 +20,7 @@ struct MenuCompleteContext {
     end: usize,
     previous_match_index: Option<usize>,
     original: Vec<u8>,
-    ansi_c_quote_closer_available: bool,
+    quote_hook_ansi_c_closer_available: bool,
 }
 
 fn menu_completion_type(backward: bool) -> CompletionType {
@@ -66,7 +66,8 @@ where
             edit: edit.clone(),
             end: edit.end,
             previous_match_index: None,
-            ansi_c_quote_closer_available: ansi_c_quote_suffix_bytes(&original) > 0,
+            quote_hook_ansi_c_closer_available: edit.ansi_c_quote
+                && has_ansi_c_closer(edit.line.get(edit.start..).unwrap_or_default()),
             original,
         };
         self.menu_complete_with_context(
@@ -91,7 +92,7 @@ where
             end: previous.end,
             previous_match_index: Some(previous.index),
             original: previous.original,
-            ansi_c_quote_closer_available: previous.ansi_c_quote_closer_available,
+            quote_hook_ansi_c_closer_available: previous.quote_hook_ansi_c_closer_available,
             edit: previous.edit,
         };
         let response = previous.response;
@@ -126,7 +127,6 @@ where
         let quoted_filename_completion = context.edit.quote.is_some()
             && response.options.filenames
             && response.options.quote_filename();
-        let ansi_c_filename_completion = context.edit.ansi_c_quote && quoted_filename_completion;
         let completion_suffix_overlap = if skip_completed_text
             && quoted_filename_completion
             && next_index > 0
@@ -176,31 +176,18 @@ where
         if menu_edited {
             return Ok(());
         }
-        let (
-            mut replacement_bytes,
-            is_directory,
-            ansi_c_suffix_bytes,
-            quote_hook_used,
-            extra_escaped_bytes,
-        ) = replacement_tuple;
+        let (mut replacement_bytes, is_directory, quote_hook_used) = replacement_tuple;
+        if context.quote_hook_ansi_c_closer_available
+            && quote_hook_used
+            && context.edit.ansi_c_quote
+            && replacement_bytes.starts_with(b"$'")
+            && !has_ansi_c_closer(&replacement_bytes)
+        {
+            replacement_bytes.push(b'\'');
+        }
         if old_menu_complete && ring_on_prefix {
             replacement_bytes.clone_from(&context.original);
         }
-        if next_index > 0 {
-            let candidate = &response.candidates[next_index - 1];
-            if let Some(unquoted) = closed_ansi_c_safe_candidate(
-                &context.edit,
-                candidate,
-                completion_type,
-                is_directory,
-                quote_hook_used,
-                &extra_escaped_bytes,
-                &suffix,
-            ) {
-                replacement_bytes = unquoted;
-            }
-        }
-        let mut ansi_c_suffix_overlap = completion_suffix_overlap;
         let quoted_suffix_overlap = if next_index > 0 {
             completion_suffix_overlap
                 + preserve_quoted_filename_closer(
@@ -209,37 +196,11 @@ where
                     is_directory,
                     suffix.get(completion_suffix_overlap..).unwrap_or_default(),
                     &mut replacement_bytes,
+                    quote_hook_used,
                 )
         } else {
             0
         };
-        let has_quote_suffix = suffix.get(ansi_c_suffix_overlap) == Some(&b'\'')
-            && suffix.len() == ansi_c_suffix_overlap + 1;
-        let has_existing_ansi_c_quote = ansi_c_filename_completion
-            && next_index > 0
-            && ansi_c_suffix_bytes > 0
-            && suffix.get(ansi_c_suffix_overlap) == Some(&b'\'');
-        let mut preserves_existing_ansi_c_quote = has_existing_ansi_c_quote;
-        if has_existing_ansi_c_quote {
-            ansi_c_suffix_overlap += 1;
-            if ansi_c_suffix_bytes > 1 && suffix.get(ansi_c_suffix_overlap) == Some(&b'/') {
-                ansi_c_suffix_overlap += 1;
-            }
-        } else if ansi_c_filename_completion
-            && next_index > 0
-            && ansi_c_suffix_bytes == 0
-            && (has_quote_suffix
-                || context.ansi_c_quote_closer_available
-                || ansi_c_quote_suffix_bytes(&context.original) > 0)
-        {
-            // Carry the existing closer forward when the quote hook leaves it open,
-            // so any appended completion character stays outside the quote.
-            replacement_bytes.push(b'\'');
-            if has_quote_suffix {
-                ansi_c_suffix_overlap += 1;
-            }
-            preserves_existing_ansi_c_quote = true;
-        }
         if self.menu_complete_display(
             state,
             &response,
@@ -250,14 +211,8 @@ where
         )? {
             return Ok(());
         }
-        let suffix_overlap = if (skip_completed_text && ansi_c_filename_completion)
-            || preserves_existing_ansi_c_quote
-        {
-            ansi_c_suffix_overlap
-        } else {
-            quoted_suffix_overlap
-        };
-        if next_index > 0 && !is_directory {
+        let suffix_overlap = quoted_suffix_overlap;
+        if next_index > 0 && !is_directory && !quote_hook_used {
             leave_quoted_filename_suffix_open(
                 &response,
                 &context.edit,
@@ -296,8 +251,7 @@ where
             index: next_index,
             end: context.edit.start + replacement_bytes.len(),
             original: context.original,
-            ansi_c_quote_closer_available: context.ansi_c_quote_closer_available
-                || preserves_existing_ansi_c_quote,
+            quote_hook_ansi_c_closer_available: context.quote_hook_ansi_c_closer_available,
             edit: context.edit,
             response: response.clone(),
         });
@@ -350,7 +304,7 @@ where
         expand_tilde: bool,
         completion_type: CompletionType,
         next_byte: Option<u8>,
-    ) -> (Vec<u8>, bool, usize, bool, Vec<u8>) {
+    ) -> (Vec<u8>, bool, bool) {
         if next_index == 0 {
             // No prefix to insert means preserving the original raw word, not erasing it.
             let replacement = Self::requote_common_prefix(
@@ -362,14 +316,12 @@ where
                 expand_tilde,
             )
             .unwrap_or_else(|| context.original.clone());
-            return (replacement, false, 0, false, Vec::new());
+            return (replacement, false, false);
         }
         let CompletionReplacement {
             bytes: replacement,
             is_directory,
-            ansi_c_suffix_bytes,
             quote_hook_used,
-            extra_escaped_bytes,
         } = Self::completion_replacement_with_directory(
             response,
             &context.edit,
@@ -384,13 +336,7 @@ where
             expand_tilde,
             next_byte,
         );
-        (
-            replacement,
-            is_directory,
-            ansi_c_suffix_bytes,
-            quote_hook_used,
-            extra_escaped_bytes,
-        )
+        (replacement, is_directory, quote_hook_used)
     }
 
     fn menu_complete_display(

@@ -724,7 +724,7 @@ fn run_pty_until_screen_row_raw(
     out
 }
 
-fn bash_readline_with_inputrc_and_env_command(
+pub(super) fn bash_readline_with_inputrc_and_env_command(
     inputrc: &str,
     env: &[(&str, &str)],
 ) -> (CommandBuilder, tempfile::TempDir) {

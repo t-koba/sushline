@@ -68,7 +68,7 @@ fn visible_completion_listing_tokens(
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_compare_resize_during_completion_query() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("completion resize root");
@@ -82,8 +82,6 @@ fn bash_and_sushline_compare_resize_during_completion_query() {
     let inputrc = r#""\C-o": possible-completions
 set completion-query-items 1
 set page-completions off"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("write resize inputrc");
     let initial_size = PtySize {
         rows: 24,
         cols: 80,
@@ -98,22 +96,13 @@ set page-completions off"#;
     };
     let steps = [(READY_PROMPT, b"echo al\x0f".as_slice())];
 
-    let mut bash = CommandBuilder::new("bash");
-    bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-    bash.env("HOME", home.to_string_lossy().as_ref());
-    bash.env(
-        "HISTFILE",
-        root.path().join("history").to_string_lossy().as_ref(),
-    );
-    bash.args([
-        "--noprofile",
-        "--norc",
-        "-i",
-        "-c",
-        &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-        ),
-    ]);
+    let bash_home = home.to_string_lossy().into_owned();
+    let bash_history = root.path().join("history").to_string_lossy().into_owned();
+    let bash_env = [
+        ("HOME", bash_home.as_str()),
+        ("HISTFILE", bash_history.as_str()),
+    ];
+    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
     let bash = run_pty_steps_then_resize_until(
         bash,
         &steps,
@@ -4788,7 +4777,7 @@ fn bash_readline_and_sushline_query_completion_items_at_measured_boundaries() {
 #[cfg(unix)]
 #[test]
 fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     // Bash 5.3 / Readline 8.3 and Sushline show seven one-column rows before
     // the pager at 8x40, or all ten with paging disabled. This is fixture-scoped.
@@ -4816,20 +4805,8 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
         if pager_visible {
             inputrc.push_str("\nset bell-style audible");
         }
-        let inputrc_path = dir.path().join("inputrc");
-        fs::write(&inputrc_path, &inputrc).expect("write inputrc");
 
-        let mut bash = CommandBuilder::new("bash");
-        bash.env("INPUTRC", inputrc_path.as_os_str());
-        bash.args([
-            "--noprofile",
-            "--norc",
-            "-i",
-            "-c",
-            &format!(
-                r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-            ),
-        ]);
+        let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(&inputrc, &[]);
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", &inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -4897,7 +4874,7 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_completion_pager_response_keys() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("pager key root");
@@ -4916,8 +4893,6 @@ fn bash_and_sushline_pin_completion_pager_response_keys() {
 set completion-query-items 0
 set print-completions-horizontally off
 set page-completions on"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("write pagination inputrc");
     let size = PtySize {
         rows: 8,
         cols: 40,
@@ -4941,22 +4916,14 @@ set page-completions on"#;
             ("--More--", answer),
         ];
 
-        let mut bash = CommandBuilder::new("bash");
-        bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-        bash.env("HOME", home.to_string_lossy().as_ref());
-        bash.env(
-            "HISTFILE",
-            root.path().join("history").to_string_lossy().as_ref(),
-        );
-        bash.args([
-            "--noprofile",
-            "--norc",
-            "-i",
-            "-c",
-            &format!(
-                r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-            ),
-        ]);
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -4990,7 +4957,7 @@ fn bash_and_sushline_compare_resize_during_completion_pagination() {
     // that alone is not proof it exited the pager: q is still a pager response.
     // Both editors page once after the resize; compare accepted lines, not
     // redraw bytes.
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("completion pagination resize root");
@@ -5010,8 +4977,6 @@ fn bash_and_sushline_compare_resize_during_completion_pagination() {
 set completion-query-items 0
 set print-completions-horizontally off
 set page-completions on"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("write pagination resize inputrc");
     let initial_size = PtySize {
         rows: 8,
         cols: 40,
@@ -5027,22 +4992,13 @@ set page-completions on"#;
     let keys = format!("{}/al\x0f", cwd.display());
     let steps = [(READY_PROMPT, keys.as_bytes())];
 
-    let mut bash = CommandBuilder::new("bash");
-    bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-    bash.env("HOME", home.to_string_lossy().as_ref());
-    bash.env(
-        "HISTFILE",
-        root.path().join("history").to_string_lossy().as_ref(),
-    );
-    bash.args([
-        "--noprofile",
-        "--norc",
-        "-i",
-        "-c",
-        &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-        ),
-    ]);
+    let bash_home = home.to_string_lossy().into_owned();
+    let bash_history = root.path().join("history").to_string_lossy().into_owned();
+    let bash_env = [
+        ("HOME", bash_home.as_str()),
+        ("HISTFILE", bash_history.as_str()),
+    ];
+    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
     let bash = run_pty_steps_then_resize_until(
         bash,
         &steps,
@@ -9055,7 +9011,7 @@ fn closed_and_reopened_double_quote_filename_completion_matches_bash_5_3() {
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_completion_confirmation_response_keys() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("confirmation root");
@@ -9074,8 +9030,6 @@ fn bash_and_sushline_pin_completion_confirmation_response_keys() {
 set completion-query-items 1
 set print-completions-horizontally off
 set page-completions off"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("confirmation inputrc");
     let size = PtySize {
         rows: 8,
         cols: 40,
@@ -9104,22 +9058,14 @@ set page-completions off"#;
             (READY_PROMPT, completion_keys.as_bytes()),
             ("Display all", answer.as_slice()),
         ];
-        let mut bash = CommandBuilder::new("bash");
-        bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-        bash.env("HOME", home.to_string_lossy().as_ref());
-        bash.env(
-            "HISTFILE",
-            root.path().join("history").to_string_lossy().as_ref(),
-        );
-        bash.args([
-            "--noprofile",
-            "--norc",
-            "-i",
-            "-c",
-            &format!(
-                r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-            ),
-        ]);
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9154,7 +9100,7 @@ set page-completions off"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_ring_before_completion_prompt_answers() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
     use std::time::Duration;
 
     require_oracle_host();
@@ -9197,28 +9143,18 @@ set page-completions on"#,
             "--More--",
         ),
     ] {
-        let inputrc_path = root.path().join(format!("inputrc-{label}"));
-        fs::write(&inputrc_path, inputrc).expect("bell inputrc");
         let steps = [
             (READY_PROMPT, completion_keys.as_bytes()),
             (marker, b"z".as_slice()),
         ];
-        let mut bash = CommandBuilder::new("bash");
-        bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-        bash.env("HOME", home.to_string_lossy().as_ref());
-        bash.env(
-            "HISTFILE",
-            root.path().join("history").to_string_lossy().as_ref(),
-        );
-        bash.args([
-            "--noprofile",
-            "--norc",
-            "-i",
-            "-c",
-            &format!(
-                r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-            ),
-        ]);
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9248,7 +9184,7 @@ set page-completions on"#,
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_keep_completion_query_threshold_under_show_all() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
     use std::time::Duration;
 
     require_oracle_host();
@@ -9292,25 +9228,15 @@ set completion-query-items {query}
 set print-completions-horizontally off
 set page-completions on"#
         );
-        let inputrc_path = root.path().join(format!("inputrc-{label}"));
-        fs::write(&inputrc_path, &inputrc).expect("show-all inputrc");
         let steps = [(READY_PROMPT, completion_keys.as_bytes()), (marker, answer)];
-        let mut bash = CommandBuilder::new("bash");
-        bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-        bash.env("HOME", home.to_string_lossy().as_ref());
-        bash.env(
-            "HISTFILE",
-            root.path().join("history").to_string_lossy().as_ref(),
-        );
-        bash.args([
-            "--noprofile",
-            "--norc",
-            "-i",
-            "-c",
-            &format!(
-                r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-            ),
-        ]);
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(&inputrc, &bash_env);
         let mut sushline = sushline_harness_command();
         sushline.env("SUSHLINE_INPUTRC", inputrc);
         sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9350,7 +9276,7 @@ set page-completions on"#
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_visible_bell_at_completion_prompts() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
     use std::time::Duration;
 
     require_oracle_host();
@@ -9366,7 +9292,6 @@ fn bash_and_sushline_pin_visible_bell_at_completion_prompts() {
     }
     let home = root.path().join("home");
     fs::create_dir(&home).expect("visible bell home");
-    let inputrc_path = root.path().join("inputrc");
     let size = PtySize {
         rows: 8,
         cols: 40,
@@ -9388,7 +9313,6 @@ set completion-query-items 1
 set print-completions-horizontally off
 set page-completions off"#
         );
-        fs::write(&inputrc_path, &inputrc).expect("visible bell inputrc");
         for (label, steps, marker, flashes) in [
             (
                 "confirmation",
@@ -9407,22 +9331,14 @@ set page-completions off"#
                 1,
             ),
         ] {
-            let mut bash = CommandBuilder::new("bash");
-            bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-            bash.env("HOME", home.to_string_lossy().as_ref());
-            bash.env(
-                "HISTFILE",
-                root.path().join("history").to_string_lossy().as_ref(),
-            );
-            bash.args([
-                "--noprofile",
-                "--norc",
-                "-i",
-                "-c",
-                &format!(
-                    r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-                ),
-            ]);
+            let bash_home = home.to_string_lossy().into_owned();
+            let bash_history = root.path().join("history").to_string_lossy().into_owned();
+            let bash_env = [
+                ("HOME", bash_home.as_str()),
+                ("HISTFILE", bash_history.as_str()),
+            ];
+            let (bash, _bash_inputrc_dir) =
+                bash_readline_with_inputrc_and_env_command(&inputrc, &bash_env);
             let mut sushline = sushline_harness_command();
             sushline.env("SUSHLINE_INPUTRC", &inputrc);
             sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
@@ -9456,7 +9372,7 @@ set page-completions off"#
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_completion_pager_page_size_after_resize() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("pager resize root");
@@ -9475,8 +9391,6 @@ fn bash_and_sushline_pin_completion_pager_page_size_after_resize() {
 set completion-query-items 0
 set print-completions-horizontally off
 set page-completions on"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("pager resize inputrc");
     let initial_size = PtySize {
         rows: 8,
         cols: 40,
@@ -9488,34 +9402,21 @@ set page-completions on"#;
     let steps = [(READY_PROMPT, completion_keys.as_bytes())];
 
     for (label, rows, cols, expected_highest) in [("taller", 16, 40, 22), ("narrower", 8, 20, 14)] {
-        for (editor, command) in [
-            ("Bash", CommandBuilder::new("bash")),
-            ("Sushline", sushline_harness_command()),
-        ] {
-            let mut command = command;
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let mut sushline = sushline_harness_command();
+        sushline.env("SUSHLINE_INPUTRC", inputrc);
+        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+        sushline.env("SUSHLINE_HISTORY", "");
+        for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.env("TERM", "xterm-256color");
             command.cwd(&cwd);
-            if editor == "Bash" {
-                command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-                command.env("HOME", home.to_string_lossy().as_ref());
-                command.env(
-                    "HISTFILE",
-                    root.path().join("history").to_string_lossy().as_ref(),
-                );
-                command.args([
-                    "--noprofile",
-                    "--norc",
-                    "-i",
-                    "-c",
-                    &format!(
-                        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-                    ),
-                ]);
-            } else {
-                command.env("SUSHLINE_INPUTRC", inputrc);
-                command.env("SUSHLINE_PROMPT", READY_PROMPT);
-                command.env("SUSHLINE_HISTORY", "");
-            }
             let output = run_pty_steps_then_resize_until(
                 command,
                 &steps,
@@ -9560,7 +9461,7 @@ set page-completions on"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_unpaged_listing_resize() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("unpaged resize root");
@@ -9576,8 +9477,6 @@ fn bash_and_sushline_pin_unpaged_listing_resize() {
 set completion-query-items 0
 set page-completions off
 set print-completions-horizontally off"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("unpaged resize inputrc");
     let initial_size = PtySize {
         rows: 8,
         cols: 40,
@@ -9590,32 +9489,20 @@ set print-completions-horizontally off"#;
     let steps = [(READY_PROMPT, line.as_bytes())];
 
     for (label, rows, cols) in [("taller", 14, 40), ("narrow", 8, 20)] {
-        for (editor, mut command) in [
-            ("Bash", CommandBuilder::new("bash")),
-            ("Sushline", sushline_harness_command()),
-        ] {
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let mut sushline = sushline_harness_command();
+        sushline.env("SUSHLINE_INPUTRC", inputrc);
+        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+        sushline.env("SUSHLINE_HISTORY", "");
+        for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.cwd(&cwd);
-            if editor == "Bash" {
-                command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-                command.env("HOME", home.to_string_lossy().as_ref());
-                command.env(
-                    "HISTFILE",
-                    root.path().join("history").to_string_lossy().as_ref(),
-                );
-                command.args([
-                    "--noprofile",
-                    "--norc",
-                    "-i",
-                    "-c",
-                    &format!(
-                        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-                    ),
-                ]);
-            } else {
-                command.env("SUSHLINE_INPUTRC", inputrc);
-                command.env("SUSHLINE_PROMPT", READY_PROMPT);
-                command.env("SUSHLINE_HISTORY", "");
-            }
             let output = run_pty_steps_then_resize_until(
                 command,
                 &steps,
@@ -9671,7 +9558,7 @@ set print-completions-horizontally off"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_explicit_completion_width_against_terminal_width() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("explicit width root");
@@ -9687,8 +9574,6 @@ set completion-query-items 0
 set page-completions off
 set print-completions-horizontally on
 set completion-display-width 21"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("explicit width inputrc");
     let line = format!("{}/al", cwd.display());
     let keys = format!("{line}\x0f\r");
 
@@ -9699,32 +9584,20 @@ set completion-display-width 21"#;
             pixel_width: 0,
             pixel_height: 0,
         };
-        for (editor, mut command) in [
-            ("Bash", CommandBuilder::new("bash")),
-            ("Sushline", sushline_harness_command()),
-        ] {
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let mut sushline = sushline_harness_command();
+        sushline.env("SUSHLINE_INPUTRC", inputrc);
+        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+        sushline.env("SUSHLINE_HISTORY", "");
+        for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.cwd(&cwd);
-            if editor == "Bash" {
-                command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-                command.env("HOME", home.to_string_lossy().as_ref());
-                command.env(
-                    "HISTFILE",
-                    root.path().join("history").to_string_lossy().as_ref(),
-                );
-                command.args([
-                    "--noprofile",
-                    "--norc",
-                    "-i",
-                    "-c",
-                    &format!(
-                        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-                    ),
-                ]);
-            } else {
-                command.env("SUSHLINE_INPUTRC", inputrc);
-                command.env("SUSHLINE_PROMPT", READY_PROMPT);
-                command.env("SUSHLINE_HISTORY", "");
-            }
             let output = run_pty_with_size(command, keys.as_bytes(), size);
             let rows = output
                 .lines()
@@ -9752,7 +9625,7 @@ set completion-display-width 21"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_columns_behind_queried_width() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("COLUMNS width root");
@@ -9767,8 +9640,6 @@ fn bash_and_sushline_pin_columns_behind_queried_width() {
 set completion-query-items 0
 set page-completions off
 set print-completions-horizontally on"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("COLUMNS width inputrc");
     let line = format!("{}/al", cwd.display());
 
     for (label, cols, expected) in [("wider", 100, vec![9, 9, 2]), ("narrow", 20, vec![1; 20])] {
@@ -9780,33 +9651,21 @@ set print-completions-horizontally on"#;
         };
         let keys = format!("{line}\x0f\r");
         let steps = [(READY_PROMPT, keys.as_bytes())];
-        for (editor, mut command) in [
-            ("Bash", CommandBuilder::new("bash")),
-            ("Sushline", sushline_harness_command()),
-        ] {
+        let bash_home = home.to_string_lossy().into_owned();
+        let bash_history = root.path().join("history").to_string_lossy().into_owned();
+        let bash_env = [
+            ("HOME", bash_home.as_str()),
+            ("HISTFILE", bash_history.as_str()),
+        ];
+        let (bash, _bash_inputrc_dir) =
+            bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+        let mut sushline = sushline_harness_command();
+        sushline.env("SUSHLINE_INPUTRC", inputrc);
+        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+        sushline.env("SUSHLINE_HISTORY", "");
+        for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.cwd(&cwd);
             command.env("COLUMNS", "21");
-            if editor == "Bash" {
-                command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-                command.env("HOME", home.to_string_lossy().as_ref());
-                command.env(
-                    "HISTFILE",
-                    root.path().join("history").to_string_lossy().as_ref(),
-                );
-                command.args([
-                    "--noprofile",
-                    "--norc",
-                    "-i",
-                    "-c",
-                    &format!(
-                        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-                    ),
-                ]);
-            } else {
-                command.env("SUSHLINE_INPUTRC", inputrc);
-                command.env("SUSHLINE_PROMPT", READY_PROMPT);
-                command.env("SUSHLINE_HISTORY", "");
-            }
             let output = run_pty_steps_with_size_until(command, &steps, size, "SUSHLINE_ACCEPTED:");
             let rows = output
                 .lines()
@@ -9834,7 +9693,7 @@ set print-completions-horizontally on"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_columns_fallback_when_width_is_zero() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("zero width root");
@@ -9847,8 +9706,6 @@ fn bash_and_sushline_pin_columns_fallback_when_width_is_zero() {
 set completion-query-items 0
 set page-completions off
 set print-completions-horizontally on"#;
-    let inputrc_path = root.path().join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("zero width inputrc");
     let size = PtySize {
         rows: 24,
         cols: 0,
@@ -9858,33 +9715,20 @@ set print-completions-horizontally on"#;
     let line = format!("{}/al", cwd.display());
     let keys = format!("{line}\x0f\r");
 
-    for (editor, mut command) in [
-        ("Bash", CommandBuilder::new("bash")),
-        ("Sushline", sushline_harness_command()),
-    ] {
+    let bash_home = root.path().join("home").to_string_lossy().into_owned();
+    let bash_history = root.path().join("history").to_string_lossy().into_owned();
+    let bash_env = [
+        ("HOME", bash_home.as_str()),
+        ("HISTFILE", bash_history.as_str()),
+    ];
+    let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(inputrc, &bash_env);
+    let mut sushline = sushline_harness_command();
+    sushline.env("SUSHLINE_INPUTRC", inputrc);
+    sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
+    sushline.env("SUSHLINE_HISTORY", "");
+    for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
         command.cwd(&cwd);
         command.env("COLUMNS", "40");
-        if editor == "Bash" {
-            command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-            command.env("HOME", root.path().join("home").to_string_lossy().as_ref());
-            command.env(
-                "HISTFILE",
-                root.path().join("history").to_string_lossy().as_ref(),
-            );
-            command.args([
-                "--noprofile",
-                "--norc",
-                "-i",
-                "-c",
-                &format!(
-                    r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
-                ),
-            ]);
-        } else {
-            command.env("SUSHLINE_INPUTRC", inputrc);
-            command.env("SUSHLINE_PROMPT", READY_PROMPT);
-            command.env("SUSHLINE_HISTORY", "");
-        }
         let output = run_pty_with_size(command, keys.as_bytes(), size);
         let rows = output
             .lines()

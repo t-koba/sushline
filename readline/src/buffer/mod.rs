@@ -97,7 +97,7 @@ pub(crate) fn utf8_sequence_len(first: u8) -> usize {
     }
 }
 
-fn decode_unit_at(bytes: &[u8], idx: usize) -> Option<(usize, DecodedUnit)> {
+pub(crate) fn decode_unit_at(bytes: &[u8], idx: usize) -> Option<(usize, DecodedUnit)> {
     let first = *bytes.get(idx)?;
     let needed = utf8_sequence_len(first);
     if needed > 1

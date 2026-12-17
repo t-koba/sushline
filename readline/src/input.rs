@@ -1,4 +1,4 @@
-use crate::buffer::{LineBuffer, utf8_sequence_len};
+use crate::buffer::{LineBuffer, decode_unit_at, utf8_sequence_len};
 use crate::editor::{Editor, EditorOutcome, ReadlineError, ReadlineResult};
 use crate::hooks::Hooks;
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
@@ -1638,24 +1638,7 @@ fn take_pending_character(
 }
 
 fn first_unit_len(bytes: &[u8]) -> usize {
-    if bytes.is_empty() {
-        return 0;
-    }
-    if bytes[0] < 0x80 {
-        return 1;
-    }
-    for len in 1..=4.min(bytes.len()) {
-        if let Ok(text) = std::str::from_utf8(&bytes[..len])
-            && let Some(ch) = text.chars().next()
-        {
-            // Earliest valid prefix ends exactly at the first char boundary;
-            // longer valid prefixes still start with the same char.
-            if text.chars().count() >= 1 {
-                return ch.len_utf8();
-            }
-        }
-    }
-    1
+    decode_unit_at(bytes, 0).map_or(0, |(end, _)| end)
 }
 
 fn replacement_unit(bytes: &[u8]) -> Vec<u8> {

@@ -37,6 +37,14 @@ pub(super) fn should_append_completion_char(
     }
 }
 
+pub(super) fn is_custom_ansi_c_quote(
+    edit: &CompletionEdit,
+    replacement: &[u8],
+    quote_hook_used: bool,
+) -> bool {
+    quote_hook_used && edit.ansi_c_quote && replacement.starts_with(b"$'")
+}
+
 pub(super) fn has_ansi_c_closer(bytes: &[u8]) -> bool {
     if !bytes.starts_with(b"$'") {
         return false;
@@ -63,8 +71,7 @@ pub(super) fn preserve_quoted_filename_closer(
     replacement: &mut Vec<u8>,
     quote_hook_used: bool,
 ) -> usize {
-    let custom_ansi_c_quote =
-        quote_hook_used && edit.ansi_c_quote && replacement.starts_with(b"$'");
+    let custom_ansi_c_quote = is_custom_ansi_c_quote(edit, replacement, quote_hook_used);
     if !custom_ansi_c_quote && (!response.options.filenames || !response.options.quote_filename()) {
         return 0;
     }
@@ -365,7 +372,7 @@ where
             {
                 extend_with_trailing_char(&mut replacement_bytes, &response.options);
             }
-            if !is_directory && !quote_hook_used {
+            if !is_directory && !is_custom_ansi_c_quote(edit, &replacement_bytes, quote_hook_used) {
                 leave_quoted_filename_suffix_open(
                     &response,
                     edit,

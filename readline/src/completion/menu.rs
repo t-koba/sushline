@@ -1,7 +1,7 @@
 use crate::completion::filename::filename_candidate_prefix_len;
 use crate::completion::insert::{
     CandidateSelection, CompletionReplacement, extend_with_trailing_char, has_ansi_c_closer,
-    leave_quoted_filename_suffix_open, preserve_quoted_filename_closer,
+    is_custom_ansi_c_quote, leave_quoted_filename_suffix_open, preserve_quoted_filename_closer,
     should_append_completion_char,
 };
 use crate::completion::quoting::{
@@ -212,7 +212,10 @@ where
             return Ok(());
         }
         let suffix_overlap = quoted_suffix_overlap;
-        if next_index > 0 && !is_directory && !quote_hook_used {
+        if next_index > 0
+            && !is_directory
+            && !is_custom_ansi_c_quote(&context.edit, &replacement_bytes, quote_hook_used)
+        {
             leave_quoted_filename_suffix_open(
                 &response,
                 &context.edit,

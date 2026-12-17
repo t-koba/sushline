@@ -2825,6 +2825,52 @@ fn quote_completion_hook_receives_completion_context_inside_quotes() {
 }
 
 #[test]
+fn quote_completion_hook_keeps_midword_suffix_inside_quotes() {
+    struct MidwordQuoteHook;
+
+    impl Hooks for MidwordQuoteHook {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                common_prefix: None,
+                candidates: vec![CompletionCandidate::plain(b"alpha".to_vec())],
+                options: CompletionOptions {
+                    filenames: true,
+                    ..Default::default()
+                },
+            })
+        }
+
+        fn quote_completion(
+            &mut self,
+            context: QuoteContext<'_>,
+            _: &mut HookEditor<'_>,
+        ) -> Option<Vec<u8>> {
+            assert_eq!(context.quote, Some('"'));
+            Some(b"\"alpha\"".to_vec())
+        }
+    }
+
+    for command in ["complete", "menu-complete"] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+            b"cat \"alTAIL\"\x02\x02\x02\x02\x02\x0f\r".to_vec(),
+        )]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str(&format!("\"\\C-o\": {command}"))
+            .unwrap();
+        assert_eq!(
+            line.read_line(Prompt::new("> "), &mut MidwordQuoteHook)
+                .unwrap(),
+            ReadlineResult::Line(b"cat \"alphaTAIL\"".to_vec()),
+            "command={command}"
+        );
+    }
+}
+
+#[test]
 fn quote_completion_hook_can_quote_unquoted_filename_completions() {
     struct LegacyQuoteHook;
 

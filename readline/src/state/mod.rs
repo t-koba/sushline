@@ -246,10 +246,13 @@ impl EditorState {
                 Some(yank)
             });
         if let Some(search) = &mut self.search.reverse_search {
-            search.match_index = shifted_history_index(search.match_index, removed);
-            search.original_history_pos = search.original_history_pos.saturating_sub(removed);
-            search.original_history_entry_index =
-                shifted_history_index(search.original_history_entry_index, removed);
+            if let Some(SearchLocation::History(index)) = search.selection.location {
+                search.selection.location =
+                    shifted_history_index(Some(index), removed).map(SearchLocation::History);
+            }
+            search.origin.history_pos = search.origin.history_pos.saturating_sub(removed);
+            search.origin.history_entry_index =
+                shifted_history_index(search.origin.history_entry_index, removed);
         }
         if let Some(search) = &mut self.search.non_incremental_search {
             search.original_history_pos = search.original_history_pos.saturating_sub(removed);
@@ -538,9 +541,15 @@ mod tests {
             range: None,
         });
         state.search.reverse_search = Some(ReverseSearchState {
-            match_index: Some(3),
-            original_history_pos: 3,
-            original_history_entry_index: Some(2),
+            origin: SearchOrigin {
+                history_pos: 3,
+                history_entry_index: Some(2),
+                ..Default::default()
+            },
+            selection: SearchSelection {
+                location: Some(SearchLocation::History(3)),
+                ..Default::default()
+            },
             ..Default::default()
         });
         state.search.non_incremental_search = Some(NonIncrementalSearchState {
@@ -578,9 +587,9 @@ mod tests {
             1
         );
         let reverse = state.search.reverse_search.as_ref().unwrap();
-        assert_eq!(reverse.original_history_pos, 2);
-        assert_eq!(reverse.match_index, Some(2));
-        assert_eq!(reverse.original_history_entry_index, Some(1));
+        assert_eq!(reverse.origin.history_pos, 2);
+        assert_eq!(reverse.selection.history_index(), Some(2));
+        assert_eq!(reverse.origin.history_entry_index, Some(1));
         let non_incremental = state.search.non_incremental_search.as_ref().unwrap();
         assert_eq!(non_incremental.original_history_pos, 2);
         assert_eq!(non_incremental.original_history_entry_index, None);

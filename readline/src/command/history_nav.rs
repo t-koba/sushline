@@ -232,12 +232,14 @@ where
                 let original_history_pos = self.history.where_history();
                 state.search.reverse_search = Some(ReverseSearchState {
                     direction: SearchDirection::Backward,
-                    original_line: state.buffer.as_bytes().to_vec(),
-                    original_point,
-                    original_history_pos,
-                    original_history_entry_index: state.history_entry_index,
-                    original_undo: state.undo.clone(),
-                    edited_entry_at_start: edited_entry,
+                    origin: SearchOrigin {
+                        line: state.buffer.as_bytes().to_vec(),
+                        point: original_point,
+                        history_pos: original_history_pos,
+                        history_entry_index: state.history_entry_index,
+                        undo: state.undo.clone(),
+                        edited_entry_at_start: edited_entry,
+                    },
                     ..Default::default()
                 });
                 state.kill.last_was_kill = false;
@@ -359,12 +361,14 @@ where
                 let original_history_pos = self.history.where_history();
                 state.search.reverse_search = Some(ReverseSearchState {
                     direction: SearchDirection::Forward,
-                    original_line: state.buffer.as_bytes().to_vec(),
-                    original_point,
-                    original_history_pos,
-                    original_history_entry_index: state.history_entry_index,
-                    original_undo: state.undo.clone(),
-                    edited_entry_at_start: edited_entry,
+                    origin: SearchOrigin {
+                        line: state.buffer.as_bytes().to_vec(),
+                        point: original_point,
+                        history_pos: original_history_pos,
+                        history_entry_index: state.history_entry_index,
+                        undo: state.undo.clone(),
+                        edited_entry_at_start: edited_entry,
+                    },
                     ..Default::default()
                 });
                 state.kill.last_was_kill = false;

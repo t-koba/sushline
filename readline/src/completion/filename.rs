@@ -509,16 +509,9 @@ where
         } else {
             None
         };
-        // Collect directory names before the prefix rewrite so the read itself
-        // needs no hook batch.
         let Ok(entries) = fs::read_dir(&dir) else {
             return Ok(Some(filenames_response(Vec::new())));
         };
-        let names: Vec<std::ffi::OsString> = entries
-            .flatten()
-            .map(|entry| entry.file_name())
-            .chain([".", ".."].map(std::ffi::OsString::from))
-            .collect();
         let (rewritten_prefix, prefix_edited) =
             self.completion_hook(state, hooks, |hooks, editor| {
                 hooks.rewrite_filename_prefix(prefix_raw, editor)
@@ -532,7 +525,13 @@ where
         {
             let output_dir_owned = output_dir.to_vec();
             let display_word_owned = display_word.into_owned();
-            for os_name in names {
+            // Keep only the current basename while each hook runs instead of
+            // retaining every directory entry until matching is complete.
+            for os_name in entries
+                .flatten()
+                .map(|entry| entry.file_name())
+                .chain([".", ".."].map(std::ffi::OsString::from))
+            {
                 let (row, entry_edited) = self.completion_hook(state, hooks, |hooks, editor| {
                     let original = os_str_to_completion_bytes(&os_name)?;
                     let rewritten = hooks.rewrite_filename_entry(&original, editor);

@@ -190,8 +190,11 @@ impl History {
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
         let mut file = fs::File::open(path)?;
-        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
-        file.seek(SeekFrom::Start(0))?;
+        let leading = probe_leading_timestamped(
+            &mut file,
+            options.write_timestamps,
+            options.timestamp_marker,
+        )?;
         let ml_after = i64::from(options.write_timestamps && leading);
         let mut history = Self::new();
         if options.multiline == HistoryMultiline::PerLine {
@@ -295,8 +298,11 @@ impl History {
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
         let mut file = fs::File::open(path)?;
-        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
-        file.seek(SeekFrom::Start(0))?;
+        let leading = probe_leading_timestamped(
+            &mut file,
+            options.write_timestamps,
+            options.timestamp_marker,
+        )?;
         let ml_after = i64::from(options.write_timestamps && leading);
         let mut history = Self::new();
         let (records, _) = read_history_range_records(file, from, to, options)?;
@@ -424,8 +430,11 @@ impl History {
         options: HistoryReadOptions,
     ) -> io::Result<()> {
         let mut file = fs::File::open(path)?;
-        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
-        file.seek(SeekFrom::Start(0))?;
+        let leading = probe_leading_timestamped(
+            &mut file,
+            options.write_timestamps,
+            options.timestamp_marker,
+        )?;
         let ml_after = self.transitioned_counter(options.write_timestamps, leading);
         if options.multiline == HistoryMultiline::PerLine {
             let (records, total_records, _) =
@@ -569,8 +578,11 @@ impl History {
         options: HistoryReadOptions,
     ) -> io::Result<()> {
         let mut file = fs::File::open(path)?;
-        let leading = peek_leading_timestamped(&mut file, options.timestamp_marker)?;
-        file.seek(SeekFrom::Start(0))?;
+        let leading = probe_leading_timestamped(
+            &mut file,
+            options.write_timestamps,
+            options.timestamp_marker,
+        )?;
         let ml_after = self.transitioned_counter(options.write_timestamps, leading);
         let gnu_edge = options.range_policy == HistoryRangePolicy::GnuReadline83
             && to.is_some_and(|to| to <= from);
@@ -799,8 +811,7 @@ impl History {
     ) -> io::Result<()> {
         let marker = self.effective_read_marker();
         let mut file = file;
-        let leading = peek_leading_timestamped(&mut file, marker)?;
-        file.seek(SeekFrom::Start(0))?;
+        let leading = probe_leading_timestamped(&mut file, self.write_timestamps, marker)?;
         let ml_after = self.transitioned_counter(self.write_timestamps, leading);
         if ml_after != 0 {
             self.load_joined_suffix_capped(
@@ -844,8 +855,7 @@ impl History {
         // the post-transition counter selects the streaming reader up front.
         let marker = self.effective_read_marker();
         let mut file = file;
-        let leading = peek_leading_timestamped(&mut file, marker)?;
-        file.seek(SeekFrom::Start(0))?;
+        let leading = probe_leading_timestamped(&mut file, self.write_timestamps, marker)?;
         let ml_after = self.transitioned_counter(self.write_timestamps, leading);
         if ml_after != 0 {
             let (records, _, _, first_full_unmarked) =
@@ -877,9 +887,8 @@ impl History {
             .map(|_| from.saturating_add(count));
         let marker = self.effective_read_marker();
         let mut file = file;
-        // Range-from>0 still peeks at file line 1 for the transition.
-        let leading = peek_leading_timestamped(&mut file, marker)?;
-        file.seek(SeekFrom::Start(0))?;
+        // Range-from>0 still peeks at file line 1 when timestamps can flip.
+        let leading = probe_leading_timestamped(&mut file, self.write_timestamps, marker)?;
         let ml_after = self.transitioned_counter(self.write_timestamps, leading);
         let multiline = if ml_after != 0 {
             HistoryMultiline::Joined
@@ -1266,6 +1275,22 @@ fn effective_marker_byte(marker: Option<u8>) -> u8 {
         Some(byte) if byte != 0 => byte,
         _ => crate::DEFAULT_TIMESTAMP_MARKER,
     }
+}
+
+/// Probe the first line only when the timestamp option can change the counter.
+/// An enabled probe always rewinds before the grouped scan; otherwise a newly
+/// opened file is already positioned at its first byte.
+fn probe_leading_timestamped(
+    file: &mut fs::File,
+    write_timestamps: bool,
+    marker: Option<u8>,
+) -> io::Result<bool> {
+    if !write_timestamps {
+        return Ok(false);
+    }
+    let leading = peek_leading_timestamped(file, marker)?;
+    file.seek(SeekFrom::Start(0))?;
+    Ok(leading)
 }
 
 /// Whether the first completed physical line is a marker-plus-digits record.

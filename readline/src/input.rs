@@ -1,4 +1,4 @@
-use crate::buffer::LineBuffer;
+use crate::buffer::{LineBuffer, utf8_sequence_len};
 use crate::editor::{Editor, EditorOutcome, ReadlineError, ReadlineResult};
 use crate::hooks::Hooks;
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
@@ -1579,15 +1579,6 @@ where
     }
 }
 
-fn utf8_expected_len(lead: u8) -> Option<usize> {
-    match lead {
-        0xC2..=0xDF => Some(2),
-        0xE0..=0xEF => Some(3),
-        0xF0..=0xF4 => Some(4),
-        _ => None,
-    }
-}
-
 /// True while `bytes` could still become one valid UTF-8 char with more
 /// input: a valid lead byte plus only continuation bytes so far, shorter
 /// than the char length.
@@ -1595,10 +1586,8 @@ fn is_incomplete_utf8_prefix(bytes: &[u8]) -> bool {
     let Some(first) = bytes.first() else {
         return false;
     };
-    let Some(expected) = utf8_expected_len(*first) else {
-        return false;
-    };
-    bytes.len() < expected && bytes[1..].iter().all(|byte| (0x80..=0xBF).contains(byte))
+    bytes.len() < utf8_sequence_len(*first)
+        && bytes[1..].iter().all(|byte| (0x80..=0xBF).contains(byte))
 }
 
 /// Splits the first input unit (one ASCII byte or one complete multibyte

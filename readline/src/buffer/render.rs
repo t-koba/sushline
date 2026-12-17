@@ -3,7 +3,10 @@
 //! This module owns conversion from buffer bytes to display strings and point
 //! widths, including control-character and meta-byte display semantics.
 
-use super::{DecodedUnit, LineBuffer, decoded_units, private_byte_char, private_byte_value};
+use super::{
+    DecodedUnit, LineBuffer, decoded_units, private_byte_char, private_byte_value,
+    utf8_sequence_len,
+};
 use crate::hooks::{HighlightSpan, is_valid_sgr};
 use crate::width::{advance_cell, char_width, visible_width};
 use std::borrow::Cow;
@@ -192,16 +195,6 @@ pub(crate) fn bytes_lossless(bytes: &[u8]) -> String {
     out
 }
 
-fn break_sequence_len(first: u8) -> usize {
-    match first {
-        0x00..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => 1,
-    }
-}
-
 /// Appends bytes as characters.
 ///
 /// The bytes are read as characters where they spell one out, and a byte
@@ -211,7 +204,7 @@ pub(crate) fn append_bytes_decoded_lossless(out: &mut String, bytes: &[u8]) {
     let mut idx = 0;
     while idx < bytes.len() {
         let first = bytes[idx];
-        let needed = break_sequence_len(first);
+        let needed = utf8_sequence_len(first);
         if needed > 1
             && idx + needed <= bytes.len()
             && let Ok(text) = std::str::from_utf8(&bytes[idx..idx + needed])
@@ -263,7 +256,7 @@ pub(crate) fn display_search_query_bytes(bytes: &[u8], start_col: usize) -> (Str
             idx += 1;
             continue;
         }
-        let needed = break_sequence_len(first);
+        let needed = utf8_sequence_len(first);
         let piece = if needed > 1
             && idx + needed <= bytes.len()
             && let Ok(text) = std::str::from_utf8(&bytes[idx..idx + needed])

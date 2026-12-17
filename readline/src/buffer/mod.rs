@@ -88,6 +88,15 @@ pub(crate) enum DecodedUnit {
     Raw(u8),
 }
 
+pub(crate) fn utf8_sequence_len(first: u8) -> usize {
+    match first {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 1,
+    }
+}
+
 fn decode_unit_at(bytes: &[u8], idx: usize) -> Option<(usize, DecodedUnit)> {
     let first = *bytes.get(idx)?;
     let needed = utf8_sequence_len(first);

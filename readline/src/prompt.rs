@@ -1,4 +1,4 @@
-use crate::buffer::{bytes_lossless, escape_raw_marker};
+use crate::buffer::{bytes_lossless, escape_raw_marker, utf8_sequence_len};
 use crate::width::char_width;
 
 /// The backslash sequences a prompt's text is read as.
@@ -333,22 +333,12 @@ enum PromptUnit {
     Raw(u8),
 }
 
-fn utf8_len(first: u8) -> usize {
-    match first {
-        0x00..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => 1,
-    }
-}
-
 fn decode_one(bytes: &[u8], idx: usize) -> (PromptUnit, usize) {
     let first = bytes[idx];
     if first < 0x80 {
         return (PromptUnit::Char(first as char), 1);
     }
-    let needed = utf8_len(first);
+    let needed = utf8_sequence_len(first);
     if needed > 1
         && idx + needed <= bytes.len()
         && let Ok(text) = std::str::from_utf8(&bytes[idx..idx + needed])

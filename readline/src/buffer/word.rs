@@ -182,16 +182,6 @@ pub(super) fn private_byte_value(ch: char) -> Option<u8> {
     }
 }
 
-pub(super) fn utf8_sequence_len(first: u8) -> usize {
-    match first {
-        0x00..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => 1,
-    }
-}
-
 pub(super) fn is_word_char_with_breaks(ch: char, break_chars: &str) -> bool {
     !ch.is_whitespace() && !break_chars.contains(ch)
 }

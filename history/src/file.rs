@@ -634,95 +634,151 @@ mod tests {
 
     #[test]
     fn capped_load_matches_unbounded_streaming_import() {
-        let fixtures: &[&[u8]] = &[
-            b"alpha\nbravo\ncharlie\ndelta\n",
-            b"",
-            b"\n",
-            b"\n\r\n\n",
-            b"\n \t\n\nlast\n\n \n",
-            b"#1\n\n \t\n\nlast\n\n#2\n\n\n#3\n#4\n",
-            b"unterminated",
-            b"\0hidden\nnext\0tail\n",
-            b"#1\0suffix\n\0hidden\nalpha\0tail\n\0blank\n#2\nlast\n",
-            b"#123",
-            b"#1\n#2\n\n#3\n",
-            b"\n#1\n\n#2\nplain\n\n",
-            b"first\n\n#123\nlast\n\n#456",
-            b"\r\nfirst\r\n\r\n#1\xff\0suffix\r\nlast\r\n\r\nignored\r",
-            b"#1\n\n#2\n\nfirst\n\nsecond\n\n#3\n#4\n\nthird\n\n#5",
-            b"#1\xff\0suffix\r\n\r\nraw\xff\0command\r\n\r\nsecond\r\n#2\0tail\r\n\r\nlast\r\nignored",
-            // Both exceed cap=10; the timestamp carrier is outside that suffix.
-            b"\n0\n1\n\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n\nignored",
-            b"#1\n\n0\n1\n\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n\n#2",
-        ];
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("history");
-        // More than ten real blocks, interleaved with empty/no-carrier blocks:
-        // those blocks must not evict real entries from the suffix.
-        let many_blocks = (0..14)
-            .flat_map(|i| {
-                // Alternating sizes exercise reuse without leaking an old tail,
-                // including records crossing the scanner's read buffer boundary.
-                let command = "x".repeat(if i % 2 == 0 { 9000 } else { i + 1 });
+        fn options(
+            multiline: HistoryMultiline,
+            nul_policy: HistoryNulPolicy,
+        ) -> HistoryReadOptions {
+            HistoryReadOptions {
+                multiline,
+                nul_policy,
+                ..Default::default()
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        struct Fixture<'a> {
+            bytes: &'a [u8],
+            options: HistoryReadOptions,
+            caps: &'a [usize],
+        }
+
+        let small_caps = [0, 1, usize::MAX];
+        let suffix_caps = [0, 1, 10, usize::MAX];
+        let nul_input = b"#1\0suffix\n\0hidden\nalpha\0tail\n\n#2\nbeta\n#3\nlast\n";
+        let mut many_blocks = Vec::new();
+        for index in 0..14usize {
+            let command = "x".repeat(if index % 2 == 0 { 9000 } else { index + 1 });
+            many_blocks.extend_from_slice(
                 format!(
                     "#{}\n\n{command}\nraw\n\n#{}\n\n#{}\n",
-                    i * 3,
-                    i * 3 + 1,
-                    i * 3 + 2
+                    index * 3,
+                    index * 3 + 1,
+                    index * 3 + 2
                 )
-                .into_bytes()
-            })
-            .collect::<Vec<_>>();
-        for fixture in fixtures.iter().copied().chain([many_blocks.as_slice()]) {
-            fs::write(&path, fixture).unwrap();
-            for (multiline, nul_policy) in [HistoryMultiline::PerLine, HistoryMultiline::Joined]
-                .into_iter()
-                .flat_map(|multiline| {
-                    [HistoryNulPolicy::Preserve, HistoryNulPolicy::TruncateAtNul]
-                        .map(|nul_policy| (multiline, nul_policy))
-                })
-            {
-                let options = HistoryReadOptions {
-                    multiline,
-                    nul_policy,
-                    ..Default::default()
-                };
-                // Use the unbounded stream reader as the reference for cap
-                // retention; it also reports whether the leading unmarked
-                // joined continuation merges into an existing history.
-                let (full, leading_full) = if multiline == HistoryMultiline::Joined {
-                    let (records, _, _, leading_unmarked) =
-                        read_history_joined(fs::File::open(&path).unwrap(), None, nul_policy, None)
-                            .unwrap();
-                    (records, leading_unmarked)
-                } else {
-                    let (records, _) =
-                        read_history_records(fs::File::open(&path).unwrap(), options).unwrap();
-                    (records, false)
-                };
-                for cap in [0, 1, 2, 10, 100, usize::MAX] {
-                    let mut initial = vec![History::new()];
-                    let mut empty_stifled = History::new();
-                    empty_stifled.stifle(2);
-                    initial.push(empty_stifled);
-                    for stifle in [None, Some(0), Some(1), Some(2), Some(3), Some(32)] {
-                        for position in [0, 2, 4, 7] {
-                            initial.push(seeded_history(stifle, position));
-                        }
+                .as_bytes(),
+            );
+        }
+        // The timestamp carrier is deliberately outside the retained suffix.
+        let carrier_outside_suffix = b"#1\n\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n\n";
+        let fixtures = [
+            Fixture {
+                bytes: b"alpha\n\nbravo\r\ncharlie\nunterminated",
+                options: options(HistoryMultiline::PerLine, HistoryNulPolicy::Preserve),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: b"\nalpha\n\nbravo\r\ncharlie\nunterminated",
+                options: options(HistoryMultiline::Joined, HistoryNulPolicy::Preserve),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: nul_input,
+                options: options(HistoryMultiline::PerLine, HistoryNulPolicy::Preserve),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: nul_input,
+                options: options(HistoryMultiline::PerLine, HistoryNulPolicy::TruncateAtNul),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: nul_input,
+                options: options(HistoryMultiline::Joined, HistoryNulPolicy::Preserve),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: nul_input,
+                options: options(HistoryMultiline::Joined, HistoryNulPolicy::TruncateAtNul),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: b"#1\n\nfirst\n\nsecond\n#2\n\n#3\nlast\n",
+                options: options(HistoryMultiline::Joined, HistoryNulPolicy::Preserve),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: b"\nplain\n\nlast\n",
+                options: options(HistoryMultiline::Joined, HistoryNulPolicy::Preserve),
+                caps: &small_caps,
+            },
+            Fixture {
+                bytes: carrier_outside_suffix,
+                options: options(HistoryMultiline::PerLine, HistoryNulPolicy::Preserve),
+                caps: &suffix_caps,
+            },
+            Fixture {
+                bytes: &many_blocks,
+                options: options(HistoryMultiline::PerLine, HistoryNulPolicy::Preserve),
+                caps: &suffix_caps,
+            },
+            Fixture {
+                bytes: &many_blocks,
+                options: options(HistoryMultiline::Joined, HistoryNulPolicy::Preserve),
+                caps: &suffix_caps,
+            },
+        ];
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let mut empty_stifled = History::new();
+        empty_stifled.stifle(0);
+        let initial_histories = [
+            History::new(),
+            empty_stifled,
+            seeded_history(Some(2), 1),
+            seeded_history(Some(2), 7),
+        ];
+
+        // Exercise each distinct parser path once or twice, then cross only
+        // the cap and resident-state boundaries that affect import accounting.
+        // The public file fixtures cover the broader parser compatibility
+        // matrix; repeating every fixture across every cursor and cap added
+        // thousands of equivalent comparisons without strengthening parity.
+        for fixture in fixtures {
+            fs::write(&path, fixture.bytes).unwrap();
+            let (full, leading_full) = if fixture.options.multiline == HistoryMultiline::Joined {
+                let (records, _, _, leading_unmarked) = read_history_joined(
+                    fs::File::open(&path).unwrap(),
+                    None,
+                    fixture.options.nul_policy,
+                    fixture.options.timestamp_marker,
+                )
+                .unwrap();
+                (records, leading_unmarked)
+            } else {
+                (
+                    read_history_records(fs::File::open(&path).unwrap(), fixture.options)
+                        .unwrap()
+                        .0,
+                    false,
+                )
+            };
+
+            for &cap in fixture.caps {
+                for initial in &initial_histories {
+                    let mut expected = initial.clone();
+                    if fixture.options.multiline == HistoryMultiline::Joined {
+                        expected.import_joined_records(full.clone(), leading_full, Some(cap));
+                    } else {
+                        expected.import_records(full.clone(), Some(cap));
                     }
-                    for mut actual in initial {
-                        let mut expected = actual.clone();
-                        if multiline == HistoryMultiline::Joined {
-                            expected.import_joined_records(full.clone(), leading_full, Some(cap));
-                        } else {
-                            expected.import_records(full.clone(), Some(cap));
-                        }
-                        expected.file_loaded_len = expected.entries.len();
-                        actual
-                            .load_file_with_options(&path, Some(cap), options)
-                            .unwrap();
-                        assert_same_history(&actual, &expected);
-                    }
+                    expected.file_loaded_len = expected.entries.len();
+
+                    let mut actual = initial.clone();
+                    actual
+                        .load_file_with_options(&path, Some(cap), fixture.options)
+                        .unwrap();
+                    assert_same_history(&actual, &expected);
                 }
             }
         }

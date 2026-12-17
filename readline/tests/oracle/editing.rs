@@ -10,6 +10,14 @@ use super::screen::Screen;
 use std::fs;
 use std::time::Duration;
 
+const BYTE_ORIENTED_VI_INPUTRC: &str = concat!(
+    "set editing-mode vi\n",
+    "set input-meta on\n",
+    "set output-meta on\n",
+    "set convert-meta off\n",
+    "set byte-oriented on\n"
+);
+
 fn assert_screen_row(editor: &str, output: &str, expected: &str) {
     let mut screen = Screen::new(24, 80);
     screen.feed(output.as_bytes());
@@ -10948,13 +10956,7 @@ fn bash_and_sushline_bytewise_insertion_paint_differs_before_enter() {
 /// byte. The UTF-8 controls keep the grapheme back-off.
 #[test]
 fn bash_and_sushline_byte_oriented_vi_word_point_matches_gnu() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let cases: [(&str, &[u8], usize); 4] = [
         ("aé\u{1b}wiX\r", b"a\xc3X\xa9", 1),
@@ -11572,13 +11574,7 @@ fn bash_and_sushline_vi_backward_yank_point() {
         assert_eq!(bell_count(&sush), bells, "{keys:?}");
     }
 
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let byte_cases: [(&str, &str, &[u8], usize); 7] = [
         ("aé b", "ybiX", b"a\xc3\xa9 Xb", 0),
@@ -11636,13 +11632,7 @@ fn bash_and_sushline_vi_put_after_delete() {
         assert_eq!(bell_count(&sush), bells, "{keys:?}");
     }
 
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let byte_cases: [(&str, &str, &[u8], usize); 13] = [
         ("abc", "xp", b"abZc", 0),
@@ -11723,13 +11713,7 @@ fn bash_and_sushline_vi_change_case() {
         assert_eq!(bell_count(&sush), bells, "{keys:?}");
     }
 
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let byte_cases: [(&str, &str, &[u8], usize); 36] = [
         ("", "~", b"Z", 0),
@@ -11819,13 +11803,7 @@ fn bash_and_sushline_byte_oriented_vi_subst_count_bell() {
         assert_eq!(bell_count(&sush), bells, "{keys:?}");
     }
 
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let byte_cases: [(&str, &str, &[u8], usize); 24] = [
         ("abc", "sZZ\x1b", b"abZZZ", 0),
@@ -12133,13 +12111,7 @@ fn bash_and_sushline_vi_char_search_multibyte_and_byte_modes() {
 
     // In byte-oriented mode a multibyte search target contributes only its
     // first raw byte; the remaining bytes are redispatched as input.
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     for (desc, keys, expected, bells) in [
         (
@@ -12165,13 +12137,7 @@ fn bash_and_sushline_vi_char_search_multibyte_and_byte_modes() {
 /// the remaining bytes reach vi command mode as unbound keys and ring.
 #[test]
 fn bash_and_sushline_vi_char_search_byte_oriented_multibyte_keys() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     let kanji = "日".as_bytes();
@@ -12230,13 +12196,7 @@ fn bash_and_sushline_vi_char_search_byte_oriented_multibyte_keys() {
 /// and macro prefixes already consume multibyte input byte by byte.
 #[test]
 fn bash_and_sushline_byte_oriented_command_key_boundary() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     let kanji = "日".as_bytes();
@@ -12336,13 +12296,7 @@ fn bash_and_sushline_byte_oriented_command_key_boundary() {
 /// byte per count rather than the whole scalar at that point.
 #[test]
 fn bash_and_sushline_byte_oriented_search_edit_undo() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     let c3 = [0xc3u8];
@@ -12436,13 +12390,7 @@ fn bash_and_sushline_byte_oriented_search_edit_undo() {
 /// are measured separately because their endpoints are not the same here.
 #[test]
 fn bash_and_sushline_byte_oriented_operators_after_raw_byte_search() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     let c3 = [0xc3u8];
@@ -12554,13 +12502,7 @@ fn bash_and_sushline_byte_oriented_operators_after_raw_byte_search() {
 /// distinguishes a silent skip from a bell with point left in place.
 #[test]
 fn bash_and_sushline_byte_oriented_change_case_skips_uncased_bytes() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     for (desc, keys, expected, bells) in [
@@ -12602,13 +12544,7 @@ fn bash_and_sushline_byte_oriented_change_case_skips_uncased_bytes() {
 /// keeps the same bytewise class boundaries.
 #[test]
 fn bash_and_sushline_byte_oriented_change_word_endpoints() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     for (desc, keys, expected) in [
@@ -12696,13 +12632,7 @@ fn bash_and_sushline_byte_oriented_change_word_endpoints() {
 /// change-word commands, including a point on an interior byte of a scalar.
 #[test]
 fn bash_and_sushline_byte_oriented_change_word_undo_redo() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     let c3 = [0xc3u8];
@@ -12769,13 +12699,7 @@ fn bash_and_sushline_byte_oriented_change_word_undo_redo() {
 /// rings once and still lets the pending operator act on that point.
 #[test]
 fn bash_and_sushline_byte_oriented_operator_char_search() {
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     let e = "\u{e9}".as_bytes();
     let c3 = [0xc3u8];
@@ -14157,13 +14081,7 @@ fn bash_and_sushline_vi_replace_updates_paste_register() {
         );
     }
 
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
     for (desc, keys, expected, bells) in [
         ("ascii_put_before", &b"abc\x1b0raP\r"[..], &b"aabc"[..], 0),
@@ -15064,13 +14982,7 @@ fn bash_and_sushline_vi_inclusive_operator_consumes_multibyte_endpoint() {
         assert_bytewise_editing_bytes(desc, &keys, expected, 0, rc, &env);
     }
 
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let byte_env = [("LC_ALL", "C.UTF-8")];
     let mut keys = dash_e9.clone();
     keys.extend_from_slice(b"\x1b0de\r");
@@ -15116,13 +15028,7 @@ fn bash_and_sushline_vi_identical_replace_keeps_undo_point() {
         assert_bytewise_editing_bytes(desc, keys, expected, 0, rc, &env);
     }
 
-    let byte_rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
+    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let byte_env = [("LC_ALL", "C")];
     for (desc, keys, expected) in [
         (

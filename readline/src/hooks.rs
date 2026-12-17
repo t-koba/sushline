@@ -857,21 +857,62 @@ mod sealed {
     /// timing. Every payload uses a public type so the sharing adds no new
     /// public surface.
     pub trait Sealed {
-        fn push_insert(&mut self, text: Vec<u8>);
-        fn push_apply(&mut self, edit: super::Edit);
-        fn push_group(&mut self, edits: Vec<super::Edit>);
-        fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>);
-        fn push_undo(&mut self);
-        fn push_ring(&mut self);
-        fn push_invoke(&mut self, name: String, count: i32);
+        fn push_shared(&mut self, operation: super::HookOperation);
+        fn push_display(&mut self, operation: super::DisplayOperation);
+
+        fn push_insert(&mut self, text: Vec<u8>) {
+            self.push_shared(super::HookOperation::InsertText(text));
+        }
+
+        fn push_apply(&mut self, edit: super::Edit) {
+            self.push_shared(super::HookOperation::Apply(edit));
+        }
+
+        fn push_group(&mut self, edits: Vec<super::Edit>) {
+            self.push_shared(super::HookOperation::Group(edits));
+        }
+
+        fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
+            self.push_shared(super::HookOperation::RegisterUndoEdit {
+                start,
+                removed,
+                restored,
+            });
+        }
+
+        fn push_undo(&mut self) {
+            self.push_shared(super::HookOperation::Undo);
+        }
+
+        fn push_ring(&mut self) {
+            self.push_shared(super::HookOperation::RingBell);
+        }
+
+        fn push_invoke(&mut self, name: String, count: i32) {
+            self.push_shared(super::HookOperation::InvokeNamedCommand { name, count });
+        }
+
         fn push_queue_input(&mut self, bytes: Vec<u8>);
         fn push_set_message(&mut self, text: String);
         fn push_clear_message(&mut self);
         fn push_message(&mut self, text: String);
-        fn push_clear_visible(&mut self);
-        fn push_on_new_line(&mut self);
-        fn push_force_display(&mut self);
-        fn push_crlf(&mut self);
+
+        fn push_clear_visible(&mut self) {
+            self.push_display(super::DisplayOperation::ClearVisibleLine);
+        }
+
+        fn push_on_new_line(&mut self) {
+            self.push_display(super::DisplayOperation::OnNewLine);
+        }
+
+        fn push_force_display(&mut self) {
+            self.push_display(super::DisplayOperation::ForceDisplayUpdate);
+        }
+
+        fn push_crlf(&mut self) {
+            self.push_display(super::DisplayOperation::Crlf);
+        }
+
         fn push_prompt(&mut self, prompt: crate::prompt::Prompt);
         fn push_screen_size(&mut self, size: crate::terminal::TerminalSize);
         fn push_byte_limit(&mut self, limit: std::num::NonZeroUsize);
@@ -887,44 +928,12 @@ mod sealed {
 }
 
 impl sealed::Sealed for CommandEditor<'_> {
-    fn push_insert(&mut self, text: Vec<u8>) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::InsertText(text)));
+    fn push_shared(&mut self, operation: HookOperation) {
+        self.operations.push(CommandOperation::Shared(operation));
     }
 
-    fn push_apply(&mut self, edit: Edit) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::Apply(edit)));
-    }
-
-    fn push_group(&mut self, edits: Vec<Edit>) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::Group(edits)));
-    }
-
-    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::RegisterUndoEdit {
-                start,
-                removed,
-                restored,
-            }));
-    }
-
-    fn push_undo(&mut self) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::Undo));
-    }
-
-    fn push_ring(&mut self) {
-        self.operations
-            .push(CommandOperation::Shared(HookOperation::RingBell));
-    }
-
-    fn push_invoke(&mut self, name: String, count: i32) {
-        self.operations.push(CommandOperation::Shared(
-            HookOperation::InvokeNamedCommand { name, count },
-        ));
+    fn push_display(&mut self, operation: DisplayOperation) {
+        self.operations.push(CommandOperation::Display(operation));
     }
 
     fn push_queue_input(&mut self, bytes: Vec<u8>) {
@@ -941,28 +950,6 @@ impl sealed::Sealed for CommandEditor<'_> {
 
     fn push_message(&mut self, text: String) {
         self.operations.push(CommandOperation::Message(text));
-    }
-
-    fn push_clear_visible(&mut self) {
-        self.operations.push(CommandOperation::Display(
-            DisplayOperation::ClearVisibleLine,
-        ));
-    }
-
-    fn push_on_new_line(&mut self) {
-        self.operations
-            .push(CommandOperation::Display(DisplayOperation::OnNewLine));
-    }
-
-    fn push_force_display(&mut self) {
-        self.operations.push(CommandOperation::Display(
-            DisplayOperation::ForceDisplayUpdate,
-        ));
-    }
-
-    fn push_crlf(&mut self) {
-        self.operations
-            .push(CommandOperation::Display(DisplayOperation::Crlf));
     }
 
     fn push_prompt(&mut self, prompt: Prompt) {
@@ -1036,44 +1023,12 @@ impl<'a> HookAccess<'a> for CommandEditor<'a> {
 }
 
 impl sealed::Sealed for HookEditor<'_> {
-    fn push_insert(&mut self, text: Vec<u8>) {
-        self.operations
-            .push(StartupOperation::Shared(HookOperation::InsertText(text)));
+    fn push_shared(&mut self, operation: HookOperation) {
+        self.operations.push(StartupOperation::Shared(operation));
     }
 
-    fn push_apply(&mut self, edit: Edit) {
-        self.operations
-            .push(StartupOperation::Shared(HookOperation::Apply(edit)));
-    }
-
-    fn push_group(&mut self, edits: Vec<Edit>) {
-        self.operations
-            .push(StartupOperation::Shared(HookOperation::Group(edits)));
-    }
-
-    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
-        self.operations
-            .push(StartupOperation::Shared(HookOperation::RegisterUndoEdit {
-                start,
-                removed,
-                restored,
-            }));
-    }
-
-    fn push_undo(&mut self) {
-        self.operations
-            .push(StartupOperation::Shared(HookOperation::Undo));
-    }
-
-    fn push_ring(&mut self) {
-        self.operations
-            .push(StartupOperation::Shared(HookOperation::RingBell));
-    }
-
-    fn push_invoke(&mut self, name: String, count: i32) {
-        self.operations.push(StartupOperation::Shared(
-            HookOperation::InvokeNamedCommand { name, count },
-        ));
+    fn push_display(&mut self, operation: DisplayOperation) {
+        self.operations.push(StartupOperation::Display(operation));
     }
 
     fn push_queue_input(&mut self, bytes: Vec<u8>) {
@@ -1092,28 +1047,6 @@ impl sealed::Sealed for HookEditor<'_> {
     fn push_message(&mut self, text: String) {
         self.operations
             .push(StartupOperation::Display(DisplayOperation::Message(text)));
-    }
-
-    fn push_clear_visible(&mut self) {
-        self.operations.push(StartupOperation::Display(
-            DisplayOperation::ClearVisibleLine,
-        ));
-    }
-
-    fn push_on_new_line(&mut self) {
-        self.operations
-            .push(StartupOperation::Display(DisplayOperation::OnNewLine));
-    }
-
-    fn push_force_display(&mut self) {
-        self.operations.push(StartupOperation::Display(
-            DisplayOperation::ForceDisplayUpdate,
-        ));
-    }
-
-    fn push_crlf(&mut self) {
-        self.operations
-            .push(StartupOperation::Display(DisplayOperation::Crlf));
     }
 
     fn push_prompt(&mut self, prompt: Prompt) {
@@ -1186,264 +1119,110 @@ impl<'a> HookAccess<'a> for HookEditor<'a> {
     }
 }
 
-impl sealed::Sealed for StartupEditor<'_> {
-    fn push_insert(&mut self, text: Vec<u8>) {
-        self.shared.push_insert(text);
-    }
+macro_rules! forward_hook_access {
+    ($editor:ident<'_>, $field:ident) => {
+        impl sealed::Sealed for $editor<'_> {
+            fn push_shared(&mut self, operation: HookOperation) {
+                self.$field.push_shared(operation);
+            }
 
-    fn push_apply(&mut self, edit: Edit) {
-        self.shared.push_apply(edit);
-    }
+            fn push_display(&mut self, operation: DisplayOperation) {
+                self.$field.push_display(operation);
+            }
 
-    fn push_group(&mut self, edits: Vec<Edit>) {
-        self.shared.push_group(edits);
-    }
+            fn push_queue_input(&mut self, bytes: Vec<u8>) {
+                self.$field.push_queue_input(bytes);
+            }
 
-    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
-        self.shared.push_register(start, removed, restored);
-    }
+            fn push_set_message(&mut self, text: String) {
+                self.$field.push_set_message(text);
+            }
 
-    fn push_undo(&mut self) {
-        self.shared.push_undo();
-    }
+            fn push_clear_message(&mut self) {
+                self.$field.push_clear_message();
+            }
 
-    fn push_ring(&mut self) {
-        self.shared.push_ring();
-    }
+            fn push_message(&mut self, text: String) {
+                self.$field.push_message(text);
+            }
 
-    fn push_invoke(&mut self, name: String, count: i32) {
-        self.shared.push_invoke(name, count);
-    }
+            fn push_prompt(&mut self, prompt: Prompt) {
+                self.$field.push_prompt(prompt);
+            }
 
-    fn push_queue_input(&mut self, bytes: Vec<u8>) {
-        self.shared.push_queue_input(bytes);
-    }
+            fn push_screen_size(&mut self, size: TerminalSize) {
+                self.$field.push_screen_size(size);
+            }
 
-    fn push_set_message(&mut self, text: String) {
-        self.shared.push_set_message(text);
-    }
+            fn push_byte_limit(&mut self, limit: NonZeroUsize) {
+                self.$field.push_byte_limit(limit);
+            }
 
-    fn push_clear_message(&mut self) {
-        self.shared.push_clear_message();
-    }
+            fn push_char_limit(&mut self, limit: NonZeroUsize) {
+                self.$field.push_char_limit(limit);
+            }
 
-    fn push_message(&mut self, text: String) {
-        self.shared.push_message(text);
-    }
+            fn event_interval_value(&self) -> Option<Option<Duration>> {
+                self.$field.event_interval_value()
+            }
 
-    fn push_clear_visible(&mut self) {
-        self.shared.push_clear_visible();
-    }
+            fn set_event_interval_value(&mut self, interval: Option<Duration>) -> Option<Duration> {
+                self.$field.set_event_interval_value(interval)
+            }
 
-    fn push_on_new_line(&mut self) {
-        self.shared.push_on_new_line();
-    }
+            fn screen_size_value(&self) -> TerminalSize {
+                self.$field.screen_size_value()
+            }
 
-    fn push_force_display(&mut self) {
-        self.shared.push_force_display();
-    }
+            fn saved_prompt_value(&self) -> SavedPrompt {
+                self.$field.saved_prompt_value()
+            }
+        }
 
-    fn push_crlf(&mut self) {
-        self.shared.push_crlf();
-    }
+        impl<'a> HookAccess<'a> for $editor<'a> {
+            fn configuration(&self) -> &ActiveReadConfiguration<'a> {
+                self.$field.configuration()
+            }
 
-    fn push_prompt(&mut self, prompt: Prompt) {
-        self.shared.push_prompt(prompt);
-    }
+            fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+                self.$field.configuration_mut()
+            }
 
-    fn push_screen_size(&mut self, size: TerminalSize) {
-        self.shared.push_screen_size(size);
-    }
+            fn bind_api(&mut self) -> BindApi<'_> {
+                self.$field.bind_api()
+            }
 
-    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
-        self.shared.push_byte_limit(limit);
-    }
+            fn bind_api_for_keymap(
+                &mut self,
+                map: &KeyMapName,
+            ) -> Result<BindApi<'_>, KeyMapError> {
+                self.$field.bind_api_for_keymap(map)
+            }
 
-    fn push_char_limit(&mut self, limit: NonZeroUsize) {
-        self.shared.push_char_limit(limit);
-    }
+            fn variables(&self) -> &Variables {
+                self.$field.variables()
+            }
 
-    fn event_interval_value(&self) -> Option<Option<Duration>> {
-        self.shared.event_interval_value()
-    }
+            fn variables_mut(&mut self) -> &mut Variables {
+                self.$field.variables_mut()
+            }
 
-    fn set_event_interval_value(&mut self, interval: Option<Duration>) -> Option<Duration> {
-        self.shared.set_event_interval_value(interval)
-    }
+            fn history(&self) -> &dyn HistoryBackend {
+                self.$field.history()
+            }
 
-    fn screen_size_value(&self) -> TerminalSize {
-        self.shared.screen_size_value()
-    }
-
-    fn saved_prompt_value(&self) -> SavedPrompt {
-        self.shared.saved_prompt_value()
-    }
+            fn application_name(&self) -> &str {
+                self.$field.application_name()
+            }
+        }
+    };
 }
 
-impl<'a> HookAccess<'a> for StartupEditor<'a> {
-    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
-        self.shared.configuration()
-    }
-
-    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
-        self.shared.configuration_mut()
-    }
-
-    fn bind_api(&mut self) -> BindApi<'_> {
-        self.shared.bind_api()
-    }
-
-    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
-        self.shared.bind_api_for_keymap(map)
-    }
-
-    fn variables(&self) -> &Variables {
-        self.shared.variables()
-    }
-
-    fn variables_mut(&mut self) -> &mut Variables {
-        self.shared.variables_mut()
-    }
-
-    fn history(&self) -> &dyn HistoryBackend {
-        self.shared.history()
-    }
-
-    fn application_name(&self) -> &str {
-        self.shared.application_name()
-    }
-}
-
-impl sealed::Sealed for EventEditor<'_> {
-    fn push_insert(&mut self, text: Vec<u8>) {
-        self.startup.push_insert(text);
-    }
-
-    fn push_apply(&mut self, edit: Edit) {
-        self.startup.push_apply(edit);
-    }
-
-    fn push_group(&mut self, edits: Vec<Edit>) {
-        self.startup.push_group(edits);
-    }
-
-    fn push_register(&mut self, start: usize, removed: Vec<u8>, restored: Vec<u8>) {
-        self.startup.push_register(start, removed, restored);
-    }
-
-    fn push_undo(&mut self) {
-        self.startup.push_undo();
-    }
-
-    fn push_ring(&mut self) {
-        self.startup.push_ring();
-    }
-
-    fn push_invoke(&mut self, name: String, count: i32) {
-        self.startup.push_invoke(name, count);
-    }
-
-    fn push_queue_input(&mut self, bytes: Vec<u8>) {
-        self.startup.push_queue_input(bytes);
-    }
-
-    fn push_set_message(&mut self, text: String) {
-        self.startup.push_set_message(text);
-    }
-
-    fn push_clear_message(&mut self) {
-        self.startup.push_clear_message();
-    }
-
-    fn push_message(&mut self, text: String) {
-        self.startup.push_message(text);
-    }
-
-    fn push_clear_visible(&mut self) {
-        self.startup.push_clear_visible();
-    }
-
-    fn push_on_new_line(&mut self) {
-        self.startup.push_on_new_line();
-    }
-
-    fn push_force_display(&mut self) {
-        self.startup.push_force_display();
-    }
-
-    fn push_crlf(&mut self) {
-        self.startup.push_crlf();
-    }
-
-    fn push_prompt(&mut self, prompt: Prompt) {
-        self.startup.push_prompt(prompt);
-    }
-
-    fn push_screen_size(&mut self, size: TerminalSize) {
-        self.startup.push_screen_size(size);
-    }
-
-    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
-        self.startup.push_byte_limit(limit);
-    }
-
-    fn push_char_limit(&mut self, limit: NonZeroUsize) {
-        self.startup.push_char_limit(limit);
-    }
-
-    fn event_interval_value(&self) -> Option<Option<Duration>> {
-        self.startup.event_interval_value()
-    }
-
-    fn set_event_interval_value(&mut self, interval: Option<Duration>) -> Option<Duration> {
-        self.startup.set_event_interval_value(interval)
-    }
-
-    fn screen_size_value(&self) -> TerminalSize {
-        self.startup.screen_size_value()
-    }
-
-    fn saved_prompt_value(&self) -> SavedPrompt {
-        self.startup.saved_prompt_value()
-    }
-}
-
-impl<'a> HookAccess<'a> for EventEditor<'a> {
-    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
-        self.startup.configuration()
-    }
-
-    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
-        self.startup.configuration_mut()
-    }
-
-    fn bind_api(&mut self) -> BindApi<'_> {
-        self.startup.bind_api()
-    }
-
-    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
-        self.startup.bind_api_for_keymap(map)
-    }
-
-    fn variables(&self) -> &Variables {
-        self.startup.variables()
-    }
-
-    fn variables_mut(&mut self) -> &mut Variables {
-        self.startup.variables_mut()
-    }
-
-    fn history(&self) -> &dyn HistoryBackend {
-        self.startup.history()
-    }
-
-    fn application_name(&self) -> &str {
-        self.startup.application_name()
-    }
-}
+forward_hook_access!(StartupEditor<'_>, shared);
+forward_hook_access!(EventEditor<'_>, startup);
 
 #[derive(Debug, Clone)]
-pub(crate) enum DisplayOperation {
+pub enum DisplayOperation {
     ClearVisibleLine,
     OnNewLine,
     ForceDisplayUpdate,
@@ -1452,7 +1231,7 @@ pub(crate) enum DisplayOperation {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum HookOperation {
+pub enum HookOperation {
     InsertText(Vec<u8>),
     Apply(Edit),
     Group(Vec<Edit>),

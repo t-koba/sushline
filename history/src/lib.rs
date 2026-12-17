@@ -9,6 +9,7 @@ mod file;
 pub use backend::HistoryBackend;
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
 /// Default marker for history timestamp records.
@@ -447,8 +448,8 @@ pub struct HistorySearchMatch {
 /// moving it. Use `set_pos`, `reset_cursor`, `beginning_bytes`, or `end_bytes`
 /// to recover a valid position.
 pub struct History {
-    entries: Vec<HistoryEntry>,
-    search_masks: Vec<u64>,
+    entries: VecDeque<HistoryEntry>,
+    search_masks: VecDeque<u64>,
     cursor: Option<usize>,
     current_edit: Vec<u8>,
     // Absolute event numbers skipped by capped appends; explicit stifling
@@ -470,8 +471,8 @@ pub struct History {
 impl Default for History {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
-            search_masks: Vec::new(),
+            entries: VecDeque::new(),
+            search_masks: VecDeque::new(),
             cursor: None,
             current_edit: Vec::new(),
             event_base_offset: 0,
@@ -568,8 +569,14 @@ impl History {
         let remove = self.entries.len().saturating_sub(max_len);
         if remove > 0 {
             self.front_trims = self.front_trims.saturating_add(remove);
-            self.entries.drain(..remove);
-            self.search_masks.drain(..remove);
+            for _ in 0..remove {
+                self.entries
+                    .pop_front()
+                    .expect("entry count was checked before front trim");
+                self.search_masks
+                    .pop_front()
+                    .expect("search masks stay aligned with history entries");
+            }
             self.file_loaded_len = self.file_loaded_len.saturating_sub(remove);
         }
         remove
@@ -683,11 +690,13 @@ impl History {
             return None;
         }
         let position = self.where_history();
-        let removed = self.entries.remove(index);
+        let removed = self.entries.remove(index)?;
         if index == 0 {
             self.front_trims = self.front_trims.saturating_add(1);
         }
-        self.search_masks.remove(index);
+        self.search_masks
+            .remove(index)
+            .expect("search masks stay aligned with history entries");
         if index < self.file_loaded_len {
             self.file_loaded_len = self.file_loaded_len.saturating_sub(1);
         }
@@ -745,7 +754,7 @@ impl History {
     /// [`HistoryEntry::gnu_timestamp_bytes`] for the exact view and
     /// [`HistoryEntry::gnu_timestamp_text`] for the lossy text view.
     pub fn add_time_bytes(&mut self, timestamp: Vec<u8>) -> bool {
-        let Some(entry) = self.entries.last_mut() else {
+        let Some(entry) = self.entries.back_mut() else {
             return false;
         };
         entry.timestamp = Some(timestamp);
@@ -818,8 +827,11 @@ impl History {
         self.cursor.filter(|&pos| pos < self.entries.len())
     }
 
-    /// Entries.
-    pub fn entries(&self) -> &[HistoryEntry] {
+    /// Returns borrowed entries in oldest-to-newest order.
+    ///
+    /// The deque supports indexed access and iteration without copying; unlike
+    /// a slice, its elements are not guaranteed to be contiguous.
+    pub fn entries(&self) -> &VecDeque<HistoryEntry> {
         &self.entries
     }
 
@@ -895,11 +907,11 @@ impl History {
         suppress_adjacent_duplicate: bool,
     ) {
         let added = !suppress_adjacent_duplicate
-            || self.entries.last().map(|entry| entry.line_bytes.as_slice())
+            || self.entries.back().map(|entry| entry.line_bytes.as_slice())
                 != Some(line.as_slice());
         if added {
-            self.search_masks.push(byte_bigram_mask(&line));
-            self.entries.push(HistoryEntry {
+            self.search_masks.push_back(byte_bigram_mask(&line));
+            self.entries.push_back(HistoryEntry {
                 line_bytes: line,
                 timestamp,
                 modified: false,
@@ -1023,8 +1035,9 @@ impl History {
         }
 
         let start = self.cursor.unwrap_or(self.entries.len());
-        let found = self.entries[..start]
-            .iter()
+        let found = self
+            .entries
+            .range(..start)
             .rposition(|entry| starts_with_bytes(&entry.line_bytes, prefix, ignore_case))?;
         self.cursor = Some(found);
         Some(self.entries[found].line_bytes.clone())
@@ -1046,8 +1059,9 @@ impl History {
         }
         let cursor = self.cursor?;
 
-        if let Some(offset) = self.entries[cursor + 1..]
-            .iter()
+        if let Some(offset) = self
+            .entries
+            .range(cursor + 1..)
             .position(|entry| starts_with_bytes(&entry.line_bytes, prefix, ignore_case))
         {
             let found = cursor + 1 + offset;
@@ -1077,8 +1091,8 @@ impl History {
             return None;
         }
         let end = before.unwrap_or(self.entries.len()).min(self.entries.len());
-        self.entries[..end]
-            .iter()
+        self.entries
+            .range(..end)
             .enumerate()
             .rev()
             .find(|(_, entry)| find_bytes(&entry.line_bytes, needle).is_some())
@@ -1100,8 +1114,8 @@ impl History {
             .map(|idx| idx.saturating_add(1))
             .unwrap_or(0)
             .min(self.entries.len());
-        self.entries[start..]
-            .iter()
+        self.entries
+            .range(start..)
             .enumerate()
             .find(|(_, entry)| find_bytes(&entry.line_bytes, needle).is_some())
             .map(|(offset, entry)| (start + offset, entry.line_bytes.clone()))
@@ -1238,7 +1252,7 @@ impl History {
                 if !anchored && (!ignore_case || needle.len() > 1) {
                     let needle_mask = byte_bigram_mask(needle);
                     let finder = memchr::memmem::FinderRev::new(needle);
-                    return self.entries[..=end].iter().enumerate().rev().find_map(
+                    return self.entries.range(..=end).enumerate().rev().find_map(
                         |(idx, entry)| {
                             if self.search_masks[idx] & needle_mask != needle_mask {
                                 return None;
@@ -1256,8 +1270,8 @@ impl History {
                         },
                     );
                 }
-                self.entries[..=end]
-                    .iter()
+                self.entries
+                    .range(..=end)
                     .enumerate()
                     .rev()
                     .find_map(|(idx, entry)| {
@@ -1277,8 +1291,8 @@ impl History {
             }
             HistoryDirection::Next => {
                 let start = pos.min(self.entries.len());
-                self.entries[start..]
-                    .iter()
+                self.entries
+                    .range(start..)
                     .enumerate()
                     .find_map(|(offset, entry)| {
                         let byte_offset = if anchored {
@@ -1325,8 +1339,9 @@ impl History {
         let start = self.cursor?;
         let current_matches =
             find_bytes_with_case(&self.entries[start].line_bytes, needle, ignore_case).is_some();
-        let found = self.entries[start + usize::from(current_matches)..]
-            .iter()
+        let found = self
+            .entries
+            .range(start + usize::from(current_matches)..)
             .position(|entry| {
                 find_bytes_with_case(&entry.line_bytes, needle, ignore_case).is_some()
             })
@@ -1361,7 +1376,7 @@ impl History {
             self.current_edit = current;
         }
         let start = self.cursor.unwrap_or(self.entries.len());
-        let found = self.entries[..start].iter().rposition(|entry| {
+        let found = self.entries.range(..start).rposition(|entry| {
             find_bytes_with_case(&entry.line_bytes, needle, ignore_case).is_some()
         })?;
         self.cursor = Some(found);

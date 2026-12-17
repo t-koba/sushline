@@ -716,12 +716,12 @@ impl History {
         if let Some((first_line, first_timestamp)) = records.next() {
             if leading_unmarked && !self.entries.is_empty() {
                 let _ = first_timestamp;
-                if let Some(last) = self.entries.last_mut() {
+                if let Some(last) = self.entries.back_mut() {
                     last.line_bytes.push(b'\n');
                     last.line_bytes.extend_from_slice(&first_line);
                 }
                 if let (Some(last), Some(mask)) =
-                    (self.entries.last(), self.search_masks.last_mut())
+                    (self.entries.back(), self.search_masks.back_mut())
                 {
                     *mask = crate::byte_bigram_mask(&last.line_bytes);
                 }

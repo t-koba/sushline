@@ -377,6 +377,29 @@ fn stifled_raw_appends_preserve_numeric_positions() {
             Some(Vec::new())
         );
     }
+
+    let mut wrapped = History::new();
+    wrapped.stifle(3);
+    for line in ["old", "middle", "tail", "aba-live", "latest"] {
+        wrapped.push(line);
+    }
+    assert_eq!(
+        wrapped
+            .entries()
+            .iter()
+            .map(|entry| entry.line_bytes.as_slice())
+            .collect::<Vec<_>>(),
+        vec![&b"tail"[..], &b"aba-live"[..], &b"latest"[..]]
+    );
+    assert_eq!(wrapped.event_base(), Some(3));
+    wrapped.reset_cursor();
+    let found = wrapped
+        .history_search_bytes(b"aba", HistoryDirection::Previous)
+        .unwrap();
+    assert_eq!(
+        (found.entry_index, found.byte_offset, found.line_bytes),
+        (1, 0, b"aba-live".to_vec())
+    );
 }
 
 #[test]
@@ -2533,12 +2556,18 @@ fn timestamp_marker_plain_first_records_group() {
         let mut last = History::new();
         last.load_file_with_options(&path, Some(1), options)
             .unwrap();
-        assert_eq!(last.entries(), &full.entries()[1..], "{n}");
+        assert!(
+            last.entries().iter().eq(full.entries().iter().skip(1)),
+            "{n}"
+        );
         let mut crange = History::new();
         crange
             .load_file_range_with_options(&path, 1, None, Some(1), options)
             .unwrap();
-        assert_eq!(crange.entries(), &full.entries()[1..], "{n}");
+        assert!(
+            crange.entries().iter().eq(full.entries().iter().skip(1)),
+            "{n}"
+        );
         let before = current_unix_seconds_for_marker_tests();
         let mut cfirst = History::new();
         cfirst
@@ -3174,9 +3203,11 @@ fn nul_policies_apply_to_range_capped_and_joined_reads() {
                 capped
                     .load_file_with_options(&path, Some(cap), options)
                     .unwrap();
-                assert_eq!(
-                    capped.entries(),
-                    &full.entries()[full.len().saturating_sub(cap)..]
+                assert!(
+                    capped
+                        .entries()
+                        .iter()
+                        .eq(full.entries().iter().skip(full.len().saturating_sub(cap)))
                 );
             }
             let range = History::read_file_range_with_options(&path, 0, Some(2), options).unwrap();
@@ -3212,7 +3243,12 @@ fn nul_policies_apply_to_range_capped_and_joined_reads() {
                     .load_file_range_with_options(&path, 0, Some(2), cap, options)
                     .unwrap();
                 let start = cap.map_or(0, |cap| range.len().saturating_sub(cap));
-                assert_eq!(loaded.entries(), &range.entries()[start..]);
+                assert!(
+                    loaded
+                        .entries()
+                        .iter()
+                        .eq(range.entries().iter().skip(start))
+                );
             }
             if nul_policy == HistoryNulPolicy::Preserve {
                 assert_eq!(
@@ -4450,7 +4486,13 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
                     .load_file_range_with_options(&path, from, Some(to), cap, options)
                     .unwrap();
                 let start = read.len().saturating_sub(cap.unwrap_or(usize::MAX));
-                assert_eq!(loaded.entries(), &read.entries()[start..], "{label}");
+                assert!(
+                    loaded
+                        .entries()
+                        .iter()
+                        .eq(read.entries().iter().skip(start)),
+                    "{label}"
+                );
                 if range_policy == GnuReadline83 {
                     let mut convenience = History::new();
                     convenience

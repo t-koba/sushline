@@ -4,10 +4,14 @@
 - `BindApi::apply_builtin_args` returns a `BindOutcome` that keeps output, ordered diagnostics, and invocation success separate. Recoverable `bind` diagnostics no longer discard output; an unreadable `-f` file still fails.
 - UTF-8 character-mode incremental search now ignores an unquoted NUL and stays active, so later input extends the query; quoted NUL still enters the query literally.
 - Impossible partial UTF-8 input is processed as raw bytes without waiting for a continuation that cannot make it valid.
-- Valid UTF-8 display geometry measures grapheme clusters as units, including
-  joined emoji, flags, keycaps and variation-selector sequences. Scalar
-  boundaries inside a cluster share its trailing display cell; byte-oriented
-  and non-UTF-8 rendering remain byte-split.
+- UTF-8 character mode renders and edits using extended grapheme clusters,
+  including joined emoji, skin-tone sequences, flags, keycaps, variation
+  selectors and accented bases. Cursor steps, deletion, replacement and
+  inclusive vi endpoints do not split a rendered cluster; interior scalar
+  positions share its trailing display cell. Leading combining marks remain
+  separate from the next base, and control scalars and malformed bytes remain
+  individual steps. Byte-oriented and non-UTF-8 rendering and editing stay
+  bytewise.
 
 ## Bindings and inputrc
 

@@ -663,3 +663,46 @@ fn grapheme_cluster_width_maps_cursor_positions_and_wrap_geometry() {
         }
     }
 }
+
+#[test]
+fn editing_boundaries_follow_rendered_graphemes() {
+    let cases: &[(&[u8], &[usize])] = &[
+        ("\u{301}a".as_bytes(), &[0, 2, 3]),
+        ("\u{600}a".as_bytes(), &[0, 3]),
+        ("a\r\n\u{301}b".as_bytes(), &[0, 1, 2, 3, 5, 6]),
+        ("👍🏽x".as_bytes(), &[0, 8, 9]),
+        ("🇯🇵🇺🇸x".as_bytes(), &[0, 8, 16, 17]),
+        ("e\u{301}x".as_bytes(), &[0, 3, 4]),
+        ("👨‍👩‍👧‍👦x".as_bytes(), &[0, 25, 26]),
+        (b"a\xff\xcce\xcc\x81", &[0, 1, 2, 3, 6]),
+        (b"\xe0\x80\x80", &[0, 1, 2, 3]),
+    ];
+    for &(bytes, boundaries) in cases {
+        let mut line = LineBuffer::from_bytes(bytes.to_vec());
+        line.move_beginning();
+        for &end in &boundaries[1..] {
+            assert!(line.move_forward());
+            assert_eq!(line.point(), end, "forward {bytes:?}");
+        }
+        for pair in boundaries.windows(2).rev() {
+            let (start, end) = (pair[0], pair[1]);
+            let mut backspace = line.clone();
+            assert!(backspace.backward_delete_char());
+            assert!(line.move_backward());
+            assert_eq!(line.point(), start, "backward {bytes:?}");
+
+            let mut delete = line.clone();
+            assert!(delete.delete_char());
+            let expected = [&bytes[..start], &bytes[end..]].concat();
+            assert_eq!(delete.as_bytes(), expected);
+            assert_eq!(backspace.as_bytes(), expected);
+
+            let mut replace = line.clone();
+            assert!(replace.replace_char_at_point_bytes(b"#"));
+            assert_eq!(
+                replace.as_bytes(),
+                [&bytes[..start], b"#", &bytes[end..]].concat()
+            );
+        }
+    }
+}

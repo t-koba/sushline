@@ -1719,6 +1719,47 @@ fn character_motion_in_utf8_without_byte_oriented_preserves_current_motion() {
 }
 
 #[test]
+fn character_motion_and_delete_keep_rendered_clusters_whole() {
+    let probe = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    if !probe.variables.utf8_locale() {
+        return;
+    }
+    let line = "\u{1f44d}\u{1f3fd}x";
+    let bytes = line.as_bytes();
+    let forward = format!("{line}\x01\x06Y\r");
+    let mut expected = "\u{1f44d}\u{1f3fd}".as_bytes().to_vec();
+    expected.extend_from_slice(b"Yx");
+    assert_eq!(
+        read_line_bytes_with_inputrc(forward.as_bytes(), "", false),
+        expected
+    );
+    let delete = format!("{line}\x01\x04\r");
+    assert_eq!(
+        read_line_bytes_with_inputrc(delete.as_bytes(), "", false),
+        bytes[bytes.len() - 1..].to_vec()
+    );
+}
+
+#[test]
+fn byte_oriented_motion_and_delete_still_step_rendered_cluster_bytes() {
+    let line = "\u{1f44d}\u{1f3fd}x";
+    let bytes = line.as_bytes();
+    let backward = format!("{line}\x02\x02Y\r");
+    let mut expected = bytes[..7].to_vec();
+    expected.push(b'Y');
+    expected.extend_from_slice(&bytes[7..]);
+    assert_eq!(
+        read_line_bytes_with_inputrc(backward.as_bytes(), "set byte-oriented on", true),
+        expected
+    );
+    let delete = format!("{line}\x01\x04\r");
+    assert_eq!(
+        read_line_bytes_with_inputrc(delete.as_bytes(), "set byte-oriented on", true),
+        bytes[1..].to_vec()
+    );
+}
+
+#[test]
 fn explicit_emacs_submaps_dispatch_across_input_chunk_boundaries() {
     for (map, prefix) in [("emacs-meta", 0x1b), ("emacs-ctlx", 0x18)] {
         let keys = [prefix, 0x18, b'a', b'\r'];

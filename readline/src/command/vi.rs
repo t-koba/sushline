@@ -58,23 +58,11 @@ fn clamp_vi_word_motion_point(
     while last_char > 0 && bytes[last_char] & 0xc0 == 0x80 {
         last_char -= 1;
     }
-    let zwj = "\u{200d}".as_bytes();
-    let final_joined_cluster =
-        !bytewise && !bytes.ends_with(zwj) && bytes.windows(zwj.len()).any(|window| window == zwj);
     state.buffer.move_end();
     // Bigword scans non-whitespace bytes one at a time, so GNU backs off a
     // single byte even when the motion started before the final character.
     if bytewise && (bigword || before >= last_char) {
         state.buffer.move_backward_byte();
-    } else if final_joined_cluster {
-        // GNU keeps ZWJ as a separate scalar here: a final joined cluster
-        // still backs off to the last character, not the cluster's start.
-        if let Some(prev) = state
-            .buffer
-            .prev_char_boundary_checked(state.buffer.point())
-        {
-            state.buffer.set_point(prev);
-        }
     } else {
         state.buffer.move_backward();
     }
@@ -1452,21 +1440,18 @@ where
         op: ViOperator,
         start: usize,
         inclusive: bool,
-        operator_grapheme_end: Option<usize>,
     ) -> bool {
         let mut end = state.buffer.point();
         if inclusive {
             if end >= start {
-                end = operator_grapheme_end.unwrap_or_else(|| {
-                    if self.char_motion_is_bytewise() {
-                        (end + 1).min(state.buffer.len_chars())
-                    } else {
-                        state
-                            .buffer
-                            .next_char_boundary_checked(end)
-                            .unwrap_or_else(|| state.buffer.len_chars())
-                    }
-                });
+                end = if self.char_motion_is_bytewise() {
+                    (end + 1).min(state.buffer.len_chars())
+                } else {
+                    state
+                        .buffer
+                        .next_boundary(end)
+                        .unwrap_or_else(|| state.buffer.len_chars())
+                };
             }
         } else if end > start && matches!(op, ViOperator::Delete) {
             end = state.buffer.next_nonblank_from(end);

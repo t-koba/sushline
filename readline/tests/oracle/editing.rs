@@ -13700,8 +13700,6 @@ fn bash_and_sushline_vi_word_motion_combining_mark_graphemes() {
             0,
         ),
         ("w_after_zwj", "a\u{200d}b f\x1b0wiX\r", "a\u{200d}b Xf", 0),
-        ("w_end_hangul_jamo", "e\u{1160}\x1b0wiX\r", "Xe\u{1160}", 0),
-        ("x_end_hangul_jamo", "e\u{1160}\x1b0wx\r", "", 0),
         ("w_end_zwj", "a\u{200d}b\x1b0wiX\r", "a\u{200d}Xb", 0),
         ("x_end_zwj", "a\u{200d}b\x1b0wx\r", "a\u{200d}", 0),
         ("w_leading_zwj", "\u{200d}ab\x1b0wiX\r", "\u{200d}aXb", 0),
@@ -13791,10 +13789,7 @@ fn host_glibc_is_236() -> bool {
 /// Paired GNU 5.3 / Readline 8.3 pin for `~` over grapheme clusters.
 ///
 /// A cased scalar maps its whole GNU character, dropping trailing marks or a
-/// joiner. An uncased leading mark/Jamo/joiner run skips through its base
-/// when the cluster ends before the line end, or through the whole run when
-/// the base is final; a run with no base rings, as does a final uncased GNU
-/// character.
+/// joiner. A final uncased character rings.
 #[test]
 fn bash_and_sushline_vi_change_case_over_graphemes() {
     let rc = "set editing-mode vi\n";
@@ -13845,30 +13840,6 @@ fn bash_and_sushline_vi_change_case_over_graphemes() {
         ("change_leading_mark", "\u{301}a\x1b~iX\r", "\u{301}XA", 0),
         ("change_leading_jamo", "\u{1160}a\x1b~iX\r", "\u{1160}XA", 0),
         (
-            "skip_long_leading_mark",
-            "\u{301}ab\x1b0~iX\r",
-            "\u{301}aXb",
-            0,
-        ),
-        (
-            "skip_long_leading_mark_delete",
-            "\u{301}ab\x1b0~x\r",
-            "\u{301}a",
-            0,
-        ),
-        (
-            "skip_long_leading_mark_count",
-            "\u{301}ab\x1b0~2~\r",
-            "\u{301}ab",
-            0,
-        ),
-        (
-            "skip_two_leading_marks",
-            "\u{301}\u{301}ab\x1b0~iX\r",
-            "\u{301}\u{301}aXb",
-            0,
-        ),
-        (
             "two_marks_final_insert",
             "\u{301}\u{301}a\x1b0~iZ\r",
             "\u{301}\u{301}Za",
@@ -13904,12 +13875,6 @@ fn bash_and_sushline_vi_change_case_over_graphemes() {
             "\u{1160}Xa",
             0,
         ),
-        (
-            "skip_long_leading_jamo",
-            "\u{1160}ab\x1b0~iX\r",
-            "\u{1160}aXb",
-            0,
-        ),
     ] {
         let pinned_case = matches!(
             desc,
@@ -13941,8 +13906,7 @@ fn bash_and_sushline_vi_change_case_over_graphemes() {
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for command-mode `r` and `x` over
-/// grapheme clusters. GNU ends a cluster at a joining character after a base,
-/// and groups a leading mark/Jamo/joiner run with the character it precedes.
+/// grapheme clusters where GNU and Unicode agree.
 #[test]
 fn bash_and_sushline_vi_character_operators_over_graphemes() {
     let rc = "set editing-mode vi\n";
@@ -13950,34 +13914,15 @@ fn bash_and_sushline_vi_character_operators_over_graphemes() {
     for (desc, keys, expected, bells) in [
         ("r_accent", "e\u{301}xy\x1b0rZ\r", "Zxy", 0),
         ("r_zwj", "a\u{200d}by\x1b0rZ\r", "Zby", 0),
-        ("r_jamo", "\u{1160}axy\x1b0rZ\r", "Zxy", 0),
         ("r_multi_mark", "a\u{301}\u{301}b\x1b0rZ\r", "Zb", 0),
         ("r_counted", "e\u{301}xy\x1b02rZ\r", "ZZy", 0),
         ("r_at_end", "e\u{301}\x1b0rZ\r", "Z", 0),
         ("r_zwj_at_end", "a\u{200d}\x1b0rZ\r", "Z", 0),
-        ("r_jamo_join", "\u{1160}a\x1b0rZ\r", "Z", 0),
         ("x_accent", "e\u{301}xy\x1b0x\r", "xy", 0),
         ("x_zwj", "a\u{200d}by\x1b0x\r", "by", 0),
-        ("x_jamo", "\u{1160}axy\x1b0x\r", "xy", 0),
         ("x_multi_mark", "a\u{301}\u{301}b\x1b0x\r", "b", 0),
         ("x_at_end", "e\u{301}\x1b0x\r", "", 0),
         ("x_zwj_at_end", "a\u{200d}\x1b0x\r", "", 0),
-        ("x_jamo_join", "\u{1160}a\x1b0x\r", "", 0),
-        ("x_leading_mark_zwj", "\u{301}\u{200d}ab\x1b0x\r", "b", 0),
-        (
-            "x_leading_mark_zwj_single",
-            "\u{301}\u{200d}a\x1b0x\r",
-            "",
-            0,
-        ),
-        ("x_leading_two_marks", "\u{301}\u{301}ab\x1b0x\r", "b", 0),
-        ("x_leading_jamo_zwj", "\u{1160}\u{200d}ab\x1b0x\r", "b", 0),
-        ("r_leading_mark_zwj", "\u{301}\u{200d}ab\x1b0rZ\r", "Zb", 0),
-        ("r_leading_two_marks", "\u{301}\u{301}ab\x1b0rZ\r", "Zb", 0),
-        ("x_bare_leading_zwj", "\u{200d}ab\x1b0x\r", "b", 0),
-        ("x_two_leading_zwj", "\u{200d}\u{200d}ab\x1b0x\r", "b", 0),
-        ("x_bare_leading_zwj_single", "\u{200d}a\x1b0x\r", "", 0),
-        ("r_bare_leading_zwj", "\u{200d}ab\x1b0rZ\r", "Zb", 0),
     ] {
         assert_bytewise_editing_bytes(desc, keys.as_bytes(), expected.as_bytes(), bells, rc, &env);
     }
@@ -14168,7 +14113,6 @@ fn bash_and_sushline_vi_end_word_final_character_point() {
         ("ascii", "abc\x1b0$eiX\r", "abXc", 0),
         ("final_mark", "ab\u{301}\x1b0$eiX\r", "aXb\u{301}", 0),
         ("final_joiner", "ab\u{200d}\x1b0$eiX\r", "aXb\u{200d}", 0),
-        ("final_jamo", "ab\u{1160}\x1b0$eiX\r", "aXb\u{1160}", 0),
         ("final_punctuation", "one--\x1b0$eiX\r", "one-X-", 0),
         ("ascii_space_rings", "abc\x1b0$e iX\r", "abXc", 1),
     ] {
@@ -14220,7 +14164,6 @@ fn bash_and_sushline_vi_end_word_leading_grapheme_clusters() {
         ),
         ("mark_only", "\u{301}\x1b0EiX\r", "X\u{301}", 0),
         ("change", "\u{301}a\x1b0cEZ\r", "Z", 0),
-        ("yank_put", "\u{200d}a\x1b0yEp\r", "\u{200d}a\u{200d}a", 0),
         ("mark_space_e", "\u{301} \x1b0eiX\r", "\u{301}X ", 0),
         ("mark_space_E", "\u{301} \x1b0EiX\r", "\u{301}X ", 0),
         ("jamo_space_e", "\u{1160} \x1b0eiX\r", "\u{1160}X ", 0),
@@ -14338,21 +14281,30 @@ fn bash_and_sushline_emacs_words_use_ascii_word_classes_in_c_locale() {
     }
 }
 
-/// A trailing mark or joiner on an ordinary word is not part of GNU's
-/// inclusive operator range, even though a leading-cluster end-word endpoint
-/// consumes its own final grapheme. Exact bytes pin both sides.
+/// Unlike GNU, character steps neither absorb the base after a leading mark
+/// nor split a rendered cluster at an inclusive operator endpoint.
 #[test]
-fn bash_and_sushline_vi_inclusive_operators_keep_plain_grapheme_tails() {
+fn sushline_vi_character_operations_follow_rendered_graphemes() {
     let rc = "set editing-mode vi\n";
     let env = [("LC_ALL", "C.UTF-8")];
     for (desc, keys, expected, bells) in [
-        ("delete_mark_tail", "ab\u{301}\x1b0de\r", "\u{301}", 0),
-        ("delete_joiner_tail", "ab\u{200d}\x1b0de\r", "\u{200d}", 0),
-        ("search_mark_tail", "ab\u{301}cd\x1b0dfb\r", "\u{301}cd", 0),
-        ("leading_mark_change", "\u{301}a\u{301}\x1b0cEZ\r", "Z", 0),
-        ("leading_mark_delete", "\u{301}a\u{301}\x1b0dE\r", "", 0),
+        ("delete_leading_mark", "\u{301}ab\x1b0x\r", "ab", 0),
+        ("replace_leading_joiner", "\u{200d}ab\x1b0rZ\r", "Zab", 0),
+        ("skip_leading_mark", "\u{301}ab\x1b0~iX\r", "\u{301}Xab", 0),
+        ("final_jamo", "ab\u{1160}\x1b0$eiX\r", "abX\u{1160}", 0),
+        ("yank_put", "\u{200d}a\x1b0yEp\r", "\u{200d}\u{200d}aa", 0),
+        ("delete_mark_tail", "ab\u{301}\x1b0de\r", "", 0),
+        ("delete_joiner_tail", "ab\u{200d}\x1b0de\r", "", 0),
+        ("search_mark_tail", "ab\u{301}cd\x1b0dfb\r", "cd", 0),
     ] {
-        assert_bytewise_editing_bytes(desc, keys.as_bytes(), expected.as_bytes(), bells, rc, &env);
+        assert_sushline_bytewise_editing_bytes(
+            desc,
+            keys.as_bytes(),
+            expected.as_bytes(),
+            bells,
+            rc,
+            &env,
+        );
     }
 }
 
@@ -14493,12 +14445,6 @@ fn bash_and_sushline_vi_inclusive_operator_consumes_multibyte_endpoint() {
             b"".as_slice(),
         ),
         (
-            "keep_plain_mark",
-            marked.as_slice(),
-            b"\x1b0de\r".as_slice(),
-            mark,
-        ),
-        (
             "leading_cluster_dE",
             leading.as_slice(),
             b"\x1b0dE\r".as_slice(),
@@ -14509,6 +14455,11 @@ fn bash_and_sushline_vi_inclusive_operator_consumes_multibyte_endpoint() {
         keys.extend_from_slice(tail);
         assert_bytewise_editing_bytes(desc, &keys, expected, 0, rc, &env);
     }
+
+    // GNU leaves the combining mark behind, splitting the rendered grapheme.
+    let mut keys = marked.clone();
+    keys.extend_from_slice(b"\x1b0de\r");
+    assert_sushline_bytewise_editing_bytes("whole_grapheme_endpoint", &keys, b"", 0, rc, &env);
 
     let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let byte_env = [("LC_ALL", "C.UTF-8")];

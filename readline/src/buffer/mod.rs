@@ -1,5 +1,6 @@
 mod render;
 mod word;
+
 pub(crate) use render::{
     DisplayBuffer, RenderOptions, SEARCH_TAB_CORRECTION, SEARCH_TAB_CORRECTIONS, tab_expansion,
 };
@@ -7,6 +8,7 @@ pub(crate) use render::{
     RAW_BYTE_MARKER, append_bytes_lossless, bytes_decoded_lossless, bytes_lossless,
     display_search_query_bytes, escape_raw_marker, rendered_string_to_bytes,
 };
+use unicode_segmentation::UnicodeSegmentation;
 use word::*;
 pub(crate) use word::{CompletionWordStartScan, WordBeforePointScan};
 
@@ -130,8 +132,6 @@ fn decoded_units(bytes: &[u8]) -> impl Iterator<Item = (usize, usize, DecodedUni
 pub struct LineBuffer {
     bytes: Vec<u8>,
     point: usize,
-    /// Inclusive end for the pending leading-cluster end-word operator.
-    operator_grapheme_end: Option<usize>,
     /// Cached [`Self::char_count`] result, or `usize::MAX` when invalid;
     /// every content mutation resets it to the sentinel, so unchanged drafts
     /// (cursor motion, repeated cutoff checks) never rescan the whole buffer.
@@ -145,7 +145,6 @@ impl Default for LineBuffer {
         Self {
             bytes: Vec::new(),
             point: 0,
-            operator_grapheme_end: None,
             char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
@@ -157,7 +156,6 @@ impl Clone for LineBuffer {
         Self {
             bytes: self.bytes.clone(),
             point: self.point,
-            operator_grapheme_end: self.operator_grapheme_end,
             char_count_cache: std::sync::atomic::AtomicUsize::new(
                 self.char_count_cache.load(Relaxed),
             ),
@@ -167,9 +165,7 @@ impl Clone for LineBuffer {
 
 impl PartialEq for LineBuffer {
     fn eq(&self, other: &Self) -> bool {
-        self.bytes == other.bytes
-            && self.point == other.point
-            && self.operator_grapheme_end == other.operator_grapheme_end
+        self.bytes == other.bytes && self.point == other.point
     }
 }
 
@@ -186,7 +182,6 @@ impl LineBuffer {
         Self {
             bytes: text.as_bytes().to_vec(),
             point: text.len(),
-            operator_grapheme_end: None,
             char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
@@ -197,7 +192,6 @@ impl LineBuffer {
         Self {
             bytes,
             point,
-            operator_grapheme_end: None,
             char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
@@ -336,7 +330,7 @@ impl LineBuffer {
 
     /// Set char at point.
     pub fn set_char_at_point(&mut self, ch: char) -> bool {
-        let Some(end) = self.next_char_boundary_checked(self.point) else {
+        let Some(end) = self.next_grapheme_boundary_checked(self.point) else {
             return false;
         };
         let mut bytes = [0; 4];
@@ -367,7 +361,7 @@ impl LineBuffer {
 
     /// Set char before point.
     pub fn set_char_before_point(&mut self, ch: char) -> bool {
-        let Some(start) = self.prev_char_boundary_checked(self.point) else {
+        let Some(start) = self.prev_grapheme_boundary_checked(self.point) else {
             return false;
         };
         let mut bytes = [0; 4];
@@ -687,7 +681,7 @@ impl LineBuffer {
 
     /// Apply counted character transposition at point.
     pub(crate) fn transpose_chars_by_count(&mut self, count: i32) -> bool {
-        let bounds = self.grapheme_boundaries();
+        let bounds: Vec<_> = self.grapheme_boundaries().collect();
         if count == 0 || bounds.len() < 3 {
             return false;
         }
@@ -791,68 +785,42 @@ impl LineBuffer {
             .unwrap_or(self.bytes.len())
     }
 
-    pub(crate) fn next_char_boundary_checked(&self, idx: usize) -> Option<usize> {
-        (idx < self.bytes.len()).then(|| self.next_char_boundary(idx))
-    }
-
     pub(crate) fn prev_char_boundary_checked(&self, idx: usize) -> Option<usize> {
         self.prev_char(idx).map(|(idx, _)| idx)
     }
 
-    fn grapheme_boundaries(&self) -> Vec<usize> {
-        let mut out = vec![0];
-        let mut idx = 0;
-        while idx < self.bytes.len() {
-            idx = self.next_grapheme_boundary(idx);
-            out.push(idx);
-        }
-        out
+    /// Extended graphemes as in rendering. UAX #29 isolates controls except
+    /// CRLF, so split after CR first. Every malformed byte stands alone.
+    fn grapheme_boundaries(&self) -> impl Iterator<Item = usize> + '_ {
+        let lengths = self.bytes.utf8_chunks().flat_map(|chunk| {
+            chunk
+                .valid()
+                .split_inclusive('\r')
+                .flat_map(|run| run.graphemes(true).map(str::len))
+                .chain(std::iter::repeat_n(1, chunk.invalid().len()))
+        });
+        std::iter::once(0).chain(lengths.scan(0, |end, len| {
+            *end += len;
+            Some(*end)
+        }))
     }
 
     fn next_grapheme_boundary(&self, idx: usize) -> usize {
         let idx = self.clamp_boundary(idx);
-        if self.char_at(idx).is_none() {
+        if idx >= self.bytes.len() {
             return self.bytes.len();
-        };
-        let leading_extend = self
-            .char_at(idx)
-            .is_some_and(|ch| is_grapheme_extend(ch) || ch == '\u{200d}');
-        let mut end = self.next_char_boundary(idx);
-        if leading_extend {
-            // A leading mark, Jamo or joiner run absorbs the base character
-            // that follows it, as GNU's vi `x` and `r` boundaries do.
-            while let Some(ch) = self.char_at(end) {
-                end = self.next_char_boundary(end);
-                if !is_grapheme_extend(ch) && ch != '\u{200d}' {
-                    break;
-                }
-            }
         }
-        while let Some(ch) = self.char_at(end) {
-            if is_grapheme_extend(ch) {
-                end = self.next_char_boundary(end);
-                continue;
-            }
-            if ch == '\u{200d}' {
-                // A joiner after a base ends the GNU vi character; the
-                // joined character that follows is a separate character.
-                end = self.next_char_boundary(end);
-            }
-            break;
+        if self.bytes[idx].is_ascii() && self.bytes.get(idx + 1).is_none_or(|byte| byte.is_ascii())
+        {
+            return idx + 1;
         }
-        end
+        self.grapheme_boundaries()
+            .find(|&end| end > idx)
+            .unwrap_or(self.bytes.len())
     }
 
     fn next_grapheme_boundary_checked(&self, idx: usize) -> Option<usize> {
         (idx < self.bytes.len()).then(|| self.next_grapheme_boundary(idx))
-    }
-
-    pub(crate) fn set_operator_grapheme_end(&mut self, end: usize) {
-        self.operator_grapheme_end = Some(end);
-    }
-
-    pub(crate) fn take_operator_grapheme_end(&mut self) -> Option<usize> {
-        self.operator_grapheme_end.take()
     }
 
     /// End of the character at `idx`, when `idx` is inside the line.
@@ -861,24 +829,20 @@ impl LineBuffer {
     }
 
     fn prev_grapheme_boundary_checked(&self, idx: usize) -> Option<usize> {
-        let mut idx = self.clamp_boundary(idx);
+        let idx = self.clamp_boundary(idx);
         if idx == 0 {
             return None;
         }
-        let mut prev = self.decoded_prev_char_backward(idx)?.0;
-        // Trailing marks belong to the base before them when moving backward;
-        // a leading mark stays its own character, as GNU's ESC backoff shows.
-        while prev > 0 {
-            let Some(ch) = self.char_at(prev) else {
-                break;
-            };
-            if !is_grapheme_extend(ch) && ch != '\u{200d}' {
-                break;
-            }
-            prev = self.decoded_prev_char_backward(prev)?.0;
+        // A non-ASCII Prepend character can belong to the ASCII base.
+        if self.bytes[idx - 1].is_ascii() && (idx == 1 || self.bytes[idx - 2].is_ascii()) {
+            return Some(idx - 1);
         }
-        idx = prev;
-        Some(idx)
+        // Byte commands can leave point inside a scalar. Step from the last
+        // complete decoded unit in that case.
+        let (previous, _) = self.decoded_prev_char_backward(idx)?;
+        self.grapheme_boundaries()
+            .take_while(|&start| start <= previous)
+            .last()
     }
 
     /// If the point lies inside the final grapheme, move it to that
@@ -889,7 +853,6 @@ impl LineBuffer {
             return;
         }
         if let Some(prev) = self.prev_grapheme_boundary_checked(idx)
-            && self.next_grapheme_boundary(prev) > idx
             && self.next_grapheme_boundary(prev) == self.bytes.len()
         {
             self.point = prev;

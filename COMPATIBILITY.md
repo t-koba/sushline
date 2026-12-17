@@ -949,13 +949,19 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
 ## Deliberate choices and known differences
 
 - **Input and display.** Lines remain byte-oriented, including invalid UTF-8
-  and byte edits inside a character. Valid UTF-8 display geometry measures
-  Unicode grapheme clusters as units, including joined emoji, flags, keycaps,
-  and variation-selector sequences; scalar boundaries inside a cluster share
-  its trailing cell. Byte-oriented and non-UTF-8 rendering retain byte-split
-  geometry. For example, pinned GNU Readline reports `✈️` as one display
-  cell, while Sushline counts its emoji-presentation grapheme as two. This is
-  not a claim of parity with every terminal's Unicode-width policy. The PTY
+  and byte edits inside a character. In UTF-8 character mode, forward and
+  backward character steps, deletion, replacement and inclusive vi endpoints
+  use the same extended grapheme boundaries as rendering on each valid
+  non-control UTF-8 run. Each control scalar (even CR and LF in a pair) and
+  each malformed byte is a separate unit. A leading combining mark forms a
+  separate cluster from the following base, unlike GNU vi `x` and `r`.
+  Vi word classification remains separate. Explicit byte commands and
+  byte-oriented and non-UTF-8 modes retain their byte semantics. For
+  example, pinned GNU Readline reports `✈️` as one display cell, while
+  Sushline counts its emoji-presentation grapheme as two, and some GNU vi
+  inclusive operators leave a trailing combining mark or joiner behind where
+  Sushline consumes the whole rendered grapheme. This is not a claim of parity
+  with every terminal's Unicode-width policy. The PTY
   fixtures check a clean prompt tail
   and accepted input after a specific unterminated-output prelude (GNU patch
   004), and accepted input for a specific long wrapped prompt that previously

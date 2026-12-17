@@ -657,7 +657,7 @@ pub(super) fn command_word_start(bytes: &[u8], end: usize) -> usize {
     last_start
 }
 
-pub(super) fn is_grapheme_extend(ch: char) -> bool {
+fn is_vi_word_mark(ch: char) -> bool {
     matches!(
         ch as u32,
         0x0300..=0x036f
@@ -1160,48 +1160,12 @@ impl LineBuffer {
         let lower = gnu_lowercase_char(ch).to_string();
         let cased = gnu_cased(ch);
         if !cased {
-            // An uncased GNU character is skipped silently when text remains
-            // after the skip. A leading mark/Jamo/joiner run skips through its
-            // base when the cluster ends before the line end, or through the
-            // whole run to the base when the base is final; a run with no base
-            // rings, as does a final uncased character.
-            let first_end = self.point + ch.len_utf8();
-            let cluster_end = self
-                .next_grapheme_boundary_checked(self.point)
-                .unwrap_or(first_end);
-            if cluster_end > first_end && !is_grapheme_extend(ch) && ch != '\u{200d}' {
-                if cluster_end < self.bytes.len() {
-                    self.point = cluster_end;
-                    return false;
-                }
+            // Skip one uncased cluster, ringing only at the line edge.
+            let end = self.next_grapheme_boundary(self.point);
+            if end == self.bytes.len() {
                 return true;
             }
-            let mut skip_end = first_end;
-            if is_grapheme_extend(ch) || ch == '\u{200d}' {
-                let cluster_end = self
-                    .next_grapheme_boundary_checked(self.point)
-                    .unwrap_or(first_end);
-                if cluster_end < self.bytes.len() {
-                    skip_end = cluster_end;
-                } else {
-                    let mut base = first_end;
-                    while let Some(next) = self.char_at(base) {
-                        if is_grapheme_extend(next) || next == '\u{200d}' {
-                            base = self.next_char_boundary(base);
-                        } else {
-                            break;
-                        }
-                    }
-                    if base >= self.bytes.len() {
-                        return true;
-                    }
-                    skip_end = base;
-                }
-            }
-            if skip_end >= self.bytes.len() {
-                return true;
-            }
-            self.point = skip_end;
+            self.point = end;
             return false;
         }
         let replacement = if lower != ch.to_string() {
@@ -1421,22 +1385,19 @@ impl LineBuffer {
         point != start
     }
 
-    /// Base character governing a combining mark's vi word class. GNU treats
-    /// a mark as part of the preceding grapheme, not as a separate scalar.
-    /// End of the leading mark/ZWJ cluster, when point starts at byte 0 with
-    /// a grapheme extend or joiner. GNU groups that first cluster as one vi
-    /// word before the following characters.
+    /// GNU vi counts leading marks or joiners and the following base as one
+    /// word, even when they are separate editing steps.
     fn leading_grapheme_word_end(&self) -> Option<usize> {
         if self.point != 0 {
             return None;
         }
         let (_, first) = self.decoded_char_at(0)?;
-        if !is_grapheme_extend(first) && first != '\u{200d}' {
+        if !is_vi_word_mark(first) && first != '\u{200d}' {
             return None;
         }
         let mut at = self.next_char_boundary(0);
         while let Some((_, ch)) = self.decoded_char_at(at) {
-            if is_grapheme_extend(ch) || ch == '\u{200d}' {
+            if is_vi_word_mark(ch) || ch == '\u{200d}' {
                 at = self.next_char_boundary(at);
                 continue;
             }
@@ -1453,7 +1414,7 @@ impl LineBuffer {
             // leading joiner run takes its class from the character it joins.
             let mut back = idx;
             while let Some((prev, previous)) = self.decoded_prev_char(back) {
-                if !is_grapheme_extend(previous) && previous != '\u{200d}' {
+                if !is_vi_word_mark(previous) && previous != '\u{200d}' {
                     return Some(previous);
                 }
                 back = prev;
@@ -1467,7 +1428,7 @@ impl LineBuffer {
             }
         }
         let mut at = idx;
-        while is_grapheme_extend(ch) || ch == '\u{200d}' {
+        while is_vi_word_mark(ch) || ch == '\u{200d}' {
             match self.decoded_prev_char(at) {
                 Some((prev, previous)) => {
                     at = prev;
@@ -1648,31 +1609,13 @@ impl LineBuffer {
         };
 
         let start = self.point;
-        // A leading mark/Jamo/ZWJ run ending at the line boundary absorbs its
-        // only following base in one grapheme step. GNU's end-word stops on
-        // that base, not on the leading run. A trailing mark or joiner on the
-        // base must not be mistaken for the base itself.
-        let end = self.bytes.len();
-        if self.point < end
-            && self
-                .char_at(self.point)
-                .is_some_and(|ch| is_grapheme_extend(ch) || ch == '\u{200d}')
-            && self.next_grapheme_boundary_checked(self.point) == Some(end)
-            && let Some((mut base, mut base_ch)) = self.decoded_prev_char_backward(end)
-        {
-            while (is_grapheme_extend(base_ch) || base_ch == '\u{200d}')
-                && let Some((previous, previous_ch)) = self.decoded_prev_char_backward(base)
-            {
-                base = previous;
-                base_ch = previous_ch;
-            }
-            if base > self.point && !is_grapheme_extend(base_ch) && base_ch != '\u{200d}' {
-                self.point = base;
-                if let Some(end) = self.next_boundary(base) {
-                    self.set_operator_grapheme_end(end);
-                }
-                return self.point != start;
-            }
+        // The leading vi word can end in a blank. Stop on that final
+        // character rather than skipping whitespace past the line end.
+        if self.leading_grapheme_word_end() == Some(self.bytes.len()) {
+            self.point = self
+                .prev_grapheme_boundary_checked(self.bytes.len())
+                .unwrap();
+            return self.point != start;
         }
         let Some(base) = self.vi_word_base_char(self.point) else {
             return false;

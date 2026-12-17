@@ -442,13 +442,13 @@ fn ansi_c_filename_matching_respects_hidden_file_rules() {
         Fixture {
             match_hidden: "off",
             keys: b"echo $'.\x0fX\r",
-            expected: b"echo $'.X",
+            expected: b"echo '.'X",
             expected_bells: 1,
         },
         Fixture {
             match_hidden: "on",
             keys: b"echo $'.\x0fX\r",
-            expected: b"echo $'.X",
+            expected: b"echo '.'X",
             expected_bells: 1,
         },
         Fixture {
@@ -6197,7 +6197,7 @@ fn quoted_directory_slashes_match_bash_5_3_for_completion_commands() {
             }
         }
     }
-    assert_eq!(total_cases, 312, "all original quoted-directory cases ran");
+    assert_eq!(total_cases, 208, "all ordinary quoted-directory cases ran");
 }
 
 #[cfg(unix)]

@@ -3066,6 +3066,50 @@ fn non_incremental_search_remapped_quote_does_not_quote() {
 }
 
 #[test]
+fn non_incremental_search_backspace_deletes_one_utf8_character() {
+    for (name, inputrc, prefix, delete) in [
+        (
+            "non-incremental-del",
+            "\"\\C-o\": non-incremental-reverse-search-history\n",
+            b"\x0f".as_slice(),
+            0x7f,
+        ),
+        (
+            "non-incremental-ctrl-h",
+            "\"\\C-o\": non-incremental-reverse-search-history\n",
+            b"\x0f".as_slice(),
+            0x08,
+        ),
+        (
+            "vi-search-del",
+            "set editing-mode vi\n",
+            b"\x1b/".as_slice(),
+            0x7f,
+        ),
+    ] {
+        let mut history = History::new();
+        history.push("echo A-あ");
+        history.push("echo B-い");
+        history.reset_cursor();
+        let mut keys = prefix.to_vec();
+        keys.extend_from_slice("あ".as_bytes());
+        keys.push(delete);
+        keys.extend_from_slice("い".as_bytes());
+        keys.extend_from_slice(b"\r\r");
+        let terminal =
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]).with_utf8_byte_io();
+        let mut line = Editor::new(isolated_config(), terminal, history);
+        line.load_inputrc_str(inputrc).unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line("echo B-い".as_bytes().to_vec()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn isearch_empty_query_resumes_at_the_reached_point() {
     for (keys, expected) in [
         (&b"\x12c\x7f\nX\r"[..], "abXc"),

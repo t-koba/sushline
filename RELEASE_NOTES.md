@@ -4,6 +4,8 @@
 - `BindApi::apply_builtin_args` returns a `BindOutcome` that keeps output, ordered diagnostics, and invocation success separate. Recoverable `bind` diagnostics no longer discard output; an unreadable `-f` file still fails.
 - UTF-8 character-mode incremental search now ignores an unquoted NUL and stays active, so later input extends the query; quoted NUL still enters the query literally.
 - Impossible partial UTF-8 input is processed as raw bytes without waiting for a continuation that cannot make it valid.
+- Non-incremental history search now removes one whole UTF-8 character for
+  both Ctrl-H and Backspace/DEL, matching incremental search and GNU behavior.
 - UTF-8 character mode renders and edits using extended grapheme clusters,
   including joined emoji, skin-tone sequences, flags, keycaps, variation
   selectors and accented bases. Cursor steps, deletion, replacement and

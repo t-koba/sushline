@@ -812,10 +812,7 @@ where
             // a third when the query was already empty.
             &[0x08] | &[0x7f] => {
                 let was_empty = search.query.is_empty();
-                let cut = std::str::from_utf8(&search.query)
-                    .ok()
-                    .and_then(|query| query.char_indices().next_back().map(|(index, _)| index))
-                    .unwrap_or_else(|| search.query.len().saturating_sub(1));
+                let cut = last_search_query_character_start(&search.query);
                 if cut == 0 {
                     self.clear_isearch_query(state, &mut search);
                 } else {
@@ -1275,9 +1272,10 @@ where
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
-            &[0x7f] => {
+            &[0x08] | &[0x7f] => {
                 let mut search = search;
-                search.query.pop();
+                let cut = last_search_query_character_start(&search.query);
+                search.query.truncate(cut);
                 state.search.non_incremental_search = Some(search);
                 Ok(EditorOutcome::Continue)
             }
@@ -1296,6 +1294,13 @@ where
             }
         }
     }
+}
+
+fn last_search_query_character_start(query: &[u8]) -> usize {
+    std::str::from_utf8(query)
+        .ok()
+        .and_then(|query| query.char_indices().next_back().map(|(index, _)| index))
+        .unwrap_or_else(|| query.len().saturating_sub(1))
 }
 
 fn keep_search_match(search: &ReverseSearchState, keep_failed_query: bool) -> bool {

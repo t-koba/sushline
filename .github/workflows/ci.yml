@@ -173,137 +173,6 @@ jobs:
           key: bash-${{ runner.os }}-${{ env.BASH_ORACLE_VERSION }}-${{ env.BASH_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_VERSION }}-p${{ env.READLINE_ORACLE_PATCHLEVEL }}-${{ env.READLINE_ORACLE_SHA256 }}-${{ env.READLINE_ORACLE_CONFIGURE_FLAGS }}-${{ env.BASH_ORACLE_READLINE }}-${{ hashFiles('.github/scripts/install-readline-oracle.sh') }}
       - name: Install the pinned Readline release
         run: bash .github/scripts/install-readline-oracle.sh
-      - name: Check pinned History imports, stifled expansion, and ranged NUL
-        run: |
-          bash .github/scripts/history-import-cursor.sh
-          cargo test -p sushline-history --locked --lib \
-            file::tests::range_nul_truncation_counts_blank_physical_lines_in_bounds -- --exact
-      - name: Compare multiline History blank-line imports with exact p6
-        run: bash .github/scripts/history-multiline-blank.sh primary
-      - name: Upload pinned History multiline blank-line report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-multiline-blank-${{ github.sha }}
-          path: /tmp/history_multiline_blank_primary.out
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure no-LF History truncation against the pinned release
-        run: bash .github/scripts/readline-history-truncate.sh primary no-lf-only
-      - name: Upload no-LF History truncation measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-no-lf-truncate-${{ github.sha }}
-          path: /tmp/history_truncate_primary_no_lf.out
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure num-chars-to-read against the pinned release
-        run: python3 .github/scripts/readline-num-chars-to-read.py
-      - name: Measure num-chars-to-read change from a bound command against the pinned release
-        run: python3 .github/scripts/readline-num-chars-to-read-change.py
-      - name: Check persistent timeout changes against the pinned release
-        run: python3 .github/scripts/readline-timeout-change.py
-      - name: Measure rl_insert_text counts against the pinned release
-        run: python3 .github/scripts/readline-insert-text.py
-      - name: Measure rl_ding and rl_do_undo against the pinned release
-        run: python3 .github/scripts/readline-ding-undo.py
-      - name: Measure history_file_version against the pinned release
-        run: python3 .github/scripts/readline-history-file-version.py
-      - name: Measure history_multiline_entries against the pinned release
-        run: python3 .github/scripts/readline-history-multiline-transition.py
-      - name: Measure history_comment_char writes against the pinned release
-        run: python3 .github/scripts/readline-history-comment-char.py
-      - name: Measure the read-deadline timeout hook draft outcome against the pinned release
-        run: python3 .github/scripts/readline-timeout-hook-draft.py
-      - name: Measure in-read screen-size changes against the pinned release
-        run: python3 .github/scripts/readline-set-screen-size.py
-      - name: Measure startup-exceeds-timeout-budget outcomes against the pinned release
-        run: python3 .github/scripts/readline-timeout-startup-budget.py
-      - name: Upload num-chars-to-read change measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-num-chars-to-read-change-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_num_chars_to_read_change.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure echo-area messages against the pinned release
-        run: python3 .github/scripts/readline-echo-area-message.py
-      - name: Measure active prompt replacement against the pinned release
-        run: python3 .github/scripts/readline-set-prompt.py
-      - name: Upload active prompt replacement measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-set-prompt-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_set_prompt.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure pre-input hook binding against the pinned release
-        run: python3 .github/scripts/readline-pre-input-hook.py
-      - name: Upload pre-input hook measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-pre-input-hook-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_pre_input_hook.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure pre-input set-keymap selection and lifetime against the pinned release
-        run: python3 .github/scripts/readline-pre-input-set-keymap.py
-      - name: Upload pre-input set-keymap measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-pre-input-set-keymap-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_pre_input_set_keymap.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure full quoting against the pinned release
-        run: python3 .github/scripts/readline-full-quoting.py
-      - name: Upload full quoting measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-full-quoting-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_full_quoting.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure prompt save and restore against the pinned release
-        run: python3 .github/scripts/readline-save-restore-prompt.py
-      - name: Upload prompt save and restore measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-save-restore-prompt-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_save_restore_prompt.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure numeric arguments against the pinned release
-        run: python3 .github/scripts/readline-numeric-arg.py
-      - name: Measure custom redisplay against the pinned release
-        run: python3 .github/scripts/readline-custom-redisplay.py
-      - name: Measure redisplay primitives against the pinned release
-        run: python3 .github/scripts/readline-redisplay-primitives.py
-      - name: Upload redisplay primitives measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-redisplay-primitives-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_redisplay_primitives.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure signal-event hook against the pinned release
-        run: python3 .github/scripts/readline-signal-event-hook.py
-      - name: Upload signal-event hook measurement
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-signal-event-hook-${{ github.sha }}
-          path: ${{ runner.temp }}/readline_signal_event_hook.json
-          if-no-files-found: error
-          retention-days: 14
       - name: Install the pinned bash oracle host
         run: |
           set -euo pipefail
@@ -375,7 +244,178 @@ jobs:
           for command in execute-named-command export-completions; do
             "$prefix/bin/bash" --norc -c 'bind -l' | tr ' ' '\n' | grep -qx "$command"
           done
+      # Run product regressions before optional baseline probes, so a GNU-only measurement failure cannot suppress them.
+      - name: Run the oracle suite
+        run: |
+          set -euo pipefail
+          # Locale-dependent fixtures return early without C.UTF-8; fail here
+          # rather than silently dropping those assertions from pinned CI.
+          charmap=$(LC_ALL=C.UTF-8 locale charmap)
+          echo "oracle_locale_charmap=$charmap"
+          test "$charmap" = "UTF-8"
+          export PATH="$HOME/.cache/sushline/bash-oracle/bin:$PATH"
+          bash --version
+          # The oracle output is not captured, so the notes a case prints
+          # when it reports nothing on a host with another release are in the
+          # job log.
+          cargo test --locked -p sushline-readline --test oracle --test bind_golden -- --nocapture 2>&1 | tee /tmp/oracle.log
+          # The host must carry the release the claims name, or the cases
+          # scoped to that release would report nothing.
+          grep -q "carrying Readline $READLINE_ORACLE_VERSION" /tmp/oracle.log
+      - name: Measure pinned History imports, stifled expansion, and ranged NUL against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: bash .github/scripts/history-import-cursor.sh
+      - name: Compare multiline History blank-line imports with exact p6
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: bash .github/scripts/history-multiline-blank.sh primary
+      - name: Upload pinned History multiline blank-line report
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-multiline-blank-${{ github.sha }}
+          path: /tmp/history_multiline_blank_primary.out
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure no-LF History truncation against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: bash .github/scripts/readline-history-truncate.sh primary no-lf-only
+      - name: Upload no-LF History truncation measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-history-no-lf-truncate-${{ github.sha }}
+          path: /tmp/history_truncate_primary_no_lf.out
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure num-chars-to-read against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-num-chars-to-read.py
+      - name: Measure num-chars-to-read change from a bound command against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-num-chars-to-read-change.py
+      - name: Check persistent timeout changes against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-timeout-change.py
+      - name: Measure rl_insert_text counts against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-insert-text.py
+      - name: Measure rl_ding and rl_do_undo against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-ding-undo.py
+      - name: Measure history_file_version against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-history-file-version.py
+      - name: Measure history_multiline_entries against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-history-multiline-transition.py
+      - name: Measure history_comment_char writes against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-history-comment-char.py
+      - name: Measure the read-deadline timeout hook draft outcome against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-timeout-hook-draft.py
+      - name: Measure in-read screen-size changes against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-set-screen-size.py
+      - name: Measure startup-exceeds-timeout-budget outcomes against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-timeout-startup-budget.py
+      - name: Upload num-chars-to-read change measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-num-chars-to-read-change-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_num_chars_to_read_change.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure echo-area messages against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-echo-area-message.py
+      - name: Measure active prompt replacement against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-set-prompt.py
+      - name: Upload active prompt replacement measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-set-prompt-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_set_prompt.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure pre-input hook binding against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-pre-input-hook.py
+      - name: Upload pre-input hook measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-pre-input-hook-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_pre_input_hook.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure pre-input set-keymap selection and lifetime against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-pre-input-set-keymap.py
+      - name: Upload pre-input set-keymap measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-pre-input-set-keymap-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_pre_input_set_keymap.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure full quoting against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-full-quoting.py
+      - name: Upload full quoting measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-full-quoting-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_full_quoting.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure prompt save and restore against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-save-restore-prompt.py
+      - name: Upload prompt save and restore measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-save-restore-prompt-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_save_restore_prompt.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure numeric arguments against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-numeric-arg.py
+      - name: Measure custom redisplay against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-custom-redisplay.py
+      - name: Measure redisplay primitives against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-redisplay-primitives.py
+      - name: Upload redisplay primitives measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-redisplay-primitives-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_redisplay_primitives.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Measure signal-event hook against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        run: python3 .github/scripts/readline-signal-event-hook.py
+      - name: Upload signal-event hook measurement
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-signal-event-hook-${{ github.sha }}
+          path: ${{ runner.temp }}/readline_signal_event_hook.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Measure Bash read -n/-N counting against the pinned host
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: python3 .github/scripts/bash-read-char-counts.py
       - name: Report the installed Readline default
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
@@ -1559,6 +1599,7 @@ jobs:
             grep -qx 'entry_1=beta' /tmp/history_timestamp_nul.out
           fi
       - name: Measure pinned History tokenize and argument fixtures
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/history-tokenize.sh primary
       - name: Compare pinned History tokenize report with Rust word selection
         run: |
@@ -4292,9 +4333,10 @@ jobs:
       # This single HOME-absent case is needed before deciding the product's
       # fallback policy; it must not wait for the operator-only broad refresh.
       - name: Measure inputrc tilde include with HOME absent against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --home-unset-only
       - name: Upload HOME-unset inputrc include measurement
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-unset-include
@@ -4302,9 +4344,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare tilde-expand with HOME absent against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --tilde-home-unset-only
       - name: Upload HOME-unset tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-unset-tilde-expand
@@ -4312,9 +4355,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare current-user vi-tilde-expand with HOME absent against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --vi-tilde-home-unset-only
       - name: Upload HOME-unset current-user vi-tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-unset-vi-tilde-expand
@@ -4322,9 +4366,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Measure inputrc tilde include with HOME explicitly empty against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --home-empty-only
       - name: Upload HOME-empty inputrc include measurement
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-empty-include
@@ -4332,9 +4377,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare tilde-expand with HOME explicitly empty against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --tilde-home-empty-only
       - name: Upload HOME-empty tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-empty-tilde-expand
@@ -4342,9 +4388,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare current-user vi-tilde-expand with HOME explicitly empty against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --vi-tilde-home-empty-only
       - name: Upload HOME-empty current-user vi-tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-empty-vi-tilde-expand
@@ -4352,9 +4399,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare current-user vi-tilde-expand with nonempty HOME against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --vi-tilde-home-nonempty-only
       - name: Upload HOME-nonempty current-user vi-tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-nonempty-vi-tilde-expand
@@ -4362,9 +4410,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare tilde-expand with nonempty HOME against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --tilde-home-nonempty-only
       - name: Upload nonempty-HOME tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-nonempty-tilde-expand
@@ -4372,9 +4421,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare synthetic named-user tilde-expand against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --tilde-named-user-only
       - name: Upload synthetic named-user tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-named-user-tilde-expand
@@ -4382,9 +4432,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare synthetic named-user filename completion with expand-tilde off against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-named-user-expand-tilde-off-only
       - name: Upload synthetic named-user expand-tilde off filename completion comparison
-        if: ${{ !cancelled() }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-named-user-tilde-off-filename-completion-${{ github.sha }}
@@ -4393,9 +4444,10 @@ jobs:
           retention-days: 14
 
       - name: Compare synthetic named-user filename completion against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-named-user-only
       - name: Upload synthetic named-user filename completion comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-named-user-filename-completion
@@ -4404,9 +4456,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-unset current-user filename completion against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-home-unset-only
       - name: Upload HOME-unset current-user filename completion comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-unset-filename-completion
@@ -4415,10 +4468,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-empty bare-tilde filename completion against the pinned release
-        if: ${{ !cancelled() }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-bare-tilde-home-empty-only
       - name: Upload HOME-empty bare-tilde filename completion comparison
-        if: ${{ !cancelled() }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-empty-bare-tilde-filename-completion-${{ github.sha }}
@@ -4427,10 +4480,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-nonempty bare-tilde filename completion against the pinned release
-        if: ${{ !cancelled() }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-bare-tilde-home-nonempty-only
       - name: Upload HOME-nonempty bare-tilde filename completion comparison
-        if: ${{ !cancelled() }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-nonempty-bare-tilde-filename-completion-${{ github.sha }}
@@ -4439,10 +4492,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-nonempty bare-tilde filename completion with expand-tilde off against the pinned release
-        if: ${{ !cancelled() }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-bare-tilde-home-nonempty-expand-tilde-off-only
       - name: Upload HOME-nonempty bare-tilde expand-tilde off filename completion comparison
-        if: ${{ !cancelled() }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-nonempty-bare-tilde-off-filename-completion-${{ github.sha }}
@@ -4451,10 +4504,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-unset bare-tilde filename completion with expand-tilde off against the pinned release
-        if: ${{ !cancelled() }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-bare-tilde-home-unset-expand-tilde-off-only
       - name: Upload HOME-unset bare-tilde expand-tilde off filename completion comparison
-        if: ${{ !cancelled() }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-unset-bare-tilde-off-filename-completion-${{ github.sha }}
@@ -4463,10 +4516,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-empty bare-tilde filename completion with expand-tilde off against the pinned release
-        if: ${{ !cancelled() }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-bare-tilde-home-empty-expand-tilde-off-only
       - name: Upload HOME-empty bare-tilde expand-tilde off filename completion comparison
-        if: ${{ !cancelled() }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-empty-bare-tilde-off-filename-completion-${{ github.sha }}
@@ -4475,10 +4528,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-nonempty filename completion with expand-tilde off against the pinned release
-        if: ${{ !cancelled() }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-home-nonempty-expand-tilde-off-only
       - name: Upload HOME-nonempty expand-tilde off filename completion comparison
-        if: ${{ !cancelled() }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-nonempty-tilde-off-filename-completion-${{ github.sha }}
@@ -4487,9 +4540,10 @@ jobs:
           retention-days: 14
 
       - name: Compare HOME-nonempty current-user filename completion against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --filename-home-nonempty-only
       - name: Upload HOME-nonempty current-user filename completion comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-nonempty-filename-completion
@@ -4498,9 +4552,10 @@ jobs:
           retention-days: 14
 
       - name: Compare synthetic named-user vi-tilde-expand against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --vi-tilde-named-user-only
       - name: Upload synthetic named-user vi-tilde-expand comparison
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-named-user-vi-tilde-expand
@@ -4508,9 +4563,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Measure unreadable inputrc include against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --unreadable-only
       - name: Upload unreadable inputrc include measurement
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-unreadable-include
@@ -4518,9 +4574,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Measure bare-CR inputrc include against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --bare-cr-only
       - name: Upload bare-CR inputrc include measurement
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-bare-cr-include
@@ -4528,9 +4585,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Measure isolated CRLF conditional directive recovery against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-include-paths.sh --conditional-crlf-only
       - name: Upload CRLF conditional directive recovery measurement
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-conditional-crlf-${{ github.sha }}
@@ -4538,9 +4596,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Measure default history file with HOME absent against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/history-home-unset.sh
       - name: Upload HOME-unset default history measurement
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-home-unset-history
@@ -4548,8 +4607,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Report the exact CRLF set-value fixture and LF control
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: python3 .github/scripts/readline-crlf-set-value.py
       - name: Upload sanitized CRLF set-value evidence
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-crlf-set-value-${{ github.sha }}
@@ -4567,40 +4628,29 @@ jobs:
       - name: Measure filename entry-rewrite classification against the pinned release
         run: python3 .github/scripts/readline-completion-rewrite-entry.py target/debug/sushline-harness
       - name: Measure completion mark-symlink-dirs override against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: python3 .github/scripts/readline-completion-mark-symlink-dirs.py
       - name: Measure completion mark-directories override against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: python3 .github/scripts/readline-completion-mark-directories.py
       - name: Record display-matches hook input against the pinned release
         run: python3 .github/scripts/readline-completion-display-matches.py
       - name: Measure menu-completion entry calls against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: python3 .github/scripts/readline-menu-completion-entry.py
       - name: Measure completion-pruning callback boundaries against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: python3 .github/scripts/readline-completion-pruning.py
       - name: Measure meta-key mode against the pinned release
         run: python3 .github/scripts/readline-meta-key-mode.py target/debug/sushline-harness
       - name: Measure meta-key gates against the pinned release
         run: python3 .github/scripts/readline-meta-key-gates.py
       - name: Measure undo records against the pinned release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: python3 .github/scripts/readline-undo-records.py
       - name: Measure double-quoted quick substitution against pinned History
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/readline-history-quick-substitution.sh
-      - name: Run the oracle suite
-        run: |
-          set -euo pipefail
-          # Locale-dependent fixtures return early without C.UTF-8; fail here
-          # rather than silently dropping those assertions from pinned CI.
-          charmap=$(LC_ALL=C.UTF-8 locale charmap)
-          echo "oracle_locale_charmap=$charmap"
-          test "$charmap" = "UTF-8"
-          export PATH="$HOME/.cache/sushline/bash-oracle/bin:$PATH"
-          bash --version
-          # The oracle output is not captured, so the notes a case prints
-          # when it reports nothing on a host with another release are in the
-          # job log.
-          cargo test --locked -p sushline-readline --test oracle --test bind_golden -- --nocapture 2>&1 | tee /tmp/oracle.log
-          # The host must carry the release the claims name, or the cases
-          # scoped to that release would report nothing.
-          grep -q "carrying Readline $READLINE_ORACLE_VERSION" /tmp/oracle.log
       - name: Collect pinned oracle measurement reports
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: |

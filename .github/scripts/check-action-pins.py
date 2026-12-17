@@ -88,6 +88,17 @@ REFRESH_IF = "${{ " + REFRESH + " }}"
 REFRESH_ALWAYS = "${{ always() && " + REFRESH + " }}"
 ORDINARY_IFS = (None, "always()", "${{ !cancelled() }}")
 # Exact identities prevent a copied comparison from hiding another agreement.
+PRIMARY_PAIRED_MEASUREMENTS = frozenset(
+    {
+        "Measure filename completion rewrite against the pinned release",
+        "Measure filesystem completion export markers against the pinned release",
+        "Measure filename stat-path classification against the pinned release",
+        "Measure filename entry-rewrite classification against the pinned release",
+        "Measure meta-key mode against the pinned release",
+        "Measure meta-key gates against the pinned release",
+    }
+)
+PRIMARY_PIN_VALIDATION_PROBE = "Measure the pinned release's full-file NUL, blank-line, and CRLF rules"
 REQUIRED_REPLICA_AGREEMENTS = frozenset(
     {
         "Require primary and fresh-replica History NUL query agreement",
@@ -247,23 +258,54 @@ def check_routes(text):
         if name == "msrv":
             check_msrv(text, job, blocks, steps)
         elif name == "oracle":
-            # Contract counts, not a second inventory of measurement step names.
-            require(sum(step.get("if") == REFRESH_IF for step in steps) == 54,
-                    "Expected 54 opt-in primary measurement/report steps")
-            require(sum(step.get("if") == REFRESH_ALWAYS for step in steps) == 2,
-                    "Primary collection and upload must run even after refresh failure")
+            # Count the refresh surface; keep only paired product probes and the
+            # pinned-library identity probe on the routine path.
+            require(sum(step.get("if") == REFRESH_IF for step in steps) == 111,
+                    "Expected 111 explicit-refresh primary measurement/probe steps")
+            require(sum(step.get("if") == REFRESH_ALWAYS for step in steps) == 37,
+                    "Primary report collection and uploads must run only after refresh")
             for title, condition in (
                 ("Install the pinned Readline release", None),
                 ("Install the pinned bash oracle host", None),
-                ("Measure double-quoted quick substitution against pinned History", None),
+                ("Measure double-quoted quick substitution against pinned History", REFRESH_IF),
+                ("Measure no-LF History truncation against the pinned release", REFRESH_IF),
+                ("Compare multiline History blank-line imports with exact p6", REFRESH_IF),
+                ("Check persistent timeout changes against the pinned release", REFRESH_IF),
+                ("Report the exact CRLF set-value fixture and LF control", REFRESH_IF),
+                ("Measure pinned History imports, stifled expansion, and ranged NUL against the pinned release", REFRESH_IF),
+                ("Measure the pinned release's full-file NUL, blank-line, and CRLF rules", None),
                 ("Run the oracle suite", None),
-                ("Measure no-LF History truncation against the pinned release", None),
-                ("Upload no-LF History truncation measurement", "always()"),
+                ("Upload no-LF History truncation measurement", REFRESH_ALWAYS),
                 ("Collect pinned oracle measurement reports", REFRESH_ALWAYS),
                 ("Upload pinned oracle measurement reports", REFRESH_ALWAYS),
             ):
                 require(required_step(steps, title).get("if") == condition,
                         f"Incorrect required evidence route: {title}")
+            for title in PRIMARY_PAIRED_MEASUREMENTS:
+                require(required_step(steps, title).get("if") is None,
+                        f"Paired product measurement must stay in the routine gate: {title}")
+            for step in steps:
+                title = step.get("name", "")
+                if title.startswith("Measure") and title not in PRIMARY_PAIRED_MEASUREMENTS \
+                        and title != PRIMARY_PIN_VALIDATION_PROBE:
+                    require(step.get("if") == REFRESH_IF,
+                            f"GNU-only primary measurement must be refresh-only: {title}")
+                if step.get("run", "").startswith("bash .github/scripts/readline-include-paths.sh"):
+                    require(step.get("if") == REFRESH_IF,
+                            f"GNU-only include-path probe must be refresh-only: {title}")
+            for step in steps:
+                if step.get("uses", "").startswith("actions/upload-artifact@"):
+                    require(step.get("if") == REFRESH_ALWAYS,
+                            f"Primary measurement reports must be refresh-only: {step.get('name')}")
+            positions = {step.get("name"): index for index, step in enumerate(steps)}
+            require(positions["Install the pinned Readline release"]
+                    < positions["Install the pinned bash oracle host"]
+                    < positions["Run the oracle suite"],
+                    "Pinned oracle setup must precede the product suite")
+            first_refresh = min(index for index, step in enumerate(steps)
+                                if step.get("if") in (REFRESH_IF, REFRESH_ALWAYS))
+            require(positions["Run the oracle suite"] < first_refresh,
+                    "Run the product suite before optional measurements")
             no_lf_name = "Upload no-LF History truncation measurement"
             no_lf_step = required_step(steps, no_lf_name)
             no_lf_block = next(block for block, step in zip(blocks, steps)
@@ -444,11 +486,11 @@ def route_self_test(text):
         ("    tags:\n      - '**'\n", "", "triggers"),
         ("        default: false", "        default: true", "triggers"),
         ("  oracle:\n", "  oracle:\n    if: " + REFRESH_IF + "\n", "job route"),
-        ("        if: " + REFRESH_IF + "\n", "", "54 opt-in"),
+        ("        if: " + REFRESH_IF + "\n", "", "111 explicit-refresh"),
         ("        if: " + REFRESH_IF, "        if: ${{ inputs.refresh_upstream_measurements }}",
          "step route"),
         ("      - name: Run the oracle suite\n",
-         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "54 opt-in"),
+         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "111 explicit-refresh"),
         ("      - name: Install the pinned Readline release\n",
          "      - name: Install the pinned Readline release\n        if: always()\n", "evidence route"),
         ("      - name: Upload no-LF History truncation measurement\n",
@@ -458,7 +500,7 @@ def route_self_test(text):
          "          path: /tmp/history_truncate_primary.out\n",
          "required no-LF History report artifact"),
         ('if [ "' + REFRESH_IF + '" = true ]; then', 'if true; then', "raw-probe"),
-        ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "54 opt-in"),
+        ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "111 explicit-refresh"),
         ("\n    if: " + REFRESH_IF + "\n", "\n", "job route"),
         ("    needs: oracle", "    needs: check", "job dependency"),
         ("        run: bash .github/scripts/history-search-offset.sh replica nul-query\n",

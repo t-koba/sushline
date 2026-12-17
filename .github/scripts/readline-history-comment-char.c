@@ -258,16 +258,18 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[ts C3 stable=1]\n");
     free(saved);
 
-    /* C4: loading under '!' stamps only imported entries, not resident ones. */
+    /* C4: under a full cap, loading stamps the imported entry, not residents. */
     clear_history();
     history_multiline_entries = 0;
     history_comment_char = 0;
     history_write_timestamps = 0;
+    stifle_history(2);
     add_history("old");
+    add_history("survivor");
     history_comment_char = '!';
     if (read_history(plain))
         return EXIT_FAILURE;
-    if (check_case("C4", 0, 2) || check_entry("C4", 0, "6f6c64", "none") ||
+    if (check_case("C4", 0, 2) || check_entry("C4", 0, "7375727669766f72", "none") ||
         check_entry("C4", 1, "6e65772d656e747279", "generated"))
         return EXIT_FAILURE;
 

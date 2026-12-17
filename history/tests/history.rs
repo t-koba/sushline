@@ -9392,6 +9392,26 @@ fn comment_char_push_and_load_stamp_group() {
         before,
         after,
     );
+
+    let mut capped = History::new();
+    capped.stifle(2);
+    capped.set_comment_char(0);
+    capped.push("old resident");
+    capped.push("new resident");
+    capped.set_comment_char(b'!');
+    let before = current_unix_seconds_for_marker_tests();
+    capped.load_file(&path, None).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert_eq!(capped.entries().len(), 2);
+    assert_eq!(capped.entries()[0].line_bytes, b"new resident");
+    assert!(capped.entries()[0].timestamp.is_none());
+    assert_eq!(capped.entries()[1].line_bytes, b"loaded");
+    assert_generated_marker_timestamp(
+        capped.entries()[1].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
 }
 
 #[test]

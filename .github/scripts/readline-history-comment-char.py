@@ -32,7 +32,7 @@ EXPECTED = [
     "[file C3 match-same=1 bytes=16]",
     "[ts C3 stable=1]",
     "[C4 ml=0 len=2]",
-    "[entry C4 0 line=6f6c64 ts=none]",
+    "[entry C4 0 line=7375727669766f72 ts=none]",
     "[entry C4 1 line=6e65772d656e747279 ts=generated]",
     "[done]",
 ]

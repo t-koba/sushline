@@ -746,17 +746,13 @@ impl History {
         timestamp_marker: Option<u8>,
     ) -> io::Result<bool> {
         let position = self.where_history();
-        let initial_len = self.entries.len();
+        let marker = explicit_timestamp_marker(timestamp_marker);
+        let mut generated = None;
         let saw_timestamped =
-            scan_per_line_records(file, nul_policy, timestamp_marker, |line, timestamp| {
+            scan_per_line_records(file, nul_policy, timestamp_marker, |line, mut timestamp| {
+                fill_missing_timestamp_value(&mut timestamp, &mut generated, marker);
                 self.push_entry(line, timestamp, false);
             })?;
-        fill_missing_timestamp_values(
-            self.entries[initial_len..]
-                .iter_mut()
-                .map(|entry| &mut entry.timestamp),
-            timestamp_marker,
-        );
         self.restore_offset(position);
         Ok(saw_timestamped)
     }
@@ -1063,17 +1059,25 @@ fn fill_missing_timestamp_values<'a>(
     timestamps: impl IntoIterator<Item = &'a mut Option<Vec<u8>>>,
     timestamp_marker: Option<u8>,
 ) {
-    let Some(marker) = explicit_timestamp_marker(timestamp_marker) else {
-        return;
-    };
+    let marker = explicit_timestamp_marker(timestamp_marker);
     let mut generated = None;
     for timestamp in timestamps {
-        if timestamp.is_none() {
-            let record = generated
-                .get_or_insert_with(|| generated_timestamp_record(marker, current_unix_seconds()))
-                .clone();
-            *timestamp = Some(record);
-        }
+        fill_missing_timestamp_value(timestamp, &mut generated, marker);
+    }
+}
+
+fn fill_missing_timestamp_value(
+    timestamp: &mut Option<Vec<u8>>,
+    generated: &mut Option<Vec<u8>>,
+    marker: Option<u8>,
+) {
+    if timestamp.is_none()
+        && let Some(marker) = marker
+    {
+        let record = generated
+            .get_or_insert_with(|| generated_timestamp_record(marker, current_unix_seconds()))
+            .clone();
+        *timestamp = Some(record);
     }
 }
 

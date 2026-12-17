@@ -82,64 +82,6 @@ fn final_bare_cr_is_preserved_in_unterminated_binding() {
 }
 
 #[test]
-fn numeric_set_values_store_canonical_strings() {
-    // Eighteen spellings per setting: the earlier four controls plus the
-    // finite Bash-hosted Readline bind -v matrix. Expected columns are display
-    // width, history size, and the three nonnegative settings, respectively.
-    const CASES: [(&str, [&str; 3]); 18] = [
-        ("100", ["100", "100", "100"]),
-        ("0100", ["100", "100", "100"]),
-        ("+100", ["100", "100", "100"]),
-        ("-1", ["-1", "-1", "0"]),
-        ("many", ["0", "0", "0"]),
-        ("100junk", ["100", "100", "100"]),
-        ("+100junk", ["100", "100", "100"]),
-        ("-100junk", ["-100", "-1", "0"]),
-        ("-2", ["-2", "-1", "0"]),
-        ("2147483647", ["2147483647", "2147483647", "2147483647"]),
-        ("2147483648", ["-2147483648", "-1", "0"]),
-        ("4294967295", ["-1", "-1", "0"]),
-        ("4294967296", ["0", "0", "0"]),
-        ("-2147483648", ["-2147483648", "-1", "0"]),
-        ("-2147483649", ["2147483647", "2147483647", "2147483647"]),
-        ("-4294967296", ["0", "0", "0"]),
-        (
-            "9999999999999999999999999999999999999999",
-            ["-1", "-1", "0"],
-        ),
-        ("-9999999999999999999999999999999999999999", ["0", "0", "0"]),
-    ];
-    const SETTINGS: [(&str, usize); 5] = [
-        ("completion-display-width", 0),
-        ("completion-prefix-display-length", 2),
-        ("completion-query-items", 2),
-        ("history-size", 1),
-        ("keyseq-timeout", 2),
-    ];
-    for (name, column) in SETTINGS {
-        for (value, stored) in CASES {
-            let expected = stored[column];
-            let mut keymap = KeyMap::emacs_default();
-            let mut variables = Variables::new();
-            let diagnostics = InputrcParser::new()
-                .parse_str(
-                    &format!("set {name} 100\nset {name} {value}\n"),
-                    &Config::default(),
-                    &mut keymap,
-                    &mut variables,
-                )
-                .unwrap();
-            assert!(diagnostics.is_empty(), "{name} {value}: {diagnostics:?}");
-            assert_eq!(variables[name], expected, "set {name} {value}");
-            assert_eq!(
-                variables.get_bytes(name).map(Vec::as_slice),
-                Some(expected.as_bytes()),
-            );
-        }
-    }
-}
-
-#[test]
 fn numeric_set_normalization_preserves_nonnumeric_values() {
     for value in ["0100", "+100", "-1", "a b"] {
         assert_eq!(

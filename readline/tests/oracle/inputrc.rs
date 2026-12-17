@@ -2675,6 +2675,11 @@ fn bash_bind_v_and_sushline_store_measured_numeric_matrix() {
                 printed.lines().any(|line| line == record),
                 "sushline applied {applied}: missing `{record}` in {printed:?}"
             );
+            assert_eq!(
+                line.variables().get_bytes(name).map(Vec::as_slice),
+                Some(stored[column].as_bytes()),
+                "sushline applied {applied}: byte view for {name}"
+            );
         }
     }
 }

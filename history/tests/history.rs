@@ -7653,82 +7653,51 @@ fn history_expansion_reuses_search_after_failure_in_pinned_sequence() {
 }
 
 #[test]
-fn history_expansion_search_memory_survives_clear_and_reseed_in_pinned_fixture() {
-    // Mirrors the pinned GNU 8.3 primary/fresh-replica fixture exactly: the
-    // remembered substring is used against the new entries after clear/reseed.
-    let mut history = History::new();
-    history.push("echo alpha");
-    history.push("echo beta");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
+fn history_expansion_reuses_search_state_after_clear_and_reseed_in_pinned_fixture() {
+    // Each pinned GNU 8.3 case remembers the `alpha` substring search, clears
+    // history, reseeds it, then exercises a different retained-state outcome.
+    for (case, query, expected) in [
+        ("event search", "!??", "echo alpha-new"),
+        ("matched-word percent", "!:%", "alpha"),
+        ("empty-old substitution", "!-2:s//OMEGA/", "echo OMEGA-new"),
+    ] {
+        let mut history = History::new();
+        history.push("echo alpha");
+        history.push("echo beta");
+        let histchars = HistoryChars::parse("!^#");
+        let policy = HistoryExpansionPolicy::default();
+        let mut state = HistoryExpansionState::new();
 
-    assert_eq!(
-        expand_history_with_state(
+        let matched = expand_history_with_status_with_state(
             b"!?alpha?",
             &history,
             histchars,
             &policy,
             &mut state,
-            |_| false
+            |_| false,
         )
-        .unwrap(),
-        b"echo alpha".to_vec(),
-    );
-    assert_eq!(history.len(), 2);
-    history.clear();
-    assert_eq!(history.len(), 0);
-    history.push("echo alpha-new");
-    history.push("echo gamma");
-    assert_eq!(history.len(), 2);
+        .unwrap();
+        assert_eq!(matched.status, HistoryExpansionStatus::Expanded, "{case}");
+        assert_eq!(matched.line, b"echo alpha", "{case}");
+        assert_eq!(history.len(), 2, "{case}");
+        history.clear();
+        assert_eq!(history.len(), 0, "{case}");
+        history.push("echo alpha-new");
+        history.push("echo gamma");
+        assert_eq!(history.len(), 2, "{case}");
 
-    assert_eq!(
-        expand_history_with_state(b"!??", &history, histchars, &policy, &mut state, |_| false)
-            .unwrap(),
-        b"echo alpha-new".to_vec(),
-    );
-}
-
-#[test]
-fn history_expansion_percent_reuses_matched_word_after_clear_and_reseed_in_pinned_fixture() {
-    // Exact pinned GNU History 8.3 fixture: the matched word remains `alpha`
-    // across clearing and reseeding, so !:% does not select from the new list.
-    let mut history = History::new();
-    history.push("echo alpha");
-    history.push("echo beta");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
-
-    let matched = expand_history_with_status_with_state(
-        b"!?alpha?",
-        &history,
-        histchars,
-        &policy,
-        &mut state,
-        |_| false,
-    )
-    .unwrap();
-    assert_eq!(matched.status, HistoryExpansionStatus::Expanded);
-    assert_eq!(matched.line, b"echo alpha");
-    assert_eq!(history.len(), 2);
-    history.clear();
-    assert_eq!(history.len(), 0);
-    history.push("echo alpha-new");
-    history.push("echo gamma");
-    assert_eq!(history.len(), 2);
-
-    let percent = expand_history_with_status_with_state(
-        b"!:%",
-        &history,
-        histchars,
-        &policy,
-        &mut state,
-        |_| false,
-    )
-    .unwrap();
-    assert_eq!(percent.status, HistoryExpansionStatus::Expanded);
-    assert_eq!(percent.line, b"alpha");
+        let result = expand_history_with_status_with_state(
+            query.as_bytes(),
+            &history,
+            histchars,
+            &policy,
+            &mut state,
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(result.status, HistoryExpansionStatus::Expanded, "{case}");
+        assert_eq!(result.line, expected.as_bytes(), "{case}");
+    }
 }
 
 #[test]
@@ -7770,48 +7739,6 @@ fn history_expansion_empty_old_substitution_after_first_failed_search_fails_in_p
         ),
         Err(HistoryExpansionError::SubstitutionFailed)
     ));
-}
-
-#[test]
-fn history_expansion_empty_old_substitution_uses_search_after_clear_and_reseed_in_pinned_fixture() {
-    // Exact pinned GNU History 8.3 sequence: the empty old substitution uses
-    // the preceding `alpha` search after history is cleared and reseeded.
-    let mut history = History::new();
-    history.push("echo alpha");
-    history.push("echo beta");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
-
-    let matched = expand_history_with_status_with_state(
-        b"!?alpha?",
-        &history,
-        histchars,
-        &policy,
-        &mut state,
-        |_| false,
-    )
-    .unwrap();
-    assert_eq!(matched.status, HistoryExpansionStatus::Expanded);
-    assert_eq!(matched.line, b"echo alpha");
-    assert_eq!(history.len(), 2);
-    history.clear();
-    assert_eq!(history.len(), 0);
-    history.push("echo alpha-new");
-    history.push("echo gamma");
-    assert_eq!(history.len(), 2);
-
-    let substitution = expand_history_with_status_with_state(
-        b"!-2:s//OMEGA/",
-        &history,
-        histchars,
-        &policy,
-        &mut state,
-        |_| false,
-    )
-    .unwrap();
-    assert_eq!(substitution.status, HistoryExpansionStatus::Expanded);
-    assert_eq!(substitution.line, b"echo OMEGA-new");
 }
 
 #[test]

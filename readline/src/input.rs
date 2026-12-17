@@ -1586,8 +1586,13 @@ fn is_incomplete_utf8_prefix(bytes: &[u8]) -> bool {
     let Some(first) = bytes.first() else {
         return false;
     };
-    bytes.len() < utf8_sequence_len(*first)
-        && bytes[1..].iter().all(|byte| (0x80..=0xBF).contains(byte))
+    let sequence_len = utf8_sequence_len(*first);
+    sequence_len > 1
+        && bytes.len() < sequence_len
+        && matches!(
+            std::str::from_utf8(bytes),
+            Err(error) if error.valid_up_to() == 0 && error.error_len().is_none()
+        )
 }
 
 /// Splits the first input unit (one ASCII byte or one complete multibyte

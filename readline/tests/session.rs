@@ -1955,6 +1955,32 @@ fn session_snapshot_separates_a_partial_utf8_binding_from_the_last_dispatch() {
 }
 
 #[test]
+fn session_buffers_only_possible_utf8_prefixes() {
+    for (name, prefix, incomplete) in [
+        ("three-byte-valid", &[0xe0, 0xa0][..], true),
+        ("three-byte-surrogate", &[0xed, 0xa0][..], false),
+        ("four-byte-valid", &[0xf0, 0x90, 0x80][..], true),
+        ("four-byte-out-of-range", &[0xf4, 0x90][..], false),
+    ] {
+        let mut editor = editor_with_utf8_byte_io(24);
+        let mut read = editor.start_read_line(Prompt::new(""), &mut ()).unwrap();
+        assert_eq!(
+            read.feed(bytes(prefix), &mut ()).unwrap(),
+            Poll::Pending,
+            "{name}"
+        );
+        let snapshot = read.snapshot().unwrap();
+        if incomplete {
+            assert_eq!(snapshot.pending_key_sequence, prefix, "{name}");
+            assert!(snapshot.line.is_empty(), "{name}");
+        } else {
+            assert!(snapshot.pending_key_sequence.is_empty(), "{name}");
+            assert_eq!(snapshot.line, prefix, "{name}");
+        }
+    }
+}
+
+#[test]
 fn session_snapshot_reports_original_bytes_of_a_meta_prefix_and_dispatch() {
     let mut editor = editor(24);
     editor

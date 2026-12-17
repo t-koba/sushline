@@ -1816,8 +1816,8 @@ const SINK_QUIET_PERIOD: Duration = Duration::from_millis(500);
 /// The interactive shell is the only harness in which the host's
 /// `history-expand-line` command is bound and runs; the `read -r -e`
 /// harness leaves it inert. The prompt goes to standard error with the rest
-/// of the shell's output, so the keys are separated by a pause rather than
-/// by a prompt.
+/// of the shell's output, so the complete input byte stream is sent directly
+/// and sink contents provide the completion evidence.
 ///
 /// The wait ends when the sink carries `expect` and has stopped changing:
 /// what the host writes after the expected text belongs to the evidence,
@@ -1825,7 +1825,7 @@ const SINK_QUIET_PERIOD: Duration = Duration::from_millis(500);
 /// redraw shows that the line was left unchanged. The deadline only bounds
 /// a hang.
 pub(super) fn run_bash_interactive_with_sink(
-    keys: &[Vec<u8>],
+    input: &[u8],
     inputrc: &Path,
     sink: &Path,
     expect: &str,
@@ -1852,12 +1852,7 @@ pub(super) fn run_bash_interactive_with_sink(
             pixel_height: 0,
         },
     );
-    for key in keys {
-        session.write(key);
-        // The shell's prompt is on the redirected stream, so the next key
-        // waits for the editor to draw it.
-        thread::sleep(Duration::from_millis(300));
-    }
+    session.write(input);
     let deadline = Instant::now() + PTY_HANG_BOUND;
     let mut last = String::new();
     let mut changed = Instant::now();

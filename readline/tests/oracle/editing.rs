@@ -278,6 +278,31 @@ fn assert_named_command_listing_rows(
     );
 }
 
+fn assert_named_command_listing_case(
+    label: &str,
+    keys: &[u8],
+    accepted: &str,
+    prefix: &str,
+    expected_rows: &[&str],
+) {
+    if !host_carries_measured_release() {
+        eprintln!("{label} was measured on Readline 8.3");
+        return;
+    }
+
+    for (name, output) in [
+        ("Bash", run_bash_readline_with_inputrc_file(keys, "")),
+        ("Sushline", run_sushline_harness_with_inputrc(keys, "")),
+    ] {
+        assert_eq!(
+            accepted_line(&output).as_deref(),
+            Some(accepted),
+            "{label} {name} keys={keys:?}: {output:?}"
+        );
+        assert_named_command_listing_rows(name, &output, keys, prefix, expected_rows);
+    }
+}
+
 /// Run one no-inputrc editing case on both editors and require each accepted
 /// line to equal `expected`. `case` names the grouped row so a table failure
 /// still identifies which original case diverged.
@@ -2414,54 +2439,24 @@ fn bash_readline_and_sushline_complete_named_command_names() {
 
 #[test]
 fn bash_readline_and_sushline_list_ambiguous_named_command_candidates() {
-    if !host_carries_measured_release() {
-        eprintln!("Ambiguous named-command listing was measured on Readline 8.3");
-        return;
-    }
-    let keys = b"abc\x1bxbeginning-of-\tline\rX\r";
-    for (name, output) in [
-        ("Bash", run_bash_readline_with_inputrc_file(keys, "")),
-        ("Sushline", run_sushline_harness_with_inputrc(keys, "")),
-    ] {
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("Xabc"),
-            "{name} keys={keys:?}: {output:?}"
-        );
-        assert_named_command_listing_rows(
-            name,
-            &output,
-            keys,
-            "beginning-of-",
-            &["beginning-of-history  beginning-of-line"],
-        );
-    }
+    assert_named_command_listing_case(
+        "Ambiguous named-command listing",
+        b"abc\x1bxbeginning-of-\tline\rX\r",
+        "Xabc",
+        "beginning-of-",
+        &["beginning-of-history  beginning-of-line"],
+    );
 }
 
 #[test]
 fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
-    if !host_carries_measured_release() {
-        eprintln!("Named-command end-of listing was measured on Readline 8.3");
-        return;
-    }
-    let keys = b"abc\x1bxend-of-\tline\rX\r";
-    for (name, output) in [
-        ("Bash", run_bash_readline_with_inputrc_file(keys, "")),
-        ("Sushline", run_sushline_harness_with_inputrc(keys, "")),
-    ] {
-        assert_eq!(
-            accepted_line(&output).as_deref(),
-            Some("abcX"),
-            "{name} keys={keys:?}: {output:?}"
-        );
-        assert_named_command_listing_rows(
-            name,
-            &output,
-            keys,
-            "end-of-",
-            &["end-of-history  end-of-line"],
-        );
-    }
+    assert_named_command_listing_case(
+        "Named-command end-of listing",
+        b"abc\x1bxend-of-\tline\rX\r",
+        "abcX",
+        "end-of-",
+        &["end-of-history  end-of-line"],
+    );
 }
 
 #[test]

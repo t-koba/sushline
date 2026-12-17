@@ -665,9 +665,7 @@ where
         if !replacement.is_empty() {
             // Vi command-mode `$` leaves the byte point just past the last
             // character; GNU replaces the last character under the cursor.
-            if state.buffer.point() == state.buffer.len_chars() && !state.buffer.is_empty() {
-                state.buffer.move_backward();
-            }
+            state.back_off_final_unit(bytewise);
             state.record_undo();
             let mut first_undo_point = None;
             let mut last_replaced = None;

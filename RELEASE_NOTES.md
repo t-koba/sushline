@@ -12,8 +12,9 @@
   inclusive vi endpoints do not split a rendered cluster; interior scalar
   positions share its trailing display cell. Leading combining marks remain
   separate from the next base, and control scalars and malformed bytes remain
-  individual steps. Byte-oriented and non-UTF-8 rendering and editing stay
-  bytewise.
+  individual steps. Byte-oriented and non-UTF-8 rendering and editing use
+  raw-byte boundaries consistently for uncounted deletes, overwrite backspace,
+  vi append/delete/redo, replace and undo.
 
 ## Bindings and inputrc
 

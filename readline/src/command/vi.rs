@@ -1,21 +1,5 @@
 use super::*;
 
-/// GNU leaves vi point on the last remaining character after a delete ran
-/// to the end of the line. Both operator deletes and `vi-delete` use this.
-fn back_off_vi_delete_point(state: &mut EditorState, reached_end: bool) {
-    if reached_end && !state.buffer.is_empty() {
-        state.buffer.move_backward();
-    }
-}
-
-/// Byte-oriented vi delete leaves point on the preceding raw byte after a
-/// delete that ran to the end of the line.
-fn back_off_vi_delete_byte(state: &mut EditorState, reached_end: bool) {
-    if reached_end && !state.buffer.is_empty() {
-        state.buffer.move_backward_byte();
-    }
-}
-
 /// In the C locale GNU's bytewise word scan still advances inside a final
 /// multibyte character, so a stalled grapheme motion there does not ring.
 fn vi_line_ends_with_multibyte(state: &EditorState) -> bool {
@@ -61,11 +45,8 @@ fn clamp_vi_word_motion_point(
     state.buffer.move_end();
     // Bigword scans non-whitespace bytes one at a time, so GNU backs off a
     // single byte even when the motion started before the final character.
-    if bytewise && (bigword || before >= last_char) {
-        state.buffer.move_backward_byte();
-    } else {
-        state.buffer.move_backward();
-    }
+    let back_off_byte = bytewise && (bigword || before >= last_char);
+    state.move_backward_unit(back_off_byte);
 }
 
 /// GNU's byte-oriented `w` classifies raw non-ASCII bytes as punctuation,
@@ -228,7 +209,8 @@ where
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::ViAppendMode => {
-                state.buffer.move_forward();
+                let bytewise = self.char_motion_is_bytewise();
+                state.move_forward_unit(bytewise);
                 self.keymap.set_current(KeyMapName::ViInsert);
                 state.begin_vi_insert_change(key);
                 state.after_non_kill_command();
@@ -248,12 +230,9 @@ where
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::ViMovementMode => {
+                let bytewise = self.char_motion_is_bytewise();
                 if state.buffer.point() > 0 {
-                    if self.char_motion_is_bytewise() {
-                        state.buffer.move_backward_byte();
-                    } else {
-                        state.buffer.move_backward();
-                    }
+                    state.move_backward_unit(bytewise);
                 }
                 state.end_vi_overwrite();
                 // GNU frees the undo list on the first entry to command mode:
@@ -666,22 +645,15 @@ where
                 let mut reached_end = false;
                 let mut deleted = Vec::new();
                 repeat(state, |state| {
-                    let part = if bytewise {
-                        state.buffer.delete_byte()
-                    } else {
-                        state.buffer.delete_char_bytes()
-                    };
-                    if let Some(bytes) = part {
+                    if let Some(bytes) = state.delete_forward_unit(bytewise) {
                         deleted.extend_from_slice(&bytes);
                         if state.buffer.point() == state.buffer.len_chars() {
                             reached_end = true;
                         }
                     }
                 });
-                if bytewise {
-                    back_off_vi_delete_byte(state, reached_end);
-                } else {
-                    back_off_vi_delete_point(state, reached_end);
+                if reached_end {
+                    state.back_off_final_unit(bytewise);
                 }
                 if deleted.is_empty() {
                     self.ding()?;
@@ -725,22 +697,14 @@ where
                     state.push_kill(killed, KillDirection::Forward, self.kill_append_allowed());
                 } else {
                     let count = repeat_count(state.take_numeric_arg());
-                    // Vi command-mode `$` leaves the byte point just past the
-                    // last character; GNU treats the last character as the one
+                    // Vi command-mode `$` leaves point just past the last
+                    // character; GNU treats the last character as the one
                     // under the cursor for `s`.
-                    if state.buffer.point() == state.buffer.len_chars() && !state.buffer.is_empty()
-                    {
-                        state.buffer.move_backward();
-                    }
+                    state.back_off_final_unit(bytewise);
                     let mut killed = Vec::new();
                     let mut deleted = 0;
                     for _ in 0..count {
-                        let part = if bytewise {
-                            state.buffer.delete_byte()
-                        } else {
-                            state.buffer.delete_char_bytes()
-                        };
-                        match part {
+                        match state.delete_forward_unit(bytewise) {
                             Some(bytes) => {
                                 killed.extend_from_slice(&bytes);
                                 deleted += 1;
@@ -827,12 +791,7 @@ where
                 let mut deleted: Vec<u8> = Vec::new();
                 let mut deleted_count = 0;
                 for _ in 0..count.max(0) {
-                    let part = if bytewise {
-                        state.buffer.backward_delete_byte()
-                    } else {
-                        state.buffer.backward_delete_char_bytes()
-                    };
-                    let Some(part) = part else {
+                    let Some(part) = state.delete_backward_unit(bytewise) else {
                         break;
                     };
                     deleted.splice(0..0, part);
@@ -861,11 +820,7 @@ where
                 let yanked = if key == b"P" {
                     state.vi_put_before(bytewise)
                 } else {
-                    if bytewise {
-                        state.buffer.move_forward_byte();
-                    } else {
-                        state.buffer.move_forward();
-                    }
+                    state.move_forward_unit(bytewise);
                     state.vi_put(bytewise)
                 };
                 if yanked {
@@ -888,6 +843,7 @@ where
                 }
             }
             "vi-redo" => {
+                let bytewise = self.char_motion_is_bytewise();
                 if state.vi.last_change_is_cancelled_operator {
                     state.buffer.move_end();
                     state.buffer.insert_bytes(b" ");
@@ -903,7 +859,6 @@ where
                         None => bytes,
                     };
                     if let Some((command, saved_count)) = vi_put_redo(&bytes) {
-                        let bytewise = self.char_motion_is_bytewise();
                         let yank_len = state.vi_put_yank_len();
                         let before_edit = state.buffer.clone();
                         state.record_undo();
@@ -912,11 +867,7 @@ where
                             let yanked = if command == b'P' {
                                 state.vi_put_before(bytewise)
                             } else {
-                                if bytewise {
-                                    state.buffer.move_forward_byte();
-                                } else {
-                                    state.buffer.move_forward();
-                                }
+                                state.move_forward_unit(bytewise);
                                 state.vi_put(bytewise)
                             };
                             if !yanked {
@@ -943,7 +894,7 @@ where
                         match insert.command {
                             b'I' => state.buffer.move_beginning(),
                             b'a' => {
-                                state.buffer.move_forward();
+                                state.move_forward_unit(bytewise);
                             }
                             b'A' => state.buffer.move_end(),
                             _ => {}
@@ -953,7 +904,7 @@ where
                             state.buffer.insert_bytes(&insert.text);
                         }
                         if state.buffer.point() > 0 {
-                            state.buffer.move_backward();
+                            state.move_backward_unit(bytewise);
                         }
                         state.set_vi_redo(original);
                         state.after_non_kill_command();
@@ -973,8 +924,9 @@ where
                 let count = state.take_numeric_arg().unwrap_or(1).max(1) as usize;
                 let mut exhausted = false;
                 let vi_active = self.effective_editing_mode_is_vi();
+                let bytewise = self.char_motion_is_bytewise();
                 for _ in 0..count {
-                    if !state.undo(vi_active) {
+                    if !state.undo(vi_active, bytewise) {
                         exhausted = true;
                         break;
                     }
@@ -1498,8 +1450,9 @@ where
                     // it in one undo entry, as GNU does for change commands.
                     state.vi.defer_undo_commit = true;
                     self.keymap.set_current(KeyMapName::ViInsert);
-                } else {
-                    back_off_vi_delete_point(state, delete_to_end);
+                } else if delete_to_end {
+                    let bytewise = self.char_motion_is_bytewise();
+                    state.back_off_final_unit(bytewise);
                 }
             }
             ViOperator::Yank => {

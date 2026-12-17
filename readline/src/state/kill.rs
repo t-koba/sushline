@@ -146,11 +146,7 @@ impl EditorState {
     /// position after typing the inserted text in insert mode.
     fn leave_point_on_put(&mut self, start: usize, bytewise: bool) {
         if self.buffer.point() > start {
-            if bytewise {
-                self.buffer.move_backward_byte();
-            } else {
-                self.buffer.move_backward();
-            }
+            self.move_backward_unit(bytewise);
         }
     }
 

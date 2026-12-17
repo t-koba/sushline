@@ -1,0 +1,62 @@
+use super::EditorState;
+
+/// Character-unit operations shared by the editing commands.
+///
+/// Callers select `bytewise` once and every step, delete, replacement and
+/// end-of-line backoff then uses the same raw-byte or grapheme boundary.
+impl EditorState {
+    pub(crate) fn move_forward_unit(&mut self, bytewise: bool) -> bool {
+        if bytewise {
+            self.buffer.move_forward_byte()
+        } else {
+            self.buffer.move_forward()
+        }
+    }
+
+    pub(crate) fn move_backward_unit(&mut self, bytewise: bool) -> bool {
+        if bytewise {
+            self.buffer.move_backward_byte()
+        } else {
+            self.buffer.move_backward()
+        }
+    }
+
+    pub(crate) fn delete_forward_unit(&mut self, bytewise: bool) -> Option<Vec<u8>> {
+        if bytewise {
+            self.buffer.delete_byte()
+        } else {
+            self.buffer.delete_char_bytes()
+        }
+    }
+
+    pub(crate) fn delete_backward_unit(&mut self, bytewise: bool) -> Option<Vec<u8>> {
+        if bytewise {
+            self.buffer.backward_delete_byte()
+        } else {
+            self.buffer.backward_delete_char_bytes()
+        }
+    }
+
+    /// Replace the unit before point with a space, leaving point on the space.
+    pub(crate) fn replace_previous_unit_with_space(&mut self, bytewise: bool) -> bool {
+        if !bytewise {
+            return self.buffer.backward_replace_char_with_space();
+        }
+        let point = self.buffer.point();
+        if point == 0 {
+            return false;
+        }
+        self.buffer.replace_range_bytes(point - 1, point, b" ");
+        self.buffer.set_point(point - 1);
+        true
+    }
+
+    /// Move point back one unit when text ends at point, as vi command mode
+    /// requires after deleting or undoing to the end of the line.
+    pub(crate) fn back_off_final_unit(&mut self, bytewise: bool) -> bool {
+        if self.buffer.is_empty() || self.buffer.point() != self.buffer.len_chars() {
+            return false;
+        }
+        self.move_backward_unit(bytewise)
+    }
+}

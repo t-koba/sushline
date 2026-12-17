@@ -101,10 +101,9 @@ where
                 if matches!(self.keymap.current_builtin(), KeyMapName::ViCommand)
                     && !state.buffer.is_empty()
                 {
-                    if self.char_motion_is_bytewise() {
-                        state.buffer.move_backward_byte();
-                    } else {
-                        state.buffer.move_backward();
+                    let bytewise = self.char_motion_is_bytewise();
+                    state.move_backward_unit(bytewise);
+                    if !bytewise {
                         state.buffer.snap_final_grapheme_point();
                     }
                 }
@@ -325,11 +324,7 @@ fn move_by_char_vi_forward(state: &mut EditorState, bytewise: bool) -> bool {
     let mut moved = false;
     for _ in 0..count {
         let before = state.buffer.byte_point();
-        let stepped = if bytewise {
-            state.buffer.move_forward_byte()
-        } else {
-            state.buffer.move_forward()
-        };
+        let stepped = state.move_forward_unit(bytewise);
         if !stepped || state.buffer.byte_point() >= state.buffer.len_chars() {
             state.buffer.set_point(before);
             return moved;
@@ -345,15 +340,9 @@ fn move_by_char(state: &mut EditorState, forward: bool, bytewise: bool) -> bool 
     let mut moved = false;
     for _ in 0..arg.unsigned_abs() {
         let stepped = if moving_forward {
-            if bytewise {
-                state.buffer.move_forward_byte()
-            } else {
-                state.buffer.move_forward()
-            }
-        } else if bytewise {
-            state.buffer.move_backward_byte()
+            state.move_forward_unit(bytewise)
         } else {
-            state.buffer.move_backward()
+            state.move_backward_unit(bytewise)
         };
         if !stepped {
             return moving_forward && moved;

@@ -291,7 +291,7 @@ impl EditorState {
         true
     }
 
-    pub(crate) fn undo(&mut self, vi_active: bool) -> bool {
+    pub(crate) fn undo(&mut self, vi_active: bool, bytewise: bool) -> bool {
         self.commit_pending_undo();
         let Some(entry) = self.undo.undo_stack.pop() else {
             return false;
@@ -302,12 +302,8 @@ impl EditorState {
         // text at the end of the line; the raw buffer edit lands just
         // past it, where the next vi command would be blocked. Emacs mode
         // keeps the end-of-line point and must not be clamped.
-        if vi_active
-            && self.vi.command_mode_entered
-            && !self.buffer.is_empty()
-            && self.buffer.point() == self.buffer.as_bytes().len()
-        {
-            self.buffer.move_backward();
+        if vi_active && self.vi.command_mode_entered {
+            self.back_off_final_unit(bytewise);
         }
         // GNU keeps the modified marker until the whole edit sequence for
         // this history line has been undone. Byte equality alone clears it

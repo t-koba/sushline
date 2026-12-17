@@ -65,16 +65,20 @@ where
                         self.ding()?;
                     }
                     state.after_non_kill_command();
-                } else if state.overwrite_mode {
-                    state.buffer.backward_replace_char_with_space();
-                    state.after_non_kill_command();
                 } else {
-                    let deleted = if self.char_motion_is_bytewise() {
-                        state.buffer.backward_delete_byte().is_some()
+                    let bytewise = self.char_motion_is_bytewise();
+                    let changed = if state.overwrite_mode {
+                        if state.buffer.point() == state.buffer.len_chars()
+                            && !state.buffer.is_empty()
+                        {
+                            state.delete_backward_unit(bytewise).is_some()
+                        } else {
+                            state.replace_previous_unit_with_space(bytewise)
+                        }
                     } else {
-                        state.buffer.backward_delete_char()
+                        state.delete_backward_unit(bytewise).is_some()
                     };
-                    if !deleted {
+                    if !changed {
                         self.ding()?;
                     }
                     state.after_non_kill_command();
@@ -112,12 +116,8 @@ where
                         self.delete_chars_with_numeric_argument(state, arg, true)?;
                     }
                 } else {
-                    let deleted = if self.char_motion_is_bytewise() {
-                        state.buffer.delete_byte().is_some()
-                    } else {
-                        state.buffer.delete_char()
-                    };
-                    if !deleted {
+                    let bytewise = self.char_motion_is_bytewise();
+                    if state.delete_forward_unit(bytewise).is_none() {
                         self.ding()?;
                     }
                     state.after_non_kill_command();
@@ -165,7 +165,8 @@ where
                     // was when the read began, and leaves point at zero.
                     let mut undone = false;
                     let vi_active = self.effective_editing_mode_is_vi();
-                    while state.undo(vi_active) {
+                    let bytewise = self.char_motion_is_bytewise();
+                    while state.undo(vi_active, bytewise) {
                         undone = true;
                     }
                     if undone {
@@ -383,18 +384,13 @@ where
         nonnegative_is_forward: bool,
     ) -> Result<(), ReadlineError> {
         let forward = (arg >= 0) == nonnegative_is_forward;
+        let bytewise = self.char_motion_is_bytewise();
         let mut killed = Vec::new();
         for _ in 0..arg.unsigned_abs() {
-            let part = if self.char_motion_is_bytewise() {
-                if forward {
-                    state.buffer.delete_byte()
-                } else {
-                    state.buffer.backward_delete_byte()
-                }
-            } else if forward {
-                state.buffer.delete_char_bytes()
+            let part = if forward {
+                state.delete_forward_unit(bytewise)
             } else {
-                state.buffer.backward_delete_char_bytes()
+                state.delete_backward_unit(bytewise)
             };
             let Some(part) = part else {
                 break;
@@ -457,7 +453,7 @@ where
                             counted_kill = true;
                         }
                     } else {
-                        state.buffer.delete_char();
+                        let _ = state.delete_forward_unit(self.char_motion_is_bytewise());
                     }
                 }
                 if !counted_kill {
@@ -484,10 +480,13 @@ where
                         self.delete_chars_with_numeric_argument(state, arg, !at_end)?;
                         counted_kill = true;
                     }
-                } else if forward {
-                    state.buffer.delete_char();
                 } else {
-                    state.buffer.backward_delete_char();
+                    let bytewise = self.char_motion_is_bytewise();
+                    let _ = if forward {
+                        state.delete_forward_unit(bytewise)
+                    } else {
+                        state.delete_backward_unit(bytewise)
+                    };
                 }
                 if !counted_kill {
                     state.after_non_kill_command();

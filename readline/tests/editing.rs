@@ -303,20 +303,90 @@ fn negative_arguments_match_readline_line_kill_case_and_transpose_rules() {
 }
 
 #[test]
-fn overwrite_mode_argument_and_backspace_replace_with_space() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"ab".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\x7f".to_vec()),
-        TerminalEvent::Bytes(b"\x1b0".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"c".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": overwrite-mode").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line("ac ".as_bytes().to_vec()));
+fn overwrite_mode_argument_and_backspace_matches_gnu_boundaries() {
+    for (name, keys, expected) in [
+        ("at end", b"ab\x0f\x7f\x1b0\x0fc\r".as_slice(), "ac"),
+        (
+            "interior",
+            b"ab\x01\x06\x0f\x7f\x1b0\x0fc\r".as_slice(),
+            "c b",
+        ),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-o\": overwrite-mode").unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn byte_oriented_editing_uses_raw_byte_boundaries() {
+    let emacs_delete_or_list = "set byte-oriented on\n\"\\C-o\": delete-char-or-list";
+    let emacs_forward_backward = "set byte-oriented on\n\"\\C-o\": forward-backward-delete-char";
+    let emacs_overwrite = "set byte-oriented on\n\"\\C-o\": overwrite-mode";
+    let vi = "set editing-mode vi\nset byte-oriented on";
+    let cases: Vec<(&str, &str, Vec<u8>, Vec<u8>)> = vec![
+        (
+            "emacs delete-char-or-list",
+            emacs_delete_or_list,
+            b"a\xc3\xa9\x01\x06\x0f\r".to_vec(),
+            vec![0x61, 0xa9],
+        ),
+        (
+            "emacs forward-backward-delete-char",
+            emacs_forward_backward,
+            b"a\xc3\xa9\x0f\r".to_vec(),
+            vec![0x61, 0xc3],
+        ),
+        (
+            "emacs overwrite backspace at end",
+            emacs_overwrite,
+            b"a\xc3\xa9\x0f\x7f\r".to_vec(),
+            vec![0x61, 0xc3],
+        ),
+        (
+            "emacs overwrite backspace interior",
+            emacs_overwrite,
+            b"a\xc3\xa9 b\x01\x06\x06\x0f\x7f\r".to_vec(),
+            vec![0x61, 0x20, 0xa9, 0x20, 0x62],
+        ),
+        (
+            "vi append",
+            vi,
+            b"\xc3\xa9a\x1b0aZ\r".to_vec(),
+            vec![0xc3, 0x5a, 0xa9, 0x61],
+        ),
+        (
+            "vi delete to end",
+            vi,
+            b"\xc3\xa9a\x1bDiZ\r".to_vec(),
+            vec![0xc3, 0x5a, 0xa9],
+        ),
+        (
+            "vi redo append and clamp",
+            vi,
+            b"\xc3\xa9\x1b0a\xe3\x81\x82\x1b0.iY\r".to_vec(),
+            vec![0xc3, 0xe3, 0x81, 0x59, 0x82, 0xe3, 0x81, 0x82, 0xa9],
+        ),
+        (
+            "vi undo clamp",
+            vi,
+            b"a\xc3\xa9\x1bxuiY\r".to_vec(),
+            vec![0x61, 0xc3, 0x59, 0xa9],
+        ),
+    ];
+    for (name, inputrc, keys, expected) in cases {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
+        line.load_inputrc_str(inputrc).unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(expected), "{name}");
+    }
 }
 
 #[test]

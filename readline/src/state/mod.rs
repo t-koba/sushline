@@ -12,6 +12,7 @@ mod paste;
 mod repeat;
 mod search;
 mod undo;
+mod units;
 mod vi;
 
 pub(crate) use completion::*;

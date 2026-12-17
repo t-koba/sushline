@@ -74,9 +74,10 @@ pub(crate) fn undo_edits<T: TerminalIo, H: HistoryBackend>(
     count: i32,
 ) -> Result<bool, ReadlineError> {
     let vi_active = editor.effective_editing_mode_is_vi();
+    let bytewise = editor.char_motion_is_bytewise();
     let mut undone = false;
     for _ in 0..count {
-        if !state.undo(vi_active) {
+        if !state.undo(vi_active, bytewise) {
             editor.ding()?;
             break;
         }

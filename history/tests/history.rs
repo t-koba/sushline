@@ -5488,17 +5488,17 @@ fn history_expansion_tracks_escaped_quotes_in_context() {
     }
 }
 
-fn assert_history_modifier_cases(event: &str, cases: &[(&[u8], &[u8])]) {
+fn assert_history_expansion_cases(event: &str, cases: &[(&str, &[u8])]) {
     let mut history = History::new();
     history.push(event);
     let histchars = HistoryChars::parse("!^#");
     let policy = HistoryExpansionPolicy::default();
 
-    for (modifier, expected) in cases {
+    for (input, expected) in cases {
         assert_eq!(
-            expand_history(modifier, &history, histchars, &policy, |_| false).unwrap(),
+            expand_history(input.as_bytes(), &history, histchars, &policy, |_| false).unwrap(),
             *expected,
-            "event={event:?} modifier={modifier:?}"
+            "event={event:?} input={input:?}"
         );
     }
 }
@@ -5512,11 +5512,11 @@ fn history_root_and_extension_modifiers_search_the_entire_selected_text() {
         ("/", "/", "/"),
         ("echo foo", "echo foo", "echo foo"),
     ] {
-        assert_history_modifier_cases(
+        assert_history_expansion_cases(
             event,
             &[
-                (b"!!:r".as_slice(), expected_root.as_bytes()),
-                (b"!!:e".as_slice(), expected_extension.as_bytes()),
+                ("!!:r", expected_root.as_bytes()),
+                ("!!:e", expected_extension.as_bytes()),
             ],
         );
     }
@@ -5532,11 +5532,11 @@ fn history_head_and_tail_modifiers_use_byte_string_slash_rules() {
         ("a//", "a/", ""),
         ("a//b", "a/", "b"),
     ] {
-        assert_history_modifier_cases(
+        assert_history_expansion_cases(
             event,
             &[
-                (b"!!:h".as_slice(), expected_head.as_bytes()),
-                (b"!!:t".as_slice(), expected_tail.as_bytes()),
+                ("!!:h", expected_head.as_bytes()),
+                ("!!:t", expected_tail.as_bytes()),
             ],
         );
     }
@@ -5828,61 +5828,45 @@ fn word_designator_stops_at_the_end_of_the_designator() {
     // GNU Bash 5.3 reads the designator and stops where the designator
     // ends, so the text that follows is literal: `!!:1/2` is the first word
     // with `/2` appended, and `!!:1h` keeps the letter with it.
-    let mut history = History::new();
-    history.push("echo zero one two three");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-
-    for (typed, expected) in [
-        ("!!:1/2", b"zero/2".as_slice()),
-        ("!!:1.txt", b"zero.txt".as_slice()),
-        ("!!:1,2", b"zero,2".as_slice()),
-        ("!!:1]", b"zero]".as_slice()),
-        ("!!:1=", b"zero=".as_slice()),
-        ("!!:1/2/3", b"zero/2/3".as_slice()),
-        ("!!:1h", b"zeroh".as_slice()),
-        ("!!:1&", b"zero&".as_slice()),
-    ] {
-        assert_eq!(
-            expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false).unwrap(),
-            expected.to_vec(),
-            "{typed}"
-        );
-    }
+    assert_history_expansion_cases(
+        "echo zero one two three",
+        &[
+            ("!!:1/2", b"zero/2".as_slice()),
+            ("!!:1.txt", b"zero.txt".as_slice()),
+            ("!!:1,2", b"zero,2".as_slice()),
+            ("!!:1]", b"zero]".as_slice()),
+            ("!!:1=", b"zero=".as_slice()),
+            ("!!:1/2/3", b"zero/2/3".as_slice()),
+            ("!!:1h", b"zeroh".as_slice()),
+            ("!!:1&", b"zero&".as_slice()),
+        ],
+    );
 }
 
 #[test]
 fn word_designator_forms_select_the_words_gnu_selects() {
     // The designator forms GNU Bash 5.3 accepts, with the words it selects
     // from the entry `echo zero one two three`.
-    let mut history = History::new();
-    history.push("echo zero one two three");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-
-    for (typed, expected) in [
-        ("!!:0", b"echo".as_slice()),
-        ("!!:1", b"zero".as_slice()),
-        ("!!:^", b"zero".as_slice()),
-        ("!!:$", b"three".as_slice()),
-        ("!!:*", b"zero one two three".as_slice()),
-        ("!!:1-2", b"zero one".as_slice()),
-        ("!!:1-", b"zero one two".as_slice()),
-        ("!!:-2", b"echo zero one".as_slice()),
-        ("!!:1*", b"zero one two three".as_slice()),
-        ("!!:2*", b"one two three".as_slice()),
-        ("!!:0*", b"echo zero one two three".as_slice()),
-        ("!!:1-$", b"zero one two three".as_slice()),
-        ("!!:1-^", b"zero".as_slice()),
-        ("!!:-$", b"echo zero one two three".as_slice()),
-        ("!!:-^", b"echo zero".as_slice()),
-    ] {
-        assert_eq!(
-            expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false).unwrap(),
-            expected.to_vec(),
-            "{typed}"
-        );
-    }
+    assert_history_expansion_cases(
+        "echo zero one two three",
+        &[
+            ("!!:0", b"echo".as_slice()),
+            ("!!:1", b"zero".as_slice()),
+            ("!!:^", b"zero".as_slice()),
+            ("!!:$", b"three".as_slice()),
+            ("!!:*", b"zero one two three".as_slice()),
+            ("!!:1-2", b"zero one".as_slice()),
+            ("!!:1-", b"zero one two".as_slice()),
+            ("!!:-2", b"echo zero one".as_slice()),
+            ("!!:1*", b"zero one two three".as_slice()),
+            ("!!:2*", b"one two three".as_slice()),
+            ("!!:0*", b"echo zero one two three".as_slice()),
+            ("!!:1-$", b"zero one two three".as_slice()),
+            ("!!:1-^", b"zero".as_slice()),
+            ("!!:-$", b"echo zero one two three".as_slice()),
+            ("!!:-^", b"echo zero".as_slice()),
+        ],
+    );
 }
 
 #[test]

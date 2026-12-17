@@ -173,9 +173,10 @@ int main(int argc, char **argv) {
     free(path);
     workdir = argv[2];
 
-    char bang[4096], stamped[4096], out[4096], out2[4096];
+    char bang[4096], stamped[4096], plain[4096], out[4096], out2[4096];
     if (join(bang, sizeof(bang), "bang") || join(stamped, sizeof(stamped), "stamped") ||
-        join(out, sizeof(out), "out") || join(out2, sizeof(out2), "out2"))
+        join(plain, sizeof(plain), "plain") || join(out, sizeof(out), "out") ||
+        join(out2, sizeof(out2), "out2"))
         return EXIT_FAILURE;
 
     using_history();
@@ -256,6 +257,19 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "[ts C3 stable=1]\n");
     free(saved);
+
+    /* C4: loading under '!' stamps only imported entries, not resident ones. */
+    clear_history();
+    history_multiline_entries = 0;
+    history_comment_char = 0;
+    history_write_timestamps = 0;
+    add_history("old");
+    history_comment_char = '!';
+    if (read_history(plain))
+        return EXIT_FAILURE;
+    if (check_case("C4", 0, 2) || check_entry("C4", 0, "6f6c64", "none") ||
+        check_entry("C4", 1, "6e65772d656e747279", "generated"))
+        return EXIT_FAILURE;
 
     fputs("[done]\n", stderr);
     return EXIT_SUCCESS;

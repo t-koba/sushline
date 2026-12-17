@@ -12,6 +12,7 @@ STAGE_TIMEOUT = 10
 
 BANG = b"!1700000000\nbang-entry\n"
 STAMPED = b"#1700000000\ncmd-one\n#1700000001\ncmd-two\n"
+PLAIN = b"new-entry\n"
 
 # Every line is asserted exactly, in order. The creation stamp carries the
 # current time, so the probe validates its marker, digits, and bracket
@@ -30,6 +31,9 @@ EXPECTED = [
     "[file C3 shape=add-preserved marker=33 stamps=1 commands=abc]",
     "[file C3 match-same=1 bytes=16]",
     "[ts C3 stable=1]",
+    "[C4 ml=0 len=2]",
+    "[entry C4 0 line=6f6c64 ts=none]",
+    "[entry C4 1 line=6e65772d656e747279 ts=generated]",
     "[done]",
 ]
 
@@ -62,6 +66,7 @@ def run_probe(include, readline_library, history_library):
         work = Path(scratch)
         (work / "bang").write_bytes(BANG)
         (work / "stamped").write_bytes(STAMPED)
+        (work / "plain").write_bytes(PLAIN)
         probe = work / "comment-char"
         env = dict(PATH=os.defpath, HOME=scratch, LC_ALL="C")
         subprocess.run([

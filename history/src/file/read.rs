@@ -746,11 +746,17 @@ impl History {
         timestamp_marker: Option<u8>,
     ) -> io::Result<bool> {
         let position = self.where_history();
+        let initial_len = self.entries.len();
         let saw_timestamped =
             scan_per_line_records(file, nul_policy, timestamp_marker, |line, timestamp| {
                 self.push_entry(line, timestamp, false);
             })?;
-        fill_missing_history_timestamps(self, timestamp_marker);
+        fill_missing_timestamp_values(
+            self.entries[initial_len..]
+                .iter_mut()
+                .map(|entry| &mut entry.timestamp),
+            timestamp_marker,
+        );
         self.restore_offset(position);
         Ok(saw_timestamped)
     }
@@ -1049,13 +1055,6 @@ fn is_timestamp_record(line: &[u8], marker: u8) -> bool {
 fn fill_missing_timestamps(records: &mut [HistoryFileRecord], timestamp_marker: Option<u8>) {
     fill_missing_timestamp_values(
         records.iter_mut().map(|(_, timestamp)| timestamp),
-        timestamp_marker,
-    );
-}
-
-fn fill_missing_history_timestamps(history: &mut History, timestamp_marker: Option<u8>) {
-    fill_missing_timestamp_values(
-        history.entries.iter_mut().map(|entry| &mut entry.timestamp),
         timestamp_marker,
     );
 }

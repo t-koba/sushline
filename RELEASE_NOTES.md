@@ -16,7 +16,7 @@
 
 ## History
 
-- `History::file_version()` reports format version 1. New entries receive their timestamp from the current comment character; later writes preserve stored records. History reads group timestamped entries according to the read-side timestamp option and the file's leading marker.
+- `History::file_version()` reports format version 1. New entries receive their timestamp from the current comment character, and later writes preserve stored records. A default file load with a custom marker timestamps only imported commands; resident entries keep their stored timestamps. Timestamped reads group according to the read-side option and the file's leading marker.
 
 ## Unix terminal signals
 

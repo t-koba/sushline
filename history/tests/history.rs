@@ -9374,6 +9374,24 @@ fn comment_char_push_and_load_stamp_group() {
             assert_eq!(fs::read(&out).unwrap(), b"alpha\nbeta\n", "{n}");
         }
     }
+
+    let (_dir, path) = tmp_history_path();
+    fs::write(&path, b"loaded\n").unwrap();
+    let mut resident = History::new();
+    resident.set_comment_char(0);
+    resident.push("resident");
+    resident.set_comment_char(b'!');
+    assert!(resident.entries()[0].timestamp.is_none());
+    let before = current_unix_seconds_for_marker_tests();
+    resident.load_file(&path, None).unwrap();
+    let after = current_unix_seconds_for_marker_tests();
+    assert!(resident.entries()[0].timestamp.is_none());
+    assert_generated_marker_timestamp(
+        resident.entries()[1].timestamp.as_deref(),
+        b'!',
+        before,
+        after,
+    );
 }
 
 #[test]

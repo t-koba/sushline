@@ -331,8 +331,8 @@ pub struct HistoryAppendOptions {
     /// only the pinned GNU History 8.3 missing-path count-0 and count-1 fixtures,
     /// not a general GNU compatibility guarantee.
     pub create_missing: bool,
-    /// Request [`std::fs::File::sync_data`] after writes and before the append
-    /// lock is released (before close on targets without that lock; default:
+    /// Request [`std::fs::File::sync_data`] after writes and before the history
+    /// file lock is released (before close on targets without that lock; default:
     /// `false`). Platform semantics apply: file metadata may remain
     /// unsynchronized, and the parent directory is not synchronized. This does
     /// not make appends crash-atomic or guarantee that a new path survives a

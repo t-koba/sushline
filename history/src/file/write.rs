@@ -100,9 +100,13 @@ impl History {
     ///
     /// Selection starts at the zero-based `from` entry. Existing files retain
     /// their mode; symlinks are followed. New files use mode `0o600` on Unix.
-    /// On Unix and Windows, concurrent Sushline appends to the same opened
-    /// file are serialized across threads and processes. This coordinates
-    /// Sushline append calls, not unrelated writers. On Windows the file is
+    /// On Unix and Windows, concurrent Sushline appends and truncations of the
+    /// same history path are serialized across threads and processes: each
+    /// holds an OS lock on the current file and verifies after locking that
+    /// the path still names that file, retrying otherwise. Only these Sushline
+    /// append and truncate calls participate; full writes and external writers
+    /// remain uncoordinated and can replace or modify the path concurrently.
+    /// On Windows the file is
     /// opened for write (not append) so the lock handle carries data access,
     /// then positioned at the end under the held lock. Appends are not
     /// crash-atomic; by default they do not request file synchronization.
@@ -153,7 +157,12 @@ impl History {
         from: usize,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        self.append_file_default_with_timestamps(path, from, write_timestamps)
+        self.append_file_with_timestamps_and_options(
+            path,
+            from,
+            write_timestamps,
+            HistoryAppendOptions::default(),
+        )
     }
 
     /// Append with timestamp selection and explicit missing-destination policy.
@@ -168,38 +177,46 @@ impl History {
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
         let path = path.as_ref();
-        #[cfg(unix)]
-        let existed = fs::metadata(path).is_ok();
-        let mut append_opts = OpenOptions::new();
-        append_opts.create(options.create_missing);
-        #[cfg(unix)]
-        append_opts.append(true);
-        #[cfg(windows)]
-        {
-            // LockFileEx requires GENERIC_READ or GENERIC_WRITE; an
-            // append-only handle (FILE_APPEND_DATA) fails with
-            // ERROR_ACCESS_DENIED, and `write(true)` is a no-op when
-            // `append(true)` is set. Open for write and seek under the lock.
-            append_opts.write(true);
-        }
-        #[cfg(not(any(unix, windows)))]
-        append_opts.append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            append_opts.mode(0o600);
-        }
-        let file = append_opts.open(path)?;
-        #[cfg(unix)]
-        if options.create_missing && !existed {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-        }
-        // Report close errors; file synchronization is only requested when
-        // `options.sync_data` is set.
         #[cfg(any(unix, windows))]
         {
-            let mut guard = AppendGuard::acquire(file)?;
+            let (mut guard, existed) = loop {
+                #[cfg(unix)]
+                let existed = fs::metadata(path).is_ok();
+                #[cfg(not(unix))]
+                let existed = false;
+                let mut append_opts = OpenOptions::new();
+                append_opts.create(options.create_missing);
+                #[cfg(unix)]
+                append_opts.append(true);
+                #[cfg(windows)]
+                {
+                    // LockFileEx requires GENERIC_READ or GENERIC_WRITE; an
+                    // append-only handle (FILE_APPEND_DATA) fails with
+                    // ERROR_ACCESS_DENIED, and `write(true)` is a no-op when
+                    // `append(true)` is set. Open for write and seek under the
+                    // lock.
+                    append_opts.write(true);
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    append_opts.mode(0o600);
+                }
+                let file = append_opts.open(path)?;
+                #[cfg(test)]
+                tests::pause_append_after_open();
+                let mut guard = AppendGuard::acquire(file)?;
+                if same_locked_file(guard.file_mut(), path)? {
+                    break (guard, existed);
+                }
+            };
+            #[cfg(unix)]
+            if options.create_missing && !existed {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+            }
+            #[cfg(not(unix))]
+            let _ = existed;
             #[cfg(windows)]
             guard.file_mut().seek(io::SeekFrom::End(0))?;
             for entry in self.entries.iter().skip(from) {
@@ -208,11 +225,16 @@ impl History {
             if options.sync_data {
                 sync_append_file_data(guard.file_mut())?;
             }
+            // Report close errors; file synchronization is only requested when
+            // `options.sync_data` is set.
             guard.close()
         }
         #[cfg(not(any(unix, windows)))]
         {
-            let mut file = file;
+            let mut append_opts = OpenOptions::new();
+            append_opts.create(options.create_missing);
+            append_opts.append(true);
+            let mut file = append_opts.open(path)?;
             for entry in self.entries.iter().skip(from) {
                 write_entry(&mut file, entry, write_timestamps)?;
             }
@@ -281,7 +303,12 @@ impl History {
         path: impl AsRef<Path>,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        self.append_file_default_with_timestamps(path, self.file_loaded_len, write_timestamps)?;
+        self.append_file_with_timestamps_and_options(
+            path,
+            self.file_loaded_len,
+            write_timestamps,
+            HistoryAppendOptions::default(),
+        )?;
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -326,7 +353,12 @@ impl History {
     /// Truncate a file with explicit replacement policy.
     ///
     /// Suffix selection follows [`Self::truncate_file`]; permission policy and
-    /// collision exhaustion follow [`HistoryWriteOptions`].
+    /// collision exhaustion follow [`HistoryWriteOptions`]. On Unix and
+    /// Windows, the read, suffix selection, and atomic replacement hold the
+    /// same file lock as [`Self::append_file_with_options`], serializing
+    /// cooperating Sushline appends and truncations across threads and
+    /// processes. Full writes and external writers that do not take that lock
+    /// do not participate.
     pub fn truncate_file_with_options(
         path: impl AsRef<Path>,
         max_len: usize,
@@ -334,13 +366,29 @@ impl History {
     ) -> io::Result<()> {
         let path = path.as_ref();
         let dest = effective_write_path(path, options.maximum_symlink_hops.get())?;
-        if dest_is_non_regular(&dest) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "history truncate requires a regular file",
-            ));
-        }
-        let mut source = fs::File::open(&dest)?;
+        #[cfg(any(unix, windows))]
+        let mut source = loop {
+            if dest_is_non_regular(&dest) {
+                return Err(truncate_requires_regular_file());
+            }
+            let file = fs::File::open(&dest)?;
+            file.lock()?;
+            if same_locked_file(&file, &dest)? {
+                if !file.metadata()?.file_type().is_file() {
+                    return Err(truncate_requires_regular_file());
+                }
+                #[cfg(test)]
+                tests::pause_truncate_after_lock();
+                break file;
+            }
+        };
+        #[cfg(not(any(unix, windows)))]
+        let mut source = {
+            if dest_is_non_regular(&dest) {
+                return Err(truncate_requires_regular_file());
+            }
+            fs::File::open(&dest)?
+        };
         let max_len = max_len as u64;
         if max_len == 0 {
             if source.metadata()?.len() == 0 {
@@ -365,56 +413,6 @@ impl History {
             write_entry(file, entry, write_timestamps)?;
         }
         Ok(())
-    }
-
-    fn append_file_default_with_timestamps(
-        &self,
-        path: impl AsRef<Path>,
-        from: usize,
-        write_timestamps: bool,
-    ) -> io::Result<()> {
-        let path = path.as_ref();
-        #[cfg(unix)]
-        let existed = fs::metadata(path).is_ok();
-        let mut append_opts = OpenOptions::new();
-        append_opts.create(true);
-        #[cfg(unix)]
-        append_opts.append(true);
-        #[cfg(windows)]
-        {
-            append_opts.write(true);
-        }
-        #[cfg(not(any(unix, windows)))]
-        append_opts.append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            append_opts.mode(0o600);
-        }
-        let file = append_opts.open(path)?;
-        #[cfg(unix)]
-        if !existed {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-        }
-        #[cfg(any(unix, windows))]
-        {
-            let mut guard = AppendGuard::acquire(file)?;
-            #[cfg(windows)]
-            guard.file_mut().seek(io::SeekFrom::End(0))?;
-            for entry in self.entries.iter().skip(from) {
-                write_entry(guard.file_mut(), entry, write_timestamps)?;
-            }
-            guard.close()
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let mut file = file;
-            for entry in self.entries.iter().skip(from) {
-                write_entry(&mut file, entry, write_timestamps)?;
-            }
-            close_file(file)
-        }
     }
 }
 
@@ -448,6 +446,51 @@ impl Drop for AppendGuard {
             let _ = file.unlock();
         }
     }
+}
+
+// A locked descriptor can still refer to an inode that a replacement just
+// unlinked from the named path. Revalidate after locking so a waiting writer
+// retries against the current path instead of writing the replaced file.
+#[cfg(any(unix, windows))]
+fn same_locked_file(file: &fs::File, path: &Path) -> io::Result<bool> {
+    let file_metadata = file.metadata()?;
+    let path_metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(
+            file_metadata.dev() == path_metadata.dev()
+                && file_metadata.ino() == path_metadata.ino(),
+        )
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let file_identity = file_metadata
+            .volume_serial_number()
+            .zip(file_metadata.file_index());
+        let path_identity = path_metadata
+            .volume_serial_number()
+            .zip(path_metadata.file_index());
+        match (file_identity, path_identity) {
+            (Some(file), Some(path)) => Ok(file == path),
+            _ => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "history file identity is unavailable",
+            )),
+        }
+    }
+}
+
+fn truncate_requires_regular_file() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "history truncate requires a regular file",
+    )
 }
 
 // With a nonzero limit, the `(max_len + 1)`th LF from the end is the cut

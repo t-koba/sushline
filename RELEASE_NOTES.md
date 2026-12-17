@@ -27,6 +27,9 @@
 ## History
 
 - `History::file_version()` reports format version 1. History entries are exposed as a borrowed ordered deque rather than a contiguous slice; stifled appends discard only the oldest entries instead of shifting every survivor. New entries receive their timestamp from the current comment character, and later writes preserve stored records. A default file load with a custom marker timestamps only imported commands; resident entries keep their stored timestamps. Timestamped reads group according to the read-side option and the file's leading marker.
+- Appends and truncation now serialize across threads and processes for the same
+  history file, preventing appended commands from disappearing during atomic
+  replacement. Full writes and external writers remain uncoordinated.
 
 ## Unix terminal signals
 

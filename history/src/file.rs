@@ -106,7 +106,12 @@ fn generated_timestamp_record(marker: u8, now: u64) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::expansion::{HistoryChars, HistoryExpansionPolicy, expand_history};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+    use std::time::Duration;
+
+    type PauseGate = (SyncSender<()>, Receiver<()>);
+    const PAUSE_TIMEOUT: Duration = Duration::from_secs(10);
 
     // Thread-local, one-shot failure after the actual close: parallel tests
     // cannot interfere and injected failures never leak an open file handle.
@@ -116,6 +121,28 @@ mod tests {
         pub(super) static SYNC_DATA_CALLS: Cell<usize> = const { Cell::new(0) };
         pub(super) static TMP_NONCE: Cell<Option<u64>> = const { Cell::new(None) };
         static FAIL_READ_AFTER_LINES: Cell<Option<usize>> = const { Cell::new(None) };
+        static APPEND_AFTER_OPEN: RefCell<Option<PauseGate>> = const { RefCell::new(None) };
+        static TRUNCATE_AFTER_LOCK: RefCell<Option<PauseGate>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn pause_append_after_open() {
+        let pause = APPEND_AFTER_OPEN.with(|slot| slot.borrow_mut().take());
+        if let Some((reached, resume)) = pause {
+            reached.send(()).expect("test is waiting for append open");
+            resume
+                .recv_timeout(PAUSE_TIMEOUT)
+                .expect("test releases paused append");
+        }
+    }
+
+    pub(super) fn pause_truncate_after_lock() {
+        let pause = TRUNCATE_AFTER_LOCK.with(|slot| slot.borrow_mut().take());
+        if let Some((reached, resume)) = pause {
+            reached.send(()).expect("test is waiting for truncate lock");
+            resume
+                .recv_timeout(PAUSE_TIMEOUT)
+                .expect("test releases paused truncate");
+        }
     }
 
     // Fail a scan after completed lines, without platform-specific special
@@ -1327,6 +1354,70 @@ mod tests {
             );
             assert_eq!(fs::read_link(&link).unwrap(), Path::new("target"));
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn coordinated_truncate_orders_waiting_append_new_on_replacement() {
+        use std::thread;
+
+        let dir = tempfile::tempdir().unwrap();
+        for (case, max_len, initial, expected) in [
+            (
+                "truncate",
+                1usize,
+                &b"old1\nold2\n"[..],
+                &b"old2\nappended\n"[..],
+            ),
+            (
+                "no-truncate",
+                2usize,
+                &b"old1\nold2\n"[..],
+                &b"old1\nold2\nappended\n"[..],
+            ),
+        ] {
+            let path = dir.path().join(case);
+            fs::write(&path, initial).unwrap();
+
+            let (truncate_locked, truncate_locked_wait) = sync_channel(0);
+            let (truncate_resume, truncate_resume_wait) = sync_channel(0);
+            let truncate_path = path.clone();
+            let truncator = thread::spawn(move || {
+                TRUNCATE_AFTER_LOCK.with(|slot| {
+                    *slot.borrow_mut() = Some((truncate_locked, truncate_resume_wait));
+                });
+                History::truncate_file(&truncate_path, max_len)
+            });
+            truncate_locked_wait
+                .recv_timeout(PAUSE_TIMEOUT)
+                .expect("truncate acquires the file lock");
+
+            let (append_opened, append_opened_wait) = sync_channel(0);
+            let (append_resume, append_resume_wait) = sync_channel(0);
+            let append_path = path.clone();
+            let mut history = History::read_file(&path).unwrap();
+            history.push("appended");
+            let appender = thread::spawn(move || {
+                APPEND_AFTER_OPEN.with(|slot| {
+                    *slot.borrow_mut() = Some((append_opened, append_resume_wait));
+                });
+                let result = history.append_new_to_file(&append_path);
+                (history, result)
+            });
+            append_opened_wait
+                .recv_timeout(PAUSE_TIMEOUT)
+                .expect("append opens the pre-replacement file");
+
+            // Let truncate finish while the append still waits on the old inode.
+            truncate_resume.send(()).unwrap();
+            truncator.join().unwrap().unwrap();
+            append_resume.send(()).unwrap();
+            let (history, result) = appender.join().unwrap();
+            result.unwrap();
+
+            assert_eq!(fs::read(&path).unwrap(), expected, "{case}");
+            assert_eq!(history.file_loaded_len, 3, "{case}");
         }
     }
 

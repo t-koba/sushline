@@ -701,19 +701,23 @@ truncation is available with `HistoryNulPolicy::TruncateAtNul`. The
 `gnu_timestamp_text()` is the corresponding lossy UTF-8 view. Timestamped
 writes preserve the stored timestamp bytes.
 
-Full history writes and truncation are unlocked. For regular destinations, they
-write through a unique sibling temporary file created with exclusive creation,
-set owner-only (`0600`) on Unix, and renamed into place; concurrent replacements
-are last-writer-wins.
+Full history writes are unlocked. For regular destinations, writes and
+truncation rewrites write through a unique sibling temporary file created with
+exclusive creation, set owner-only (`0600`) on Unix, and renamed into place;
+concurrent full writes are last-writer-wins.
 
 Append writes only the selected entry range. On Unix and Windows, an OS lock on
-the opened file serializes cooperating Sushline append calls across threads and
-processes, not full writes, truncation, or unrelated writers. Appends are not
-crash-atomic. Sushline creates a missing append destination (owner-only on Unix)
-even when no entries are selected. In the pinned GNU History 8.3 missing-target
-fixtures, `append_history` instead returns status 2 (`ENOENT`) without creating
-a file for both zero and one requested entry. This is a Sushline convenience,
-not GNU compatibility.
+the current history file serializes cooperating Sushline appends and the entire
+truncate read/modify/atomic-replace transaction across threads and processes for
+the same history path. After locking, each operation verifies that the path
+still names the locked file and retries otherwise, so a waiting append reaches
+the replacement rather than a replaced inode. Unrelated paths do not contend;
+full writes, reads, and external writers remain uncoordinated. Appends are not
+crash-atomic. Sushline creates a missing append destination (owner-only on
+Unix) even when no entries are selected. In the
+pinned GNU History 8.3 missing-target fixtures, `append_history` instead returns
+status 2 (`ENOENT`) without creating a file for both zero and one requested
+entry. This is a Sushline convenience, not GNU compatibility.
 
 For non-regular destinations (resolved through symlinks, for example
 `history -> /dev/null`), full writes truncate and write in place with the link

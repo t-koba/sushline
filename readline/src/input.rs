@@ -1227,14 +1227,7 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte answers the pending
         // mark; trailing bytes are separate input like split reads.
-        // If a shared dispatch path reaches this handler with a complete
-        // ESC-prefixed sequence, leave it to ordinary key decoding rather
-        // than treating the ESC as a mark name.
         let (first, rest) = split_first_byte(input.as_slice());
-        if first == [0x1b] && !rest.is_empty() {
-            state.vi.pending_mark_operator.take();
-            return Ok(None);
-        }
         let outcome = self.handle_pending_vi_mark_single(state, action, first)?;
         if !rest.is_empty() {
             let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;
@@ -1299,12 +1292,7 @@ where
         // arrives as ordinary input.
         // Fragmentation-invariant: only the first byte selects the register;
         // trailing bytes are separate input like split reads.
-        // A complete ESC-prefixed sequence is left for ordinary key
-        // decoding rather than treated as a register name.
         let (first, rest) = split_first_byte(input.as_slice());
-        if first == [0x1b] && !rest.is_empty() {
-            return Ok(None);
-        }
         let outcome = self.handle_pending_vi_register_single(state, first)?;
         if !rest.is_empty() {
             let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;

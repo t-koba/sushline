@@ -8,7 +8,7 @@ pub(crate) use render::{
     RAW_BYTE_MARKER, append_bytes_lossless, bytes_decoded_lossless, bytes_lossless,
     display_search_query_bytes, escape_raw_marker, rendered_string_to_bytes,
 };
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
 use word::*;
 pub(crate) use word::{CompletionWordStartScan, WordBeforePointScan};
 
@@ -805,6 +805,127 @@ impl LineBuffer {
         }))
     }
 
+    /// Bound for scanning a valid UTF-8 run around the current point.
+    const GRAPHEME_CHUNK_BYTES: usize = 64;
+
+    /// The decoded scalar or raw byte spanning `idx`.
+    fn decoded_unit_containing(&self, idx: usize) -> Option<(usize, usize, DecodedUnit)> {
+        let byte = *self.bytes.get(idx)?;
+        for start in idx.saturating_sub(3)..=idx {
+            if let Some((end, unit @ DecodedUnit::Char(_))) = decode_unit_at(&self.bytes, start)
+                && end > idx
+            {
+                return Some((start, end, unit));
+            }
+        }
+        Some((idx, idx + 1, DecodedUnit::Raw(byte)))
+    }
+
+    /// A small valid UTF-8 chunk of the non-control run starting at `start`.
+    /// A synthetic control marks a run boundary so the cursor sees a break.
+    fn valid_run_forward_chunk(&self, start: usize) -> String {
+        let mut text = String::new();
+        let mut pos = start;
+        while text.len() < Self::GRAPHEME_CHUNK_BYTES {
+            match decode_unit_at(&self.bytes, pos) {
+                Some((end, DecodedUnit::Char(ch))) if !ch.is_control() => {
+                    text.push(ch);
+                    pos = end;
+                }
+                _ => {
+                    text.push('\0');
+                    break;
+                }
+            }
+        }
+        text
+    }
+
+    /// A small valid UTF-8 chunk of the non-control run ending at `end`.
+    /// Coordinates are byte offsets plus one, leaving room for a synthetic
+    /// control before a run that starts at byte zero.
+    fn valid_run_backward_chunk(&self, end: usize) -> (String, usize) {
+        let mut chars = Vec::new();
+        let mut pos = end;
+        let mut total = 0_usize;
+        let mut at_run_start = false;
+        while total < Self::GRAPHEME_CHUNK_BYTES {
+            let Some((start, _)) = self.decoded_prev_char_backward(pos) else {
+                at_run_start = true;
+                break;
+            };
+            match decode_unit_at(&self.bytes, start) {
+                Some((unit_end, DecodedUnit::Char(ch))) if unit_end == pos && !ch.is_control() => {
+                    chars.push(ch);
+                    total += unit_end - start;
+                    pos = start;
+                }
+                _ => {
+                    at_run_start = true;
+                    break;
+                }
+            }
+        }
+        chars.reverse();
+        let mut text = String::with_capacity(total + usize::from(at_run_start));
+        let chunk_start = if at_run_start {
+            text.push('\0');
+            pos
+        } else {
+            pos + 1
+        };
+        text.extend(chars);
+        (text, chunk_start)
+    }
+
+    /// End of the extended grapheme containing the non-control scalar that
+    /// starts at `scalar_start`, using local chunks of its valid UTF-8 run.
+    fn next_non_control_grapheme_boundary(&self, scalar_start: usize) -> usize {
+        let mut cursor = GraphemeCursor::new(scalar_start + 1, usize::MAX, true);
+        let mut chunk_buf_start = scalar_start;
+        loop {
+            let chunk = self.valid_run_forward_chunk(chunk_buf_start);
+            let chunk_start = chunk_buf_start + 1;
+            match cursor.next_boundary(&chunk, chunk_start) {
+                Ok(Some(end)) => return end - 1,
+                Ok(None) | Err(GraphemeIncomplete::InvalidOffset) => return self.bytes.len(),
+                Err(GraphemeIncomplete::NextChunk) => {
+                    chunk_buf_start = cursor.cur_cursor().saturating_sub(1);
+                }
+                Err(GraphemeIncomplete::PreContext(requested)) => {
+                    let (context, context_start) =
+                        self.valid_run_backward_chunk(requested.saturating_sub(1));
+                    cursor.provide_context(&context, context_start);
+                }
+                Err(GraphemeIncomplete::PrevChunk) => return self.bytes.len(),
+            }
+        }
+    }
+
+    /// Start of the extended grapheme containing the non-control scalar that
+    /// ends at `scalar_end`, using local chunks of its valid UTF-8 run.
+    fn prev_non_control_grapheme_boundary(&self, scalar_end: usize) -> usize {
+        let mut cursor = GraphemeCursor::new(scalar_end + 1, usize::MAX, true);
+        loop {
+            let end_coord = cursor.cur_cursor();
+            if end_coord == 0 {
+                return 0;
+            }
+            let (chunk, chunk_start) = self.valid_run_backward_chunk(end_coord - 1);
+            match cursor.prev_boundary(&chunk, chunk_start) {
+                Ok(Some(start)) => return start.saturating_sub(1),
+                Ok(None) | Err(GraphemeIncomplete::InvalidOffset) => return 0,
+                Err(GraphemeIncomplete::PrevChunk) => continue,
+                Err(GraphemeIncomplete::PreContext(requested)) => {
+                    let (context, context_start) =
+                        self.valid_run_backward_chunk(requested.saturating_sub(1));
+                    cursor.provide_context(&context, context_start);
+                }
+                Err(GraphemeIncomplete::NextChunk) => return 0,
+            }
+        }
+    }
+
     fn next_grapheme_boundary(&self, idx: usize) -> usize {
         let idx = self.clamp_boundary(idx);
         if idx >= self.bytes.len() {
@@ -814,9 +935,14 @@ impl LineBuffer {
         {
             return idx + 1;
         }
-        self.grapheme_boundaries()
-            .find(|&end| end > idx)
-            .unwrap_or(self.bytes.len())
+        let Some((start, end, unit)) = self.decoded_unit_containing(idx) else {
+            return self.bytes.len();
+        };
+        match unit {
+            DecodedUnit::Raw(_) => end,
+            DecodedUnit::Char(ch) if ch.is_control() => end,
+            DecodedUnit::Char(_) => self.next_non_control_grapheme_boundary(start),
+        }
     }
 
     fn next_grapheme_boundary_checked(&self, idx: usize) -> Option<usize> {
@@ -840,9 +966,12 @@ impl LineBuffer {
         // Byte commands can leave point inside a scalar. Step from the last
         // complete decoded unit in that case.
         let (previous, _) = self.decoded_prev_char_backward(idx)?;
-        self.grapheme_boundaries()
-            .take_while(|&start| start <= previous)
-            .last()
+        match decode_unit_at(&self.bytes, previous) {
+            Some((end, DecodedUnit::Char(ch))) if !ch.is_control() => {
+                Some(self.prev_non_control_grapheme_boundary(end))
+            }
+            _ => Some(previous),
+        }
     }
 
     /// If the point lies inside the final grapheme, move it to that

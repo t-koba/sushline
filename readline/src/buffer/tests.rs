@@ -674,6 +674,10 @@ fn editing_boundaries_follow_rendered_graphemes() {
         ("🇯🇵🇺🇸x".as_bytes(), &[0, 8, 16, 17]),
         ("e\u{301}x".as_bytes(), &[0, 3, 4]),
         ("👨‍👩‍👧‍👦x".as_bytes(), &[0, 25, 26]),
+        ("a\u{600}\u{600}b".as_bytes(), &[0, 1, 6]),
+        ("🇦🇧🇨".as_bytes(), &[0, 8, 12]),
+        ("👨\u{301}\u{200d}👩x".as_bytes(), &[0, 13, 14]),
+        ("क\u{94d}क".as_bytes(), &[0, 9]),
         (b"a\xff\xcce\xcc\x81", &[0, 1, 2, 3, 6]),
         (b"\xe0\x80\x80", &[0, 1, 2, 3]),
     ];
@@ -705,4 +709,81 @@ fn editing_boundaries_follow_rendered_graphemes() {
             );
         }
     }
+}
+
+#[test]
+fn long_grapheme_sequences_move_symmetrically_across_chunks() {
+    let mark_run = format!("a{}b", "\u{301}".repeat(100));
+    let precends = "\u{600}".repeat(50);
+    let ri = "🇦".repeat(40);
+    let zwj = "👩‍🔬".repeat(12);
+    let japanese = "あ".repeat(100);
+    let ri_bounds: Vec<_> = (0..=20).map(|pair| pair * 8).collect();
+    let zwj_bounds: Vec<_> = (0..=12).map(|cluster| cluster * 11).collect();
+    let japanese_bounds: Vec<_> = (0..=100).map(|scalar| scalar * 3).collect();
+    let cases: Vec<(&[u8], Vec<usize>)> = vec![
+        (mark_run.as_bytes(), vec![0, 201, 202]),
+        (precends.as_bytes(), vec![0, 100]),
+        (ri.as_bytes(), ri_bounds),
+        (zwj.as_bytes(), zwj_bounds),
+        (japanese.as_bytes(), japanese_bounds),
+    ];
+    for (bytes, boundaries) in cases {
+        let mut line = LineBuffer::from_bytes(bytes.to_vec());
+        line.move_beginning();
+        for &end in &boundaries[1..] {
+            assert!(line.move_forward());
+            assert_eq!(line.point(), end, "forward len={}", bytes.len());
+        }
+        assert!(!line.move_forward());
+        for &start in boundaries[..boundaries.len() - 1].iter().rev() {
+            assert!(line.move_backward());
+            assert_eq!(line.point(), start, "backward len={}", bytes.len());
+        }
+        assert!(!line.move_backward());
+    }
+}
+
+#[test]
+fn grapheme_motion_preserves_interior_point_behavior() {
+    type Case = (&'static [u8], usize, Option<usize>, Option<usize>);
+    let cases: &[Case] = &[
+        ("éx".as_bytes(), 1, Some(2), None),
+        ("aéx".as_bytes(), 2, Some(3), Some(0)),
+        ("e\u{301}x".as_bytes(), 1, Some(3), Some(0)),
+        ("👨‍👩‍👧‍👦x".as_bytes(), 2, Some(25), None),
+        ("👨‍👩‍👧‍👦x".as_bytes(), 4, Some(25), Some(0)),
+        (b"a\xff\xcce\xcc\x81", 4, Some(6), Some(3)),
+    ];
+    for &(bytes, point, next, previous) in cases {
+        let line = LineBuffer::from_bytes(bytes.to_vec());
+        assert_eq!(
+            line.next_boundary(point),
+            next,
+            "next bytes={bytes:?} point={point}"
+        );
+        assert_eq!(
+            line.prev_grapheme_boundary_checked(point),
+            previous,
+            "prev bytes={bytes:?} point={point}"
+        );
+    }
+}
+
+#[test]
+fn grapheme_motion_does_not_scan_long_japanese_prefix() {
+    let line = "あ".repeat(50_000);
+    let mut buffer = LineBuffer::from(line.as_str());
+    let start = std::time::Instant::now();
+    for _ in 0..500 {
+        assert!(buffer.move_backward());
+    }
+    for _ in 0..500 {
+        assert!(buffer.move_forward());
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed.as_millis() < 200,
+        "grapheme motion over a long prefix took {elapsed:?}"
+    );
 }

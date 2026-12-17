@@ -96,6 +96,7 @@ PRIMARY_PAIRED_MEASUREMENTS = frozenset(
         "Measure filename entry-rewrite classification against the pinned release",
         "Measure meta-key mode against the pinned release",
         "Measure meta-key gates against the pinned release",
+        "Measure pinned History tokenize and argument fixtures",
     }
 )
 PRIMARY_PIN_VALIDATION_PROBE = "Measure the pinned release's full-file NUL, blank-line, and CRLF rules"
@@ -260,13 +261,15 @@ def check_routes(text):
         elif name == "oracle":
             # Count the refresh surface; keep only paired product probes and the
             # pinned-library identity probe on the routine path.
-            require(sum(step.get("if") == REFRESH_IF for step in steps) == 111,
-                    "Expected 111 explicit-refresh primary measurement/probe steps")
+            require(sum(step.get("if") == REFRESH_IF for step in steps) == 110,
+                    "Expected 110 explicit-refresh primary measurement/probe steps")
             require(sum(step.get("if") == REFRESH_ALWAYS for step in steps) == 37,
                     "Primary report collection and uploads must run only after refresh")
             for title, condition in (
                 ("Install the pinned Readline release", None),
                 ("Install the pinned bash oracle host", None),
+                ("Measure pinned History tokenize and argument fixtures", None),
+                ("Compare pinned History tokenize report with Rust word selection", None),
                 ("Measure double-quoted quick substitution against pinned History", REFRESH_IF),
                 ("Measure no-LF History truncation against the pinned release", REFRESH_IF),
                 ("Compare multiline History blank-line imports with exact p6", REFRESH_IF),
@@ -306,6 +309,9 @@ def check_routes(text):
                                 if step.get("if") in (REFRESH_IF, REFRESH_ALWAYS))
             require(positions["Run the oracle suite"] < first_refresh,
                     "Run the product suite before optional measurements")
+            require(positions["Measure pinned History tokenize and argument fixtures"]
+                    < positions["Compare pinned History tokenize report with Rust word selection"],
+                    "History tokenize measurement must precede its Rust differential")
             no_lf_name = "Upload no-LF History truncation measurement"
             no_lf_step = required_step(steps, no_lf_name)
             no_lf_block = next(block for block, step in zip(blocks, steps)
@@ -486,11 +492,17 @@ def route_self_test(text):
         ("    tags:\n      - '**'\n", "", "triggers"),
         ("        default: false", "        default: true", "triggers"),
         ("  oracle:\n", "  oracle:\n    if: " + REFRESH_IF + "\n", "job route"),
-        ("        if: " + REFRESH_IF + "\n", "", "111 explicit-refresh"),
+        ("        if: " + REFRESH_IF + "\n", "", "110 explicit-refresh"),
         ("        if: " + REFRESH_IF, "        if: ${{ inputs.refresh_upstream_measurements }}",
          "step route"),
+        ("      - name: Measure pinned History tokenize and argument fixtures\n"
+         "        run: bash .github/scripts/history-tokenize.sh primary\n",
+         "      - name: Measure pinned History tokenize and argument fixtures\n"
+         "        if: " + REFRESH_IF + "\n"
+         "        run: bash .github/scripts/history-tokenize.sh primary\n",
+         "Expected 110 explicit-refresh primary measurement/probe steps"),
         ("      - name: Run the oracle suite\n",
-         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "111 explicit-refresh"),
+         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "110 explicit-refresh"),
         ("      - name: Install the pinned Readline release\n",
          "      - name: Install the pinned Readline release\n        if: always()\n", "evidence route"),
         ("      - name: Upload no-LF History truncation measurement\n",
@@ -500,7 +512,7 @@ def route_self_test(text):
          "          path: /tmp/history_truncate_primary.out\n",
          "required no-LF History report artifact"),
         ('if [ "' + REFRESH_IF + '" = true ]; then', 'if true; then', "raw-probe"),
-        ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "111 explicit-refresh"),
+        ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "110 explicit-refresh"),
         ("\n    if: " + REFRESH_IF + "\n", "\n", "job route"),
         ("    needs: oracle", "    needs: check", "job dependency"),
         ("        run: bash .github/scripts/history-search-offset.sh replica nul-query\n",

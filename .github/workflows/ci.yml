@@ -1598,8 +1598,8 @@ jobs:
             grep -qx 'entry_0=alpha' /tmp/history_timestamp_nul.out
             grep -qx 'entry_1=beta' /tmp/history_timestamp_nul.out
           fi
+      # This report feeds the paired Rust word-selection differential below.
       - name: Measure pinned History tokenize and argument fixtures
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}
         run: bash .github/scripts/history-tokenize.sh primary
       - name: Compare pinned History tokenize report with Rust word selection
         run: |

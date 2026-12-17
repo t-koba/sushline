@@ -496,7 +496,7 @@ fn bash_and_sushline_match_combining_and_ambiguous_width_cursor_steps() {
 }
 
 #[test]
-fn bash_and_sushline_match_airplane_variation_selector_cursor_steps() {
+fn bash_and_sushline_measure_airplane_variation_selector_cursor_steps_differently() {
     if !c_utf8_locale_available() {
         return;
     }
@@ -504,22 +504,31 @@ fn bash_and_sushline_match_airplane_variation_selector_cursor_steps() {
     let steps = vec![
         glyph.as_bytes().to_vec(),
         vec![0x01], // C-a: move to the line start
-        vec![0x06], // C-f: after U+2708
-        vec![0x06], // C-f: after U+FE0F
+        vec![0x06], // C-f: move over the base-plus-selector grapheme
+        vec![0x06], // C-f again at the end
     ];
     let bash = checkpoints_with_locale(true, 80, "P>", &steps, "C.UTF-8");
     let sushline = checkpoints_with_locale(false, 80, "P>", &steps, "C.UTF-8");
-    let expected = vec![
+    let bash_expected = vec![
         (format!("P>{glyph}"), 3),
         (format!("P>{glyph}"), 2),
         (format!("P>{glyph}"), 3),
         (format!("P>{glyph}"), 3),
     ];
-    assert_eq!(bash, expected, "GNU Bash 5.3 / Readline 8.3");
-    assert_eq!(sushline, expected, "Sushline");
+    let sushline_expected = vec![
+        (format!("P>{glyph}"), 4),
+        (format!("P>{glyph}"), 2),
+        (format!("P>{glyph}"), 4),
+        (format!("P>{glyph}"), 4),
+    ];
+    assert_eq!(bash, bash_expected, "GNU Bash 5.3 / Readline 8.3");
+    assert_eq!(
+        sushline, sushline_expected,
+        "Sushline measures the emoji-presentation grapheme as two cells"
+    );
 
-    // Inserting X after one C-f proves the motion crossed U+FE0F, whose zero
-    // cell width leaves the screen cursor unchanged.
+    // Inserting X after one C-f proves the motion crossed the full grapheme,
+    // including U+FE0F, even though GNU and Sushline assign it different widths.
     let mut keys = glyph.as_bytes().to_vec();
     keys.extend_from_slice(&[0x01, 0x06]); // C-a, C-f
     keys.extend_from_slice(b"X\r");

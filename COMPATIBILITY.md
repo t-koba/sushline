@@ -953,8 +953,10 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   Unicode grapheme clusters as units, including joined emoji, flags, keycaps,
   and variation-selector sequences; scalar boundaries inside a cluster share
   its trailing cell. Byte-oriented and non-UTF-8 rendering retain byte-split
-  geometry. This is not a claim of parity with every terminal's Unicode-width
-  policy. The PTY fixtures check a clean prompt tail
+  geometry. For example, pinned GNU Readline reports `✈️` as one display
+  cell, while Sushline counts its emoji-presentation grapheme as two. This is
+  not a claim of parity with every terminal's Unicode-width policy. The PTY
+  fixtures check a clean prompt tail
   and accepted input after a specific unterminated-output prelude (GNU patch
   004), and accepted input for a specific long wrapped prompt that previously
   aborted GNU (patch 005). A separate fixture checks one wrapped prompt with

@@ -24,4 +24,4 @@
 
 ## Compatibility guide
 
-- The compatibility overview now summarizes supported behavior and links to focused evidence; the GNU-to-Rust API map and intentional differences remain available in `COMPATIBILITY.md`.
+- The compatibility guide now clarifies that the built-in terminal does not enable a meta-key mode, while custom backends may implement one; its GNU-to-Rust API map and intentional differences remain in `COMPATIBILITY.md`.

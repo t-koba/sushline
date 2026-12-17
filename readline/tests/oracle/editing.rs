@@ -10744,35 +10744,57 @@ fn bash_and_sushline_vi_invalid_tail_word_motion_bells() {
         "set output-meta on\n",
         "set convert-meta off\n"
     );
-    let env = [("LC_ALL", "C.UTF-8")];
-    for (tail, motion, expected) in [
-        (0x80u8, b'w', b"aX\x80"),
-        (0x80u8, b'W', b"aX\x80"),
-        (0xbfu8, b'w', b"aX\xbf"),
-        (0xbfu8, b'W', b"aX\xbf"),
-        (0xc3u8, b'w', b"aX\xc3"),
-        (0xc3u8, b'W', b"aX\xc3"),
+    let home_dir = tempfile::tempdir().expect("temporary HOME");
+    let home_path = home_dir.path().to_string_lossy().into_owned();
+    let env = [("LC_ALL", "C.UTF-8"), ("HOME", home_path.as_str())];
+    let mut cases = Vec::with_capacity(9);
+    for (context, tail, motion, expected) in [
+        ("continuation_80_w", 0x80u8, b'w', b"aX\x80".as_slice()),
+        ("continuation_80_big_w", 0x80u8, b'W', b"aX\x80".as_slice()),
+        ("continuation_bf_w", 0xbfu8, b'w', b"aX\xbf".as_slice()),
+        ("continuation_bf_big_w", 0xbfu8, b'W', b"aX\xbf".as_slice()),
+        ("lead_c3_w", 0xc3u8, b'w', b"aX\xc3".as_slice()),
+        ("lead_c3_big_w", 0xc3u8, b'W', b"aX\xc3".as_slice()),
     ] {
         let mut keys = b"a".to_vec();
         keys.push(tail);
         keys.extend_from_slice(&[0x1b, motion, b'i', b'X', b'\r']);
-        assert_bytewise_editing_bytes(
-            &format!("tail={tail:02x}, motion={}", motion as char),
-            &keys,
+        cases.push(BatchedEditingCase {
+            context,
+            keys,
             expected,
+            expected_bells: 1,
+        });
+    }
+    for (context, keys, expected, expected_bells) in [
+        (
+            "multibyte_word_motion",
+            "aé\u{1b}wiX\r".as_bytes(),
+            b"aX\xc3\xa9".as_slice(),
+            0,
+        ),
+        (
+            "ascii_word_motion_bell",
+            "abc\u{1b}wiX\r".as_bytes(),
+            b"abXc".as_slice(),
             1,
-            rc,
-            &env,
-        );
+        ),
+        (
+            "multibyte_word_motion_from_start",
+            "aé\u{1b}0wiX\r".as_bytes(),
+            b"aX\xc3\xa9".as_slice(),
+            0,
+        ),
+    ] {
+        cases.push(BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected,
+            expected_bells,
+        });
     }
-    let cases: [(&str, &[u8], usize); 3] = [
-        ("aé\u{1b}wiX\r", b"aX\xc3\xa9", 0),
-        ("abc\u{1b}wiX\r", b"abXc", 1),
-        ("aé\u{1b}0wiX\r", b"aX\xc3\xa9", 0),
-    ];
-    for (keys, expected, bells) in cases {
-        assert_bytewise_editing_bytes("{keys:?}", keys.as_bytes(), expected, bells, rc, &env);
-    }
+
+    assert_batched_editing_cases(std::path::Path::new("/"), rc, &env, &cases);
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for repeated zero-width change dot replay.

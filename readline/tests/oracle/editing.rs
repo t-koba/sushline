@@ -6586,7 +6586,7 @@ fn bash_and_sushline_keep_negative_sign_after_bare_minus() {
     // A bare minus after a sign-only argument is not a second sign on GNU:
     // the argument stays negative and the following self-insert is dropped.
     // Meta-prefixed minuses still toggle the sign.
-    for (desc, keys, expected) in [
+    let cases = [
         ("meta minus then bare minus", b"\x1b--X\r".as_slice(), ""),
         (
             "meta minus then two bare minuses",
@@ -6605,23 +6605,23 @@ fn bash_and_sushline_keep_negative_sign_after_bare_minus() {
             b"\x0f-\x1b-X\r".as_slice(),
             "X",
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{editor} {desc}: {output}"
-            );
-            assert_eq!(bell_count(output), 0, "{editor} {desc}: {output}");
-        }
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(0),
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases(&cwd, inputrc, &[], &batched);
 }
 
 #[test]
 fn bash_and_sushline_read_consecutive_bytes_for_negative_quoted_insert() {
-    for (desc, keys, expected) in [
+    let cases = [
         (
             "minus meta one",
             b"\x1b-\x1b1\x16abcdefghijk\r".as_slice(),
@@ -6642,22 +6642,18 @@ fn bash_and_sushline_read_consecutive_bytes_for_negative_quoted_insert() {
             b"\x1b2\x16abc\r".as_slice(),
             Some("aabc"),
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, "");
-        let sushline = run_sushline_harness_with_inputrc(keys, "");
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                expected,
-                "{editor} {desc}: {output}"
-            );
-        }
-        println!(
-            "{desc}: bash bells={} sush bells={}",
-            bell_count(&bash),
-            bell_count(&sushline)
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.expect("accepted line pinned").as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases_unpinned_bells(&cwd, "", &[], &batched);
 }
 
 #[cfg(unix)]

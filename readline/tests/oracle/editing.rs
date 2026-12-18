@@ -4237,18 +4237,21 @@ fn bash_readline_and_sushline_unix_filename_rubout_numeric_arguments_match_bash_
         ("explicit_zero", b"\x1b0", "one/ three fourtwoX"),
         ("negative_one", b"\x1b-1", "one/ three fourtwoX"),
     ];
-    for (name, argument, expected) in cases {
-        let mut keys = prefix.to_vec();
-        keys.extend_from_slice(argument);
-        keys.extend_from_slice(b"\x0f\x05\x19X\r");
-        let bash = run_bash_readline_with_bindings(&keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-        let expected = Some((*expected).to_string());
-        assert_eq!(accepted_line(&bash), expected, "{name}: Bash");
-        assert_eq!(accepted_line(&sushline), expected, "{name}: Sushline");
-        assert_eq!(bell_count(&bash), 0, "{name}: Bash");
-        assert_eq!(bell_count(&sushline), 0, "{name}: Sushline");
-    }
+    let batched = cases
+        .iter()
+        .map(|(name, argument, expected)| {
+            let mut keys = prefix.to_vec();
+            keys.extend_from_slice(argument);
+            keys.extend_from_slice(b"\x0f\x05\x19X\r");
+            BatchedEditingCase {
+                context: name,
+                keys,
+                expected: expected.as_bytes(),
+                expected_bells: Some(0),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -4346,24 +4349,16 @@ fn bash_readline_and_sushline_accept_same_vi_counted_replace() {
         ("failed_uncounted_then_undo", b"\x1brXu\r", "", 1),
         ("undo", b"abcdef\x1b03rXu\r", "abcdef", 0),
     ];
-    for (name, keys, expected_line, expected_bells) in cases {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        let expected_line = Some((*expected_line).to_string());
-
-        assert_eq!(accepted_line(&bash), expected_line, "{name}: Bash: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            expected_line,
-            "{name}: Sushline: {sushline}"
-        );
-        assert_eq!(bell_count(&bash), *expected_bells, "{name}: Bash: {bash}");
-        assert_eq!(
-            bell_count(&sushline),
-            *expected_bells,
-            "{name}: Sushline: {sushline}"
-        );
-    }
+    let batched = cases
+        .iter()
+        .map(|(name, keys, expected, bells)| BatchedEditingCase {
+            context: name,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(*bells),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -4372,7 +4367,7 @@ fn bash_and_sushline_vi_replace_whole_multibyte_character() {
     // replaces whole characters in the line, even when the PTY delivers the
     // replacement bytes one at a time. These pin only the measured forms.
     let inputrc = "set editing-mode vi";
-    for (desc, keys, expected, bells) in [
+    let cases = [
         ("single", "abc\x1b0rあ\r", "あbc", 0),
         ("counted_two", "abc\x1b02rあ\r", "ああc", 0),
         ("at_eol", "abc\x1b$rあ\r", "abあ", 0),
@@ -4381,15 +4376,22 @@ fn bash_and_sushline_vi_replace_whole_multibyte_character() {
         ("four_byte", "abc\x1b0r𝄞\r", "𝄞bc", 0),
         ("mixed_width", "aéllo\x1b0r日\r", "日éllo", 0),
         ("ascii_replacement", "aéllo\x1b0rX\r", "Xéllo", 0),
-    ] {
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        let expected = Some(expected.to_string());
-        assert_eq!(accepted_line(&bash), expected, "{desc}: {bash}");
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(accepted_line(&sushline), expected, "{desc}: {sushline}");
-        assert_eq!(bell_count(&sushline), bells, "{desc}: {sushline}");
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(desc, keys, expected, bells)| BatchedEditingCase {
+            context: desc,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(*bells),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        inputrc,
+        &[("LC_ALL", "C.UTF-8")],
+        &batched,
+    );
 }
 
 /// Paired Bash 5.3 PTY cases for GNU numeric counts on vi `s`.

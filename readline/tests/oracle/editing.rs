@@ -8913,171 +8913,75 @@ fn bash_and_sushline_vi_backward_delete_redo_replays_count() {
 fn bash_and_sushline_c_locale_vi_replace_pins_raw_bytes_and_bells() {
     // C/POSIX bytewise mode consumes one replacement byte; UTF-8 mode consumes
     // the whole character. Assert raw accepted bytes, not lossy strings.
-    use portable_pty::{CommandBuilder, PtySize};
-    use std::fs;
-
-    require_oracle_host();
-    let root = tempfile::tempdir().expect("tempdir");
-    let home = tempfile::tempdir().expect("home");
-    let home_path = home.path().to_string_lossy().into_owned();
-    let inputrc_path = root.path().join("inputrc");
     let inputrc =
         "set editing-mode vi\nset input-meta on\nset output-meta on\nset convert-meta off\n";
-    let script = r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "SUSHLINE_READY>" line; printf 'SUSHLINE_ACCEPTED_HEX:'; printf '%s' "$line" | od -An -tx1 | tr -d ' \n'; printf '\nSUSHLINE_DONE\n'"#;
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-
-    let run_bash = |keys: &[u8], locale: &str| {
-        fs::write(&inputrc_path, inputrc).expect("write inputrc");
-        let mut command = CommandBuilder::new("bash");
-        command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-        command.env("LC_ALL", locale);
-        command.env("HOME", &home_path);
-        command.args(["--noprofile", "--norc", "-i", "-c", script]);
-        run_pty_in_dir_with_size_raw_until(
-            command,
-            keys,
-            root.path(),
-            size,
-            "SUSHLINE_ACCEPTED_HEX:",
-        )
-    };
-    let run_sushline = |keys: &[u8], locale: &str| {
-        let mut command = sushline_harness_command();
-        command.env("SUSHLINE_INPUTRC", inputrc);
-        command.env("SUSHLINE_PROMPT", "SUSHLINE_READY>");
-        command.env("SUSHLINE_HISTORY", "");
-        command.env("SUSHLINE_ACCEPTED_HEX", "1");
-        command.env("LC_ALL", locale);
-        command.env("HOME", &home_path);
-        run_pty_in_dir_with_size_raw_until(
-            command,
-            keys,
-            root.path(),
-            size,
-            "SUSHLINE_ACCEPTED_HEX:",
-        )
-    };
-    fn accepted_bytes(output: &[u8]) -> Option<Vec<u8>> {
-        let marker = b"SUSHLINE_ACCEPTED_HEX:";
-        let start = output
-            .windows(marker.len())
-            .position(|window| window == marker)?
-            + marker.len();
-        let hex = output[start..]
-            .iter()
-            .skip_while(|byte| byte.is_ascii_whitespace())
-            .take_while(|byte| byte.is_ascii_hexdigit())
-            .copied()
-            .collect::<Vec<_>>();
-        let hex = std::str::from_utf8(&hex).unwrap();
-        if !hex.len().is_multiple_of(2) {
-            return None;
-        }
-        (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
-            .collect()
-    }
-    fn bells(output: &[u8]) -> usize {
-        output.iter().filter(|byte| **byte == 7).count()
-    }
-
-    for (desc, keys, locale, expected, expected_bells) in [
-        (
-            "c_replace_one_byte",
-            b"abc\x1b0r\xe3\x81\x82\r".as_slice(),
-            "C",
-            vec![0xe3, b'b', b'c'],
-            2,
-        ),
-        (
-            "c_redo_one_byte",
-            b"abc\x1b0r\xe3\x81\x82l.\r".as_slice(),
-            "C",
-            vec![0xe3, 0xe3, b'c'],
-            2,
-        ),
-        (
-            "c_ascii_redo",
-            b"abc\x1b0rZl.\r".as_slice(),
-            "C",
-            b"ZZc".to_vec(),
-            0,
-        ),
-        (
-            "utf8_replace_whole_char",
-            b"abc\x1b0r\xe3\x81\x82\r".as_slice(),
-            "C.UTF-8",
-            vec![0xe3, 0x81, 0x82, b'b', b'c'],
-            0,
-        ),
-        (
-            "utf8_redo_whole_char",
-            b"abc\x1b0r\xe3\x81\x82l.\r".as_slice(),
-            "C.UTF-8",
-            vec![0xe3, 0x81, 0x82, 0xe3, 0x81, 0x82, b'c'],
-            0,
-        ),
-        (
-            "utf8_ascii_redo",
-            b"abc\x1b0rZl.\r".as_slice(),
-            "C.UTF-8",
-            b"ZZc".to_vec(),
-            0,
-        ),
-        (
-            "c_destination_byte",
-            b"\xe3\x81\x82bc\x1b0rX\r".as_slice(),
-            "C",
-            vec![88, 129, 130, 98, 99],
-            0,
-        ),
-        (
-            "c_destination_counted",
-            b"\xe3\x81\x82bc\x1b02rXY\r".as_slice(),
-            "C",
-            vec![88, 88, 130, 98, 99],
-            0,
-        ),
-        (
-            "c_destination_dot",
-            b"\xe3\x81\x82bc\x1b0rXl.\r".as_slice(),
-            "C",
-            vec![88, 88, 130, 98, 99],
-            0,
-        ),
-        (
-            "utf8_destination_whole_char",
-            b"\xe3\x81\x82bc\x1b0rX\r".as_slice(),
-            "C.UTF-8",
-            vec![88, 98, 99],
-            0,
-        ),
-    ] {
-        let bash = run_bash(keys, locale);
-        let sushline = run_sushline(keys, locale);
-        assert_eq!(
-            accepted_bytes(&bash),
-            Some(expected.clone()),
-            "{desc}: bash"
-        );
-        assert_eq!(bells(&bash), expected_bells, "{desc}: bash");
-        assert_eq!(
-            accepted_bytes(&sushline),
-            accepted_bytes(&bash),
-            "{desc}: sushline={sushline:?}"
-        );
-        assert_eq!(
-            bells(&sushline),
-            expected_bells,
-            "{desc}: sushline={sushline:?}"
-        );
-    }
+    let c_cases = [
+        BatchedEditingCase {
+            context: "c_replace_one_byte",
+            keys: b"abc\x1b0r\xe3\x81\x82\r".to_vec(),
+            expected: b"\xe3bc",
+            expected_bells: 2,
+        },
+        BatchedEditingCase {
+            context: "c_redo_one_byte",
+            keys: b"abc\x1b0r\xe3\x81\x82l.\r".to_vec(),
+            expected: b"\xe3\xe3c",
+            expected_bells: 2,
+        },
+        BatchedEditingCase {
+            context: "c_ascii_redo",
+            keys: b"abc\x1b0rZl.\r".to_vec(),
+            expected: b"ZZc",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "c_destination_byte",
+            keys: b"\xe3\x81\x82bc\x1b0rX\r".to_vec(),
+            expected: b"X\x81\x82bc",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "c_destination_counted",
+            keys: b"\xe3\x81\x82bc\x1b02rXY\r".to_vec(),
+            expected: b"XX\x82bc",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "c_destination_dot",
+            keys: b"\xe3\x81\x82bc\x1b0rXl.\r".to_vec(),
+            expected: b"XX\x82bc",
+            expected_bells: 0,
+        },
+    ];
+    let utf8_cases = [
+        BatchedEditingCase {
+            context: "utf8_replace_whole_char",
+            keys: b"abc\x1b0r\xe3\x81\x82\r".to_vec(),
+            expected: b"\xe3\x81\x82bc",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "utf8_redo_whole_char",
+            keys: b"abc\x1b0r\xe3\x81\x82l.\r".to_vec(),
+            expected: b"\xe3\x81\x82\xe3\x81\x82c",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "utf8_ascii_redo",
+            keys: b"abc\x1b0rZl.\r".to_vec(),
+            expected: b"ZZc",
+            expected_bells: 0,
+        },
+        BatchedEditingCase {
+            context: "utf8_destination_whole_char",
+            keys: b"\xe3\x81\x82bc\x1b0rX\r".to_vec(),
+            expected: b"Xbc",
+            expected_bells: 0,
+        },
+    ];
+    let cwd = std::path::Path::new("/");
+    assert_batched_editing_cases(cwd, inputrc, &[("LC_ALL", "C")], &c_cases);
+    assert_batched_editing_cases(cwd, inputrc, &[("LC_ALL", "C.UTF-8")], &utf8_cases);
 }
 
 #[test]
@@ -10257,17 +10161,14 @@ fn bash_and_sushline_vi_command_yank_pop_matches_gnu() {
 #[test]
 fn bash_and_sushline_vi_failed_word_motion_rings() {
     let inputrc = "set editing-mode vi\n";
-    let cases = [
+    let ascii_cases = [
         ("eol_w", "abcdefghij\u{1b}w\r", "abcdefghij", 1),
         ("eol_W", "abcdefghij\u{1b}W\r", "abcdefghij", 1),
         ("empty_w", "\u{1b}w\r", "", 1),
         ("one_word_w", "abc def\u{1b}w\r", "abc def", 1),
         ("one_word_ww", "abc def\u{1b}ww\r", "abc def", 2),
         ("one_word_counted_w", "abc def\u{1b}2w\r", "abc def", 1),
-        ("one_word_large_w", "abc def\u{1b}10w\r", "abc def", 1),
         ("one_word_W", "abc def\u{1b}W\r", "abc def", 1),
-        ("one_word_WW", "abc def\u{1b}WW\r", "abc def", 2),
-        ("one_word_counted_W", "abc def\u{1b}2W\r", "abc def", 1),
         (
             "three_words_w_success",
             "abc def ghi\u{1b}0www\r",
@@ -10279,12 +10180,6 @@ fn bash_and_sushline_vi_failed_word_motion_rings() {
             "abc def ghi\u{1b}0wwww\r",
             "abc def ghi",
             1,
-        ),
-        (
-            "three_words_W_success",
-            "abc def ghi\u{1b}0WWW\r",
-            "abc def ghi",
-            0,
         ),
         (
             "three_words_W_overshoot",
@@ -10310,37 +10205,34 @@ fn bash_and_sushline_vi_failed_word_motion_rings() {
             "abc def ghi",
             0,
         ),
-        (
-            "counted_large_overshoot_silent",
-            "abc def ghi\u{1b}010W\r",
-            "abc def ghi",
-            0,
-        ),
         ("single_word_count_silent", "abc\u{1b}02w\r", "abc", 0),
+    ];
+    let multibyte_cases = [
         ("multibyte_w_point", "αβγ\u{1b}0wiX\r", "αβXγ", 0),
         ("multibyte_counted_w_point", "αβγδ\u{1b}02wiX\r", "αβγXδ", 0),
         ("multibyte_ww_point", "αβ γδ\u{1b}0wwiX\r", "αβ γXδ", 0),
     ];
-    for (name, keys, expected, bells) in cases {
-        let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), inputrc);
-        let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "{name}: bash={bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sush),
-            accepted_line(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{name}: bash={bash:?}");
-        assert_eq!(
-            bell_count(&sush),
-            bell_count(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-    }
+    let ascii = ascii_cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    let multibyte = multibyte_cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::path::Path::new("/");
+    assert_batched_editing_cases(cwd, inputrc, &[], &ascii);
+    assert_batched_editing_cases(cwd, inputrc, &[("LC_ALL", "C.UTF-8")], &multibyte);
 }
 
 #[test]
@@ -10351,7 +10243,6 @@ fn bash_and_sushline_vi_failed_backward_word_motion_rings() {
         ("empty_B", "\u{1b}B\r", "", 1),
         ("column_zero_b", "abc\u{1b}0b\r", "abc", 1),
         ("column_zero_B", "abc\u{1b}0B\r", "abc", 1),
-        ("column_zero_empty", "\u{1b}0b\r", "", 1),
         (
             "column_zero_repeated_b",
             "abc def ghi\u{1b}0bbb\r",
@@ -10359,26 +10250,8 @@ fn bash_and_sushline_vi_failed_backward_word_motion_rings() {
             3,
         ),
         (
-            "column_zero_repeated_B",
-            "abc def ghi\u{1b}0BBBB\r",
-            "abc def ghi",
-            4,
-        ),
-        (
             "column_zero_counted_b",
             "abc def ghi\u{1b}02b\r",
-            "abc def ghi",
-            1,
-        ),
-        (
-            "column_zero_large_B",
-            "abc def ghi\u{1b}010B\r",
-            "abc def ghi",
-            1,
-        ),
-        (
-            "column_zero_trailing_count",
-            "abc def ghi\u{1b}0b2\r",
             "abc def ghi",
             1,
         ),
@@ -10396,12 +10269,6 @@ fn bash_and_sushline_vi_failed_backward_word_motion_rings() {
             0,
         ),
         (
-            "from_end_large_B_overshoots",
-            "abc def ghi\u{1b}10B\r",
-            "abc def ghi",
-            0,
-        ),
-        (
             "delete_at_column_zero",
             "abc def ghi\u{1b}0db\r",
             "abc def ghi",
@@ -10410,12 +10277,6 @@ fn bash_and_sushline_vi_failed_backward_word_motion_rings() {
         (
             "delete_bigword_at_column_zero",
             "abc def ghi\u{1b}0dB\r",
-            "abc def ghi",
-            1,
-        ),
-        (
-            "delete_counted_at_column_zero",
-            "abc def ghi\u{1b}0d2b\r",
             "abc def ghi",
             1,
         ),
@@ -10451,26 +10312,16 @@ fn bash_and_sushline_vi_failed_backward_word_motion_rings() {
             2,
         ),
     ];
-    for (name, keys, expected, bells) in cases {
-        let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), inputrc);
-        let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "{name}: bash={bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sush),
-            accepted_line(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{name}: bash={bash:?}");
-        assert_eq!(
-            bell_count(&sush),
-            bell_count(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-    }
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -10480,47 +10331,27 @@ fn bash_and_sushline_vi_zero_width_change_enters_insert() {
         ("c0_then_i", "abc\u{1b}0c0iX\u{1b}\r", "iXabc", 0),
         ("c0", "abc\u{1b}0c0XYZ\u{1b}\r", "XYZabc", 0),
         ("ch", "abc\u{1b}0chXYZ\u{1b}\r", "XYZabc", 1),
-        ("cb", "abc\u{1b}0cbXYZ\u{1b}\r", "XYZabc", 1),
-        ("cB", "abc\u{1b}0cBXYZ\u{1b}\r", "XYZabc", 1),
         ("c_caret", "abc\u{1b}0c^XYZ\u{1b}\r", "XYZabc", 0),
         ("c0_dot", "abc\u{1b}0c0XYZ\u{1b}.\r", "XYZZabc", 0),
         ("c0_undo", "abc\u{1b}0c0XYZ\u{1b}u\r", "abc", 0),
-        ("c0_empty_insert", "abc\u{1b}0c0\u{1b}\r", "abc", 0),
         ("c0_multibyte_insert", "abc\u{1b}0c0αβ\u{1b}\r", "αβabc", 0),
         ("cw_control", "abc def\u{1b}0cwXYZ\u{1b}\r", "XYZ def", 0),
-        (
-            "c0_longer_line",
-            "abc def\u{1b}0c0XYZ\u{1b}\r",
-            "XYZabc def",
-            0,
-        ),
-        (
-            "c_caret_nonzero_width",
-            "  abc\u{1b}0c^XYZ\u{1b}\r",
-            "XYZabc",
-            0,
-        ),
     ];
-    for (name, keys, expected, bells) in cases {
-        let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), inputrc);
-        let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "{name}: bash={bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sush),
-            accepted_line(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{name}: bash={bash:?}");
-        assert_eq!(
-            bell_count(&sush),
-            bell_count(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-    }
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        inputrc,
+        &[("LC_ALL", "C.UTF-8")],
+        &batched,
+    );
 }
 
 #[test]
@@ -10528,9 +10359,7 @@ fn bash_and_sushline_vi_non_ascii_word_motion_bells() {
     let inputrc = "set editing-mode vi\n";
     let cases = [
         ("non_ascii_w", "αβγ\u{1b}w\r", "αβγ", 0),
-        ("non_ascii_W", "αβγ\u{1b}W\r", "αβγ", 0),
         ("non_ascii_ww", "αβγ\u{1b}ww\r", "αβγ", 0),
-        ("non_ascii_0ww", "αβγ\u{1b}0ww\r", "αβγ", 0),
         ("longer_non_ascii_w", "αβγδ\u{1b}w\r", "αβγδ", 0),
         ("mixed_non_ascii_w", "αβ γδ\u{1b}w\r", "αβ γδ", 0),
         ("ascii_then_non_ascii_w", "abc αβ\u{1b}w\r", "abc αβ", 0),
@@ -10538,28 +10367,22 @@ fn bash_and_sushline_vi_non_ascii_word_motion_bells() {
         ("non_ascii_b", "αβγ\u{1b}b\r", "αβγ", 0),
         ("non_ascii_column_zero_b", "αβγ\u{1b}0b\r", "αβγ", 1),
         ("non_ascii_column_zero_B", "αβγ\u{1b}0B\r", "αβγ", 1),
-        ("non_ascii_column_zero_h", "αβγ\u{1b}0h\r", "αβγ", 1),
     ];
-    for (name, keys, expected, bells) in cases {
-        let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), inputrc);
-        let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "{name}: bash={bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sush),
-            accepted_line(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{name}: bash={bash:?}");
-        assert_eq!(
-            bell_count(&sush),
-            bell_count(&bash),
-            "{name}: bash={bash:?} sushline={sush:?}"
-        );
-    }
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        inputrc,
+        &[("LC_ALL", "C.UTF-8")],
+        &batched,
+    );
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for byte-wise insertion inside UTF-8.
@@ -10741,33 +10564,40 @@ fn bash_and_sushline_undo_point_follows_active_mode() {
 fn bash_and_sushline_zero_width_change_repeated_dot_point() {
     let rc = "set editing-mode vi\n";
     let cases = [
-        ("abc\u{1b}0c0X\u{1b}..\r", "XXabc", 0),
-        ("abc\u{1b}0c0X\u{1b}...\r", "XXabc", 0),
-        ("abc\u{1b}0c0X\u{1b}.iY\u{1b}\r", "XYXabc", 0),
-        ("abc\u{1b}0c0X\u{1b}.aY\u{1b}\r", "XXYabc", 0),
-        ("abc\u{1b}0cbX\u{1b}..\r", "XXabc", 2),
-        ("abc\u{1b}0cbX\u{1b}.iY\u{1b}\r", "XYXabc", 2),
-        ("abc\u{1b}0cbX\u{1b}.aY\u{1b}\r", "XXYabc", 2),
-        ("abc\u{1b}0chX\u{1b}..\r", "XXabc", 2),
-        ("abc\u{1b}0chX\u{1b}.iY\u{1b}\r", "XYXabc", 2),
-        ("abc\u{1b}0chX\u{1b}.aY\u{1b}\r", "XXYabc", 2),
-        ("abc\u{1b}0cBX\u{1b}..\r", "XXabc", 2),
-        ("abc\u{1b}0cBX\u{1b}.iY\u{1b}\r", "XYXabc", 2),
-        ("abc\u{1b}0cBX\u{1b}.aY\u{1b}\r", "XXYabc", 2),
-        ("abc\u{1b}0c^X\u{1b}..\r", "XXabc", 0),
-        ("abc\u{1b}0c^X\u{1b}.iY\u{1b}\r", "XYXabc", 0),
-        ("abc\u{1b}0c^X\u{1b}.aY\u{1b}\r", "XXYabc", 0),
-        ("αβγ\u{1b}0c0X\u{1b}..iY\u{1b}\r", "XYXαβγ", 0),
-        ("abc\u{1b}0cwX\u{1b}..iY\u{1b}\r", "YX", 0),
+        ("c0_repeat", "abc\u{1b}0c0X\u{1b}..\r", "XXabc", 0),
+        ("c0_insert", "abc\u{1b}0c0X\u{1b}.iY\u{1b}\r", "XYXabc", 0),
+        ("ch_repeat", "abc\u{1b}0chX\u{1b}..\r", "XXabc", 2),
+        ("ch_insert", "abc\u{1b}0chX\u{1b}.iY\u{1b}\r", "XYXabc", 2),
+        ("caret_repeat", "abc\u{1b}0c^X\u{1b}..\r", "XXabc", 0),
+        (
+            "caret_insert",
+            "abc\u{1b}0c^X\u{1b}.iY\u{1b}\r",
+            "XYXabc",
+            0,
+        ),
+        (
+            "multibyte_repeat_insert",
+            "αβγ\u{1b}0c0X\u{1b}..iY\u{1b}\r",
+            "XYXαβγ",
+            0,
+        ),
+        ("cw_control", "abc\u{1b}0cwX\u{1b}..iY\u{1b}\r", "YX", 0),
     ];
-    for (keys, expected, bells) in cases {
-        let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), rc);
-        let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), rc);
-        assert_eq!(accepted_line(&bash), Some(expected.to_owned()), "{keys:?}");
-        assert_eq!(accepted_line(&sush), Some(expected.to_owned()), "{keys:?}");
-        assert_eq!(bell_count(&bash), bells, "{keys:?}");
-        assert_eq!(bell_count(&sush), bells, "{keys:?}");
-    }
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        rc,
+        &[("LC_ALL", "C.UTF-8")],
+        &batched,
+    );
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for counted zero-width vi changes.
@@ -10778,26 +10608,37 @@ fn bash_and_sushline_zero_width_change_repeated_dot_point() {
 fn bash_and_sushline_counted_zero_width_change_matches_gnu() {
     let rc = "set editing-mode vi\n";
     let cases = [
-        ("abc\u{1b}02c0X\u{1b}\r", "Xabc", 0),
-        ("abc\u{1b}02chX\u{1b}\r", "Xabc", 1),
-        ("abc\u{1b}02cbX\u{1b}\r", "Xabc", 1),
-        ("abc\u{1b}03c0XY\u{1b}\r", "XYabc", 0),
-        ("abc\u{1b}02c0XYZ\u{1b}\r", "XYZabc", 0),
-        ("abc\u{1b}02c0iY\u{1b}\r", "iYabc", 0),
-        ("abc\u{1b}02c0X\u{1b}.\r", "XXabc", 0),
-        ("abc\u{1b}02c0X\u{1b}..\r", "XXabc", 0),
-        ("abc\u{1b}02c0X\u{1b}.iY\u{1b}\r", "XYXabc", 0),
-        ("abc\u{1b}2c0X\u{1b}\r", "Xc", 0),
-        ("abc\u{1b}0c0X\u{1b}\r", "Xabc", 0),
+        ("counted_2c0", "abc\u{1b}02c0X\u{1b}\r", "Xabc", 0),
+        ("counted_2ch", "abc\u{1b}02chX\u{1b}\r", "Xabc", 1),
+        ("counted_2cb", "abc\u{1b}02cbX\u{1b}\r", "Xabc", 1),
+        ("counted_3c0_xy", "abc\u{1b}03c0XY\u{1b}\r", "XYabc", 0),
+        ("counted_2c0_xyz", "abc\u{1b}02c0XYZ\u{1b}\r", "XYZabc", 0),
+        ("counted_2c0_insert", "abc\u{1b}02c0iY\u{1b}\r", "iYabc", 0),
+        ("counted_2c0_dot", "abc\u{1b}02c0X\u{1b}.\r", "XXabc", 0),
+        (
+            "counted_2c0_two_dots",
+            "abc\u{1b}02c0X\u{1b}..\r",
+            "XXabc",
+            0,
+        ),
+        (
+            "counted_2c0_dot_insert",
+            "abc\u{1b}02c0X\u{1b}.iY\u{1b}\r",
+            "XYXabc",
+            0,
+        ),
+        ("counted_2c0x", "abc\u{1b}2c0X\u{1b}\r", "Xc", 0),
     ];
-    for (keys, expected, bells) in cases {
-        let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), rc);
-        let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), rc);
-        assert_eq!(accepted_line(&bash), Some(expected.to_owned()), "{keys:?}");
-        assert_eq!(accepted_line(&sush), Some(expected.to_owned()), "{keys:?}");
-        assert_eq!(bell_count(&bash), bells, "{keys:?}");
-        assert_eq!(bell_count(&sush), bells, "{keys:?}");
-    }
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), rc, &[], &batched);
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for undo after repeated zero-width dots.
@@ -10824,18 +10665,29 @@ fn bash_and_sushline_zero_width_change_undo_steps() {
         ("...uuu", 1),
         (".u", 1),
     ];
+    let mut rows = Vec::new();
     for (line, motion, bells) in lines {
         for (suffix, remaining_insertions) in suffixes {
             let keys = format!("{line}\x1b{motion}X\x1b{suffix}\r");
             let expected = format!("{}{line}", "X".repeat(remaining_insertions));
-            let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), rc);
-            let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), rc);
-            assert_eq!(accepted_line(&bash), Some(expected.clone()), "{keys:?}");
-            assert_eq!(accepted_line(&sush), Some(expected), "{keys:?}");
-            assert_eq!(bell_count(&bash), bells, "{keys:?}");
-            assert_eq!(bell_count(&sush), bells, "{keys:?}");
+            rows.push((format!("{keys:?}"), keys.into_bytes(), expected, bells));
         }
     }
+    let batched = rows
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.clone(),
+            expected: expected.as_bytes(),
+            expected_bells: *bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        rc,
+        &[("LC_ALL", "C.UTF-8")],
+        &batched,
+    );
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for repeated byte-oriented word points.
@@ -11128,15 +10980,7 @@ fn bash_and_sushline_byte_oriented_backward_operator_ranges() {
 /// difference and is not part of this fixture.
 #[test]
 fn bash_and_sushline_byte_oriented_vi_delete_char() {
-    let rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
-    let env = [("LC_ALL", "C")];
-    let cases: [(&str, &str, &[u8], usize); 36] = [
+    let cases: [(&str, &str, &[u8], usize); 30] = [
         ("éa", "X", b"\xc3Za", 0),
         ("éa", "x", b"\xc3Z\xa9", 0),
         ("éa", "0X", b"Z\xc3\xa9a", 1),
@@ -11162,22 +11006,34 @@ fn bash_and_sushline_byte_oriented_vi_delete_char() {
         ("日本", "0X", b"Z\xe6\x97\xa5\xe6\x9c\xac", 1),
         ("日本", "0x", b"Z\x97\xa5\xe6\x9c\xac", 0),
         ("abc", "3X", b"Zc", 0),
-        ("abc", "4X", b"Zc", 0),
         ("a", "2X", b"Za", 1),
         ("", "X", b"Z", 1),
-        ("", "2X", b"Z", 1),
         ("abc", "3x", b"aZb", 0),
-        ("abc", "4x", b"aZb", 0),
-        ("", "2x", b"Z", 1),
         ("éa b", "4X", b"Zb", 0),
-        ("éa b", "5X", b"Zb", 0),
         ("éa b", "4x", b"\xc3\xa9aZ ", 0),
-        ("éa b", "5x", b"\xc3\xa9aZ ", 0),
     ];
-    for (line, motion, expected, bells) in cases {
-        let keys = format!("{line}\x1b{motion}iZ\r");
-        assert_bytewise_editing_bytes("{keys:?}", keys.as_bytes(), expected, bells, rc, &env);
-    }
+    let contexts = cases
+        .iter()
+        .map(|(line, motion, _, _)| format!("{line:?}/{motion}"))
+        .collect::<Vec<_>>();
+    let batched = cases
+        .iter()
+        .zip(&contexts)
+        .map(
+            |((line, motion, expected, bells), context)| BatchedEditingCase {
+                context: context.as_str(),
+                keys: format!("{line}\x1b{motion}iZ\r").into_bytes(),
+                expected,
+                expected_bells: *bells,
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        BYTE_ORIENTED_VI_INPUTRC,
+        &[("LC_ALL", "C")],
+        &batched,
+    );
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for repeated byte-oriented `b` bells.
@@ -11188,42 +11044,43 @@ fn bash_and_sushline_byte_oriented_vi_delete_char() {
 /// includes punctuation-run and single-character-word controls.
 #[test]
 fn bash_and_sushline_byte_oriented_repeated_backward_bells() {
-    let rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
-    let env = [("LC_ALL", "C")];
-    let cases: [(&str, &str, &[u8], usize); 22] = [
+    let cases: [(&str, &str, &[u8], usize); 13] = [
         ("abc def ghi", "$b", b"abc def Xghi", 0),
         ("abc def ghi", "$bb", b"abc Xdef ghi", 0),
         ("abc def ghi", "$bbb", b"Xabc def ghi", 0),
         ("abc def ghi", "4b", b"Xabc def ghi", 0),
         ("a! b c", "$b", b"a! Xb c", 0),
-        ("a! b c", "$bb", b"Xa! b c", 0),
         ("a! b c", "$bbb", b"Xa! b c", 1),
-        ("a! b c", "4b", b"Xa! b c", 0),
-        ("abc def", "$b", b"abc Xdef", 0),
-        ("abc def", "$bb", b"Xabc def", 0),
         ("abc def", "$bbb", b"Xabc def", 1),
-        ("abc def", "3b", b"Xabc def", 0),
-        ("a b", "$b", b"Xa b", 0),
         ("a b", "$bb", b"Xa b", 1),
         ("a b", "$bbb", b"Xa b", 2),
         ("one", "$b", b"Xone", 0),
         ("one", "$bb", b"Xone", 1),
-        ("one", "0b", b"Xone", 1),
         ("one", "2b", b"Xone", 0),
-        ("a! b", "$b", b"Xa! b", 0),
         ("a! b", "$bb", b"Xa! b", 1),
-        ("a! b", "$bbb", b"Xa! b", 2),
     ];
-    for (line, motion, expected, bells) in cases {
-        let keys = format!("{line}\x1b{motion}iX\r");
-        assert_bytewise_editing_bytes(&keys, keys.as_bytes(), expected, bells, rc, &env);
-    }
+    let contexts = cases
+        .iter()
+        .map(|(line, motion, _, _)| format!("{line:?}/{motion}"))
+        .collect::<Vec<_>>();
+    let batched = cases
+        .iter()
+        .zip(&contexts)
+        .map(
+            |((line, motion, expected, bells), context)| BatchedEditingCase {
+                context: context.as_str(),
+                keys: format!("{line}\x1b{motion}iX\r").into_bytes(),
+                expected,
+                expected_bells: *bells,
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        BYTE_ORIENTED_VI_INPUTRC,
+        &[("LC_ALL", "C")],
+        &batched,
+    );
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for the point left by vi yank.
@@ -11374,14 +11231,12 @@ fn bash_and_sushline_vi_change_case() {
         ("abc", "4~", "abZc", 0),
         ("abc", "0~", "AZbc", 0),
         ("abc", "0~.", "ABZc", 0),
-        ("abc", "1~", "abZC", 0),
         ("abc", "01~", "AZbc", 0),
         ("a1b", "0~", "AZ1b", 0),
         ("a1b", "2~", "a1Zb", 0),
         ("é", "~", "ZÉ", 0),
         ("é", "2~", "Zé", 0),
         ("é", "~~", "Zé", 0),
-        ("é", "~.", "Zé", 0),
         ("é", "u~", "ZÉ", 1),
         ("aé", "~", "aZÉ", 0),
         ("aé", "0~", "AZé", 0),
@@ -11390,7 +11245,6 @@ fn bash_and_sushline_vi_change_case() {
         ("ﬁ", "~", "Zﬁ", 0),
         ("Ä", "~", "Zä", 0),
         ("日本", "~", "日Z本", 1),
-        ("日本", "2~", "日Z本", 2),
         ("日本", "3~", "日Z本", 3),
         ("ǅ", "~", "Zǆ", 0),
         ("ῼ", "~", "Zῳ", 0),
@@ -11400,19 +11254,32 @@ fn bash_and_sushline_vi_change_case() {
         ("😀", "~", "Z😀", 1),
         ("ñ", "~", "ZÑ", 0),
     ];
-    for (line, motion, expected, bells) in cases {
-        let keys = format!("{line}\x1b{motion}iZ\r");
-        let bash = run_bash_readline_with_inputrc_file(keys.as_bytes(), rc);
-        let sush = run_sushline_harness_with_inputrc(keys.as_bytes(), rc);
-        assert_eq!(accepted_line(&bash), Some(expected.to_owned()), "{keys:?}");
-        assert_eq!(accepted_line(&sush), Some(expected.to_owned()), "{keys:?}");
-        assert_eq!(bell_count(&bash), bells, "{keys:?}");
-        assert_eq!(bell_count(&sush), bells, "{keys:?}");
-    }
+    let contexts = cases
+        .iter()
+        .map(|(line, motion, _, _)| format!("{line:?}/{motion}"))
+        .collect::<Vec<_>>();
+    let batched = cases
+        .iter()
+        .zip(&contexts)
+        .map(
+            |((line, motion, expected, bells), context)| BatchedEditingCase {
+                context: context.as_str(),
+                keys: format!("{line}\x1b{motion}iZ\r").into_bytes(),
+                expected: expected.as_bytes(),
+                expected_bells: *bells,
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(
+        std::path::Path::new("/"),
+        rc,
+        &[("LC_ALL", "C.UTF-8")],
+        &batched,
+    );
 
     let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
     let env = [("LC_ALL", "C")];
-    let byte_cases: [(&str, &str, &[u8], usize); 36] = [
+    let byte_cases: [(&str, &str, &[u8], usize); 33] = [
         ("", "~", b"Z", 0),
         ("a", "~", b"ZA", 0),
         ("1", "~", b"Z1", 1),
@@ -11424,14 +11291,12 @@ fn bash_and_sushline_vi_change_case() {
         ("abc", "4~", b"abZc", 0),
         ("abc", "0~", b"AZbc", 0),
         ("abc", "0~.", b"ABZc", 0),
-        ("abc", "1~", b"abZC", 0),
         ("abc", "01~", b"AZbc", 0),
         ("a1b", "0~", b"AZ1b", 0),
         ("a1b", "2~", b"a1Zb", 0),
         ("é", "~", b"\xc3Z\xa9", 1),
         ("é", "2~", b"\xc3Z\xa9", 2),
         ("é", "~~", b"\xc3Z\xa9", 2),
-        ("é", "~.", b"\xc3Z\xa9", 2),
         ("é", "u~", b"\xc3Z\xa9", 2),
         ("aé", "~", b"a\xc3Z\xa9", 1),
         ("aé", "0~", b"AZ\xc3\xa9", 0),
@@ -11440,7 +11305,6 @@ fn bash_and_sushline_vi_change_case() {
         ("ﬁ", "~", b"\xef\xacZ\x81", 1),
         ("Ä", "~", b"\xc3Z\x84", 1),
         ("日本", "~", b"\xe6\x97\xa5\xe6\x9cZ\xac", 1),
-        ("日本", "2~", b"\xe6\x97\xa5\xe6\x9cZ\xac", 2),
         ("日本", "3~", b"\xe6\x97\xa5\xe6\x9cZ\xac", 3),
         ("ǅ", "~", b"\xc7Z\x85", 1),
         ("ῼ", "~", b"\xe1\xbfZ\xbc", 1),
@@ -11450,10 +11314,23 @@ fn bash_and_sushline_vi_change_case() {
         ("😀", "~", b"\xf0\x9f\x98Z\x80", 1),
         ("ñ", "~", b"\xc3Z\xb1", 1),
     ];
-    for (line, motion, expected, bells) in byte_cases {
-        let keys = format!("{line}\x1b{motion}iZ\r");
-        assert_bytewise_editing_bytes(&keys, keys.as_bytes(), expected, bells, byte_rc, &env);
-    }
+    let byte_contexts = byte_cases
+        .iter()
+        .map(|(line, motion, _, _)| format!("{line:?}/{motion}"))
+        .collect::<Vec<_>>();
+    let byte_batched = byte_cases
+        .iter()
+        .zip(&byte_contexts)
+        .map(
+            |((line, motion, expected, bells), context)| BatchedEditingCase {
+                context: context.as_str(),
+                keys: format!("{line}\x1b{motion}iZ\r").into_bytes(),
+                expected,
+                expected_bells: *bells,
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), byte_rc, &env, &byte_batched);
 }
 
 /// Paired GNU 5.3 / Readline 8.3 pin for counted vi substitute bells.

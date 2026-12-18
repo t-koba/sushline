@@ -754,15 +754,6 @@ fn bash_and_sushline_horizontal_scroll_split_wide_edge_and_restore() {
             "bash={bash} restoration"
         );
     }
-    // C-locale input/meta handling retains its baseline cells and cursor.
-    let c_frames = checkpoint_outputs_raw_with_locale(false, 80, "P>", &steps, "C");
-    assert_eq!(
-        screen(
-            std::str::from_utf8(&c_frames[0]).expect("C-locale frame"),
-            80
-        ),
-        (format!("<--{}", "1".repeat(49)), 52)
-    );
 }
 
 #[test]

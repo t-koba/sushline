@@ -818,78 +818,6 @@ where
         state.after_self_insert();
     }
 
-    fn positive_zero_digit_is_literal(state: &EditorState, byte: u8) -> bool {
-        state.numeric_arg == Some(0)
-            && state.numeric_arg_sign_only
-            && !state.numeric_arg_negative
-            && byte.is_ascii_digit()
-    }
-
-    /// A bare argument key becomes literal text once a positive count is
-    /// established: a minus after any positive count, or a digit after a
-    /// positive sign-only count. Negative sign-only counts still compose bare
-    /// digits, and universal arguments start fresh counts.
-    pub(crate) fn bare_argument_key_is_literal(&self, state: &EditorState, byte: u8) -> bool {
-        if state.numeric_arg_tail != NumericArgLiteralTail::None
-            || state.numeric_arg_composition == NumericArgComposition::Pending
-            || state.numeric_arg_universal
-        {
-            return false;
-        }
-        let Some(count) = state.numeric_arg else {
-            return false;
-        };
-        (count > 0
-            && (byte == b'-' || (state.numeric_arg_sign_only && byte.is_ascii_digit())))
-            // A minus at a zero count starts a literal tail with zero repeats;
-            // following argument keys then insert once.
-            || (count == 0 && byte == b'-')
-            || Self::positive_zero_digit_is_literal(state, byte)
-    }
-
-    /// GNU consumes a digit or minus after a universal-argument no-op as
-    /// literal text. The first key repeats by the pending positive count (a
-    /// Meta-prefixed key inserts once); later bare argument keys in the tail
-    /// insert once without another bell, while Meta-prefixed argument keys
-    /// start a fresh signed count.
-    pub(crate) fn handle_noop_argument_key(
-        &mut self,
-        state: &mut EditorState,
-        key: u8,
-        meta_prefixed: bool,
-        record_macro: bool,
-    ) -> Result<(), ReadlineError> {
-        if state.numeric_arg_tail != NumericArgLiteralTail::None {
-            self.insert_literal_with_count(state, &[key], 1, record_macro);
-            return Ok(());
-        }
-        let count = state.numeric_arg.unwrap_or(0);
-        // A positive sign-only zero still inserts one bare argument key; a
-        // plain zero repeats keys zero times, as GNU does.
-        let repeats = if Self::positive_zero_digit_is_literal(state, key) {
-            1
-        } else {
-            count.max(0) as u32
-        };
-        // A minus after a multiplied positive no-op chain repeats by that
-        // count even when Meta-prefixed, with no bell; other Meta-prefixed
-        // no-op argument keys insert once and ring twice.
-        let repeat_by_count =
-            state.numeric_arg_composition == NumericArgComposition::Chained && count > 0;
-        state.take_numeric_arg();
-        if meta_prefixed && !repeat_by_count {
-            self.insert_literal_with_count(state, &[key], 1, record_macro);
-            self.ding()?;
-            self.ding()?;
-            state.numeric_arg = Some(0);
-        } else {
-            self.insert_literal_with_count(state, &[key], repeats, record_macro);
-            state.numeric_arg = None;
-        }
-        state.numeric_arg_tail = NumericArgLiteralTail::Literal;
-        Ok(())
-    }
-
     fn handle_numeric_argument_continuation(
         &mut self,
         state: &mut EditorState,
@@ -897,9 +825,7 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<Option<EditorOutcome>, ReadlineError> {
         let bytes = input.as_slice();
-        if (state.numeric_arg.is_none() && state.numeric_arg_tail == NumericArgLiteralTail::None)
-            || !state.input.pending_key.is_empty()
-        {
+        if state.numeric_arg.is_none() || !state.input.pending_key.is_empty() {
             return Ok(None);
         }
         // A count before `c0` does not turn the zero motion into another
@@ -929,29 +855,9 @@ where
         if run == 0 {
             return Ok(None);
         }
-        let positive_chain_minus = state.numeric_arg_composition == NumericArgComposition::Chained
-            && state.numeric_arg.is_some_and(|count| count > 0)
-            && bytes[0] == b'-';
-        if state.numeric_arg_tail != NumericArgLiteralTail::None
-            || state.numeric_arg_composition == NumericArgComposition::Pending
-            || positive_chain_minus
-        {
-            for byte in &bytes[..run] {
-                self.handle_noop_argument_key(state, *byte, false, true)?;
-            }
-            if run < bytes.len() {
-                let outcome = self.handle_key_bytes(state, input.suffix(run), hooks)?;
-                return Ok(Some(outcome));
-            }
-            return Ok(Some(EditorOutcome::Continue));
-        }
         let mut overflowed = false;
         for byte in &bytes[..run] {
-            if state.numeric_arg_tail != NumericArgLiteralTail::None
-                || self.bare_argument_key_is_literal(state, *byte)
-            {
-                self.handle_noop_argument_key(state, *byte, false, true)?;
-            } else if update_numeric_argument(state, &[*byte]) {
+            if update_numeric_argument(state, &[*byte]) {
                 overflowed = true;
             } else if state.vi.vi_operator.is_some() {
                 if let Some(change) = state.vi.vi_operator_key.as_mut() {

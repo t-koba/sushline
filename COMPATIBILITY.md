@@ -1022,6 +1022,10 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`). This
   note is limited to that sequence, not general terminal-output or redraw-byte
   parity.
+- **Numeric arguments.** After `universal-argument`, digit and minus argument
+  keys compose a count in Sushline; GNU Readline inserts them as literal text
+  in that sequence. Sushline's argument keys always compose the pending numeric
+  argument.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
   On Unix, a caught

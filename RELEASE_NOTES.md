@@ -2,6 +2,8 @@
 
 - Startup, pre-input, and idle hooks now redraw the prompt and draft correctly after clearing or moving the line. Hooks share one `HookAccess` capability shape for the operations available at each point; embedders can also resize the active read, set a per-editor timeout, and get the byte count queued by `insert_text`.
 - `BindApi::apply_builtin_args` returns a `BindOutcome` that keeps output, ordered diagnostics, and invocation success separate. Recoverable `bind` diagnostics no longer discard output; an unreadable `-f` file still fails.
+- Digit and minus keys after `universal-argument` now compose a numeric count;
+  GNU inserts them as literal text in that sequence.
 - UTF-8 character-mode incremental search now ignores an unquoted NUL and stays active, so later input extends the query; quoted NUL still enters the query literally.
 - Impossible partial UTF-8 input is processed as raw bytes without waiting for a continuation that cannot make it valid.
 - Non-incremental history search now removes one whole UTF-8 character for

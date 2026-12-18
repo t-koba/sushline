@@ -82,38 +82,6 @@ where
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::DigitArgument => {
-                let argument_key = key
-                    .last()
-                    .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'-');
-                let positive_chain_minus = state.numeric_arg_composition
-                    == NumericArgComposition::Chained
-                    && key.last() == Some(&b'-')
-                    && state.numeric_arg.is_some_and(|count| count > 0);
-                let meta_prefixed = key.first() == Some(&0x1b);
-                if let Some(&last) = key.last()
-                    && !meta_prefixed
-                    && self.bare_argument_key_is_literal(state, last)
-                {
-                    self.handle_noop_argument_key(state, last, false, true)?;
-                    return Ok(EditorOutcome::Continue);
-                }
-                if argument_key
-                    && (state.numeric_arg_tail != NumericArgLiteralTail::None
-                        || state.numeric_arg_composition == NumericArgComposition::Pending
-                        || positive_chain_minus)
-                {
-                    if meta_prefixed && state.numeric_arg_tail != NumericArgLiteralTail::None {
-                        // An argument prefix inside a literal tail starts a
-                        // fresh signed count; only bare keys keep the tail.
-                        state.numeric_arg_tail = NumericArgLiteralTail::None;
-                        if update_numeric_argument(state, key) {
-                            self.ding()?;
-                        }
-                        return Ok(EditorOutcome::Continue);
-                    }
-                    self.handle_noop_argument_key(state, key[key.len() - 1], meta_prefixed, true)?;
-                    return Ok(EditorOutcome::Continue);
-                }
                 if update_numeric_argument(state, key) {
                     self.ding()?;
                 }
@@ -154,41 +122,23 @@ where
                 outcome
             }
             EditCommand::UniversalArgument => {
-                if state.numeric_arg_tail != NumericArgLiteralTail::None {
-                    // An argument prefix inside the tail starts a fresh
-                    // count. A later blocking command may consume it, but the
-                    // prefix and following argument keys are not dropped.
-                    state.numeric_arg_tail = NumericArgLiteralTail::None;
-                }
                 // Explicit digit counts are already complete; only implicit
-                // counts, sign-only prefixes and a repeated universal argument
-                // after a no-op are multiplied by four.
-                let from_noop = state.numeric_arg_composition == NumericArgComposition::Pending;
+                // counts, sign-only prefixes and repeated universal arguments
+                // multiply by four.
                 if state.numeric_arg.is_none()
                     || (state.numeric_arg_sign_only && !state.numeric_arg_meta_digit)
                     || state.numeric_arg_universal
-                    || from_noop
                 {
-                    if from_noop {
-                        state.numeric_arg_composition = NumericArgComposition::None;
-                    }
                     match state.numeric_arg.unwrap_or(1).checked_mul(4) {
                         Some(next) if next.unsigned_abs() <= MAX_NUMERIC_ARGUMENT as u32 => {
                             state.numeric_arg = Some(next);
-                            // Later universals still multiply, while digit/minus
-                            // composition retains the inherited explicit count.
                             state.numeric_arg_universal = true;
-                            if from_noop {
-                                state.numeric_arg_composition = NumericArgComposition::Chained;
-                            }
                         }
                         _ => {
                             state.take_numeric_arg();
                             self.ding()?;
                         }
                     }
-                } else {
-                    state.numeric_arg_composition = NumericArgComposition::Pending;
                 }
                 Ok(EditorOutcome::Continue)
             }

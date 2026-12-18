@@ -44,23 +44,6 @@ impl ByteCountLimit {
     }
 }
 
-/// Composition inherited from a universal-argument no-op on an explicit count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NumericArgComposition {
-    None,
-    /// The no-op was seen, but no multiplier has followed it.
-    Pending,
-    /// A multiplier followed the no-op; keep explicit-count composition.
-    Chained,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NumericArgLiteralTail {
-    None,
-    /// Subsequent bare argument keys insert as text.
-    Literal,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct OverwriteStep {
     pub(crate) start: usize,
@@ -104,8 +87,6 @@ pub(crate) struct EditorState {
     pub(crate) numeric_arg_negative: bool,
     /// The pending count is an implicit universal-argument multiplier.
     pub(crate) numeric_arg_universal: bool,
-    pub(crate) numeric_arg_composition: NumericArgComposition,
-    pub(crate) numeric_arg_tail: NumericArgLiteralTail,
     /// Automatically accept once the raw line buffer reaches this byte or character count.
     pub(crate) byte_count_limit: Option<ByteCountLimit>,
     /// The current line was accepted through the normal `accept-line` command.
@@ -163,8 +144,6 @@ impl EditorState {
             numeric_arg_meta_digit: false,
             numeric_arg_negative: false,
             numeric_arg_universal: false,
-            numeric_arg_composition: NumericArgComposition::None,
-            numeric_arg_tail: NumericArgLiteralTail::None,
             event_interval: None,
             read_deadline: None,
             byte_count_limit: None,
@@ -424,8 +403,6 @@ impl EditorState {
         self.numeric_arg_meta_digit = false;
         self.numeric_arg_negative = false;
         self.numeric_arg_universal = false;
-        self.numeric_arg_composition = NumericArgComposition::None;
-        self.numeric_arg_tail = NumericArgLiteralTail::None;
         self.macro_state.numeric_arg_recording_start = None;
         arg
     }

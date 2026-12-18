@@ -1,4 +1,4 @@
-use super::{EditorState, KillDirection, NumericArgComposition};
+use super::{EditorState, KillDirection};
 use crate::buffer::LineBuffer;
 
 pub(crate) fn repeat<F>(state: &mut EditorState, mut op: F)
@@ -93,18 +93,7 @@ pub(crate) fn update_numeric_argument(state: &mut EditorState, key: &[u8]) -> bo
     let Some(last) = key.last().copied() else {
         return false;
     };
-    // A universal-argument no-op on an explicit count consumes the next digit
-    // without building a new count; the key may arrive through the input fast
-    // path as well as through DigitArgument dispatch.
-    if state.numeric_arg_composition == NumericArgComposition::Pending {
-        if last.is_ascii_digit() {
-            state.take_numeric_arg();
-            return false;
-        }
-        state.numeric_arg_composition = NumericArgComposition::None;
-    }
-    let universal = state.numeric_arg_universal
-        && state.numeric_arg_composition != NumericArgComposition::Chained;
+    let universal = state.numeric_arg_universal;
     match last {
         b'-' => {
             let current = state.numeric_arg.unwrap_or(1);
@@ -115,12 +104,10 @@ pub(crate) fn update_numeric_argument(state: &mut EditorState, key: &[u8]) -> bo
             } else {
                 current.unsigned_abs().min(i32::MAX as u32) as i32
             };
-            // A bare minus keeps a sign-only argument's sign on GNU, except
-            // after a chained universal, which retains the toggling behavior.
-            // Meta-prefixed minuses always toggle.
+            // A bare minus keeps a sign-only argument's sign; Meta-prefixed
+            // minuses toggle.
             let meta_minus = key.first() == Some(&0x1b);
-            let chained = state.numeric_arg_composition == NumericArgComposition::Chained;
-            let toggles = state.numeric_arg_sign_only && !universal && (meta_minus || chained);
+            let toggles = state.numeric_arg_sign_only && !universal && meta_minus;
             state.numeric_arg_negative = if toggles {
                 !state.numeric_arg_negative
             } else {
@@ -134,7 +121,6 @@ pub(crate) fn update_numeric_argument(state: &mut EditorState, key: &[u8]) -> bo
             state.numeric_arg_sign_only = true;
             state.numeric_arg_meta_digit = false;
             state.numeric_arg_universal = false;
-            state.numeric_arg_composition = NumericArgComposition::None;
             false
         }
         b'0'..=b'9' => {
@@ -174,7 +160,6 @@ pub(crate) fn update_numeric_argument(state: &mut EditorState, key: &[u8]) -> bo
                     state.numeric_arg_sign_only &= digit == 0;
                     state.numeric_arg_meta_digit |= meta_prefixed && !universal;
                     state.numeric_arg_universal = false;
-                    state.numeric_arg_composition = NumericArgComposition::None;
                     false
                 }
                 None => {

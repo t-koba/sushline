@@ -3439,28 +3439,24 @@ fn bash_readline_and_sushline_ignore_negative_numeric_self_insert() {
 
 #[test]
 fn bash_and_sushline_preserve_negative_numeric_argument_after_leading_zero_digits() {
-    for (name, keys, expected) in [
+    let cases = [
         ("bare digits", b"abc\x01\x1b-01\x06X\r".as_slice(), "Xabc"),
         (
             "separate meta-digit events",
             b"abc\x05\x1b-\x1b0\x1b1\x02X\r".as_slice(),
             "abcX",
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, "");
-        let sushline = run_sushline_harness_with_inputrc(keys, "");
-
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline:?}"
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|&(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]
@@ -3520,35 +3516,39 @@ fn bash_and_sushline_match_universal_argument_digit_composition() {
 fn bash_and_sushline_keep_explicit_meta_zero_count_through_universal_argument() {
     let inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
     // Point starts at byte 60; the count selects where C-f leaves the sentinel.
-    for (desc, prefix, position) in [
+    let cases = [
         ("explicit meta zero", b"\x1b-\x1b0".as_slice(), 50),
         ("sign only", b"\x1b-".as_slice(), 56),
         ("explicit meta digit", b"\x1b-\x1b1".as_slice(), 49),
         ("bare leading zero", b"\x1b-0".as_slice(), 60),
-    ] {
-        let mut keys = vec![b'a'; 60];
-        keys.extend_from_slice(prefix);
-        keys.extend_from_slice(b"\x0f\x06X\r");
-        let expected = format!("{}X{}", "a".repeat(position), "a".repeat(60 - position));
-        let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-
-        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected.as_str()),
-                "{editor} {desc}: {output}"
-            );
-            assert_eq!(bell_count(output), 0, "{editor} {desc}: {output}");
-        }
-    }
+    ];
+    let expected = cases
+        .iter()
+        .map(|&(_, _, position)| format!("{}X{}", "a".repeat(position), "a".repeat(60 - position)))
+        .collect::<Vec<_>>();
+    let batched = cases
+        .iter()
+        .zip(&expected)
+        .map(|(&(context, prefix, _), expected)| {
+            let mut keys = vec![b'a'; 60];
+            keys.extend_from_slice(prefix);
+            keys.extend_from_slice(b"\x0f\x06X\r");
+            BatchedEditingCase {
+                context,
+                keys,
+                expected: expected.as_bytes(),
+                expected_bells: Some(0),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
 fn bash_and_sushline_reset_universal_count_on_following_minus() {
     let inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
     // Point starts at byte 60; C-f applies the resulting numeric argument.
-    for (desc, suffix, position, bells) in [
+    let cases = [
         ("minus only", b"\x1b-".as_slice(), 59, 0),
         ("minus then meta zero", b"\x1b-\x1b0".as_slice(), 50, 0),
         (
@@ -3558,24 +3558,30 @@ fn bash_and_sushline_reset_universal_count_on_following_minus() {
             1,
         ),
         ("minus then bare digit", b"\x1b-3".as_slice(), 57, 0),
-    ] {
-        let mut keys = vec![b'a'; 60];
-        keys.push(b'\x0f');
-        keys.extend_from_slice(suffix);
-        keys.extend_from_slice(b"\x06X\r");
-        let expected = format!("{}X{}", "a".repeat(position), "a".repeat(60 - position));
-        let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-
-        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected.as_str()),
-                "{editor} {desc}: {output}"
-            );
-            assert_eq!(bell_count(output), bells, "{editor} {desc}: {output}");
-        }
-    }
+    ];
+    let expected = cases
+        .iter()
+        .map(|&(_, _, position, _)| {
+            format!("{}X{}", "a".repeat(position), "a".repeat(60 - position))
+        })
+        .collect::<Vec<_>>();
+    let batched = cases
+        .iter()
+        .zip(&expected)
+        .map(|(&(context, suffix, _, bells), expected)| {
+            let mut keys = vec![b'a'; 60];
+            keys.push(b'\x0f');
+            keys.extend_from_slice(suffix);
+            keys.extend_from_slice(b"\x06X\r");
+            BatchedEditingCase {
+                context,
+                keys,
+                expected: expected.as_bytes(),
+                expected_bells: Some(bells),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -3692,31 +3698,32 @@ fn bash_readline_and_sushline_accept_same_numeric_kill_word() {
 
 #[test]
 fn bash_and_sushline_restore_point_after_undoing_earlier_insert() {
-    for (keys, expected) in [
+    let cases = [
         (b"aaa\x01a\x1fX\r".as_slice(), "Xaaa"),
         (b"aba\x02a\x1fX\r".as_slice(), "abXa"),
-    ] {
-        let bash = run_bash_readline(keys);
-        let sushline = run_sushline_harness(keys);
-
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "keys={keys:?}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            Some(expected.to_string()),
-            "keys={keys:?}: {sushline}"
-        );
-    }
+    ];
+    let contexts = cases
+        .iter()
+        .map(|&(keys, _)| format!("{keys:?}"))
+        .collect::<Vec<_>>();
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, expected))| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]
 fn bash_and_sushline_group_insert_across_cursor_motion_at_group_end() {
     // GNU keeps the pending single-byte insert entry across cursor motions
     // when the next insert resumes at the end of that entry's inserted span.
-    for (case, keys, expected) in [
+    let cases = [
         ("end_motion_then_insert", b"aaa\x05a\x1fX\r".as_slice(), "X"),
         (
             "motion_out_and_back_then_insert",
@@ -3748,21 +3755,17 @@ fn bash_and_sushline_group_insert_across_cursor_motion_at_group_end() {
             b"aaa\x05\x01a\x1fX\r".as_slice(),
             "Xaaa",
         ),
-    ] {
-        let bash = run_bash_readline(keys);
-        let sushline = run_sushline_harness(keys);
-
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "case={case}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "case={case}: {sushline}"
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|&(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]
@@ -3771,7 +3774,7 @@ fn bash_and_sushline_split_overwrite_undo_after_cursor_motion() {
     // run, so each overwrite keeps its own undo entry even when point returns
     // to the run's end. Plain inserts at that point still join the run.
     let inputrc = "\"\\C-p\": overwrite-mode\n";
-    for (case, keys, expected) in [
+    let cases = [
         (
             "overwrite_then_undo_keeps_first_replacement",
             b"abcdef\x01\x06\x06\x06\x10X\x02\x06Y\x1f\r".as_slice(),
@@ -3782,21 +3785,17 @@ fn bash_and_sushline_split_overwrite_undo_after_cursor_motion() {
             b"abcdef\x01\x06\x06\x06X\x02\x06Y\x1f\r".as_slice(),
             "abcdef",
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "case={case} keys={keys:?} bash: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "case={case} keys={keys:?} sushline: {sushline}"
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|&(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -3840,42 +3839,56 @@ fn bash_readline_and_sushline_yank_ignores_numeric_argument_with_distinct_kill_e
     // C-f at end of `two` separates the two C-u kills, making their ring
     // entries distinct; Bash rings once for that failed forward motion.
     // Every tested C-y prefix yanks only the newest entry, `two`.
-    for (desc, prefix) in [
+    let cases = [
         ("uncounted", b"".as_slice()),
         ("zero", b"\x1b0".as_slice()),
         ("one", b"\x1b1".as_slice()),
         ("two", b"\x1b2".as_slice()),
         ("negative_one", b"\x1b-\x1b1".as_slice()),
-    ] {
-        let mut keys = b"one\x15two\x06\x15".to_vec();
-        keys.extend_from_slice(prefix);
-        keys.extend_from_slice(b"\x19X\r");
-        let bash = run_bash_readline(&keys);
-        let sushline = run_sushline_harness(&keys);
-
-        assert_bash_sushline_line_and_bells(desc, "twoX", 1, &bash, &sushline);
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|&(context, prefix)| {
+            let mut keys = b"one\x15two\x06\x15".to_vec();
+            keys.extend_from_slice(prefix);
+            keys.extend_from_slice(b"\x19X\r");
+            BatchedEditingCase {
+                context,
+                keys,
+                expected: b"twoX",
+                expected_bells: Some(1),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]
 fn bash_readline_and_sushline_yank_pop_ignores_numeric_argument() {
     // The two failed C-f motions separate the C-u kills and ring twice.
     // C-y yanks `three`; Meta-y must rotate to `two`, not leave `Xthree`.
-    for (desc, prefix) in [
+    let cases = [
         ("uncounted", b"".as_slice()),
         ("zero", b"\x1b0".as_slice()),
         ("two", b"\x1b2".as_slice()),
         ("nine", b"\x1b9".as_slice()),
         ("negative_one", b"\x1b-\x1b1".as_slice()),
-    ] {
-        let mut keys = b"one\x15two\x06\x15three\x06\x15X\x19".to_vec();
-        keys.extend_from_slice(prefix);
-        keys.extend_from_slice(b"\x1by\r");
-        let bash = run_bash_readline(&keys);
-        let sushline = run_sushline_harness(&keys);
-
-        assert_bash_sushline_line_and_bells(desc, "Xtwo", 2, &bash, &sushline);
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|&(context, prefix)| {
+            let mut keys = b"one\x15two\x06\x15three\x06\x15X\x19".to_vec();
+            keys.extend_from_slice(prefix);
+            keys.extend_from_slice(b"\x1by\r");
+            BatchedEditingCase {
+                context,
+                keys,
+                expected: b"Xtwo",
+                expected_bells: Some(2),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]

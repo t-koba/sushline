@@ -420,7 +420,7 @@ impl ActiveReadConfiguration<'_> {
 /// ```
 ///
 /// The coincident operations exist once here as defaults:
-/// queued draft edits and undo registration (replayed in [`HookOperation`]
+/// queued draft edits and undo registration (replayed in `HookOperation`
 /// order), the bell, named-command invocation, the synchronous
 /// [`ActiveReadConfiguration`] accessors, and the prompt, message/feedback,
 /// display, geometry, input, cutoff, and idle-interval operations that both

@@ -12,47 +12,123 @@ use readline::History;
 use std::fs;
 use std::process::Command;
 
+struct BatchedHistoryCase {
+    context: String,
+    bash_keys: Vec<u8>,
+    sushline_keys: Vec<u8>,
+    expected: Vec<u8>,
+    expected_bells: Option<usize>,
+}
+
+impl BatchedHistoryCase {
+    fn shared(
+        context: impl Into<String>,
+        keys: &[u8],
+        expected: &str,
+        expected_bells: Option<usize>,
+    ) -> Self {
+        Self {
+            context: context.into(),
+            bash_keys: keys.to_vec(),
+            sushline_keys: keys.to_vec(),
+            expected: expected.as_bytes().to_vec(),
+            expected_bells,
+        }
+    }
+}
+
+/// Reuse one Bash and Sushline PTY per shared inputrc, environment, and seeded
+/// history while retaining exact accepted bytes and optional per-read bells.
+fn assert_batched_history_cases(
+    cwd: &std::path::Path,
+    inputrc: &str,
+    env: &[(&str, &str)],
+    entries: &[&str],
+    cases: &[BatchedHistoryCase],
+) {
+    let shared_cases = cases
+        .iter()
+        .map(|case| BatchedReadCase {
+            context: &case.context,
+            bash_keys: &case.bash_keys,
+            sushline_keys: &case.sushline_keys,
+            expected: &case.expected,
+            expected_bells: case.expected_bells,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_read_cases_seeded(
+        cwd,
+        &cwd.join("inputrc"),
+        inputrc,
+        env,
+        BatchedBashCapture::Accepted,
+        entries,
+        &shared_cases,
+    );
+}
+
 #[test]
 fn bash_readline_and_sushline_numeric_history_navigation_counts() {
     let history = ["one", "two", "three", "four", "five"];
-    for (entries, keys, expected, bells) in [
-        (&history[..], &b"\x1b2\x10\r"[..], "four", 0),
-        (&history[..], &b"\x1b3\x10\r"[..], "three", 0),
-        (&history[..], &b"\x1b9\x10\r"[..], "one", 0),
-        (&history[..], &b"\x1b0\x10\r"[..], "", 0),
-        (&history[..], &b"\x1b-1\x10\r"[..], "", 1),
-        (&history[..], &b"\x10\x1b-1\x10\r"[..], "", 0),
-        (&history[..], &b"\x10\x10\x10\x1b-1\x10\r"[..], "four", 0),
-        (&history[..], &b"\x10\x10\x10\x1b-2\x10\r"[..], "five", 0),
-        (
-            &history[..],
-            &b"\x10\x10\x10\x10\x10\x1b-2\x10\r"[..],
-            "three",
-            0,
-        ),
-        (&history[..], &b"\x10\r"[..], "five", 0),
-        (&history[..], &b"\x10\x10\x10\x1b9\x10\r"[..], "one", 0),
-        (&history[..], &b"\x10\x10\x10\x1b0\x10\r"[..], "three", 0),
-        (&history[..], &b"\x10\x10\x10\x1b9\x0e\r"[..], "", 0),
-        (&history[..], &b"\x10\x10\x10\x1b2\x0e\r"[..], "five", 0),
-        (&history[..], &b"\x10\x10\x10\x1b0\x0e\r"[..], "three", 0),
-        (&history[..], &b"\x10\x10\x10\x0e\r"[..], "four", 0),
-        (&history[..], &b"\x10\x10\x10\x1b-1\x0e\r"[..], "two", 0),
-        (&history[..], &b"\x10\x10\x10\x1b-2\x0e\r"[..], "one", 0),
-        (&history[..], &b"\x1b-1\x0e\r"[..], "five", 0),
-        (&history[..], &b"\x1b-2\x0e\r"[..], "four", 0),
-        (&history[..], &b"\x10X\x1b2\x10\r"[..], "three", 0),
-        (&history[..], &b"\x10\x10\x10X\x1b2\x0e\r"[..], "five", 0),
-        (&history[..], &b"\x10\x10\x10X\x1b-1\x0eY\r"[..], "twoY", 0),
-        (&[][..], &b"\x1b2\x10\r"[..], "", 0),
-        (&[][..], &b"\x1b-1\x10\r"[..], "", 1),
-        (&[][..], &b"\x1b2\x0e\r"[..], "", 1),
-        (&[][..], &b"\x1b-1\x0e\r"[..], "", 0),
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
+        (&b"\x1b2\x10\r"[..], "four", 0),
+        (&b"\x1b3\x10\r"[..], "three", 0),
+        (&b"\x1b9\x10\r"[..], "one", 0),
+        (&b"\x1b0\x10\r"[..], "", 0),
+        (&b"\x1b-1\x10\r"[..], "", 1),
+        (&b"\x10\x1b-1\x10\r"[..], "", 0),
+        (&b"\x10\x10\x10\x1b-1\x10\r"[..], "four", 0),
+        (&b"\x10\x10\x10\x1b-2\x10\r"[..], "five", 0),
+        (&b"\x10\x10\x10\x10\x10\x1b-2\x10\r"[..], "three", 0),
+        (&b"\x10\r"[..], "five", 0),
+        (&b"\x10\x10\x10\x1b9\x10\r"[..], "one", 0),
+        (&b"\x10\x10\x10\x1b0\x10\r"[..], "three", 0),
+        (&b"\x10\x10\x10\x1b9\x0e\r"[..], "", 0),
+        (&b"\x10\x10\x10\x1b2\x0e\r"[..], "five", 0),
+        (&b"\x10\x10\x10\x1b0\x0e\r"[..], "three", 0),
+        (&b"\x10\x10\x10\x0e\r"[..], "four", 0),
+        (&b"\x10\x10\x10\x1b-1\x0e\r"[..], "two", 0),
+        (&b"\x10\x10\x10\x1b-2\x0e\r"[..], "one", 0),
+        (&b"\x1b-1\x0e\r"[..], "five", 0),
+        (&b"\x1b-2\x0e\r"[..], "four", 0),
+    ]
+    .into_iter()
+    .map(|(keys, expected, bells)| {
+        BatchedHistoryCase::shared(
+            format!("seeded: keys={keys:?}"),
+            keys,
+            expected,
+            Some(bells),
+        )
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &history, &cases);
+
+    let empty_cases = [
+        (&b"\x1b2\x10\r"[..], "", 0),
+        (&b"\x1b-1\x10\r"[..], "", 1),
+        (&b"\x1b2\x0e\r"[..], "", 1),
+        (&b"\x1b-1\x0e\r"[..], "", 0),
+    ]
+    .into_iter()
+    .map(|(keys, expected, bells)| {
+        BatchedHistoryCase::shared(format!("empty: keys={keys:?}"), keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &[], &empty_cases);
+
+    // Editing a recalled entry and then navigating away rewrites the seeded
+    // Bash history entry, so these mutation rows stay per-row.
+    for (keys, expected, bells) in [
+        (&b"\x10X\x1b2\x10\r"[..], "three", 0),
+        (&b"\x10\x10\x10X\x1b2\x0e\r"[..], "five", 0),
+        (&b"\x10\x10\x10X\x1b-1\x0eY\r"[..], "twoY", 0),
     ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", entries);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", entries);
+        let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
+        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
         for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor}: keys={keys:?} history={entries:?}: {output}");
+            let context = format!("{editor}: keys={keys:?} history={history:?}: {output}");
             assert_eq!(
                 accepted_line(output).as_deref(),
                 Some(expected),
@@ -146,7 +222,8 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
 #[test]
 fn bash_readline_and_sushline_numeric_accept_and_revert_parity() {
     let inputrc = r#""\er": revert-line"#;
-    for (desc, keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         ("accept_2", &b"abc\x1b2\r"[..], "abc", 0),
         ("accept_0", &b"abc\x1b0\r"[..], "abc", 0),
         ("accept_neg1", &b"abc\x1b-1\r"[..], "abc", 0),
@@ -157,24 +234,19 @@ fn bash_readline_and_sushline_numeric_accept_and_revert_parity() {
         ("revert_clean_2", &b"abc\x1b2\x1br\r"[..], "", 0),
         ("revert_then_insert", &b"abc\x01X\x1b2\x1brY\r"[..], "Y", 0),
         ("revert_twice", &b"abc\x01X\x1br\x1b2\x1brY\r"[..], "Y", 1),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &[]);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &[]);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected, bells)| {
+        BatchedHistoryCase::shared(desc, keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), inputrc, &[], &[], &cases);
 }
 
 #[test]
 fn bash_readline_and_sushline_numeric_undo_parity() {
-    for (desc, keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         ("undo_1", &b"abc\x01X\x05Y\x1b1\x1f\r"[..], "Xabc", 0),
         ("undo_2", &b"abc\x01X\x05Y\x1b2\x1f\r"[..], "abc", 0),
         ("undo_3", &b"abc\x01X\x05Y\x1b3\x1f\r"[..], "", 0),
@@ -250,24 +322,19 @@ fn bash_readline_and_sushline_numeric_undo_parity() {
             "XabcY",
             0,
         ),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", &[]);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &[]);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected, bells)| {
+        BatchedHistoryCase::shared(desc, keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &[], &cases);
 }
 
 #[test]
 fn bash_readline_and_sushline_numeric_character_search_parity() {
-    for (keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         (&b"aXbXc\x1daZ\r"[..], "aXbXcZ", 1),
         (&b"aXbXc\x1b1\x1daZ\r"[..], "aXbXcZ", 1),
         (&b"aXbXc\x1b2\x1daZ\r"[..], "aXbXcZ", 1),
@@ -285,19 +352,13 @@ fn bash_readline_and_sushline_numeric_character_search_parity() {
         (&b"abcabc\x01\x1b2\x1daX\r"[..], "abcXabc", 1),
         (&b"abcabc\x01\x1b0\x1daX\r"[..], "Xabcabc", 0),
         (&b"abcabc\x01\x1b-1\x1daX\r"[..], "Xabcabc", 1),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", &[]);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &[]);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor}: keys={keys:?}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(keys, expected, bells)| {
+        BatchedHistoryCase::shared(format!("keys={keys:?}"), keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &[], &cases);
 }
 
 #[test]
@@ -324,28 +385,24 @@ fn bash_readline_and_sushline_history_search_backward_by_prefix() {
 fn bash_readline_and_sushline_prefix_history_search_point_and_mark() {
     let inputrc = r#""\C-]": history-search-backward"#;
     let history = ["alpha one", "beta", "alpha two"];
-    for (keys, expected) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         (&b"alp\x01\x00\x05\x1dX\r"[..], "alpXha two"),
         (&b"alp\x01\x00\x05\x1d\x18\x18X\r"[..], "alpha twoX"),
         (&b"alp\x01\x00\x05\x10\x18\x18X\r"[..], "Xalpha two"),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor} keys={keys:?}\n{output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), 0, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(keys, expected)| {
+        BatchedHistoryCase::shared(format!("keys={keys:?}"), keys, expected, Some(0))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), inputrc, &[], &history, &cases);
 }
 
 #[test]
 fn bash_readline_and_sushline_substring_history_search_point_and_mark() {
-    for (history, point_only, mark_exchange) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let histories = [
         (
             &["needle old", "needle mid", "needle new"][..],
             "Xneedle mid",
@@ -356,32 +413,27 @@ fn bash_readline_and_sushline_substring_history_search_point_and_mark() {
             "xxXneedle mid",
             "xxneedle midX",
         ),
-    ] {
+    ];
+    for (history, point_only, mark_exchange) in histories {
         for (command, start) in [
             ("history-substring-search-backward", &b"\x10"[..]),
             ("history-substring-search-forward", &b"\x10\x10\x10"[..]),
         ] {
             let inputrc = format!("\"\\C-o\": {command}");
+            let mut cases = Vec::new();
             for (finish, expected) in [
                 (&b"\x18\x18X\r"[..], mark_exchange),
                 (&b"X\r"[..], point_only),
             ] {
                 let keys = [start, b"\x01\x0bneedle\x01\x00\x05\x0f", finish].concat();
-                let bash = run_bash_readline_with_bindings_and_history(&keys, &inputrc, history);
-                let sushline =
-                    run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, history);
-                for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                    let context = format!(
-                        "{editor} command={command} history={history:?} keys={keys:?}\n{output}"
-                    );
-                    assert_eq!(
-                        accepted_line(output).as_deref(),
-                        Some(expected),
-                        "{context}"
-                    );
-                    assert_eq!(bell_count(output), 0, "{context}");
-                }
+                cases.push(BatchedHistoryCase::shared(
+                    format!("command={command} history={history:?} keys={keys:?}"),
+                    &keys,
+                    expected,
+                    Some(0),
+                ));
             }
+            assert_batched_history_cases(cwd.path(), &inputrc, &[], history, &cases);
         }
     }
 }
@@ -418,6 +470,7 @@ fn bash_readline_and_sushline_substring_search_point_follows_effective_direction
         "alpha bb alpha mid",
         "alpha cc alpha new",
     ];
+    let cwd = tempfile::tempdir().expect("history batch cwd");
     for (command, ups, point) in [
         ("history-substring-search-forward", 0, "alpha cc Xalpha new"),
         (
@@ -427,36 +480,27 @@ fn bash_readline_and_sushline_substring_search_point_follows_effective_direction
         ),
     ] {
         let inputrc = format!("\"\\C-o\": {command}");
-        for (finish, expected) in [
+        let cases = [
             (&b"X\r"[..], point),
             (&b"\x18\x18X\r"[..], "alpha cc alpha newX"),
-        ] {
+        ]
+        .into_iter()
+        .map(|(finish, expected)| {
             let keys = [
                 &b"\x10".repeat(ups)[..],
                 b"\x01\x0balpha\x01\x00\x05\x1b-1\x0f".as_slice(),
                 finish,
             ]
             .concat();
-            for (editor, output) in [
-                (
-                    "bash",
-                    run_bash_readline_with_bindings_and_history(&keys, &inputrc, &history),
-                ),
-                (
-                    "sushline",
-                    run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history),
-                ),
-            ] {
-                let context =
-                    format!("{editor} command={command} ups={ups} keys={keys:?}\n{output}");
-                assert_eq!(
-                    accepted_line(&output).as_deref(),
-                    Some(expected),
-                    "{context}"
-                );
-                assert_eq!(bell_count(&output), 0, "{context}");
-            }
-        }
+            BatchedHistoryCase::shared(
+                format!("command={command} ups={ups} keys={keys:?}"),
+                &keys,
+                expected,
+                Some(0),
+            )
+        })
+        .collect::<Vec<_>>();
+        assert_batched_history_cases(cwd.path(), &inputrc, &[], &history, &cases);
     }
 }
 
@@ -467,39 +511,30 @@ fn bash_readline_and_sushline_substring_search_count_past_newest_keeps_point_at_
         "alpha bb alpha mid",
         "alpha cc alpha new",
     ];
+    let cwd = tempfile::tempdir().expect("history batch cwd");
     for (command, ups, arg) in [
         ("history-substring-search-backward", 2, "-2"),
         ("history-substring-search-forward", 3, "3"),
     ] {
         let inputrc = format!("\"\\C-o\": {command}");
-        for finish in [&b"X\r"[..], &b"\x18\x18X\r"[..]] {
-            let keys = [
-                &b"\x10".repeat(ups)[..],
-                format!("\x01\x0balpha\x01\x00\x05\x1b{arg}\x0f").as_bytes(),
-                finish,
-            ]
-            .concat();
-            for (editor, output) in [
-                (
-                    "bash",
-                    run_bash_readline_with_bindings_and_history(&keys, &inputrc, &history),
-                ),
-                (
-                    "sushline",
-                    run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history),
-                ),
-            ] {
-                let context = format!(
-                    "{editor} command={command} ups={ups} arg={arg} keys={keys:?}\n{output}"
-                );
-                assert_eq!(
-                    accepted_line(&output).as_deref(),
-                    Some("alpha cc alpha newX"),
-                    "{context}"
-                );
-                assert_eq!(bell_count(&output), 0, "{context}");
-            }
-        }
+        let cases = [&b"X\r"[..], &b"\x18\x18X\r"[..]]
+            .into_iter()
+            .map(|finish| {
+                let keys = [
+                    &b"\x10".repeat(ups)[..],
+                    format!("\x01\x0balpha\x01\x00\x05\x1b{arg}\x0f").as_bytes(),
+                    finish,
+                ]
+                .concat();
+                BatchedHistoryCase::shared(
+                    format!("command={command} ups={ups} arg={arg} keys={keys:?}"),
+                    &keys,
+                    "alpha cc alpha newX",
+                    Some(0),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_batched_history_cases(cwd.path(), &inputrc, &[], &history, &cases);
     }
 }
 
@@ -509,64 +544,94 @@ fn bash_readline_and_sushline_repeated_history_search_keeps_original_needle() {
     let forward = r#""\C-^": history-search-forward"#;
     let substring_backward = r#""\C-o": history-substring-search-backward"#;
     let substring_forward = r#""\C-o": history-substring-search-forward"#;
-    for (inputrc, history, keys, expected) in [
+    let rows = [
         (
             backward,
-            ["alpha one", "beta", "alpha two"],
+            &["alpha one", "beta", "alpha two"][..],
             &b"alp\x1d\x1d\r"[..],
             "alpha one",
         ),
         (
             backward,
-            ["alpha one", "beta", "alpha two"],
+            &["alpha one", "beta", "alpha two"][..],
             &b"\x1d\x1d\r"[..],
             "beta",
         ),
         (
             backward,
-            ["alpha one", "alphabet two", "alpha two"],
+            &["alpha one", "alphabet two", "alpha two"][..],
             &b"alpha \x1d\x1d\r"[..],
             "alpha one",
         ),
         (
             backward,
-            ["alpha one", "alphabet two", "alpha two"],
+            &["alpha one", "alphabet two", "alpha two"][..],
             &b"alpha\x1d\x1d\r"[..],
             "alphabet two",
         ),
         // Select the oldest entry, replace it with the needle, then search forward twice.
         (
             forward,
-            ["alpha one", "alphabet two", "alpha two"],
+            &["alpha one", "alphabet two", "alpha two"][..],
             &b"\x10\x10\x10\x01\x0balpha\x1e\x1e\r"[..],
             "alpha two",
         ),
         (
             substring_backward,
-            ["old alp one", "beta", "new alp two"],
+            &["old alp one", "beta", "new alp two"][..],
             &b"alp\x0f\x0f\r"[..],
             "old alp one",
         ),
         (
             substring_forward,
-            ["old alp one", "mid alp", "new alp two"],
+            &["old alp one", "mid alp", "new alp two"][..],
             &b"\x10\x10\x10\x01\x0balp\x0f\x0f\r"[..],
             "new alp two",
         ),
         // Editing the recalled line must start a new search, not reuse `alp`.
         (
             backward,
-            ["alpha one", "beta", "alpha two"],
+            &["alpha one", "beta", "alpha two"][..],
             &b"alp\x1d\x01\x0bb\x1d\r"[..],
             "beta",
         ),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        let context =
-            format!("keys={keys:?} history={history:?}\nbash={bash}\nsushline={sushline}");
-        assert_eq!(accepted_line(&bash).as_deref(), Some(expected), "{context}");
-        assert_eq!(accepted_line(&sushline), accepted_line(&bash), "{context}");
+    ];
+    type Group<'a> = (&'a str, &'a [&'a str], Vec<(&'a [u8], &'a str)>);
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    for (inputrc, history, keys, expected) in rows {
+        if let Some((_, _, cases)) = groups
+            .iter_mut()
+            .find(|(i, h, _)| *i == inputrc && *h == history)
+        {
+            cases.push((keys, expected));
+        } else {
+            groups.push((inputrc, history, vec![(keys, expected)]));
+        }
+    }
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    for (inputrc, history, rows) in groups {
+        if rows.len() == 1 {
+            let (keys, expected) = rows[0];
+            let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, history);
+            let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
+            let context =
+                format!("keys={keys:?} history={history:?}\nbash={bash}\nsushline={sushline}");
+            assert_eq!(accepted_line(&bash).as_deref(), Some(expected), "{context}");
+            assert_eq!(accepted_line(&sushline), accepted_line(&bash), "{context}");
+        } else {
+            let cases = rows
+                .into_iter()
+                .map(|(keys, expected)| {
+                    BatchedHistoryCase::shared(
+                        format!("keys={keys:?} history={history:?}"),
+                        keys,
+                        expected,
+                        None,
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_batched_history_cases(cwd.path(), inputrc, &[], history, &cases);
+        }
     }
 }
 
@@ -767,24 +832,19 @@ fn bash_readline_and_sushline_render_batched_reverse_isearch_query_display() {
 fn bash_readline_and_sushline_history_search_forward_newest_failure() {
     let inputrc = r#""\C-t": history-search-forward"#;
     let history = ["alpha one", "beta", "alpha two", "alpha three"];
-    for (keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         (&b"\x10\x14\r"[..], "alpha three", 1),
         (&b"\x10\x1b1\x14\r"[..], "alpha three", 1),
         (&b"\x10\x1b0\x14\r"[..], "alpha three", 0),
         (&b"al\x14\r"[..], "al", 1),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor}: keys={keys:?}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(keys, expected, bells)| {
+        BatchedHistoryCase::shared(format!("keys={keys:?}"), keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), inputrc, &[], &history, &cases);
 }
 
 #[test]
@@ -1944,24 +2004,17 @@ fn search_ignore_case_falls_back_to_ascii_in_c_locale() {
 #[test]
 fn bash_readline_and_sushline_reverse_search_finds_matches() {
     let history = ["alpha one", "beta", "alpha two"];
-    for (keys, expected) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         (b"\x12two\r".as_slice(), "alpha two"),
         (b"\x12alpha\x12\r".as_slice(), "alpha one"),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{keys:?}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            Some(expected.to_string()),
-            "{keys:?}: {sushline}"
-        );
-    }
+    ]
+    .into_iter()
+    .map(|(keys, expected)| {
+        BatchedHistoryCase::shared(format!("keys={keys:?}"), keys, expected, None)
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &history, &cases);
 }
 
 #[test]
@@ -3771,25 +3824,20 @@ fn bash_readline_and_sushline_failed_isearch_exits() {
     let history = ["abcdef"];
     // After `cd` matched at byte two, `z` fails. Both C-J and a batched
     // Meta prefix resume editing at byte zero; unbound M-Q also rings.
-    for (keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         (b"\x12cdz\nX\r".as_slice(), "Xabcdef", 1),
         (b"\x12cdz\x1bQX\r", "Xabcdef", 2),
         (b"\x12cdz\r", "abcdef", 1),
         (b"draft\x12z\nX\r", "Xdraft", 1),
         (b"draft\x12cdz\x07\r", "draft", 1),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor}: keys={keys:?}: {output:?}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(keys, expected, bells)| {
+        BatchedHistoryCase::shared(format!("keys={keys:?}"), keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &history, &cases);
 }
 
 #[test]
@@ -3799,19 +3847,16 @@ fn bash_readline_and_sushline_isearch_terminators_terminate_without_execute() {
     // line, the terminator inserts nothing, and a trailing edit applies
     // before RET (CR) accepts. RET stays distinct from C-J on the live PTY
     // via unconditional ICRNL/INLCR clearing.
-    let keys = b"\x12alpha\n!\r";
-    let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-    assert_eq!(
-        accepted_line(&bash),
-        Some("!alpha two".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
+        ("default_cj", b"\x12alpha\n!\r".as_slice(), "!alpha two"),
+        ("empty_query", b"draft\x12\n!\r".as_slice(), "draft!"),
+        ("no_match", b"draft\x12zzz\n!\r".as_slice(), "!draft"),
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected)| BatchedHistoryCase::shared(desc, keys, expected, None))
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &history, &cases);
 
     // Custom isearch-terminators terminate without executing either.
     let inputrc = "set isearch-terminators z";
@@ -3823,28 +3868,6 @@ fn bash_readline_and_sushline_isearch_terminators_terminate_without_execute() {
         Some("!alpha two".to_string()),
         "{bash}"
     );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-
-    // An empty query restores the original line and point.
-    let keys = b"draft\x12\n!\r";
-    let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-    assert_eq!(accepted_line(&bash), Some("draft!".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-
-    // A non-empty query with no match leaves point at 0.
-    let keys = b"draft\x12zzz\n!\r";
-    let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-    assert_eq!(accepted_line(&bash), Some("!draft".to_string()), "{bash}");
     assert_eq!(
         accepted_line(&sushline),
         accepted_line(&bash),
@@ -4028,58 +4051,20 @@ fn bash_readline_and_sushline_forward_isearch_starts_from_cursor() {
 
     // Forward uses a remapped C-o so the PTY does not swallow C-s as XOFF.
     let bindings = r#""\C-o": forward-search-history"#;
-    // Forward from the end has nothing ahead and keeps the empty line.
-    let keys = b"\x0falpha\r";
-    let bash = run_bash_readline_with_bindings_and_history(keys, bindings, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, bindings, &history);
-    assert_eq!(accepted_line(&bash), Some("".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-
-    // Forward from the middle searches ahead inclusively: Up Up lands on
-    // `beta`, so `alpha` finds `alpha two`.
-    let keys = b"\x10\x10\x0falpha\r";
-    let bash = run_bash_readline_with_bindings_and_history(keys, bindings, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, bindings, &history);
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha two".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-
-    // Forward match leaves point at the match start.
-    let keys = b"\x10\x10\x0ftwo\n!\r";
-    let bash = run_bash_readline_with_bindings_and_history(keys, bindings, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, bindings, &history);
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha !two".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-
-    // Forward with no match from the end keeps the original point.
-    let keys = b"draft\x0fzzz\n!\r";
-    let bash = run_bash_readline_with_bindings_and_history(keys, bindings, &history);
-    let sushline = run_sushline_harness_with_inputrc_and_history(keys, bindings, &history);
-    assert_eq!(accepted_line(&bash), Some("draft!".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+    // Forward from the end has nothing ahead and keeps the empty line; from
+    // the middle it searches ahead inclusively. A forward match leaves point
+    // at the match start, and a failed forward search keeps the original point.
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
+        ("from_end", &b"\x0falpha\r"[..], ""),
+        ("from_middle", &b"\x10\x10\x0falpha\r"[..], "alpha two"),
+        ("match_point", &b"\x10\x10\x0ftwo\n!\r"[..], "alpha !two"),
+        ("no_match_keeps_point", &b"draft\x0fzzz\n!\r"[..], "draft!"),
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected)| BatchedHistoryCase::shared(desc, keys, expected, None))
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), bindings, &[], &history, &cases);
 }
 
 #[test]
@@ -4316,7 +4301,7 @@ fn history_navigation_search_counts_and_out_of_range_match_like_bash() {
     // the opposite direction, zero counts are silent no-ops, and out-of-range
     // fetch-history numbers fetch the first entry in the tested Bash 5.3 PTY
     // fixtures. Runtime observation, not GNU source proof.
-    for (desc, inputrc, keys, history, expected, bells) in [
+    let rows = [
         (
             "honors/back_prefix",
             "\"\\C-o\": history-search-backward",
@@ -4501,21 +4486,55 @@ fn history_navigation_search_counts_and_out_of_range_match_like_bash() {
             "",
             0,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        assert_eq!(bell_count(&sushline), bells, "{desc}: {sushline}");
+    ];
+    type Group<'a> = (
+        &'a str,
+        &'a [&'a str],
+        Vec<(&'a str, &'a [u8], &'a str, usize)>,
+    );
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    for (desc, inputrc, keys, history, expected, bells) in rows {
+        if let Some((_, _, cases)) = groups
+            .iter_mut()
+            .find(|(i, h, _)| *i == inputrc && *h == history)
+        {
+            cases.push((desc, keys, expected, bells));
+        } else {
+            groups.push((inputrc, history, vec![(desc, keys, expected, bells)]));
+        }
+    }
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    for (inputrc, history, rows) in groups {
+        if rows.len() == 1 {
+            let (desc, keys, expected, bells) = rows[0];
+            let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
+            let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
+            assert_eq!(
+                accepted_line(&bash),
+                Some(expected.to_string()),
+                "{desc}: {bash}"
+            );
+            assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
+            assert_eq!(
+                accepted_line(&sushline),
+                accepted_line(&bash),
+                "{desc}: bash={bash}\nsushline={sushline}"
+            );
+            assert_eq!(bell_count(&sushline), bells, "{desc}: {sushline}");
+        } else {
+            let cases = rows
+                .into_iter()
+                .map(|(desc, keys, expected, bells)| {
+                    BatchedHistoryCase::shared(
+                        format!("{desc}: keys={keys:?}"),
+                        keys,
+                        expected,
+                        Some(bells),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_batched_history_cases(cwd.path(), inputrc, &[], history, &cases);
+        }
     }
 }
 
@@ -4837,99 +4856,87 @@ fn bash_readline_and_sushline_magic_space_expands_on_space() {
 fn bash_readline_and_sushline_history_search_abort_keeps_the_selected_line() {
     let backward = r#""\C-]": history-search-backward"#;
     let history = ["alpha one", "beta", "alpha two"];
-    for (keys, expected) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         (&b"alp\x1d\x07\r"[..], "alpha two"),
         (&b"missing\x1d\x07\r"[..], "missing"),
         (&b"alp\x1d\x1d\x07\r"[..], "alpha one"),
         (&b"\x1d\x07\r"[..], "alpha two"),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, backward, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, backward, &history);
-        let context =
-            format!("keys={keys:?} history={history:?}\nbash={bash}\nsushline={sushline}");
-        assert_eq!(accepted_line(&bash).as_deref(), Some(expected), "{context}");
-        assert_eq!(accepted_line(&sushline), accepted_line(&bash), "{context}");
-    }
+    ]
+    .into_iter()
+    .map(|(keys, expected)| {
+        BatchedHistoryCase::shared(
+            format!("keys={keys:?} history={history:?}"),
+            keys,
+            expected,
+            None,
+        )
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), backward, &[], &history, &cases);
 }
 
 #[test]
 fn bash_readline_and_sushline_numeric_prefix_search_point_and_mark() {
     let history = ["alpha aa", "alpha bb", "alpha cc"];
-    for (desc, inputrc, keys, expected_prefix, expected_mark) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let rows = [
         (
-            "back2",
             "\"\\C-o\": history-search-backward",
-            &b"alpha\x1b2\x0f"[..],
-            "alphaX bb",
-            "alpha bbX",
+            [
+                ("back2", &b"alpha\x1b2\x0f"[..], "alphaX bb", "alpha bbX"),
+                ("back3", &b"alpha\x1b3\x0f"[..], "alphaX aa", "alpha aaX"),
+                ("back4", &b"alpha\x1b4\x0f"[..], "alphaX aa", "alpha aaX"),
+                (
+                    "backneg1",
+                    &b"\x10\x10\x10\x01\x0balpha\x1b-1\x0f"[..],
+                    "alphaX bb",
+                    "alpha bbX",
+                ),
+            ],
         ),
         (
-            "back3",
-            "\"\\C-o\": history-search-backward",
-            &b"alpha\x1b3\x0f"[..],
-            "alphaX aa",
-            "alpha aaX",
-        ),
-        (
-            "back4",
-            "\"\\C-o\": history-search-backward",
-            &b"alpha\x1b4\x0f"[..],
-            "alphaX aa",
-            "alpha aaX",
-        ),
-        (
-            "backneg1",
-            "\"\\C-o\": history-search-backward",
-            &b"\x10\x10\x10\x01\x0balpha\x1b-1\x0f"[..],
-            "alphaX bb",
-            "alpha bbX",
-        ),
-        (
-            "fwd2",
             "\"\\C-^\": history-search-forward",
-            &b"\x10\x10\x10\x01\x0balpha\x1b2\x1e"[..],
-            "alphaX cc",
-            "alpha ccX",
+            [
+                (
+                    "fwd2",
+                    &b"\x10\x10\x10\x01\x0balpha\x1b2\x1e"[..],
+                    "alphaX cc",
+                    "alpha ccX",
+                ),
+                (
+                    "fwd3",
+                    &b"\x10\x10\x10\x01\x0balpha\x1b3\x1e"[..],
+                    "alphaX cc",
+                    "alpha ccX",
+                ),
+                (
+                    "fwd4",
+                    &b"\x10\x10\x10\x01\x0balpha\x1b4\x1e"[..],
+                    "alphaX cc",
+                    "alpha ccX",
+                ),
+                ("fwdneg1", &b"alpha\x1b-1\x1e"[..], "alphaX cc", "alpha ccX"),
+            ],
         ),
-        (
-            "fwd3",
-            "\"\\C-^\": history-search-forward",
-            &b"\x10\x10\x10\x01\x0balpha\x1b3\x1e"[..],
-            "alphaX cc",
-            "alpha ccX",
-        ),
-        (
-            "fwd4",
-            "\"\\C-^\": history-search-forward",
-            &b"\x10\x10\x10\x01\x0balpha\x1b4\x1e"[..],
-            "alphaX cc",
-            "alpha ccX",
-        ),
-        (
-            "fwdneg1",
-            "\"\\C-^\": history-search-forward",
-            &b"alpha\x1b-1\x1e"[..],
-            "alphaX cc",
-            "alpha ccX",
-        ),
-    ] {
-        for (finish, expected) in [
-            (&b"X\r"[..], expected_prefix),
-            (&b"\x18\x18X\r"[..], expected_mark),
-        ] {
-            let keys = [keys, finish].concat();
-            let bash = run_bash_readline_with_bindings_and_history(&keys, inputrc, &history);
-            let sushline = run_sushline_harness_with_inputrc_and_history(&keys, inputrc, &history);
-            for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                let context = format!("{editor} {desc} finish={finish:?} keys={keys:?}\n{output}");
-                assert_eq!(
-                    accepted_line(output).as_deref(),
-                    Some(expected),
-                    "{context}"
-                );
-                assert_eq!(bell_count(output), 0, "{context}");
+    ];
+    for (inputrc, rows) in rows {
+        let mut cases = Vec::new();
+        for (desc, keys, expected_prefix, expected_mark) in rows {
+            for (finish, expected) in [
+                (&b"X\r"[..], expected_prefix),
+                (&b"\x18\x18X\r"[..], expected_mark),
+            ] {
+                let keys = [keys, finish].concat();
+                cases.push(BatchedHistoryCase::shared(
+                    format!("{desc} finish={finish:?} keys={keys:?}"),
+                    &keys,
+                    expected,
+                    Some(0),
+                ));
             }
         }
+        assert_batched_history_cases(cwd.path(), inputrc, &[], &history, &cases);
     }
 }
 
@@ -6038,26 +6045,21 @@ fn sushline_history_size_reload_during_traversal_keeps_surviving_entries() {
 #[test]
 fn bash_readline_and_sushline_reverse_search_typed_unsaved_line_first() {
     let history = ["abcabc", "mid", "xabc"];
-    for (desc, keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         ("first_bang", &b"abcabc\x01\x12abc!\r"[..], "abcabc", 1),
         ("first_enter", &b"abcabc\x01\x12abc\r"[..], "abcabc", 0),
         ("repeat_bang", &b"abcabc\x01\x12abc\x12!\r"[..], "xabc", 1),
         ("repeat_enter", &b"abcabc\x01\x12abc\x12\r"[..], "xabc", 0),
         // The recalled path from an empty buffer stays with history.
         ("empty_buffer", &b"\x12abc\r"[..], "xabc", 0),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected, bells)| {
+        BatchedHistoryCase::shared(desc, keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &history, &cases);
 }
 
 /// The unsaved-line match is point-aware and a repeat stays in that line
@@ -6069,7 +6071,8 @@ fn bash_readline_and_sushline_reverse_search_typed_unsaved_line_point_and_repeat
     // Deficiency 1: the initial unsaved offset is the last occurrence
     // starting at or before the search point (GNU probe a647c344).
     let history = ["abcabc", "mid", "xabc"];
-    for (desc, keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         ("point0", &b"abcabc\x01\x12abc\x0a!\r"[..], "!abcabc", 0),
         ("point1", &b"abcabc\x01\x06\x12abc\x0a!\r"[..], "!abcabc", 0),
         (
@@ -6098,19 +6101,13 @@ fn bash_readline_and_sushline_reverse_search_typed_unsaved_line_point_and_repeat
             "x!abc",
             0,
         ),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected, bells)| {
+        BatchedHistoryCase::shared(desc, keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &history, &cases);
 
     // Deficiency 2: a repeat from an unsaved-line match first looks for
     // another occurrence in that same line (GNU probe f33b34c3).
@@ -6150,40 +6147,32 @@ fn bash_readline_and_sushline_reverse_search_typed_unsaved_line_point_and_repeat
 /// no entry matches. C-j plus `!` observes the accepted point without a bell.
 #[test]
 fn bash_readline_and_sushline_reverse_search_skips_unsaved_line_when_match_follows_point() {
-    for (history, desc, keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let shared_history = ["abcabc", "mid", "zzabczz"];
+    let cases = [
+        ("history_match", &b"xabc\x01\x12abc\r"[..], "zzabczz", 0),
         (
-            &["abcabc", "mid", "zzabczz"][..],
-            "history_match",
-            &b"xabc\x01\x12abc\r"[..],
-            "zzabczz",
-            0,
-        ),
-        (
-            &["abcabc", "mid", "zzabczz"][..],
             "history_match_point",
             &b"xabc\x01\x12abc\x0a!\r"[..],
             "zz!abczz",
             0,
         ),
-        (
-            &["mid"][..],
-            "no_history_match",
-            &b"xabc\x01\x12abc\r"[..],
-            "xabc",
-            3,
-        ),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, "", history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected, bells)| {
+        BatchedHistoryCase::shared(desc, keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), "", &[], &shared_history, &cases);
+
+    let history = ["mid"];
+    let keys = b"xabc\x01\x12abc\r";
+    let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
+    let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
+    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
+        let context = format!("no_history_match: {editor}: {output}");
+        assert_eq!(accepted_line(output).as_deref(), Some("xabc"), "{context}");
+        assert_eq!(bell_count(output), 3, "{context}");
     }
 }
 
@@ -6196,7 +6185,8 @@ fn bash_readline_and_sushline_reverse_search_skips_unsaved_line_when_match_follo
 fn bash_readline_and_sushline_forward_search_typed_unsaved_line_first() {
     let history = ["abcabc", "mid", "xabc"];
     let inputrc = r#""\C-t": forward-search-history"#;
-    for (desc, keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         ("point0", &b"abcabc\x01\x14abc!\r"[..], "abcabc", 1),
         ("point1", &b"abcabc\x01\x06\x14abc!\r"[..], "abcabc", 1),
         (
@@ -6225,19 +6215,13 @@ fn bash_readline_and_sushline_forward_search_typed_unsaved_line_first() {
             "abc!abc",
             0,
         ),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected, bells)| {
+        BatchedHistoryCase::shared(desc, keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), inputrc, &[], &history, &cases);
 }
 
 /// A repeat first takes the next occurrence in the unsaved line; exhausting
@@ -6249,7 +6233,8 @@ fn bash_readline_and_sushline_forward_search_typed_unsaved_line_first() {
 fn bash_readline_and_sushline_forward_search_typed_unsaved_line_repeat() {
     let history = ["abcabc", "mid", "xabc"];
     let inputrc = r#""\C-t": forward-search-history"#;
-    for (desc, keys, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         ("next_occurrence", &b"abcabc\x01\x14abc\x14!\r"[..], 1),
         ("in_line_exhausted", &b"abcabc\x01\x14abc\x14\x14!\r"[..], 2),
         ("a_next_occurrence", &b"abcabc\x01\x14a\x14!\r"[..], 1),
@@ -6273,19 +6258,11 @@ fn bash_readline_and_sushline_forward_search_typed_unsaved_line_repeat() {
             &b"abcabc\x01\x06\x06\x06\x06\x14a\x14!\r"[..],
             4,
         ),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some("abcabc"),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(desc, keys, bells)| BatchedHistoryCase::shared(desc, keys, "abcabc", Some(bells)))
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), inputrc, &[], &history, &cases);
 }
 
 /// A direction switch from an unsaved-line match keeps that occurrence: GNU
@@ -6299,7 +6276,8 @@ fn bash_readline_and_sushline_forward_search_typed_unsaved_line_repeat() {
 fn bash_readline_and_sushline_search_direction_switch_keeps_unsaved_match() {
     let history = ["ZZZabcZZZ", "mid", "abcabcabc"];
     let inputrc = r#""\C-t": forward-search-history"#;
-    for (desc, keys, expected, bells) in [
+    let cwd = tempfile::tempdir().expect("history batch cwd");
+    let cases = [
         (
             "point0",
             &b"abcabcabc\x01\x12abc\x14\x0a!\r"[..],
@@ -6324,17 +6302,11 @@ fn bash_readline_and_sushline_search_direction_switch_keeps_unsaved_match() {
             "abcabcabc",
             1,
         ),
-    ] {
-        let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
-    }
+    ]
+    .into_iter()
+    .map(|(desc, keys, expected, bells)| {
+        BatchedHistoryCase::shared(desc, keys, expected, Some(bells))
+    })
+    .collect::<Vec<_>>();
+    assert_batched_history_cases(cwd.path(), inputrc, &[], &history, &cases);
 }

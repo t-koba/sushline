@@ -2271,6 +2271,39 @@ pub(super) fn assert_batched_read_cases(
     }
 }
 
+/// Compare several independent reads like `assert_batched_read_cases` after
+/// seeding history once at startup, matching the per-row helpers.
+pub(super) fn assert_batched_read_cases_seeded(
+    cwd: &Path,
+    inputrc_path: &Path,
+    inputrc: &str,
+    env: &[(&str, &str)],
+    bash_capture: BatchedBashCapture,
+    history_seed: &[&str],
+    cases: &[BatchedReadCase<'_>],
+) {
+    let mut history_commands = history_seed
+        .iter()
+        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if history_commands.is_empty() {
+        history_commands = ":".to_string();
+    }
+    let history_env = history_seed.join("\n");
+    let mut seeded_env = env.to_vec();
+    seeded_env.push(("SUSHLINE_HISTORY", history_env.as_str()));
+    assert_batched_read_cases(
+        cwd,
+        inputrc_path,
+        inputrc,
+        &seeded_env,
+        &history_commands,
+        bash_capture,
+        cases,
+    );
+}
+
 fn batched_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

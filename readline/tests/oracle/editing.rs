@@ -2392,23 +2392,26 @@ fn bash_readline_and_sushline_complete_named_command_names() {
         );
         return;
     }
-    for keys in [
+    let cases = [
         b"abc\x1bxbegin\tline\rX\r".as_slice(),
         b"abc\x1bxbegin line\rX\r".as_slice(),
         b"abc\x1bxbeginning-of-\tline\rX\r".as_slice(),
-    ] {
-        for (name, output) in [
-            ("Bash", run_bash_readline_with_inputrc_file(keys, "")),
-            ("Sushline", run_sushline_harness_with_inputrc(keys, "")),
-        ] {
-            assert_eq!(
-                accepted_line(&output).as_deref(),
-                Some("Xabc"),
-                "{name} keys={keys:?}: {output:?}"
-            );
-            assert_eq!(bell_count(&output), 0, "{name} keys={keys:?}: {output:?}");
-        }
-    }
+    ];
+    let contexts = cases
+        .iter()
+        .map(|keys| format!("{keys:?}"))
+        .collect::<Vec<_>>();
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, keys)| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.to_vec(),
+            expected: b"Xabc",
+            expected_bells: Some(0),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]
@@ -2567,27 +2570,26 @@ fn bash_readline_and_sushline_ring_on_failed_named_command_completion() {
         eprintln!("Failed named-completion bells were measured on Readline 8.3");
         return;
     }
-    for (keys, bells) in [
+    let cases = [
         (b"abc\x1bxzzz\t\rX\r".as_slice(), 2),
         (b"abc\x1bxzzz\t\t\t\rX\r".as_slice(), 4),
         (b"abc\x1bxzzz \t\rX\r".as_slice(), 3),
-    ] {
-        for (name, output) in [
-            ("Bash", run_bash_readline_with_inputrc_file(keys, "")),
-            ("Sushline", run_sushline_harness_with_inputrc(keys, "")),
-        ] {
-            assert_eq!(
-                accepted_line(&output).as_deref(),
-                Some("abcX"),
-                "{name} keys={keys:?}: {output:?}"
-            );
-            assert_eq!(
-                bell_count(&output),
-                bells,
-                "{name} keys={keys:?}: {output:?}"
-            );
-        }
-    }
+    ];
+    let contexts = cases
+        .iter()
+        .map(|(keys, _)| format!("{keys:?}"))
+        .collect::<Vec<_>>();
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, bells))| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.to_vec(),
+            expected: b"abcX",
+            expected_bells: Some(bells),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]
@@ -2648,27 +2650,26 @@ fn bash_readline_and_sushline_empty_named_command_name_is_silent() {
         );
         return;
     }
-    for &(keys, expected, bells) in &[
+    let cases = [
         (b"abc\x1bx\r\r".as_slice(), "abc", 0),
         (b"abc\x1bxno-such-cmd-xyz\r\r".as_slice(), "abc", 1),
         (b"\x1bx\rX\r".as_slice(), "X", 0),
-    ] {
-        for (name, output) in [
-            ("Bash", run_bash_readline_with_inputrc_file(keys, "")),
-            ("Sushline", run_sushline_harness_with_inputrc(keys, "")),
-        ] {
-            assert_eq!(
-                accepted_line(&output).as_deref(),
-                Some(expected),
-                "{name} keys={keys:?}: {output:?}"
-            );
-            assert_eq!(
-                bell_count(&output),
-                bells,
-                "{name} keys={keys:?}: {output:?}"
-            );
-        }
-    }
+    ];
+    let contexts = cases
+        .iter()
+        .map(|(keys, _, _)| format!("{keys:?}"))
+        .collect::<Vec<_>>();
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, expected, bells))| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(bells),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
 /// A named self-insert inserts the byte that opened the prompt literally,
@@ -2683,22 +2684,25 @@ fn bash_readline_and_sushline_insert_bound_named_self_insert_key_literally() {
         return;
     }
     let inputrc = r#""\C-o": execute-named-command"#;
-    for (keys, expected) in [
+    let cases = [
         (b"\x0fself-insert\rY\r".as_slice(), "\u{f}Y"),
         (b"\x0fself-insert\r\r".as_slice(), "\u{f}"),
-    ] {
-        for (name, output) in [
-            ("Bash", run_bash_readline_with_bindings(keys, inputrc)),
-            ("Sushline", run_sushline_harness_with_inputrc(keys, inputrc)),
-        ] {
-            assert_eq!(
-                accepted_line(&output).as_deref(),
-                Some(expected),
-                "{name} keys={keys:?}: {output:?}"
-            );
-            assert_eq!(bell_count(&output), 0, "{name} keys={keys:?}: {output:?}");
-        }
-    }
+    ];
+    let contexts = cases
+        .iter()
+        .map(|(keys, _)| format!("{keys:?}"))
+        .collect::<Vec<_>>();
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, expected))| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(0),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 /// Dismissing the execute-named-command prompt without submitting a command
@@ -2714,21 +2718,25 @@ fn bash_readline_and_sushline_drop_count_when_named_command_is_cancelled() {
         );
         return;
     }
-    for &(keys, expected) in &[
+    let cases = [
         (b"\x1b3\x1bx\x07X\r".as_slice(), "X"),
         (b"\x1b2\x1bx\x07Y\r".as_slice(), "Y"),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, "");
-        let sushline = run_sushline_harness_with_inputrc(keys, "");
-        for (name, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{name} keys={keys:?}: {output:?}"
-            );
-            assert_eq!(bell_count(output), 1, "{name} keys={keys:?}: {output:?}");
-        }
-    }
+    ];
+    let contexts = cases
+        .iter()
+        .map(|(keys, _)| format!("{keys:?}"))
+        .collect::<Vec<_>>();
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, expected))| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(1),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
 fn assert_named_invoking_key_cases(inputrc: &str, cases: &[(&[u8], &str)]) {
@@ -2897,7 +2905,7 @@ fn bash_readline_and_sushline_match_lowercase_version_cases() {
 #[test]
 fn bash_readline_and_sushline_match_lowercase_version_meta_dispatch() {
     let inputrc = "set bell-style audible\nset prefer-visible-bell off\n";
-    for (case, keys, expected, expected_bells) in [
+    let cases = [
         (
             "meta_capitalize",
             b"hello\x01\x1bC\r".as_slice(),
@@ -2912,23 +2920,19 @@ fn bash_readline_and_sushline_match_lowercase_version_meta_dispatch() {
             "abcX",
             1,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{editor} {case}: {output}"
-            );
-            assert_eq!(
-                bell_count(output),
-                expected_bells,
-                "{editor} {case}: {output}"
-            );
-        }
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(
+            |(context, keys, expected, expected_bells)| BatchedEditingCase {
+                context,
+                keys: keys.to_vec(),
+                expected: expected.as_bytes(),
+                expected_bells: Some(*expected_bells),
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -3005,24 +3009,21 @@ fn bash_readline_and_sushline_csi_skip_commands_consume_the_sequence() {
     // GNU binds `\e[` to skip-csi-sequence and `\eO` to arrow-key-prefix by
     // default. Feed each editor a full escape sequence under those defaults:
     // both must discard it and accept the following text.
-    for (name, keys) in [
+    let cases = [
         ("skip-csi-sequence", &b"\x1b[1;5CX\r"[..]),
         ("arrow-key-prefix", &b"\x1bOAX\r"[..]),
-    ] {
-        let bash = run_bash_readline(keys);
-        let sushline = run_sushline_harness(keys);
-
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some("X"),
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some("X"),
-            "Sushline {name}: {sushline}"
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, keys)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: b"X",
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases_unpinned_bells(&cwd, "", &[], &batched);
 }
 
 #[test]
@@ -3030,37 +3031,35 @@ fn bash_readline_and_sushline_unbound_csi_sequences_consume_the_keymap_miss() {
     // A CSI prefix that is live in the keymap but has no matching leaf is a
     // keymap miss: GNU rings once, discards the live prefix and the first
     // byte that failed lookup, then processes the remaining input normally.
-    for (name, seq, expected) in [
+    let cases = [
         ("two_digits", &b"\x1b[99~"[..], "abc9~X"),
         ("double_z", &b"\x1b[ZZ"[..], "abcZX"),
         ("one_one_tilde", &b"\x1b[11~"[..], "abc~X"),
         ("semicolon", &b"\x1b[;"[..], "abcX"),
-    ] {
-        let mut keys = b"abc".to_vec();
-        keys.extend_from_slice(seq);
-        keys.extend_from_slice(b"X\r");
-        let bash = run_bash_readline(&keys);
-        let sushline = run_sushline_harness(&keys);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "{name}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 1, "Bash {name}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "{name}: {sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 1, "Sushline {name}: {sushline}");
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, seq, expected)| {
+            let mut keys = b"abc".to_vec();
+            keys.extend_from_slice(seq);
+            keys.extend_from_slice(b"X\r");
+            BatchedEditingCase {
+                context,
+                keys,
+                expected: expected.as_bytes(),
+                expected_bells: Some(1),
+            }
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases(&cwd, "", &[], &batched);
 }
 
 #[test]
 fn bash_readline_and_sushline_forward_backward_delete_char_numeric_arguments_match_bash_5_3() {
     // Bash 5.3 PTY accepted-line observations at an interior point and EOL.
     let inputrc = r#""\C-o": forward-backward-delete-char"#;
-    for (name, keys, expected) in [
+    let cases = [
         (
             "interior_positive",
             b"abcdef\x01\x06\x06\x1b3\x0f\r".as_slice(),
@@ -3090,20 +3089,17 @@ fn bash_readline_and_sushline_forward_backward_delete_char_numeric_arguments_mat
         ("eol_zero", b"abcdef\x1b0\x0f\r".as_slice(), "abcdef"),
         ("eol_negative", b"abcdef\x1b-1\x0f\r".as_slice(), "abcdef"),
         ("eol_uncounted", b"abcdef\x0f\r".as_slice(), "abcde"),
-    ] {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline}"
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -3163,7 +3159,7 @@ fn bash_readline_and_sushline_forward_backward_delete_char_counted_kills_for_yan
 fn bash_readline_and_sushline_forward_backward_delete_char_deletes_backward_in_overwrite_mode() {
     let inputrc = r#""\C-o": forward-backward-delete-char
 "\C-p": overwrite-mode"#;
-    for (name, keys, expected) in [
+    let cases = [
         (
             "overwrite_mode_sanity",
             b"abcd\x01\x10X\r".as_slice(),
@@ -3176,45 +3172,39 @@ fn bash_readline_and_sushline_forward_backward_delete_char_deletes_backward_in_o
             b"abcd\x01\x06\x06\x10\x1b-1\x0f\r".as_slice(),
             "acd",
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline}"
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
 fn bash_readline_and_sushline_tab_insert_numeric_arguments_match_bash_5_3() {
     // Bash 5.3 PTY comparison checks accepted bytes, not TAB display expansion.
     let inputrc = r#""\C-o": tab-insert"#;
-    for (name, keys, expected) in [
+    let cases = [
         ("positive", b"a\x1b3\x0fb\r".as_slice(), "a\t\t\tb"),
         ("zero", b"a\x1b0\x0fb\r".as_slice(), "ab"),
         ("negative", b"a\x1b-\x0fb\r".as_slice(), "ab"),
         ("uncounted", b"a\x0fb\r".as_slice(), "a\tb"),
-    ] {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline}"
-        );
-    }
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]

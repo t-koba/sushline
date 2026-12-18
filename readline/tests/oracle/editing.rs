@@ -1749,7 +1749,7 @@ fn bash_readline_and_sushline_match_single_byte_undo_group_boundaries() {
 #[test]
 fn bash_and_sushline_append_the_previous_macro_for_explicit_start_arguments() {
     let universal_inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
-    for (name, keys, inputrc, expected) in [
+    let cases = [
         (
             "no argument starts a fresh definition",
             b"\x18(a\x18)\x18(b\x18)\x18e\r".as_slice(),
@@ -1792,18 +1792,23 @@ fn bash_and_sushline_append_the_previous_macro_for_explicit_start_arguments() {
             universal_inputrc,
             "aabaab",
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline:?}"
+    ];
+    for inputrc in ["", universal_inputrc] {
+        let batched = cases
+            .iter()
+            .filter(|case| case.2 == inputrc)
+            .map(|(context, keys, _, expected)| BatchedEditingCase {
+                context,
+                keys: keys.to_vec(),
+                expected: expected.as_bytes(),
+                expected_bells: None,
+            })
+            .collect::<Vec<_>>();
+        assert_batched_editing_cases_unpinned_bells(
+            std::path::Path::new("/"),
+            inputrc,
+            &[],
+            &batched,
         );
     }
 }
@@ -2113,15 +2118,22 @@ fn bash_and_sushline_abort_active_recording_on_nested_start_kbd_macro() {
 
 #[test]
 fn bash_and_sushline_ring_once_when_calling_last_macro_without_a_definition() {
-    for keys in [b"\x18eZ\r".as_slice(), b"\x1b3\x18eZ\r".as_slice()] {
-        let bash = run_bash_readline_with_inputrc_file(keys, "");
-        let sushline = run_sushline_harness_with_inputrc(keys, "");
-
-        assert_eq!(accepted_line(&bash).as_deref(), Some("Z"), "{bash}");
-        assert_eq!(accepted_line(&sushline).as_deref(), Some("Z"), "{sushline}");
-        assert_eq!(bell_count(&bash), 1, "{bash}");
-        assert_eq!(bell_count(&sushline), 1, "{sushline}");
-    }
+    let keys = [b"\x18eZ\r".as_slice(), b"\x1b3\x18eZ\r".as_slice()];
+    let contexts = keys
+        .iter()
+        .map(|keys| format!("{keys:?}"))
+        .collect::<Vec<_>>();
+    let batched = contexts
+        .iter()
+        .zip(keys)
+        .map(|(context, keys)| BatchedEditingCase {
+            context: context.as_str(),
+            keys: keys.to_vec(),
+            expected: b"Z",
+            expected_bells: Some(1),
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
 #[test]
@@ -2314,33 +2326,25 @@ fn bash_and_sushline_ignore_numeric_arguments_before_inputrc_macro_expansion() {
     ];
 
     for (macro_name, inputrc, expected) in macros {
+        let mut contexts = Vec::new();
+        let mut keys_rows = Vec::new();
         for (argument_name, argument) in arguments {
             let mut keys = argument.to_vec();
             keys.extend_from_slice(b"\x18mZ\r");
-            let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
-            let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-
-            assert_eq!(
-                accepted_line(&bash).as_deref(),
-                Some(expected),
-                "Bash {macro_name} {argument_name}: {bash:?}"
-            );
-            assert_eq!(
-                accepted_line(&sushline).as_deref(),
-                Some(expected),
-                "Sushline {macro_name} {argument_name}: {sushline:?}"
-            );
-            assert_eq!(
-                bell_count(&bash),
-                0,
-                "Bash {macro_name} {argument_name}: {bash}"
-            );
-            assert_eq!(
-                bell_count(&sushline),
-                0,
-                "Sushline {macro_name} {argument_name}: {sushline}"
-            );
+            contexts.push(format!("{macro_name} {argument_name}"));
+            keys_rows.push(keys);
         }
+        let batched = contexts
+            .iter()
+            .zip(keys_rows)
+            .map(|(context, keys)| BatchedEditingCase {
+                context: context.as_str(),
+                keys,
+                expected: expected.as_bytes(),
+                expected_bells: Some(0),
+            })
+            .collect::<Vec<_>>();
+        assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
     }
 }
 

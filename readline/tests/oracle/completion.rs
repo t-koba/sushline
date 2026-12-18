@@ -2388,45 +2388,105 @@ set page-completions off"#;
 }
 
 #[cfg(unix)]
-fn assert_filename_quote_fixtures(kind: &str, fixtures: &[(&str, &[u8], &[u8])]) {
+#[test]
+fn complete_filename_quotes_brace_expansion_characters_like_bash_5_3() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
+    // Runtime-only Bash 5.3 PTY probes 88af856c22964c71ad647ce4a603d87b,
+    // 6cd608b17a944ff7a450044b226085c3, dcf436468d2144c0b8fb0c9dbe3f6524,
+    // and 123a10571d184bfd9907dc04c198dd89 under LC_ALL=C.
     let root = tempfile::tempdir().expect("temp completion root");
     let cwd = root.path();
+    let fixtures = [
+        (
+            "open-internal",
+            b"brace01-safe-left{item".as_slice(),
+            b"brace01-safe-left\\{item ".as_slice(),
+            b"brace01-safe-".as_slice(),
+        ),
+        (
+            "open-trailing",
+            b"brace02-safe-trail{".as_slice(),
+            b"brace02-safe-trail\\{ ".as_slice(),
+            b"brace02-safe-".as_slice(),
+        ),
+        (
+            "close-internal",
+            b"brace03-safe-right}item".as_slice(),
+            b"brace03-safe-right}item ".as_slice(),
+            b"brace03-safe-".as_slice(),
+        ),
+        (
+            "close-trailing",
+            b"brace04-safe-trail}".as_slice(),
+            b"brace04-safe-trail} ".as_slice(),
+            b"brace04-safe-".as_slice(),
+        ),
+        (
+            "brace-list",
+            b"brace05-safe-pair{a,b}".as_slice(),
+            b"brace05-safe-pair\\{a\\,b\\} ".as_slice(),
+            b"brace05-safe-".as_slice(),
+        ),
+        (
+            "brace-range",
+            b"brace06-safe-range{1..3}".as_slice(),
+            b"brace06-safe-range\\{1..3\\} ".as_slice(),
+            b"brace06-safe-".as_slice(),
+        ),
+        (
+            "brace-empty",
+            b"brace07-safe-empty{}".as_slice(),
+            b"brace07-safe-empty\\{\\} ".as_slice(),
+            b"brace07-safe-".as_slice(),
+        ),
+        (
+            "brace-unmatched-open",
+            b"brace08-safe-open{a,b".as_slice(),
+            b"brace08-safe-open\\{a\\,b ".as_slice(),
+            b"brace08-safe-".as_slice(),
+        ),
+        (
+            "close-before-open",
+            b"brace09-safe-rev}a,b{".as_slice(),
+            b"brace09-safe-rev\\}a\\,b\\{ ".as_slice(),
+            b"brace09-safe-".as_slice(),
+        ),
+        (
+            "comma-without-brace",
+            b"brace10-safe-a,b".as_slice(),
+            b"brace10-safe-a,b ".as_slice(),
+            b"brace10-safe-".as_slice(),
+        ),
+    ];
     let inputrc = r#""\C-o": complete-filename
 set expand-tilde off
 set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
+    for &(_, basename, _, _) in &fixtures {
+        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
+            .expect("write brace fixture");
+    }
+    // Flat unique stems keep each typed prefix matched to exactly one fixture
+    // in the shared cwd.
     let mut cases = Vec::with_capacity(fixtures.len() * 3);
-
-    for &(fixture, basename, expected_unquoted) in fixtures {
-        let dir = cwd.join(fixture);
-        fs::create_dir(&dir).unwrap_or_else(|error| {
-            panic!("create {kind} fixture directory: {error}");
-        });
-        fs::write(dir.join(OsString::from_vec(basename.to_vec())), "")
-            .unwrap_or_else(|error| panic!("write {kind} fixture: {error}"));
+    for &(fixture, basename, expected_unquoted, stem) in &fixtures {
         for (form, opening, quote) in [
             ("unquoted", b"".as_slice(), None),
             ("single-quoted", b"'".as_slice(), Some(b'\'')),
             ("double-quoted", b"\"".as_slice(), Some(b'"')),
         ] {
             let mut prefix = opening.to_vec();
-            prefix.extend_from_slice(fixture.as_bytes());
-            prefix.extend_from_slice(b"/safe-");
+            prefix.extend_from_slice(stem);
             let mut expected = Vec::new();
             if let Some(quote) = quote {
                 expected.push(quote);
-                expected.extend_from_slice(fixture.as_bytes());
-                expected.push(b'/');
                 expected.extend_from_slice(basename);
                 expected.push(quote);
                 expected.push(b' ');
             } else {
-                expected.extend_from_slice(fixture.as_bytes());
-                expected.push(b'/');
                 expected.extend_from_slice(expected_unquoted);
             }
             let mut bash_keys = prefix.clone();
@@ -2434,137 +2494,132 @@ set page-completions off"#;
             let mut sushline_keys = prefix;
             sushline_keys.extend_from_slice(b"\x0f\r");
             cases.push(BatchedCase {
-                context: format!("{kind}/{fixture}/{form} completion"),
+                context: format!("{fixture}/{form} completion"),
                 bash_keys,
                 sushline_keys,
                 expected,
             });
         }
     }
-
+    assert_eq!(cases.len(), 30, "all original brace cases ran");
     assert_batched_completion_cases(cwd, inputrc, &[], "", &cases, Some(0));
 }
 
 #[cfg(unix)]
 #[test]
-fn complete_filename_quotes_brace_expansion_characters_like_bash_5_3() {
-    // Runtime-only Bash 5.3 PTY probes 88af856c22964c71ad647ce4a603d87b,
-    // 6cd608b17a944ff7a450044b226085c3, dcf436468d2144c0b8fb0c9dbe3f6524,
-    // and 123a10571d184bfd9907dc04c198dd89 under LC_ALL=C.
-    let fixtures = [
-        (
-            "open-internal",
-            b"safe-left{item".as_slice(),
-            b"safe-left\\{item ".as_slice(),
-        ),
-        (
-            "open-trailing",
-            b"safe-trail{".as_slice(),
-            b"safe-trail\\{ ".as_slice(),
-        ),
-        (
-            "close-internal",
-            b"safe-right}item".as_slice(),
-            b"safe-right}item ".as_slice(),
-        ),
-        (
-            "close-trailing",
-            b"safe-trail}".as_slice(),
-            b"safe-trail} ".as_slice(),
-        ),
-        (
-            "brace-list",
-            b"safe-pair{a,b}".as_slice(),
-            b"safe-pair\\{a\\,b\\} ".as_slice(),
-        ),
-        (
-            "brace-range",
-            b"safe-range{1..3}".as_slice(),
-            b"safe-range\\{1..3\\} ".as_slice(),
-        ),
-        (
-            "brace-empty",
-            b"safe-empty{}".as_slice(),
-            b"safe-empty\\{\\} ".as_slice(),
-        ),
-        (
-            "brace-unmatched-open",
-            b"safe-open{a,b".as_slice(),
-            b"safe-open\\{a\\,b ".as_slice(),
-        ),
-        (
-            "close-before-open",
-            b"safe-rev}a,b{".as_slice(),
-            b"safe-rev\\}a\\,b\\{ ".as_slice(),
-        ),
-        (
-            "comma-without-brace",
-            b"safe-a,b".as_slice(),
-            b"safe-a,b ".as_slice(),
-        ),
-    ];
-    assert_filename_quote_fixtures("brace", &fixtures);
-}
-
-#[cfg(unix)]
-#[test]
 fn complete_filename_quotes_glob_characters_like_bash_5_3() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
     // Runtime-only Bash 5.3 PTY probes f1b3cb92aaf149018ad0d6d0986ee52a,
     // 2f13e689917b4fac8e4310b647fdfb94, af1d4a4c0484459e9106ae06e0a1a2ef,
     // and e6baaf57f6e643a9a5e5aed8ef1e1bf3 under LC_ALL=C.
+    let root = tempfile::tempdir().expect("temp completion root");
+    let cwd = root.path();
     let fixtures = [
         (
             "star-internal",
-            b"safe-star*item".as_slice(),
-            b"safe-star\\*item ".as_slice(),
+            b"glob01-safe-star*item".as_slice(),
+            b"glob01-safe-star\\*item ".as_slice(),
+            b"glob01-safe-".as_slice(),
         ),
         (
             "star-trailing",
-            b"safe-trail*".as_slice(),
-            b"safe-trail\\* ".as_slice(),
+            b"glob02-safe-trail*".as_slice(),
+            b"glob02-safe-trail\\* ".as_slice(),
+            b"glob02-safe-".as_slice(),
         ),
         (
             "question-internal",
-            b"safe-q?item".as_slice(),
-            b"safe-q\\?item ".as_slice(),
+            b"glob03-safe-q?item".as_slice(),
+            b"glob03-safe-q\\?item ".as_slice(),
+            b"glob03-safe-".as_slice(),
         ),
         (
             "question-trailing",
-            b"safe-trail?".as_slice(),
-            b"safe-trail\\? ".as_slice(),
+            b"glob04-safe-trail?".as_slice(),
+            b"glob04-safe-trail\\? ".as_slice(),
+            b"glob04-safe-".as_slice(),
         ),
         (
             "open-bracket-internal",
-            b"safe-left[item".as_slice(),
-            b"safe-left\\[item ".as_slice(),
+            b"glob05-safe-left[item".as_slice(),
+            b"glob05-safe-left\\[item ".as_slice(),
+            b"glob05-safe-".as_slice(),
         ),
         (
             "open-bracket-trailing",
-            b"safe-trail[".as_slice(),
-            b"safe-trail\\[ ".as_slice(),
+            b"glob06-safe-trail[".as_slice(),
+            b"glob06-safe-trail\\[ ".as_slice(),
+            b"glob06-safe-".as_slice(),
         ),
         (
             "close-bracket-internal",
-            b"safe-right]item".as_slice(),
-            b"safe-right]item ".as_slice(),
+            b"glob07-safe-right]item".as_slice(),
+            b"glob07-safe-right]item ".as_slice(),
+            b"glob07-safe-".as_slice(),
         ),
         (
             "close-bracket-trailing",
-            b"safe-trail]".as_slice(),
-            b"safe-trail] ".as_slice(),
+            b"glob08-safe-trail]".as_slice(),
+            b"glob08-safe-trail] ".as_slice(),
+            b"glob08-safe-".as_slice(),
         ),
         (
             "bracket-pair",
-            b"safe-set[abc]".as_slice(),
-            b"safe-set\\[abc\\] ".as_slice(),
+            b"glob09-safe-set[abc]".as_slice(),
+            b"glob09-safe-set\\[abc\\] ".as_slice(),
+            b"glob09-safe-".as_slice(),
         ),
         (
             "close-before-open",
-            b"safe-rev]open[".as_slice(),
-            b"safe-rev\\]open\\[ ".as_slice(),
+            b"glob10-safe-rev]open[".as_slice(),
+            b"glob10-safe-rev\\]open\\[ ".as_slice(),
+            b"glob10-safe-".as_slice(),
         ),
     ];
-    assert_filename_quote_fixtures("glob", &fixtures);
+    let inputrc = r#""\C-o": complete-filename
+set expand-tilde off
+set mark-directories off
+set completion-query-items 999
+set page-completions off"#;
+    for &(_, basename, _, _) in &fixtures {
+        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "").expect("write glob fixture");
+    }
+    // Flat unique stems keep each typed prefix matched to exactly one fixture
+    // in the shared cwd.
+    let mut cases = Vec::with_capacity(fixtures.len() * 3);
+    for &(fixture, basename, expected_unquoted, stem) in &fixtures {
+        for (form, opening, quote) in [
+            ("unquoted", b"".as_slice(), None),
+            ("single-quoted", b"'".as_slice(), Some(b'\'')),
+            ("double-quoted", b"\"".as_slice(), Some(b'"')),
+        ] {
+            let mut prefix = opening.to_vec();
+            prefix.extend_from_slice(stem);
+            let mut expected = Vec::new();
+            if let Some(quote) = quote {
+                expected.push(quote);
+                expected.extend_from_slice(basename);
+                expected.push(quote);
+                expected.push(b' ');
+            } else {
+                expected.extend_from_slice(expected_unquoted);
+            }
+            let mut bash_keys = prefix.clone();
+            bash_keys.extend_from_slice(b"\x0f\x07\r");
+            let mut sushline_keys = prefix;
+            sushline_keys.extend_from_slice(b"\x0f\r");
+            cases.push(BatchedCase {
+                context: format!("{fixture}/{form} completion"),
+                bash_keys,
+                sushline_keys,
+                expected,
+            });
+        }
+    }
+    assert_eq!(cases.len(), 30, "all original glob cases ran");
+    assert_batched_completion_cases(cwd, inputrc, &[], "", &cases, Some(0));
 }
 
 #[cfg(unix)]
@@ -2576,16 +2631,16 @@ fn complete_filename_escapes_a_word_leading_hash_like_bash_5_3() {
     // Runtime-only Bash 5.3 PTY probes b4efd8c1202d40f4967822ed71c1965c and
     // cafd32cffb0747fb81bac4695c327947 under LC_ALL=C.
     let root = tempfile::tempdir().expect("temp completion root");
-    let dir = root.path();
+    let cwd = root.path();
     let basename = b"#safe-item";
-    fs::write(dir.join(OsString::from_vec(basename.to_vec())), "")
+    fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
         .expect("write leading-hash fixture");
     let inputrc = r#""\C-o": complete-filename
 set expand-tilde off
 set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
-    let cases = [
+    let rows = [
         (
             "word-start",
             b"#safe-".as_slice(),
@@ -2607,16 +2662,20 @@ set page-completions off"#;
             b"\"#safe-item\" ".as_slice(),
         ),
     ];
-
-    for (context, prefix, expected) in cases {
+    let mut cases = Vec::with_capacity(rows.len());
+    for (context, prefix, expected) in rows {
         let mut bash_keys = prefix.to_vec();
         bash_keys.extend_from_slice(b"\x0f\x07\r");
         let mut sushline_keys = prefix.to_vec();
         sushline_keys.extend_from_slice(b"\x0f\r");
-        let (bash, sushline) =
-            run_filename_line_buffer_hex_pair(dir, inputrc, &bash_keys, &sushline_keys, "");
-        assert_filename_line_buffer_bytes(&bash, &sushline, expected, context);
+        cases.push(BatchedCase {
+            context: context.to_owned(),
+            bash_keys,
+            sushline_keys,
+            expected: expected.to_vec(),
+        });
     }
+    assert_batched_completion_cases(cwd, inputrc, &[], "", &cases, Some(0));
 }
 
 #[cfg(unix)]
@@ -2638,10 +2697,11 @@ set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
 
-    for (fixture, basename) in fixtures {
-        let dir = root.path().join(fixture);
-        fs::create_dir(&dir).expect("create hash fixture directory");
-        fs::write(dir.join(OsString::from_vec(basename.to_vec())), "").expect("write hash fixture");
+    for &(fixture, basename) in &fixtures {
+        let cwd = root.path().join(fixture);
+        fs::create_dir(&cwd).expect("create hash fixture directory");
+        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "").expect("write hash fixture");
+        let mut cases = Vec::with_capacity(3);
         for (form, prefix, quote) in [
             ("unquoted", b"safe-".as_slice(), None),
             ("single-quoted", b"'safe-".as_slice(), Some(b'\'')),
@@ -2660,11 +2720,14 @@ set page-completions off"#;
             bash_keys.extend_from_slice(b"\x0f\x07\r");
             let mut sushline_keys = prefix.to_vec();
             sushline_keys.extend_from_slice(b"\x0f\r");
-            let (bash, sushline) =
-                run_filename_line_buffer_hex_pair(&dir, inputrc, &bash_keys, &sushline_keys, "");
-            let context = format!("{fixture}/{form} completion");
-            assert_filename_line_buffer_bytes(&bash, &sushline, &expected, &context);
+            cases.push(BatchedCase {
+                context: format!("{fixture}/{form} completion"),
+                bash_keys,
+                sushline_keys,
+                expected,
+            });
         }
+        assert_batched_completion_cases(&cwd, inputrc, &[], "", &cases, Some(0));
     }
 }
 
@@ -2692,24 +2755,17 @@ fn complete_filename_dequotes_and_expands_nested_directory_paths_like_bash_5_3()
         let inputrc = format!(
             "\"\\C-o\": complete-filename\nset expand-tilde {expand_tilde}\nset mark-directories off\nset completion-query-items 999\nset page-completions off"
         );
+        let mut cases = Vec::with_capacity(forms.len());
         for (form, input) in forms {
             let mut bash_keys = input.to_vec();
             bash_keys.extend_from_slice(b"\x0f\x07\r");
             let mut sushline_keys = input.to_vec();
             sushline_keys.extend_from_slice(b"\x0f\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
 
             let tilde_expanded = form != "unquoted escaped" || expand_tilde == "on";
             let mut expected = b"echo ".to_vec();
             if form == "double quoted" {
-                expected.push(b'\"');
+                expected.push(b'"');
             }
             if tilde_expanded {
                 expected.extend_from_slice(home.as_os_str().as_bytes());
@@ -2720,16 +2776,17 @@ fn complete_filename_dequotes_and_expands_nested_directory_paths_like_bash_5_3()
                 expected.extend_from_slice(b"/safe\\ dir/safe-file ");
             } else {
                 expected.extend_from_slice(b"/safe dir/safe-file");
-                expected.push(b'\"');
+                expected.push(b'"');
                 expected.push(b' ');
             }
-            assert_filename_line_buffer_bytes(
-                &bash,
-                &sushline,
-                &expected,
-                &format!("{form} nested path with expand-tilde {expand_tilde}"),
-            );
+            cases.push(BatchedCase {
+                context: format!("{form} nested path with expand-tilde {expand_tilde}"),
+                bash_keys,
+                sushline_keys,
+                expected,
+            });
         }
+        assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &cases, Some(0));
     }
 }
 
@@ -2740,7 +2797,7 @@ fn single_candidate_regular_completion_preserves_quoted_suffix_like_bash_5_3() {
     // quote forms, prefix spellings, and option combinations; not source proof.
     let quotes = [
         ("single", b"'".as_slice(), b'\''),
-        ("double", b"\"".as_slice(), b'\"'),
+        ("double", b"\"".as_slice(), b'"'),
     ];
     let prefixes = [
         ("exact", b"safe-Al".as_slice(), true),
@@ -2756,21 +2813,22 @@ fn single_candidate_regular_completion_preserves_quoted_suffix_like_bash_5_3() {
     let env = [("HOME", home_path.as_str())];
 
     for command in ["complete", "complete-filename"] {
-        for (quote_name, opening, closing) in &quotes {
-            for (prefix_name, prefix, exact_prefix) in &prefixes {
-                for ignore_case in ["off", "on"] {
-                    if !exact_prefix && ignore_case == "off" {
-                        continue;
-                    }
-                    for skip_completed_text in ["off", "on"] {
-                        let inputrc = format!(
-                            "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset completion-query-items 999\nset page-completions off"
-                        );
+        for ignore_case in ["off", "on"] {
+            for skip_completed_text in ["off", "on"] {
+                let inputrc = format!(
+                    "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset completion-query-items 999\nset page-completions off"
+                );
+                let mut cases = Vec::new();
+                for &(quote_name, opening, closing) in &quotes {
+                    for &(prefix_name, prefix, exact_prefix) in &prefixes {
+                        if !exact_prefix && ignore_case == "off" {
+                            continue;
+                        }
                         let mut line = b"echo ".to_vec();
                         line.extend_from_slice(opening);
                         line.extend_from_slice(prefix);
                         line.extend_from_slice(b"pha");
-                        line.push(*closing);
+                        line.push(closing);
                         let mut bash_keys = line.clone();
                         let mut sushline_keys = line;
                         for _ in 0..4 {
@@ -2786,25 +2844,18 @@ fn single_candidate_regular_completion_preserves_quoted_suffix_like_bash_5_3() {
                         if skip_completed_text == "off" || !exact_prefix {
                             expected.extend_from_slice(b"pha");
                         }
-                        expected.push(*closing);
-                        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                            &cwd,
-                            &inputrc,
-                            &bash_keys,
-                            &sushline_keys,
-                            "set +H",
-                            &env,
-                        );
-                        assert_filename_line_buffer_bytes(
-                            &bash,
-                            &sushline,
-                            &expected,
-                            &format!(
+                        expected.push(closing);
+                        cases.push(BatchedCase {
+                            context: format!(
                                 "single-candidate {command} suffix quote={quote_name} prefix={prefix_name} ignore-case={ignore_case} skip={skip_completed_text}"
                             ),
-                        );
+                            bash_keys,
+                            sushline_keys,
+                            expected,
+                        });
                     }
                 }
+                assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &cases, Some(0));
             }
         }
     }
@@ -2835,22 +2886,23 @@ fn multi_candidate_regular_completion_suffix_and_point_match_bash_5_3() {
     let env = [("HOME", home_path.as_str())];
 
     for command in ["complete", "complete-filename"] {
-        for (quote_name, opening, closing) in &quotes {
-            for (prefix_name, prefix, exact_prefix) in &prefixes {
-                for ignore_case in ["off", "on"] {
-                    if !exact_prefix && ignore_case == "off" {
-                        continue;
-                    }
-                    for skip_completed_text in ["off", "on"] {
-                        let inputrc = format!(
-                            "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
-                        );
+        for ignore_case in ["off", "on"] {
+            for skip_completed_text in ["off", "on"] {
+                let inputrc = format!(
+                    "\"\\C-o\": {command}\nset completion-ignore-case {ignore_case}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
+                );
+                let mut cases = Vec::new();
+                for &(quote_name, opening, closing) in &quotes {
+                    for &(prefix_name, prefix, exact_prefix) in &prefixes {
+                        if !exact_prefix && ignore_case == "off" {
+                            continue;
+                        }
                         let mut line = b"echo ".to_vec();
                         line.extend_from_slice(opening);
                         line.extend_from_slice(prefix);
                         line.extend_from_slice(b"pha");
                         if let Some(closing) = closing {
-                            line.push(*closing);
+                            line.push(closing);
                         }
                         let mut bash_keys = line.clone();
                         let mut sushline_keys = line;
@@ -2868,36 +2920,20 @@ fn multi_candidate_regular_completion_suffix_and_point_match_bash_5_3() {
                             expected.extend_from_slice(b"pha");
                         }
                         if let Some(closing) = closing {
-                            expected.push(*closing);
+                            expected.push(closing);
                         }
-                        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                            &cwd,
-                            &inputrc,
-                            &bash_keys,
-                            &sushline_keys,
-                            "set +H",
-                            &env,
-                        );
-                        let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                            .expect("Bash line-buffer marker");
-                        let (bash_hex_pairs, bash_hex_remainder) = bash_hex.as_chunks::<2>();
-                        assert!(bash_hex_remainder.is_empty(), "odd Bash hex marker");
-                        let bash_bytes = bash_hex_pairs
-                            .iter()
-                            .map(|pair| {
-                                (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                                    | hex_digit(pair[1]).expect("Bash hex digit")
-                            })
-                            .collect::<Vec<_>>();
-                        let sushline_bytes =
-                            raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-                        let context = format!(
-                            "multi-match {command} quote={quote_name} prefix={prefix_name} ignore-case={ignore_case} skip={skip_completed_text}"
-                        );
-                        assert_eq!(bash_bytes, expected, "Bash bytes for {context}");
-                        assert_eq!(sushline_bytes, expected, "Sushline bytes for {context}");
+                        // The original row oracle checks line bytes, not bell behavior.
+                        cases.push(BatchedCase {
+                            context: format!(
+                                "multi-match {command} quote={quote_name} prefix={prefix_name} ignore-case={ignore_case} skip={skip_completed_text}"
+                            ),
+                            bash_keys,
+                            sushline_keys,
+                            expected,
+                        });
                     }
                 }
+                assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &cases, None);
             }
         }
     }
@@ -3247,36 +3283,13 @@ fn initial_open_single_quote_common_prefix_matches_bash_5_3() {
             let inputrc = format!(
                 "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
             );
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                b"echo 'safe\x0fX\x07\r",
-                b"echo 'safe\x0fX\r",
-                "set +H",
-                &env,
-            );
-            let bash_hex =
-                raw_line_after_marker(&bash, b"BASH_READLINE_HEX:").expect("Bash line marker");
-            let (pairs, remainder) = bash_hex.as_chunks::<2>();
-            assert!(remainder.is_empty(), "odd Bash hex marker");
-            let bash_bytes = pairs
-                .iter()
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes =
-                raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-            let context = format!("{command}, skip-completed-text={skip_completed_text}");
-            let expected = b"echo 'safe-X";
-            assert_eq!(bash_bytes, expected, "Bash bytes and point for {context}");
-            assert_eq!(
-                sushline_bytes, expected,
-                "Sushline bytes and point for {context}"
-            );
-            assert_eq!(raw_bell_count(&bash), 1, "Bash bell for {context}");
-            assert_eq!(raw_bell_count(&sushline), 1, "Sushline bell for {context}");
+            let case = BatchedCase {
+                context: format!("{command}, skip-completed-text={skip_completed_text}"),
+                bash_keys: b"echo 'safe\x0fX\x07\r".to_vec(),
+                sushline_keys: b"echo 'safe\x0fX\r".to_vec(),
+                expected: b"echo 'safe-X".to_vec(),
+            };
+            assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &[case], Some(1));
         }
     }
 }
@@ -3287,9 +3300,7 @@ fn reopened_single_quote_text_matches_bash_5_3() {
     // Fixture-scoped Bash 5.3 runtime observations, not GNU source proof.
     // X exposes both the exact spelling and point after ambiguous completion.
     let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path().join("cwd");
     let home = root.path().join("home");
-    fs::create_dir(&cwd).expect("create fixture cwd");
     fs::create_dir(&home).expect("create fixture HOME");
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
@@ -3305,6 +3316,8 @@ fn reopened_single_quote_text_matches_bash_5_3() {
             b"echo 'sa'f'eagle-X".as_slice(),
         ),
     ] {
+        let cwd = root.path().join(fixture);
+        fs::create_dir(&cwd).expect("create fixture cwd");
         for name in names {
             fs::write(cwd.join(name), b"").expect("write fixture file");
         }
@@ -3313,40 +3326,16 @@ fn reopened_single_quote_text_matches_bash_5_3() {
                 let inputrc = format!(
                     "\"\\C-o\": {command}\nset skip-completed-text {skip_completed_text}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
                 );
-                let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                    &cwd,
-                    &inputrc,
-                    b"echo 'sa'f'e\x0fX\x07\r",
-                    b"echo 'sa'f'e\x0fX\r",
-                    "set +H",
-                    &env,
-                );
-                let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                    .expect("Bash line-buffer marker");
-                let (pairs, remainder) = bash_hex.as_chunks::<2>();
-                assert!(remainder.is_empty(), "odd Bash hex marker");
-                let bash_bytes = pairs
-                    .iter()
-                    .map(|pair| {
-                        (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                            | hex_digit(pair[1]).expect("Bash hex digit")
-                    })
-                    .collect::<Vec<_>>();
-                let sushline_bytes =
-                    raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-                let context =
-                    format!("{fixture}, {command}, skip-completed-text={skip_completed_text}");
-                assert_eq!(bash_bytes, expected, "Bash bytes and point for {context}");
-                assert_eq!(
-                    sushline_bytes, expected,
-                    "Sushline bytes and point for {context}"
-                );
-                assert_eq!(raw_bell_count(&bash), 1, "Bash bell for {context}");
-                assert_eq!(raw_bell_count(&sushline), 1, "Sushline bell for {context}");
+                let case = BatchedCase {
+                    context: format!(
+                        "{fixture}, {command}, skip-completed-text={skip_completed_text}"
+                    ),
+                    bash_keys: b"echo 'sa'f'e\x0fX\x07\r".to_vec(),
+                    sushline_keys: b"echo 'sa'f'e\x0fX\r".to_vec(),
+                    expected: expected.to_vec(),
+                };
+                assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &[case], Some(1));
             }
-        }
-        for name in names {
-            fs::remove_file(cwd.join(name)).expect("remove fixture file");
         }
     }
 }
@@ -3397,34 +3386,13 @@ fn reopened_single_quote_unique_and_path_cases_match_bash_5_3() {
         let mut sushline_keys = bash_keys.clone();
         bash_keys.extend_from_slice(b"\x0fX\x07\r");
         sushline_keys.extend_from_slice(b"\x0fX\r");
-        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-            &cwd,
-            inputrc,
-            &bash_keys,
-            &sushline_keys,
-            "set +H",
-            &env,
-        );
-        let bash_hex =
-            raw_line_after_marker(&bash, b"BASH_READLINE_HEX:").expect("Bash line marker");
-        let (pairs, remainder) = bash_hex.as_chunks::<2>();
-        assert!(remainder.is_empty(), "odd Bash line marker");
-        let bash_bytes = pairs
-            .iter()
-            .map(|pair| {
-                (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                    | hex_digit(pair[1]).expect("Bash hex digit")
-            })
-            .collect::<Vec<_>>();
-        let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-        assert_eq!(bash_bytes, expected, "Bash bytes for {fixture}");
-        assert_eq!(sushline_bytes, expected, "Sushline bytes for {fixture}");
-        assert_eq!(raw_bell_count(&bash), bells, "Bash bells for {fixture}");
-        assert_eq!(
-            raw_bell_count(&sushline),
-            bells,
-            "Sushline bells for {fixture}"
-        );
+        let case = BatchedCase {
+            context: fixture.to_owned(),
+            bash_keys,
+            sushline_keys,
+            expected: expected.to_vec(),
+        };
+        assert_batched_completion_cases(&cwd, inputrc, &env, "set +H", &[case], Some(bells));
     }
 }
 
@@ -3469,6 +3437,7 @@ fn single_quote_apostrophe_escape_cursor_boundaries_match_bash_5_3() {
             (br"'\''z' rest", 4, br"echo 'safe'\''Xz' rest"),
             (br"'\''' rest", 4, br"echo 'safe'\''X' rest"),
         ]);
+    let mut batched_cases = Vec::new();
     for (suffix, cursor_in_suffix, expected) in cases {
         let mut bash_keys = b"echo 'safe".to_vec();
         bash_keys.extend_from_slice(suffix);
@@ -3479,35 +3448,15 @@ fn single_quote_apostrophe_escape_cursor_boundaries_match_bash_5_3() {
         }
         bash_keys.extend_from_slice(b"\x0fX\x07\r");
         sushline_keys.extend_from_slice(b"\x0fX\r");
-        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-            &cwd,
-            inputrc,
-            &bash_keys,
-            &sushline_keys,
-            "set +H",
-            &env,
-        );
-        let bash_hex =
-            raw_line_after_marker(&bash, b"BASH_READLINE_HEX:").expect("Bash line-buffer marker");
-        let (pairs, remainder) = bash_hex.as_chunks::<2>();
-        assert!(remainder.is_empty(), "odd Bash hex marker");
-        let bash_bytes = pairs
-            .iter()
-            .map(|pair| {
-                (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                    | hex_digit(pair[1]).expect("Bash hex digit")
-            })
-            .collect::<Vec<_>>();
-        let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-        assert_eq!(
-            bash_bytes, expected,
-            "Bash bytes and point at boundary {cursor_in_suffix} of {suffix:?}"
-        );
-        assert_eq!(
-            sushline_bytes, expected,
-            "Sushline bytes and point at boundary {cursor_in_suffix} of {suffix:?}"
-        );
+        batched_cases.push(BatchedCase {
+            context: format!("boundary {cursor_in_suffix} of {suffix:?}"),
+            bash_keys,
+            sushline_keys,
+            expected: expected.to_vec(),
+        });
     }
+    // The original row oracle checks line bytes, not bell behavior.
+    assert_batched_completion_cases(&cwd, inputrc, &env, "set +H", &batched_cases, None);
 }
 
 #[cfg(unix)]
@@ -3541,36 +3490,13 @@ fn single_quote_apostrophe_escape_boundary_matches_bash_commands_and_skip_settin
             }
             bash_keys.extend_from_slice(b"\x0fX\x07\r");
             sushline_keys.extend_from_slice(b"\x0fX\r");
-            let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                &cwd,
-                &inputrc,
-                &bash_keys,
-                &sushline_keys,
-                "set +H",
-                &env,
-            );
-            let bash_hex = raw_line_after_marker(&bash, b"BASH_READLINE_HEX:")
-                .expect("Bash line-buffer marker");
-            let (pairs, remainder) = bash_hex.as_chunks::<2>();
-            assert!(remainder.is_empty(), "odd Bash hex marker");
-            let bash_bytes = pairs
-                .iter()
-                .map(|pair| {
-                    (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                        | hex_digit(pair[1]).expect("Bash hex digit")
-                })
-                .collect::<Vec<_>>();
-            let sushline_bytes =
-                raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-            let context = format!("command={command}, skip-completed-text={skip_completed_text}");
-            assert_eq!(bash_bytes, expected, "Bash bytes for {context}");
-            assert_eq!(sushline_bytes, expected, "Sushline bytes for {context}");
-            assert_eq!(raw_bell_count(&bash), 1, "Bash bell count for {context}");
-            assert_eq!(
-                raw_bell_count(&sushline),
-                1,
-                "Sushline bell count for {context}"
-            );
+            let case = BatchedCase {
+                context: format!("command={command}, skip-completed-text={skip_completed_text}"),
+                bash_keys,
+                sushline_keys,
+                expected: expected.to_vec(),
+            };
+            assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &[case], Some(1));
         }
     }
 }
@@ -3590,53 +3516,41 @@ fn explicit_dot_filename_candidates_match_bash_5_3() {
     let home_path = home.to_string_lossy().into_owned();
     let env = [("HOME", home_path.as_str())];
 
-    for (prefix, match_hidden_files, expected) in [
-        (".", "on", b"echo cwd/.".as_slice()),
-        (".", "off", b"echo cwd/.".as_slice()),
-        ("..", "on", b"echo cwd/../".as_slice()),
-        ("..", "off", b"echo cwd/../".as_slice()),
-        ("./.", "on", b"echo cwd/./.".as_slice()),
-        ("./.", "off", b"echo cwd/./.".as_slice()),
-        ("./..", "on", b"echo cwd/./../".as_slice()),
-        ("./..", "off", b"echo cwd/./../".as_slice()),
-        (".a", "on", b"echo cwd/.alpha ".as_slice()),
-        (".a", "off", b"echo cwd/.alpha ".as_slice()),
-        ("", "on", b"echo cwd/.alpha ".as_slice()),
-        ("", "off", b"echo cwd/".as_slice()),
-    ] {
+    for match_hidden_files in ["on", "off"] {
         let inputrc = format!(
             "\"\\C-o\": complete-filename\nset match-hidden-files {match_hidden_files}\nset show-all-if-ambiguous off\nset completion-query-items 999\nset page-completions off"
         );
-        let mut bash_keys = format!("echo cwd/{prefix}").into_bytes();
-        let mut sushline_keys = bash_keys.clone();
-        bash_keys.extend_from_slice(b"\x0f\x07\r");
-        sushline_keys.extend_from_slice(b"\x0f\r");
-        let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-            root.path(),
-            &inputrc,
-            &bash_keys,
-            &sushline_keys,
-            "set +H",
-            &env,
-        );
-        let bash_hex =
-            raw_line_after_marker(&bash, b"BASH_READLINE_HEX:").expect("Bash line-buffer marker");
-        let (pairs, remainder) = bash_hex.as_chunks::<2>();
-        assert!(remainder.is_empty(), "odd Bash hex marker: {bash:?}");
-        let bash_bytes = pairs
-            .iter()
-            .map(|pair| {
-                (hex_digit(pair[0]).expect("Bash hex digit") << 4)
-                    | hex_digit(pair[1]).expect("Bash hex digit")
-            })
-            .collect::<Vec<_>>();
-        let sushline_bytes = raw_accepted_hex(&sushline).expect("Sushline accepted-line marker");
-        let context = format!("prefix={prefix:?}, match-hidden-files={match_hidden_files}");
-        assert_eq!(bash_bytes, expected, "Bash bytes for {context}: {bash:?}");
-        assert_eq!(
-            sushline_bytes, expected,
-            "Sushline bytes for {context}: {sushline:?}"
-        );
+        let mut cases = Vec::new();
+        for (prefix, row_hidden, expected) in [
+            (".", "on", b"echo cwd/.".as_slice()),
+            (".", "off", b"echo cwd/.".as_slice()),
+            ("..", "on", b"echo cwd/../".as_slice()),
+            ("..", "off", b"echo cwd/../".as_slice()),
+            ("./.", "on", b"echo cwd/./.".as_slice()),
+            ("./.", "off", b"echo cwd/./.".as_slice()),
+            ("./..", "on", b"echo cwd/./../".as_slice()),
+            ("./..", "off", b"echo cwd/./../".as_slice()),
+            (".a", "on", b"echo cwd/.alpha ".as_slice()),
+            (".a", "off", b"echo cwd/.alpha ".as_slice()),
+            ("", "on", b"echo cwd/.alpha ".as_slice()),
+            ("", "off", b"echo cwd/".as_slice()),
+        ] {
+            if row_hidden != match_hidden_files {
+                continue;
+            }
+            let mut bash_keys = format!("echo cwd/{prefix}").into_bytes();
+            let mut sushline_keys = bash_keys.clone();
+            bash_keys.extend_from_slice(b"\x0f\x07\r");
+            sushline_keys.extend_from_slice(b"\x0f\r");
+            cases.push(BatchedCase {
+                context: format!("prefix={prefix:?}, match-hidden-files={match_hidden_files}"),
+                bash_keys,
+                sushline_keys,
+                expected: expected.to_vec(),
+            });
+        }
+        // The original row oracle checks line bytes, not bell behavior.
+        assert_batched_completion_cases(root.path(), &inputrc, &env, "set +H", &cases, None);
     }
 }
 
@@ -3740,66 +3654,40 @@ fn complete_filename_handles_equals_and_colon_word_breaks_like_bash_5_3() {
 
     // Runtime-only Bash 5.3 PTY probe 88986588e94942af921e2a9188e49246 under LC_ALL=C.
     let root = tempfile::tempdir().expect("temp completion root");
-    let cases = [
+    let fixtures = [
         (
             "equal-internal",
             b"safe-eq=item".as_slice(),
-            "before",
-            b"safe-".as_slice(),
-        ),
-        (
-            "equal-internal",
-            b"safe-eq=item".as_slice(),
-            "at",
-            b"safe-eq=".as_slice(),
-        ),
-        (
-            "equal-internal",
-            b"safe-eq=item".as_slice(),
-            "after",
-            b"safe-eq=i".as_slice(),
+            &[
+                ("before", b"safe-".as_slice()),
+                ("at", b"safe-eq=".as_slice()),
+                ("after", b"safe-eq=i".as_slice()),
+            ][..],
         ),
         (
             "equal-trailing",
             b"safe-trail=".as_slice(),
-            "before",
-            b"safe-trail".as_slice(),
-        ),
-        (
-            "equal-trailing",
-            b"safe-trail=".as_slice(),
-            "at",
-            b"safe-trail=".as_slice(),
+            &[
+                ("before", b"safe-trail".as_slice()),
+                ("at", b"safe-trail=".as_slice()),
+            ][..],
         ),
         (
             "colon-internal",
             b"safe-colon:item".as_slice(),
-            "before",
-            b"safe-".as_slice(),
-        ),
-        (
-            "colon-internal",
-            b"safe-colon:item".as_slice(),
-            "at",
-            b"safe-colon:".as_slice(),
-        ),
-        (
-            "colon-internal",
-            b"safe-colon:item".as_slice(),
-            "after",
-            b"safe-colon:i".as_slice(),
+            &[
+                ("before", b"safe-".as_slice()),
+                ("at", b"safe-colon:".as_slice()),
+                ("after", b"safe-colon:i".as_slice()),
+            ][..],
         ),
         (
             "colon-trailing",
             b"safe-trail:".as_slice(),
-            "before",
-            b"safe-trail".as_slice(),
-        ),
-        (
-            "colon-trailing",
-            b"safe-trail:".as_slice(),
-            "at",
-            b"safe-trail:".as_slice(),
+            &[
+                ("before", b"safe-trail".as_slice()),
+                ("at", b"safe-trail:".as_slice()),
+            ][..],
         ),
     ];
     let inputrc = r#""\C-o": complete-filename
@@ -3808,39 +3696,45 @@ set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
 
-    for (fixture, basename, position, filename_prefix) in cases {
-        let dir = root.path().join(fixture);
-        fs::create_dir_all(&dir).expect("create equals/colon fixture directory");
-        fs::write(dir.join(OsString::from_vec(basename.to_vec())), "")
+    for &(fixture, basename, positions) in &fixtures {
+        let cwd = root.path().join(fixture);
+        fs::create_dir(&cwd).expect("create equals/colon fixture directory");
+        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
             .expect("write equals/colon fixture");
-        for (form, quote) in [
-            ("unquoted", None),
-            ("single-quoted", Some(b'\'')),
-            ("double-quoted", Some(b'"')),
-        ] {
-            let mut prefix = Vec::new();
-            if let Some(quote) = quote {
-                prefix.push(quote);
+        let mut cases = Vec::with_capacity(positions.len() * 3);
+        for &(position, filename_prefix) in positions {
+            for (form, quote) in [
+                ("unquoted", None),
+                ("single-quoted", Some(b'\'')),
+                ("double-quoted", Some(b'"')),
+            ] {
+                let mut prefix = Vec::new();
+                if let Some(quote) = quote {
+                    prefix.push(quote);
+                }
+                prefix.extend_from_slice(filename_prefix);
+                let mut expected = Vec::new();
+                if let Some(quote) = quote {
+                    expected.push(quote);
+                }
+                expected.extend_from_slice(basename);
+                if let Some(quote) = quote {
+                    expected.push(quote);
+                }
+                expected.push(b' ');
+                let mut bash_keys = prefix.clone();
+                bash_keys.extend_from_slice(b"\x0f\x07\r");
+                let mut sushline_keys = prefix;
+                sushline_keys.extend_from_slice(b"\x0f\r");
+                cases.push(BatchedCase {
+                    context: format!("{fixture}/{position}/{form} completion"),
+                    bash_keys,
+                    sushline_keys,
+                    expected,
+                });
             }
-            prefix.extend_from_slice(filename_prefix);
-            let mut expected = Vec::new();
-            if let Some(quote) = quote {
-                expected.push(quote);
-            }
-            expected.extend_from_slice(basename);
-            if let Some(quote) = quote {
-                expected.push(quote);
-            }
-            expected.push(b' ');
-            let mut bash_keys = prefix.clone();
-            bash_keys.extend_from_slice(b"\x0f\x07\r");
-            let mut sushline_keys = prefix;
-            sushline_keys.extend_from_slice(b"\x0f\r");
-            let (bash, sushline) =
-                run_filename_line_buffer_hex_pair(&dir, inputrc, &bash_keys, &sushline_keys, "");
-            let context = format!("{fixture}/{position}/{form} completion");
-            assert_filename_line_buffer_bytes(&bash, &sushline, &expected, &context);
         }
+        assert_batched_completion_cases(&cwd, inputrc, &[], "", &cases, Some(0));
     }
 }
 
@@ -3867,13 +3761,14 @@ set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
 
-    for (fixture, basename, unquoted_prefix) in fixtures {
-        let dir = root.path().join(fixture);
-        fs::create_dir(&dir).expect("create caret fixture directory");
-        fs::write(dir.join(OsString::from_vec(basename.to_vec())), "")
+    for &(fixture, basename, unquoted_prefix) in &fixtures {
+        let cwd = root.path().join(fixture);
+        fs::create_dir(&cwd).expect("create caret fixture directory");
+        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
             .expect("write caret fixture");
         for history in ["on", "off"] {
             let bash_setup = if history == "on" { "set -H" } else { "set +H" };
+            let mut cases = Vec::with_capacity(3);
             for (form, quote) in [
                 ("unquoted", None),
                 ("single-quoted", Some(b'\'')),
@@ -3897,16 +3792,14 @@ set page-completions off"#;
                 bash_keys.extend_from_slice(b"\x0f\x07\r");
                 let mut sushline_keys = prefix;
                 sushline_keys.extend_from_slice(b"\x0f\r");
-                let (bash, sushline) = run_filename_line_buffer_hex_pair(
-                    &dir,
-                    inputrc,
-                    &bash_keys,
-                    &sushline_keys,
-                    bash_setup,
-                );
-                let context = format!("{fixture}/{form}, history expansion {history}");
-                assert_filename_line_buffer_bytes(&bash, &sushline, &expected, &context);
+                cases.push(BatchedCase {
+                    context: format!("{fixture}/{form}, history expansion {history}"),
+                    bash_keys,
+                    sushline_keys,
+                    expected,
+                });
             }
+            assert_batched_completion_cases(&cwd, inputrc, &[], bash_setup, &cases, Some(0));
         }
     }
 }
@@ -3947,12 +3840,13 @@ set completion-query-items 999
 set page-completions off"#;
 
     for (fixture, basename, expected) in fixtures {
-        let dir = root.path().join(fixture);
-        fs::create_dir(&dir).expect("create exclamation fixture directory");
-        fs::write(dir.join(OsString::from_vec(basename.to_vec())), "")
+        let cwd = root.path().join(fixture);
+        fs::create_dir(&cwd).expect("create exclamation fixture directory");
+        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
             .expect("write exclamation fixture");
         for history in ["on", "off"] {
             let bash_setup = if history == "on" { "set -H" } else { "set +H" };
+            let mut cases = Vec::with_capacity(3);
             for ((form, prefix), expected) in [
                 ("unquoted", b"safe-".as_slice()),
                 ("single-quoted", b"'safe-".as_slice()),
@@ -3965,16 +3859,14 @@ set page-completions off"#;
                 bash_keys.extend_from_slice(b"\x0f\x07\r");
                 let mut sushline_keys = prefix.to_vec();
                 sushline_keys.extend_from_slice(b"\x0f\r");
-                let (bash, sushline) = run_filename_line_buffer_hex_pair(
-                    &dir,
-                    inputrc,
-                    &bash_keys,
-                    &sushline_keys,
-                    bash_setup,
-                );
-                let context = format!("{fixture}/{form}, history expansion {history}");
-                assert_filename_line_buffer_bytes(&bash, &sushline, expected, &context);
+                cases.push(BatchedCase {
+                    context: format!("{fixture}/{form}, history expansion {history}"),
+                    bash_keys,
+                    sushline_keys,
+                    expected: expected.to_vec(),
+                });
             }
+            assert_batched_completion_cases(&cwd, inputrc, &[], bash_setup, &cases, Some(0));
         }
     }
 }
@@ -4131,102 +4023,6 @@ set page-completions off"#;
             }
         }
     }
-}
-
-#[cfg(unix)]
-fn run_filename_line_buffer_hex_pair(
-    cwd: &std::path::Path,
-    inputrc: &str,
-    bash_keys: &[u8],
-    sushline_keys: &[u8],
-    bash_setup: &str,
-) -> (Vec<u8>, Vec<u8>) {
-    run_filename_line_buffer_hex_pair_with_env(
-        cwd,
-        inputrc,
-        bash_keys,
-        sushline_keys,
-        bash_setup,
-        &[],
-    )
-}
-
-#[cfg(unix)]
-fn run_filename_line_buffer_hex_pair_with_env(
-    cwd: &std::path::Path,
-    inputrc: &str,
-    bash_keys: &[u8],
-    sushline_keys: &[u8],
-    bash_setup: &str,
-    env: &[(&str, &str)],
-) -> (Vec<u8>, Vec<u8>) {
-    use portable_pty::{CommandBuilder, PtySize};
-
-    let inputrc_path = cwd.join("inputrc");
-    fs::write(&inputrc_path, inputrc).expect("write inputrc");
-    let bash_script = format!(
-        "{}{}{}",
-        bash_setup,
-        if bash_setup.is_empty() { "" } else { "; " },
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'; IFS= read -r -e -p "SUSHLINE_READY>" line; :"#
-    );
-    let mut bash_command = CommandBuilder::new("bash");
-    bash_command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
-    bash_command.env("LC_ALL", "C");
-    for (name, value) in env {
-        bash_command.env(name, value);
-    }
-    bash_command.args(["--noprofile", "--norc", "-i", "-c", &bash_script]);
-
-    let mut sushline_command = sushline_harness_command();
-    sushline_command.env("SUSHLINE_INPUTRC", inputrc);
-    sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sushline_command.env("SUSHLINE_HISTORY", "");
-    sushline_command.env("SUSHLINE_ACCEPTED_HEX", "1");
-    sushline_command.env("LC_ALL", "C");
-    for (name, value) in env {
-        sushline_command.env(name, value);
-    }
-
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    let bash = run_pty_in_dir_with_size_raw_until(
-        bash_command,
-        bash_keys,
-        cwd,
-        size,
-        "BASH_READLINE_HEX:",
-    );
-    let sushline = run_pty_in_dir_with_size_raw_until(
-        sushline_command,
-        sushline_keys,
-        cwd,
-        size,
-        "SUSHLINE_ACCEPTED_HEX:",
-    );
-    (bash, sushline)
-}
-
-#[cfg(unix)]
-fn assert_filename_line_buffer_bytes(bash: &[u8], sushline: &[u8], expected: &[u8], context: &str) {
-    let bash_hex = raw_line_after_marker(bash, b"BASH_READLINE_HEX:");
-    let sushline_hex = raw_accepted_hex_marker(sushline);
-    assert!(
-        bash_hex.is_some() && bash_hex == sushline_hex,
-        "Bash and Sushline line-buffer hex differed for {context}"
-    );
-    assert!(
-        raw_accepted_hex(sushline).as_deref() == Some(expected),
-        "accepted bytes differed for {context}"
-    );
-    assert!(
-        raw_bell_count(bash) == 0 && raw_bell_count(sushline) == 0,
-        "unexpected completion bell for {context}"
-    );
 }
 
 #[cfg(unix)]
@@ -6068,12 +5864,13 @@ fn quoted_directory_completion_preserves_adjacent_suffix_bytes_like_bash_5_3() {
             let inputrc = format!(
                 "\"\\C-o\": {command}\nset mark-directories {mark_directories}\nset skip-completed-text off\nset menu-complete-display-prefix off\nset show-all-if-ambiguous off\nset page-completions off\nset completion-query-items 999"
             );
-            for (quote_name, opening, closing) in &quotes {
-                for (directory_name, prefix, candidate, needs_shell_escape) in &directories {
+            let mut cases = Vec::with_capacity(4);
+            for &(quote_name, opening, closing) in &quotes {
+                for &(directory_name, prefix, candidate, needs_shell_escape) in &directories {
                     let mut line = b"echo ".to_vec();
                     line.extend_from_slice(opening);
                     line.extend_from_slice(prefix);
-                    line.push(*closing);
+                    line.push(closing);
                     line.extend_from_slice(b"tail");
                     let mut bash_keys = line.clone();
                     let mut sushline_keys = line;
@@ -6087,34 +5884,27 @@ fn quoted_directory_completion_preserves_adjacent_suffix_bytes_like_bash_5_3() {
                     let mut expected = b"echo ".to_vec();
                     expected.extend_from_slice(opening);
                     expected.extend_from_slice(candidate);
-                    if mark_directories == "on" && *needs_shell_escape {
-                        expected.push(*closing);
+                    if mark_directories == "on" && needs_shell_escape {
+                        expected.push(closing);
                         expected.push(b'/');
                     } else {
                         if mark_directories == "on" {
                             expected.push(b'/');
                         }
-                        expected.push(*closing);
+                        expected.push(closing);
                     }
                     expected.extend_from_slice(b"tail");
-                    let (bash, sushline) = run_filename_line_buffer_hex_pair_with_env(
-                        &cwd,
-                        &inputrc,
-                        &bash_keys,
-                        &sushline_keys,
-                        "set +H",
-                        &env,
-                    );
-                    assert_filename_line_buffer_bytes(
-                        &bash,
-                        &sushline,
-                        &expected,
-                        &format!(
+                    cases.push(BatchedCase {
+                        context: format!(
                             "quoted directory adjacent suffix command={command} mark={mark_directories} quote={quote_name} directory={directory_name}"
                         ),
-                    );
+                        bash_keys,
+                        sushline_keys,
+                        expected,
+                    });
                 }
             }
+            assert_batched_completion_cases(&cwd, &inputrc, &env, "set +H", &cases, Some(0));
         }
     }
 }

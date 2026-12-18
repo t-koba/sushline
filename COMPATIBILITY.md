@@ -955,9 +955,16 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   non-control UTF-8 run. Each control scalar (even CR and LF in a pair) and
   each malformed byte is a separate unit. A leading combining mark forms a
   separate cluster from the following base, unlike GNU vi `x` and `r`.
-  Vi word classification remains separate. Explicit byte commands and
-  byte-oriented and non-UTF-8 modes retain their byte semantics. For
-  example, pinned GNU Readline reports `✈️` as one display cell, while
+  Vi word classification remains separate. Explicit byte commands are
+  bytewise. Character motion is bytewise when `byte-oriented` is set or the
+  locale is not UTF-8. GNU Readline is bytewise only for single-byte locales
+  or `byte-oriented`, so in multibyte non-UTF-8 locales (EUC-JP, Shift_JIS,
+  GB18030, Big5, EUC-KR, ...) it decodes with `mbrtowc` and moves and deletes
+  by multibyte character, while Sushline's UTF-8 character mode treats those
+  bytes as individual or malformed units. The two agree in C/POSIX, UTF-8 and
+  single-byte locales; the difference is a deliberate scope choice, not
+  parity.
+  For example, pinned GNU Readline reports `✈️` as one display cell, while
   Sushline counts its emoji-presentation grapheme as two, and some GNU vi
   inclusive operators leave a trailing combining mark or joiner behind where
   Sushline consumes the whole rendered grapheme. This is not a claim of parity

@@ -1036,19 +1036,40 @@ fn bash_readline_and_sushline_shell_transpose_words_numeric_arguments() {
         ("eol_negative_1", None, b"\x1b-1", "one two three fourX"),
         ("eol_zero", None, b"\x1b0", "one two three fourX"),
     ];
-    for (name, position, argument, expected) in cases {
-        let mut keys = b"one two three four".to_vec();
-        if let Some(forward_chars) = position {
-            keys.push(0x01);
-            keys.extend(std::iter::repeat_n(0x06, *forward_chars));
-        }
-        keys.extend_from_slice(argument);
-        keys.extend_from_slice(b"\x0fX\r");
-        let bash = run_bash_readline_with_bindings(&keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-
-        assert_bash_sushline_line(name, expected, &bash, &sushline);
-    }
+    let rows = cases
+        .iter()
+        .map(|(name, position, argument, expected)| {
+            let mut keys = b"one two three four".to_vec();
+            if let Some(forward_chars) = position {
+                keys.push(0x01);
+                keys.extend(std::iter::repeat_n(0x06, *forward_chars));
+            }
+            keys.extend_from_slice(argument);
+            keys.extend_from_slice(b"\x0fX\r");
+            (*name, keys, *expected)
+        })
+        .collect::<Vec<_>>();
+    let batched = rows
+        .iter()
+        .map(|(context, keys, expected)| BatchedReadCase {
+            context,
+            bash_keys: keys,
+            sushline_keys: keys,
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    let inputrc_dir = tempfile::tempdir().expect("inputrc directory");
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_read_cases(
+        &cwd,
+        &inputrc_dir.path().join("inputrc"),
+        inputrc,
+        &[],
+        "",
+        BatchedBashCapture::Accepted,
+        &batched,
+    );
 }
 
 #[test]

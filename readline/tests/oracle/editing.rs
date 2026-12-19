@@ -1190,21 +1190,29 @@ fn bash_readline_and_sushline_delete_horizontal_space_ignores_numeric_argument()
 
 #[test]
 fn bash_readline_and_sushline_accept_same_case_word_edits() {
-    for keys in [
-        b"one two\x01\x1bu\x1bc\r".as_slice(),
-        b"foo-bar baz\x01\x1b2\x1bu\r".as_slice(),
-        b"FOO BAR\x1b-1\x1bl\r".as_slice(),
-        b"foo BAR\x1b-1\x1bc\r".as_slice(),
+    let mut contexts = Vec::new();
+    let mut cases = Vec::new();
+    for (keys, expected) in [
+        (b"one two\x01\x1bu\x1bc\r".as_slice(), "ONE Two"),
+        (b"foo-bar baz\x01\x1b2\x1bu\r".as_slice(), "FOO-BAR baz"),
+        (b"FOO BAR\x1b-1\x1bl\r".as_slice(), "FOO bar"),
+        (b"foo BAR\x1b-1\x1bc\r".as_slice(), "foo Bar"),
     ] {
-        let bash = run_bash_readline(keys);
-        let sushline = run_sushline_harness(keys);
-
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "keys={keys:?}\nbash={bash}\nsushline={sushline}"
-        );
+        contexts.push(format!("{keys:?}"));
+        cases.push((keys.to_vec(), expected));
     }
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, expected))| BatchedEditingCase {
+            context: context.as_str(),
+            keys,
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases_unpinned_bells(&cwd, "", &[], &batched);
 }
 
 #[test]

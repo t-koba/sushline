@@ -5305,35 +5305,29 @@ fn bash_readline_and_sushline_noop_kill_revert_ring_like_bash() {
     // backward-kill-line and revert-line with nothing to act on ring once
     // in the tested Bash 5.3 PTY fixtures; successful reverts stay silent.
     // Runtime observation, not GNU source proof.
-    for (desc, inputrc, keys, expected, bells) in [
-        (
-            "bkill_empty",
-            "".to_string(),
-            b"\x18\x7f\r".as_slice(),
-            "".to_string(),
-            1,
-        ),
-        (
-            "revert_empty",
-            "".to_string(),
-            b"\x1br\r".as_slice(),
-            "".to_string(),
-            1,
-        ),
-        (
-            "revert_restores",
-            "".to_string(),
-            b"abc\x1br\r".as_slice(),
-            "".to_string(),
-            0,
-        ),
+    let mut contexts = Vec::new();
+    let mut cases = Vec::new();
+    for (desc, keys, bells) in [
+        ("bkill_empty", b"\x18\x7f\r".as_slice(), 1usize),
+        ("revert_empty", b"\x1br\r".as_slice(), 1),
+        ("revert_restores", b"abc\x1br\r".as_slice(), 0),
     ] {
-        let inputrc: &str = &inputrc;
-        let history: &[&str] = &[];
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
-        assert_bash_sushline_line_and_bells(desc, expected.as_ref(), bells, &bash, &sushline);
+        contexts.push(desc);
+        cases.push((keys.to_vec(), bells));
     }
+    let batched = contexts
+        .iter()
+        .copied()
+        .zip(cases)
+        .map(|(context, (keys, bells))| BatchedEditingCase {
+            context,
+            keys,
+            expected: b"",
+            expected_bells: Some(bells),
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases(&cwd, "", &[], &batched);
 }
 
 #[test]

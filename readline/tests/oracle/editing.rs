@@ -3354,7 +3354,7 @@ fn bash_and_sushline_draw_the_pending_universal_argument_in_place_of_the_prompt(
 #[test]
 fn bash_and_sushline_replace_the_mode_indicator_with_the_pending_argument() {
     assert_pending_argument_case(
-        b"\x0f",
+        b"\x0f\r",
         Some("set editing-mode vi\nset show-mode-in-prompt on\n\"\\C-o\": universal-argument\n"),
         "(arg: 4)",
         "(arg: 4)",
@@ -7893,12 +7893,15 @@ fn bash_readline_and_sushline_custom_arrow_key_prefix_bindings() {
     // GNU selects the arrow keymap from the command, not from whether the
     // binding ends in `[` or `O`. Bash 5.3 PTY observations for a single-byte
     // custom prefix and for a bare ESC binding, with bound and unbound tails.
+    // The unbound tail row ends with a second accept, because the first one is
+    // consumed by the pending arrow sequence: the read still completes and the
+    // line shows that the tail inserted nothing.
     let custom = "\"x\": arrow-key-prefix\n";
     let escape = "\"\\e\": arrow-key-prefix\n";
     let ctrl_o = "\"\\C-o\": arrow-key-prefix\n";
     for (desc, inputrc, keys, expected, bells) in [
         ("backward", custom, &b"abcxDX\r"[..], Some("abXc"), 0),
-        ("lowercase_tail", custom, &b"abcxDx\r"[..], None, 1),
+        ("lowercase_tail", custom, &b"abcxDx\r\r"[..], Some("abc"), 1),
         ("forward", custom, &b"abcxCX\r"[..], Some("abcX"), 1),
         ("unbound_tail", custom, &b"abcxHX\r"[..], Some("abcX"), 1),
         (
@@ -8188,13 +8191,15 @@ fn bash_and_sushline_vi_redo_initial_insert_per_read() {
 fn bash_and_sushline_vi_delete_rings_on_empty_line() {
     // A `vi-delete` with no character to remove rings once, both when typed
     // directly and when replayed as a persisted `vi-redo` change. Other
-    // operators that do nothing on an empty line stay silent.
+    // operators that do nothing on an empty line stay silent. Each case ends
+    // with an accept for the second read, so both reads always finish instead
+    // of waiting for input that never comes.
     let inputrc = "set editing-mode vi";
     for (desc, keys, first, second, bells) in [
-        ("empty_line", "\x1bx\r", "", None, 1),
-        ("zero_count", "\x1b00x\r", "", None, 1),
-        ("large_count", "\x1b10x\r", "", None, 1),
-        ("after_emptying_line", "abc\x1b0xxx.\r", "", None, 1),
+        ("empty_line", "\x1bx\r", "", Some(""), 1),
+        ("zero_count", "\x1b00x\r", "", Some(""), 1),
+        ("large_count", "\x1b10x\r", "", Some(""), 1),
+        ("after_emptying_line", "abc\x1b0xxx.\r", "", Some(""), 1),
         (
             "redo_after_empty_read",
             "abc\x1b0x\r\x1b.\r",
@@ -8232,8 +8237,9 @@ fn bash_and_sushline_vi_delete_rings_on_empty_line() {
             Some(""),
             0,
         ),
-        ("no_redo", "\x1b.\r", "", None, 0),
+        ("no_redo", "\x1b.\r", "", Some(""), 0),
     ] {
+        let keys = format!("{keys}\r");
         let bash = run_bash_readline_two_reads_with_inputrc_file_and_history(
             keys.as_bytes(),
             inputrc,
@@ -8241,7 +8247,7 @@ fn bash_and_sushline_vi_delete_rings_on_empty_line() {
         );
         let sushline =
             run_sushline_harness_two_reads_with_inputrc_and_history(keys.as_bytes(), inputrc, &[]);
-        let expected_second = second.map(str::to_string);
+        let expected_second = Some(second.unwrap_or("").to_string());
         assert_eq!(
             accepted_numbered_line(&bash, 1),
             Some(first.to_string()),
@@ -14912,7 +14918,7 @@ fn bash_readline_and_sushline_keep_replace_undo_point_across_history_recall() {
 
 #[test]
 fn incremental_search_quoted_escape_uses_printable_caret_notation() {
-    let keys = b"\x12\x16\x1b[2J";
+    let keys = b"\x12\x16\x1b[2J\r\r";
     let output = run_sushline_harness_with_inputrc_and_env(keys, "", &[("LC_ALL", "C.UTF-8")]);
 
     assert!(
@@ -14924,15 +14930,16 @@ fn incremental_search_quoted_escape_uses_printable_caret_notation() {
 
 #[test]
 fn search_prompt_does_not_duplicate_genuine_raw_byte_marker() {
-    let keys = b"\x1b/\xe2\x80\x8b";
+    let keys = b"\x1b/\xe2\x80\x8b\r\r";
     let output = run_sushline_harness_with_inputrc_and_env(
         keys,
         "set editing-mode vi\n",
         &[("LC_ALL", "C.UTF-8")],
     );
 
-    assert!(
-        output.ends_with("\u{200b}\u{1b}[K\u{1b}[2G"),
+    assert_eq!(
+        output.matches("\u{200b}\u{1b}[K\u{1b}[2G").count(),
+        1,
         "one typed zero-width space must render once: {output}"
     );
 }
@@ -15494,7 +15501,7 @@ fn bash_readline_and_sushline_keep_multibyte_named_command_query() {
 
 #[test]
 fn bash_and_sushline_emit_different_bytes_for_quoted_escape_in_incremental_search() {
-    let keys = b"\x12\x16\x1b";
+    let keys = b"\x12\x16\x1b\r\r";
     let env = [("LC_ALL", "C.UTF-8")];
     let bash = run_bash_readline_with_bindings_and_env(keys, "", &env);
     let sushline = run_sushline_harness_with_inputrc_and_env(keys, "", &env);
@@ -15569,7 +15576,7 @@ fn bash_readline_and_sushline_fail_non_ascii_named_completion_once() {
         eprintln!("Non-ASCII named completion was measured on Readline 8.3");
         return;
     }
-    let keys = b"\x0f\xe2\x80\x8b\tX\r";
+    let keys = b"\x0f\xe2\x80\x8b\tX\r\r";
     let inputrc = r#""\C-o": execute-named-command"#;
     let marker = [b"SUSHLINE_READY>!".as_slice(), &[0xe2, 0x80, 0x8b]].concat();
     for (editor, output) in [
@@ -15581,7 +15588,11 @@ fn bash_readline_and_sushline_fail_non_ascii_named_completion_once() {
             output.as_bytes().windows(marker.len()).any(|w| w == marker),
             "{editor} must echo the zero-width-space query: {output:?}"
         );
-        assert_eq!(accepted_line(&output), None, "{editor}: {output:?}");
+        assert_eq!(
+            accepted_line(&output),
+            Some(String::new()),
+            "{editor}: {output:?}"
+        );
     }
 }
 

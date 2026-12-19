@@ -950,19 +950,39 @@ fn bash_readline_and_sushline_accept_same_named_command_word_motion() {
 #[test]
 fn bash_readline_and_sushline_accept_same_command_word_motion_over_metacharacters() {
     let inputrc = r#""\C-o": shell-forward-word"#;
-    for keys in [
-        b"echo foo|bar\x01\x0fX\r".as_slice(),
-        b"cat <(echo hi)|wc\x01\x0f\x0fX\r".as_slice(),
-    ] {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "keys={keys:?}\nbash={bash}\nsushline={sushline}"
-        );
-    }
+    let inputrc_dir = tempfile::tempdir().expect("inputrc directory");
+    let cwd = std::env::current_dir().expect("current directory");
+    let cases = [
+        (
+            "forward over a metacharacter",
+            b"echo foo|bar\x01\x0fX\r".as_slice(),
+            "echoX foo|bar",
+        ),
+        (
+            "forward twice across a process substitution",
+            b"cat <(echo hi)|wc\x01\x0f\x0fX\r".as_slice(),
+            "cat <(echoX hi)|wc",
+        ),
+    ];
+    let batched = cases
+        .into_iter()
+        .map(|(context, keys, expected)| BatchedReadCase {
+            context,
+            bash_keys: keys,
+            sushline_keys: keys,
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_read_cases(
+        &cwd,
+        &inputrc_dir.path().join("inputrc"),
+        inputrc,
+        &[],
+        "",
+        BatchedBashCapture::Accepted,
+        &batched,
+    );
 }
 
 #[test]
@@ -995,19 +1015,39 @@ fn bash_readline_and_sushline_accept_same_shell_kill_word() {
 #[test]
 fn bash_readline_and_sushline_accept_same_shell_transpose_words() {
     let inputrc = r#""\C-o": shell-transpose-words"#;
-    for keys in [
-        b"one \"two words\" three\x0f\r".as_slice(),
-        b"cat <(echo hi) tail\x0f\r".as_slice(),
-    ] {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "keys={keys:?}\nbash={bash}\nsushline={sushline}"
-        );
-    }
+    let inputrc_dir = tempfile::tempdir().expect("inputrc directory");
+    let cwd = std::env::current_dir().expect("current directory");
+    let cases = [
+        (
+            "quoted middle word",
+            b"one \"two words\" three\x0f\r".as_slice(),
+            "one three \"two words\"",
+        ),
+        (
+            "word after a process substitution",
+            b"cat <(echo hi) tail\x0f\r".as_slice(),
+            "cat <(echo tail) hi",
+        ),
+    ];
+    let batched = cases
+        .into_iter()
+        .map(|(context, keys, expected)| BatchedReadCase {
+            context,
+            bash_keys: keys,
+            sushline_keys: keys,
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_read_cases(
+        &cwd,
+        &inputrc_dir.path().join("inputrc"),
+        inputrc,
+        &[],
+        "",
+        BatchedBashCapture::Accepted,
+        &batched,
+    );
 }
 
 #[test]

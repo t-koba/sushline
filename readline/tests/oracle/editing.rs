@@ -1597,21 +1597,28 @@ fn emacs_revert_line_clears_undo_after_a_no_op_on_a_recalled_history_line() {
 set bell-style none
 "\C-xr": revert-line
 "\C-xu": undo"#;
+    let mut contexts = Vec::new();
+    let mut cases = Vec::new();
     for keys in [
         b"\x10X\x7f\x18r\x18uY\r".as_slice(),
         b"\x10X\x1fX\x18r\x18uY\r".as_slice(),
         b"\x10\x7f\x18r\x18uY\r".as_slice(),
     ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &["abc"]);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &["abc"]);
-        for (name, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some("abcY"),
-                "{name} keys={keys:?}: {output:?}"
-            );
-        }
+        contexts.push(format!("{keys:?}"));
+        cases.push(keys.to_vec());
     }
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, keys)| BatchedEditingCase {
+            context: context.as_str(),
+            keys,
+            expected: b"abcY",
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases_seeded(&cwd, inputrc, &[], &["abc"], &batched);
 }
 
 #[test]
@@ -13566,6 +13573,18 @@ fn assert_batched_editing_cases(
     env: &[(&str, &str)],
     cases: &[BatchedEditingCase<'_>],
 ) {
+    assert_batched_editing_cases_seeded(cwd, inputrc, env, &[], cases);
+}
+
+/// Like `assert_batched_editing_cases`, with history seeded once before the
+/// reads.
+fn assert_batched_editing_cases_seeded(
+    cwd: &std::path::Path,
+    inputrc: &str,
+    env: &[(&str, &str)],
+    history: &[&str],
+    cases: &[BatchedEditingCase<'_>],
+) {
     require_oracle_host();
     let inputrc_dir = tempfile::tempdir().expect("temp inputrc directory");
     let inputrc_path = inputrc_dir.path().join("inputrc");
@@ -13579,13 +13598,13 @@ fn assert_batched_editing_cases(
             expected_bells: case.expected_bells,
         })
         .collect::<Vec<_>>();
-    assert_batched_read_cases(
+    assert_batched_read_cases_seeded(
         cwd,
         &inputrc_path,
         inputrc,
         env,
-        "",
         BatchedBashCapture::Accepted,
+        history,
         &shared_cases,
     );
 }

@@ -49,7 +49,7 @@ pub use hooks::{
     HistoryExpansionContext, HookAccess, HookEditor, Hooks, LineExpansionContext, LineHint,
     QuoteContext, SpellCorrectionContext, StartupEditor, TimeoutEvent,
 };
-pub use inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
+pub use inputrc::InputrcDiagnostic;
 pub use keymap::{EditCommand, KeyBinding, KeyMapError, KeyMapName, KeySequence};
 pub use prompt::{Prompt, PromptEscapes, SavedPrompt};
 pub use redisplay::{RedisplayContext, RedisplayFrame, RedisplayIo};

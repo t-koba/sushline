@@ -118,6 +118,7 @@ impl InputrcParser {
     /// `beginning-` and `of-line` and preserve each byte between `he` and
     /// `llo` in a double-quoted macro.
     /// Other invalid-byte forms are not established by those fixtures.
+    #[cfg(test)]
     pub fn parse_bytes(
         &self,
         source: &[u8],

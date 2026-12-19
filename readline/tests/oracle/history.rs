@@ -166,16 +166,19 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
     );
     bash.args(["--noprofile", "--norc", "-i"]);
     let long_command = format!("{long_entry}\r");
-    let bash_steps = [
-        ("$ ", short_command.as_bytes()),
-        ("$ ", long_command.as_bytes()),
-        ("$ ", b"\x1b[A\x1b[A".as_slice()),
-    ];
-    let bash_output = run_pty_steps_until_cursor_row(
+    // One write after the first prompt: Readline processes the short entry,
+    // the wrapped entry and the recalling arrows with its accepting Enter in
+    // order, so no intermediate screen state can be raced.
+    let bash_burst = [
+        short_command.as_bytes(),
+        long_command.as_bytes(),
+        b"\x1b[A\x1b[A\r",
+    ]
+    .concat();
+    let bash_output = run_pty_steps_until_screen_rows(
         bash,
-        &bash_steps,
-        "White green $ true 1",
-        b"\r",
+        &[("$ ", bash_burst.as_slice())],
+        &[],
         &[],
         "SUSHLINE_ORACLE_DONE",
     );

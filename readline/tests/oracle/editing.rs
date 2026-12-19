@@ -4826,39 +4826,27 @@ fn bash_readline_and_sushline_render_byte_oriented_with_output_meta() {
 
 #[test]
 fn bash_readline_and_sushline_quoted_insert_repeats_by_numeric_argument() {
-    for (desc, prefix, expected) in [
+    let cwd = tempfile::tempdir().expect("quoted insert cwd");
+    let cases = [
         ("uncounted", b"".as_slice(), "a"),
         ("zero", b"\x1b0".as_slice(), ""),
         ("one", b"\x1b1".as_slice(), "a"),
         ("two", b"\x1b2".as_slice(), "aa"),
         ("three", b"\x1b3".as_slice(), "aaa"),
-    ] {
+    ]
+    .into_iter()
+    .map(|(desc, prefix, expected)| {
         let mut keys = prefix.to_vec();
         keys.extend_from_slice(b"\x16a\r");
-        let bash = run_bash_readline(&keys);
-        let sushline = run_sushline_harness(&keys);
-
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
-        println!(
-            "{desc}: bash bells={} sush bells={}",
-            bell_count(&bash),
-            bell_count(&sushline)
-        );
-        assert_eq!(
-            bell_count(&sushline),
-            bell_count(&bash),
-            "{desc}: {sushline}"
-        );
-    }
+        BatchedEditingCase {
+            context: desc,
+            keys,
+            expected: expected.as_bytes(),
+            expected_bells: Some(0),
+        }
+    })
+    .collect::<Vec<_>>();
+    assert_batched_editing_cases(cwd.path(), "", &[], &cases);
 }
 
 #[test]

@@ -5476,6 +5476,8 @@ fn bash_readline_and_sushline_set_mark_region_matches() {
 fn bash_readline_and_sushline_numeric_mark_prefix_parity() {
     // Pin only these numeric prefixes before exchange-point-and-mark and
     // set-mark. Runtime observation, not a general numeric rule.
+    let mut contexts = Vec::new();
+    let mut cases = Vec::new();
     for (desc, keys, expected) in [
         (
             "exchange_uncounted",
@@ -5523,24 +5525,22 @@ fn bash_readline_and_sushline_numeric_mark_prefix_parity() {
             "Xabcdef",
         ),
     ] {
-        let bash = run_bash_readline(keys);
-        let sushline = run_sushline_harness(keys);
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{desc}: {bash}"
-        );
-        println!(
-            "{desc}: bash bells={} sush bells={}",
-            bell_count(&bash),
-            bell_count(&sushline)
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            Some(expected.to_string()),
-            "{desc}: bash={bash}\nsushline={sushline}"
-        );
+        contexts.push(desc);
+        cases.push((keys.to_vec(), expected));
     }
+    let batched = contexts
+        .iter()
+        .copied()
+        .zip(cases)
+        .map(|(context, (keys, expected))| BatchedEditingCase {
+            context,
+            keys,
+            expected: expected.as_bytes(),
+            expected_bells: Some(0),
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases(&cwd, "", &[], &batched);
 }
 
 #[test]

@@ -7244,26 +7244,29 @@ fn bash_readline_and_sushline_bare_arrow_prefix_uses_arrow_keymap() {
 fn bash_readline_and_sushline_counted_bare_arrow_prefix() {
     let inputrc = "\"[\": arrow-key-prefix\n";
     let history = ["one", "two", "three"];
+    let mut contexts = Vec::new();
+    let mut cases = Vec::new();
     for (name, keys, expected, bells) in [
-        ("history", &b"abc\x1b2[A\r"[..], Some("two"), 0),
-        ("movement", &b"abc\x1b2[D X\r"[..], Some("a Xbc"), 0),
-        ("unbound", &b"abc\x1b2[H X\r"[..], Some("abc X"), 1),
+        ("history", &b"abc\x1b2[A\r"[..], "two", 0usize),
+        ("movement", &b"abc\x1b2[D X\r"[..], "a Xbc", 0),
+        ("unbound", &b"abc\x1b2[H X\r"[..], "abc X", 1),
     ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            expected,
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), bells, "Bash {name}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            expected,
-            "Sushline {name}: {sushline}"
-        );
-        assert_eq!(bell_count(&sushline), bells, "Sushline {name}: {sushline}");
+        contexts.push(name);
+        cases.push((keys.to_vec(), expected, bells));
     }
+    let batched = contexts
+        .iter()
+        .copied()
+        .zip(cases)
+        .map(|(context, (keys, expected, bells))| BatchedEditingCase {
+            context,
+            keys,
+            expected: expected.as_bytes(),
+            expected_bells: Some(bells),
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases_seeded(&cwd, inputrc, &[], &history, &batched);
 }
 
 #[test]

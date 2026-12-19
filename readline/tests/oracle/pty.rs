@@ -3681,6 +3681,9 @@ fn pty_diagnostics_report_readiness_key_delivery_and_stop_marker() {
         "-c",
         "printf 'SUSHLINE_READY>'; IFS= read -r line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
     ]);
+    // The helper's child otherwise inherits HOME as its working directory,
+    // which need not exist on a minimal host.
+    command.cwd("/");
     let result = run_pty_with_size_until_after_prompt_inner_diagnostic(
         command,
         b"answer\n",
@@ -3711,6 +3714,9 @@ fn pty_diagnostics_report_readiness_key_delivery_and_stop_marker() {
 fn pty_diagnostics_report_reader_end_and_child_status_without_ready_prompt() {
     let mut command = CommandBuilder::new("sh");
     command.args(["-c", "printf 'child ended\\n'; exit 23"]);
+    // The helper's child otherwise inherits HOME as its working directory,
+    // which need not exist on a minimal host.
+    command.cwd("/");
     let result = run_pty_with_size_until_after_prompt_inner_diagnostic(
         command,
         b"must-not-be-sent\n",

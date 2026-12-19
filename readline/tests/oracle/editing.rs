@@ -7391,6 +7391,8 @@ fn bash_readline_and_sushline_lowercase_arrow_prefix_with_history() {
         ("O", "\"O\": arrow-key-prefix\n"),
     ] {
         let intro = intro.as_bytes()[0];
+        let mut contexts = Vec::new();
+        let mut cases = Vec::new();
         for (tail, expected) in [(b'a', "two!"), (b'b', "xyz!"), (b'c', "xyz!")] {
             let mut keys = b"xyz".to_vec();
             if tail == b'b' {
@@ -7400,25 +7402,21 @@ fn bash_readline_and_sushline_lowercase_arrow_prefix_with_history() {
             }
             keys.extend_from_slice(&[intro, tail]);
             keys.extend_from_slice(b"!\r");
-            let bash = run_bash_readline_with_inputrc_file_and_history(&keys, inputrc, history);
-            let sush = run_sushline_harness_with_inputrc_and_history(&keys, inputrc, history);
-            assert_eq!(
-                accepted_line(&bash).as_deref(),
-                Some(expected),
-                "Bash {intro:?} tail {tail:?}: {bash}"
-            );
-            assert_eq!(bell_count(&bash), 0, "Bash {intro:?} tail {tail:?}: {bash}");
-            assert_eq!(
-                accepted_line(&sush).as_deref(),
-                Some(expected),
-                "Sushline {intro:?} tail {tail:?}: {sush}"
-            );
-            assert_eq!(
-                bell_count(&sush),
-                0,
-                "Sushline {intro:?} tail {tail:?}: {sush}"
-            );
+            contexts.push(format!("intro {intro:?} tail {tail:?}"));
+            cases.push((keys, expected));
         }
+        let batched = contexts
+            .iter()
+            .zip(cases)
+            .map(|(context, (keys, expected))| BatchedEditingCase {
+                context: context.as_str(),
+                keys,
+                expected: expected.as_bytes(),
+                expected_bells: Some(0),
+            })
+            .collect::<Vec<_>>();
+        let cwd = std::env::current_dir().expect("current directory");
+        assert_batched_editing_cases_seeded(&cwd, inputrc, &[], history, &batched);
     }
 }
 

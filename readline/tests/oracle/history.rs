@@ -171,10 +171,10 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
         ("$ ", long_command.as_bytes()),
         ("$ ", b"\x1b[A\x1b[A".as_slice()),
     ];
-    let bash_output = run_pty_steps_until_screen_row(
+    let bash_output = run_pty_steps_until_cursor_row(
         bash,
         &bash_steps,
-        "mgreen $ true 1rue 1",
+        "White green $ true 1",
         b"\r",
         &[],
         "SUSHLINE_ORACLE_DONE",

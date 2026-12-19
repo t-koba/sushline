@@ -4562,47 +4562,50 @@ fn bash_readline_and_sushline_accept_same_vi_search_from_cursor() {
     // one`, `?alpha` finds `alpha three`).
     let history = ["alpha one", "beta", "alpha two"];
     let inputrc = "set editing-mode vi\n";
+    let mut contexts = Vec::new();
+    let mut cases = Vec::new();
     for (keys, expected) in [
-        (b"\x1b/alpha\r\r".as_slice(), Some("alpha two".to_string())),
-        (b"\x1b?alpha\r\r".as_slice(), Some("".to_string())),
-        (
-            b"\x1bkk/alpha\r\r".as_slice(),
-            Some("alpha one".to_string()),
-        ),
-        (
-            b"\x1bkk?alpha\r\r".as_slice(),
-            Some("alpha two".to_string()),
-        ),
+        (b"\x1b/alpha\r\r".as_slice(), "alpha two"),
+        (b"\x1b?alpha\r\r".as_slice(), ""),
+        (b"\x1bkk/alpha\r\r".as_slice(), "alpha one"),
+        (b"\x1bkk?alpha\r\r".as_slice(), "alpha two"),
     ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        assert_eq!(accepted_line(&bash), expected, "{bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "bash={bash}\nsushline={sushline}"
-        );
+        contexts.push(format!("{keys:?}"));
+        cases.push((keys.to_vec(), expected));
     }
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, expected))| BatchedEditingCase {
+            context: context.as_str(),
+            keys,
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases_seeded(&cwd, inputrc, &[], &history, &batched);
     let history = ["alpha one", "alpha two", "alpha three"];
+    let mut contexts = Vec::new();
+    let mut cases = Vec::new();
     for (keys, expected) in [
-        (
-            b"\x1bkk/alpha\r\r".as_slice(),
-            Some("alpha one".to_string()),
-        ),
-        (
-            b"\x1bkk?alpha\r\r".as_slice(),
-            Some("alpha three".to_string()),
-        ),
+        (b"\x1bkk/alpha\r\r".as_slice(), "alpha one"),
+        (b"\x1bkk?alpha\r\r".as_slice(), "alpha three"),
     ] {
-        let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
-        let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        assert_eq!(accepted_line(&bash), expected, "keys={keys:?} {bash}");
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "keys={keys:?}\nbash={bash}\nsushline={sushline}"
-        );
+        contexts.push(format!("{keys:?}"));
+        cases.push((keys.to_vec(), expected));
     }
+    let batched = contexts
+        .iter()
+        .zip(cases)
+        .map(|(context, (keys, expected))| BatchedEditingCase {
+            context: context.as_str(),
+            keys,
+            expected: expected.as_bytes(),
+            expected_bells: None,
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_seeded(&cwd, inputrc, &[], &history, &batched);
 }
 
 #[test]

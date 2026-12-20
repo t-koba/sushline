@@ -423,17 +423,8 @@ impl History {
                     }
                 };
             let initial_len = self.entries.len();
-            let full_import =
-                import_trim_counts(initial_len, total_records, self.max_entries, max_entries);
-            let suffix_import =
-                import_trim_counts(initial_len, records.len(), self.max_entries, max_entries);
-            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.account_omitted_import(initial_len, total_records, records.len(), max_entries);
             self.import_records(records, max_entries);
-            self.event_base_offset = self
-                .event_base_offset
-                .saturating_add(omitted_event_evictions);
-            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
             self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());
@@ -456,17 +447,8 @@ impl History {
             let suffix_merge = leading_unmarked && initial_len > 0 && !records.is_empty();
             let total_new = total.saturating_sub(usize::from(full_merge));
             let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
-            let full_import =
-                import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
-            let suffix_import =
-                import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
-            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
             self.import_joined_records(records, leading_unmarked, max_entries);
-            self.event_base_offset = self
-                .event_base_offset
-                .saturating_add(omitted_event_evictions);
-            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
             self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());
@@ -574,17 +556,8 @@ impl History {
                     gnu_edge,
                 )?;
                 let initial_len = self.entries.len();
-                let full_import =
-                    import_trim_counts(initial_len, total, self.max_entries, max_entries);
-                let suffix_import =
-                    import_trim_counts(initial_len, retained.len(), self.max_entries, max_entries);
-                let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-                let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+                self.account_omitted_import(initial_len, total, retained.len(), max_entries);
                 self.import_records(retained, max_entries);
-                self.event_base_offset = self
-                    .event_base_offset
-                    .saturating_add(omitted_event_evictions);
-                self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
                 self.multiline_entries = ml_after;
                 self.file_loaded_len = self.entries.len();
                 return Ok(());
@@ -621,17 +594,8 @@ impl History {
             let suffix_merge = leading_suffix && initial_len > 0 && !retained.is_empty();
             let total_new = total.saturating_sub(usize::from(full_merge));
             let suffix_new = retained.len().saturating_sub(usize::from(suffix_merge));
-            let full_import =
-                import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
-            let suffix_import =
-                import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
-            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
             self.import_joined_records(retained, leading_suffix, max_entries);
-            self.event_base_offset = self
-                .event_base_offset
-                .saturating_add(omitted_event_evictions);
-            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
             self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());
@@ -665,6 +629,27 @@ impl History {
         }
         self.enforce_max_len(max_entries);
         self.restore_offset(position);
+    }
+
+    /// Account for entries a full import would have evicted or trimmed but a
+    /// retained-suffix import does not: restore the omitted counts on the
+    /// event base and front-trim position so offsets match the full import.
+    fn account_omitted_import(
+        &mut self,
+        initial_len: usize,
+        total: usize,
+        retained: usize,
+        max_entries: Option<usize>,
+    ) {
+        let full_import = import_trim_counts(initial_len, total, self.max_entries, max_entries);
+        let suffix_import =
+            import_trim_counts(initial_len, retained, self.max_entries, max_entries);
+        self.event_base_offset = self
+            .event_base_offset
+            .saturating_add(full_import.0.saturating_sub(suffix_import.0));
+        self.front_trims = self
+            .front_trims
+            .saturating_add(full_import.1.saturating_sub(suffix_import.1));
     }
 
     /// Import Joined records, appending a leading unmarked continuation to the
@@ -756,16 +741,8 @@ impl History {
         let suffix_merge = leading_unmarked && initial_len > 0 && !records.is_empty();
         let total_new = total.saturating_sub(usize::from(full_merge));
         let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
-        let full_import = import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
-        let suffix_import =
-            import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
-        let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-        let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+        self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
         self.import_joined_records(records, leading_unmarked, max_entries);
-        self.event_base_offset = self
-            .event_base_offset
-            .saturating_add(omitted_event_evictions);
-        self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -800,17 +777,8 @@ impl History {
         let (records, total_records, _) =
             read_history_suffix(file, limit, HistoryNulPolicy::Preserve, marker)?;
         let initial_len = self.entries.len();
-        let full_import =
-            import_trim_counts(initial_len, total_records, self.max_entries, max_entries);
-        let suffix_import =
-            import_trim_counts(initial_len, records.len(), self.max_entries, max_entries);
-        let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-        let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+        self.account_omitted_import(initial_len, total_records, records.len(), max_entries);
         self.import_records(records, max_entries);
-        self.event_base_offset = self
-            .event_base_offset
-            .saturating_add(omitted_event_evictions);
-        self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
         self.multiline_entries = ml_after;
         self.file_loaded_len = self.entries.len();
         Ok(())
@@ -891,17 +859,8 @@ impl History {
                 let suffix_merge = leading_suffix && initial_len > 0 && !retained.is_empty();
                 let total_new = total.saturating_sub(usize::from(full_merge));
                 let suffix_new = retained.len().saturating_sub(usize::from(suffix_merge));
-                let full_import =
-                    import_trim_counts(initial_len, total_new, self.max_entries, max_entries);
-                let suffix_import =
-                    import_trim_counts(initial_len, suffix_new, self.max_entries, max_entries);
-                let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-                let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+                self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
                 self.import_joined_records(retained, leading_suffix, max_entries);
-                self.event_base_offset = self
-                    .event_base_offset
-                    .saturating_add(omitted_event_evictions);
-                self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
                 self.multiline_entries = ml_after;
                 self.file_loaded_len = self.entries.len();
                 return Ok(());
@@ -917,16 +876,8 @@ impl History {
                 gnu_edge,
             )?;
             let initial_len = self.entries.len();
-            let full_import = import_trim_counts(initial_len, total, self.max_entries, max_entries);
-            let suffix_import =
-                import_trim_counts(initial_len, retained.len(), self.max_entries, max_entries);
-            let omitted_event_evictions = full_import.0.saturating_sub(suffix_import.0);
-            let omitted_front_trims = full_import.1.saturating_sub(suffix_import.1);
+            self.account_omitted_import(initial_len, total, retained.len(), max_entries);
             self.import_records(retained, max_entries);
-            self.event_base_offset = self
-                .event_base_offset
-                .saturating_add(omitted_event_evictions);
-            self.front_trims = self.front_trims.saturating_add(omitted_front_trims);
             self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());

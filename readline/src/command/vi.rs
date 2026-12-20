@@ -818,7 +818,7 @@ where
                 let before_edit = state.buffer.clone();
                 state.record_undo();
                 let yanked = if key == b"P" {
-                    state.vi_put_before(bytewise)
+                    state.vi_put(bytewise)
                 } else {
                     state.move_forward_unit(bytewise);
                     state.vi_put(bytewise)
@@ -865,7 +865,7 @@ where
                         let count = explicit.unwrap_or(saved_count).max(1) as usize;
                         for _ in 0..count {
                             let yanked = if command == b'P' {
-                                state.vi_put_before(bytewise)
+                                state.vi_put(bytewise)
                             } else {
                                 state.move_forward_unit(bytewise);
                                 state.vi_put(bytewise)

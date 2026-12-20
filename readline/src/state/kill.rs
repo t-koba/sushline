@@ -175,31 +175,6 @@ impl EditorState {
         yanked
     }
 
-    pub(crate) fn vi_put_before(&mut self, bytewise: bool) -> bool {
-        self.kill.last_was_kill = false;
-        let start = self.buffer.point();
-        if let Some(register) = self.vi.active_vi_register.take()
-            && let Some(text) = self
-                .vi
-                .vi_registers
-                .get(&register.to_ascii_lowercase())
-                .cloned()
-        {
-            repeat(self, |state| {
-                state.buffer.insert_bytes(&text);
-            });
-            self.kill.last_yank = None;
-            self.leave_point_on_put(start, bytewise);
-            self.note_history_edit();
-            return true;
-        }
-        let yanked = self.put_from_kill_ring();
-        if yanked {
-            self.leave_point_on_put(start, bytewise);
-        }
-        yanked
-    }
-
     fn put_from_kill_ring(&mut self) -> bool {
         let Some(index) = self.kill.kill_ring.len().checked_sub(1) else {
             self.kill.last_yank = None;

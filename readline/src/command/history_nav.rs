@@ -374,75 +374,20 @@ where
                 state.kill.last_was_kill = false;
                 state.kill.last_yank = None;
             }
-            "history-substring-search-forward" => {
+            "history-substring-search-forward" | "history-substring-search-backward" => {
+                let forward = command == "history-substring-search-forward";
                 let needle = state.history_navigation_needle();
                 let current = state.buffer.as_bytes().to_vec();
                 let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
                 let locale_lowercase = self.search_locale_lowercase(ignore_case);
                 let arg = state.take_numeric_arg().unwrap_or(1);
                 let count = arg.unsigned_abs() as usize;
+                // A negative argument searches opposite the command's direction.
+                let search_forward = (arg >= 0) == forward;
                 let mut matched = false;
                 let mut all_matched = true;
                 for _ in 0..count {
-                    let found = if arg < 0 {
-                        history_substring_backward_with_locale(
-                            &mut self.history,
-                            &needle,
-                            current.clone(),
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                        )
-                    } else {
-                        history_substring_forward_with_locale(
-                            &mut self.history,
-                            &needle,
-                            current.clone(),
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                        )
-                    };
-                    if let Some(line) = found {
-                        self.replace_from_history(state, &line);
-                        matched = true;
-                    } else {
-                        if !matched {
-                            self.ding()?;
-                        }
-                        all_matched = false;
-                        break;
-                    }
-                }
-                // A negative argument makes the forward command search backward.
-                let from_end = arg < 0;
-                if matched && !needle.is_empty() {
-                    state.mark = Some(state.buffer.len_chars());
-                    // Forward search leaves point at the line end when a repeated
-                    // count runs past the newest match.
-                    if (arg < 0 || all_matched)
-                        && let Some(offset) = search_bytes_offset(
-                            state.buffer.as_bytes(),
-                            &needle,
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                            from_end,
-                        )
-                    {
-                        state.buffer.set_point(offset);
-                    }
-                }
-                state.after_non_kill_command();
-            }
-            "history-substring-search-backward" => {
-                let needle = state.history_navigation_needle();
-                let current = state.buffer.as_bytes().to_vec();
-                let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
-                let locale_lowercase = self.search_locale_lowercase(ignore_case);
-                let arg = state.take_numeric_arg().unwrap_or(1);
-                let count = arg.unsigned_abs() as usize;
-                let mut matched = false;
-                let mut all_matched = true;
-                for _ in 0..count {
-                    let found = if arg < 0 {
+                    let found = if search_forward {
                         history_substring_forward_with_locale(
                             &mut self.history,
                             &needle,
@@ -470,19 +415,17 @@ where
                         break;
                     }
                 }
-                // A negative argument makes the backward command search forward.
-                let from_end = arg >= 0;
                 if matched && !needle.is_empty() {
                     state.mark = Some(state.buffer.len_chars());
                     // Forward search leaves point at the line end when a repeated
                     // count runs past the newest match.
-                    if (arg >= 0 || all_matched)
+                    if (!search_forward || all_matched)
                         && let Some(offset) = search_bytes_offset(
                             state.buffer.as_bytes(),
                             &needle,
                             ignore_case,
                             locale_lowercase.as_ref(),
-                            from_end,
+                            !search_forward,
                         )
                     {
                         state.buffer.set_point(offset);

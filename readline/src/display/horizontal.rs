@@ -154,10 +154,9 @@ impl DisplayLine {
                     }
                     _ => self.push_cell(ch.to_string(), 0),
                 }
-            } else if ch.is_control() {
-                self.push_text_run(&mut run);
-                self.push_cell(ch.to_string(), char_width(ch));
             } else {
+                // Controls are single-scalar grapheme clusters, so the run
+                // measures them at their scalar width like any other cell.
                 run.push(ch);
             }
         }

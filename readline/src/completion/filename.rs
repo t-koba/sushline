@@ -537,21 +537,17 @@ fn is_path_separator(byte: u8) -> bool {
 }
 
 pub(crate) fn split_word_path_bytes(word: &[u8]) -> (Vec<u8>, &[u8], Vec<u8>) {
-    if word.last().is_some_and(|byte| is_path_separator(*byte)) {
-        return (word.to_vec(), &b""[..], word.to_vec());
-    }
     if let Some(pos) = word.iter().rposition(|byte| is_path_separator(*byte)) {
-        if pos == 0 {
-            return (word[..1].to_vec(), &word[1..], word[..1].to_vec());
-        }
-        // Keep the separator for Windows lookup: `C:\` is a drive root,
-        // whereas `C:` alone refers to that drive's current directory.
-        let dir_end = if cfg!(windows) { pos + 1 } else { pos };
-        return (
-            word[..dir_end].to_vec(),
-            &word[pos + 1..],
-            word[..=pos].to_vec(),
-        );
+        let prefix = &word[pos + 1..];
+        // Keep the separator in the lookup word for a Windows drive root
+        // (`C:\` is a root, `C:` the drive's current directory), for a
+        // leading root separator, and when the word itself ends with one.
+        let dir_end = if cfg!(windows) || pos == 0 || prefix.is_empty() {
+            pos + 1
+        } else {
+            pos
+        };
+        return (word[..dir_end].to_vec(), prefix, word[..=pos].to_vec());
     }
     if cfg!(windows) && word.len() >= 2 && word[0].is_ascii_alphabetic() && word[1] == b':' {
         // No separator: look up the drive's current directory, not its root,

@@ -604,32 +604,17 @@ pub fn parse_binding_line_in_map(
 
     // Quoted key: escape-aware scan for the closing `"`.
     let quoted = nb[0] == b'"';
-    let quote_end: Option<usize> = if quoted {
-        let mut index = 1;
-        let mut found = None;
-        while index < nb.len() {
-            if nb[index] == b'\\' {
-                index += 2;
-                continue;
-            }
-            if nb[index] == b'"' {
-                found = Some(index);
-                break;
-            }
-            index += 1;
-        }
-        match found {
-            Some(index) => Some(index),
-            None => {
-                return Err(format!("{line_nb}: no closing `\"' in key binding"));
-            }
-        }
+    let quote_end = if quoted {
+        Some(
+            quoted_value_end(nb)
+                .ok_or_else(|| format!("{line_nb}: no closing `\"' in key binding"))?,
+        )
     } else {
         None
     };
 
     // Separator scan from after the quoted key, or from the line start.
-    let scan_start = quote_end.map(|end| end + 1).unwrap_or(0);
+    let scan_start = quote_end.unwrap_or(0);
     let mut sep = scan_start;
     while sep < nb.len() && nb[sep] != b':' && nb[sep] != b' ' && nb[sep] != b'\t' {
         sep += 1;
@@ -645,7 +630,7 @@ pub fn parse_binding_line_in_map(
         variable_is_on(variables, "force-meta-prefix") || variable_is_on(variables, "convert-meta");
     let seq = if quoted {
         let end = quote_end.expect("quoted key has a closing quote");
-        let quoted_prefix = &line_nb[..=end];
+        let quoted_prefix = &line_nb[..end];
         KeySequence::parse_with_meta(quoted_prefix, meta_prefix)?
     } else {
         decode_unquoted_key(key_token, meta_prefix)?

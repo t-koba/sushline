@@ -23,12 +23,11 @@ where
             == *byte
     }
 
-    /// Overwrite raw bytes one at a time when byte motion is in effect.
-    /// Returns false when the editor is not bytewise so callers keep their
-    /// whole-character overwrite path.
-    pub(crate) fn overwrite_bytes_bytewise(&self, state: &mut EditorState, bytes: &[u8]) -> bool {
+    /// Overwrite raw bytes one at a time when byte motion is in effect;
+    /// otherwise callers keep their whole-character overwrite path.
+    pub(crate) fn overwrite_bytes_bytewise(&self, state: &mut EditorState, bytes: &[u8]) {
         if !self.char_motion_is_bytewise() {
-            return false;
+            return;
         }
         for &byte in bytes {
             let point = state.buffer.point();
@@ -38,7 +37,6 @@ where
                 state.buffer.insert_bytes(&[byte]);
             }
         }
-        true
     }
 
     pub(super) fn apply_editing_command(

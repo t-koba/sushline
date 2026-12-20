@@ -1045,8 +1045,7 @@ impl sealed::Sealed for HookEditor<'_> {
     }
 
     fn push_message(&mut self, text: String) {
-        self.operations
-            .push(StartupOperation::Display(DisplayOperation::Message(text)));
+        self.push_display(DisplayOperation::Message(text));
     }
 
     fn push_prompt(&mut self, prompt: Prompt) {

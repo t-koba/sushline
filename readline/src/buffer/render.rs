@@ -106,19 +106,8 @@ pub(crate) fn display_char(
     // UTF-8 locales preserve valid multibyte characters in character mode.
     // Byte-oriented mode or a non-UTF-8 locale renders constituent bytes;
     // `output-meta` selects raw bytes versus octal notation.
-    if !ch.is_ascii() && (byte_oriented || !utf8_locale) {
-        return ch
-            .to_string()
-            .as_bytes()
-            .iter()
-            .map(|byte| {
-                if output_meta {
-                    raw_byte_text(*byte)
-                } else {
-                    format!("\\{byte:03o}")
-                }
-            })
-            .collect();
+    if renders_byte_split(ch, byte_oriented, utf8_locale) {
+        return byte_split_prefix(ch, ch.len_utf8(), output_meta);
     }
     // GNU expands TAB to spaces up to the next multiple-of-8 tab stop
     // (patch 0 Bash 5.3 PTY oracle: `a<TAB>b` after the 15-column
@@ -150,8 +139,8 @@ fn renders_byte_split(ch: char, byte_oriented: bool, utf8_locale: bool) -> bool 
 
 /// Display prefix for the first `prefix_len` bytes of `ch`'s UTF-8 encoding
 /// under byte-split rendering. The caller guarantees the byte-split case and
-/// `prefix_len <= ch.len_utf8()`; the full-length prefix equals the
-/// whole-character `display_char` expansion, so rendered bytes never change.
+/// `prefix_len <= ch.len_utf8()`; the full-length prefix is the whole
+/// character's expansion, so rendered bytes never change.
 fn byte_split_prefix(ch: char, prefix_len: usize, output_meta: bool) -> String {
     let mut buf = [0; 4];
     let bytes = ch.encode_utf8(&mut buf).as_bytes().to_vec();

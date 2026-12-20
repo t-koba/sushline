@@ -20,7 +20,7 @@ use history::expansion::{
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Mutex;
-use std::{fmt, io, time::Duration};
+use std::{io, time::Duration};
 
 /// One application-selected SGR style applied to a raw byte range in the edit line.
 ///
@@ -1430,6 +1430,7 @@ impl EventEditor<'_> {
 }
 
 /// Inputs and per-session state for a history expansion hook.
+#[derive(Debug)]
 pub struct HistoryExpansionContext<'a> {
     /// Line.
     pub line: &'a [u8],
@@ -1450,17 +1451,6 @@ pub struct HistoryExpansionContext<'a> {
     /// it via `expand_history_with_status_with_state`; implementations that
     /// ignore it stay single-call.
     pub expansion_state: &'a mut HistoryExpansionState,
-}
-
-impl fmt::Debug for HistoryExpansionContext<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HistoryExpansionContext")
-            .field("line", &self.line)
-            .field("histchars", &self.histchars)
-            .field("policy", &self.policy)
-            .field("expansion_state", &self.expansion_state)
-            .finish_non_exhaustive()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

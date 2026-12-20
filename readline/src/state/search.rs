@@ -675,7 +675,6 @@ fn last_match_start_before(
         )
     {
         return locale_match_offsets(haystack_text, needle_text, locale)
-            .into_iter()
             .rev()
             .find(|&start| start < before);
     }
@@ -699,25 +698,20 @@ fn last_match_start_before(
 /// observations: its two-byte query character can match `i` at alternating
 /// ASCII byte offsets. This is a narrow measured case, not general Unicode
 /// case-fold compatibility.
-fn locale_match_offsets(
-    haystack: &str,
-    needle: &str,
-    locale_lowercase: &LocaleLowercase,
-) -> Vec<usize> {
-    if needle.is_empty() {
-        return vec![];
-    }
-    haystack
-        .char_indices()
-        .filter_map(|(start, _)| {
-            locale_streqn_at(
+fn locale_match_offsets<'a>(
+    haystack: &'a str,
+    needle: &'a str,
+    locale_lowercase: &'a LocaleLowercase,
+) -> impl DoubleEndedIterator<Item = usize> + 'a {
+    haystack.char_indices().filter_map(move |(start, _)| {
+        (!needle.is_empty()
+            && locale_streqn_at(
                 &haystack.as_bytes()[start..],
                 needle.as_bytes(),
                 locale_lowercase,
-            )
-            .then_some(start)
-        })
-        .collect()
+            ))
+        .then_some(start)
+    })
 }
 
 fn locale_streqn_at(
@@ -1006,11 +1000,11 @@ pub(crate) fn search_bytes_offset(
         && let (Ok(haystack_text), Ok(needle_text)) =
             (std::str::from_utf8(haystack), std::str::from_utf8(needle))
     {
-        let offsets = locale_match_offsets(haystack_text, needle_text, locale_lowercase);
+        let mut offsets = locale_match_offsets(haystack_text, needle_text, locale_lowercase);
         return if from_end {
-            offsets.last().copied()
+            offsets.next_back()
         } else {
-            offsets.first().copied()
+            offsets.next()
         };
     }
     let mut matches = haystack

@@ -44,10 +44,13 @@ fn effective_retained_limit(call_cap: Option<usize>, stifle_cap: Option<usize>) 
 pub(super) fn read_default_file_from_environment(
     get: impl Fn(&str) -> Option<OsString>,
     windows: bool,
-    policy: HistoryHomeUnsetPolicy,
     options: HistoryReadOptions,
 ) -> io::Result<History> {
-    match default_file_path_from_environment_with_home_unset_policy(get, windows, policy) {
+    match default_file_path_from_environment_with_home_unset_policy(
+        get,
+        windows,
+        options.home_unset_policy,
+    ) {
         Some(path) => History::read_file_with_options(path, options),
         None => Ok(History::new()),
     }
@@ -57,13 +60,14 @@ pub(super) fn load_default_file_from_environment(
     history: &mut History,
     get: impl Fn(&str) -> Option<OsString>,
     windows: bool,
-    policy: HistoryHomeUnsetPolicy,
     max_entries: Option<usize>,
     options: HistoryReadOptions,
 ) -> io::Result<()> {
-    if let Some(path) =
-        default_file_path_from_environment_with_home_unset_policy(get, windows, policy)
-    {
+    if let Some(path) = default_file_path_from_environment_with_home_unset_policy(
+        get,
+        windows,
+        options.home_unset_policy,
+    ) {
         history.load_file_with_options(path, max_entries, options)?;
     }
     Ok(())
@@ -84,42 +88,26 @@ impl History {
     /// Read the default history file using the existing current-directory
     /// fallback when no home directory is configured.
     pub fn read_default_file() -> io::Result<Self> {
-        Self::read_default_file_with_home_unset_policy(HistoryHomeUnsetPolicy::CurrentDirectory)
-    }
-
-    /// Read the default history file with an explicit policy for an unset home.
-    /// `NoFile` returns an empty history without opening `./.history`; on Unix,
-    /// this matches only the pinned GNU Readline 8.3-p6 `read_history(NULL)`
-    /// fixture. A present but empty `HOME` still selects `.history`.
-    pub fn read_default_file_with_home_unset_policy(
-        policy: HistoryHomeUnsetPolicy,
-    ) -> io::Result<Self> {
         match default_file_path_from_environment_with_home_unset_policy(
             |name| std::env::var_os(name),
             cfg!(windows),
-            policy,
+            HistoryHomeUnsetPolicy::CurrentDirectory,
         ) {
             Some(path) => Self::read_file(path),
             None => Ok(Self::new()),
         }
     }
 
-    /// Read the default history file with explicit parser options and unset-home policy.
+    /// Read the default history file with explicit parser options.
     ///
-    /// This composes the default-file path resolution used by
-    /// [`Self::read_default_file_with_home_unset_policy`] with the parser used
-    /// by [`Self::read_file_with_options`]. A present but empty `HOME` still
-    /// selects `.history`; `NoFile` applies only when no home source is set.
-    pub fn read_default_file_with_options_and_home_unset_policy(
-        options: HistoryReadOptions,
-        policy: HistoryHomeUnsetPolicy,
-    ) -> io::Result<Self> {
-        read_default_file_from_environment(
-            |name| std::env::var_os(name),
-            cfg!(windows),
-            policy,
-            options,
-        )
+    /// The path resolves like [`Self::read_default_file`], with
+    /// [`HistoryReadOptions::home_unset_policy`] deciding what an unset home
+    /// does: `NoFile` returns an empty history without opening `./.history`
+    /// (on Unix this matches only the pinned GNU Readline 8.3-p6
+    /// `read_history(NULL)` fixture), while a present but empty `HOME` still
+    /// selects `.history`. Parsing follows [`Self::read_file_with_options`].
+    pub fn read_default_file_with_options(options: HistoryReadOptions) -> io::Result<Self> {
+        read_default_file_from_environment(|name| std::env::var_os(name), cfg!(windows), options)
     }
 
     /// Read file.
@@ -315,26 +303,10 @@ impl History {
     /// Load the default history file using the existing current-directory
     /// fallback when no home directory is configured.
     pub fn load_default_file(&mut self, max_entries: Option<usize>) -> io::Result<()> {
-        self.load_default_file_with_home_unset_policy(
-            max_entries,
-            HistoryHomeUnsetPolicy::CurrentDirectory,
-        )
-    }
-
-    /// Load the default history file with an explicit policy for an unset home.
-    /// `NoFile` leaves this history unchanged without opening `./.history`; on
-    /// Unix, this matches only the pinned GNU Readline 8.3-p6
-    /// `read_history(NULL)` fixture. A present but empty `HOME` still selects
-    /// `.history`.
-    pub fn load_default_file_with_home_unset_policy(
-        &mut self,
-        max_entries: Option<usize>,
-        policy: HistoryHomeUnsetPolicy,
-    ) -> io::Result<()> {
         if let Some(path) = default_file_path_from_environment_with_home_unset_policy(
             |name| std::env::var_os(name),
             cfg!(windows),
-            policy,
+            HistoryHomeUnsetPolicy::CurrentDirectory,
         ) {
             let file = fs::File::open(path)?;
             self.load_blocks_default(file, max_entries)?;
@@ -342,23 +314,22 @@ impl History {
         Ok(())
     }
 
-    /// Load the default history file with explicit parser options and unset-home policy.
+    /// Load the default history file with explicit parser options.
     ///
-    /// This composes default-file resolution with the parser used by
-    /// [`Self::load_file_with_options`]. `NoFile` leaves this history unchanged
-    /// without opening a path when no home source is set. A present but empty
-    /// `HOME` still selects `.history`.
-    pub fn load_default_file_with_options_and_home_unset_policy(
+    /// The path resolves like [`Self::load_default_file`], with
+    /// [`HistoryReadOptions::home_unset_policy`] deciding what an unset home
+    /// does: `NoFile` leaves this history unchanged without opening a path,
+    /// while a present but empty `HOME` still selects `.history`. Parsing
+    /// follows [`Self::load_file_with_options`].
+    pub fn load_default_file_with_options(
         &mut self,
         max_entries: Option<usize>,
         options: HistoryReadOptions,
-        policy: HistoryHomeUnsetPolicy,
     ) -> io::Result<()> {
         load_default_file_from_environment(
             self,
             |name| std::env::var_os(name),
             cfg!(windows),
-            policy,
             max_entries,
             options,
         )

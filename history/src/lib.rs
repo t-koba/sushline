@@ -304,6 +304,10 @@ pub struct HistoryReadOptions {
     pub timestamp_marker: Option<u8>,
     /// How equal/reversed range bounds select lines. Ignored by full-file APIs.
     pub range_policy: HistoryRangePolicy,
+    /// Policy for default-file reads and loads when no home-directory
+    /// environment value is available. Ignored by explicit-path operations.
+    /// Defaults to [`HistoryHomeUnsetPolicy::CurrentDirectory`].
+    pub home_unset_policy: HistoryHomeUnsetPolicy,
 }
 
 /// Policy for default history reads when no home-directory environment value

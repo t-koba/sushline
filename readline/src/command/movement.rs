@@ -230,36 +230,19 @@ where
                     .move_screen_line(base_column, columns, -count, self.render_options());
                 state.after_cursor_motion();
             }
-            "shell-backward-word" => {
+            "shell-backward-word" | "shell-forward-word" => {
+                let forward = command == "shell-forward-word";
                 let arg = state.take_numeric_arg().unwrap_or(1);
+                // A negative count reverses the command's direction.
+                let move_forward = forward != (arg < 0);
                 for _ in 0..arg.unsigned_abs() {
                     let (buffer, edited) =
                         self.completion_hook(state, hooks, |hooks, editor| {
                             let mut buffer = editor.state.buffer.clone();
-                            if arg < 0 {
+                            if move_forward {
                                 shell_words::move_shell_forward_word(&mut buffer, hooks, editor);
                             } else {
                                 shell_words::move_shell_backward_word(&mut buffer, hooks, editor);
-                            }
-                            buffer
-                        })?;
-                    if edited {
-                        return Ok(EditorOutcome::Continue);
-                    }
-                    state.buffer = buffer;
-                }
-                state.after_cursor_motion();
-            }
-            "shell-forward-word" => {
-                let arg = state.take_numeric_arg().unwrap_or(1);
-                for _ in 0..arg.unsigned_abs() {
-                    let (buffer, edited) =
-                        self.completion_hook(state, hooks, |hooks, editor| {
-                            let mut buffer = editor.state.buffer.clone();
-                            if arg < 0 {
-                                shell_words::move_shell_backward_word(&mut buffer, hooks, editor);
-                            } else {
-                                shell_words::move_shell_forward_word(&mut buffer, hooks, editor);
                             }
                             buffer
                         })?;

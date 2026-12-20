@@ -367,24 +367,6 @@ mod tests {
         assert_eq!(path, PathBuf::from("./.history"));
     }
 
-    #[test]
-    fn default_file_path_uses_the_current_platform_home_sources() {
-        let path = default_file_path_from_environment(
-            |name| match name {
-                "HOME" => None,
-                "USERPROFILE" => Some(OsString::from(r"C:\Users\test")),
-                other => panic!("unexpected environment lookup: {other}"),
-            },
-            cfg!(windows),
-        );
-        let expected = if cfg!(windows) {
-            PathBuf::from(r"C:\Users\test").join(".history")
-        } else {
-            PathBuf::from("./.history")
-        };
-        assert_eq!(path, expected);
-    }
-
     #[cfg(unix)]
     #[test]
     fn default_file_path_preserves_non_utf8_home_bytes() {

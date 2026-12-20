@@ -985,9 +985,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
             read_deadline: read.state.read_deadline,
             ..token.state
         };
-        read.state.display.rendered_rows = 0;
-        read.state.display.rendered_cursor_row = 0;
-        read.state.display.has_rendered_frame = false;
+        Editor::<T>::reset_display_frame(&mut read.state);
         read.state.display.last_terminal_size = preserved_terminal_size;
         read.cleanup.editor.keymap.set_current(token.keymap);
         if let Some(editing_mode) = token.editing_mode {
@@ -1596,9 +1594,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
                 active.state.shift_history_indices(removed);
             }
             editor.restore_persistent_state(&mut active.state);
-            active.state.display.rendered_rows = 0;
-            active.state.display.rendered_cursor_row = 0;
-            active.state.display.has_rendered_frame = false;
+            Editor::<T>::reset_display_frame(&mut active.state);
             active.state.display.last_terminal_size = None;
         }
         active.cleanup.resume()?;

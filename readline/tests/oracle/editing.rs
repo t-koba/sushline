@@ -10025,38 +10025,6 @@ fn bash_and_sushline_bytewise_insertion_paint_differs_before_enter() {
     );
 }
 
-/// Paired GNU 5.3 / Readline 8.3 pin for byte-oriented vi word-motion point.
-///
-/// In byte-oriented mode GNU leaves a stalled `w`/`W` on the final byte of a
-/// multibyte character, but a motion from before that character on its first
-/// byte. The UTF-8 controls keep the grapheme back-off.
-#[test]
-fn bash_and_sushline_byte_oriented_vi_word_point_matches_gnu() {
-    let byte_rc = BYTE_ORIENTED_VI_INPUTRC;
-    let env = [("LC_ALL", "C")];
-    let cases: [(&str, &[u8], usize); 4] = [
-        ("aé\u{1b}wiX\r", b"a\xc3X\xa9", 1),
-        ("aé\u{1b}WiX\r", b"a\xc3X\xa9", 1),
-        ("aé\u{1b}0wiX\r", b"aX\xc3\xa9", 0),
-        ("aé b\u{1b}wiX\r", b"a\xc3\xa9 Xb", 1),
-    ];
-    let contexts = cases
-        .iter()
-        .map(|(keys, _, _)| format!("{keys:?}"))
-        .collect::<Vec<_>>();
-    let batched = contexts
-        .iter()
-        .zip(cases.iter())
-        .map(|(context, (keys, expected, bells))| BatchedEditingCase {
-            context: context.as_str(),
-            keys: keys.as_bytes().to_vec(),
-            expected,
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
-    assert_batched_editing_cases(std::path::Path::new("/"), byte_rc, &env, &batched);
-}
-
 /// Paired GNU 5.3 / Readline 8.3 pin for undo point after a mode switch.
 ///
 /// Undo must use the active editing mode: a prior visit to vi command mode
@@ -10215,62 +10183,6 @@ fn bash_and_sushline_zero_width_change_undo_steps() {
     );
 }
 
-/// Paired GNU 5.3 / Readline 8.3 pin for repeated byte-oriented word points.
-///
-/// In `LC_ALL=C` with `byte-oriented on`, raw non-ASCII bytes are punctuation
-/// for `w`; `W` scans them as non-whitespace bytes and leaves point on the
-/// final byte of a trailing multibyte character. The bell difference for
-/// `aé ESC 0ww` is deliberately not part of this fixture.
-#[test]
-fn bash_and_sushline_byte_oriented_repeated_word_points() {
-    let rc = concat!(
-        "set editing-mode vi\n",
-        "set input-meta on\n",
-        "set output-meta on\n",
-        "set convert-meta off\n",
-        "set byte-oriented on\n"
-    );
-    let env = [("LC_ALL", "C")];
-    let cases: [(&str, &str, &[u8], usize); 14] = [
-        ("aé", "0W", b"a\xc3X\xa9", 0),
-        ("aé", "w", b"a\xc3X\xa9", 1),
-        ("aé", "0w", b"aX\xc3\xa9", 0),
-        ("aé", "02w", b"a\xc3X\xa9", 0),
-        ("aé", "0WW", b"a\xc3X\xa9", 1),
-        ("aé b", "0w", b"aX\xc3\xa9 b", 0),
-        ("aé b", "0ww", b"a\xc3\xa9 Xb", 0),
-        ("aé b", "02w", b"a\xc3\xa9 Xb", 0),
-        ("aé b", "0W", b"a\xc3\xa9 Xb", 0),
-        ("éa", "0w", b"\xc3\xa9Xa", 0),
-        ("éa b", "0w", b"\xc3\xa9Xa b", 0),
-        ("éa b", "0ww", b"\xc3\xa9a Xb", 0),
-        ("abc def", "0ww", b"abc deXf", 0),
-        ("a! b", "0w", b"aX! b", 0),
-    ];
-    let keys = cases
-        .iter()
-        .map(|(line, motion, _, _)| format!("{line}\x1b{motion}iX\r"))
-        .collect::<Vec<_>>();
-    let contexts = keys
-        .iter()
-        .map(|keys| format!("{keys:?}"))
-        .collect::<Vec<_>>();
-    let batched = contexts
-        .iter()
-        .zip(keys)
-        .zip(cases.iter())
-        .map(
-            |((context, keys), (_, _, expected, bells))| BatchedEditingCase {
-                context: context.as_str(),
-                keys: keys.into_bytes(),
-                expected,
-                expected_bells: Some(*bells),
-            },
-        )
-        .collect::<Vec<_>>();
-    assert_batched_editing_cases(std::path::Path::new("/"), rc, &env, &batched);
-}
-
 /// Paired GNU 5.3 / Readline 8.3 pin for the Emacs word class.
 ///
 /// GNU treats letters, decimal digits and letter-numbers as word characters,
@@ -10415,13 +10327,13 @@ fn bash_and_sushline_byte_oriented_backward_bigword_is_bytewise() {
     assert_batched_editing_cases(std::path::Path::new("/"), rc, &env, &batched);
 }
 
-/// Paired GNU 5.3 / Readline 8.3 pin for byte-oriented vi ESC backoff.
+/// Paired GNU 5.3 / Readline 8.3 pin for byte-oriented vi word-motion points.
 ///
 /// Leaving insert mode steps one raw byte, so a typed multibyte character
 /// leaves point on its last byte. The fixture covers the resulting insert
 /// points, failed-word bells and repeated/counted word forms.
 #[test]
-fn bash_and_sushline_byte_oriented_escape_backoff_matches_gnu() {
+fn bash_and_sushline_byte_oriented_vi_word_motion_points() {
     let rc = concat!(
         "set editing-mode vi\n",
         "set input-meta on\n",
@@ -10430,7 +10342,7 @@ fn bash_and_sushline_byte_oriented_escape_backoff_matches_gnu() {
         "set byte-oriented on\n"
     );
     let env = [("LC_ALL", "C")];
-    let cases: [(&str, &str, &[u8], usize); 15] = [
+    let cases: [(&str, &str, &[u8], usize); 22] = [
         ("aé", "i", b"a\xc3X\xa9", 0),
         ("aé", "wi", b"a\xc3X\xa9", 1),
         ("aé", "Wi", b"a\xc3X\xa9", 1),
@@ -10439,13 +10351,20 @@ fn bash_and_sushline_byte_oriented_escape_backoff_matches_gnu() {
         ("aé", "0wwi", b"a\xc3X\xa9", 0),
         ("aé", "02wi", b"a\xc3X\xa9", 0),
         ("aé", "0WWi", b"a\xc3X\xa9", 1),
+        ("aé b", "wi", b"a\xc3\xa9 Xb", 1),
         ("aé b", "0wi", b"aX\xc3\xa9 b", 0),
         ("aé b", "0wwi", b"a\xc3\xa9 Xb", 0),
+        ("aé b", "0Wi", b"a\xc3\xa9 Xb", 0),
+        ("aé b", "02wi", b"a\xc3\xa9 Xb", 0),
+        ("éa", "0wi", b"\xc3\xa9Xa", 0),
         ("éa", "wi", b"\xc3\xa9Xa", 1),
         ("éa b", "0wi", b"\xc3\xa9Xa b", 0),
+        ("éa b", "0wwi", b"\xc3\xa9a Xb", 0),
         ("abc", "i", b"abXc", 0),
         ("abc", "wi", b"abXc", 1),
         ("abc", "0wwi", b"abXc", 1),
+        ("abc def", "0wwi", b"abc deXf", 0),
+        ("a! b", "0wi", b"aX! b", 0),
     ];
     let keys = cases
         .iter()

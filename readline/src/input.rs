@@ -1053,25 +1053,22 @@ where
         } else {
             bytes
         };
-        if let Ok(text) = std::str::from_utf8(replay) {
-            for ch in text.chars() {
-                let mut buf = [0_u8; 4];
-                let outcome =
-                    self.handle_bytes(state, ch.encode_utf8(&mut buf).as_bytes(), hooks)?;
-                if !matches!(outcome, EditorOutcome::Continue) {
-                    state.vi.replaying_vi_change = omit_escape;
-                    state.set_vi_redo(original_change);
-                    return Ok(outcome);
-                }
-            }
-        } else {
-            for byte in replay {
-                let outcome = self.handle_bytes(state, &[*byte], hooks)?;
-                if !matches!(outcome, EditorOutcome::Continue) {
-                    state.vi.replaying_vi_change = omit_escape;
-                    state.set_vi_redo(original_change);
-                    return Ok(outcome);
-                }
+        // Replay a valid change character by character and an invalid one
+        // byte by byte, with one loop owning the replay bookkeeping.
+        let valid_utf8 = std::str::from_utf8(replay).is_ok();
+        let mut rest = replay;
+        while !rest.is_empty() {
+            let (unit, tail) = if valid_utf8 {
+                split_first_unit(rest)
+            } else {
+                split_first_byte(rest)
+            };
+            rest = tail;
+            let outcome = self.handle_bytes(state, unit, hooks)?;
+            if !matches!(outcome, EditorOutcome::Continue) {
+                state.vi.replaying_vi_change = omit_escape;
+                state.set_vi_redo(original_change);
+                return Ok(outcome);
             }
         }
         if omit_escape {

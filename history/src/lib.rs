@@ -1052,21 +1052,29 @@ impl History {
         current: Vec<u8>,
         ignore_case: bool,
     ) -> Option<Vec<u8>> {
-        if self.offset_beyond_end() {
-            return None;
-        }
-        if self.entries.is_empty() {
+        self.search_backward_matching(current, |line| starts_with_bytes(line, prefix, ignore_case))
+    }
+
+    /// Search backward from the cursor for an entry matching `matches`.
+    ///
+    /// The positioned entry is excluded. Starting at the unsaved line saves
+    /// `current` as the draft, and the cursor moves only on a match.
+    fn search_backward_matching(
+        &mut self,
+        current: Vec<u8>,
+        matches: impl Fn(&[u8]) -> bool,
+    ) -> Option<Vec<u8>> {
+        if self.offset_beyond_end() || self.entries.is_empty() {
             return None;
         }
         if self.cursor.is_none() {
             self.current_edit = current;
         }
-
         let start = self.cursor.unwrap_or(self.entries.len());
         let found = self
             .entries
             .range(..start)
-            .rposition(|entry| starts_with_bytes(&entry.line_bytes, prefix, ignore_case))?;
+            .rposition(|entry| matches(&entry.line_bytes))?;
         self.cursor = Some(found);
         Some(self.entries[found].line_bytes.clone())
     }
@@ -1394,21 +1402,9 @@ impl History {
         current: Vec<u8>,
         ignore_case: bool,
     ) -> Option<Vec<u8>> {
-        if self.offset_beyond_end() {
-            return None;
-        }
-        if self.entries.is_empty() {
-            return None;
-        }
-        if self.cursor.is_none() {
-            self.current_edit = current;
-        }
-        let start = self.cursor.unwrap_or(self.entries.len());
-        let found = self.entries.range(..start).rposition(|entry| {
-            find_bytes_with_case(&entry.line_bytes, needle, ignore_case).is_some()
-        })?;
-        self.cursor = Some(found);
-        Some(self.entries[found].line_bytes.clone())
+        self.search_backward_matching(current, |line| {
+            find_bytes_with_case(line, needle, ignore_case).is_some()
+        })
     }
 
     /// Return the current base for GNU-style absolute event numbers.

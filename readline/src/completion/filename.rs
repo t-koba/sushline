@@ -846,52 +846,36 @@ fn expand_tilde_word_bytes_with_home(
     home: Option<&std::ffi::OsStr>,
     lookup_home: impl FnOnce(Option<&[u8]>) -> Option<std::ffi::OsString>,
 ) -> Option<Vec<u8>> {
-    // `~+` resolves from a valid shell PWD, preserving its logical spelling.
-    if let Some(suffix) = word.strip_prefix(b"~+/") {
-        let mut directory = current_shell_directory_bytes()?;
-        if !directory.ends_with(b"/") {
-            directory.push(b'/');
-        }
-        directory.extend_from_slice(suffix);
-        return Some(directory);
-    }
-    // `~-` uses OLDPWD without validating it against the current directory.
-    if let Some(suffix) = word.strip_prefix(b"~-/") {
-        let mut directory = std::env::var_os("OLDPWD")
-            .and_then(|directory| os_str_to_completion_bytes(&directory))?;
-        if !directory.ends_with(b"/") {
-            directory.push(b'/');
-        }
-        directory.extend_from_slice(suffix);
-        return Some(directory);
-    }
-    if word == b"~" {
-        return crate::home::resolve(home, None, lookup_home)
-            .and_then(|home| os_str_to_completion_bytes(home.as_os_str()));
-    }
-    if let Some(rest) = word.strip_prefix(b"~/") {
-        let mut home = crate::home::resolve(home, None, lookup_home)
-            .and_then(|home| os_str_to_completion_bytes(home.as_os_str()))?;
-        home.push(b'/');
-        home.extend_from_slice(rest);
-        return Some(home);
-    }
     let rest = word.strip_prefix(b"~")?;
-    let (user, suffix) = if let Some(pos) = rest.iter().position(|byte| *byte == b'/') {
-        (&rest[..pos], &rest[pos + 1..])
-    } else {
-        (rest, &b""[..])
+    let (head, suffix) = match rest.iter().position(|byte| *byte == b'/') {
+        Some(pos) => (&rest[..pos], Some(&rest[pos + 1..])),
+        None => (rest, None),
     };
-    if user.is_empty() {
-        return None;
+    // `~+` resolves from a valid shell PWD, preserving its logical spelling;
+    // `~-` uses OLDPWD without validating it against the current directory.
+    let mut expanded = match head {
+        b"" => crate::home::resolve(home, None, lookup_home)
+            .and_then(|home| os_str_to_completion_bytes(home.as_os_str()))?,
+        b"+" if suffix.is_some() => current_shell_directory_bytes()?,
+        b"-" if suffix.is_some() => std::env::var_os("OLDPWD")
+            .and_then(|directory| os_str_to_completion_bytes(&directory))?,
+        user => crate::home::resolve(home, Some(user), lookup_home)
+            .and_then(|home| os_str_to_completion_bytes(home.as_os_str()))?,
+    };
+    if let Some(suffix) = suffix {
+        // `~/` always keeps its separator, `~+`/`~-` add one only when the
+        // base lacks it, and `~user/` keeps generic expansion's empty suffix.
+        let needs_separator = match head {
+            b"+" | b"-" => !expanded.ends_with(b"/"),
+            b"" => true,
+            _ => !suffix.is_empty(),
+        };
+        if needs_separator {
+            expanded.push(b'/');
+        }
+        expanded.extend_from_slice(suffix);
     }
-    let mut home = crate::home::resolve(home, Some(user), lookup_home)
-        .and_then(|home| os_str_to_completion_bytes(home.as_os_str()))?;
-    if !suffix.is_empty() {
-        home.push(b'/');
-        home.extend_from_slice(suffix);
-    }
-    Some(home)
+    Some(expanded)
 }
 
 #[cfg(test)]

@@ -642,14 +642,11 @@ impl History {
                 {
                     *mask = crate::byte_bigram_mask(&last.line_bytes);
                 }
-                for (line, timestamp) in records {
-                    self.push_entry(line, timestamp, false);
-                }
             } else {
                 self.push_entry(first_line, first_timestamp, false);
-                for (line, timestamp) in records {
-                    self.push_entry(line, timestamp, false);
-                }
+            }
+            for (line, timestamp) in records {
+                self.push_entry(line, timestamp, false);
             }
         }
         self.enforce_max_len(max_entries);

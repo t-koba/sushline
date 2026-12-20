@@ -613,22 +613,8 @@ where
     /// this redraw. An invalid frame (cursor beyond the last row) is an I/O
     /// error, never a panic.
     fn render_with_redisplay_callback(&mut self, state: &mut EditorState) -> io::Result<()> {
-        let cursor_row = self.current_frame_cursor_row(state);
         let origin = self.origin_column(state);
-        if state.display.has_rendered_frame || state.display.rendered_rows > 0 || cursor_row > 0 {
-            if cursor_row > 0 {
-                self.terminal.move_up(cursor_row)?;
-            }
-            self.terminal.move_to_column(origin as u16)?;
-            if state.display.has_rendered_frame
-                && state.display.rendered_rows == 0
-                && cursor_row == 0
-            {
-                self.terminal.clear_after_cursor()?;
-            } else {
-                self.terminal.clear_to_screen_end()?;
-            }
-        }
+        self.clear_current_display_frame(state)?;
         self.terminal.move_to_column(origin as u16)?;
         let (prompt, prompt_width) = self.effective_prompt(state);
         let prompt_bytes = crate::buffer::rendered_string_to_bytes(&prompt);

@@ -751,6 +751,9 @@ where
         record_macro: bool,
     ) {
         state.display.pending_text = true;
+        let bytewise = self.char_motion_is_bytewise();
+        let raw_overwrite = state.input.quoted_multibyte_tail
+            || (!state.input.quoted_single_byte && bytes.iter().any(|byte| *byte >= 0x80));
         let overwrites = state.overwrite_mode
             && state.buffer.point() < state.buffer.len_chars()
             && !state.input.quoted_single_byte;
@@ -773,19 +776,12 @@ where
             // of a quoted multibyte key overwrite raw bytes one at a time,
             // while a single quoted byte is inserted. Non-bytewise modes keep
             // whole-character overwrite.
-            if state.overwrite_mode && self.char_motion_is_bytewise() {
-                if state.input.quoted_multibyte_tail
-                    || (!state.input.quoted_single_byte && bytes.iter().any(|byte| *byte >= 0x80))
-                {
-                    let end = (start + bytes.len()).min(state.buffer.as_bytes().len());
-                    let replaced = state.buffer.as_bytes()[start..end].to_vec();
-                    self.overwrite_bytes_bytewise(state, bytes);
-                    state.record_overwrite_step(start, replaced, bytes);
-                } else {
-                    state.buffer.insert_bytes(bytes);
-                    state.record_overwrite_step(start, Vec::new(), bytes);
-                }
-            } else if state.overwrite_mode {
+            if state.overwrite_mode && bytewise && raw_overwrite {
+                let end = (start + bytes.len()).min(state.buffer.as_bytes().len());
+                let replaced = state.buffer.as_bytes()[start..end].to_vec();
+                self.overwrite_bytes_bytewise(state, bytes);
+                state.record_overwrite_step(start, replaced, bytes);
+            } else if state.overwrite_mode && !bytewise {
                 for byte in bytes {
                     let point = state.buffer.byte_point();
                     let end = state
@@ -804,11 +800,7 @@ where
                 state.record_overwrite_step(start, Vec::new(), bytes);
             }
         }
-        if state.overwrite_mode
-            && self.char_motion_is_bytewise()
-            && (state.input.quoted_multibyte_tail
-                || (!state.input.quoted_single_byte && bytes.iter().any(|byte| *byte >= 0x80)))
-        {
+        if state.overwrite_mode && bytewise && raw_overwrite {
             state.mark_noop_undo_if_unchanged();
         }
         if record_macro {

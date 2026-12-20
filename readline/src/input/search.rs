@@ -1102,15 +1102,6 @@ where
                 if state.search.non_incremental_search.is_none() {
                     return self.handle_bytes(state, &bytes[pos..], hooks);
                 }
-                if state.search.quoted_pending {
-                    let single = [bytes[pos]];
-                    let outcome = self.handle_non_incremental_single(state, &single)?;
-                    if !matches!(outcome, EditorOutcome::Continue) {
-                        return Ok(outcome);
-                    }
-                    pos += 1;
-                    continue;
-                }
                 let single = [bytes[pos]];
                 let outcome = self.handle_non_incremental_single(state, &single)?;
                 if !matches!(outcome, EditorOutcome::Continue) {

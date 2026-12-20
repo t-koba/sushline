@@ -250,28 +250,18 @@ impl EditorState {
             self.clear_vi_put_undo();
             return false;
         }
-        let stack = &self.undo.undo_stack;
-        if stack.len() < 2
+        let len = self.undo.undo_stack.len();
+        if len < 2
             || UndoRecord::from_buffers(&before, before_edit).as_ref()
-                != Some(&stack[stack.len() - 2])
-            || UndoRecord::from_buffers(before_edit, &self.buffer).as_ref() != stack.last()
+                != Some(&self.undo.undo_stack[len - 2])
+            || UndoRecord::from_buffers(before_edit, &self.buffer).as_ref()
+                != self.undo.undo_stack.last()
         {
             self.clear_vi_put_undo();
             return false;
         }
-        let Some(new_entry) = self.undo.undo_stack.last().cloned() else {
-            self.clear_vi_put_undo();
-            return false;
-        };
-        let Some(prior_entry) = self
-            .undo
-            .undo_stack
-            .get(self.undo.undo_stack.len() - 2)
-            .cloned()
-        else {
-            self.clear_vi_put_undo();
-            return false;
-        };
+        let new_entry = self.undo.undo_stack[len - 1].clone();
+        let prior_entry = self.undo.undo_stack[len - 2].clone();
         if !new_entry.deleted.is_empty() || !prior_entry.deleted.is_empty() {
             self.clear_vi_put_undo();
             return false;

@@ -403,8 +403,6 @@ where
         let mut candidates = Vec::new();
         let mut directory_candidate_count = 0;
         {
-            let output_dir_owned = output_dir.to_vec();
-            let display_word_owned = display_word.into_owned();
             // Keep only the current basename while each hook runs instead of
             // retaining every directory entry until matching is complete.
             for os_name in entries
@@ -434,12 +432,12 @@ where
                     if directories_only && !kind.is_directory() {
                         return None;
                     }
-                    let replacement = join_display_dir(&output_dir_owned, name);
+                    let replacement = join_display_dir(output_dir, name);
                     let alias = name != original.as_slice();
                     let metadata = FilenameMetadata::Filesystem { path, kind, alias };
                     let classified_kind = if opts.mark_directories || alias {
                         filename_stat_kind(
-                            &display_word_owned,
+                            display_word.as_ref(),
                             &replacement,
                             Some(&metadata),
                             hooks,

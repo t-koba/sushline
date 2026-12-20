@@ -1202,47 +1202,14 @@ where
             ("vi-char-search", b"F") => Some(CharSearchMode::Backward),
             ("vi-char-search", b"t") => Some(CharSearchMode::TillForward),
             ("vi-char-search", b"T") => Some(CharSearchMode::TillBackward),
-            ("vi-char-search", b";") => {
+            ("vi-char-search", b";" | b",") => {
                 let op_start = state.take_vi_operator();
                 let count = state.numeric_arg.unwrap_or(1).unsigned_abs() as usize;
                 if let Some((mode, ch)) = state.vi.last_char_search {
+                    let repeat_mode = if key == b"," { mode.reversed() } else { mode };
                     if self.apply_char_search_with_repeat(
                         state,
-                        mode,
-                        ch,
-                        count,
-                        bytewise,
-                        CharSearchBehavior {
-                            repeat: true,
-                            keep_partial: op_start.is_some(),
-                        },
-                    )? {
-                        self.finish_vi_motion_operator(
-                            state,
-                            op_start,
-                            key,
-                            true,
-                            matches!(mode, CharSearchMode::Forward | CharSearchMode::Backward)
-                                .then_some(ch),
-                        );
-                    } else {
-                        if op_start.is_some() {
-                            self.ding()?;
-                        }
-                        state.cancel_pending_command();
-                    }
-                } else {
-                    state.cancel_pending_command();
-                }
-                return Ok(());
-            }
-            ("vi-char-search", b",") => {
-                let op_start = state.take_vi_operator();
-                let count = state.numeric_arg.unwrap_or(1).unsigned_abs() as usize;
-                if let Some((mode, ch)) = state.vi.last_char_search {
-                    if self.apply_char_search_with_repeat(
-                        state,
-                        mode.reversed(),
+                        repeat_mode,
                         ch,
                         count,
                         bytewise,

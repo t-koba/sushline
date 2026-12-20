@@ -14,6 +14,15 @@ pub(super) enum PendingInsert {
     ViChange,
 }
 
+/// One vi put/dot undo group: the buffer it started from, the point after
+/// its most recent put and the yank length that decides whether GNU merges it.
+#[derive(Debug, Clone)]
+struct ViPutUndo {
+    before: LineBuffer,
+    point: usize,
+    yank_len: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UndoState {
     pub(crate) undo_stack: Vec<UndoRecord>,
@@ -23,12 +32,9 @@ pub(crate) struct UndoState {
     pub(super) pending_insert: Option<PendingInsert>,
     /// Only contiguous self-inserts can use net growth as their inserted size.
     pure_insert: bool,
-    /// Buffer before a vi put and its dot-replays, kept so their undo entries
-    /// can be merged into the single GNU entry as each replay commits.
-    pub(crate) vi_put_undo_before: Option<LineBuffer>,
-    /// Point after the most recent put in the current undo group. GNU groups
-    /// consecutive puts and dot replays, but a motion between puts splits it.
-    pub(crate) vi_put_undo_point: Option<usize>,
+    /// The vi put/dot group being merged, if any. GNU groups consecutive puts
+    /// and dot replays, but a motion between puts splits the group.
+    vi_put_undo: Option<ViPutUndo>,
     /// Where undoing a counted vi replace restores point: after its first
     /// replaced unit, not after the last one.
     pub(crate) pending_replace_undo_point: Option<usize>,
@@ -36,8 +42,6 @@ pub(crate) struct UndoState {
     /// to where it began, even when the minimal diff places the inserted
     /// bytes after identical trailing text.
     pub(crate) pending_insert_undo_point: Option<usize>,
-    /// Yank length when the group started; GNU only merges one-byte yanks.
-    pub(crate) vi_put_undo_yank_len: Option<usize>,
 }
 
 /// A committed, editor-owned undo diff. Offsets and text are in raw bytes.
@@ -218,18 +222,22 @@ impl EditorState {
         after_point: usize,
         yank_len: usize,
     ) {
-        self.undo.vi_put_undo_point = Some(after_point);
-        self.undo.vi_put_undo_yank_len = Some(yank_len);
+        self.set_vi_put_undo(before, after_point, yank_len);
+    }
+
+    fn set_vi_put_undo(&mut self, before: &LineBuffer, after_point: usize, yank_len: usize) {
         let group_before = self
             .chunk_put_undo(before, yank_len)
             .unwrap_or_else(|| before.clone());
-        self.undo.vi_put_undo_before = Some(group_before);
+        self.undo.vi_put_undo = Some(ViPutUndo {
+            before: group_before,
+            point: after_point,
+            yank_len,
+        });
     }
 
     pub(crate) fn clear_vi_put_undo(&mut self) {
-        self.undo.vi_put_undo_before = None;
-        self.undo.vi_put_undo_point = None;
-        self.undo.vi_put_undo_yank_len = None;
+        self.undo.vi_put_undo = None;
     }
 
     /// Merge the just-committed put entry into the earlier put entry when
@@ -240,13 +248,11 @@ impl EditorState {
         after_point: usize,
         yank_len: usize,
     ) -> bool {
-        let Some(before) = self.undo.vi_put_undo_before.clone() else {
+        let Some(group) = self.undo.vi_put_undo.as_ref() else {
             return false;
         };
-        if self.undo.vi_put_undo_point != Some(before_edit.point())
-            || self.undo.vi_put_undo_yank_len != Some(1)
-            || yank_len != 1
-        {
+        let before = group.before.clone();
+        if group.point != before_edit.point() || group.yank_len != 1 || yank_len != 1 {
             self.clear_vi_put_undo();
             return false;
         }
@@ -272,12 +278,7 @@ impl EditorState {
         let mut merged = prior_entry;
         merged.inserted.extend_from_slice(&new_entry.inserted);
         self.undo.undo_stack.push(merged);
-        let group_before = self
-            .chunk_put_undo(&before, 1)
-            .unwrap_or_else(|| before.clone());
-        self.undo.vi_put_undo_before = Some(group_before);
-        self.undo.vi_put_undo_point = Some(after_point);
-        self.undo.vi_put_undo_yank_len = Some(yank_len);
+        self.set_vi_put_undo(&before, after_point, yank_len);
         true
     }
 

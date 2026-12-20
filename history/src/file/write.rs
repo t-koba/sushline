@@ -49,7 +49,7 @@ impl History {
     ) -> io::Result<()> {
         let write_timestamps = options.write_timestamps.unwrap_or(self.write_timestamps);
         write_atomic(path.as_ref(), options, |file| {
-            self.write_entries(file, write_timestamps)
+            self.write_entries(file, 0, write_timestamps)
         })
     }
 
@@ -156,9 +156,7 @@ impl History {
             let _ = existed;
             #[cfg(windows)]
             guard.file_mut().seek(io::SeekFrom::End(0))?;
-            for entry in self.entries.iter().skip(from) {
-                write_entry(guard.file_mut(), entry, write_timestamps)?;
-            }
+            self.write_entries(guard.file_mut(), from, write_timestamps)?;
             if options.sync_data {
                 sync_append_file_data(guard.file_mut())?;
             }
@@ -172,9 +170,7 @@ impl History {
             append_opts.create(options.create_missing);
             append_opts.append(true);
             let mut file = append_opts.open(path)?;
-            for entry in self.entries.iter().skip(from) {
-                write_entry(&mut file, entry, write_timestamps)?;
-            }
+            self.write_entries(&mut file, from, write_timestamps)?;
             if options.sync_data {
                 sync_append_file_data(&file)?;
             }
@@ -310,8 +306,13 @@ impl History {
         })
     }
 
-    fn write_entries(&self, file: &mut fs::File, write_timestamps: bool) -> io::Result<()> {
-        for entry in &self.entries {
+    fn write_entries(
+        &self,
+        file: &mut fs::File,
+        from: usize,
+        write_timestamps: bool,
+    ) -> io::Result<()> {
+        for entry in self.entries.iter().skip(from) {
             write_entry(file, entry, write_timestamps)?;
         }
         Ok(())

@@ -745,16 +745,15 @@ where
             && let Some(&byte) = line.get(point)
             && word_breaks.contains(&byte)
         {
-            let quoted = if let Some(state) = quote_state.as_ref() {
-                state.is_quoted_at(point)
-            } else {
-                let (answer, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    hooks.completion_word_break_is_quoted(&line, point, editor)
-                })?;
-                if edited {
-                    return Ok(None);
-                }
-                answer
+            let Some(quoted) = self.probe_completion_break_quoted(
+                state,
+                hooks,
+                &line,
+                quote_state.as_ref(),
+                point,
+            )?
+            else {
+                return Ok(None);
             };
             point_break_quoted = Some(quoted);
         }

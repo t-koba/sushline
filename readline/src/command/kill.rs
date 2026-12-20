@@ -253,45 +253,11 @@ where
                 self.yank_history_arg(state, n, hooks, false)?;
                 state.after_non_kill_command();
             }
-            "shell-backward-kill-word" => {
+            "shell-backward-kill-word" | "shell-kill-word" => {
                 record_kill_undo(state);
                 let arg = state.take_numeric_arg().unwrap_or(1);
-                let direction = if arg < 0 {
-                    KillDirection::Forward
-                } else {
-                    KillDirection::Backward
-                };
-                let mut killed = Vec::new();
-                for _ in 0..arg.unsigned_abs() {
-                    let ((buffer, part), edited) =
-                        self.completion_hook(state, hooks, |hooks, editor| {
-                            let mut buffer = editor.state.buffer.clone();
-                            let part = if arg < 0 {
-                                shell_words::kill_shell_forward_word(&mut buffer, hooks, editor)
-                            } else {
-                                shell_words::kill_shell_backward_word(&mut buffer, hooks, editor)
-                            };
-                            (buffer, part)
-                        })?;
-                    if edited {
-                        if !killed.is_empty() {
-                            state.push_kill(killed, direction, self.kill_append_allowed());
-                        }
-                        return Ok(EditorOutcome::Continue);
-                    }
-                    state.buffer = buffer;
-                    if arg < 0 {
-                        killed.extend(part);
-                    } else {
-                        killed.splice(0..0, part);
-                    }
-                }
-                state.push_kill(killed, direction, self.kill_append_allowed());
-            }
-            "shell-kill-word" => {
-                record_kill_undo(state);
-                let arg = state.take_numeric_arg().unwrap_or(1);
-                let direction = if arg < 0 {
+                let backward = (command == "shell-backward-kill-word") != arg.is_negative();
+                let direction = if backward {
                     KillDirection::Backward
                 } else {
                     KillDirection::Forward
@@ -301,7 +267,7 @@ where
                     let ((buffer, part), edited) =
                         self.completion_hook(state, hooks, |hooks, editor| {
                             let mut buffer = editor.state.buffer.clone();
-                            let part = if arg < 0 {
+                            let part = if backward {
                                 shell_words::kill_shell_backward_word(&mut buffer, hooks, editor)
                             } else {
                                 shell_words::kill_shell_forward_word(&mut buffer, hooks, editor)
@@ -315,10 +281,10 @@ where
                         return Ok(EditorOutcome::Continue);
                     }
                     state.buffer = buffer;
-                    if arg < 0 {
-                        killed.extend(part);
-                    } else {
+                    if backward {
                         killed.splice(0..0, part);
+                    } else {
+                        killed.extend(part);
                     }
                 }
                 state.push_kill(killed, direction, self.kill_append_allowed());

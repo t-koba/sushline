@@ -3,7 +3,6 @@ use std::fs;
 #[cfg(unix)]
 use std::num::NonZeroUsize;
 
-#[cfg(unix)]
 use history::HistoryWriteOptions;
 use history::expansion::{
     HistoryChars, HistoryExpansionError, HistoryExpansionPolicy, HistoryExpansionState,
@@ -27,6 +26,35 @@ fn tmp_history_path() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     (dir, path)
+}
+
+fn write_options(write_timestamps: bool) -> HistoryWriteOptions {
+    let mut options = HistoryWriteOptions::default();
+    options.write_timestamps = write_timestamps;
+    options
+}
+
+fn write_options_with(
+    mut options: HistoryWriteOptions,
+    write_timestamps: bool,
+) -> HistoryWriteOptions {
+    options.write_timestamps = write_timestamps;
+    options
+}
+
+fn append_options(write_timestamps: bool) -> HistoryAppendOptions {
+    HistoryAppendOptions {
+        write_timestamps,
+        ..Default::default()
+    }
+}
+
+fn append_options_with(
+    mut options: HistoryAppendOptions,
+    write_timestamps: bool,
+) -> HistoryAppendOptions {
+    options.write_timestamps = write_timestamps;
+    options
 }
 
 fn per_line_opts() -> HistoryReadOptions {
@@ -1238,7 +1266,7 @@ fn concurrent_history_appends_keep_whole_batches_intact() {
                 scope.spawn(move || {
                     start.wait();
                     history
-                        .append_file_with_timestamps(path, 0, timestamps)
+                        .append_file_with_options(path, 0, append_options(timestamps))
                         .unwrap();
                 });
             }
@@ -1298,7 +1326,7 @@ fn concurrent_history_appends_keep_whole_batches_intact_across_processes() {
             release.try_exists().unwrap()
         });
         history
-            .append_file_with_timestamps(dir.join("history"), 0, timestamps)
+            .append_file_with_options(dir.join("history"), 0, append_options(timestamps))
             .unwrap();
         return;
     }
@@ -1518,7 +1546,7 @@ fn appends_to_unterminated_history_file_tails() {
             fs::write(&path, source).unwrap();
             if timestamps {
                 history
-                    .append_file_with_timestamps(&path, 2 - count, true)
+                    .append_file_with_options(&path, 2 - count, append_options(true))
                     .unwrap();
             } else {
                 history.append_file(&path, 2 - count).unwrap();
@@ -1582,6 +1610,7 @@ fn append_file_missing_path_policy_with_or_without_entries() {
     let options = HistoryAppendOptions {
         create_missing: false,
         sync_data: false,
+        ..Default::default()
     };
     for (from, expected) in [(0, &b"alpha\n"[..]), (1, &b""[..])] {
         let path = dir.path().join(format!("history-{from}"));
@@ -1592,7 +1621,7 @@ fn append_file_missing_path_policy_with_or_without_entries() {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         assert!(!path.exists());
         let error = history
-            .append_file_with_timestamps_and_options(&path, from, true, options)
+            .append_file_with_options(&path, from, append_options_with(options, true))
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         assert!(!path.exists());
@@ -1625,13 +1654,14 @@ fn append_file_sync_data_option_defaults_off_and_writes_through() {
     let options = HistoryAppendOptions {
         create_missing: true,
         sync_data: true,
+        ..Default::default()
     };
     history
         .append_file_with_options(&synced_path, 0, options)
         .unwrap();
     assert_eq!(fs::read(&synced_path).unwrap(), b"alpha\nbeta\n");
     history
-        .append_file_with_timestamps_and_options(&synced_path, 1, false, options)
+        .append_file_with_options(&synced_path, 1, append_options_with(options, false))
         .unwrap();
     assert_eq!(fs::read(&synced_path).unwrap(), b"alpha\nbeta\nbeta\n");
 }
@@ -1642,13 +1672,14 @@ fn append_new_missing_path_failure_preserves_boundary_and_timestamp_selection() 
     let options = HistoryAppendOptions {
         create_missing: false,
         sync_data: false,
+        ..Default::default()
     };
     let mut history = History::new();
     history.push("alpha");
     history.add_time("#123");
     for write_timestamps in [false, true] {
         let error = history
-            .append_new_to_file_with_timestamps_and_options(&path, write_timestamps, options)
+            .append_new_to_file_with_options(&path, append_options_with(options, write_timestamps))
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         assert!(!path.exists());
@@ -1660,7 +1691,7 @@ fn append_new_missing_path_failure_preserves_boundary_and_timestamp_selection() 
     assert!(!path.exists());
     fs::write(&path, b"old\n").unwrap();
     history
-        .append_new_to_file_with_timestamps_and_options(&path, true, options)
+        .append_new_to_file_with_options(&path, append_options_with(options, true))
         .unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"old\n#123\nalpha\n");
     history
@@ -1688,6 +1719,7 @@ fn append_file_options_preserve_existing_wider_file_mode() {
             HistoryAppendOptions {
                 create_missing: false,
                 sync_data: false,
+                ..Default::default()
             },
         ),
     ] {
@@ -2644,10 +2676,14 @@ fn custom_marker_timestamp_records_survive_enabled_writes() {
         Some(b"!1700000000" as &[u8])
     );
 
-    history.write_file_with_timestamps(&output, false).unwrap();
+    history
+        .write_file_with_options(&output, write_options(false))
+        .unwrap();
     assert_eq!(fs::read(&output).unwrap(), b"plain-first\nbang-later\n");
 
-    history.write_file_with_timestamps(&output, true).unwrap();
+    history
+        .write_file_with_options(&output, write_options(true))
+        .unwrap();
     let mut expected = Vec::new();
     expected.extend_from_slice(history.entries()[0].timestamp.as_deref().unwrap());
     expected.extend_from_slice(b"\nplain-first\n!1700000000\nbang-later\n");
@@ -2826,7 +2862,9 @@ fn history_files_preserve_embedded_nul_bytes() {
     assert_eq!(loaded.entries()[1].timestamp.as_deref(), None);
     assert_eq!(loaded.entries()[1].line_bytes, b"beta");
 
-    loaded.write_file_with_timestamps(&path, true).unwrap();
+    loaded
+        .write_file_with_options(&path, write_options(true))
+        .unwrap();
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"#1700000000\0suffix\nalpha\nbeta\n"
@@ -3020,7 +3058,9 @@ fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
         assert_eq!(preserved.entries(), expected_preserved.entries());
         // Writing remains independent: stored command and timestamp NUL bytes
         // from a preserving read are emitted unchanged.
-        preserved.write_file_with_timestamps(&path, true).unwrap();
+        preserved
+            .write_file_with_options(&path, write_options(true))
+            .unwrap();
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 
@@ -3378,7 +3418,9 @@ fn timestamp_records_survive_a_write_and_read() {
     let mut history = History::new();
     history.push("echo one");
     assert!(history.add_time("#1700000000"));
-    history.write_file_with_timestamps(&path, true).unwrap();
+    history
+        .write_file_with_options(&path, write_options(true))
+        .unwrap();
 
     let loaded = History::read_file(&path).unwrap();
     assert_eq!(loaded.entries().len(), 1);
@@ -3468,7 +3510,9 @@ fn recognizes_timestamp_delimiters_before_utf8_decoding() {
     assert_eq!(loaded.entries()[0].gnu_timestamp_seconds(b'#'), 123);
 
     let output = dir.path().join("roundtrip");
-    loaded.write_file_with_timestamps(&output, true).unwrap();
+    loaded
+        .write_file_with_options(&output, write_options(true))
+        .unwrap();
     assert_eq!(
         fs::read(&output).unwrap(),
         b"#123\xff\none\ntwo\n#456\nlast\n"
@@ -3511,7 +3555,9 @@ fn preserves_non_utf8_timestamp_record_bytes_like_pinned_gnu() {
     );
 
     let output = dir.path().join("roundtrip");
-    loaded.write_file_with_timestamps(&output, true).unwrap();
+    loaded
+        .write_file_with_options(&output, write_options(true))
+        .unwrap();
     assert_eq!(fs::read(&output).unwrap(), fixture);
 
     let reread = History::read_file(&output).unwrap();
@@ -3526,7 +3572,9 @@ fn add_time_bytes_writes_raw_timestamp_record_bytes() {
     history.push("plain-entry");
     assert!(history.add_time_bytes(b"#1700000000\xff".to_vec()));
 
-    history.write_file_with_timestamps(&path, true).unwrap();
+    history
+        .write_file_with_options(&path, write_options(true))
+        .unwrap();
     assert_eq!(fs::read(&path).unwrap(), fixture);
     let reread = History::read_file(&path).unwrap();
     assert_eq!(
@@ -3562,7 +3610,9 @@ fn preserves_timestamped_history_file_records() {
 
     loaded.push("printf three");
     loaded.add_time("#1700000002");
-    loaded.append_file_with_timestamps(&path, 2, true).unwrap();
+    loaded
+        .append_file_with_options(&path, 2, append_options(true))
+        .unwrap();
     History::truncate_file(&path, 2).unwrap();
 
     let truncated = History::read_file(&path).unwrap();
@@ -3581,7 +3631,7 @@ fn preserves_timestamped_history_file_records() {
 
     let timestamped = dir.path().join("timestamped");
     loaded
-        .write_file_with_timestamps(&timestamped, true)
+        .write_file_with_options(&timestamped, write_options(true))
         .unwrap();
     assert_eq!(
         fs::read_to_string(timestamped).unwrap(),
@@ -3661,7 +3711,7 @@ fn rewrite_permission_policy_only_preserves_existing_symlink_targets() {
                             b"replacement\n"
                         } else {
                             history
-                                .write_file_with_timestamps_and_options(path, true, options)
+                                .write_file_with_options(path, write_options_with(options, true))
                                 .unwrap();
                             b"#123\nreplacement\n"
                         }
@@ -4154,7 +4204,7 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
 
     let no_timestamps = dir.path().join("no-timestamps");
     ranged
-        .write_file_with_timestamps(&no_timestamps, false)
+        .write_file_with_options(&no_timestamps, write_options(false))
         .unwrap();
     assert_eq!(fs::read_to_string(no_timestamps).unwrap(), "two\nthree\n");
 }
@@ -5161,7 +5211,7 @@ fn append_new_can_suppress_timestamp_writes() {
     loaded.push("two");
     loaded.add_time("#1700000001");
     loaded
-        .append_new_to_file_with_timestamps(&path, false)
+        .append_new_to_file_with_options(&path, append_options(false))
         .unwrap();
 
     assert_eq!(
@@ -6930,7 +6980,9 @@ fn replace_preserves_timestamps_undo_history_and_timestamped_serialization() {
     assert_eq!(history.entries()[1].line_bytes, b"new untimed");
 
     let (dir, path) = tmp_history_path();
-    history.write_file_with_timestamps(&path, true).unwrap();
+    history
+        .write_file_with_options(&path, write_options(true))
+        .unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
         "#1700000000\nnew timed\nnew untimed\n"
@@ -9294,9 +9346,13 @@ fn comment_char_push_and_load_stamp_group() {
         assert_eq!(loaded.multiline_entries(), 0, "{n}");
         if !push_stamped {
             let out = dir.path().join("out");
-            history.write_file_with_timestamps(&out, true).unwrap();
+            history
+                .write_file_with_options(&out, write_options(true))
+                .unwrap();
             assert_eq!(fs::read(&out).unwrap(), b"abc\ndef\n", "{n}");
-            loaded.write_file_with_timestamps(&out, true).unwrap();
+            loaded
+                .write_file_with_options(&out, write_options(true))
+                .unwrap();
             assert_eq!(fs::read(&out).unwrap(), b"alpha\nbeta\n", "{n}");
         }
     }
@@ -9382,26 +9438,29 @@ fn push_stamps_entries_at_creation_and_writes_emit_stored_verbatim() {
     expected.push(b'\n');
     // Timestamped writes emit the stored records verbatim; no write-time
     // record is generated for any entry.
-    history.write_file_with_timestamps(&path, true).unwrap();
+    history
+        .write_file_with_options(&path, write_options(true))
+        .unwrap();
     let bytes = fs::read(&path).unwrap();
     assert_eq!(bytes, expected);
     // A repeat write re-emits byte-identical output, killing a
     // write-time-generation mutant (pinned GNU A2).
     let second = dir.path().join("second");
-    history.write_file_with_timestamps(&second, true).unwrap();
+    history
+        .write_file_with_options(&second, write_options(true))
+        .unwrap();
     assert_eq!(fs::read(&second).unwrap(), bytes);
     // Timestamped write with wt=0 strips all stamps.
     let stripped = dir.path().join("stripped");
     history
-        .write_file_with_timestamps(&stripped, false)
+        .write_file_with_options(&stripped, write_options(false))
         .unwrap();
     assert_eq!(fs::read(&stripped).unwrap(), b"alpha\nbeta\n");
     // Explicit-options writes likewise emit the stored timestamps.
     history
-        .write_file_with_timestamps_and_options(
+        .write_file_with_options(
             &explicit_path,
-            true,
-            history::HistoryWriteOptions::default(),
+            write_options_with(history::HistoryWriteOptions::default(), true),
         )
         .unwrap();
     assert_eq!(fs::read(&explicit_path).unwrap(), bytes);
@@ -9409,18 +9468,17 @@ fn push_stamps_entries_at_creation_and_writes_emit_stored_verbatim() {
     let append_path = dir.path().join("append");
     fs::write(&append_path, b"").unwrap();
     history
-        .append_file_with_timestamps(&append_path, 0, true)
+        .append_file_with_options(&append_path, 0, append_options(true))
         .unwrap();
     let appended = fs::read(&append_path).unwrap();
     assert_eq!(appended, bytes);
     let explicit_append = dir.path().join("explicit-append");
     fs::write(&explicit_append, b"").unwrap();
     history
-        .append_file_with_timestamps_and_options(
+        .append_file_with_options(
             &explicit_append,
             0,
-            true,
-            HistoryAppendOptions::default(),
+            append_options_with(HistoryAppendOptions::default(), true),
         )
         .unwrap();
     assert_eq!(fs::read(&explicit_append).unwrap(), bytes);
@@ -9450,7 +9508,9 @@ fn push_then_switch_comment_char_preserves_stored_marker() {
     for next in [b'#', 0, b'!'] {
         history.set_comment_char(next);
         let path = dir.path().join(format!("out-{next}"));
-        history.write_file_with_timestamps(&path, true).unwrap();
+        history
+            .write_file_with_options(&path, write_options(true))
+            .unwrap();
         let mut expected = Vec::new();
         expected.extend_from_slice(&stored);
         expected.push(b'\n');
@@ -9462,7 +9522,9 @@ fn push_then_switch_comment_char_preserves_stored_marker() {
         history.set_comment_char(next);
         let path = dir.path().join(format!("append-{next}"));
         fs::write(&path, b"").unwrap();
-        history.append_file_with_timestamps(&path, 0, true).unwrap();
+        history
+            .append_file_with_options(&path, 0, append_options(true))
+            .unwrap();
         let mut expected = Vec::new();
         expected.extend_from_slice(&stored);
         expected.push(b'\n');
@@ -9509,12 +9571,12 @@ fn comment_char_zero_disables_generated_but_detects_hash() {
     // while stored records still emit verbatim.
     let plain_out = dir.path().join("plain-out");
     plain_history
-        .write_file_with_timestamps(&plain_out, true)
+        .write_file_with_options(&plain_out, write_options(true))
         .unwrap();
     assert_eq!(fs::read(&plain_out).unwrap(), b"alpha\nbeta\n");
     let stamped_out = dir.path().join("stamped-out");
     history
-        .write_file_with_timestamps(&stamped_out, true)
+        .write_file_with_options(&stamped_out, write_options(true))
         .unwrap();
     assert_eq!(
         fs::read(&stamped_out).unwrap(),
@@ -9522,7 +9584,7 @@ fn comment_char_zero_disables_generated_but_detects_hash() {
     );
     let stripped = dir.path().join("stripped");
     history
-        .write_file_with_timestamps(&stripped, false)
+        .write_file_with_options(&stripped, write_options(false))
         .unwrap();
     assert_eq!(fs::read(&stripped).unwrap(), b"cmd-one\ncmd-two\n");
 }
@@ -9539,10 +9601,14 @@ fn stored_stamps_survive_comment_char_changes() {
         Some(b"#1700000000" as &[u8])
     );
     let first = dir.path().join("first");
-    history.write_file_with_timestamps(&first, true).unwrap();
+    history
+        .write_file_with_options(&first, write_options(true))
+        .unwrap();
     history.set_comment_char(b'!');
     let second = dir.path().join("second");
-    history.write_file_with_timestamps(&second, true).unwrap();
+    history
+        .write_file_with_options(&second, write_options(true))
+        .unwrap();
     assert_eq!(fs::read(&first).unwrap(), fs::read(&second).unwrap());
     assert_eq!(
         fs::read(&first).unwrap(),
@@ -9555,12 +9621,12 @@ fn stored_stamps_survive_comment_char_changes() {
     assert_eq!(mismatched.entries().len(), 4);
     let before_out = dir.path().join("mismatch-first");
     mismatched
-        .write_file_with_timestamps(&before_out, true)
+        .write_file_with_options(&before_out, write_options(true))
         .unwrap();
     mismatched.set_comment_char(b'#');
     let after_out = dir.path().join("mismatch-second");
     mismatched
-        .write_file_with_timestamps(&after_out, true)
+        .write_file_with_options(&after_out, write_options(true))
         .unwrap();
     assert_eq!(
         fs::read(&before_out).unwrap(),
@@ -9569,7 +9635,7 @@ fn stored_stamps_survive_comment_char_changes() {
     // wt=0 strips the four raw lines.
     let stripped = dir.path().join("mismatch-stripped");
     mismatched
-        .write_file_with_timestamps(&stripped, false)
+        .write_file_with_options(&stripped, write_options(false))
         .unwrap();
     assert_eq!(
         fs::read(&stripped).unwrap(),
@@ -9627,7 +9693,9 @@ fn comment_char_survives_clear_write_and_flip() {
     history.set_comment_char(b'!');
     history.load_file(&stamped, None).unwrap();
     assert_eq!(history.comment_char(), b'!');
-    history.write_file_with_timestamps(&out, true).unwrap();
+    history
+        .write_file_with_options(&out, write_options(true))
+        .unwrap();
     assert_eq!(history.comment_char(), b'!');
     // Bang file flips the flag under '!' without resetting the character.
     let bang = dir.path().join("bang");

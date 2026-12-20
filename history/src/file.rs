@@ -1198,15 +1198,25 @@ mod tests {
                         };
                         match operation {
                             0 => history.write_file_with_options(&path, options),
-                            1 => {
-                                history.write_file_with_timestamps_and_options(&path, true, options)
-                            }
+                            1 => history.write_file_with_options(
+                                &path,
+                                HistoryWriteOptions {
+                                    write_timestamps: true,
+                                    ..options
+                                },
+                            ),
                             limit => History::truncate_file_with_options(&path, limit - 2, options),
                         }
                     } else {
                         match operation {
                             0 => history.write_file(&path),
-                            1 => history.write_file_with_timestamps(&path, true),
+                            1 => history.write_file_with_options(
+                                &path,
+                                HistoryWriteOptions {
+                                    write_timestamps: true,
+                                    ..HistoryWriteOptions::default()
+                                },
+                            ),
                             limit => History::truncate_file(&path, limit - 2),
                         }
                     };
@@ -1430,12 +1440,26 @@ mod tests {
         history.push("new");
         history.add_time("#123");
         let loaded = history.file_loaded_len;
-        with_close_error(|| history.append_new_to_file_with_timestamps(&path, true));
+        with_close_error(|| {
+            history.append_new_to_file_with_options(
+                &path,
+                HistoryAppendOptions {
+                    write_timestamps: true,
+                    ..HistoryAppendOptions::default()
+                },
+            )
+        });
         assert_eq!(history.file_loaded_len, loaded);
         // Append is not transactional: bytes may already have been written.
         assert_eq!(fs::read(&path).unwrap(), b"loaded\n#123\nnew\n");
         history
-            .append_new_to_file_with_timestamps(&path, true)
+            .append_new_to_file_with_options(
+                &path,
+                HistoryAppendOptions {
+                    write_timestamps: true,
+                    ..HistoryAppendOptions::default()
+                },
+            )
             .unwrap();
         assert_eq!(history.file_loaded_len, history.entries.len());
         assert_eq!(fs::read(&path).unwrap(), b"loaded\n#123\nnew\n#123\nnew\n");

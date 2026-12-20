@@ -319,9 +319,10 @@ pub enum HistoryHomeUnsetPolicy {
     NoFile,
 }
 
-/// Missing-destination and sync policy for history-file appends. Defaults to
-/// creating missing destinations without requesting file synchronization.
-/// See [`History::append_file_with_options`] for locking and synchronization
+/// Timestamp, missing-destination and sync policy for history-file appends.
+/// Defaults to stripping timestamps, creating missing destinations and not
+/// requesting file synchronization. See
+/// [`History::append_file_with_options`] for locking and synchronization
 /// semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryAppendOptions {
@@ -338,6 +339,14 @@ pub struct HistoryAppendOptions {
     /// not make appends crash-atomic or guarantee that a new path survives a
     /// crash.
     pub sync_data: bool,
+    /// Whether appends write stored timestamp bytes (default: `false`).
+    ///
+    /// When enabled, stored timestamp bytes including any NUL suffix are
+    /// re-emitted verbatim; unstamped entries stay bare. Stored stamps re-emit
+    /// verbatim regardless of [`History::comment_char`]; `false` strips all
+    /// stamps. Entries gain their timestamps at [`History::push`] creation
+    /// time, never at write time.
+    pub write_timestamps: bool,
 }
 
 impl Default for HistoryAppendOptions {
@@ -345,6 +354,7 @@ impl Default for HistoryAppendOptions {
         Self {
             create_missing: true,
             sync_data: false,
+            write_timestamps: false,
         }
     }
 }
@@ -383,6 +393,15 @@ pub struct HistoryWriteOptions {
     /// symlink fixture, not a general GNU compatibility guarantee. It has no
     /// effect on non-Unix platforms, non-regular files, or no-op truncation.
     pub preserve_symlink_target_mode: bool,
+    /// Whether full writes emit stored timestamp bytes (default: `false`).
+    ///
+    /// When enabled, stored timestamp bytes including any NUL suffix are
+    /// re-emitted verbatim; unstamped entries stay bare. Stored stamps re-emit
+    /// verbatim regardless of [`History::comment_char`]; `false` strips all
+    /// stamps. Entries gain their timestamps at [`History::push`] creation
+    /// time, never at write time. Truncation does not write entries and ignores
+    /// this field.
+    pub write_timestamps: bool,
 }
 
 impl Default for HistoryWriteOptions {
@@ -391,6 +410,7 @@ impl Default for HistoryWriteOptions {
             temporary_file_attempts: NonZeroUsize::new(100).unwrap(),
             maximum_symlink_hops: NonZeroUsize::new(40).unwrap(),
             preserve_symlink_target_mode: false,
+            write_timestamps: false,
         }
     }
 }

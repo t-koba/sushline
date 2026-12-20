@@ -1425,7 +1425,6 @@ where
         }
 
         if let Ok(text) = std::str::from_utf8(bytes) {
-            let mut inserted = false;
             let bytes = text
                 .chars()
                 .filter(|ch| !ch.is_control())
@@ -1436,9 +1435,6 @@ where
                 .collect::<Vec<_>>();
             if !bytes.is_empty() {
                 self.insert_literal(state, &bytes, true);
-                inserted = true;
-            }
-            if inserted {
                 return Ok(EditorOutcome::Continue);
             }
         } else if bytes.iter().any(|byte| !byte.is_ascii_control()) {

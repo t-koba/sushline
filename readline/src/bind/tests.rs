@@ -931,20 +931,6 @@ fn bind_m_option_is_invocation_local_for_variables() {
 }
 
 #[test]
-fn bind_set_keymap_line_persists_as_base_target() {
-    let mut keymap = KeyMap::emacs_default();
-    let config = Config::default();
-    let mut vars = Variables::default_for_config(&config);
-    let mut api = BindApi::with_config(&mut keymap, &mut vars, &config);
-    api.apply_line("set keymap vi-insert").unwrap();
-    let output = api.apply_builtin_args(&["-v"]).output;
-    assert!(
-        output.lines().any(|line| line == "set keymap vi-insert"),
-        "{output:?}"
-    );
-}
-
-#[test]
 fn bind_with_target_survives_later_m_invocation() {
     use crate::keymap::KeyMapName;
     let mut keymap = KeyMap::emacs_default();

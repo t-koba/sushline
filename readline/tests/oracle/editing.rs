@@ -6185,34 +6185,17 @@ fn bash_and_sushline_match_complete_bracketed_paste_fixtures() {
 fn bash_and_sushline_insert_partial_bracketed_paste_at_true_pty_eof() {
     // The PTY master stays open. Canonical VEOF releases the partial paste and
     // produces a zero-byte read; the child must remain alive until the later LF.
-    let bash = run_bash_readline_with_canonical_paste_eof(b"");
-    let sushline = run_sushline_harness_with_canonical_paste_eof(b"");
+    for (suffix, expected) in [(&b""[..], "partial"), (&b"\x1b[201"[..], "partial\x1b[201")] {
+        let bash = run_bash_readline_with_canonical_paste_eof(suffix);
+        let sushline = run_sushline_harness_with_canonical_paste_eof(suffix);
 
-    assert_eq!(accepted_line(&bash).as_deref(), Some("partial"), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline).as_deref(),
-        Some("partial"),
-        "{sushline}"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn bash_and_sushline_insert_partial_end_marker_at_true_pty_eof() {
-    let suffix = b"\x1b[201";
-    let bash = run_bash_readline_with_canonical_paste_eof(suffix);
-    let sushline = run_sushline_harness_with_canonical_paste_eof(suffix);
-
-    assert_eq!(
-        accepted_line(&bash).as_deref(),
-        Some("partial\x1b[201"),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline).as_deref(),
-        Some("partial\x1b[201"),
-        "{sushline}"
-    );
+        assert_eq!(accepted_line(&bash).as_deref(), Some(expected), "{bash}");
+        assert_eq!(
+            accepted_line(&sushline).as_deref(),
+            Some(expected),
+            "{sushline}"
+        );
+    }
 }
 
 #[test]
@@ -6613,31 +6596,61 @@ fn bash_and_sushline_pin_insert_comment_default_and_numeric_toggle() {
 }
 
 #[test]
-fn bash_readline_and_sushline_explicit_skip_csi_sequence_discards_the_tail() {
-    // With `\e[` explicitly bound to skip-csi-sequence, the introducer is
-    // already consumed when the command runs; both editors must discard the
-    // rest of the CSI sequence through its final byte, then accept the
-    // following text.
-    let inputrc = "\"\\e[\": skip-csi-sequence\n";
-    for (name, seq, expected) in [
-        ("parameters", &b"\x1b[99~"[..], "abcX"),
-        ("final_byte_only", &b"\x1b[ZZ"[..], "abcZX"),
+fn bash_readline_and_sushline_skip_csi_sequence_discards_the_tail() {
+    // skip-csi-sequence discards the sequence tail through its final byte
+    // after the binding that invoked it: an explicitly bound `\e[` or `\eO`
+    // introducer is already consumed, while a bare introducer restarts on a
+    // matching introducer. Both editors must then accept the following text.
+    for (name, inputrc, keys, expected) in [
+        (
+            "csi_parameters",
+            "\"\\e[\": skip-csi-sequence\n",
+            &b"abc\x1b[99~X\r"[..],
+            "abcX",
+        ),
+        (
+            "csi_final_byte_only",
+            "\"\\e[\": skip-csi-sequence\n",
+            &b"abc\x1b[ZZX\r"[..],
+            "abcZX",
+        ),
+        (
+            "ss3_parameters",
+            "\"\\eO\": skip-csi-sequence\n",
+            &b"abc\x1bO99~X\r"[..],
+            "abcX",
+        ),
+        (
+            "ss3_final_byte",
+            "\"\\eO\": skip-csi-sequence\n",
+            &b"abc\x1bO[A X\r"[..],
+            "abcA X",
+        ),
+        (
+            "bare_bracket",
+            "\"[\": skip-csi-sequence\n",
+            &b"abc[99~X\r"[..],
+            "abcX",
+        ),
+        (
+            "bare_letter_o",
+            "\"O\": skip-csi-sequence\n",
+            &b"abcO99~X\r"[..],
+            "abcX",
+        ),
     ] {
-        let mut keys = b"abc".to_vec();
-        keys.extend_from_slice(seq);
-        keys.extend_from_slice(b"X\r");
-        let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
+        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
         assert_eq!(
             accepted_line(&bash).as_deref(),
             Some(expected),
-            "{name}: {bash}"
+            "Bash {name}: {bash}"
         );
         assert_eq!(bell_count(&bash), 0, "Bash {name}: {bash}");
         assert_eq!(
             accepted_line(&sushline).as_deref(),
             Some(expected),
-            "{name}: {sushline}"
+            "Sushline {name}: {sushline}"
         );
         assert_eq!(bell_count(&sushline), 0, "Sushline {name}: {sushline}");
     }
@@ -6691,33 +6704,6 @@ fn bash_readline_and_sushline_arrow_key_prefix_rings_on_unbound_tail() {
             "Sushline {name}: {sushline}"
         );
         assert_eq!(bell_count(&sushline), 1, "Sushline {name}: {sushline}");
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_explicit_ss3_skip_discards_the_tail() {
-    let inputrc = "\"\\eO\": skip-csi-sequence\n";
-    for (name, seq, expected) in [
-        ("parameters", &b"\x1bO99~"[..], "abcX"),
-        ("final_byte", &b"\x1bO[A "[..], "abcA X"),
-    ] {
-        let mut keys = b"abc".to_vec();
-        keys.extend_from_slice(seq);
-        keys.extend_from_slice(b"X\r");
-        let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "Bash {name}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "Sushline {name}: {sushline}");
     }
 }
 
@@ -6881,33 +6867,6 @@ fn bash_readline_and_sushline_custom_skip_starts_at_the_next_byte() {
 }
 
 #[test]
-fn bash_readline_and_sushline_bare_introducer_skip_discards_the_tail() {
-    for (name, intro, seq) in [
-        ("bracket", "[", &b"[99~"[..]),
-        ("letter_o", "O", &b"O99~"[..]),
-    ] {
-        let inputrc = format!("\"{intro}\": skip-csi-sequence\n");
-        let mut keys = b"abc".to_vec();
-        keys.extend_from_slice(seq);
-        keys.extend_from_slice(b"X\r");
-        let bash = run_bash_readline_with_inputrc_file(&keys, &inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, &inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some("abcX"),
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "Bash {name}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some("abcX"),
-            "Sushline {name}: {sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "Sushline {name}: {sushline}");
-    }
-}
-
-#[test]
 fn bash_readline_and_sushline_bare_arrow_prefix_uses_arrow_keymap() {
     let history = ["one", "two"];
     for (name, inputrc, keys, expected, bells) in [
@@ -7015,50 +6974,78 @@ fn bash_readline_and_sushline_counted_bare_arrow_prefix() {
 }
 
 #[test]
-fn bash_readline_and_sushline_bare_skip_restarts_matching_introducer() {
-    for (name, intro, tail, expected) in [
-        ("bracket_csi", b'[', &b"\x1b[A"[..], Some("abcX")),
-        ("bracket_ss3", b'[', &b"\x1bOA"[..], Some("abcOAX")),
-        ("bracket_other", b'[', &b"\x1bX Z"[..], Some("abcX ZX")),
-        ("letter_o_ss3", b'O', &b"\x1bOA"[..], Some("abcX")),
-        ("letter_o_csi", b'O', &b"\x1b[A"[..], Some("abc[AX")),
-        ("letter_o_other", b'O', &b"\x1bX Z"[..], Some("abcX ZX")),
+fn bash_readline_and_sushline_skip_csi_sequence_introducers() {
+    // A bare introducer restarts the skip when the tail begins with a matching
+    // introducer; an explicitly bound `\e[`/`\eO` sequence ends at a nested ESC
+    // after consuming it. Both editors accept the following text.
+    for (name, binding, intro, tail, expected) in [
+        ("bracket_csi", "[", &b"["[..], &b"\x1b[A"[..], Some("abcX")),
+        (
+            "bracket_ss3",
+            "[",
+            &b"["[..],
+            &b"\x1bOA"[..],
+            Some("abcOAX"),
+        ),
+        (
+            "bracket_other",
+            "[",
+            &b"["[..],
+            &b"\x1bX Z"[..],
+            Some("abcX ZX"),
+        ),
+        ("letter_o_ss3", "O", &b"O"[..], &b"\x1bOA"[..], Some("abcX")),
+        (
+            "letter_o_csi",
+            "O",
+            &b"O"[..],
+            &b"\x1b[A"[..],
+            Some("abc[AX"),
+        ),
+        (
+            "letter_o_other",
+            "O",
+            &b"O"[..],
+            &b"\x1bX Z"[..],
+            Some("abcX ZX"),
+        ),
+        (
+            "csi_then_csi",
+            "\\e[",
+            &b"\x1b["[..],
+            &b"\x1b[A"[..],
+            Some("abc[AX"),
+        ),
+        (
+            "csi_then_ss3",
+            "\\e[",
+            &b"\x1b["[..],
+            &b"\x1bOA"[..],
+            Some("abcOAX"),
+        ),
+        (
+            "csi_then_other",
+            "\\e[",
+            &b"\x1b["[..],
+            &b"\x1bX Z"[..],
+            Some("abcX ZX"),
+        ),
+        (
+            "ss3_then_csi",
+            "\\eO",
+            &b"\x1bO"[..],
+            &b"\x1b[A"[..],
+            Some("abc[AX"),
+        ),
+        (
+            "ss3_then_ss3",
+            "\\eO",
+            &b"\x1bO"[..],
+            &b"\x1bOA"[..],
+            Some("abcOAX"),
+        ),
     ] {
-        let inputrc = format!("\"{}\": skip-csi-sequence\n", intro as char);
-        let mut keys = b"abc".to_vec();
-        keys.push(intro);
-        keys.extend_from_slice(tail);
-        keys.extend_from_slice(b"X\r");
-        let bash = run_bash_readline_with_inputrc_file(&keys, &inputrc);
-        let sushline = run_sushline_harness_with_inputrc(&keys, &inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            expected,
-            "Bash {name}: {bash}"
-        );
-        assert_eq!(bell_count(&bash), 0, "Bash {name}: {bash}");
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            expected,
-            "Sushline {name}: {sushline}"
-        );
-        assert_eq!(bell_count(&sushline), 0, "Sushline {name}: {sushline}");
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_explicit_skip_ends_at_nested_escape() {
-    for (name, intro, tail, expected) in [
-        ("csi_then_csi", b"\x1b[", &b"\x1b[A"[..], Some("abc[AX")),
-        ("csi_then_ss3", b"\x1b[", &b"\x1bOA"[..], Some("abcOAX")),
-        ("csi_then_other", b"\x1b[", &b"\x1bX Z"[..], Some("abcX ZX")),
-        ("ss3_then_csi", b"\x1bO", &b"\x1b[A"[..], Some("abc[AX")),
-        ("ss3_then_ss3", b"\x1bO", &b"\x1bOA"[..], Some("abcOAX")),
-    ] {
-        let inputrc = format!(
-            "\"{}\": skip-csi-sequence\n",
-            if intro[1] == b'[' { "\\e[" } else { "\\eO" }
-        );
+        let inputrc = format!("\"{binding}\": skip-csi-sequence\n");
         let mut keys = b"abc".to_vec();
         keys.extend_from_slice(intro);
         keys.extend_from_slice(tail);
@@ -7166,12 +7153,13 @@ fn bash_readline_and_sushline_lowercase_arrow_prefix_with_history() {
 }
 
 #[test]
-fn bash_and_sushline_delete_on_empty_line_does_not_signal_eof() {
+fn bash_and_sushline_end_of_file_signals_only_for_eof_key() {
     // GNU Readline ties end-of-file to the terminal EOF character (Ctrl-D by
-    // default), not to the `delete-char` command. A Delete key or any other
+    // default), not to the `delete-char` command: a Delete key or any other
     // key bound to `delete-char` rings once on an empty line and keeps
-    // reading; only the EOF character signals EOF. Bash 5.3 PTY observation,
-    // not GNU source proof, and independent of `bind-tty-special-chars`.
+    // reading. The `end-of-file` command signals EOF only when the terminal
+    // EOF byte is invoked on an empty line; otherwise it rings once and does
+    // not edit the line. Bash 5.3 PTY observation, not GNU source proof.
     for (desc, inputrc, keys, accepted, bells, eof) in [
         (
             "delete_key",
@@ -7206,32 +7194,6 @@ fn bash_and_sushline_delete_on_empty_line_does_not_signal_eof() {
             0,
             true,
         ),
-    ] {
-        let bash = run_bash_readline_eof_with_inputrc(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        for (side, output) in [("bash", &bash), ("sushline", &sushline)] {
-            assert_eq!(
-                output.contains("SUSHLINE_EOF"),
-                eof,
-                "{desc} {side}: {output}"
-            );
-            assert_eq!(
-                accepted_line(output),
-                accepted.map(str::to_string),
-                "{desc} {side}: {output}"
-            );
-            assert_eq!(bell_count(output), bells, "{desc} {side}: {output}");
-        }
-    }
-}
-
-#[test]
-fn bash_and_sushline_end_of_file_command_signals_eof_only_for_eof_key() {
-    // GNU Readline's `end-of-file` command signals EOF only when the terminal
-    // EOF byte is invoked on an empty line; otherwise it rings once and does
-    // not edit the line. Bash 5.3 PTY observation, not GNU source proof, and
-    // limited to the bindings below (no numeric-argument cases).
-    for (desc, inputrc, keys, accepted, bells, eof) in [
         (
             "eof_key_empty",
             "\"X\": end-of-file\n",
@@ -7300,72 +7262,50 @@ fn bash_and_sushline_end_of_file_command_signals_eof_only_for_eof_key() {
 }
 
 #[test]
-fn bash_and_sushline_vi_backward_word_stops_at_punctuation_run() {
+fn bash_and_sushline_vi_backward_word_moves() {
     // GNU Readline's vi `b` treats a contiguous punctuation run as its own
     // word class: from inside or just after the run it lands at the run's
-    // start, and only the next `b` reaches the preceding word. Bash 5.3 PTY
-    // observation, not GNU source proof, and limited to these fixtures.
+    // start, and only the next `b` reaches the preceding word. It reads the
+    // NUL at end of line as non-whitespace, so `b` from the end crosses
+    // trailing whitespace to the previous word. Bash 5.3 PTY observations for
+    // these fixtures, not GNU source proof.
     let inputrc = "set editing-mode vi";
     let cases = [
+        ("after_run", "one--two three", 5, "biX", "oneX--two three"),
+        ("run_end", "one--two three", 4, "biX", "oneX--two three"),
+        ("run_start", "one--two three", 3, "biX", "Xone--two three"),
+        ("at_space", "one--two three", 8, "biX", "one--Xtwo three"),
+        ("next_word", "one--two three", 9, "biX", "one--Xtwo three"),
+        ("one_space", "ab ", 3, "biX", "Xab "),
+        ("two_spaces", "ab  ", 4, "biX", "Xab  "),
         (
-            "after_run",
-            b"one--two three\x1b0lllllbiX\r".as_slice(),
-            "oneX--two three",
+            "long_line",
+            "one--two three ",
+            15,
+            "biX",
+            "one--two Xthree ",
         ),
         (
-            "run_end",
-            b"one--two three\x1b0llllbiX\r".as_slice(),
-            "oneX--two three",
+            "long_line_two_spaces",
+            "one--two three  ",
+            16,
+            "biX",
+            "one--two Xthree  ",
         ),
+        ("no_trailing_space", "ab", 2, "biX", "Xab"),
         (
-            "run_start",
-            b"one--two three\x1b0lllbiX\r".as_slice(),
-            "Xone--two three",
+            "punctuation_line",
+            "one--two three",
+            14,
+            "biX",
+            "one--two Xthree",
         ),
-        (
-            "at_space",
-            b"one--two three\x1b0llllllllbiX\r".as_slice(),
-            "one--Xtwo three",
-        ),
-        (
-            "next_word",
-            b"one--two three\x1b0lllllllllbiX\r".as_slice(),
-            "one--Xtwo three",
-        ),
+        ("delete_from_end", "ab ", 3, "bdwiX", "X"),
     ];
     let batched = cases
         .iter()
-        .map(|(context, keys, expected)| BatchedEditingCase {
-            context,
-            keys: keys.to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: None,
-        })
-        .collect::<Vec<_>>();
-    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
-}
-
-#[test]
-fn bash_and_sushline_vi_end_word_stops_at_punctuation_run() {
-    // GNU Readline's vi `e` keeps a contiguous punctuation run as its own
-    // word class: from inside a run it stops at the run's end, and from the
-    // end of a run it advances to the next run's end across any whitespace.
-    // This is Bash 5.3 PTY evidence for these fixtures, not GNU source proof.
-    let inputrc = "set editing-mode vi";
-    let cases = [
-        ("word_interior", 0, "eiX", "onXe--two three"),
-        ("word_end", 2, "eiX", "one-X-two three"),
-        ("run_start", 3, "eiX", "one-X-two three"),
-        ("run_end", 4, "eiX", "one--twXo three"),
-        ("across_space", 7, "eiX", "one--two threXe"),
-        ("change_run", 2, "ceX", "onXtwo three"),
-        ("change_after_run", 4, "ceX", "one-X three"),
-        ("big_end_unchanged", 2, "EiX", "one--twXo three"),
-    ];
-    let batched = cases
-        .iter()
-        .map(|(context, left, motion, expected)| {
-            let keys = format!("one--two three\x1b0{}{}\r", "l".repeat(*left), motion);
+        .map(|(context, text, left, motion, expected)| {
+            let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(*left));
             BatchedEditingCase {
                 context,
                 keys: keys.into_bytes(),
@@ -7378,10 +7318,74 @@ fn bash_and_sushline_vi_end_word_stops_at_punctuation_run() {
 }
 
 #[test]
-fn bash_and_sushline_vi_delete_to_end_keeps_point_on_last_character() {
+fn bash_and_sushline_vi_end_word_moves() {
+    // GNU Readline's vi `e` keeps a contiguous punctuation run as its own word
+    // class: from inside a run it stops at the run's end, from the end of a run
+    // it advances to the next run's end across whitespace, and from whitespace
+    // it skips the gap to the end of the following run. Bash 5.3 PTY
+    // observations for these fixtures, not GNU source proof.
+    let inputrc = "set editing-mode vi";
+    let cases = [
+        (
+            "word_interior",
+            "one--two three",
+            0,
+            "eiX",
+            "onXe--two three",
+        ),
+        ("word_end", "one--two three", 2, "eiX", "one-X-two three"),
+        ("run_start", "one--two three", 3, "eiX", "one-X-two three"),
+        ("run_end", "one--two three", 4, "eiX", "one--twXo three"),
+        (
+            "across_space",
+            "one--two three",
+            7,
+            "eiX",
+            "one--two threXe",
+        ),
+        ("change_run", "one--two three", 2, "ceX", "onXtwo three"),
+        (
+            "change_after_run",
+            "one--two three",
+            4,
+            "ceX",
+            "one-X three",
+        ),
+        (
+            "big_end_unchanged",
+            "one--two three",
+            2,
+            "EiX",
+            "one--twXo three",
+        ),
+        ("space", "ab cd", 2, "eiX", "ab cXd"),
+        ("space_run", "ab   cd", 2, "eiX", "ab   cXd"),
+        ("counted", "ab cd ef", 2, "2eiX", "ab cd eXf"),
+        ("delete", "ab cd", 2, "de", "ab"),
+        ("change", "one !!!two", 4, "ceX", "one Xtwo"),
+        ("punctuation", "one--two three", 8, "eiX", "one--two threXe"),
+    ];
+    let batched = cases
+        .iter()
+        .map(|(context, text, left, motion, expected)| {
+            let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(*left));
+            BatchedEditingCase {
+                context,
+                keys: keys.into_bytes(),
+                expected: expected.as_bytes(),
+                expected_bells: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
+}
+
+#[test]
+fn bash_and_sushline_vi_delete_moves() {
     // GNU backs the cursor up after a delete reaches the end of the line.
     // The inserted X shows the point: these counts start inside a word or
-    // punctuation run and delete across the rest of the line.
+    // punctuation run and delete across the rest of the line. Text removed by
+    // `x` or a counted `x` is stored for `p`/`P`. Bash 5.3 PTY observations.
     let inputrc = "set editing-mode vi";
     let cases = [
         ("dollar", "one two three", 3, "d$iX", "onXe"),
@@ -7395,6 +7399,10 @@ fn bash_and_sushline_vi_delete_to_end_keeps_point_on_last_character() {
         ("two_x", "abc", 2, "2xiX", "aXb"),
         ("three_x", "abcd", 3, "3xiX", "abXc"),
         ("x_multibyte", "aéb", 2, "xiX", "aXé"),
+        ("put_after", "abc", 2, "xp", "abc"),
+        ("put_before", "abc", 2, "xP", "acb"),
+        ("counted_from_start", "abc", 0, "2xp", "cab"),
+        ("count_overrun", "abc", 2, "3xp", "abc"),
     ];
     let mut ascii = Vec::new();
     let mut utf8 = Vec::new();
@@ -7419,59 +7427,112 @@ fn bash_and_sushline_vi_delete_to_end_keeps_point_on_last_character() {
 }
 
 #[test]
-fn bash_and_sushline_vi_delete_stores_text_for_put() {
-    // GNU puts text removed by `x` or a counted `x`; without a stored
-    // register a following `p`/`P` leaves the line shortened. Bash 5.3 PTY
-    // observations for these counted and placement cases.
-    let inputrc = "set editing-mode vi";
-    let cases = [
-        ("put_after", "abc", 2, "xp", "abc"),
-        ("put_before", "abc", 2, "xP", "acb"),
-        ("counted_from_start", "abc", 0, "2xp", "cab"),
-        ("count_overrun", "abc", 2, "3xp", "abc"),
-    ];
-    let batched = cases
-        .iter()
-        .map(|(context, line, left, arm, expected)| {
-            let keys = format!("{line}\x1b0{}{arm}\r", "l".repeat(*left));
-            BatchedEditingCase {
-                context,
-                keys: keys.into_bytes(),
-                expected: expected.as_bytes(),
-                expected_bells: None,
-            }
-        })
-        .collect::<Vec<_>>();
-    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
-}
-
-#[test]
-fn bash_and_sushline_vi_change_word_matches_punctuation_runs() {
+fn bash_and_sushline_vi_change_word_moves() {
     // GNU Readline's vi `cw` changes one word-class run, treating a
-    // punctuation run as its own class and preserving the whitespace after a
-    // word; `dw` crosses that whitespace. These are Bash 5.3 PTY observations
-    // for this line and these counts, not a general vi word-class rule.
+    // punctuation run as its own class and preserving whitespace after a word;
+    // `dw` crosses that whitespace. Whitespace under the cursor changes one
+    // character, and trailing whitespace is handled with GNU's temporary
+    // blank. Bash 5.3 PTY observations for these fixtures and counts, not a
+    // general vi word-class rule.
     let inputrc = "set editing-mode vi";
     let cases = [
-        ("change_run_start", 3, "cwX", "oneXtwo three"),
-        ("change_run_end", 4, "cwX", "one-Xtwo three"),
-        ("change_word_space", 5, "cwX", "one--X three"),
-        ("change_word_end", 7, "cwX", "one--twX three"),
-        ("change_whitespace", 8, "cwX", "one--twoXthree"),
-        ("delete_run_start", 3, "dwiX", "oneXtwo three"),
-        ("delete_run_end", 4, "dwiX", "one-Xtwo three"),
-        ("delete_word_space", 5, "dwiX", "one--Xthree"),
-        ("change_twice_word", 0, "c2wX", "Xtwo three"),
-        ("change_twice_run", 2, "c2wX", "onXtwo three"),
-        ("change_twice_space", 5, "c2wX", "one--X"),
-        ("delete_twice", 3, "d2wiX", "oneXthree"),
-        ("change_bigword", 0, "cWX", "X three"),
-        ("delete_bigword", 0, "dWiX", "Xthree"),
+        (
+            "change_run_start",
+            "one--two three",
+            3,
+            "cwX",
+            "oneXtwo three",
+        ),
+        (
+            "change_run_end",
+            "one--two three",
+            4,
+            "cwX",
+            "one-Xtwo three",
+        ),
+        (
+            "change_word_space",
+            "one--two three",
+            5,
+            "cwX",
+            "one--X three",
+        ),
+        (
+            "change_word_end",
+            "one--two three",
+            7,
+            "cwX",
+            "one--twX three",
+        ),
+        (
+            "change_whitespace",
+            "one--two three",
+            8,
+            "cwX",
+            "one--twoXthree",
+        ),
+        (
+            "delete_run_start",
+            "one--two three",
+            3,
+            "dwiX",
+            "oneXtwo three",
+        ),
+        (
+            "delete_run_end",
+            "one--two three",
+            4,
+            "dwiX",
+            "one-Xtwo three",
+        ),
+        (
+            "delete_word_space",
+            "one--two three",
+            5,
+            "dwiX",
+            "one--Xthree",
+        ),
+        (
+            "change_twice_word",
+            "one--two three",
+            0,
+            "c2wX",
+            "Xtwo three",
+        ),
+        (
+            "change_twice_run",
+            "one--two three",
+            2,
+            "c2wX",
+            "onXtwo three",
+        ),
+        ("change_twice_space", "one--two three", 5, "c2wX", "one--X"),
+        ("delete_twice", "one--two three", 3, "d2wiX", "oneXthree"),
+        ("change_bigword", "one--two three", 0, "cWX", "X three"),
+        ("delete_bigword", "one--two three", 0, "dWiX", "Xthree"),
+        ("interior_run", "one  two", 3, "cwX", "oneX two"),
+        ("interior_run_middle", "one  two", 4, "cwX", "one Xtwo"),
+        ("leading_run", "  leading", 0, "cwX", "X leading"),
+        ("longer_run", "one   two", 3, "cwX", "oneX  two"),
+        ("longer_run_middle", "one   two", 4, "cwX", "one X two"),
+        ("last_trailing_space", "one ", 2, "cwX", "onX"),
+        ("at_end_after_space", "one ", 3, "cwX", "oneX"),
+        ("last_of_trailing_run", "one  ", 4, "cwX", "one X"),
+        ("first_of_trailing_run", "one  ", 3, "cwX", "oneX"),
+        (
+            "counted_from_space",
+            "one  two three",
+            3,
+            "c2wX",
+            "oneX three",
+        ),
+        ("counted_from_leading", "  leading two", 0, "c2wX", "X two"),
+        ("word_at_end", "one", 2, "cwX", "onX"),
     ];
     let batched = cases
         .iter()
-        .map(|(context, left, motion, expected)| {
-            let keys = format!("one--two three\x1b0{}{}\r", "l".repeat(*left), motion);
+        .map(|(context, text, left, motion, expected)| {
+            let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(*left));
             BatchedEditingCase {
                 context,
                 keys: keys.into_bytes(),
@@ -7524,125 +7585,6 @@ fn bash_and_sushline_vi_backward_word_follows_gnu_boundaries() {
         &[("LC_ALL", "C.UTF-8")],
         &batched,
     );
-}
-
-#[test]
-fn bash_and_sushline_vi_end_word_from_whitespace_follows_gnu() {
-    // GNU's `rl_vi_eword` skips a whitespace gap and then advances to the
-    // end of the following class run; Bash 5.3 PTY observations for these
-    // gaps, counts and operators.
-    let inputrc = "set editing-mode vi";
-    let cases = [
-        ("space", "ab cd", 2, "eiX", "ab cXd"),
-        ("space_run", "ab   cd", 2, "eiX", "ab   cXd"),
-        ("counted", "ab cd ef", 2, "2eiX", "ab cd eXf"),
-        ("delete", "ab cd", 2, "de", "ab"),
-        ("change", "one !!!two", 4, "ceX", "one Xtwo"),
-        ("punctuation", "one--two three", 8, "eiX", "one--two threXe"),
-    ];
-    let batched = cases
-        .iter()
-        .map(|(context, text, left, motion, expected)| {
-            let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(*left));
-            BatchedEditingCase {
-                context,
-                keys: keys.into_bytes(),
-                expected: expected.as_bytes(),
-                expected_bells: None,
-            }
-        })
-        .collect::<Vec<_>>();
-    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
-}
-
-#[test]
-fn bash_and_sushline_vi_change_word_follows_gnu_whitespace_boundaries() {
-    // GNU `cw` runs `rl_vi_fword` and then backs the end point up to the end
-    // of the current run, so whitespace under the cursor changes one
-    // character. Bash 5.3 PTY observations for these gaps and counts,
-    // including trailing whitespace where GNU temporarily appends a blank.
-    let inputrc = "set editing-mode vi";
-    let cases = [
-        ("interior_run", "one  two", 3, "cwX", "oneX two"),
-        ("interior_run_middle", "one  two", 4, "cwX", "one Xtwo"),
-        ("leading_run", "  leading", 0, "cwX", "X leading"),
-        ("longer_run", "one   two", 3, "cwX", "oneX  two"),
-        ("longer_run_middle", "one   two", 4, "cwX", "one X two"),
-        ("last_trailing_space", "one ", 2, "cwX", "onX"),
-        ("at_end_after_space", "one ", 3, "cwX", "oneX"),
-        ("last_of_trailing_run", "one  ", 4, "cwX", "one X"),
-        ("first_of_trailing_run", "one  ", 3, "cwX", "oneX"),
-        (
-            "counted_from_space",
-            "one  two three",
-            3,
-            "c2wX",
-            "oneX three",
-        ),
-        ("counted_from_leading", "  leading two", 0, "c2wX", "X two"),
-        ("word_at_end", "one", 2, "cwX", "onX"),
-    ];
-    let batched = cases
-        .iter()
-        .map(|(context, text, left, motion, expected)| {
-            let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(*left));
-            BatchedEditingCase {
-                context,
-                keys: keys.into_bytes(),
-                expected: expected.as_bytes(),
-                expected_bells: None,
-            }
-        })
-        .collect::<Vec<_>>();
-    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
-}
-
-#[test]
-fn bash_and_sushline_vi_backward_word_from_end_of_line() {
-    // GNU `rl_vi_bword` reads the NUL at end of line as non-whitespace, so
-    // `b` from the end crosses trailing whitespace to the previous word.
-    // Bash 5.3 PTY observations for these trailing gaps.
-    let inputrc = "set editing-mode vi";
-    let cases = [
-        ("one_space", "ab ", 3, "biX", "Xab "),
-        ("two_spaces", "ab  ", 4, "biX", "Xab  "),
-        (
-            "long_line",
-            "one--two three ",
-            15,
-            "biX",
-            "one--two Xthree ",
-        ),
-        (
-            "long_line_two_spaces",
-            "one--two three  ",
-            16,
-            "biX",
-            "one--two Xthree  ",
-        ),
-        ("no_trailing_space", "ab", 2, "biX", "Xab"),
-        (
-            "punctuation_line",
-            "one--two three",
-            14,
-            "biX",
-            "one--two Xthree",
-        ),
-        ("delete_from_end", "ab ", 3, "bdwiX", "X"),
-    ];
-    let batched = cases
-        .iter()
-        .map(|(context, text, left, motion, expected)| {
-            let keys = format!("{text}\x1b0{}{motion}\r", "l".repeat(*left));
-            BatchedEditingCase {
-                context,
-                keys: keys.into_bytes(),
-                expected: expected.as_bytes(),
-                expected_bells: None,
-            }
-        })
-        .collect::<Vec<_>>();
-    assert_batched_editing_cases_unpinned_bells(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
 #[test]
@@ -7712,9 +7654,11 @@ fn bash_readline_and_sushline_custom_arrow_key_prefix_bindings() {
 }
 
 #[test]
-fn bash_and_sushline_vi_undo_ignores_text_before_first_command_mode() {
+fn bash_and_sushline_vi_undo_entries() {
     // GNU frees the undo list on the first ESC into vi command mode, so `u`
-    // leaves text typed before that ESC alone. Later edits remain undoable.
+    // leaves text typed before that ESC alone; later edits remain undoable.
+    // A change operator's deletion and inserted replacement are one entry,
+    // while `r` already had one. Bash 5.3 PTY observations.
     let inputrc = "set editing-mode vi";
     for (desc, keys, expected, bells) in [
         ("typed", "abc\x1b0llu\r", "abc", 1),
@@ -7722,43 +7666,28 @@ fn bash_and_sushline_vi_undo_ignores_text_before_first_command_mode() {
         ("repeated", "abc\x1b0llu\x1bu\r", "abc", 2),
         ("later_insert", "abc\x1b0iXYZ\x1bu\r", "abc", 0),
         ("after_delete", "abc\x1b0llx\x1bu\r", "abc", 0),
+        ("change_word", "abc\x1b0llcwX\x1bu\r", "abc", 0),
+        ("change_two_chars", "abc\x1b0llcwXY\x1bu\r", "abc", 0),
+        ("counted_change_word", "abc\x1b0ll2cwX\x1bu\r", "abc", 0),
+        ("change_line", "abc\x1b0llccX\x1bu\r", "abc", 0),
+        ("change_to_end", "abc\x1b0llCx\x1bu\r", "abc", 0),
+        ("substitute", "abc\x1b0llsX\x1bu\r", "abc", 0),
+        ("replace_char", "abc\x1b0llrx\x1bu\r", "abc", 0),
     ] {
         let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
         assert_eq!(
             accepted_line(&bash),
             Some(expected.to_string()),
             "{desc}: {bash}"
         );
+        assert_eq!(bell_count(&bash), bells, "{desc}: {bash}");
         assert_eq!(
             accepted_line(&sushline),
-            accepted_line(&bash),
+            Some(expected.to_string()),
             "{desc}: bash={bash}\nsushline={sushline}"
         );
         assert_eq!(bell_count(&sushline), bells, "{desc}: {sushline}");
-    }
-}
-
-#[test]
-fn bash_and_sushline_vi_change_undo_restores_original_line() {
-    // GNU keeps a change operator's deletion and the inserted replacement in
-    // one undo entry, so one `u` restores the original line. `r` is a control:
-    // it replaces without deleting a range and already had one undo entry.
-    let inputrc = "set editing-mode vi";
-    for (desc, motion) in [
-        ("change_word", "cwX"),
-        ("change_two_chars", "cwXY"),
-        ("counted_change_word", "2cwX"),
-        ("change_line", "ccX"),
-        ("change_to_end", "Cx"),
-        ("substitute", "sX"),
-        ("replace_char", "rx"),
-    ] {
-        let keys = format!("abc\x1b0ll{motion}\x1bu\r");
-        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_bash_sushline_line_and_bells(desc, "abc", 0, &bash, &sushline);
     }
 }
 

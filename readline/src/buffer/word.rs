@@ -1024,6 +1024,19 @@ impl LineBuffer {
             return false;
         }
 
+        self.swap_word_ranges(left_start, left_end, right_start, right_end);
+        true
+    }
+
+    /// Replace `left_start..right_end` with the right range, the text between
+    /// the ranges, and the left range.
+    fn swap_word_ranges(
+        &mut self,
+        left_start: usize,
+        left_end: usize,
+        right_start: usize,
+        right_end: usize,
+    ) {
         let left = self.bytes[left_start..left_end].to_vec();
         let middle = self.bytes[left_end..right_start].to_vec();
         let right = self.bytes[right_start..right_end].to_vec();
@@ -1033,7 +1046,6 @@ impl LineBuffer {
         replacement.extend_from_slice(&left);
         self.bytes.splice(left_start..right_end, replacement);
         self.point = right_end;
-        true
     }
 
     fn move_words_by_count<F>(&mut self, count: i32, forward: bool, is_word: F)
@@ -1081,15 +1093,7 @@ impl LineBuffer {
         {
             return false;
         }
-        let left = self.bytes[left_start..left_end].to_vec();
-        let middle = self.bytes[left_end..right_start].to_vec();
-        let right = self.bytes[right_start..right_end].to_vec();
-        let mut replacement = Vec::with_capacity(right.len() + middle.len() + left.len());
-        replacement.extend_from_slice(&right);
-        replacement.extend_from_slice(&middle);
-        replacement.extend_from_slice(&left);
-        self.bytes.splice(left_start..right_end, replacement);
-        self.point = right_end;
+        self.swap_word_ranges(left_start, left_end, right_start, right_end);
         true
     }
 
@@ -1109,16 +1113,7 @@ impl LineBuffer {
                 };
                 (previous_start, previous_end, left_start, left_end)
             };
-        let left = self.bytes[left_start..left_end].to_vec();
-        let middle = self.bytes[left_end..right_start].to_vec();
-        let right = self.bytes[right_start..right_end].to_vec();
-        let mut replacement = Vec::with_capacity(right.len() + middle.len() + left.len());
-        replacement.extend_from_slice(&right);
-        replacement.extend_from_slice(&middle);
-        replacement.extend_from_slice(&left);
-        let point = left_start + replacement.len();
-        self.bytes.splice(left_start..right_end, replacement);
-        self.point = point;
+        self.swap_word_ranges(left_start, left_end, right_start, right_end);
         true
     }
 

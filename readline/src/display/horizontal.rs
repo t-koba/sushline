@@ -627,6 +627,13 @@ mod tests {
         // A small move left stays within the current viewport.
         assert_eq!(viewport.layout(&line("P>", &text, 7), 12).1, 5);
         assert_eq!(viewport.layout(&line("P>", &text, 0), 12).1, 2);
+        // A prompt wider than the display (the regime where GNU's byte diff
+        // can stop advancing) still terminates with the cursor on screen.
+        for len in 0..=30 {
+            let text = "あ".repeat(len);
+            let (_, cursor) = viewport.layout(&line("SUSHLINE_READY>", &text, text.len()), 8);
+            assert!(cursor < 8, "len {len}: cursor {cursor}");
+        }
     }
 
     fn scrolled_digits() -> (HorizontalViewport, String) {

@@ -115,12 +115,6 @@ impl BoolVariable {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BellPreferenceWriter {
-    BellStyle,
-    PreferVisibleBell,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BellKind {
     None,
@@ -135,7 +129,6 @@ pub struct Variables {
     flags: [bool; BoolVariable::COUNT],
     utf8_locale: bool,
     lc_ctype: Option<String>,
-    bell_preference_writer: Option<BellPreferenceWriter>,
 }
 
 impl Variables {
@@ -179,7 +172,6 @@ impl Variables {
             flags: [false; BoolVariable::COUNT],
             utf8_locale: lc_ctype.as_deref().is_some_and(locale_is_utf8),
             lc_ctype,
-            bell_preference_writer: None,
         };
         this.rebuild_flags();
         this
@@ -226,18 +218,15 @@ impl Variables {
             self.flags[variable.index()] = bool_value_is_on(&text);
         }
         self.bytes.insert(name.clone(), bytes);
-        self.note_bell_preference(&name, &text);
+        self.derive_bell_style(&name, &text);
         self.strings.insert(name, text)
     }
 
-    // GNU Readline derives both bell variable names from one preference: the
-    // most recently written name decides what `ding` does. Writing the
-    // preference name also updates the derived `bell-style` view.
-    fn note_bell_preference(&mut self, name: &str, value: &str) {
-        if name == "bell-style" {
-            self.bell_preference_writer = Some(BellPreferenceWriter::BellStyle);
-        } else if name == "prefer-visible-bell" {
-            self.bell_preference_writer = Some(BellPreferenceWriter::PreferVisibleBell);
+    // GNU Readline keeps one bell preference: whichever name was written last
+    // decides what `ding` does. `bell-style` stores its own writes, so deriving
+    // it from `prefer-visible-bell` keeps the last write in one place.
+    fn derive_bell_style(&mut self, name: &str, value: &str) {
+        if name == "prefer-visible-bell" {
             let derived = if bool_value_is_on(value) {
                 "visible"
             } else {
@@ -261,38 +250,18 @@ impl Variables {
         if BoolVariable::from_name(&name).is_some() {
             self.rebuild_flags();
         }
-        if name == "bell-style" || name == "prefer-visible-bell" {
-            // Removing an explicit bell choice reverts to the remaining
-            // writer, if any; with neither, the default audible applies.
-            if self.bell_preference_writer.is_some_and(|writer| {
-                matches!(writer, BellPreferenceWriter::BellStyle) && name == "bell-style"
-                    || matches!(writer, BellPreferenceWriter::PreferVisibleBell)
-                        && name == "prefer-visible-bell"
-            }) {
-                self.bell_preference_writer = None;
-            }
-        }
     }
 
     /// The effective bell behavior after all `set` directives seen so far.
     pub(crate) fn effective_bell(&self) -> BellKind {
-        match self.bell_preference_writer {
-            Some(BellPreferenceWriter::PreferVisibleBell) => {
-                if self.is_on("prefer-visible-bell") {
-                    BellKind::Visible
-                } else {
-                    BellKind::Audible
-                }
-            }
-            _ => match self
-                .get("bell-style")
-                .map(String::as_str)
-                .unwrap_or("audible")
-            {
-                "none" | "off" => BellKind::None,
-                "visible" => BellKind::Visible,
-                _ => BellKind::Audible,
-            },
+        match self
+            .get("bell-style")
+            .map(String::as_str)
+            .unwrap_or("audible")
+        {
+            "none" | "off" => BellKind::None,
+            "visible" => BellKind::Visible,
+            _ => BellKind::Audible,
         }
     }
 

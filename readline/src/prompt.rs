@@ -240,7 +240,7 @@ impl Prompt {
                     line.push_prompt_text(&text);
                 }
             };
-            parse_prompt(&self.raw, self.escapes, |ch, hidden| {
+            parse_prompt(&self.raw, |ch, hidden| {
                 if hidden != was_hidden {
                     flush(&mut line, &mut span, was_hidden);
                     was_hidden = hidden;
@@ -598,135 +598,20 @@ fn quoted_escape(c: char) -> Option<char> {
     }
 }
 
-/// The prompt as a shell spells it, with the spans the shell marks as
-/// non-printing.
-fn decode_shell_prompt(raw: &str) -> Vec<(char, bool)> {
-    let chars: Vec<char> = raw.chars().collect();
-    let mut decoded: Vec<(char, bool)> = Vec::with_capacity(chars.len());
+/// Walk a marked prompt's text, reporting each character and whether it is
+/// hidden. Marked prompts are rendered text, built without escape decoding.
+fn parse_prompt(raw: &str, mut push_decoded: impl FnMut(char, bool)) {
     let mut hidden = false;
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
+    for ch in raw.chars() {
         if ch == '\x01' {
             hidden = true;
-            i += 1;
             continue;
         }
         if ch == '\x02' {
             hidden = false;
-            i += 1;
             continue;
         }
-        if ch != '\\' {
-            decoded.push((ch, hidden));
-            i += 1;
-            continue;
-        }
-        let Some(&next) = chars.get(i + 1) else {
-            decoded.push((ch, hidden));
-            i += 1;
-            continue;
-        };
-        match next {
-            '[' => {
-                hidden = true;
-                i += 2;
-            }
-            ']' => {
-                hidden = false;
-                i += 2;
-            }
-            '0'..='7' => {
-                // The shell reads an octal escape only when three octal
-                // digits follow, and the value it produces is one byte.
-                let octal = chars.get(i + 1..i + 4).filter(|digits| {
-                    digits
-                        .iter()
-                        .all(|digit| digit.is_ascii_digit() && *digit < '8')
-                });
-                if let Some(digits) = octal {
-                    let value = digits
-                        .iter()
-                        .fold(0u32, |acc, digit| acc * 8 + u32::from(*digit as u8 - b'0'));
-                    match (value & 0xff) as u8 {
-                        // A NUL byte cannot be in the shell's prompt.
-                        0 => {}
-                        // The invisible-region markers.
-                        0x01 => hidden = true,
-                        0x02 => hidden = false,
-                        byte => decoded.push((char::from(byte), hidden)),
-                    }
-                    i += 4;
-                } else {
-                    decoded.push((ch, hidden));
-                    i += 1;
-                }
-            }
-            other => match prompt_escape(other) {
-                Some(decoded_char) => {
-                    decoded.push((decoded_char, hidden));
-                    i += 2;
-                }
-                None => {
-                    decoded.push((ch, hidden));
-                    decoded.push((other, hidden));
-                    i += 2;
-                }
-            },
-        }
-    }
-
-    // The second pass removes the quoting the shell's expansion removes.
-    let mut quoted: Vec<(char, bool)> = Vec::with_capacity(decoded.len());
-    let mut i = 0;
-    while i < decoded.len() {
-        let (ch, hidden) = decoded[i];
-        let next = decoded.get(i + 1).map(|(next, _)| *next);
-        match (ch, next) {
-            ('\\', Some(next)) => match quoted_escape(next) {
-                Some(quoted_char) => {
-                    quoted.push((quoted_char, hidden));
-                    i += 2;
-                }
-                None => {
-                    if next == '\n' {
-                        i += 2;
-                    } else {
-                        quoted.push((ch, hidden));
-                        i += 1;
-                    }
-                }
-            },
-            _ => {
-                quoted.push((ch, hidden));
-                i += 1;
-            }
-        }
-    }
-    quoted
-}
-
-fn parse_prompt(raw: &str, escapes: PromptEscapes, mut push_decoded: impl FnMut(char, bool)) {
-    match escapes {
-        PromptEscapes::None => {
-            let mut hidden = false;
-            for ch in raw.chars() {
-                if ch == '\x01' {
-                    hidden = true;
-                    continue;
-                }
-                if ch == '\x02' {
-                    hidden = false;
-                    continue;
-                }
-                push_decoded(ch, hidden);
-            }
-        }
-        PromptEscapes::Shell => {
-            for (ch, hidden) in decode_shell_prompt(raw) {
-                push_decoded(ch, hidden);
-            }
-        }
+        push_decoded(ch, hidden);
     }
 }
 

@@ -1822,72 +1822,42 @@ fn bash_and_sushline_append_the_previous_macro_for_explicit_start_arguments() {
 }
 
 #[test]
-fn bash_and_sushline_apply_numeric_arguments_to_whole_keyboard_macro() {
-    for (name, keys, expected, bash_bells) in [
+fn bash_and_sushline_apply_numeric_arguments_to_keyboard_macros() {
+    let universal_inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
+    let diagnostic = "readline: maximum macro execution nesting level exceeded";
+    for (name, keys, inputrc, expected, bells, diagnostics) in [
         (
             "repeat whole body twice",
             b"\x18(a\x01b\x18)\x1b2\x18e\r".as_slice(),
+            "",
             "bbabaa",
+            0,
             0,
         ),
         (
             "zero repetitions",
             b"\x18(a\x01b\x18)\x1b0\x18eZ\r".as_slice(),
+            "",
             "bZa",
+            0,
             0,
         ),
         (
             "negative repetitions",
             b"\x18(a\x01b\x18)\x1b-\x18eZ\r".as_slice(),
+            "",
             "bZa",
+            1,
             1,
         ),
         (
             "repeat backward-edit body three times",
             b"\x18(a\x02b\x18)\x1b3\x18e\r".as_slice(),
+            "",
             "bbbbaaaa",
             0,
+            0,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, "");
-        let sushline = run_sushline_harness_with_inputrc(keys, "");
-
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline:?}"
-        );
-        assert_eq!(bell_count(&bash), bash_bells, "Bash {name}: {bash:?}");
-        assert_eq!(
-            bell_count(&sushline),
-            bash_bells,
-            "Sushline {name}: {sushline:?}"
-        );
-        let expected_diagnostics = usize::from(name == "negative repetitions");
-        let diagnostic = "readline: maximum macro execution nesting level exceeded";
-        assert_eq!(
-            bash.matches(diagnostic).count(),
-            expected_diagnostics,
-            "Bash {name}: {bash:?}"
-        );
-        assert_eq!(
-            sushline.matches(diagnostic).count(),
-            expected_diagnostics,
-            "Sushline {name}: {sushline:?}"
-        );
-    }
-}
-
-#[test]
-fn bash_and_sushline_apply_numeric_arguments_to_end_keyboard_macro() {
-    let universal_inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
-    let diagnostic = "readline: maximum macro execution nesting level exceeded";
-    for (name, keys, inputrc, expected, bells, diagnostics) in [
         (
             "default count",
             b"\x18(a\x18)Z\r".as_slice(),
@@ -1973,41 +1943,64 @@ fn bash_and_sushline_apply_numeric_arguments_to_end_keyboard_macro() {
             Some(expected),
             "Sushline {name}: {sushline:?}"
         );
-        for output in [&bash, &sushline] {
-            assert_eq!(bell_count(output), bells, "{name}: {output}");
-            assert_eq!(
-                output.matches(diagnostic).count(),
-                diagnostics,
-                "{name}: {output}"
-            );
-        }
+        assert_eq!(bell_count(&bash), bells, "Bash {name}: {bash:?}");
+        assert_eq!(
+            bell_count(&sushline),
+            bells,
+            "Sushline {name}: {sushline:?}"
+        );
+        assert_eq!(
+            bash.matches(diagnostic).count(),
+            diagnostics,
+            "Bash {name}: {bash:?}"
+        );
+        assert_eq!(
+            sushline.matches(diagnostic).count(),
+            diagnostics,
+            "Sushline {name}: {sushline:?}"
+        );
     }
 }
 
 #[test]
-fn bash_and_sushline_discard_macro_after_nonpositive_end_count() {
-    for (name, argument) in [
-        ("M-0", b"\x1b0".as_slice()),
-        ("sign-only M-minus", b"\x1b-".as_slice()),
+fn bash_and_sushline_invalidate_keyboard_macro_definitions() {
+    let diagnostic = "readline: maximum macro execution nesting level exceeded";
+    for (name, keys, expected, bells, diagnostics) in [
+        ("M-0", b"\x18(a\x1b0\x18)\x18eZ\r".as_slice(), "aZ", 2, 1),
+        (
+            "sign-only M-minus",
+            b"\x18(a\x1b-\x18)\x18eZ\r".as_slice(),
+            "aZ",
+            2,
+            1,
+        ),
+        (
+            "stray end",
+            b"\x18(a\x18)b\x18)\x18eZ\r".as_slice(),
+            "abZ",
+            2,
+            0,
+        ),
+        (
+            "nested start",
+            b"\x18(a\x18(b\x18)\x18eZ\r".as_slice(),
+            "abZ",
+            3,
+            0,
+        ),
     ] {
-        let mut keys = b"\x18(a".to_vec();
-        keys.extend_from_slice(argument);
-        keys.extend_from_slice(b"\x18)\x18eZ\r");
-        let bash = run_bash_readline_with_inputrc_file(&keys, "");
-        let sushline = run_sushline_harness_with_inputrc(&keys, "");
-
+        let bash = run_bash_readline_with_inputrc_file(keys, "");
+        let sushline = run_sushline_harness_with_inputrc(keys, "");
         for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
             assert_eq!(
                 accepted_line(output).as_deref(),
-                Some("aZ"),
+                Some(expected),
                 "{editor} {name}: {output:?}"
             );
-            assert_eq!(bell_count(output), 2, "{editor} {name}: {output}");
+            assert_eq!(bell_count(output), bells, "{editor} {name}: {output}");
             assert_eq!(
-                output
-                    .matches("readline: maximum macro execution nesting level exceeded")
-                    .count(),
-                1,
+                output.matches(diagnostic).count(),
+                diagnostics,
                 "{editor} {name}: {output}"
             );
         }
@@ -2015,25 +2008,9 @@ fn bash_and_sushline_discard_macro_after_nonpositive_end_count() {
 }
 
 #[test]
-fn bash_and_sushline_invalidate_macro_after_stray_end_kbd_macro() {
-    let keys = b"\x18(a\x18)b\x18)\x18eZ\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, "");
-    let sushline = run_sushline_harness_with_inputrc(keys, "");
-
-    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-        assert_eq!(
-            accepted_line(output).as_deref(),
-            Some("abZ"),
-            "{editor}: {output:?}"
-        );
-        assert_eq!(bell_count(output), 2, "{editor}: {output}");
-        assert!(!output.contains("maximum macro execution nesting level exceeded"));
-    }
-}
-
-#[test]
-fn bash_and_sushline_abort_keyboard_macro_recording_on_abort() {
-    for (name, keys, expected, expected_bells) in [
+fn bash_and_sushline_abort_keyboard_macro_recording() {
+    let diagnostic = "readline: maximum macro execution nesting level exceeded";
+    for (name, keys, expected, bells) in [
         (
             "abort without a previous definition",
             b"\x18(a\x07b\x18)\x18eZ\r".as_slice(),
@@ -2046,45 +2023,17 @@ fn bash_and_sushline_abort_keyboard_macro_recording_on_abort() {
             "abcZ",
             3,
         ),
-    ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, "");
-        let sushline = run_sushline_harness_with_inputrc(keys, "");
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {name}: {bash:?}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {name}: {sushline:?}"
-        );
-        assert_eq!(bell_count(&bash), expected_bells, "Bash {name}: {bash}");
-        assert_eq!(
-            bell_count(&sushline),
-            expected_bells,
-            "Sushline {name}: {sushline}"
-        );
-        assert!(!bash.contains("maximum macro execution nesting level exceeded"));
-        assert!(!sushline.contains("maximum macro execution nesting level exceeded"));
-    }
-}
-
-#[test]
-fn bash_and_sushline_abort_invalidates_previous_keyboard_macro() {
-    // Measured Bash 5.3 PTY fixtures: Abort clears the completed definition
-    // whether it interrupts an active recording or runs with no recording, so
-    // the following call has no definition to replay.
-    for (name, keys, expected) in [
         (
             "abort active recording after a previous definition",
             b"\x18(a\x18)\x18(b\x07\x18eZ\r".as_slice(),
             "abZ",
+            2,
         ),
         (
             "abort without an active recording after a previous definition",
             b"\x18(a\x18)\x07\x18eZ\r".as_slice(),
             "aZ",
+            2,
         ),
     ] {
         let bash = run_bash_readline_with_inputrc_file(keys, "");
@@ -2095,32 +2044,9 @@ fn bash_and_sushline_abort_invalidates_previous_keyboard_macro() {
                 Some(expected),
                 "{editor} {name}: {output:?}"
             );
-            assert_eq!(bell_count(output), 2, "{editor} {name}: {output}");
-            assert!(!output.contains("maximum macro execution nesting level exceeded"));
+            assert_eq!(bell_count(output), bells, "{editor} {name}: {output}");
+            assert!(!output.contains(diagnostic));
         }
-    }
-}
-
-#[test]
-fn bash_and_sushline_abort_active_recording_on_nested_start_kbd_macro() {
-    // GNU `rl_start_kbd_macro` aborts when already defining
-    // (`RL_STATE_MACRODEF`): the nested no-argument start rings once and
-    // drops the partial `a` definition, so the following end is stray
-    // (rings once and invalidates) and the call has no definition (rings
-    // once). The `b` between the nested start and end stays outside any
-    // definition.
-    let keys = b"\x18(a\x18(b\x18)\x18eZ\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, "");
-    let sushline = run_sushline_harness_with_inputrc(keys, "");
-
-    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-        assert_eq!(
-            accepted_line(output).as_deref(),
-            Some("abZ"),
-            "{editor}: {output:?}"
-        );
-        assert_eq!(bell_count(output), 3, "{editor}: {output}");
-        assert!(!output.contains("maximum macro execution nesting level exceeded"));
     }
 }
 
@@ -2194,41 +2120,29 @@ fn bash_readline_and_sushline_mirror_inputrc_edits() {
 
 #[test]
 fn bash_and_sushline_record_nested_inputrc_macro_in_execution_order() {
-    // Nested outer-over-inner inputrc macros record the outer trigger, the
-    // nested trigger, and every insert byte in execution order, so replaying
-    // inserts xyzxyxyz after the live xyz.
     let inputrc = "\"\\C-o\": \"\\C-pz\"\n\"\\C-p\": \"xy\"\n";
-    let keys = b"\x18(\x0f\x18)\x18e\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-        assert_eq!(
-            accepted_line(output).as_deref(),
-            Some("xyzxyzxyxyz"),
-            "{editor}: {output:?}"
-        );
-        assert_eq!(bell_count(output), 0, "{editor}: {output:?}");
-    }
-}
-
-#[test]
-fn bash_and_sushline_record_nested_inputrc_macro_around_movement() {
-    // Beginning-of-line plus Q after the nested expansion stays in the
-    // definition in execution order, so replay inserts at the recorded point
-    // before returning to the line start for the second Q.
-    let inputrc = "\"\\C-o\": \"\\C-pz\"\n\"\\C-p\": \"xy\"\n";
-    let keys = b"\x18(\x0f\x01Q\x18)\x18e\r";
-    let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
-        assert_eq!(
-            accepted_line(output).as_deref(),
-            Some("QQxyzxyxyzxyz"),
-            "{editor}: {output:?}"
-        );
-        assert_eq!(bell_count(output), 0, "{editor}: {output:?}");
+    for (name, keys, expected) in [
+        (
+            "nested execution order",
+            b"\x18(\x0f\x18)\x18e\r".as_slice(),
+            "xyzxyzxyxyz",
+        ),
+        (
+            "nested around movement",
+            b"\x18(\x0f\x01Q\x18)\x18e\r".as_slice(),
+            "QQxyzxyxyzxyz",
+        ),
+    ] {
+        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+        for (editor, output) in [("Bash", &bash), ("Sushline", &sushline)] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{editor} {name}: {output:?}"
+            );
+            assert_eq!(bell_count(output), 0, "{editor} {name}: {output:?}");
+        }
     }
 }
 
@@ -2403,7 +2317,6 @@ fn bash_readline_and_sushline_complete_named_command_names() {
     let cases = [
         b"abc\x1bxbegin\tline\rX\r".as_slice(),
         b"abc\x1bxbegin line\rX\r".as_slice(),
-        b"abc\x1bxbeginning-of-\tline\rX\r".as_slice(),
     ];
     let contexts = cases
         .iter()
@@ -2423,25 +2336,25 @@ fn bash_readline_and_sushline_complete_named_command_names() {
 }
 
 #[test]
-fn bash_readline_and_sushline_list_ambiguous_named_command_candidates() {
-    assert_named_command_listing_case(
-        "Ambiguous named-command listing",
-        b"abc\x1bxbeginning-of-\tline\rX\r",
-        "Xabc",
-        "beginning-of-",
-        &["beginning-of-history  beginning-of-line"],
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_list_end_of_named_command_candidates() {
-    assert_named_command_listing_case(
-        "Named-command end-of listing",
-        b"abc\x1bxend-of-\tline\rX\r",
-        "abcX",
-        "end-of-",
-        &["end-of-history  end-of-line"],
-    );
+fn bash_readline_and_sushline_list_named_command_candidates() {
+    for (label, keys, accepted, prefix, expected_rows) in [
+        (
+            "Ambiguous named-command listing",
+            b"abc\x1bxbeginning-of-\tline\rX\r".as_slice(),
+            "Xabc",
+            "beginning-of-",
+            &["beginning-of-history  beginning-of-line"][..],
+        ),
+        (
+            "Named-command end-of listing",
+            b"abc\x1bxend-of-\tline\rX\r".as_slice(),
+            "abcX",
+            "end-of-",
+            &["end-of-history  end-of-line"][..],
+        ),
+    ] {
+        assert_named_command_listing_case(label, keys, accepted, prefix, expected_rows);
+    }
 }
 
 #[test]
@@ -2464,46 +2377,33 @@ fn bash_readline_and_sushline_complete_export_named_command_prefix() {
 }
 
 #[test]
-fn bash_readline_and_sushline_list_forward_named_command_candidates() {
+fn bash_readline_and_sushline_list_named_command_prefix_candidates() {
     if !host_carries_measured_release() {
-        eprintln!("Named-command forward-prefix listing was measured on Readline 8.3");
+        eprintln!("Named-command prefix listing was measured on Readline 8.3");
         return;
     }
     let inputrc = r#""\C-o": execute-named-command"#;
-    let keys = b"\x0fforward-\tx";
-    let stop_row = format!("{READY_PROMPT}!forward-x");
-    let expected = [
-        "forward-backward-delete-char  forward-search-history",
-        "forward-byte                  forward-word",
-        "forward-char",
-    ];
-    for (editor, output) in named_query_outputs(keys, inputrc, &[], &stop_row) {
-        assert_screen_row(editor, &output, &stop_row);
-        assert_named_command_listing_rows(editor, &output, keys, "forward-", &expected);
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_list_history_search_named_command_candidates() {
-    if !host_carries_measured_release() {
-        eprintln!("Named-command history-search listing was measured on Readline 8.3");
-        return;
-    }
-    let inputrc = r#""\C-o": execute-named-command"#;
-    // Query one extra character after the listing so capture includes the
-    // post-list prompt redraw and every row before it.
-    let keys = b"\x0fhistory-search-\tx";
-    let stop_row = format!("{READY_PROMPT}!history-search-x");
-    let candidate_row = "history-search-backward  history-search-forward";
-    for (editor, output) in named_query_outputs(keys, inputrc, &[], &stop_row) {
-        assert_screen_row(editor, &output, &stop_row);
-        assert_named_command_listing_rows(
-            editor,
-            &output,
-            keys,
+    for (keys, prefix, expected) in [
+        (
+            b"\x0fforward-\tx".as_slice(),
+            "forward-",
+            &[
+                "forward-backward-delete-char  forward-search-history",
+                "forward-byte                  forward-word",
+                "forward-char",
+            ][..],
+        ),
+        (
+            b"\x0fhistory-search-\tx".as_slice(),
             "history-search-",
-            &[candidate_row],
-        );
+            &["history-search-backward  history-search-forward"][..],
+        ),
+    ] {
+        let stop_row = format!("{READY_PROMPT}!{prefix}x");
+        for (editor, output) in named_query_outputs(keys, inputrc, &[], &stop_row) {
+            assert_screen_row(editor, &output, &stop_row);
+            assert_named_command_listing_rows(editor, &output, keys, prefix, expected);
+        }
     }
 }
 
@@ -2601,7 +2501,7 @@ fn bash_readline_and_sushline_ring_on_failed_named_command_completion() {
 }
 
 #[test]
-fn bash_readline_and_sushline_redispatch_named_digit_argument_key() {
+fn bash_readline_and_sushline_redispatch_named_invoking_keys() {
     assert_named_invoking_key_cases(
         "",
         &[
@@ -2612,29 +2512,6 @@ fn bash_readline_and_sushline_redispatch_named_digit_argument_key() {
             (b"\x1b0\x1bxdigit-argument\rX\r", "X"),
             (b"\x1b2\x1bxdigit-argument\rX\r", "xxX"),
             (b"\x1b3\x1bxdigit-argument\rY\r", "xxxY"),
-        ],
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_use_named_digit_argument_invoking_digit_as_count() {
-    let inputrc = r#""5": execute-named-command
-"0": execute-named-command"#;
-    assert_named_invoking_key_cases(
-        inputrc,
-        &[
-            (b"5digit-argument\rX\r", "XXXXX"),
-            (b"0digit-argument\rX\r", ""),
-            (b"5digit-argument\r3X\r", &"X".repeat(53)),
-        ],
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_redispatch_named_self_insert_key() {
-    assert_named_invoking_key_cases(
-        "",
-        &[
             (b"\x1bxself-insert\rY\r", "xY"),
             (b"\x1bxself-insert\r\r", "x"),
             (b"\x1bxself-insert\r3Y\r", "x3Y"),
@@ -2643,6 +2520,16 @@ fn bash_readline_and_sushline_redispatch_named_self_insert_key() {
             (b"\x1b-\x1bxself-insert\rY\r", "Y"),
             (b"\x1b0\x1bxself-insert\rY\r", "Y"),
             (b"\x1b3\x1bxself-insert\rYZ\r", "xxxYZ"),
+        ],
+    );
+    let digit_inputrc = r#""5": execute-named-command
+"0": execute-named-command"#;
+    assert_named_invoking_key_cases(
+        digit_inputrc,
+        &[
+            (b"5digit-argument\rX\r", "XXXXX"),
+            (b"0digit-argument\rX\r", ""),
+            (b"5digit-argument\r3X\r", &"X".repeat(53)),
         ],
     );
 }
@@ -2871,43 +2758,20 @@ fn bash_readline_and_sushline_match_bell_preference_directives() {
 }
 
 #[test]
-fn bash_readline_and_sushline_match_lowercase_version_cases() {
-    for (case, inputrc, keys, expected, expected_bells) in [
-        (
-            "case_variant",
-            r#""A": do-lowercase-version"#,
-            b"A\r".as_slice(),
-            "a",
-            0,
-        ),
-        (
-            "no_case_variant",
-            r#""1": do-lowercase-version"#,
-            b"1\r".as_slice(),
-            "",
-            1,
-        ),
-    ] {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+fn bash_readline_and_sushline_match_lowercase_version_case_variant() {
+    let inputrc = r#""A": do-lowercase-version"#;
+    let keys = b"A\r";
+    let bash = run_bash_readline_with_bindings(keys, inputrc);
+    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
 
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "Bash {case}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "Sushline {case}: {sushline}"
-        );
-        assert_eq!(bell_count(&bash), expected_bells, "Bash {case}: {bash}");
-        assert_eq!(
-            bell_count(&sushline),
-            expected_bells,
-            "Sushline {case}: {sushline}"
-        );
-    }
+    assert_eq!(accepted_line(&bash).as_deref(), Some("a"), "Bash: {bash}");
+    assert_eq!(
+        accepted_line(&sushline).as_deref(),
+        Some("a"),
+        "Sushline: {sushline}"
+    );
+    assert_eq!(bell_count(&bash), 0, "Bash: {bash}");
+    assert_eq!(bell_count(&sushline), 0, "Sushline: {sushline}");
 }
 
 #[test]

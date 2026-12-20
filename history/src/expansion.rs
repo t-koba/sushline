@@ -139,6 +139,15 @@ enum HistoryQuoteMode {
     EachWord,
 }
 
+// The `s` modifier's replacement scope: one occurrence, every occurrence,
+// or one occurrence in each command word.
+#[derive(Clone, Copy)]
+enum HistorySubstitutionMode {
+    First,
+    All,
+    EachWord,
+}
+
 #[derive(Default)]
 struct HistoryModifierStatus {
     print_only: bool,
@@ -1000,39 +1009,23 @@ fn apply_history_modifier(
             (line.to_vec(), idx + 1)
         }
         Some(b's') => {
-            let global = status.global_substitution;
-            status.global_substitution = false;
-            if global {
-                let (line, idx) = apply_substitution_modifier(
-                    line,
-                    input,
-                    idx + 1,
-                    true,
-                    last_substitution,
-                    last_event_search,
-                )?;
-                (line, idx)
+            let mode = if status.global_substitution {
+                HistorySubstitutionMode::All
             } else if status.each_word_substitution {
-                let (line, idx) = apply_substitution_modifier_each_word(
-                    line,
-                    input,
-                    idx + 1,
-                    last_substitution,
-                    last_event_search,
-                    policy,
-                )?;
-                (line, idx)
+                HistorySubstitutionMode::EachWord
             } else {
-                let (line, idx) = apply_substitution_modifier(
-                    line,
-                    input,
-                    idx + 1,
-                    false,
-                    last_substitution,
-                    last_event_search,
-                )?;
-                (line, idx)
-            }
+                HistorySubstitutionMode::First
+            };
+            status.global_substitution = false;
+            apply_substitution_modifier(
+                line,
+                input,
+                idx + 1,
+                mode,
+                last_substitution,
+                last_event_search,
+                policy,
+            )?
         }
         Some(b'&') => {
             let global = status.global_substitution;
@@ -1064,44 +1057,7 @@ fn apply_substitution_modifier(
     line: &[u8],
     input: &[u8],
     mut idx: usize,
-    global: bool,
-    last_substitution: &mut Option<HistorySubstitution>,
-    last_event_search: Option<&[u8]>,
-) -> Result<(Vec<u8>, usize), HistoryExpansionError> {
-    let delimiter = input.get(idx).copied().unwrap_or(b'/');
-    if input.get(idx).is_some() {
-        idx += 1;
-    }
-    let (mut old, next_idx) = read_history_substitution_part(input, idx, delimiter, None);
-    idx = next_idx;
-    if old.is_empty()
-        && let Some((previous_old, _)) = last_substitution.as_ref()
-    {
-        old = previous_old.clone();
-    }
-    if old.is_empty()
-        && let Some(search) = last_event_search
-    {
-        old = search.to_vec();
-    }
-    let (new, next_idx) = read_history_substitution_part(input, idx, delimiter, Some(&old));
-    idx = next_idx;
-    // GNU records the parsed pair before attempting replacement, so a
-    // no-match failure replaces stale memory for later `&`/empty-old.
-    *last_substitution = Some((old.clone(), new.clone()));
-    let replaced = if global {
-        replace_all_checked(line, &old, &new)
-    } else {
-        replace_once_checked(line, &old, &new)
-    }
-    .ok_or(HistoryExpansionError::SubstitutionFailed)?;
-    Ok((replaced, idx))
-}
-
-fn apply_substitution_modifier_each_word(
-    line: &[u8],
-    input: &[u8],
-    mut idx: usize,
+    mode: HistorySubstitutionMode,
     last_substitution: &mut Option<HistorySubstitution>,
     last_event_search: Option<&[u8]>,
     policy: &HistoryExpansionPolicy,
@@ -1127,8 +1083,14 @@ fn apply_substitution_modifier_each_word(
     // GNU records the parsed pair before attempting replacement, so a
     // no-match failure replaces stale memory for later `&`/empty-old.
     *last_substitution = Some((old.clone(), new.clone()));
-    let replaced = replace_each_word_once_checked(line, &old, &new, policy)
-        .ok_or(HistoryExpansionError::SubstitutionFailed)?;
+    let replaced = match mode {
+        HistorySubstitutionMode::First => replace_once_checked(line, &old, &new),
+        HistorySubstitutionMode::All => replace_all_checked(line, &old, &new),
+        HistorySubstitutionMode::EachWord => {
+            replace_each_word_once_checked(line, &old, &new, policy)
+        }
+    }
+    .ok_or(HistoryExpansionError::SubstitutionFailed)?;
     Ok((replaced, idx))
 }
 

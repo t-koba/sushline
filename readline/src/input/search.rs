@@ -561,10 +561,9 @@ where
             // Appending it would poison a matched query and lose the match.
             return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
-        if byte == 0x00 {
-            return self.append_search_query_bytes(state, pending);
-        }
-        if byte == 0x01 {
+        // NUL is ignored and Ctrl-A keeps the stale bytes query-local:
+        // neither joins the query, but the buffered prefix does.
+        if matches!(byte, 0x00 | 0x01) {
             return self.append_search_query_bytes(state, pending);
         }
         if matches!(byte, 0x17 | 0x19) {

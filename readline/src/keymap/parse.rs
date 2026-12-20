@@ -7,6 +7,15 @@ fn push_meta_prefix(out: &mut Vec<u8>, meta_prefix: bool, byte: u8) {
     }
 }
 
+fn push_key(out: &mut Vec<u8>, meta_prefix: bool, pending_meta: &mut bool, byte: u8) {
+    if *pending_meta {
+        push_meta_prefix(out, meta_prefix, byte);
+    } else {
+        out.push(byte);
+    }
+    *pending_meta = false;
+}
+
 pub(super) fn parse_named_keyseq(value: &str, meta_prefix: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut pending_meta = false;
@@ -17,73 +26,22 @@ pub(super) fn parse_named_keyseq(value: &str, meta_prefix: bool) -> Result<Vec<u
                 pending_meta = true;
                 continue;
             }
-            "del" | "rubout" => {
-                if pending_meta {
-                    push_meta_prefix(&mut out, meta_prefix, 0x7f);
-                } else {
-                    out.push(0x7f);
-                }
-                pending_meta = false;
-            }
-            "esc" | "escape" => {
-                if pending_meta {
-                    push_meta_prefix(&mut out, meta_prefix, 0x1b);
-                } else {
-                    out.push(0x1b);
-                }
-                pending_meta = false;
-            }
-            "lfd" | "newline" => {
-                if pending_meta {
-                    push_meta_prefix(&mut out, meta_prefix, b'\n');
-                } else {
-                    out.push(b'\n');
-                }
-                pending_meta = false;
-            }
-            "ret" | "return" => {
-                if pending_meta {
-                    push_meta_prefix(&mut out, meta_prefix, b'\r');
-                } else {
-                    out.push(b'\r');
-                }
-                pending_meta = false;
-            }
-            "space" | "spc" => {
-                if pending_meta {
-                    push_meta_prefix(&mut out, meta_prefix, b' ');
-                } else {
-                    out.push(b' ');
-                }
-                pending_meta = false;
-            }
-            "tab" => {
-                if pending_meta {
-                    push_meta_prefix(&mut out, meta_prefix, b'\t');
-                } else {
-                    out.push(b'\t');
-                }
-                pending_meta = false;
-            }
+            "del" | "rubout" => push_key(&mut out, meta_prefix, &mut pending_meta, 0x7f),
+            "esc" | "escape" => push_key(&mut out, meta_prefix, &mut pending_meta, 0x1b),
+            "lfd" | "newline" => push_key(&mut out, meta_prefix, &mut pending_meta, b'\n'),
+            "ret" | "return" => push_key(&mut out, meta_prefix, &mut pending_meta, b'\r'),
+            "space" | "spc" => push_key(&mut out, meta_prefix, &mut pending_meta, b' '),
+            "tab" => push_key(&mut out, meta_prefix, &mut pending_meta, b'\t'),
             s if s.len() == 1 => {
                 let b = s.as_bytes()[0];
                 if value.to_ascii_lowercase().contains("control-")
                     || value.to_ascii_lowercase().contains("c-")
                 {
                     let byte = control_byte(b)?;
-                    if pending_meta {
-                        push_meta_prefix(&mut out, meta_prefix, byte);
-                    } else {
-                        out.push(byte);
-                    }
+                    push_key(&mut out, meta_prefix, &mut pending_meta, byte);
                 } else {
-                    if pending_meta {
-                        push_meta_prefix(&mut out, meta_prefix, b);
-                    } else {
-                        out.push(b);
-                    }
+                    push_key(&mut out, meta_prefix, &mut pending_meta, b);
                 }
-                pending_meta = false;
             }
             _ => return Err(format!("unknown key name: {value}")),
         }

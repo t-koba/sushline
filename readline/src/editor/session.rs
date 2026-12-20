@@ -1497,6 +1497,12 @@ impl<T: TerminalIo, H: HistoryBackend> Drop for ReadLineSession<'_, T, H> {
 }
 
 impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
+    fn active(&mut self) -> Result<&mut ActiveRead<'a, T, H>, ReadlineError> {
+        self.active
+            .as_mut()
+            .ok_or_else(|| io::Error::other("suspended read has ended").into())
+    }
+
     /// Start a nested host-driven read on the same editor.
     ///
     /// Drop or complete the returned session before resuming the outer read.
@@ -1505,11 +1511,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
         prompt: Prompt,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        let active = self
-            .active
-            .as_mut()
-            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
-        active.cleanup.editor.start_read_line(prompt, hooks)
+        self.active()?.cleanup.editor.start_read_line(prompt, hooks)
     }
 
     /// Start a nested read when the caller has already displayed the prompt.
@@ -1520,11 +1522,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
         prompt: Prompt,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        let active = self
-            .active
-            .as_mut()
-            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
-        active
+        self.active()?
             .cleanup
             .editor
             .start_read_line_already_prompted(prompt, hooks)
@@ -1538,11 +1536,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        let active = self
-            .active
-            .as_mut()
-            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
-        active
+        self.active()?
             .cleanup
             .editor
             .start_read_line_with_byte_count(prompt, byte_count, hooks)
@@ -1556,11 +1550,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
         byte_count: NonZeroUsize,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        let active = self
-            .active
-            .as_mut()
-            .ok_or_else(|| io::Error::other("suspended read has ended"))?;
-        active
+        self.active()?
             .cleanup
             .editor
             .start_read_line_with_exact_byte_count(prompt, byte_count, hooks)

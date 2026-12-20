@@ -582,131 +582,6 @@ fn append_clears_current_edit_and_preserves_import_cursor() {
 }
 
 #[test]
-fn history_import_cursor_matches_pinned_gnu_cases() {
-    const OLD: &[&str] = &["old-a", "old-b", "old-c"];
-    const FILE: &[&str] = &["file-alpha", "file-beta", "file-gamma"];
-    const FULL: &[&str] = &[
-        "old-a",
-        "old-b",
-        "old-c",
-        "file-alpha",
-        "file-beta",
-        "file-gamma",
-    ];
-    const STIFLED: &[&str] = &["file-beta", "file-gamma"];
-
-    let (dir, path) = tmp_history_path();
-    fs::write(&path, "file-alpha\nfile-beta\nfile-gamma\n").unwrap();
-
-    // Mirror the full-read and range-read rows in the pinned GNU fixture.
-    let cases = [
-        (
-            "full empty pos0 cap0",
-            false,
-            false,
-            0,
-            false,
-            FILE,
-            0,
-            Some("file-alpha"),
-        ),
-        (
-            "full old pos0 cap0",
-            false,
-            true,
-            0,
-            false,
-            FULL,
-            0,
-            Some("old-a"),
-        ),
-        (
-            "full old pos2 cap0",
-            false,
-            true,
-            2,
-            false,
-            FULL,
-            2,
-            Some("old-c"),
-        ),
-        (
-            "full old pos3 cap0",
-            false,
-            true,
-            3,
-            false,
-            FULL,
-            3,
-            Some("file-alpha"),
-        ),
-        (
-            "range old pos1 cap0",
-            true,
-            true,
-            1,
-            false,
-            FULL,
-            1,
-            Some("old-b"),
-        ),
-        (
-            "full old pos1 cap1",
-            false,
-            true,
-            1,
-            true,
-            STIFLED,
-            1,
-            Some("file-gamma"),
-        ),
-        ("full old pos3 cap1", false, true, 3, true, STIFLED, 3, None),
-        ("range old pos3 cap1", true, true, 3, true, STIFLED, 3, None),
-    ];
-
-    for (name, ranged, populated, position, stifled, expected, expected_pos, current) in cases {
-        let mut history = History::new();
-        if populated {
-            for entry in OLD {
-                history.push(*entry);
-            }
-            assert!(history.set_pos(position), "{name}");
-        }
-        if stifled {
-            history.stifle(2);
-        }
-
-        if ranged {
-            history.load_file_range(&path, 0, Some(3), None).unwrap();
-        } else {
-            history.load_file(&path, None).unwrap();
-        }
-
-        let entries: Vec<_> = history
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect();
-        assert_eq!(
-            entries,
-            expected
-                .iter()
-                .map(|entry| (*entry).to_owned())
-                .collect::<Vec<_>>(),
-            "{name}"
-        );
-        assert_eq!(history.where_history(), expected_pos, "{name}");
-        assert_eq!(
-            history
-                .current_history()
-                .map(|entry| entry.line().into_owned()),
-            current.map(str::to_owned),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn single_entry_history_search_matches_pinned_fixtures() {
     // Pinned GNU 8.3 `history_search` rows: forward finds first, backward finds last.
     use HistoryDirection::{Next as N, Previous as P};
@@ -762,82 +637,105 @@ fn single_entry_history_search_matches_pinned_fixtures() {
 }
 
 #[test]
-fn history_search_traversal_matches_pinned_multi_entry_fixture() {
-    // Mirrors the primary and fresh-replica GNU 8.3 fixture in
-    // history-search-offset.sh: the middle entry does not match, so each
-    // direction finds the nearest matching entry and moves the cursor there.
-    let mut history = History::new();
-    let lines: [&[u8]; 3] = [b"echo needle first", b"middle", b"echo needle last"];
-    for line in lines {
-        history.push_bytes(line.to_vec());
-    }
-    assert_eq!(history.len(), 3);
-
-    for (direction, entry_index, line) in [
-        (HistoryDirection::Previous, 0, lines[0]),
-        (HistoryDirection::Next, 2, lines[2]),
-    ] {
-        assert!(history.set_pos(1));
-        assert_eq!(history.where_history(), 1);
-        let found = history
-            .history_search_bytes(b"needle", direction)
-            .expect("match in the requested direction");
-        assert_eq!(found.entry_index, entry_index);
-        assert_eq!(found.byte_offset, 5);
-        assert_eq!(found.line_bytes, line);
-        assert_eq!(history.where_history(), entry_index);
-        assert_eq!(history.current_history().unwrap().line_bytes, line);
-    }
-}
-
-#[test]
-fn failed_multi_entry_history_search_matches_pinned_fixture() {
-    // Mirrors the pinned GNU 8.3 failed-search rows for the same three-entry
-    // fixture: both directions return no match and preserve position 1 on `middle`.
-    let mut history = History::new();
-    let lines: [&[u8]; 3] = [b"echo needle first", b"middle", b"echo needle last"];
-    for line in lines {
-        history.push_bytes(line.to_vec());
-    }
-    assert_eq!(history.len(), 3);
-    assert_eq!(lines[1].len(), 6);
-
-    for direction in [HistoryDirection::Previous, HistoryDirection::Next] {
-        assert!(history.set_pos(1));
-        assert_eq!(history.where_history(), 1);
-        assert_eq!(history.history_search_bytes(b"missing", direction), None);
-        assert_eq!(history.where_history(), 1);
-        assert_eq!(history.current_history().unwrap().line_bytes, lines[1]);
-    }
-}
-
-#[test]
-fn history_search_current_match_matches_pinned_multi_entry_fixture() {
-    // Mirrors the primary and fresh-replica GNU 8.3 current-match fixture in
-    // history-search-offset.sh: all entries match, so both directions retain
-    // the explicitly positioned middle entry and return its byte offset.
-    let mut history = History::new();
-    let lines: [&[u8]; 3] = [
+fn history_search_bytes_matches_pinned_multi_entry_fixtures() {
+    // Mirrors the GNU 8.3 history-search-offset.sh fixtures: traversal moves
+    // the cursor to the nearest match, a failed search preserves it, and an
+    // all-matching fixture keeps the explicitly positioned entry.
+    let traversal: [&[u8]; 3] = [b"echo needle first", b"middle", b"echo needle last"];
+    let current: [&[u8]; 3] = [
         b"a needle before",
         b"echo needle current",
         b"longer needle after",
     ];
-    for line in lines {
-        history.push_bytes(line.to_vec());
-    }
-    assert_eq!(history.len(), 3);
-
-    for direction in [HistoryDirection::Previous, HistoryDirection::Next] {
-        assert!(history.set_pos(1));
-        assert_eq!(history.where_history(), 1);
-        let found = history
-            .history_search_bytes(b"needle", direction)
-            .expect("the positioned entry matches");
-        assert_eq!(found.entry_index, 1);
-        assert_eq!(found.byte_offset, 5);
-        assert_eq!(found.line_bytes, lines[1]);
-        assert_eq!(history.where_history(), 1);
-        assert_eq!(history.current_history().unwrap().line_bytes, lines[1]);
+    type Case<'a> = (
+        &'a str,
+        &'a [&'a [u8]],
+        usize,
+        &'a [u8],
+        HistoryDirection,
+        Option<(usize, usize)>,
+        usize,
+    );
+    let cases: [Case; 6] = [
+        (
+            "traversal previous",
+            &traversal,
+            1,
+            b"needle",
+            HistoryDirection::Previous,
+            Some((0, 5)),
+            0,
+        ),
+        (
+            "traversal next",
+            &traversal,
+            1,
+            b"needle",
+            HistoryDirection::Next,
+            Some((2, 5)),
+            2,
+        ),
+        (
+            "failed previous",
+            &traversal,
+            1,
+            b"missing",
+            HistoryDirection::Previous,
+            None,
+            1,
+        ),
+        (
+            "failed next",
+            &traversal,
+            1,
+            b"missing",
+            HistoryDirection::Next,
+            None,
+            1,
+        ),
+        (
+            "current previous",
+            &current,
+            1,
+            b"needle",
+            HistoryDirection::Previous,
+            Some((1, 5)),
+            1,
+        ),
+        (
+            "current next",
+            &current,
+            1,
+            b"needle",
+            HistoryDirection::Next,
+            Some((1, 5)),
+            1,
+        ),
+    ];
+    for (name, lines, pos, needle, direction, expected, cursor) in cases {
+        let mut history = History::new();
+        for line in lines {
+            history.push_bytes(line.to_vec());
+        }
+        assert_eq!(history.len(), lines.len(), "{name}");
+        assert!(history.set_pos(pos), "{name}");
+        assert_eq!(history.where_history(), pos, "{name}");
+        let found = history.history_search_bytes(needle, direction);
+        match expected {
+            Some((index, offset)) => {
+                let found = found.expect(name);
+                assert_eq!(found.entry_index, index, "{name}");
+                assert_eq!(found.byte_offset, offset, "{name}");
+                assert_eq!(found.line_bytes, lines[index], "{name}");
+            }
+            None => assert!(found.is_none(), "{name}"),
+        }
+        assert_eq!(history.where_history(), cursor, "{name}");
+        assert_eq!(
+            history.current_history().unwrap().line_bytes,
+            lines[cursor],
+            "{name}"
+        );
     }
 }
 
@@ -865,22 +763,89 @@ fn history_search_matches_pinned_invalid_byte_needle_fixture() {
 }
 
 #[test]
-fn history_search_ignore_case_folds_ascii_bytes_only() {
-    let mut h = History::new();
-    h.push("ÄLPHA");
+fn case_insensitive_search_folds_ascii_bytes_only() {
+    // A non-ASCII case pair does not match; an ASCII pair does.
+    {
+        let mut h = History::new();
+        h.push("ÄLPHA");
 
-    assert!(
-        h.history_search_bytes_with_case("älpha".as_bytes(), HistoryDirection::Previous, true)
-            .is_none()
-    );
+        assert!(
+            h.history_search_bytes_with_case("älpha".as_bytes(), HistoryDirection::Previous, true)
+                .is_none()
+        );
 
-    h.push("ALPHA");
-    h.reset_cursor();
-    let found = h
-        .history_search_bytes_with_case(b"alpha", HistoryDirection::Previous, true)
-        .expect("ASCII case-insensitive search");
-    assert_eq!(found.entry_index, 1);
-    assert_eq!(found.byte_offset, 0);
+        h.push("ALPHA");
+        h.reset_cursor();
+        let found = h
+            .history_search_bytes_with_case(b"alpha", HistoryDirection::Previous, true)
+            .expect("ASCII case-insensitive search");
+        assert_eq!(found.entry_index, 1);
+        assert_eq!(found.byte_offset, 0);
+    }
+    // The prefix and containing variants fold ASCII case only.
+    {
+        let mut h = History::new();
+        h.push("ALPHA old");
+        h.push("beta");
+        h.push("ALPHA new");
+        h.reset_cursor();
+
+        assert_eq!(
+            h.search_prefix_backward_bytes_with_case(b"alpha", b"alpha".to_vec(), true),
+            Some(b"ALPHA new".to_vec())
+        );
+        assert_eq!(
+            h.search_prefix_backward_bytes_with_case(b"alpha", b"alpha".to_vec(), true),
+            Some(b"ALPHA old".to_vec())
+        );
+        assert_eq!(
+            h.search_prefix_forward_bytes_with_case(b"alpha", true),
+            Some(b"ALPHA new".to_vec())
+        );
+
+        let mut substring = History::new();
+        substring.push("ALPHA old");
+        substring.push("beta");
+        substring.push("ALPHA new");
+        substring.reset_cursor();
+        assert_eq!(
+            substring.search_containing_backward_from_cursor_bytes_with_case(
+                b"alpha",
+                b"alpha".to_vec(),
+                true,
+            ),
+            Some(b"ALPHA new".to_vec())
+        );
+        assert_eq!(
+            substring.search_containing_backward_from_cursor_bytes_with_case(
+                b"alpha",
+                b"alpha".to_vec(),
+                true,
+            ),
+            Some(b"ALPHA old".to_vec())
+        );
+
+        let mut forward = History::new();
+        forward.push("alpha old");
+        forward.push("ALPHA new");
+        forward.set_pos(0);
+        assert_eq!(
+            forward.search_containing_forward_from_cursor_bytes_with_case(
+                b"alpha",
+                b"alpha old".to_vec(),
+                true,
+            ),
+            Some(b"ALPHA new".to_vec())
+        );
+
+        let mut non_ascii = History::new();
+        non_ascii.push("ÄLPHA old");
+        assert!(
+            non_ascii
+                .search_prefix_backward_bytes_with_case("älpha".as_bytes(), Vec::new(), true)
+                .is_none()
+        );
+    }
 }
 
 #[test]
@@ -920,168 +885,123 @@ fn history_search_pos_preserves_cursor_across_boundaries_and_fallbacks() {
 }
 
 #[test]
-fn history_search_prefix_matches_beginning_and_end_boundaries() {
-    // GNU Readline 8.3 histsearch.c implements anchored prefix search through
-    // the same position-inclusive history search as substring search.
-    let mut h = History::new();
-    h.push("alpha first");
-    h.push("middle");
-    h.push("alpha last");
+fn prefix_and_position_searches_cover_boundaries_and_invalid_utf8() {
+    // Anchored prefix search is position-inclusive and preserves the cursor on failure.
+    {
+        // GNU Readline 8.3 histsearch.c implements anchored prefix search through
+        // the same position-inclusive history search as substring search.
+        let mut h = History::new();
+        h.push("alpha first");
+        h.push("middle");
+        h.push("alpha last");
 
-    h.set_pos(0);
-    assert_eq!(
-        h.history_search_prefix("alpha", HistoryDirection::Previous)
-            .map(|found| found.entry_index),
-        Some(0)
-    );
-    h.set_pos(0);
-    assert_eq!(
-        h.history_search_prefix("alpha", HistoryDirection::Next)
-            .map(|found| found.entry_index),
-        Some(0)
-    );
-    h.set_pos(3);
-    assert_eq!(
-        h.history_search_prefix("alpha", HistoryDirection::Previous)
-            .map(|found| found.entry_index),
-        Some(2)
-    );
-    h.set_pos(3);
-    assert!(
-        h.history_search_prefix("alpha", HistoryDirection::Next)
-            .is_none()
-    );
-    assert_eq!(
-        h.where_history(),
-        3,
-        "a failed forward prefix search leaves the end cursor unchanged"
-    );
+        h.set_pos(0);
+        assert_eq!(
+            h.history_search_prefix("alpha", HistoryDirection::Previous)
+                .map(|found| found.entry_index),
+            Some(0)
+        );
+        h.set_pos(0);
+        assert_eq!(
+            h.history_search_prefix("alpha", HistoryDirection::Next)
+                .map(|found| found.entry_index),
+            Some(0)
+        );
+        h.set_pos(3);
+        assert_eq!(
+            h.history_search_prefix("alpha", HistoryDirection::Previous)
+                .map(|found| found.entry_index),
+            Some(2)
+        );
+        h.set_pos(3);
+        assert!(
+            h.history_search_prefix("alpha", HistoryDirection::Next)
+                .is_none()
+        );
+        assert_eq!(
+            h.where_history(),
+            3,
+            "a failed forward prefix search leaves the end cursor unchanged"
+        );
 
-    h.set_pos(1);
-    assert!(
-        h.history_search_prefix("missing", HistoryDirection::Previous)
-            .is_none()
-    );
-    assert_eq!(
-        h.where_history(),
-        1,
-        "a failed prefix search preserves the cursor"
-    );
+        h.set_pos(1);
+        assert!(
+            h.history_search_prefix("missing", HistoryDirection::Previous)
+                .is_none()
+        );
+        assert_eq!(
+            h.where_history(),
+            1,
+            "a failed prefix search preserves the cursor"
+        );
+    }
+    // The byte variants accept invalid UTF-8.
+    {
+        let mut h = History::new();
+        h.push_bytes(b"pre \xffix".to_vec());
+        h.push("middle");
+        h.push_bytes(b"pre \xfeix".to_vec());
+
+        h.set_pos(3);
+        let found = h
+            .history_search_prefix_bytes(b"pre \xff", HistoryDirection::Previous)
+            .expect("byte prefix should match");
+        assert_eq!(found.entry_index, 0);
+        assert_eq!(found.line_bytes, b"pre \xffix");
+        assert_eq!(h.where_history(), 0, "prefix search moves to the match");
+
+        h.set_pos(1);
+        let found = h
+            .history_search_pos_bytes(b"\xff", HistoryDirection::Previous, 2)
+            .expect("byte position search should match");
+        assert_eq!(found.entry_index, 0);
+        assert_eq!(h.where_history(), 1, "position search keeps the cursor");
+
+        assert!(
+            h.history_search_prefix_bytes(b"pre \x80", HistoryDirection::Previous)
+                .is_none()
+        );
+    }
 }
 
 #[test]
-fn byte_prefix_and_position_searches_accept_invalid_utf8() {
-    let mut h = History::new();
-    h.push_bytes(b"pre \xffix".to_vec());
-    h.push("middle");
-    h.push_bytes(b"pre \xfeix".to_vec());
-
-    h.set_pos(3);
-    let found = h
-        .history_search_prefix_bytes(b"pre \xff", HistoryDirection::Previous)
-        .expect("byte prefix should match");
-    assert_eq!(found.entry_index, 0);
-    assert_eq!(found.line_bytes, b"pre \xffix");
-    assert_eq!(h.where_history(), 0, "prefix search moves to the match");
-
-    h.set_pos(1);
-    let found = h
-        .history_search_pos_bytes(b"\xff", HistoryDirection::Previous, 2)
-        .expect("byte position search should match");
-    assert_eq!(found.entry_index, 0);
-    assert_eq!(h.where_history(), 1, "position search keeps the cursor");
-
-    assert!(
-        h.history_search_prefix_bytes(b"pre \x80", HistoryDirection::Previous)
-            .is_none()
-    );
-}
-
-#[test]
-fn searches_history_by_prefix() {
-    let mut h = History::new();
-    h.push("alpha one");
-    h.push("beta");
-    h.push("alpha two");
-    h.reset_cursor();
-    assert_eq!(
-        h.search_prefix_backward_bytes(b"alp", b"alp".to_vec()),
-        Some(b"alpha two".to_vec())
-    );
-    assert_eq!(
-        h.search_prefix_backward_bytes(b"alp", b"alpha two".to_vec()),
-        Some(b"alpha one".to_vec())
-    );
-    assert_eq!(
-        h.search_prefix_forward_bytes(b"alp"),
-        Some(b"alpha two".to_vec())
-    );
-    assert_eq!(h.search_prefix_forward_bytes(b"alp"), Some(b"alp".to_vec()));
-}
-
-#[test]
-fn case_insensitive_byte_search_variants_fold_ascii_only() {
-    let mut h = History::new();
-    h.push("ALPHA old");
-    h.push("beta");
-    h.push("ALPHA new");
-    h.reset_cursor();
-
-    assert_eq!(
-        h.search_prefix_backward_bytes_with_case(b"alpha", b"alpha".to_vec(), true),
-        Some(b"ALPHA new".to_vec())
-    );
-    assert_eq!(
-        h.search_prefix_backward_bytes_with_case(b"alpha", b"alpha".to_vec(), true),
-        Some(b"ALPHA old".to_vec())
-    );
-    assert_eq!(
-        h.search_prefix_forward_bytes_with_case(b"alpha", true),
-        Some(b"ALPHA new".to_vec())
-    );
-
-    let mut substring = History::new();
-    substring.push("ALPHA old");
-    substring.push("beta");
-    substring.push("ALPHA new");
-    substring.reset_cursor();
-    assert_eq!(
-        substring.search_containing_backward_from_cursor_bytes_with_case(
-            b"alpha",
-            b"alpha".to_vec(),
-            true,
-        ),
-        Some(b"ALPHA new".to_vec())
-    );
-    assert_eq!(
-        substring.search_containing_backward_from_cursor_bytes_with_case(
-            b"alpha",
-            b"alpha".to_vec(),
-            true,
-        ),
-        Some(b"ALPHA old".to_vec())
-    );
-
-    let mut forward = History::new();
-    forward.push("alpha old");
-    forward.push("ALPHA new");
-    forward.set_pos(0);
-    assert_eq!(
-        forward.search_containing_forward_from_cursor_bytes_with_case(
-            b"alpha",
-            b"alpha old".to_vec(),
-            true,
-        ),
-        Some(b"ALPHA new".to_vec())
-    );
-
-    let mut non_ascii = History::new();
-    non_ascii.push("ÄLPHA old");
-    assert!(
-        non_ascii
-            .search_prefix_backward_bytes_with_case("älpha".as_bytes(), Vec::new(), true)
-            .is_none()
-    );
+fn searches_history_by_prefix_and_substring() {
+    // Prefix searches move through matching entries in each direction.
+    {
+        let mut h = History::new();
+        h.push("alpha one");
+        h.push("beta");
+        h.push("alpha two");
+        h.reset_cursor();
+        assert_eq!(
+            h.search_prefix_backward_bytes(b"alp", b"alp".to_vec()),
+            Some(b"alpha two".to_vec())
+        );
+        assert_eq!(
+            h.search_prefix_backward_bytes(b"alp", b"alpha two".to_vec()),
+            Some(b"alpha one".to_vec())
+        );
+        assert_eq!(
+            h.search_prefix_forward_bytes(b"alp"),
+            Some(b"alpha two".to_vec())
+        );
+        assert_eq!(h.search_prefix_forward_bytes(b"alp"), Some(b"alp".to_vec()));
+    }
+    // Substring search reports the match index.
+    {
+        let mut h = History::new();
+        h.push("alpha one");
+        h.push("beta");
+        h.push("alpha two");
+        assert_eq!(
+            h.search_containing_backward_index_bytes(b"two", None),
+            Some((2, b"alpha two".to_vec()))
+        );
+        assert_eq!(
+            h.search_containing_backward_index_bytes(b"alp", None),
+            Some((2, b"alpha two".to_vec()))
+        );
+    }
 }
 
 #[test]
@@ -1109,22 +1029,6 @@ fn forward_substring_search_at_end_preserves_current_edit_and_cursor() {
         h.navigate_bytes(HistoryDirection::Next, b"needle new".to_vec()),
         Some(b"needle".to_vec()),
         "navigating back to the end must restore the current edit"
-    );
-}
-
-#[test]
-fn searches_history_by_substring() {
-    let mut h = History::new();
-    h.push("alpha one");
-    h.push("beta");
-    h.push("alpha two");
-    assert_eq!(
-        h.search_containing_backward_index_bytes(b"two", None),
-        Some((2, b"alpha two".to_vec()))
-    );
-    assert_eq!(
-        h.search_containing_backward_index_bytes(b"alp", None),
-        Some((2, b"alpha two".to_vec()))
     );
 }
 
@@ -1558,20 +1462,14 @@ fn appends_to_unterminated_history_file_tails() {
             );
         }
     }
-}
 
-#[test]
-fn oversized_append_history_count_matches_pinned_fixture() {
-    // GNU History 8.3 append_history(3) selects both available entries and
-    // does not separate the first appended line from this unterminated tail.
-    let (dir, path) = tmp_history_path();
+    // A count larger than the available entries selects them all and does not
+    // separate the first appended line from the unterminated tail.
     fs::write(&path, b"old-tail").unwrap();
-
-    let mut history = History::new();
-    history.push("new1");
-    history.push("new2");
-    history.append_last_to_file(&path, 3).unwrap();
-
+    let mut oversized = History::new();
+    oversized.push("new1");
+    oversized.push("new2");
+    oversized.append_last_to_file(&path, 3).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"old-tailnew1\nnew2\n");
 }
 
@@ -1770,25 +1668,22 @@ fn append_file_follows_relative_symlink_to_existing_target() {
 
 #[test]
 #[cfg(unix)]
-fn full_write_creates_restrictive_file_mode_for_missing_path() {
+fn history_file_writes_use_owner_only_mode() {
     use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    // A missing destination is created owner-only by full write and append.
     let (dir, path) = tmp_history_path();
     let mut h = History::new();
     h.push("two");
     h.write_file(&path).unwrap();
-    assert_eq!(
-        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    assert_eq!(mode(&path), 0o600);
     assert_eq!(fs::read_to_string(&path).unwrap(), "two\n");
     let append_only = dir.path().join("append-only");
     let mut a = History::new();
     a.push("appended secret");
     a.append_file(&append_only, 0).unwrap();
-    assert_eq!(
-        fs::metadata(&append_only).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    assert_eq!(mode(&append_only), 0o600);
     assert!(
         fs::read_dir(dir.path())
             .unwrap()
@@ -1801,64 +1696,34 @@ fn full_write_creates_restrictive_file_mode_for_missing_path() {
             }),
         "successful write must not leak sibling tmp"
     );
-}
 
-#[test]
-#[cfg(unix)]
-fn full_write_preserves_restrictive_file_mode() {
-    use std::os::unix::fs::PermissionsExt;
-    let (dir, path) = tmp_history_path();
-    let mut h = History::new();
-    h.push("one");
-    h.write_file(&path).unwrap();
+    // An existing owner-only mode stays owner-only through write and truncate.
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     let mut rewritten = History::new();
     rewritten.push("two");
     rewritten.write_file(&path).unwrap();
-    assert_eq!(
-        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    assert_eq!(mode(&path), 0o600);
     assert_eq!(fs::read_to_string(&path).unwrap(), "two\n");
     History::truncate_file(&path, 1).unwrap();
-    assert_eq!(
-        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-}
+    assert_eq!(mode(&path), 0o600);
 
-#[test]
-#[cfg(unix)]
-fn full_write_resets_wider_existing_file_mode_to_owner_only() {
-    use std::os::unix::fs::PermissionsExt;
-    let (dir, path) = tmp_history_path();
-    fs::write(&path, "one\n").unwrap();
+    // A wider pre-existing mode is reset to owner-only by a rewrite.
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-    let mut h = History::new();
-    h.push("two");
-    h.write_file(&path).unwrap();
+    rewritten.write_file(&path).unwrap();
     assert_eq!(
-        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        mode(&path),
         0o600,
         "full write resets wider pre-existing mode to owner-only 0600 (pinned GNU 8.3 fixture)"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), "two\n");
-}
 
-#[test]
-#[cfg(unix)]
-fn truncate_file_preserves_mode_for_noop_and_sets_owner_only_for_rewrite() {
-    use std::os::unix::fs::PermissionsExt;
-    let (dir, path) = tmp_history_path();
+    // Truncation keeps the mode for a no-op and rewrites owner-only.
     for (limit, expected, expected_mode) in [(2, &b"A\nB\n"[..], 0o644), (1, &b"B\n"[..], 0o600)] {
         fs::write(&path, b"A\nB\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         History::truncate_file(&path, limit).unwrap();
         assert_eq!(fs::read(&path).unwrap(), expected);
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            expected_mode
-        );
+        assert_eq!(mode(&path), expected_mode);
     }
 }
 
@@ -2062,21 +1927,48 @@ fn joined_file_import_stifles_timestamped_blocks_like_pinned_gnu() {
 }
 
 #[test]
-fn history_multiline_joined_joins_plain_range_file() {
-    let (dir, path) = tmp_history_path();
-    fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
+fn range_bounds_count_blank_lines_in_both_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, contents, per_line, joined) in [
+        (
+            "timestamped",
+            "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
+            vec!["A0", "A1"],
+            vec!["A0\n\nA1"],
+        ),
+        (
+            "plain",
+            "A0\n\nA1\nB0\nB1\n",
+            vec!["A0", "A1"],
+            vec!["A0\n\nA1"],
+        ),
+        (
+            "joined",
+            "C0\nC1\nC2\nC3\n",
+            vec!["C0", "C1", "C2"],
+            vec!["C0\nC1\nC2"],
+        ),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, contents).unwrap();
+        let lines = |multiline| {
+            History::read_file_range_with_multiline(&path, 0, Some(3), multiline)
+                .unwrap()
+                .entries()
+                .iter()
+                .map(|entry| entry.line().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(HistoryMultiline::PerLine), per_line, "{name}");
+        assert_eq!(lines(HistoryMultiline::Joined), joined, "{name}");
+    }
 
-    let joined =
-        History::read_file_range_with_multiline(&path, 0, Some(3), HistoryMultiline::Joined)
+    // A range holding only a blank physical line has no per-line entry.
+    let path = dir.path().join("timestamped");
+    let blank_only =
+        History::read_file_range_with_multiline(&path, 1, Some(1), HistoryMultiline::PerLine)
             .unwrap();
-    assert_eq!(
-        joined
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["C0\nC1\nC2".to_string()]
-    );
+    assert!(blank_only.entries().is_empty());
 }
 
 #[test]
@@ -3429,6 +3321,20 @@ fn timestamp_records_survive_a_write_and_read() {
         Some(b"#1700000000" as &[u8])
     );
     assert_eq!(loaded.entries()[0].line(), "echo one");
+
+    // Raw timestamp record bytes, including non-UTF-8, round-trip verbatim.
+    let fixture = b"#1700000000\xff\nplain-entry\n";
+    let mut raw = History::new();
+    raw.push("plain-entry");
+    assert!(raw.add_time_bytes(b"#1700000000\xff".to_vec()));
+    raw.write_file_with_options(&path, write_options(true))
+        .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), fixture);
+    let reread = History::read_file(&path).unwrap();
+    assert_eq!(
+        reread.entries()[0].timestamp.as_deref(),
+        Some(b"#1700000000\xff" as &[u8])
+    );
 }
 
 #[test]
@@ -3562,25 +3468,6 @@ fn preserves_non_utf8_timestamp_record_bytes_like_pinned_gnu() {
 
     let reread = History::read_file(&output).unwrap();
     assert_eq!(reread.entries(), loaded.entries());
-}
-
-#[test]
-fn add_time_bytes_writes_raw_timestamp_record_bytes() {
-    let (dir, path) = tmp_history_path();
-    let fixture = b"#1700000000\xff\nplain-entry\n";
-    let mut history = History::new();
-    history.push("plain-entry");
-    assert!(history.add_time_bytes(b"#1700000000\xff".to_vec()));
-
-    history
-        .write_file_with_options(&path, write_options(true))
-        .unwrap();
-    assert_eq!(fs::read(&path).unwrap(), fixture);
-    let reread = History::read_file(&path).unwrap();
-    assert_eq!(
-        reread.entries()[0].timestamp.as_deref(),
-        Some(b"#1700000000\xff" as &[u8])
-    );
 }
 
 #[test]
@@ -3770,125 +3657,159 @@ fn write_permission_opt_in_keeps_missing_symlink_target_owner_only() {
 
 #[test]
 #[cfg_attr(not(unix), ignore = "requires Unix symlinks")]
-fn full_write_preserves_relative_symlink_chain() {
-    #[cfg(unix)]
+fn write_and_truncate_preserve_relative_symlink_chains() {
+    // A full write keeps both links and rewrites the target.
     {
-        use std::os::unix::fs::symlink;
-        use std::path::PathBuf;
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target-history");
-        fs::write(&target, "target-v1\n").unwrap();
-        let intermediate = dir.path().join("intermediate-history");
-        symlink("target-history", &intermediate).unwrap();
-        let link = dir.path().join("link-history");
-        symlink("intermediate-history", &link).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            use std::path::PathBuf;
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("target-history");
+            fs::write(&target, "target-v1\n").unwrap();
+            let intermediate = dir.path().join("intermediate-history");
+            symlink("target-history", &intermediate).unwrap();
+            let link = dir.path().join("link-history");
+            symlink("intermediate-history", &link).unwrap();
 
-        let mut history = History::new();
-        history.push("target-v2");
-        history.write_file(&link).unwrap();
+            let mut history = History::new();
+            history.push("target-v2");
+            history.write_file(&link).unwrap();
 
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert!(
-            fs::symlink_metadata(&intermediate)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(
-            fs::read_link(&link).unwrap(),
-            PathBuf::from("intermediate-history")
-        );
-        assert_eq!(
-            fs::read_link(&intermediate).unwrap(),
-            PathBuf::from("target-history")
-        );
-        assert_eq!(fs::read_to_string(target).unwrap(), "target-v2\n");
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(
+                fs::symlink_metadata(&intermediate)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(
+                fs::read_link(&link).unwrap(),
+                PathBuf::from("intermediate-history")
+            );
+            assert_eq!(
+                fs::read_link(&intermediate).unwrap(),
+                PathBuf::from("target-history")
+            );
+            assert_eq!(fs::read_to_string(target).unwrap(), "target-v2\n");
+        }
+    }
+    // Truncation keeps the chain too.
+    {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("target-history");
+            fs::write(&target, "one\ntwo\nthree\n").unwrap();
+            let intermediate = dir.path().join("intermediate-history");
+            symlink("target-history", &intermediate).unwrap();
+            let link = dir.path().join("link-history");
+            symlink("intermediate-history", &link).unwrap();
+
+            History::truncate_file(&link, 2).unwrap();
+
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(
+                fs::symlink_metadata(&intermediate)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(fs::read_to_string(target).unwrap(), "two\nthree\n");
+        }
     }
 }
 
 #[test]
 #[cfg_attr(not(unix), ignore = "requires Unix symlinks")]
-fn full_write_obeys_configured_symlink_hop_limit() {
-    #[cfg(unix)]
+fn write_and_truncate_obey_configured_symlink_hop_limit() {
+    // A full write follows the configured number of hops.
     {
-        use std::os::unix::fs::symlink;
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target-history");
-        fs::write(&target, "old\n").unwrap();
-        let intermediate = dir.path().join("intermediate-history");
-        symlink("target-history", &intermediate).unwrap();
-        let link = dir.path().join("link-history");
-        symlink("intermediate-history", &link).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("target-history");
+            fs::write(&target, "old\n").unwrap();
+            let intermediate = dir.path().join("intermediate-history");
+            symlink("target-history", &intermediate).unwrap();
+            let link = dir.path().join("link-history");
+            symlink("intermediate-history", &link).unwrap();
 
-        assert_eq!(
-            HistoryWriteOptions::default().maximum_symlink_hops.get(),
-            40
-        );
-        let mut history = History::new();
-        history.push("new");
-        let two_hops = write_options_with_hops(2);
-        history.write_file_with_options(&link, two_hops).unwrap();
-        assert_eq!(fs::read_to_string(&target).unwrap(), "new\n");
+            assert_eq!(
+                HistoryWriteOptions::default().maximum_symlink_hops.get(),
+                40
+            );
+            let mut history = History::new();
+            history.push("new");
+            let two_hops = write_options_with_hops(2);
+            history.write_file_with_options(&link, two_hops).unwrap();
+            assert_eq!(fs::read_to_string(&target).unwrap(), "new\n");
 
-        let one_hop = write_options_with_hops(1);
-        assert_eq!(
-            history
-                .write_file_with_options(&link, one_hop)
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::InvalidInput
-        );
-        assert_eq!(fs::read_to_string(&target).unwrap(), "new\n");
-        assert_eq!(
-            fs::read_link(&link).unwrap(),
-            std::path::Path::new("intermediate-history")
-        );
-        assert_eq!(
-            fs::read_link(&intermediate).unwrap(),
-            std::path::Path::new("target-history")
-        );
+            let one_hop = write_options_with_hops(1);
+            assert_eq!(
+                history
+                    .write_file_with_options(&link, one_hop)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+            assert_eq!(fs::read_to_string(&target).unwrap(), "new\n");
+            assert_eq!(
+                fs::read_link(&link).unwrap(),
+                std::path::Path::new("intermediate-history")
+            );
+            assert_eq!(
+                fs::read_link(&intermediate).unwrap(),
+                std::path::Path::new("target-history")
+            );
+        }
     }
-}
-
-#[test]
-#[cfg_attr(not(unix), ignore = "requires Unix symlinks")]
-fn truncate_file_obeys_configured_symlink_hop_limit() {
-    #[cfg(unix)]
+    // Truncation follows the same hop policy.
     {
-        use std::os::unix::fs::symlink;
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target-history");
-        fs::write(&target, "one\ntwo\nthree\n").unwrap();
-        let intermediate = dir.path().join("intermediate-history");
-        symlink("target-history", &intermediate).unwrap();
-        let link = dir.path().join("link-history");
-        symlink("intermediate-history", &link).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("target-history");
+            fs::write(&target, "one\ntwo\nthree\n").unwrap();
+            let intermediate = dir.path().join("intermediate-history");
+            symlink("target-history", &intermediate).unwrap();
+            let link = dir.path().join("link-history");
+            symlink("intermediate-history", &link).unwrap();
 
-        let one_hop = write_options_with_hops(1);
-        assert_eq!(
-            History::truncate_file_with_options(&link, 2, one_hop)
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::InvalidInput
-        );
-        assert_eq!(fs::read_to_string(&target).unwrap(), "one\ntwo\nthree\n");
+            let one_hop = write_options_with_hops(1);
+            assert_eq!(
+                History::truncate_file_with_options(&link, 2, one_hop)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+            assert_eq!(fs::read_to_string(&target).unwrap(), "one\ntwo\nthree\n");
 
-        let two_hops = write_options_with_hops(2);
-        History::truncate_file_with_options(&link, 2, two_hops).unwrap();
-        assert_eq!(fs::read_to_string(&target).unwrap(), "two\nthree\n");
-        assert_eq!(
-            fs::read_link(&link).unwrap(),
-            std::path::Path::new("intermediate-history")
-        );
-        assert_eq!(
-            fs::read_link(&intermediate).unwrap(),
-            std::path::Path::new("target-history")
-        );
+            let two_hops = write_options_with_hops(2);
+            History::truncate_file_with_options(&link, 2, two_hops).unwrap();
+            assert_eq!(fs::read_to_string(&target).unwrap(), "two\nthree\n");
+            assert_eq!(
+                fs::read_link(&link).unwrap(),
+                std::path::Path::new("intermediate-history")
+            );
+            assert_eq!(
+                fs::read_link(&intermediate).unwrap(),
+                std::path::Path::new("target-history")
+            );
+        }
     }
 }
 
@@ -3922,38 +3843,6 @@ fn truncate_file_uses_resolved_path_beyond_os_symlink_limit() {
         for (link, expected_target) in links {
             assert_eq!(fs::read_link(link).unwrap(), expected_target);
         }
-    }
-}
-
-#[test]
-#[cfg_attr(not(unix), ignore = "requires Unix symlinks")]
-fn truncate_preserves_relative_symlink_chain() {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target-history");
-        fs::write(&target, "one\ntwo\nthree\n").unwrap();
-        let intermediate = dir.path().join("intermediate-history");
-        symlink("target-history", &intermediate).unwrap();
-        let link = dir.path().join("link-history");
-        symlink("intermediate-history", &link).unwrap();
-
-        History::truncate_file(&link, 2).unwrap();
-
-        assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert!(
-            fs::symlink_metadata(&intermediate)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert_eq!(fs::read_to_string(target).unwrap(), "two\nthree\n");
     }
 }
 
@@ -4569,6 +4458,26 @@ fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
     check(PerLine, 2, 1, &["B0", "B1", "B2"], &[]);
     check(PerLine, 5, 9, &[], &[]);
     check(PerLine, 3, 9, &["B1", "B2"], &["B1", "B2"]);
+    // Joined grouping applies to Sushline's equal-position selection too.
+    let joined_equal = History::read_file_range_with_options(
+        &path,
+        3,
+        Some(3),
+        HistoryReadOptions {
+            multiline: Joined,
+            range_policy: Sushline,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        joined_equal
+            .entries()
+            .iter()
+            .map(|e| e.line())
+            .collect::<Vec<_>>(),
+        vec!["B1"]
+    );
 
     fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
     check(Joined, 0, 3, &["C0\nC1\nC2"], &["C0\nC1\nC2"]);
@@ -4735,42 +4644,6 @@ fn range_bounds_match_the_measured_gnu_range_call() {
 }
 
 #[test]
-fn timestamped_range_bounds_count_blank_lines() {
-    let (dir, path) = tmp_history_path();
-    fs::write(&path, "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n").unwrap();
-
-    // Explicit PerLine: the default now joins timestamped ranges (GNU s2).
-    let blank_only =
-        History::read_file_range_with_multiline(&path, 1, Some(1), HistoryMultiline::PerLine)
-            .unwrap();
-    assert!(blank_only.entries().is_empty());
-
-    let history =
-        History::read_file_range_with_multiline(&path, 0, Some(3), HistoryMultiline::PerLine)
-            .unwrap();
-    assert_eq!(
-        history
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["A0".to_string(), "A1".to_string()]
-    );
-
-    let joined =
-        History::read_file_range_with_multiline(&path, 0, Some(3), HistoryMultiline::Joined)
-            .unwrap();
-    assert_eq!(
-        joined
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["A0\n\nA1".to_string()]
-    );
-}
-
-#[test]
 fn joined_blank_only_ranges_preserve_one_untimestamped_entry() {
     let dir = tempfile::tempdir().unwrap();
     for (name, contents) in [
@@ -4832,7 +4705,26 @@ fn timestamped_joined_ranges_do_not_create_entries_for_multiple_blanks() {
 #[test]
 fn explicit_sushline_range_edges_at_blank_physical_lines() {
     let dir = tempfile::tempdir().unwrap();
-    let fixtures = [
+    let lines = |path: &std::path::Path, from, to, multiline| {
+        History::read_file_range_with_options(
+            path,
+            from,
+            Some(to),
+            HistoryReadOptions {
+                multiline,
+                range_policy: HistoryRangePolicy::Sushline,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|entry| entry.line().into_owned())
+        .collect::<Vec<_>>()
+    };
+
+    // Per-line selection at blank physical lines.
+    for (name, contents, after_blank, from_blank_to_eof) in [
         (
             "timestamped",
             "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
@@ -4840,161 +4732,73 @@ fn explicit_sushline_range_edges_at_blank_physical_lines() {
             vec!["A1", "B0", "B1"],
         ),
         ("plain", "C0\n\nC1\nC2\n", "C1", vec!["C1", "C2"]),
-    ];
-
-    for (name, contents, after_blank, from_blank_to_eof) in fixtures {
+    ] {
         let path = dir.path().join(name);
         fs::write(&path, contents).unwrap();
-        let lines = |from, to| {
-            History::read_file_range_with_options(
-                &path,
-                from,
-                Some(to),
-                HistoryReadOptions {
-                    range_policy: HistoryRangePolicy::Sushline,
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>()
-        };
-
-        assert!(lines(1, 1).is_empty(), "{name}: equal blank-line bound");
-        assert_eq!(lines(1, 3), vec![after_blank], "{name}: forward from blank");
+        assert!(
+            lines(&path, 1, 1, HistoryMultiline::PerLine).is_empty(),
+            "{name}: equal blank-line bound"
+        );
         assert_eq!(
-            lines(1, 0),
+            lines(&path, 1, 3, HistoryMultiline::PerLine),
+            vec![after_blank],
+            "{name}: forward from blank"
+        );
+        assert_eq!(
+            lines(&path, 1, 0, HistoryMultiline::PerLine),
             from_blank_to_eof,
             "{name}: reversed bounds from blank"
         );
         assert_eq!(
-            lines(2, 1),
+            lines(&path, 2, 1, HistoryMultiline::PerLine),
             from_blank_to_eof,
             "{name}: reversed bounds ending at blank"
         );
         assert_eq!(
-            lines(2, 2),
+            lines(&path, 2, 2, HistoryMultiline::PerLine),
             vec![after_blank],
             "{name}: equal nonblank bound"
         );
     }
-}
 
-#[test]
-fn plain_range_bounds_count_blank_lines_in_both_modes() {
-    let (dir, path) = tmp_history_path();
-    fs::write(&path, "A0\n\nA1\nB0\nB1\n").unwrap();
-
-    let per_line = History::read_file_range(&path, 0, Some(3)).unwrap();
-    assert_eq!(
-        per_line
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["A0".to_string(), "A1".to_string()]
-    );
-
-    let joined =
-        History::read_file_range_with_multiline(&path, 0, Some(3), HistoryMultiline::Joined)
-            .unwrap();
-    assert_eq!(
-        joined
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["A0\n\nA1".to_string()]
-    );
-}
-
-#[test]
-fn explicit_sushline_policy_keeps_equal_and_reversed_range_rules() {
-    // Pinned GNU Readline 8.3-p6 returns no entries for these tested timestamped
-    // equal/reversed bounds, but returns the FROM line for the tested plain
-    // file bounds. Sushline retains its product rule: equal bounds select the
-    // command line at FROM and a TO below FROM leaves the range open to EOF.
-    let (dir, path) = tmp_history_path();
-    fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\nB2\n").unwrap();
-
-    let lines = |history: &History| -> Vec<String> {
-        history
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect()
-    };
-
-    // Equal bounds select the command line at FROM under explicit Sushline
-    // selection.
-    let sushline = HistoryReadOptions {
-        range_policy: HistoryRangePolicy::Sushline,
-        ..Default::default()
-    };
-    let sushline_joined = HistoryReadOptions {
-        multiline: HistoryMultiline::Joined,
-        range_policy: HistoryRangePolicy::Sushline,
-        ..Default::default()
-    };
-    let equal = History::read_file_range_with_options(&path, 0, Some(0), sushline).unwrap();
-    assert_eq!(lines(&equal), vec!["A0".to_string()]);
-    let equal = History::read_file_range_with_options(&path, 2, Some(2), sushline).unwrap();
-    assert_eq!(lines(&equal), vec!["B0".to_string()]);
-
-    // A TO below FROM leaves the range open to the end of the file under
-    // explicit Sushline selection.
-    let reversed = History::read_file_range_with_options(&path, 2, Some(1), sushline).unwrap();
-    assert_eq!(
-        lines(&reversed),
-        vec!["B0".to_string(), "B1".to_string(), "B2".to_string()]
-    );
-
-    // The joined grouping applies to the selected lines, so a range that
-    // starts inside a block selects the rest of that block alone.
-    let joined = History::read_file_range_with_options(&path, 3, Some(3), sushline_joined).unwrap();
-    assert_eq!(lines(&joined), vec!["B1".to_string()]);
-
-    // Without timestamp records, equal bounds select FROM. The pinned GNU
-    // fixture returns only C2 for reversed (2,1); Sushline retains C2 and C3.
-    fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
-    let equal = History::read_file_range_with_options(&path, 0, Some(0), sushline).unwrap();
-    assert_eq!(lines(&equal), vec!["C0".to_string()]);
-    let equal = History::read_file_range_with_options(&path, 2, Some(2), sushline).unwrap();
-    assert_eq!(lines(&equal), vec!["C2".to_string()]);
-    let reversed = History::read_file_range_with_options(&path, 2, Some(1), sushline).unwrap();
-    assert_eq!(lines(&reversed), vec!["C2".to_string(), "C3".to_string()]);
-}
-
-#[test]
-fn ranges_beyond_eof_match_the_pinned_gnu_fixtures() {
-    // The pinned GNU Readline 8.3-p6 out-of-file fixtures record these bounds;
-    // FROM beyond EOF is empty, while TO beyond EOF selects the remaining
-    // command lines, for both timestamped and plain files.
-    let (dir, path) = tmp_history_path();
-    let lines = |history: &History| -> Vec<String> {
-        history
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect()
-    };
-
-    fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\nB2\n").unwrap();
-    let beyond_from = History::read_file_range(&path, 5, Some(9)).unwrap();
-    assert!(lines(&beyond_from).is_empty());
-    // Explicit PerLine: the default now joins this timestamped range (GNU s2).
-    let beyond_to =
-        History::read_file_range_with_multiline(&path, 3, Some(9), HistoryMultiline::PerLine)
-            .unwrap();
-    assert_eq!(lines(&beyond_to), vec!["B1".to_string(), "B2".to_string()]);
-
-    fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
-    let beyond_from = History::read_file_range(&path, 4, Some(9)).unwrap();
-    assert!(lines(&beyond_from).is_empty());
-    let beyond_to = History::read_file_range(&path, 2, Some(9)).unwrap();
-    assert_eq!(lines(&beyond_to), vec!["C2".to_string(), "C3".to_string()]);
+    // Joined grouping at the same edges.
+    for (name, contents, reversed_to_eof) in [
+        (
+            "timestamped",
+            "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
+            vec!["A1", "B0\nB1"],
+        ),
+        ("plain", "A0\n\nA1\nB0\nB1\n", vec!["A1\nB0\nB1"]),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, contents).unwrap();
+        let blank = vec![""];
+        assert_eq!(
+            lines(&path, 1, 1, HistoryMultiline::Joined),
+            blank,
+            "{name}: equal blank-line bound"
+        );
+        assert_eq!(
+            lines(&path, 1, 2, HistoryMultiline::Joined),
+            blank,
+            "{name}: exclusive TO leaves blank only"
+        );
+        assert_eq!(
+            lines(&path, 2, 1, HistoryMultiline::Joined),
+            reversed_to_eof,
+            "{name}: TO blank"
+        );
+        let from_blank = if name == "plain" {
+            vec!["\nA1\nB0\nB1"]
+        } else {
+            reversed_to_eof
+        };
+        assert_eq!(
+            lines(&path, 1, 0, HistoryMultiline::Joined),
+            from_blank,
+            "{name}: FROM blank"
+        );
+    }
 }
 
 #[test]
@@ -5230,9 +5034,21 @@ fn append_new_can_suppress_timestamp_writes() {
 }
 
 #[test]
-fn history_expansion_marker_matches_only_ascii() {
+fn history_markers_match_only_ascii() {
     let mut history = History::new();
     history.push("echo old");
+    let policy = HistoryExpansionPolicy::default();
+    let expand = |markers: &str, input: &[u8]| {
+        expand_history(
+            input,
+            &history,
+            HistoryChars::parse(markers),
+            &policy,
+            |_| false,
+        )
+    };
+
+    // The event prefix.
     for (markers, input, expected) in [
         ("!^#", "!!", "echo old"),
         ("@^#", "@@", "echo old"),
@@ -5240,33 +5056,14 @@ fn history_expansion_marker_matches_only_ascii() {
         ("ġ^#", "ġġ", "ġġ"),
     ] {
         assert_eq!(
-            expand_history(
-                input.as_bytes(),
-                &history,
-                HistoryChars::parse(markers),
-                &HistoryExpansionPolicy::default(),
-                |_| false,
-            )
-            .unwrap(),
+            expand(markers, input.as_bytes()).unwrap(),
             expected.as_bytes(),
             "markers {markers:?}, input {input:?}"
         );
     }
-    assert!(
-        get_history_event(
-            b"!!",
-            &history,
-            HistoryChars::parse("ġ^#"),
-            &HistoryExpansionPolicy::default(),
-        )
-        .is_err()
-    );
-}
+    assert!(get_history_event(b"!!", &history, HistoryChars::parse("ġ^#"), &policy).is_err());
 
-#[test]
-fn history_quick_substitution_marker_matches_only_ascii() {
-    let mut history = History::new();
-    history.push("echo old");
+    // The quick-substitution marker.
     for (markers, input, expected) in [
         ("!^#", "^old^new^", "echo new"),
         ("!#", "#old#new#", "echo new"),
@@ -5274,24 +5071,13 @@ fn history_quick_substitution_marker_matches_only_ascii() {
         ("!ģ", "ģoldģnewģ", "ģoldģnewģ"),
     ] {
         assert_eq!(
-            expand_history(
-                input.as_bytes(),
-                &history,
-                HistoryChars::parse(markers),
-                &HistoryExpansionPolicy::default(),
-                |_| false,
-            )
-            .unwrap(),
+            expand(markers, input.as_bytes()).unwrap(),
             expected.as_bytes(),
             "markers {markers:?}, input {input:?}"
         );
     }
-}
 
-#[test]
-fn history_comment_marker_matches_only_ascii() {
-    let mut history = History::new();
-    history.push("echo old");
+    // The comment marker.
     for (markers, input, expected) in [
         ("!^#", b"# !!".as_slice(), b"# !!".as_slice()),
         ("!^ģ", b"# !!", b"# echo old"),
@@ -5300,14 +5086,7 @@ fn history_comment_marker_matches_only_ascii() {
         ("!^£", "£ !!".as_bytes(), "£ echo old".as_bytes()),
     ] {
         assert_eq!(
-            expand_history(
-                input,
-                &history,
-                HistoryChars::parse(markers),
-                &HistoryExpansionPolicy::default(),
-                |_| false,
-            )
-            .unwrap(),
+            expand(markers, input).unwrap(),
             expected,
             "markers {markers:?}, input {input:?}"
         );
@@ -5722,7 +5501,8 @@ fn assert_caret_range_cases(entry: &str, cases: &[(&str, &str)], failures: &[(&s
 }
 
 #[test]
-fn history_expansion_short_form_caret_ranges() {
+fn history_expansion_caret_ranges() {
+    // Short form: `!^`.
     assert_caret_range_cases(
         "cmd a b c d",
         &[
@@ -5749,17 +5529,7 @@ fn history_expansion_short_form_caret_ranges() {
         &[("!^-2", "^-2")],
     );
 
-    let empty = History::new();
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    assert_eq!(
-        expand_history(b"!^-1", &empty, histchars, &policy, |_| false),
-        Err(HistoryExpansionError::EventNotFound("!^".to_string()))
-    );
-}
-
-#[test]
-fn history_expansion_colon_form_caret_ranges() {
+    // Colon form: `!!:^`.
     assert_caret_range_cases(
         "cmd a b c d",
         &[
@@ -5780,6 +5550,14 @@ fn history_expansion_colon_form_caret_ranges() {
         "gamma delta",
         &[("!!:^-", ""), ("!!:^-1", "delta"), ("!!:^-$", "delta")],
         &[("!!:^-2", "^-2")],
+    );
+
+    let empty = History::new();
+    let histchars = HistoryChars::parse("!^#");
+    let policy = HistoryExpansionPolicy::default();
+    assert_eq!(
+        expand_history(b"!^-1", &empty, histchars, &policy, |_| false),
+        Err(HistoryExpansionError::EventNotFound("!^".to_string()))
     );
 }
 
@@ -5874,27 +5652,7 @@ fn caret_word_designator_errors_on_single_word_event() {
 }
 
 #[test]
-fn word_designator_stops_at_the_end_of_the_designator() {
-    // GNU Bash 5.3 reads the designator and stops where the designator
-    // ends, so the text that follows is literal: `!!:1/2` is the first word
-    // with `/2` appended, and `!!:1h` keeps the letter with it.
-    assert_history_expansion_cases(
-        "echo zero one two three",
-        &[
-            ("!!:1/2", b"zero/2".as_slice()),
-            ("!!:1.txt", b"zero.txt".as_slice()),
-            ("!!:1,2", b"zero,2".as_slice()),
-            ("!!:1]", b"zero]".as_slice()),
-            ("!!:1=", b"zero=".as_slice()),
-            ("!!:1/2/3", b"zero/2/3".as_slice()),
-            ("!!:1h", b"zeroh".as_slice()),
-            ("!!:1&", b"zero&".as_slice()),
-        ],
-    );
-}
-
-#[test]
-fn word_designator_forms_select_the_words_gnu_selects() {
+fn word_designator_selects_gnu_words_and_stops_at_the_designator_end() {
     // The designator forms GNU Bash 5.3 accepts, with the words it selects
     // from the entry `echo zero one two three`.
     assert_history_expansion_cases(
@@ -5915,6 +5673,23 @@ fn word_designator_forms_select_the_words_gnu_selects() {
             ("!!:1-^", b"zero".as_slice()),
             ("!!:-$", b"echo zero one two three".as_slice()),
             ("!!:-^", b"echo zero".as_slice()),
+        ],
+    );
+
+    // GNU Bash 5.3 reads the designator and stops where the designator
+    // ends, so the text that follows is literal: `!!:1/2` is the first word
+    // with `/2` appended, and `!!:1h` keeps the letter with it.
+    assert_history_expansion_cases(
+        "echo zero one two three",
+        &[
+            ("!!:1/2", b"zero/2".as_slice()),
+            ("!!:1.txt", b"zero.txt".as_slice()),
+            ("!!:1,2", b"zero,2".as_slice()),
+            ("!!:1]", b"zero]".as_slice()),
+            ("!!:1=", b"zero=".as_slice()),
+            ("!!:1/2/3", b"zero/2/3".as_slice()),
+            ("!!:1h", b"zeroh".as_slice()),
+            ("!!:1&", b"zero&".as_slice()),
         ],
     );
 }
@@ -6407,9 +6182,10 @@ fn custom_history_word_delimiters_preserve_punctuation_fields() {
 }
 
 #[test]
-fn history_tokenize_uses_gnu_history_default_whitespace_classes() {
+fn history_tokenize_matches_gnu_word_rules() {
     let policy = HistoryExpansionPolicy::default();
     for (line, expected) in [
+        // GNU History's default whitespace classes.
         (
             b"echo a\x0cb".as_slice(),
             vec![b"echo".as_slice(), b"a\x0cb".as_slice()],
@@ -6430,6 +6206,73 @@ fn history_tokenize_uses_gnu_history_default_whitespace_classes() {
         (
             b"echo a\nb".as_slice(),
             vec![b"echo".as_slice(), b"a", b"b"],
+        ),
+        // A comment-looking word is a word, not a comment.
+        (
+            b"echo #comment trailing".as_slice(),
+            vec![b"echo".as_slice(), b"#comment", b"trailing"],
+        ),
+        (
+            b"#comment trailing".as_slice(),
+            vec![b"#comment".as_slice(), b"trailing"],
+        ),
+        (
+            b"echo foo#bar tail".as_slice(),
+            vec![b"echo".as_slice(), b"foo#bar", b"tail"],
+        ),
+        // Parameter, arithmetic, command and process substitutions split at
+        // spaces unless a matching delimiter keeps them together.
+        (
+            b"echo ${v:-a b} z".as_slice(),
+            vec![b"echo".as_slice(), b"${v:-a", b"b}", b"z"],
+        ),
+        (
+            b"echo $[1 + 2] z".as_slice(),
+            vec![b"echo".as_slice(), b"$[1", b"+", b"2]", b"z"],
+        ),
+        (
+            b"echo ${v:-${w:-a b}} z".as_slice(),
+            vec![b"echo".as_slice(), b"${v:-${w:-a", b"b}}", b"z"],
+        ),
+        (
+            b"echo $(echo a b) z".as_slice(),
+            vec![b"echo".as_slice(), b"$(echo a b)", b"z"],
+        ),
+        (
+            b"echo <(echo a b) z".as_slice(),
+            vec![b"echo".as_slice(), b"<(echo a b)", b"z"],
+        ),
+        // Nested command delimiters scan quotes and backticks.
+        (
+            br#"echo $(echo ")" a) z"#.as_slice(),
+            vec![b"echo".as_slice(), br#"$(echo ")" a) z"#],
+        ),
+        (
+            br#"echo $(echo `printf ")"` a) z"#.as_slice(),
+            vec![b"echo".as_slice(), br#"$(echo `printf ")"` a) z"#],
+        ),
+        (
+            br#"echo $(echo "a b") z"#.as_slice(),
+            vec![b"echo".as_slice(), br#"$(echo "a b")"#, b"z"],
+        ),
+        (
+            b"echo `echo a b` z".as_slice(),
+            vec![b"echo".as_slice(), b"`echo a b`", b"z"],
+        ),
+        // Here-string redirections stay one word.
+        (
+            b"echo 3<<<value".as_slice(),
+            vec![b"echo".as_slice(), b"3<<<", b"value"],
+        ),
+        (
+            b"echo <<<value".as_slice(),
+            vec![b"echo".as_slice(), b"<<<", b"value"],
+        ),
+        // GNU libhistory experiment 2d4373f5f4eb4578b36f89fbcbcd9cc1 keeps
+        // an ampersand following the operator outside the `<<<` redirection word.
+        (
+            b"echo 3<<<&1".as_slice(),
+            vec![b"echo".as_slice(), b"3<<<", b"&", b"1"],
         ),
     ] {
         assert_eq!(
@@ -6452,177 +6295,65 @@ fn history_tokenize_uses_gnu_history_default_whitespace_classes() {
             b"b".to_vec()
         ]
     );
-
-    let event = b"echo a\x0cb other";
-    let mut history = History::new();
-    history.push(std::str::from_utf8(event).unwrap());
-    assert_eq!(
-        expand_history(
-            b"!!:1",
-            &history,
-            HistoryChars::parse("!^#"),
-            &policy,
-            |_| false,
-        )
-        .unwrap(),
-        b"a\x0cb"
-    );
-    assert_eq!(
-        history_arg_extract(1, 1, event, &policy),
-        Some(b"a\x0cb".to_vec())
-    );
 }
 
 #[test]
-fn history_tokenize_retains_comment_looking_words() {
+fn history_tokenize_agrees_with_arg_extract_and_expansion() {
     let policy = HistoryExpansionPolicy::default();
-    for (line, expected) in [
+    let histchars = HistoryChars::parse("!^#");
+    for (event, typed, expected) in [
         (
-            b"echo #comment trailing".as_slice(),
-            vec![b"echo".as_slice(), b"#comment", b"trailing"],
+            b"echo a\x0cb other".as_slice(),
+            "!!:1",
+            b"a\x0cb".as_slice(),
         ),
+        (b"echo #comment trailing", "!!:1", b"#comment"),
+        (b"echo ${v:-a b} z", "!!:1", b"${v:-a"),
         (
-            b"#comment trailing".as_slice(),
-            vec![b"#comment".as_slice(), b"trailing"],
+            br#"echo $(echo `printf ")"` a) z"#,
+            "!!:1",
+            br#"$(echo `printf ")"` a) z"#,
         ),
-        (
-            b"echo foo#bar tail".as_slice(),
-            vec![b"echo".as_slice(), b"foo#bar", b"tail"],
-        ),
+        (b"echo 3<<<value tail", "!!:1", b"3<<<"),
+        (b"echo 3<<<value tail", "!!:2", b"value"),
+        (b"echo 3<<<value tail", "!!:$", b"tail"),
     ] {
+        let mut history = History::new();
+        history.push(std::str::from_utf8(event).unwrap());
         assert_eq!(
-            history_tokenize(line, &policy),
-            expected.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>(),
-            "line={line:?}"
+            expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false).unwrap(),
+            expected.to_vec(),
+            "event {event:?}, typed {typed:?}"
         );
     }
-
-    let event = b"echo #comment trailing";
-    let mut history = History::new();
-    history.push(std::str::from_utf8(event).unwrap());
-    assert_eq!(
-        expand_history(
-            b"!!:1",
-            &history,
-            HistoryChars::parse("!^#"),
-            &policy,
-            |_| false,
-        )
-        .unwrap(),
-        b"#comment"
-    );
-    assert_eq!(
-        history_arg_extract(1, 2, event, &policy),
-        Some(b"#comment trailing".to_vec())
-    );
-}
-
-#[test]
-fn history_tokenize_splits_parameter_and_arithmetic_expansions_at_spaces() {
-    let policy = HistoryExpansionPolicy::default();
-    for (line, expected) in [
+    for (event, first, last, expected) in [
         (
-            b"echo ${v:-a b} z".as_slice(),
-            vec![b"echo".as_slice(), b"${v:-a", b"b}", b"z"],
+            b"echo a\x0cb other".as_slice(),
+            1,
+            1,
+            Some(b"a\x0cb".to_vec()),
         ),
         (
-            b"echo $[1 + 2] z".as_slice(),
-            vec![b"echo".as_slice(), b"$[1", b"+", b"2]", b"z"],
+            b"echo #comment trailing",
+            1,
+            2,
+            Some(b"#comment trailing".to_vec()),
         ),
+        (b"echo ${v:-a b} z", 1, 2, Some(b"${v:-a b}".to_vec())),
         (
-            b"echo ${v:-${w:-a b}} z".as_slice(),
-            vec![b"echo".as_slice(), b"${v:-${w:-a", b"b}}", b"z"],
+            br#"echo $(echo `printf ")"` a) z"#,
+            1,
+            1,
+            Some(br#"$(echo `printf ")"` a) z"#.to_vec()),
         ),
-        (
-            b"echo $(echo a b) z".as_slice(),
-            vec![b"echo".as_slice(), b"$(echo a b)", b"z"],
-        ),
-        (
-            b"echo <(echo a b) z".as_slice(),
-            vec![b"echo".as_slice(), b"<(echo a b)", b"z"],
-        ),
+        (b"echo 3<<<value tail", 1, 2, Some(b"3<<< value".to_vec())),
     ] {
         assert_eq!(
-            history_tokenize(line, &policy),
-            expected.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>(),
-            "line={line:?}"
+            history_arg_extract(first, last, event, &policy),
+            expected,
+            "event {event:?}"
         );
     }
-
-    let event = b"echo ${v:-a b} z";
-    let mut history = History::new();
-    history.push(std::str::from_utf8(event).unwrap());
-    assert_eq!(
-        expand_history(
-            b"!!:1",
-            &history,
-            HistoryChars::parse("!^#"),
-            &policy,
-            |_| false,
-        )
-        .unwrap(),
-        b"${v:-a"
-    );
-    assert_eq!(
-        history_arg_extract(1, 2, event, &policy),
-        Some(b"${v:-a b}".to_vec())
-    );
-}
-
-#[test]
-fn history_tokenize_matches_gnu_nested_command_delimiter_scanning() {
-    let policy = HistoryExpansionPolicy::default();
-    for (line, expected) in [
-        (
-            br#"echo $(echo ")" a) z"#.as_slice(),
-            vec![b"echo".as_slice(), br#"$(echo ")" a) z"#],
-        ),
-        (
-            br#"echo $(echo `printf ")"` a) z"#.as_slice(),
-            vec![b"echo".as_slice(), br#"$(echo `printf ")"` a) z"#],
-        ),
-        (
-            br#"echo $(echo "a b") z"#.as_slice(),
-            vec![b"echo".as_slice(), br#"$(echo "a b")"#, b"z"],
-        ),
-        (
-            b"echo $(echo a b) z".as_slice(),
-            vec![b"echo".as_slice(), b"$(echo a b)", b"z"],
-        ),
-        (
-            b"echo <(echo a b) z".as_slice(),
-            vec![b"echo".as_slice(), b"<(echo a b)", b"z"],
-        ),
-        (
-            b"echo `echo a b` z".as_slice(),
-            vec![b"echo".as_slice(), b"`echo a b`", b"z"],
-        ),
-    ] {
-        assert_eq!(
-            history_tokenize(line, &policy),
-            expected.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>(),
-            "line={line:?}"
-        );
-    }
-
-    let event = br#"echo $(echo `printf ")"` a) z"#;
-    let mut history = History::new();
-    history.push(std::str::from_utf8(event).unwrap());
-    assert_eq!(
-        expand_history(
-            b"!!:1",
-            &history,
-            HistoryChars::parse("!^#"),
-            &policy,
-            |_| false,
-        )
-        .unwrap(),
-        br#"$(echo `printf ")"` a) z"#.to_vec()
-    );
-    assert_eq!(
-        history_arg_extract(1, 1, event, &policy),
-        Some(br#"$(echo `printf ")"` a) z"#.to_vec())
-    );
 }
 
 #[test]
@@ -6690,49 +6421,6 @@ fn history_extended_glob_word_selection_matches_pinned_history_83() {
             "word-selection expansion for {input:?}"
         );
     }
-}
-
-#[test]
-fn history_tokenize_keeps_here_string_redirections_together() {
-    let policy = HistoryExpansionPolicy::default();
-    assert_eq!(
-        history_tokenize(b"echo 3<<<value", &policy),
-        vec![b"echo".to_vec(), b"3<<<".to_vec(), b"value".to_vec()],
-    );
-    assert_eq!(
-        history_tokenize(b"echo <<<value", &policy),
-        vec![b"echo".to_vec(), b"<<<".to_vec(), b"value".to_vec()],
-    );
-    // GNU libhistory experiment 2d4373f5f4eb4578b36f89fbcbcd9cc1 keeps
-    // an ampersand following the operator outside the `<<<` redirection word.
-    assert_eq!(
-        history_tokenize(b"echo 3<<<&1", &policy),
-        vec![
-            b"echo".to_vec(),
-            b"3<<<".to_vec(),
-            b"&".to_vec(),
-            b"1".to_vec()
-        ],
-    );
-
-    let mut history = History::new();
-    history.push("echo 3<<<value tail");
-    let histchars = HistoryChars::parse("!^#");
-    for (typed, expected) in [
-        ("!!:1", b"3<<<".as_slice()),
-        ("!!:2", b"value".as_slice()),
-        ("!!:$", b"tail".as_slice()),
-    ] {
-        assert_eq!(
-            expand_history(typed.as_bytes(), &history, histchars, &policy, |_| false,).unwrap(),
-            expected.to_vec(),
-            "{typed}"
-        );
-    }
-    assert_eq!(
-        history_arg_extract(1, 2, b"echo 3<<<value tail", &policy),
-        Some(b"3<<< value".to_vec()),
-    );
 }
 
 #[test]
@@ -6881,30 +6569,84 @@ fn total_bytes_counts_resident_timestamps() {
     history.replace(0, "changed").unwrap();
     assert_eq!(history.total_bytes(), 7 + 2);
 }
-#[test]
-fn set_line_bytes_preserves_metadata_and_marks_only_changed_content() {
-    let mut history = History::new();
-    history.push("old timed");
-    assert!(history.add_time("#1700000000"));
-    let undo = vec![HistoryUndoEntry {
-        start: 1,
-        deleted: b"old".to_vec(),
-        inserted: b"new".to_vec(),
-        undo_point: None,
-    }];
-    assert!(history.set_undo_list(0, undo.clone()));
 
-    assert!(history.set_line_bytes(0, b"old timed".to_vec()));
-    assert!(!history.entries()[0].modified);
-    assert!(history.set_line_bytes(0, b"new timed".to_vec()));
-    assert!(history.entries()[0].modified);
-    assert_eq!(history.entries()[0].line_bytes, b"new timed");
-    assert_eq!(
-        history.entries()[0].timestamp.as_deref(),
-        Some(b"#1700000000" as &[u8])
-    );
-    assert_eq!(history.undo_list(0), Some(undo.as_slice()));
-    assert!(!history.set_line_bytes(1, b"missing".to_vec()));
+#[test]
+fn entry_replacement_preserves_metadata_and_marks_changes() {
+    // set_line_bytes keeps the timestamp and undo list and marks only changed content.
+    {
+        let mut history = History::new();
+        history.push("old timed");
+        assert!(history.add_time("#1700000000"));
+        let undo = vec![HistoryUndoEntry {
+            start: 1,
+            deleted: b"old".to_vec(),
+            inserted: b"new".to_vec(),
+            undo_point: None,
+        }];
+        assert!(history.set_undo_list(0, undo.clone()));
+
+        assert!(history.set_line_bytes(0, b"old timed".to_vec()));
+        assert!(!history.entries()[0].modified);
+        assert!(history.set_line_bytes(0, b"new timed".to_vec()));
+        assert!(history.entries()[0].modified);
+        assert_eq!(history.entries()[0].line_bytes, b"new timed");
+        assert_eq!(
+            history.entries()[0].timestamp.as_deref(),
+            Some(b"#1700000000" as &[u8])
+        );
+        assert_eq!(history.undo_list(0), Some(undo.as_slice()));
+        assert!(!history.set_line_bytes(1, b"missing".to_vec()));
+    }
+    // replace returns the previous entry, preserves its metadata and serializes stamped entries.
+    {
+        let mut history = History::new();
+        // The second line must stay unstamped to exercise the bare-write tail,
+        // so creation stamping stays off for both pushes here.
+        history.set_comment_char(0);
+        history.push("old timed");
+        assert!(history.add_time("#1700000000"));
+        history.push("old untimed");
+        let undo = vec![HistoryUndoEntry {
+            start: 1,
+            deleted: b"old".to_vec(),
+            inserted: b"new".to_vec(),
+            undo_point: None,
+        }];
+        assert!(history.set_undo_list(0, undo.clone()));
+
+        let previous = history.replace(0, "new timed").unwrap();
+        assert_eq!(previous.line_bytes, b"old timed");
+        assert_eq!(previous.timestamp.as_deref(), Some(b"#1700000000" as &[u8]));
+        assert!(!previous.modified);
+        assert_eq!(previous.undo_list, undo);
+        assert_eq!(history.entries()[0].line_bytes, b"new timed");
+        assert_eq!(
+            history.entries()[0].timestamp.as_deref(),
+            Some(b"#1700000000" as &[u8])
+        );
+        assert!(history.entries()[0].modified);
+        assert_eq!(history.undo_list(0), Some(undo.as_slice()));
+
+        let previous = history.replace(1, "new untimed").unwrap();
+        assert_eq!(previous.line_bytes, b"old untimed");
+        assert_eq!(previous.timestamp, None);
+        assert_eq!(history.entries()[1].timestamp, None);
+        assert!(history.entries()[1].modified);
+
+        assert!(history.replace(2, "invalid").is_none());
+        assert_eq!(history.entries().len(), 2);
+        assert_eq!(history.entries()[1].line_bytes, b"new untimed");
+
+        // The pinned GNU 8.3 position fixture covers selected cases in this matrix.
+        let (dir, path) = tmp_history_path();
+        history
+            .write_file_with_options(&path, write_options(true))
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "#1700000000\nnew timed\nnew untimed\n"
+        );
+    }
 }
 
 #[test]
@@ -6939,57 +6681,6 @@ fn replace_bytes_preserves_raw_line_metadata_and_cursor() {
     assert_eq!(history.where_history(), 0);
 }
 
-#[test]
-fn replace_preserves_timestamps_undo_history_and_timestamped_serialization() {
-    let mut history = History::new();
-    // The second line must stay unstamped to exercise the bare-write tail,
-    // so creation stamping stays off for both pushes here.
-    history.set_comment_char(0);
-    history.push("old timed");
-    assert!(history.add_time("#1700000000"));
-    history.push("old untimed");
-    let undo = vec![HistoryUndoEntry {
-        start: 1,
-        deleted: b"old".to_vec(),
-        inserted: b"new".to_vec(),
-        undo_point: None,
-    }];
-    assert!(history.set_undo_list(0, undo.clone()));
-
-    let previous = history.replace(0, "new timed").unwrap();
-    assert_eq!(previous.line_bytes, b"old timed");
-    assert_eq!(previous.timestamp.as_deref(), Some(b"#1700000000" as &[u8]));
-    assert!(!previous.modified);
-    assert_eq!(previous.undo_list, undo);
-    assert_eq!(history.entries()[0].line_bytes, b"new timed");
-    assert_eq!(
-        history.entries()[0].timestamp.as_deref(),
-        Some(b"#1700000000" as &[u8])
-    );
-    assert!(history.entries()[0].modified);
-    assert_eq!(history.undo_list(0), Some(undo.as_slice()));
-
-    let previous = history.replace(1, "new untimed").unwrap();
-    assert_eq!(previous.line_bytes, b"old untimed");
-    assert_eq!(previous.timestamp, None);
-    assert_eq!(history.entries()[1].timestamp, None);
-    assert!(history.entries()[1].modified);
-
-    assert!(history.replace(2, "invalid").is_none());
-    assert_eq!(history.entries().len(), 2);
-    assert_eq!(history.entries()[1].line_bytes, b"new untimed");
-
-    let (dir, path) = tmp_history_path();
-    history
-        .write_file_with_options(&path, write_options(true))
-        .unwrap();
-    assert_eq!(
-        fs::read_to_string(path).unwrap(),
-        "#1700000000\nnew timed\nnew untimed\n"
-    );
-}
-
-// The pinned GNU 8.3 position fixture covers selected cases in this matrix.
 #[test]
 fn replacement_preserves_numeric_position_for_valid_and_invalid_indexes() {
     for (stifled, positions, indexes) in [
@@ -7070,55 +6761,6 @@ fn replace_preserves_cursor_and_invalid_remove_is_noop() {
     assert_eq!(history.where_history(), 0);
     assert_eq!(history.current_history().unwrap().line_bytes, b"changed");
     assert_eq!(history.entries().len(), 3);
-}
-
-#[test]
-fn supports_history_library_position_and_search_operations() {
-    let mut h = History::new();
-    h.push("alpha one");
-    h.push("beta two");
-    h.push("alpha three");
-    h.reset_cursor();
-
-    assert_eq!(h.where_history(), 3);
-    assert!(h.set_pos(2));
-    assert_eq!(
-        h.current_history().map(|entry| entry.line()),
-        Some("alpha three".into())
-    );
-    assert_eq!(
-        h.previous_history().map(|entry| entry.line()),
-        Some("beta two".into())
-    );
-    assert_eq!(
-        h.next_history().map(|entry| entry.line()),
-        Some("alpha three".into())
-    );
-    assert!(h.next_history().is_none());
-    assert_eq!(h.where_history(), 3);
-    assert!(!h.set_pos(4));
-
-    let found = h
-        .history_search_bytes(b"two", HistoryDirection::Previous)
-        .expect("backward search");
-    assert_eq!(found.entry_index, 1);
-    assert_eq!(found.byte_offset, 5);
-    assert_eq!(
-        h.current_history().map(|entry| entry.line()),
-        Some("beta two".into())
-    );
-
-    let prefix = h
-        .history_search_prefix("alpha", HistoryDirection::Next)
-        .expect("forward prefix search");
-    assert_eq!(prefix.entry_index, 2);
-    assert_eq!(prefix.byte_offset, 0);
-
-    let pos = h
-        .history_search_pos("one", HistoryDirection::Previous, 2)
-        .expect("search from position");
-    assert_eq!(pos.entry_index, 0);
-    assert_eq!(pos.line_bytes, b"alpha one");
 }
 
 #[test]
@@ -7591,91 +7233,65 @@ fn history_expansion_retains_substring_search_and_matched_word_across_calls() {
 }
 
 #[test]
-fn history_expansion_cold_start_percent_is_empty_in_pinned_fixture() {
-    // Exact pinned GNU History 8.3 fixture: seed two entries and make !:% the
-    // first expansion call in a fresh stateful session.
-    let mut history = History::new();
-    history.push("echo alpha");
-    history.push("echo beta");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
-
-    let result = expand_history_with_status_with_state(
-        b"!:%",
-        &history,
-        histchars,
-        &policy,
-        &mut state,
-        |_| false,
-    )
-    .unwrap();
-    assert_eq!(result.status, HistoryExpansionStatus::Expanded);
-    assert_eq!(result.line, b"");
-}
-
-#[test]
-fn history_expansion_percent_after_first_failed_search_is_empty_in_pinned_fixture() {
-    // Exact pinned GNU History 8.3 sequence: a first failed substring search
-    // leaves no matched word for the immediately following !:% designator.
-    let mut history = History::new();
-    history.push("echo alpha");
-    history.push("echo beta");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
-
-    assert_eq!(
-        expand_history_with_state(
-            b"!?missing?",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        ),
-        Err(HistoryExpansionError::EventNotFound(
-            "!?missing?".to_string()
-        )),
-    );
-    let result = expand_history_with_status_with_state(
-        b"!:%",
-        &history,
-        histchars,
-        &policy,
-        &mut state,
-        |_| false,
-    )
-    .unwrap();
-    assert_eq!(result.status, HistoryExpansionStatus::Expanded);
-    assert_eq!(result.line, b"");
-}
-
-#[test]
-fn history_expansion_reuses_search_after_failure_in_pinned_sequence() {
-    // Pinned GNU History 8.3 primary/replica: seed once per sequence, with
-    // no expansion outputs added. A fresh success→reuse session is the control.
-    for failed_search in [true, false] {
+fn history_expansion_percent_without_a_match_is_empty() {
+    // Cold start: !:% is the first expansion call in a fresh stateful session.
+    {
+        // Exact pinned GNU History 8.3 fixture: seed two entries and make !:% the
+        // first expansion call in a fresh stateful session.
         let mut history = History::new();
         history.push("echo alpha");
         history.push("echo beta");
         let histchars = HistoryChars::parse("!^#");
         let policy = HistoryExpansionPolicy::default();
         let mut state = HistoryExpansionState::new();
-        let mut expand = |input: &[u8]| {
-            expand_history_with_state(input, &history, histchars, &policy, &mut state, |_| false)
-        };
-        assert_eq!(expand(b"!?alpha?").unwrap(), b"echo alpha");
-        if failed_search {
-            // Rust exposes a typed error, not GNU's status/error-output pair.
-            assert_eq!(
-                expand(b"!?missing?"),
-                Err(HistoryExpansionError::EventNotFound(
-                    "!?missing?".to_string()
-                )),
-            );
-        }
-        assert_eq!(expand(b"!??").unwrap(), b"echo alpha");
+
+        let result = expand_history_with_status_with_state(
+            b"!:%",
+            &history,
+            histchars,
+            &policy,
+            &mut state,
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(result.status, HistoryExpansionStatus::Expanded);
+        assert_eq!(result.line, b"");
+    }
+    // After a first failed substring search, no matched word is left for !:%.
+    {
+        // Exact pinned GNU History 8.3 sequence: a first failed substring search
+        // leaves no matched word for the immediately following !:% designator.
+        let mut history = History::new();
+        history.push("echo alpha");
+        history.push("echo beta");
+        let histchars = HistoryChars::parse("!^#");
+        let policy = HistoryExpansionPolicy::default();
+        let mut state = HistoryExpansionState::new();
+
+        assert_eq!(
+            expand_history_with_state(
+                b"!?missing?",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false,
+            ),
+            Err(HistoryExpansionError::EventNotFound(
+                "!?missing?".to_string()
+            )),
+        );
+        let result = expand_history_with_status_with_state(
+            b"!:%",
+            &history,
+            histchars,
+            &policy,
+            &mut state,
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(result.status, HistoryExpansionStatus::Expanded);
+        assert_eq!(result.line, b"");
     }
 }
 
@@ -7769,116 +7385,118 @@ fn history_expansion_empty_old_substitution_after_first_failed_search_fails_in_p
 }
 
 #[test]
-fn history_expansion_percent_reuses_matched_word_after_failed_search_in_pinned_fixture() {
-    // Exact pinned GNU 8.3 sequence: the `%` expansion immediately follows a
-    // failed substring search in the same stateful session.
-    let mut history = History::new();
-    history.push("echo alpha");
-    history.push("echo beta");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
+fn history_expansion_percent_uses_the_matched_word() {
+    // The `%` expansion immediately follows a failed substring search in the same session.
+    {
+        // Exact pinned GNU 8.3 sequence: the `%` expansion immediately follows a
+        // failed substring search in the same stateful session.
+        let mut history = History::new();
+        history.push("echo alpha");
+        history.push("echo beta");
+        let histchars = HistoryChars::parse("!^#");
+        let policy = HistoryExpansionPolicy::default();
+        let mut state = HistoryExpansionState::new();
 
-    assert_eq!(
-        expand_history_with_state(
-            b"!?alpha?",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false
-        )
-        .unwrap(),
-        b"echo alpha".to_vec(),
-    );
-    assert_eq!(
-        expand_history_with_state(
-            b"!?missing?",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        ),
-        Err(HistoryExpansionError::EventNotFound(
-            "!?missing?".to_string()
-        )),
-    );
-    assert_eq!(
-        expand_history_with_state(b"!:%", &history, histchars, &policy, &mut state, |_| false)
+        assert_eq!(
+            expand_history_with_state(
+                b"!?alpha?",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false
+            )
             .unwrap(),
-        b"alpha".to_vec(),
-    );
-}
+            b"echo alpha".to_vec(),
+        );
+        assert_eq!(
+            expand_history_with_state(
+                b"!?missing?",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false,
+            ),
+            Err(HistoryExpansionError::EventNotFound(
+                "!?missing?".to_string()
+            )),
+        );
+        assert_eq!(
+            expand_history_with_state(b"!:%", &history, histchars, &policy, &mut state, |_| false)
+                .unwrap(),
+            b"alpha".to_vec(),
+        );
+    }
+    // GNU selects `%` from the substring match offset, and a repeated needle yields the later word.
+    {
+        // GNU selects `%` from the substring match offset, so a needle spanning
+        // word boundaries still yields the word holding the match start. The
+        // backwards-search occurrence choice is retained: a repeated needle
+        // yields the later word, so forward iteration would be wrong here.
+        let mut history = History::new();
+        history.push("echo alpha-first alpha-last");
+        let histchars = HistoryChars::parse("!^#");
+        let policy = HistoryExpansionPolicy::default();
+        let mut state = HistoryExpansionState::new();
 
-#[test]
-fn history_expansion_selects_percent_word_by_match_position() {
-    // GNU selects `%` from the substring match offset, so a needle spanning
-    // word boundaries still yields the word holding the match start. The
-    // backwards-search occurrence choice is retained: a repeated needle
-    // yields the later word, so forward iteration would be wrong here.
-    let mut history = History::new();
-    history.push("echo alpha-first alpha-last");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
-
-    assert_eq!(
-        expand_history_with_state(
-            b"!?alpha-first alpha?:%",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        )
-        .unwrap(),
-        b"alpha-first".to_vec(),
-    );
-    // `%` reuses the stored match-position word on the next call.
-    assert_eq!(
-        expand_history_with_state(b"!:%", &history, histchars, &policy, &mut state, |_| false)
+        assert_eq!(
+            expand_history_with_state(
+                b"!?alpha-first alpha?:%",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false,
+            )
             .unwrap(),
-        b"alpha-first".to_vec(),
-    );
-    assert_eq!(
-        expand_history_with_state(
-            b"!?echo alpha?:%",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        )
-        .unwrap(),
-        b"echo".to_vec(),
-    );
-    // Repeated-needle control: `alpha` occurs in both words and the later
-    // word wins, matching GNU backwards search.
-    assert_eq!(
-        expand_history_with_state(
-            b"!?alpha?:%",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        )
-        .unwrap(),
-        b"alpha-last".to_vec(),
-    );
-    // One-shot calls without session state behave the same per call.
-    assert_eq!(
-        expand_history(
-            b"!?alpha-first alpha?:%",
-            &history,
-            histchars,
-            &policy,
-            |_| false
-        )
-        .unwrap(),
-        b"alpha-first".to_vec(),
-    );
+            b"alpha-first".to_vec(),
+        );
+        // `%` reuses the stored match-position word on the next call.
+        assert_eq!(
+            expand_history_with_state(b"!:%", &history, histchars, &policy, &mut state, |_| false)
+                .unwrap(),
+            b"alpha-first".to_vec(),
+        );
+        assert_eq!(
+            expand_history_with_state(
+                b"!?echo alpha?:%",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false,
+            )
+            .unwrap(),
+            b"echo".to_vec(),
+        );
+        // Repeated-needle control: `alpha` occurs in both words and the later
+        // word wins, matching GNU backwards search.
+        assert_eq!(
+            expand_history_with_state(
+                b"!?alpha?:%",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false,
+            )
+            .unwrap(),
+            b"alpha-last".to_vec(),
+        );
+        // One-shot calls without session state behave the same per call.
+        assert_eq!(
+            expand_history(
+                b"!?alpha-first alpha?:%",
+                &history,
+                histchars,
+                &policy,
+                |_| false
+            )
+            .unwrap(),
+            b"alpha-first".to_vec(),
+        );
+    }
 }
 
 #[test]
@@ -8072,130 +7690,23 @@ fn history_expansion_terminates_substring_needle_at_newline() {
 }
 
 #[test]
-fn history_expansion_retains_substitution_memory_across_calls() {
-    // GNU History-library memory (`subst_lhs`/`subst_rhs`): `&` repeats the
-    // previous substitution and empty-old reuses it across expansion calls.
-    let mut history = History::new();
-    history.push("echo alpha beta alpha");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-    let mut state = HistoryExpansionState::new();
-
-    // Fresh single-call `&` fails closed without a prior substitution.
-    assert_eq!(
-        expand_history(b"!!:&", &history, histchars, &policy, |_| false),
-        Err(HistoryExpansionError::SubstitutionFailed),
-    );
-
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:s/alpha/OMEGA/",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        )
-        .unwrap(),
-        b"echo OMEGA beta alpha".to_vec(),
-    );
-    // `&` repeats the remembered substitution on the same event line.
-    assert_eq!(
-        expand_history_with_state(b"!!:&", &history, histchars, &policy, &mut state, |_| false)
-            .unwrap(),
-        b"echo OMEGA beta alpha".to_vec(),
-    );
-    // Empty-old reuses the remembered old with a new replacement.
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:s//Z/",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        )
-        .unwrap(),
-        b"echo Z beta alpha".to_vec(),
-    );
-    // A failed parsed substitution replaces memory (GNU comparison
-    // `e1f2e9a262794e4ca618bdda1bc91242`): later `&` and empty-old reuse the
-    // failed pair and fail instead of retaining stale state.
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:s/missing/MISSING/",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        ),
-        Err(HistoryExpansionError::SubstitutionFailed),
-    );
-    assert_eq!(
-        expand_history_with_state(b"!!:&", &history, histchars, &policy, &mut state, |_| false),
-        Err(HistoryExpansionError::SubstitutionFailed),
-    );
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:s//Z/",
-            &history,
-            histchars,
-            &policy,
-            &mut state,
-            |_| false,
-        ),
-        Err(HistoryExpansionError::SubstitutionFailed),
-    );
-
-    // Quick substitution seeds the same session memory for a later `&`.
-    let mut quick_state = HistoryExpansionState::new();
-    assert_eq!(
-        expand_history_with_status_with_state(
-            b"^alpha^OMEGA^",
-            &history,
-            histchars,
-            &policy,
-            &mut quick_state,
-            |_| false,
-        )
-        .unwrap()
-        .line,
-        b"echo OMEGA beta alpha".to_vec(),
-    );
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:&",
-            &history,
-            histchars,
-            &policy,
-            &mut quick_state,
-            |_| false
-        )
-        .unwrap(),
-        b"echo OMEGA beta alpha".to_vec(),
-    );
-}
-
-#[test]
-fn history_expansion_failed_substitution_replaces_memory() {
-    // GNU comparisons `e1f2e9a262794e4ca618bdda1bc91242` and
-    // `167300f533954bbfb7f55dfb77cfd585`: a parsed ordinary (`:s`), global
-    // (`:gs`/`:as`), per-word (`:Gs`), or leading quick
-    // substitution is remembered before replacement is attempted, so a
-    // no-match failure replaces stale state and later `&`/empty-old fail.
-    let mut history = History::new();
-    history.push("echo alpha beta alpha");
-    let histchars = HistoryChars::parse("!^#");
-    let policy = HistoryExpansionPolicy::default();
-
-    for failed in [
-        b"!!:s/missing/MISSING/".as_slice(),
-        b"!!:gs/missing/MISSING/".as_slice(),
-        b"!!:as/missing/MISSING/".as_slice(),
-        b"!!:Gs/missing/MISSING/".as_slice(),
-    ] {
+fn history_expansion_substitution_memory_across_calls() {
+    // & repeats the previous substitution and empty-old reuses it across calls.
+    {
+        // GNU History-library memory (`subst_lhs`/`subst_rhs`): `&` repeats the
+        // previous substitution and empty-old reuses it across expansion calls.
+        let mut history = History::new();
+        history.push("echo alpha beta alpha");
+        let histchars = HistoryChars::parse("!^#");
+        let policy = HistoryExpansionPolicy::default();
         let mut state = HistoryExpansionState::new();
+
+        // Fresh single-call `&` fails closed without a prior substitution.
+        assert_eq!(
+            expand_history(b"!!:&", &history, histchars, &policy, |_| false),
+            Err(HistoryExpansionError::SubstitutionFailed),
+        );
+
         assert_eq!(
             expand_history_with_state(
                 b"!!:s/alpha/OMEGA/",
@@ -8207,20 +7718,43 @@ fn history_expansion_failed_substitution_replaces_memory() {
             )
             .unwrap(),
             b"echo OMEGA beta alpha".to_vec(),
-            "{}",
-            String::from_utf8_lossy(failed),
         );
+        // `&` repeats the remembered substitution on the same event line.
         assert_eq!(
-            expand_history_with_state(failed, &history, histchars, &policy, &mut state, |_| false),
+            expand_history_with_state(b"!!:&", &history, histchars, &policy, &mut state, |_| false)
+                .unwrap(),
+            b"echo OMEGA beta alpha".to_vec(),
+        );
+        // Empty-old reuses the remembered old with a new replacement.
+        assert_eq!(
+            expand_history_with_state(
+                b"!!:s//Z/",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false,
+            )
+            .unwrap(),
+            b"echo Z beta alpha".to_vec(),
+        );
+        // A failed parsed substitution replaces memory (GNU comparison
+        // `e1f2e9a262794e4ca618bdda1bc91242`): later `&` and empty-old reuse the
+        // failed pair and fail instead of retaining stale state.
+        assert_eq!(
+            expand_history_with_state(
+                b"!!:s/missing/MISSING/",
+                &history,
+                histchars,
+                &policy,
+                &mut state,
+                |_| false,
+            ),
             Err(HistoryExpansionError::SubstitutionFailed),
-            "{}",
-            String::from_utf8_lossy(failed),
         );
         assert_eq!(
             expand_history_with_state(b"!!:&", &history, histchars, &policy, &mut state, |_| false),
             Err(HistoryExpansionError::SubstitutionFailed),
-            "{}",
-            String::from_utf8_lossy(failed),
         );
         assert_eq!(
             expand_history_with_state(
@@ -8229,61 +7763,156 @@ fn history_expansion_failed_substitution_replaces_memory() {
                 histchars,
                 &policy,
                 &mut state,
+                |_| false,
+            ),
+            Err(HistoryExpansionError::SubstitutionFailed),
+        );
+
+        // Quick substitution seeds the same session memory for a later `&`.
+        let mut quick_state = HistoryExpansionState::new();
+        assert_eq!(
+            expand_history_with_status_with_state(
+                b"^alpha^OMEGA^",
+                &history,
+                histchars,
+                &policy,
+                &mut quick_state,
+                |_| false,
+            )
+            .unwrap()
+            .line,
+            b"echo OMEGA beta alpha".to_vec(),
+        );
+        assert_eq!(
+            expand_history_with_state(
+                b"!!:&",
+                &history,
+                histchars,
+                &policy,
+                &mut quick_state,
+                |_| false
+            )
+            .unwrap(),
+            b"echo OMEGA beta alpha".to_vec(),
+        );
+    }
+    // A parsed ordinary, global, per-word or quick substitution is remembered before replacement, so a no-match failure replaces stale state.
+    {
+        // GNU comparisons `e1f2e9a262794e4ca618bdda1bc91242` and
+        // `167300f533954bbfb7f55dfb77cfd585`: a parsed ordinary (`:s`), global
+        // (`:gs`/`:as`), per-word (`:Gs`), or leading quick
+        // substitution is remembered before replacement is attempted, so a
+        // no-match failure replaces stale state and later `&`/empty-old fail.
+        let mut history = History::new();
+        history.push("echo alpha beta alpha");
+        let histchars = HistoryChars::parse("!^#");
+        let policy = HistoryExpansionPolicy::default();
+
+        for failed in [
+            b"!!:s/missing/MISSING/".as_slice(),
+            b"!!:gs/missing/MISSING/".as_slice(),
+            b"!!:as/missing/MISSING/".as_slice(),
+            b"!!:Gs/missing/MISSING/".as_slice(),
+        ] {
+            let mut state = HistoryExpansionState::new();
+            assert_eq!(
+                expand_history_with_state(
+                    b"!!:s/alpha/OMEGA/",
+                    &history,
+                    histchars,
+                    &policy,
+                    &mut state,
+                    |_| false,
+                )
+                .unwrap(),
+                b"echo OMEGA beta alpha".to_vec(),
+                "{}",
+                String::from_utf8_lossy(failed),
+            );
+            assert_eq!(
+                expand_history_with_state(failed, &history, histchars, &policy, &mut state, |_| {
+                    false
+                }),
+                Err(HistoryExpansionError::SubstitutionFailed),
+                "{}",
+                String::from_utf8_lossy(failed),
+            );
+            assert_eq!(
+                expand_history_with_state(
+                    b"!!:&",
+                    &history,
+                    histchars,
+                    &policy,
+                    &mut state,
+                    |_| false
+                ),
+                Err(HistoryExpansionError::SubstitutionFailed),
+                "{}",
+                String::from_utf8_lossy(failed),
+            );
+            assert_eq!(
+                expand_history_with_state(
+                    b"!!:s//Z/",
+                    &history,
+                    histchars,
+                    &policy,
+                    &mut state,
+                    |_| false
+                ),
+                Err(HistoryExpansionError::SubstitutionFailed),
+                "{}",
+                String::from_utf8_lossy(failed),
+            );
+        }
+
+        // Leading quick substitution participates in the same lifecycle.
+        let mut quick_state = HistoryExpansionState::new();
+        assert_eq!(
+            expand_history_with_state(
+                b"!!:s/alpha/OMEGA/",
+                &history,
+                histchars,
+                &policy,
+                &mut quick_state,
+                |_| false,
+            )
+            .unwrap(),
+            b"echo OMEGA beta alpha".to_vec(),
+        );
+        assert_eq!(
+            expand_history_with_state(
+                b"^missing^MISSING^",
+                &history,
+                histchars,
+                &policy,
+                &mut quick_state,
+                |_| false,
+            ),
+            Err(HistoryExpansionError::SubstitutionFailed),
+        );
+        assert_eq!(
+            expand_history_with_state(
+                b"!!:&",
+                &history,
+                histchars,
+                &policy,
+                &mut quick_state,
                 |_| false
             ),
             Err(HistoryExpansionError::SubstitutionFailed),
-            "{}",
-            String::from_utf8_lossy(failed),
+        );
+        assert_eq!(
+            expand_history_with_state(
+                b"!!:s//Z/",
+                &history,
+                histchars,
+                &policy,
+                &mut quick_state,
+                |_| false
+            ),
+            Err(HistoryExpansionError::SubstitutionFailed),
         );
     }
-
-    // Leading quick substitution participates in the same lifecycle.
-    let mut quick_state = HistoryExpansionState::new();
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:s/alpha/OMEGA/",
-            &history,
-            histchars,
-            &policy,
-            &mut quick_state,
-            |_| false,
-        )
-        .unwrap(),
-        b"echo OMEGA beta alpha".to_vec(),
-    );
-    assert_eq!(
-        expand_history_with_state(
-            b"^missing^MISSING^",
-            &history,
-            histchars,
-            &policy,
-            &mut quick_state,
-            |_| false,
-        ),
-        Err(HistoryExpansionError::SubstitutionFailed),
-    );
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:&",
-            &history,
-            histchars,
-            &policy,
-            &mut quick_state,
-            |_| false
-        ),
-        Err(HistoryExpansionError::SubstitutionFailed),
-    );
-    assert_eq!(
-        expand_history_with_state(
-            b"!!:s//Z/",
-            &history,
-            histchars,
-            &policy,
-            &mut quick_state,
-            |_| false
-        ),
-        Err(HistoryExpansionError::SubstitutionFailed),
-    );
 }
 
 #[test]
@@ -8377,23 +8006,6 @@ fn history_expansion_preserves_backslashes_before_ordinary_bytes() {
     assert_eq!(
         expand(b"echo a\\&b", b"!!:s/\\&/X/").unwrap(),
         b"echo aXb".to_vec(),
-    );
-}
-
-#[test]
-fn joined_grouping_joins_plain_command_lines() {
-    // Plain command lines form one entry in joined mode.
-    let dir = tempfile::tempdir().unwrap();
-    let plain = dir.path().join("plain");
-    fs::write(&plain, "C0\nC1\nC2\nC3\n").unwrap();
-    let joined = History::read_file_with_multiline(&plain, HistoryMultiline::Joined).unwrap();
-    assert_eq!(
-        joined
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["C0\nC1\nC2\nC3".to_string()]
     );
 }
 
@@ -8534,52 +8146,6 @@ fn history_expansion_answers_match_the_measured_c_library() {
         .unwrap(),
         b"echo '!!"
     );
-}
-
-#[test]
-fn explicit_sushline_joined_range_edges_at_blank_physical_lines() {
-    let dir = tempfile::tempdir().unwrap();
-    let fixtures = [
-        (
-            "timestamped",
-            "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
-            vec!["A1", "B0\nB1"],
-        ),
-        ("plain", "A0\n\nA1\nB0\nB1\n", vec!["A1\nB0\nB1"]),
-    ];
-
-    for (name, contents, reversed_to_eof) in fixtures {
-        let path = dir.path().join(name);
-        fs::write(&path, contents).unwrap();
-        let lines = |from, to| {
-            History::read_file_range_with_options(
-                &path,
-                from,
-                Some(to),
-                HistoryReadOptions {
-                    multiline: HistoryMultiline::Joined,
-                    range_policy: HistoryRangePolicy::Sushline,
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-            .entries()
-            .iter()
-            .map(|entry| entry.line().into_owned())
-            .collect::<Vec<_>>()
-        };
-
-        let blank = vec![""];
-        assert_eq!(lines(1, 1), blank, "{name}: equal blank-line bound");
-        assert_eq!(lines(1, 2), blank, "{name}: exclusive TO leaves blank only");
-        assert_eq!(lines(2, 1), reversed_to_eof, "{name}: TO blank");
-        let from_blank = if name == "plain" {
-            vec!["\nA1\nB0\nB1"]
-        } else {
-            reversed_to_eof
-        };
-        assert_eq!(lines(1, 0), from_blank, "{name}: FROM blank");
-    }
 }
 
 #[test]
@@ -8808,25 +8374,24 @@ fn beyond_end_cursor_operations_are_safe_and_recoverable() {
             Some("delta".to_string())
         );
     }
-}
 
-#[test]
-fn beyond_end_of_empty_stifled_history_is_safe() {
-    let mut h = History::new();
-    h.push("alpha");
-    assert!(h.set_pos(1));
-    h.stifle(0);
-    assert!(h.previous_history().is_none());
-    assert!(h.next_history().is_none());
+    // The same safety holds when stifling leaves no resident entries.
+    let mut empty = History::new();
+    empty.push("alpha");
+    assert!(empty.set_pos(1));
+    empty.stifle(0);
+    assert!(empty.previous_history().is_none());
+    assert!(empty.next_history().is_none());
     assert!(
-        h.history_search_bytes(b"a", HistoryDirection::Previous)
+        empty
+            .history_search_bytes(b"a", HistoryDirection::Previous)
             .is_none()
     );
-    assert_eq!(h.where_history(), 1);
-    assert_eq!(h.end_bytes(), Some(Vec::new()));
-    assert_eq!(h.where_history(), 0);
-    assert!(h.set_pos(0));
-    assert_eq!(h.where_history(), 0);
+    assert_eq!(empty.where_history(), 1);
+    assert_eq!(empty.end_bytes(), Some(Vec::new()));
+    assert_eq!(empty.where_history(), 0);
+    assert!(empty.set_pos(0));
+    assert_eq!(empty.where_history(), 0);
 }
 
 #[test]

@@ -702,10 +702,6 @@ impl TerminalIo for Terminal {
         self.write_bytes(escape::move_up(rows).as_bytes())
     }
 
-    fn move_down(&mut self, rows: u16) -> io::Result<()> {
-        self.write_bytes(escape::move_down(rows).as_bytes())
-    }
-
     fn visible_bell(&mut self) -> io::Result<()> {
         if let Some(sequence) = terminfo_sequence("flash") {
             self.write_bytes(&sequence)

@@ -1005,26 +1005,17 @@ where
         if !self.flag(BoolVariable::ShowModeInPrompt) {
             return Prompt::new("");
         }
-        let raw = match self.keymap.current_builtin() {
-            KeyMapName::ViCommand => self
-                .variables
-                .get_bytes("vi-cmd-mode-string")
-                .map(Vec::as_slice)
-                .map(bytes_lossless)
-                .unwrap_or_else(|| "(cmd)".to_string()),
-            KeyMapName::ViInsert => self
-                .variables
-                .get_bytes("vi-ins-mode-string")
-                .map(Vec::as_slice)
-                .map(bytes_lossless)
-                .unwrap_or_else(|| "(ins)".to_string()),
-            _ => self
-                .variables
-                .get_bytes("emacs-mode-string")
-                .map(Vec::as_slice)
-                .map(bytes_lossless)
-                .unwrap_or_else(|| "@".to_string()),
+        let (name, default) = match self.keymap.current_builtin() {
+            KeyMapName::ViCommand => ("vi-cmd-mode-string", "(cmd)"),
+            KeyMapName::ViInsert => ("vi-ins-mode-string", "(ins)"),
+            _ => ("emacs-mode-string", "@"),
         };
+        let raw = self
+            .variables
+            .get_bytes(name)
+            .map(Vec::as_slice)
+            .map(bytes_lossless)
+            .unwrap_or_else(|| default.to_string());
         // The mode string is read as bytes, so its text is rendered text
         // already: it carries the raw-byte markers of the render domain.
         Prompt::marked_text(raw)

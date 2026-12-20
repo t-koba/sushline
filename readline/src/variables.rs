@@ -216,14 +216,18 @@ impl Variables {
 
     /// Insert, returning the previous value even when written through the other alias.
     pub fn insert(&mut self, name: String, value: String) -> Option<String> {
-        let name = storage_name(&name).to_owned();
-        self.bytes.insert(name.clone(), value.as_bytes().to_vec());
+        self.store(&name, value.as_bytes().to_vec(), value)
+    }
+
+    /// Keep the text view, the raw-byte view and the derived flag converged.
+    fn store(&mut self, name: &str, bytes: Vec<u8>, text: String) -> Option<String> {
+        let name = storage_name(name).to_owned();
         if let Some(variable) = BoolVariable::from_name(&name) {
-            self.flags[variable.index()] = bool_value_is_on(&value);
+            self.flags[variable.index()] = bool_value_is_on(&text);
         }
-        let previous = self.strings.insert(name.clone(), value.clone());
-        self.note_bell_preference(&name, &value);
-        previous
+        self.bytes.insert(name.clone(), bytes);
+        self.note_bell_preference(&name, &text);
+        self.strings.insert(name, text)
     }
 
     // GNU Readline derives both bell variable names from one preference: the
@@ -297,14 +301,8 @@ impl Variables {
     /// Invalid sequences are replaced with U+FFFD in [`Self::get`];
     /// [`Self::get_bytes`] returns the original bytes.
     pub fn insert_bytes(&mut self, name: String, value: Vec<u8>) {
-        let name = storage_name(&name).to_owned();
         let rendered = String::from_utf8_lossy(&value).into_owned();
-        if let Some(variable) = BoolVariable::from_name(&name) {
-            self.flags[variable.index()] = bool_value_is_on(&rendered);
-        }
-        self.bytes.insert(name.clone(), value);
-        self.strings.insert(name.clone(), rendered.clone());
-        self.note_bell_preference(&name, &rendered);
+        let _ = self.store(&name, value, rendered);
     }
 
     /// Contains key.

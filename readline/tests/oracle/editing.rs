@@ -9920,42 +9920,30 @@ fn bash_and_sushline_vi_non_ascii_word_motion_bells() {
     );
 }
 
-/// Paired GNU 5.3 / Readline 8.3 pin for byte-wise insertion inside UTF-8.
+/// Paired GNU 5.3 / Readline 8.3 pins for byte-wise insertion inside UTF-8.
 ///
-/// `forward-byte` can leave point between the bytes of a multibyte character.
-/// Both editors accept the same raw bytes; a lossy string comparison would
-/// hide the difference between those bytes and U+FFFD. The following
-/// checkpoint fixture pins the distinguishing pre-acceptance redisplay
-/// fragments.
+/// `forward-byte` and `backward-byte` can leave point between the bytes of a
+/// multibyte character. Both editors accept the same raw bytes; a lossy
+/// string comparison would hide the difference between those bytes and
+/// U+FFFD. The following checkpoint fixture pins the distinguishing
+/// pre-acceptance redisplay fragments.
 #[test]
 fn bash_and_sushline_bytewise_insertion_inside_utf8_keeps_raw_bytes() {
     let inputrc = "\"\\C-xf\": forward-byte\n\"\\C-xb\": backward-byte\n";
-    let batched = [BatchedEditingCase {
-        context: "insert_ascii_inside_utf8",
-        keys: b"\xc3\xa4b\x01\x18f\x18b\x18fZ\r".to_vec(),
-        expected: &[0xc3, 0x5a, 0xa4, 0x62],
-        expected_bells: Some(0),
-    }];
-    assert_batched_editing_cases(
-        std::path::Path::new("/"),
-        inputrc,
-        &[("LC_ALL", "C.UTF-8")],
-        &batched,
-    );
-}
-
-/// Paired GNU 5.3 / Readline 8.3 pin for a `backward-byte` landing inside a
-/// UTF-8 character. Ctrl-B leaves point just after `ä`; `backward-byte` then
-/// lands between its two bytes, so the inserted `Z` splits the raw bytes.
-#[test]
-fn bash_and_sushline_backward_bytewise_insertion_inside_utf8_keeps_raw_bytes() {
-    let inputrc = "\"\\C-xf\": forward-byte\n\"\\C-xb\": backward-byte\n";
-    let batched = [BatchedEditingCase {
-        context: "insert_ascii_backward_inside_utf8",
-        keys: b"\xc3\xa4b\x02\x18bZ\r".to_vec(),
-        expected: &[0xc3, 0x5a, 0xa4, 0x62],
-        expected_bells: Some(0),
-    }];
+    let batched = [
+        BatchedEditingCase {
+            context: "insert_ascii_inside_utf8",
+            keys: b"\xc3\xa4b\x01\x18f\x18b\x18fZ\r".to_vec(),
+            expected: &[0xc3, 0x5a, 0xa4, 0x62],
+            expected_bells: Some(0),
+        },
+        BatchedEditingCase {
+            context: "insert_ascii_backward_inside_utf8",
+            keys: b"\xc3\xa4b\x02\x18bZ\r".to_vec(),
+            expected: &[0xc3, 0x5a, 0xa4, 0x62],
+            expected_bells: Some(0),
+        },
+    ];
     assert_batched_editing_cases(
         std::path::Path::new("/"),
         inputrc,

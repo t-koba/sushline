@@ -658,53 +658,27 @@ fn expand_tilde_word_with_home(
     home: Option<&std::ffi::OsStr>,
     lookup_home: impl FnOnce(Option<&[u8]>) -> Option<std::ffi::OsString>,
 ) -> Option<Vec<u8>> {
-    if word == b"~" {
-        return crate::home::resolve(home, None, lookup_home)
-            .and_then(|home| os_string_to_bytes(home.as_os_str()));
-    }
-    if let Some(rest) = word.strip_prefix(b"~/") {
-        let mut home = crate::home::resolve(home, None, lookup_home)
-            .and_then(|home| os_string_to_bytes(home.as_os_str()))?;
-        home.push(b'/');
-        home.extend_from_slice(rest);
-        return Some(home);
-    }
-    if word == b"~+" {
-        return pwd_bytes();
-    }
-    if let Some(rest) = word.strip_prefix(b"~+/") {
-        let mut pwd = pwd_bytes()?;
-        pwd.push(b'/');
-        pwd.extend_from_slice(rest);
-        return Some(pwd);
-    }
-    if word == b"~-" {
-        return oldpwd_bytes();
-    }
-    if let Some(rest) = word.strip_prefix(b"~-/") {
-        let mut oldpwd = oldpwd_bytes()?;
-        oldpwd.push(b'/');
-        oldpwd.extend_from_slice(rest);
-        return Some(oldpwd);
-    }
     let rest = word.strip_prefix(b"~")?;
-    let slash = rest.iter().position(|byte| *byte == b'/');
-    let (user, suffix) = if let Some(pos) = slash {
-        (&rest[..pos], &rest[pos + 1..])
-    } else {
-        (rest, &b""[..])
+    let (head, suffix) = match rest.iter().position(|byte| *byte == b'/') {
+        Some(pos) => (&rest[..pos], Some(&rest[pos + 1..])),
+        None => (rest, None),
     };
-    let user = std::str::from_utf8(user).ok()?;
-    if user.is_empty() {
-        return None;
+    let mut expanded = match head {
+        b"" => crate::home::resolve(home, None, lookup_home)
+            .and_then(|home| os_string_to_bytes(home.as_os_str()))?,
+        b"+" => pwd_bytes()?,
+        b"-" => oldpwd_bytes()?,
+        user => {
+            let user = std::str::from_utf8(user).ok()?;
+            crate::home::resolve(home, Some(user.as_bytes()), lookup_home)
+                .and_then(|home| os_string_to_bytes(home.as_os_str()))?
+        }
+    };
+    if let Some(suffix) = suffix {
+        expanded.push(b'/');
+        expanded.extend_from_slice(suffix);
     }
-    let mut home = crate::home::resolve(home, Some(user.as_bytes()), lookup_home)
-        .and_then(|home| os_string_to_bytes(home.as_os_str()))?;
-    if slash.is_some() {
-        home.push(b'/');
-        home.extend_from_slice(suffix);
-    }
-    Some(home)
+    Some(expanded)
 }
 
 fn pwd_bytes() -> Option<Vec<u8>> {

@@ -1491,14 +1491,7 @@ fn is_incomplete_utf8_prefix(bytes: &[u8]) -> bool {
 /// char, falling back to one byte) from the remainder, so batched chunks
 /// take the same path as split reads. Empty input splits as empty/empty.
 fn split_first_unit(bytes: &[u8]) -> (&[u8], &[u8]) {
-    if bytes.is_empty() {
-        return (&[], &[]);
-    }
-    let len = first_unit_len(bytes)
-        .min(bytes.len())
-        .max(1)
-        .min(bytes.len());
-    bytes.split_at(len)
+    bytes.split_at(first_unit_len(bytes))
 }
 
 /// Splits the first byte of the input from the remainder, so a command

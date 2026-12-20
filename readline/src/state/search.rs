@@ -1118,6 +1118,22 @@ pub(crate) fn history_prefix_backward_with_locale(
     })
 }
 
+/// Scan below `start` for a matching entry, restoring the cursor otherwise.
+/// `start` predates the bookkeeping search that may have moved the cursor.
+fn select_backward_match(
+    history: &mut impl HistoryBackend,
+    start: usize,
+    matches: impl Fn(&[u8]) -> bool,
+) -> Option<Vec<u8>> {
+    let found = indexed_entries(history, 0..start)
+        .rev()
+        .find(|(_, entry)| matches(&entry.line_bytes))
+        .map(|(index, entry)| (index, entry.line_bytes.clone()));
+    let index = found.as_ref().map(|(index, _)| *index);
+    history.set_pos(index.unwrap_or(start));
+    found.map(|(_, line)| line)
+}
+
 fn history_prefix_backward_matching(
     history: &mut impl HistoryBackend,
     prefix: &[u8],
@@ -1128,17 +1144,7 @@ fn history_prefix_backward_matching(
     // Preserve the public API's saved-current-edit side effect, but do not
     // trust its ASCII match: the locale matcher is authoritative per entry.
     history.search_prefix_backward_bytes_with_case(prefix, current, true);
-    let found = indexed_entries(history, 0..start)
-        .rev()
-        .find(|(_, entry)| matches(&entry.line_bytes))
-        .map(|(index, entry)| (index, entry.line_bytes.clone()));
-    if let Some((index, line)) = found {
-        history.set_pos(index);
-        Some(line)
-    } else {
-        history.set_pos(start);
-        None
-    }
+    select_backward_match(history, start, matches)
 }
 
 pub(crate) fn history_prefix_forward_with_locale(
@@ -1251,17 +1257,7 @@ fn history_substring_backward_matching(
     let start = history.where_history().min(history.len());
     // Keep current-edit bookkeeping while rejecting ASCII-only matches below.
     history.search_containing_backward_from_cursor_bytes_with_case(needle, current, true);
-    let found = indexed_entries(history, 0..start)
-        .rev()
-        .find(|(_, entry)| matches(&entry.line_bytes))
-        .map(|(index, entry)| (index, entry.line_bytes.clone()));
-    if let Some((index, line)) = found {
-        history.set_pos(index);
-        Some(line)
-    } else {
-        history.set_pos(start);
-        None
-    }
+    select_backward_match(history, start, matches)
 }
 
 #[cfg(test)]

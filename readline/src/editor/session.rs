@@ -1616,20 +1616,16 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
     ) {
         let editor = &mut *active.cleanup.editor;
         if let Some(mut saved) = pending_input.take() {
+            // A flat stuffed prefix covers nested stuffed bytes only when the
+            // outer queue was entirely stuffed. A terminal tail splits the
+            // queues, so then only the outer origin stays.
             if saved.stuffed_prefix == saved.bytes.len() {
-                // The outer queue was entirely stuffed, so nested stuffed
-                // bytes stay a stuffed prefix after it in FIFO order.
-                let nested = editor
+                saved.stuffed_prefix += editor
                     .pending_input
                     .stuffed_prefix
                     .min(editor.pending_input.bytes.len());
-                saved.bytes.append(&mut editor.pending_input.bytes);
-                saved.stuffed_prefix += nested;
-            } else {
-                // A terminal tail splits the queues, so the flat prefix cannot
-                // also cover nested stuffed bytes; keep the outer origin only.
-                saved.bytes.append(&mut editor.pending_input.bytes);
             }
+            saved.bytes.append(&mut editor.pending_input.bytes);
             editor.pending_input = saved;
         }
         if let Some(mut saved) = pending_events.take() {

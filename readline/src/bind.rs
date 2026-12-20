@@ -902,6 +902,9 @@ fn escape_bytes(value: &[u8]) -> String {
 fn split_bind_spec(spec: &str) -> Result<(&str, &str), String> {
     let mut in_quote = None;
     let mut escaped = false;
+    // End of the first double-quoted token: the reusable `bind -x` form is
+    // `"key" command`, with no colon between key and command.
+    let mut quoted_end = None;
     for (idx, ch) in spec.char_indices() {
         if escaped {
             escaped = false;
@@ -914,6 +917,9 @@ fn split_bind_spec(spec: &str) -> Result<(&str, &str), String> {
         if let Some(quote) = in_quote {
             if ch == quote {
                 in_quote = None;
+                if quoted_end.is_none() && spec[..idx].trim_start().starts_with('"') {
+                    quoted_end = Some(idx);
+                }
             }
             continue;
         }
@@ -929,8 +935,11 @@ fn split_bind_spec(spec: &str) -> Result<(&str, &str), String> {
             return Ok((key, &spec[idx + 1..]));
         }
     }
-    if let Some((key, command)) = split_bind_x_reusable_spec(spec) {
-        return Ok((key, command));
+    if let Some(end) = quoted_end {
+        let command = spec[end + 1..].trim();
+        if !command.is_empty() {
+            return Ok((spec[..=end].trim(), command));
+        }
     }
     if !spec.trim_start().starts_with('"') {
         Err(format!(
@@ -940,32 +949,6 @@ fn split_bind_spec(spec: &str) -> Result<(&str, &str), String> {
     } else {
         Err("missing ':' in application command binding".to_string())
     }
-}
-
-fn split_bind_x_reusable_spec(spec: &str) -> Option<(&str, &str)> {
-    let spec = spec.trim();
-    if !spec.starts_with('"') {
-        return None;
-    }
-    let mut escaped = false;
-    for (idx, ch) in spec.char_indices().skip(1) {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' {
-            let rest = spec[idx + 1..].trim_start();
-            if rest.is_empty() {
-                return None;
-            }
-            return Some((&spec[..=idx], rest));
-        }
-    }
-    None
 }
 
 fn unquote_value(value: &str) -> Result<String, BindError> {

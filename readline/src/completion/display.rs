@@ -150,31 +150,27 @@ pub(super) fn apply_extended_completion_options(response: &mut CompletionRespons
             bytes.starts_with(prefix) && bytes.ends_with(suffix)
         });
     }
-    if response.options.replacement_prefix.is_some()
-        || response.options.replacement_suffix.is_some()
-    {
-        let prefix_bytes = response
-            .options
-            .replacement_prefix
-            .as_deref()
-            .unwrap_or(b"");
-        let suffix_bytes = response
-            .options
-            .replacement_suffix
-            .as_deref()
-            .unwrap_or(b"");
-        if prefix_bytes.is_empty() && suffix_bytes.is_empty() {
-            return;
-        }
-        for candidate in &mut response.candidates {
-            let mut replacement_bytes = Vec::with_capacity(
-                prefix_bytes.len() + candidate.replacement_bytes().len() + suffix_bytes.len(),
-            );
-            replacement_bytes.extend_from_slice(prefix_bytes);
-            replacement_bytes.extend_from_slice(candidate.replacement_bytes());
-            replacement_bytes.extend_from_slice(suffix_bytes);
-            candidate.set_replacement(replacement_bytes);
-        }
+    let prefix_bytes = response
+        .options
+        .replacement_prefix
+        .as_deref()
+        .unwrap_or(b"");
+    let suffix_bytes = response
+        .options
+        .replacement_suffix
+        .as_deref()
+        .unwrap_or(b"");
+    if prefix_bytes.is_empty() && suffix_bytes.is_empty() {
+        return;
+    }
+    for candidate in &mut response.candidates {
+        let mut replacement_bytes = Vec::with_capacity(
+            prefix_bytes.len() + candidate.replacement_bytes().len() + suffix_bytes.len(),
+        );
+        replacement_bytes.extend_from_slice(prefix_bytes);
+        replacement_bytes.extend_from_slice(candidate.replacement_bytes());
+        replacement_bytes.extend_from_slice(suffix_bytes);
+        candidate.set_replacement(replacement_bytes);
     }
 }
 

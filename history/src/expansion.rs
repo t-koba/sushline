@@ -1199,14 +1199,11 @@ fn command_word_spans(line: &[u8], policy: &HistoryExpansionPolicy) -> Vec<(usiz
             idx += 2;
             continue;
         }
-        if matches!(byte, b'@' | b'!' | b'?' | b'+' | b'*')
-            && line.get(idx + 1) == Some(&b'(')
-            && let Some(end) = paired_group_end(line, idx + 2, b'(', b')')
-        {
+        if matches!(byte, b'@' | b'!' | b'?' | b'+' | b'*') && line.get(idx + 1) == Some(&b'(') {
             // GNU History 8.3 keeps the five extended-glob-shaped prefixes
             // and their balanced parenthesized word together during tokenization.
             word_start.get_or_insert(idx);
-            idx = end;
+            idx = paired_group_end(line, idx + 2, b'(', b')');
             continue;
         }
         if byte == b'$' && line.get(idx + 1) == Some(&b'(') {
@@ -1214,12 +1211,9 @@ fn command_word_spans(line: &[u8], policy: &HistoryExpansionPolicy) -> Vec<(usiz
             idx = command_substitution_end(line, idx);
             continue;
         }
-        if matches!(byte, b'<' | b'>')
-            && line.get(idx + 1) == Some(&b'(')
-            && let Some(end) = paired_group_end(line, idx + 2, b'(', b')')
-        {
+        if matches!(byte, b'<' | b'>') && line.get(idx + 1) == Some(&b'(') {
             word_start.get_or_insert(idx);
-            idx = end;
+            idx = paired_group_end(line, idx + 2, b'(', b')');
             continue;
         }
         if byte == b'`' {
@@ -1361,7 +1355,7 @@ fn command_substitution_end(line: &[u8], idx: usize) -> usize {
     line.len()
 }
 
-fn paired_group_end(line: &[u8], mut cursor: usize, open: u8, close: u8) -> Option<usize> {
+fn paired_group_end(line: &[u8], mut cursor: usize, open: u8, close: u8) -> usize {
     let mut depth = 1usize;
     let mut quote = None;
     let mut escape = false;
@@ -1393,12 +1387,12 @@ fn paired_group_end(line: &[u8], mut cursor: usize, open: u8, close: u8) -> Opti
         } else if byte == close {
             depth -= 1;
             if depth == 0 {
-                return Some(cursor + 1);
+                return cursor + 1;
             }
         }
         cursor += 1;
     }
-    Some(line.len())
+    line.len()
 }
 
 fn backtick_group_end(line: &[u8], idx: usize) -> usize {

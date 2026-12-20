@@ -3199,114 +3199,90 @@ fn bash_and_sushline_draw_the_growing_pending_numeric_argument() {
     );
 }
 
-/// The universal argument is drawn in place of the prompt.
+/// Pending-argument rendering: the indicator replaces the prompt or the mode
+/// indicator, carries the argument's sign, and precedes the line text.
+/// Grouped from single-case tests with identical setup/assert structure; each
+/// row message keeps per-case failure identity.
 #[test]
-fn bash_and_sushline_draw_the_pending_universal_argument_in_place_of_the_prompt() {
-    assert_pending_argument_case(
-        b"\x0f\r",
-        Some("set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n"),
-        "(arg: 4)",
-        "(arg: 4)",
-        "the indicator must carry the universal argument",
-    );
+fn bash_and_sushline_draw_pending_arguments() {
+    for (keys, inputrc, indicator, expected_row, message) in [
+        (
+            b"\x0f\r".as_slice(),
+            Some("set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n"),
+            "(arg: 4)",
+            "(arg: 4)",
+            "the indicator must carry the universal argument",
+        ),
+        (
+            b"\x0f\r".as_slice(),
+            Some(
+                "set editing-mode vi\nset show-mode-in-prompt on\n\"\\C-o\": universal-argument\n",
+            ),
+            "(arg: 4)",
+            "(arg: 4)",
+            "the indicator must take the place of the prompt",
+        ),
+        (
+            b"abc\x1b3\r".as_slice(),
+            None,
+            "(arg: 3)",
+            "(arg: 3) abc",
+            "the line's text must follow the indicator",
+        ),
+        (
+            b"\x1b-\r".as_slice(),
+            None,
+            "(arg: -1)",
+            "(arg: -1)",
+            "the indicator must carry the sign of the pending argument",
+        ),
+    ] {
+        assert_pending_argument_case(keys, inputrc, indicator, expected_row, message);
+    }
 }
 
-/// The mode indicator is replaced with the prompt.
-///
-/// The mode indicator belongs to the prompt, so a pending argument replaces
-/// it as well (Bash 5.3 PTY observation).
+/// Numeric-argument semantics: the count saturates below 1000000 and resets on
+/// overflow, universal arguments share that limit, and a negative count
+/// inserts nothing in the tested Bash 5.3 PTY fixtures. Runtime observation
+/// against the tested host, not GNU source proof.
 #[test]
-fn bash_and_sushline_replace_the_mode_indicator_with_the_pending_argument() {
-    assert_pending_argument_case(
-        b"\x0f\r",
-        Some("set editing-mode vi\nset show-mode-in-prompt on\n\"\\C-o\": universal-argument\n"),
-        "(arg: 4)",
-        "(arg: 4)",
-        "the indicator must take the place of the prompt",
-    );
-}
-
-/// The line's text follows the indicator.
-#[test]
-fn bash_and_sushline_draw_the_pending_numeric_argument_before_the_line_text() {
-    assert_pending_argument_case(
-        b"abc\x1b3\r",
-        None,
-        "(arg: 3)",
-        "(arg: 3) abc",
-        "the line's text must follow the indicator",
-    );
-}
-
-/// The sign-only prefix draws the sign of the pending argument.
-#[test]
-fn bash_and_sushline_draw_the_negative_pending_numeric_argument() {
-    assert_pending_argument_case(
-        b"\x1b-\r",
-        None,
-        "(arg: -1)",
-        "(arg: -1)",
-        "the indicator must carry the sign of the pending argument",
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_reset_a_numeric_argument_above_the_limit() {
-    // A numeric argument may not exceed 1000000: the argument fills with six
-    // nines, the seventh exceeds the limit and rings the bell, and the
-    // argument is reset, so the six digits that follow the reset reach the
-    // shell as ordinary text. Runtime observation against the tested Bash
-    // 5.3 host, not GNU source proof.
-    let keys = b"\x1b9999999999999\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_bash_sushline_line_and_bells(
-        stringify!(bash_readline_and_sushline_reset_a_numeric_argument_above_the_limit),
-        "999999",
-        1,
-        &bash,
-        &sushline,
-    );
-}
-
-#[test]
-fn bash_and_sushline_reset_a_universal_argument_above_the_limit() {
-    // The universal argument obeys the same limit as the digit argument:
-    // 4^10 exceeds 1000000, so the tenth universal argument rings the bell
-    // and resets the argument, and the `a` that follows is inserted once.
-    // Runtime observation against the tested Bash 5.3 host, not GNU source
-    // proof.
-    let inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
-    let mut keys = vec![0x0f; 10];
-    keys.extend_from_slice(b"a\r");
-    let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-
-    assert_bash_sushline_line_and_bells(
-        stringify!(bash_and_sushline_reset_a_universal_argument_above_the_limit),
-        "a",
-        1,
-        &bash,
-        &sushline,
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_ignore_negative_numeric_self_insert() {
-    // A negative repeat count inserts nothing in the tested Bash 5.3 PTY
-    // fixtures. Runtime observation, not GNU source proof.
-    let keys = b"\x1b-\x1b1\x1b0x\r";
-    let bash = run_bash_readline(keys);
-    let sushline = run_sushline_harness(keys);
-
-    assert_bash_sushline_line_and_bells(
-        stringify!(bash_readline_and_sushline_ignore_negative_numeric_self_insert),
-        "",
-        0,
-        &bash,
-        &sushline,
-    );
+fn bash_readline_and_sushline_apply_numeric_argument_semantics() {
+    let universal_inputrc = "set bind-tty-special-chars off\n\"\\C-o\": universal-argument\n";
+    let mut universal_keys = vec![0x0f; 10];
+    universal_keys.extend_from_slice(b"a\r");
+    let cases = [
+        (
+            "digit argument above the limit",
+            b"\x1b9999999999999\r".as_slice(),
+            None,
+            "999999",
+            1usize,
+        ),
+        (
+            "universal argument above the limit",
+            universal_keys.as_slice(),
+            Some(universal_inputrc),
+            "a",
+            1,
+        ),
+        (
+            "negative numeric self insert",
+            b"\x1b-\x1b1\x1b0x\r".as_slice(),
+            None,
+            "",
+            0,
+        ),
+    ];
+    for &(name, keys, inputrc, expected, bells) in &cases {
+        let (bash, sushline) = match inputrc {
+            Some(inputrc) => (
+                run_bash_readline_with_inputrc_file(keys, inputrc),
+                run_sushline_harness_with_inputrc(keys, inputrc),
+            ),
+            None => (run_bash_readline(keys), run_sushline_harness(keys)),
+        };
+        assert_bash_sushline_line_and_bells(name, expected, bells, &bash, &sushline);
+    }
 }
 
 #[test]
@@ -3501,10 +3477,6 @@ fn bash_and_sushline_ring_for_blocked_character_motion_by_direction() {
     }
 }
 
-/// Universal-argument sign cases share one inputrc: each row pins the Bash
-/// line and requires Sushline to mirror both the line and the single bell.
-/// Grouped from single-case tests with identical setup/assert structure; the
-/// row name keeps per-case failure identity.
 /// Bindings/inputrc mirror cases: each row requires Sushline to accept what
 /// Bash accepts. Grouped from single-case tests with identical setup/assert
 /// structure; the row name keeps per-case failure identity.
@@ -3763,15 +3735,19 @@ fn bash_readline_and_sushline_yank_pop_ignores_numeric_argument() {
     assert_batched_editing_cases(std::path::Path::new("/"), "", &[], &batched);
 }
 
+/// Yank-pop cycles the kill ring, invalidates at its boundaries, and handles
+/// an empty ring exactly as Bash does.
 #[test]
-fn bash_readline_and_sushline_yank_pop_cycle_and_invalidation_match() {
+fn bash_readline_and_sushline_yank_pop_matches_bash() {
     let inputrc = r#""\C-]": yank-pop"#;
-
     for keys in [
         b"one\x15two\x15three\x15X\x19\x1d\x1d\r".as_slice(),
         b"one\x15two\x15X\x19\x02\x1d\r".as_slice(),
         b"one\x15two\x15X\x19Y\x1d\r".as_slice(),
         b"one\x15two\x15X\x19\x1b2\x1d\r".as_slice(),
+        b"abc\x15\x0bX\x19\r".as_slice(),
+        b"abc\x15X\x0bY\x19\r".as_slice(),
+        b"abc\x15X\x19\x0b\x1d\r".as_slice(),
     ] {
         let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
@@ -3794,25 +3770,6 @@ fn bash_readline_and_sushline_coalesce_mixed_direction_kills() {
     ] {
         let bash = run_bash_readline(keys);
         let sushline = run_sushline_harness(keys);
-
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "keys={keys:?}\nbash={bash}\nsushline={sushline}"
-        );
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_empty_kill_ring_boundaries_match() {
-    for keys in [
-        b"abc\x15\x0bX\x19\r".as_slice(),
-        b"abc\x15X\x0bY\x19\r".as_slice(),
-        b"abc\x15X\x19\x0b\x1d\r".as_slice(),
-    ] {
-        let inputrc = r#""\C-]": yank-pop"#;
-        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
 
         assert_eq!(
             accepted_line(&sushline),
@@ -3893,6 +3850,13 @@ fn bash_readline_and_sushline_copy_word_commands_honor_signed_numeric_arguments(
             1,
         ),
         (
+            "copy-forward-word plain",
+            b"",
+            "copy-forward-word",
+            "one/two three fourthreeX",
+            0,
+        ),
+        (
             "copy-forward-word M-2",
             b"\x1b2",
             "copy-forward-word",
@@ -3929,22 +3893,6 @@ fn bash_readline_and_sushline_copy_word_commands_honor_signed_numeric_arguments(
         assert_eq!(bell_count(&bash), *expected_bells, "{name}: Bash");
         assert_eq!(bell_count(&sushline), *expected_bells, "{name}: Sushline");
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_copy_forward_word_skips_leading_whitespace() {
-    let inputrc = r#""\C-o": copy-forward-word"#;
-    let mut keys = b"one/two three four\x01".to_vec();
-    keys.extend_from_slice(&[0x06; 7]);
-    keys.extend_from_slice(b"\x0f\x05\x19X\r");
-    let bash = run_bash_readline_with_inputrc_file(&keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(&keys, inputrc);
-    let expected = Some("one/two three fourthreeX".to_string());
-
-    assert_eq!(accepted_line(&bash), expected, "Bash");
-    assert_eq!(accepted_line(&sushline), expected, "Sushline");
-    assert_eq!(bell_count(&bash), 0, "Bash");
-    assert_eq!(bell_count(&sushline), 0, "Sushline");
 }
 
 #[test]
@@ -4126,8 +4074,10 @@ fn bash_readline_and_sushline_unix_filename_rubout_numeric_arguments_match_bash_
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
+/// Vi word and match motions, composed counts, and the cursor left after an
+/// operator all mirror Bash.
 #[test]
-fn bash_readline_and_sushline_accept_same_vi_word_and_match_motions() {
+fn bash_readline_and_sushline_accept_same_vi_motions_and_operators() {
     let inputrc = "set editing-mode vi";
     for keys in [
         b"one two\x1b0wiX\r".as_slice(),
@@ -4141,6 +4091,11 @@ fn bash_readline_and_sushline_accept_same_vi_word_and_match_motions() {
         b"abcdef\x1b03|iX\r".as_slice(),
         b"a(b[c]d)e\x1b0f(%iX\r".as_slice(),
         b"a(b[c]d)e\x1b0f[%iX\r".as_slice(),
+        b"one two three four\x1b02d2w\r".as_slice(),
+        b"one two three\x1b0dwiX\r".as_slice(),
+        b"one two\x1b0cWXY\x1b\r".as_slice(),
+        b"one two\x1b0ywp\r".as_slice(),
+        b"one two\x1b0yWp\r".as_slice(),
     ] {
         let bash = run_bash_readline_with_bindings(keys, inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
@@ -4151,42 +4106,6 @@ fn bash_readline_and_sushline_accept_same_vi_word_and_match_motions() {
             "keys={keys:?}\nbash={bash}\nsushline={sushline}"
         );
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_vi_composed_counts_and_cursor_after_operator() {
-    let inputrc = "set editing-mode vi";
-    for keys in [
-        &b"one two three four\x1b02d2w\r"[..],
-        &b"one two three\x1b0dwiX\r"[..],
-        &b"one two\x1b0cWXY\x1b\r"[..],
-        &b"one two\x1b0ywp\r"[..],
-        &b"one two\x1b0yWp\r"[..],
-    ] {
-        let bash = run_bash_readline_with_bindings(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "keys={keys:?}\nbash={bash}\nsushline={sushline}"
-        );
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_accept_same_vi_replace_redo() {
-    let keys = b"abc\x1b0rx.\r";
-    let inputrc = "set editing-mode vi";
-    let bash = run_bash_readline_with_bindings(keys, inputrc);
-    let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-
-    assert_eq!(accepted_line(&bash), Some("xbc".to_string()), "{bash}");
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("xbc".to_string()),
-        "{sushline}"
-    );
 }
 
 /// Paired Bash 5.3 PTY cases for GNU numeric counts on vi `r`.
@@ -4219,6 +4138,7 @@ fn bash_readline_and_sushline_accept_same_vi_counted_replace() {
         ("failed_then_two_undos", b"\x1b3rXuu\r", "", 2),
         ("failed_then_undo_all", b"\x1b3rXU\r", "", 1),
         ("failed_uncounted_then_undo", b"\x1brXu\r", "", 1),
+        ("redo", b"abc\x1b0rx.\r", "xbc", 0),
         ("undo", b"abcdef\x1b03rXu\r", "abcdef", 0),
     ];
     let batched = cases

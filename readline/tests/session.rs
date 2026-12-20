@@ -1338,29 +1338,40 @@ fn nested_byte_count_read_keeps_tail_for_the_outer_session() {
 }
 
 #[test]
-fn byte_count_session_accepts_prefilled_line_before_supplied_input() {
-    let mut editor = editor(24);
-    let mut hooks = RawPrefill;
-    let mut read = editor
-        .start_read_line_with_byte_count(
-            Prompt::new("> "),
-            NonZeroUsize::new(1).unwrap(),
-            &mut hooks,
-        )
+fn count_session_accepts_prefilled_line_before_supplied_input() {
+    for (name, chars) in [("bytes", false), ("chars", true)] {
+        let mut editor = editor(24);
+        let mut hooks = RawPrefill;
+        let mut read = if chars {
+            editor.start_read_line_with_char_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(1).unwrap(),
+                &mut hooks,
+            )
+        } else {
+            editor.start_read_line_with_byte_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(1).unwrap(),
+                &mut hooks,
+            )
+        }
         .unwrap();
 
-    assert_eq!(
-        read.feed(bytes(b"z"), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(vec![0xff, b'a']))
-    );
-    drop(read);
+        assert_eq!(
+            read.feed(bytes(b"z"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(vec![0xff, b'a'])),
+            "{name}"
+        );
+        drop(read);
 
-    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(read.poll(&mut ()).unwrap(), Poll::Pending);
-    assert_eq!(
-        read.feed(bytes(b"\r"), &mut ()).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
-    );
+        let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(read.poll(&mut ()).unwrap(), Poll::Pending);
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut ()).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"z".to_vec())),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1659,39 +1670,54 @@ fn blocking_hook_raises_exact_cutoff_two_to_four_and_accepts_abcd() {
 
 #[test]
 fn blocking_hook_lowers_exact_cutoff_and_accepts_before_batch_tail() {
-    struct Lower;
+    struct Lower {
+        chars: bool,
+    }
     impl Hooks for Lower {
         fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
             assert_eq!(ctx.command, "lower");
-            editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+            if self.chars {
+                editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
+            } else {
+                editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+            }
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![bytes(b"ab\x0fcd\r")]);
-    let config = Config {
-        inputrc_path: InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-    editor
-        .bind_api()
-        .bind_application_command(r#""\C-o""#, "lower")
-        .unwrap();
-
-    assert_eq!(
+    for (name, chars) in [("bytes", false), ("chars", true)] {
+        let terminal = MemoryTerminal::with_events(vec![bytes(b"ab\x0fcd\r")]);
+        let config = Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        };
+        let mut editor = Editor::new(config, terminal, History::new());
         editor
-            .read_line_with_exact_byte_count(
+            .bind_api()
+            .bind_application_command(r#""\C-o""#, "lower")
+            .unwrap();
+        let mut hooks = Lower { chars };
+
+        let result = if chars {
+            editor.read_line_with_char_count(
                 Prompt::new("> "),
                 NonZeroUsize::new(4).unwrap(),
-                &mut Lower,
+                &mut hooks,
             )
-            .unwrap(),
-        ReadlineResult::Line(b"ab".to_vec())
-    );
-    assert_eq!(
-        editor.read_line(Prompt::new("next> "), &mut Lower).unwrap(),
-        ReadlineResult::Line(b"cd".to_vec())
-    );
+        } else {
+            editor.read_line_with_exact_byte_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+        }
+        .unwrap();
+        assert_eq!(result, ReadlineResult::Line(b"ab".to_vec()), "{name}");
+        assert_eq!(
+            editor.read_line(Prompt::new("next> "), &mut hooks).unwrap(),
+            ReadlineResult::Line(b"cd".to_vec()),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1727,49 +1753,84 @@ fn host_session_raises_exact_cutoff_two_to_four_and_accepts_abcd() {
 
 #[test]
 fn host_session_lowered_exact_cutoff_accepts_before_new_input() {
-    let mut editor = editor(24);
-    let mut hooks = ();
-    let mut read = editor
-        .start_read_line_with_exact_byte_count(
-            Prompt::new("> "),
-            NonZeroUsize::new(4).unwrap(),
-            &mut hooks,
-        )
+    for (name, chars) in [("bytes", false), ("chars", true)] {
+        let mut editor = editor(24);
+        let mut hooks = ();
+        let mut read = if chars {
+            editor.start_read_line_with_char_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+        } else {
+            editor.start_read_line_with_exact_byte_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+        }
         .unwrap();
 
-    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
-    read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+        assert_eq!(
+            read.feed(bytes(b"ab"), &mut hooks).unwrap(),
+            Poll::Pending,
+            "{name}"
+        );
+        if chars {
+            read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
+        } else {
+            read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+        }
         .unwrap();
-    assert_eq!(
-        read.poll(&mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
-    );
-    drop(read);
+        assert_eq!(
+            read.poll(&mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"ab".to_vec())),
+            "{name}"
+        );
+        drop(read);
 
-    // A lowered limit observed before consuming host input keeps a supplied
-    // event for the next read.
-    let mut read = editor
-        .start_read_line_with_exact_byte_count(
-            Prompt::new("> "),
-            NonZeroUsize::new(4).unwrap(),
-            &mut hooks,
-        )
+        // A lowered limit observed before consuming host input keeps a supplied
+        // event for the next read.
+        let mut read = if chars {
+            editor.start_read_line_with_char_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+        } else {
+            editor.start_read_line_with_exact_byte_count(
+                Prompt::new("> "),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+        }
         .unwrap();
-    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
-    read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+        assert_eq!(
+            read.feed(bytes(b"ab"), &mut hooks).unwrap(),
+            Poll::Pending,
+            "{name}"
+        );
+        if chars {
+            read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
+        } else {
+            read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+        }
         .unwrap();
-    assert_eq!(
-        read.feed(bytes(b"cd\r"), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
-    );
-    drop(read);
-    let mut next = editor
-        .start_read_line(Prompt::new("> "), &mut hooks)
-        .unwrap();
-    assert_eq!(
-        next.poll(&mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"cd".to_vec()))
-    );
+        assert_eq!(
+            read.feed(bytes(b"cd\r"), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"ab".to_vec())),
+            "{name}"
+        );
+        drop(read);
+        let mut next = editor
+            .start_read_line(Prompt::new("> "), &mut hooks)
+            .unwrap();
+        assert_eq!(
+            next.poll(&mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"cd".to_vec())),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -2425,34 +2486,37 @@ fn already_prompted_read_uses_screen_size_override_for_wrapping() {
 }
 
 #[test]
-fn already_prompted_multiline_prompt_keeps_row_after_zero_width_text() {
-    let mut editor = editor(24);
-    editor.terminal_mut().columns = 8;
-    let prompt = Prompt::new("abc\n\u{0301}");
-    editor.terminal_mut().out.push_str(prompt.visible());
-    let mut read = editor
-        .start_read_line_already_prompted(prompt, &mut ())
-        .unwrap();
+fn already_prompted_prompt_geometry_keeps_the_cursor_row() {
+    let cases: [(&str, u16, &str, Option<u16>); 3] = [
+        (
+            "multiline prompt with zero-width text",
+            8,
+            "abc\n\u{0301}",
+            None,
+        ),
+        ("tab prompt", 16, "12345678\t> ", Some(2)),
+        ("exact width crlf", 8, "12345678\r\n> ", None),
+    ];
+    for (name, columns, prompt, last_column) in cases {
+        let mut editor = editor(24);
+        editor.terminal_mut().columns = columns;
+        let prompt = Prompt::new(prompt);
+        editor.terminal_mut().out.push_str(prompt.visible());
+        let mut read = editor
+            .start_read_line_already_prompted(prompt, &mut ())
+            .unwrap();
 
-    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
-    drop(read);
-    assert_eq!(editor.terminal().moved_up, [1]);
-}
-
-#[test]
-fn already_prompted_tab_prompt_tracks_host_tab_geometry() {
-    let mut editor = editor(24);
-    editor.terminal_mut().columns = 16;
-    let prompt = Prompt::new("12345678\t> ");
-    editor.terminal_mut().out.push_str(prompt.visible());
-    let mut read = editor
-        .start_read_line_already_prompted(prompt, &mut ())
-        .unwrap();
-
-    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
-    drop(read);
-    assert_eq!(editor.terminal().moved_up, [1]);
-    assert_eq!(editor.terminal().moved_columns.last(), Some(&2));
+        assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
+        drop(read);
+        assert_eq!(editor.terminal().moved_up, [1], "{name}");
+        if let Some(column) = last_column {
+            assert_eq!(
+                editor.terminal().moved_columns.last(),
+                Some(&column),
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2499,21 +2563,6 @@ fn literal_carriage_return_prompt_positions_input_at_physical_cursor() {
         assert!(editor.terminal().out.contains("abcd\r> x"));
         assert_eq!(editor.terminal().moved_columns.last().copied(), Some(3));
     }
-}
-
-#[test]
-fn already_prompted_exact_width_crlf_cancels_deferred_wrap() {
-    let mut editor = editor(24);
-    editor.terminal_mut().columns = 8;
-    let prompt = Prompt::new("12345678\r\n> ");
-    editor.terminal_mut().out.push_str(prompt.visible());
-    let mut read = editor
-        .start_read_line_already_prompted(prompt, &mut ())
-        .unwrap();
-
-    assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
-    drop(read);
-    assert_eq!(editor.terminal().moved_up, [1]);
 }
 
 #[test]
@@ -5079,30 +5128,25 @@ fn run_idle_display_control(control: IdleDisplayControl) -> String {
 }
 
 #[test]
-fn idle_clear_visible_line_redraws_the_prompt_and_draft() {
-    let rendered = run_idle_display_control(IdleDisplayControl::Clear);
-    assert!(
-        rendered.contains("P> ab"),
-        "idle clear left the prompt invisible: {rendered:?}"
-    );
-}
-
-#[test]
-fn idle_on_new_line_redraws_the_prompt_and_draft() {
-    let rendered = run_idle_display_control(IdleDisplayControl::NewLine);
-    assert!(
-        rendered.contains("P> ab"),
-        "idle on-new-line left the prompt invisible: {rendered:?}"
-    );
-}
-
-#[test]
-fn idle_no_op_hook_emits_no_output() {
-    let rendered = run_idle_display_control(IdleDisplayControl::NoOp);
-    assert!(
-        rendered.is_empty(),
-        "idle no-op hook redrew unexpectedly: {rendered:?}"
-    );
+fn idle_display_controls_redraw_the_prompt_and_draft() {
+    for (name, control, expect_prompt) in [
+        ("clear", IdleDisplayControl::Clear, true),
+        ("on new line", IdleDisplayControl::NewLine, true),
+        ("no-op", IdleDisplayControl::NoOp, false),
+    ] {
+        let rendered = run_idle_display_control(control);
+        if expect_prompt {
+            assert!(
+                rendered.contains("P> ab"),
+                "{name}: idle display control left the prompt invisible: {rendered:?}"
+            );
+        } else {
+            assert!(
+                rendered.is_empty(),
+                "{name}: idle no-op hook redrew unexpectedly: {rendered:?}"
+            );
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -5139,45 +5183,20 @@ fn run_pre_input_display_control(control: PreInputDisplayControl) -> String {
 }
 
 #[test]
-fn pre_input_clear_visible_line_does_not_repeat_the_initial_prompt() {
-    let control = run_pre_input_display_control(PreInputDisplayControl::Clear);
-    let noop = run_pre_input_display_control(PreInputDisplayControl::NoOp);
-    assert_eq!(
-        noop.matches("P> ").count(),
-        1,
-        "no-op pre-input must render the initial prompt once: {noop:?}"
-    );
-    assert_eq!(
-        control.matches("P> ").count(),
-        1,
-        "pre-input clear must not re-emit the initial prompt like the no-op control: {control:?}"
-    );
-}
-
-#[test]
-fn pre_input_on_new_line_does_not_repeat_the_initial_prompt() {
-    let control = run_pre_input_display_control(PreInputDisplayControl::NewLine);
-    let noop = run_pre_input_display_control(PreInputDisplayControl::NoOp);
-    assert_eq!(
-        noop.matches("P> ").count(),
-        1,
-        "no-op pre-input must render the initial prompt once: {noop:?}"
-    );
-    assert_eq!(
-        control.matches("P> ").count(),
-        1,
-        "pre-input on-new-line must not re-emit the initial prompt like the no-op control: {control:?}"
-    );
-}
-
-#[test]
-fn pre_input_forced_update_still_redraws() {
-    let rendered = run_pre_input_display_control(PreInputDisplayControl::Force);
-    assert_eq!(
-        rendered.matches("P> ").count(),
-        2,
-        "explicit pre-input forced update must still redraw: {rendered:?}"
-    );
+fn pre_input_display_controls_redraw_only_when_forced() {
+    for (name, control, expected) in [
+        ("clear", PreInputDisplayControl::Clear, 1),
+        ("on new line", PreInputDisplayControl::NewLine, 1),
+        ("no-op", PreInputDisplayControl::NoOp, 1),
+        ("forced update", PreInputDisplayControl::Force, 2),
+    ] {
+        let rendered = run_pre_input_display_control(control);
+        assert_eq!(
+            rendered.matches("P> ").count(),
+            expected,
+            "{name}: unexpected initial prompt count: {rendered:?}"
+        );
+    }
 }
 
 #[test]
@@ -6572,90 +6591,117 @@ fn restore_state_render_failure_ends_session_and_restores_terminal() {
 }
 
 #[test]
-fn session_register_undo_edit_restores_deleted_text_like_p6() {
-    let mut editor = editor(24);
-    editor.history_mut().push("ab");
-    editor.history_mut().reset_cursor();
-    let output = editor.terminal_mut().capture_output();
-    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(read.feed(bytes(b"\x10"), &mut ()).unwrap(), Poll::Pending);
-    assert_eq!(read.snapshot().unwrap().line, b"ab");
-    assert!(read.snapshot().unwrap().undo_list.is_empty());
-    assert_eq!(read.feed(bytes(b"\x02"), &mut ()).unwrap(), Poll::Pending);
-    assert_eq!(
-        (
-            read.snapshot().unwrap().line,
-            read.snapshot().unwrap().point
-        ),
-        (&b"ab"[..], 1)
-    );
+fn session_register_undo_edit_applies_in_both_directions_like_p6() {
+    struct Case {
+        name: &'static str,
+        history: &'static str,
+        recall: &'static [u8],
+        position: &'static [u8],
+        start: usize,
+        removed: &'static [u8],
+        restored: &'static [u8],
+        after_undo: (&'static [u8], usize),
+        accepted: &'static [u8],
+    }
 
-    let before_len = output.lock().unwrap().len();
-    assert!(read.register_undo_edit(1, b"", b"X").unwrap());
-    let snapshot = read.snapshot().unwrap();
-    assert_eq!((snapshot.line, snapshot.point), (&b"ab"[..], 1));
-    assert_eq!(snapshot.undo_list.len(), 1);
-    let [record] = snapshot.undo_list else {
-        panic!("expected one registered undo record");
-    };
-    assert_eq!(record.start(), 1);
-    assert_eq!(record.restored_bytes(), b"X");
-    assert_eq!(record.removed_bytes(), b"");
-    assert_eq!(output.lock().unwrap().len(), before_len);
+    let cases = [
+        Case {
+            name: "restores deleted text",
+            history: "ab",
+            recall: b"\x10",
+            position: b"\x02",
+            start: 1,
+            removed: b"",
+            restored: b"X",
+            after_undo: (b"aXb", 2),
+            accepted: b"aXb",
+        },
+        Case {
+            name: "removes inserted text",
+            history: "aXb",
+            recall: b"\x10",
+            position: b"\x02\x02",
+            start: 1,
+            removed: b"X",
+            restored: b"",
+            after_undo: (b"ab", 1),
+            accepted: b"ab",
+        },
+    ];
+    for case in cases {
+        let mut editor = editor(24);
+        editor.history_mut().push(case.history);
+        editor.history_mut().reset_cursor();
+        let output = editor.terminal_mut().capture_output();
+        let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(
+            read.feed(bytes(case.recall), &mut ()).unwrap(),
+            Poll::Pending,
+            "{}",
+            case.name
+        );
+        assert_eq!(read.snapshot().unwrap().line, case.history.as_bytes());
+        assert!(read.snapshot().unwrap().undo_list.is_empty());
+        assert_eq!(
+            read.feed(bytes(case.position), &mut ()).unwrap(),
+            Poll::Pending,
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            (
+                read.snapshot().unwrap().line,
+                read.snapshot().unwrap().point
+            ),
+            (case.history.as_bytes(), 1),
+            "{}",
+            case.name
+        );
 
-    assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
-    let snapshot = read.snapshot().unwrap();
-    assert_eq!((snapshot.line, snapshot.point), (&b"aXb"[..], 2));
-    assert!(snapshot.undo_list.is_empty());
-    assert_eq!(
-        read.feed(bytes(b"\r"), &mut ()).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"aXb".to_vec()))
-    );
-}
+        let before_len = output.lock().unwrap().len();
+        assert!(
+            read.register_undo_edit(case.start, case.removed, case.restored)
+                .unwrap(),
+            "{}",
+            case.name
+        );
+        let snapshot = read.snapshot().unwrap();
+        assert_eq!(
+            (snapshot.line, snapshot.point),
+            (case.history.as_bytes(), 1),
+            "{}",
+            case.name
+        );
+        assert_eq!(snapshot.undo_list.len(), 1, "{}", case.name);
+        let [record] = snapshot.undo_list else {
+            panic!("expected one registered undo record");
+        };
+        assert_eq!(record.start(), case.start, "{}", case.name);
+        assert_eq!(record.restored_bytes(), case.restored, "{}", case.name);
+        assert_eq!(record.removed_bytes(), case.removed, "{}", case.name);
+        assert_eq!(output.lock().unwrap().len(), before_len, "{}", case.name);
 
-#[test]
-fn session_register_undo_edit_removes_inserted_text_like_p6() {
-    let mut editor = editor(24);
-    editor.history_mut().push("aXb");
-    editor.history_mut().reset_cursor();
-    let output = editor.terminal_mut().capture_output();
-    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(read.feed(bytes(b"\x10"), &mut ()).unwrap(), Poll::Pending);
-    assert_eq!(read.snapshot().unwrap().line, b"aXb");
-    assert!(read.snapshot().unwrap().undo_list.is_empty());
-    assert_eq!(
-        read.feed(bytes(b"\x02\x02"), &mut ()).unwrap(),
-        Poll::Pending
-    );
-    assert_eq!(
-        (
-            read.snapshot().unwrap().line,
-            read.snapshot().unwrap().point
-        ),
-        (&b"aXb"[..], 1)
-    );
-
-    let before_len = output.lock().unwrap().len();
-    assert!(read.register_undo_edit(1, b"X", b"").unwrap());
-    let snapshot = read.snapshot().unwrap();
-    assert_eq!((snapshot.line, snapshot.point), (&b"aXb"[..], 1));
-    assert_eq!(snapshot.undo_list.len(), 1);
-    let [record] = snapshot.undo_list else {
-        panic!("expected one registered undo record");
-    };
-    assert_eq!(record.start(), 1);
-    assert_eq!(record.restored_bytes(), b"");
-    assert_eq!(record.removed_bytes(), b"X");
-    assert_eq!(output.lock().unwrap().len(), before_len);
-
-    assert_eq!(read.feed(bytes(b"\x1f"), &mut ()).unwrap(), Poll::Pending);
-    let snapshot = read.snapshot().unwrap();
-    assert_eq!((snapshot.line, snapshot.point), (&b"ab"[..], 1));
-    assert!(snapshot.undo_list.is_empty());
-    assert_eq!(
-        read.feed(bytes(b"\r"), &mut ()).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
-    );
+        assert_eq!(
+            read.feed(bytes(b"\x1f"), &mut ()).unwrap(),
+            Poll::Pending,
+            "{}",
+            case.name
+        );
+        let snapshot = read.snapshot().unwrap();
+        assert_eq!(
+            (snapshot.line, snapshot.point),
+            case.after_undo,
+            "{}",
+            case.name
+        );
+        assert!(snapshot.undo_list.is_empty(), "{}", case.name);
+        assert_eq!(
+            read.feed(bytes(b"\r"), &mut ()).unwrap(),
+            Poll::Ready(ReadlineResult::Line(case.accepted.to_vec())),
+            "{}",
+            case.name
+        );
+    }
 }
 
 #[test]
@@ -6977,114 +7023,6 @@ fn blocking_char_count_counts_invalid_bytes_as_single_characters() {
     assert_eq!(
         editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
         ReadlineResult::Line(b"x".to_vec())
-    );
-}
-
-#[test]
-fn blocking_hook_lowers_exact_char_cutoff_and_accepts_before_batch_tail() {
-    struct Lower;
-    impl Hooks for Lower {
-        fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
-            assert_eq!(ctx.command, "lower");
-            editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![bytes(b"ab\x0fcd\r")]);
-    let config = Config {
-        inputrc_path: InputrcPath::Disabled,
-        ..Config::default()
-    };
-    let mut editor = Editor::new(config, terminal, History::new());
-    editor
-        .bind_api()
-        .bind_application_command(r#""\C-o""#, "lower")
-        .unwrap();
-
-    assert_eq!(
-        editor
-            .read_line_with_char_count(
-                Prompt::new("> "),
-                NonZeroUsize::new(4).unwrap(),
-                &mut Lower,
-            )
-            .unwrap(),
-        ReadlineResult::Line(b"ab".to_vec())
-    );
-    assert_eq!(
-        editor.read_line(Prompt::new("next> "), &mut Lower).unwrap(),
-        ReadlineResult::Line(b"cd".to_vec())
-    );
-}
-
-#[test]
-fn host_session_lowered_exact_char_cutoff_accepts_before_new_input() {
-    let mut editor = editor(24);
-    let mut hooks = ();
-    let mut read = editor
-        .start_read_line_with_char_count(
-            Prompt::new("> "),
-            NonZeroUsize::new(4).unwrap(),
-            &mut hooks,
-        )
-        .unwrap();
-
-    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
-    read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
-        .unwrap();
-    assert_eq!(
-        read.poll(&mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
-    );
-    drop(read);
-
-    let mut read = editor
-        .start_read_line_with_char_count(
-            Prompt::new("> "),
-            NonZeroUsize::new(4).unwrap(),
-            &mut hooks,
-        )
-        .unwrap();
-    assert_eq!(read.feed(bytes(b"ab"), &mut hooks).unwrap(), Poll::Pending);
-    read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
-        .unwrap();
-    assert_eq!(
-        read.feed(bytes(b"cd\r"), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"ab".to_vec()))
-    );
-    drop(read);
-    let mut next = editor
-        .start_read_line(Prompt::new("> "), &mut hooks)
-        .unwrap();
-    assert_eq!(
-        next.poll(&mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"cd".to_vec()))
-    );
-}
-
-#[test]
-fn char_count_session_accepts_prefilled_line_before_supplied_input() {
-    let mut editor = editor(24);
-    let mut hooks = RawPrefill;
-    let mut read = editor
-        .start_read_line_with_char_count(
-            Prompt::new("> "),
-            NonZeroUsize::new(1).unwrap(),
-            &mut hooks,
-        )
-        .unwrap();
-
-    assert_eq!(
-        read.feed(bytes(b"z"), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(vec![0xff, b'a']))
-    );
-    drop(read);
-
-    let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(read.poll(&mut ()).unwrap(), Poll::Pending);
-    assert_eq!(
-        read.feed(bytes(b"\r"), &mut ()).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"z".to_vec()))
     );
 }
 

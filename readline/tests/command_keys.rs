@@ -360,12 +360,17 @@ fn blocking_command_input_runs_after_the_batch_and_before_the_terminal() {
 #[test]
 fn blocking_cutoff_update_waits_for_requested_key_continuation() {
     struct Ask {
+        chars: bool,
         received_key: Option<u8>,
     }
     impl Hooks for Ask {
         fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
             assert_eq!(context.line, b"ab");
-            editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+            if self.chars {
+                editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
+            } else {
+                editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+            }
             editor.request_key();
             editor.insert_text(b"z");
         }
@@ -381,23 +386,34 @@ fn blocking_cutoff_update_waits_for_requested_key_continuation() {
         }
     }
 
-    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"ab\x0f!tail\r")]));
-    let mut hooks = Ask { received_key: None };
-    assert_eq!(
-        editor
-            .read_line_with_exact_byte_count(
+    for (name, chars) in [("bytes", false), ("chars", true)] {
+        let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"ab\x0f!tail\r")]));
+        let mut hooks = Ask {
+            chars,
+            received_key: None,
+        };
+        let result = if chars {
+            editor.read_line_with_char_count(
                 Prompt::new(""),
                 NonZeroUsize::new(4).unwrap(),
                 &mut hooks,
             )
-            .unwrap(),
-        ReadlineResult::Line(b"abz".to_vec())
-    );
-    assert_eq!(hooks.received_key, Some(b'!'));
-    assert_eq!(
-        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"tail".to_vec())
-    );
+        } else {
+            editor.read_line_with_exact_byte_count(
+                Prompt::new(""),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+        }
+        .unwrap();
+        assert_eq!(result, ReadlineResult::Line(b"abz".to_vec()), "{name}");
+        assert_eq!(hooks.received_key, Some(b'!'), "{name}");
+        assert_eq!(
+            editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+            ReadlineResult::Line(b"tail".to_vec()),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1047,80 +1063,57 @@ fn application_command_uses_custom_completion_display_in_a_session() {
 
 #[test]
 fn lowered_cutoff_waits_for_paged_completion_operations() {
-    let mut terminal = MemoryTerminal::with_events(vec![]);
-    terminal.reject_reads = true;
-    terminal.columns = 8;
-    terminal.rows = 2;
-    let mut editor = editor(terminal);
-    editor.load_inputrc_str("set page-completions on").unwrap();
-    let mut hooks = ListCompletions {
-        names: &["alpha", "bravo", "charlie"],
-        custom_display: false,
-        cutoff: Some(NonZeroUsize::new(1).unwrap()),
-        types: Vec::new(),
-        display_calls: 0,
-    };
-    let mut read = editor
-        .start_read_line_with_exact_byte_count(
-            Prompt::new(""),
-            NonZeroUsize::new(4).unwrap(),
-            &mut hooks,
-        )
-        .unwrap();
+    for (name, cutoff, host_lowers) in [
+        ("hook", Some(NonZeroUsize::new(1).unwrap()), false),
+        ("host", None, true),
+    ] {
+        let mut terminal = MemoryTerminal::with_events(vec![]);
+        terminal.reject_reads = true;
+        terminal.columns = 8;
+        terminal.rows = 2;
+        let mut editor = editor(terminal);
+        editor.load_inputrc_str("set page-completions on").unwrap();
+        let mut hooks = ListCompletions {
+            names: &["alpha", "bravo", "charlie"],
+            custom_display: false,
+            cutoff,
+            types: Vec::new(),
+            display_calls: 0,
+        };
+        let mut read = editor
+            .start_read_line_with_exact_byte_count(
+                Prompt::new(""),
+                NonZeroUsize::new(4).unwrap(),
+                &mut hooks,
+            )
+            .unwrap();
 
-    assert_eq!(
-        read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
-        Poll::Pending
-    );
-    assert_eq!(read.snapshot().unwrap().line, b"a");
-    assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
-    assert_eq!(read.snapshot().unwrap().line, b"a");
-    assert_eq!(
-        read.feed(bytes(b" "), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
-    );
-}
-
-#[test]
-fn host_lowered_cutoff_waits_for_paged_completion_operations() {
-    let mut terminal = MemoryTerminal::with_events(vec![]);
-    terminal.reject_reads = true;
-    terminal.columns = 8;
-    terminal.rows = 2;
-    let mut editor = editor(terminal);
-    editor.load_inputrc_str("set page-completions on").unwrap();
-    let mut hooks = ListCompletions {
-        names: &["alpha", "bravo", "charlie"],
-        custom_display: false,
-        cutoff: None,
-        types: Vec::new(),
-        display_calls: 0,
-    };
-    let mut read = editor
-        .start_read_line_with_exact_byte_count(
-            Prompt::new(""),
-            NonZeroUsize::new(4).unwrap(),
-            &mut hooks,
-        )
-        .unwrap();
-
-    assert_eq!(
-        read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
-        Poll::Pending
-    );
-    assert_eq!(read.snapshot().unwrap().line, b"a");
-    read.set_exact_byte_count_limit(NonZeroUsize::new(1).unwrap())
-        .unwrap();
-    // The host lowered the cutoff while paged completion suspends the command;
-    // acceptance must wait for the pager and the queued insert.
-    assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending);
-    assert_eq!(read.snapshot().unwrap().line, b"a");
-    assert_eq!(read.feed(bytes(b" "), &mut hooks).unwrap(), Poll::Pending);
-    assert_eq!(read.snapshot().unwrap().line, b"a");
-    assert_eq!(
-        read.feed(bytes(b" "), &mut hooks).unwrap(),
-        Poll::Ready(ReadlineResult::Line(b"a!".to_vec()))
-    );
+        assert_eq!(
+            read.feed(bytes(b"a\x0f"), &mut hooks).unwrap(),
+            Poll::Pending,
+            "{name}"
+        );
+        assert_eq!(read.snapshot().unwrap().line, b"a", "{name}");
+        if host_lowers {
+            read.set_exact_byte_count_limit(NonZeroUsize::new(1).unwrap())
+                .unwrap();
+            // The host lowered the cutoff while paged completion suspends the
+            // command; acceptance must wait for the pager and the queued insert.
+            assert_eq!(read.poll(&mut hooks).unwrap(), Poll::Pending, "{name}");
+            assert_eq!(read.snapshot().unwrap().line, b"a", "{name}");
+        }
+        assert_eq!(
+            read.feed(bytes(b" "), &mut hooks).unwrap(),
+            Poll::Pending,
+            "{name}"
+        );
+        assert_eq!(read.snapshot().unwrap().line, b"a", "{name}");
+        assert_eq!(
+            read.feed(bytes(b" "), &mut hooks).unwrap(),
+            Poll::Ready(ReadlineResult::Line(b"a!".to_vec())),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1431,6 +1424,8 @@ fn direct_in_hook_history_limit_change_preserves_active_history_entry() {
 #[test]
 fn bound_command_replaces_prompt_without_changing_edit_state() {
     struct ReplacePrompt {
+        expected_point: usize,
+        replacement: &'static str,
         seen_line: Option<Vec<u8>>,
         seen_point: Option<usize>,
         seen_mark: Option<Option<usize>>,
@@ -1441,181 +1436,109 @@ fn bound_command_replaces_prompt_without_changing_edit_state() {
         fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
             assert_eq!(context.command, "replace-prompt");
             assert_eq!(context.line, b"abc");
-            assert_eq!(context.point, 3);
+            assert_eq!(context.point, self.expected_point);
             assert_eq!(context.mark, None);
             self.seen_line = Some(context.line.to_vec());
             self.seen_point = Some(context.point);
             self.seen_mark = Some(context.mark);
             self.seen_undo_len = Some(context.undo_list.len());
-            // Narrow editor-owned prompt replacement: no mutable editor or
-            // terminal access, no manual display manipulation.
-            editor.set_prompt(Prompt::new("new> "));
+            editor.set_prompt(Prompt::new(self.replacement));
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![bytes(b"abc\x0f"), bytes(b"d\r")]);
-    let mut editor = Editor::new(
-        Config {
-            inputrc_path: InputrcPath::Disabled,
-            ..Config::default()
-        },
-        terminal,
-        History::new(),
-    );
-    editor
-        .bind_api()
-        .bind_application_command(r#""\C-o""#, "replace-prompt")
-        .unwrap();
-    let mut hooks = ReplacePrompt {
-        seen_line: None,
-        seen_point: None,
-        seen_mark: None,
-        seen_undo_len: None,
-    };
-    assert_eq!(
-        editor.read_line(Prompt::new("old> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"abcd".to_vec())
-    );
-    assert_eq!(hooks.seen_line.as_deref(), Some(b"abc".as_slice()));
-    assert_eq!(hooks.seen_point, Some(3));
-    assert_eq!(hooks.seen_mark, Some(None));
-    assert_eq!(hooks.seen_undo_len, Some(0));
-    let output = &editor.terminal().out;
-    assert!(
-        output.contains("new> "),
-        "replacement prompt was not redrawn: {output:?}"
-    );
-    assert!(
-        output.contains("new> abc"),
-        "replacement prompt did not keep the edit visible: {output:?}"
-    );
-}
-
-#[test]
-fn bound_command_replaces_shared_prefix_sgr_prompt_at_line_start_without_changing_edit_state() {
-    struct ReplaceSharedPrefix {
-        seen_line: Option<Vec<u8>>,
-        seen_point: Option<usize>,
-        seen_mark: Option<Option<usize>>,
-        seen_undo_len: Option<usize>,
+    struct Case {
+        name: &'static str,
+        initial_prompt: &'static str,
+        replacement: &'static str,
+        events: &'static [&'static [u8]],
+        expected_line: &'static [u8],
+        expected_point: usize,
+        visible: &'static str,
     }
 
-    impl Hooks for ReplaceSharedPrefix {
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
-            assert_eq!(context.command, "replace-prompt");
-            assert_eq!(context.line, b"abc");
-            assert_eq!(context.point, 0);
-            assert_eq!(context.mark, None);
-            self.seen_line = Some(context.line.to_vec());
-            self.seen_point = Some(context.point);
-            self.seen_mark = Some(context.mark);
-            self.seen_undo_len = Some(context.undo_list.len());
-            // SGR-only zero visible width: zero prompt width plus point 0 is the
-            // targeted setup (no separate cursor-geometry measurement). The
-            // shared raw prefix `\x01\x1b[3` inside the SGR escape means the
-            // full green sequence must be redrawn, not just the differing byte.
-            editor.set_prompt(Prompt::new("\x01\x1b[32m\x02"));
+    let cases = [
+        Case {
+            name: "plain prompt",
+            initial_prompt: "old> ",
+            replacement: "new> ",
+            events: &[b"abc\x0f", b"d\r"],
+            expected_line: b"abcd",
+            expected_point: 3,
+            visible: "new> abc",
+        },
+        Case {
+            name: "shared prefix sgr at line start",
+            initial_prompt: "\x01\x1b[31m\x02",
+            replacement: "\x01\x1b[32m\x02",
+            events: &[b"abc\x01\x0f", b"d\r"],
+            expected_line: b"dabc",
+            expected_point: 0,
+            visible: "\x1b[32mabc",
+        },
+        Case {
+            name: "shared prefix sgr mid line",
+            initial_prompt: "\x01\x1b[31m\x02",
+            replacement: "\x01\x1b[32m\x02",
+            events: &[b"abc\x01\x06\x06\x0f", b"X\r"],
+            expected_line: b"abXc",
+            expected_point: 2,
+            visible: "\x1b[32mabc",
+        },
+    ];
+    for case in cases {
+        let terminal =
+            MemoryTerminal::with_events(case.events.iter().map(|event| bytes(event)).collect());
+        let mut editor = Editor::new(
+            Config {
+                inputrc_path: InputrcPath::Disabled,
+                ..Config::default()
+            },
+            terminal,
+            History::new(),
+        );
+        editor
+            .bind_api()
+            .bind_application_command(r#""\C-o""#, "replace-prompt")
+            .unwrap();
+        let mut hooks = ReplacePrompt {
+            expected_point: case.expected_point,
+            replacement: case.replacement,
+            seen_line: None,
+            seen_point: None,
+            seen_mark: None,
+            seen_undo_len: None,
+        };
+        assert_eq!(
+            editor
+                .read_line(Prompt::new(case.initial_prompt), &mut hooks)
+                .unwrap(),
+            ReadlineResult::Line(case.expected_line.to_vec()),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            hooks.seen_line.as_deref(),
+            Some(b"abc".as_slice()),
+            "{}",
+            case.name
+        );
+        assert_eq!(hooks.seen_point, Some(case.expected_point), "{}", case.name);
+        assert_eq!(hooks.seen_mark, Some(None), "{}", case.name);
+        assert_eq!(hooks.seen_undo_len, Some(0), "{}", case.name);
+        let output = &editor.terminal().out;
+        assert!(
+            output.contains(case.visible),
+            "{}: replacement prompt did not keep the edit visible: {output:?}",
+            case.name
+        );
+        if case.replacement.contains("\x1b[32m") {
+            assert!(
+                output.contains("\x1b[32m"),
+                "{}: shared-prefix replacement must redraw the full green SGR sequence: {output:?}",
+                case.name
+            );
         }
     }
-
-    let terminal = MemoryTerminal::with_events(vec![bytes(b"abc\x01\x0f"), bytes(b"d\r")]);
-    let mut editor = Editor::new(
-        Config {
-            inputrc_path: InputrcPath::Disabled,
-            ..Config::default()
-        },
-        terminal,
-        History::new(),
-    );
-    editor
-        .bind_api()
-        .bind_application_command(r#""\C-o""#, "replace-prompt")
-        .unwrap();
-    let mut hooks = ReplaceSharedPrefix {
-        seen_line: None,
-        seen_point: None,
-        seen_mark: None,
-        seen_undo_len: None,
-    };
-    // Record the redisplay and accepted line before asserting the contract.
-    // Zero prompt width plus point 0 is the targeted setup.
-    let red = Prompt::new("\x01\x1b[31m\x02");
-    let outcome = editor.read_line(red, &mut hooks).unwrap();
-    let output = editor.terminal().out.clone();
-    assert_eq!(outcome, ReadlineResult::Line(b"dabc".to_vec()));
-    assert_eq!(hooks.seen_line.as_deref(), Some(b"abc".as_slice()));
-    assert_eq!(hooks.seen_point, Some(0));
-    assert_eq!(hooks.seen_mark, Some(None));
-    assert_eq!(hooks.seen_undo_len, Some(0));
-    assert!(
-        output.contains("\x1b[32m"),
-        "shared-prefix replacement must redraw the full green SGR sequence: {output:?}"
-    );
-    assert!(
-        output.contains("\x1b[32mabc"),
-        "shared-prefix replacement must keep the edit visible at line start: {output:?}"
-    );
-}
-
-#[test]
-fn bound_command_replaces_shared_prefix_sgr_prompt_mid_line_without_changing_edit_state() {
-    struct ReplaceSharedPrefixMidLine {
-        seen_line: Option<Vec<u8>>,
-        seen_point: Option<usize>,
-        seen_mark: Option<Option<usize>>,
-        seen_undo_len: Option<usize>,
-    }
-
-    impl Hooks for ReplaceSharedPrefixMidLine {
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
-            assert_eq!(context.command, "replace-prompt");
-            assert_eq!(context.line, b"abc");
-            assert_eq!(context.point, 2);
-            assert_eq!(context.mark, None);
-            self.seen_line = Some(context.line.to_vec());
-            self.seen_point = Some(context.point);
-            self.seen_mark = Some(context.mark);
-            self.seen_undo_len = Some(context.undo_list.len());
-            editor.set_prompt(Prompt::new("\x01\x1b[32m\x02"));
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![bytes(b"abc\x01\x06\x06\x0f"), bytes(b"X\r")]);
-    let mut editor = Editor::new(
-        Config {
-            inputrc_path: InputrcPath::Disabled,
-            ..Config::default()
-        },
-        terminal,
-        History::new(),
-    );
-    editor
-        .bind_api()
-        .bind_application_command(r#""\C-o""#, "replace-prompt")
-        .unwrap();
-    let mut hooks = ReplaceSharedPrefixMidLine {
-        seen_line: None,
-        seen_point: None,
-        seen_mark: None,
-        seen_undo_len: None,
-    };
-
-    let red = Prompt::new("\x01\x1b[31m\x02");
-    let outcome = editor.read_line(red, &mut hooks).unwrap();
-    let output = editor.terminal().out.clone();
-    assert_eq!(outcome, ReadlineResult::Line(b"abXc".to_vec()));
-    assert_eq!(hooks.seen_line.as_deref(), Some(b"abc".as_slice()));
-    assert_eq!(hooks.seen_point, Some(2));
-    assert_eq!(hooks.seen_mark, Some(None));
-    assert_eq!(hooks.seen_undo_len, Some(0));
-    assert!(
-        output.contains("\x1b[32m"),
-        "shared-prefix mid-line replacement must redraw the full green SGR sequence: {output:?}"
-    );
-    assert!(
-        output.contains("\x1b[32mabc"),
-        "shared-prefix mid-line replacement must keep the edit visible: {output:?}"
-    );
 }
 
 #[test]
@@ -2197,45 +2120,6 @@ fn idle_accept_waits_for_pending_listings_and_their_continuations() {
             ReadlineResult::Line(b"tail".to_vec())
         );
     }
-}
-
-#[test]
-fn blocking_char_cutoff_update_waits_for_requested_key_continuation() {
-    struct Ask {
-        received_key: Option<u8>,
-    }
-    impl Hooks for Ask {
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
-            assert_eq!(context.line, b"ab");
-            editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
-            editor.request_key();
-            editor.insert_text(b"z");
-        }
-
-        fn on_command_key(
-            &mut self,
-            context: CommandContext<'_>,
-            key: Option<u8>,
-            _: &mut CommandEditor,
-        ) {
-            assert_eq!(context.line, b"ab");
-            self.received_key = key;
-        }
-    }
-
-    let mut editor = editor(MemoryTerminal::with_events(vec![bytes(b"ab\x0f!tail\r")]));
-    let mut hooks = Ask { received_key: None };
-    assert_eq!(
-        editor
-            .read_line_with_char_count(Prompt::new(""), NonZeroUsize::new(4).unwrap(), &mut hooks,)
-            .unwrap(),
-        ReadlineResult::Line(b"abz".to_vec())
-    );
-    assert_eq!(hooks.received_key, Some(b'!'));
-    assert_eq!(
-        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"tail".to_vec())
-    );
 }
 
 #[test]

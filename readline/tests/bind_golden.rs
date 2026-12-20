@@ -298,37 +298,29 @@ fn bind_function_name_list_matches_gnu_readline_oracle() {
 }
 
 #[test]
-fn bind_p_descriptive_output_matches_gnu_readline_oracle() {
-    for (name, bash_command, keymap) in [
-        ("emacs", "bind -P", None),
-        (
-            "emacs-standard",
-            "bind -m emacs-standard -P",
-            Some(KeyMapName::EmacsStandard),
-        ),
-        (
-            "emacs-meta",
-            "bind -m emacs-meta -P",
-            Some(KeyMapName::EmacsMeta),
-        ),
-        (
-            "emacs-ctlx",
-            "bind -m emacs-ctlx -P",
-            Some(KeyMapName::EmacsCtlx),
-        ),
-        (
-            "vi-command",
-            "bind -m vi-command -P",
-            Some(KeyMapName::ViCommand),
-        ),
-        (
-            "vi-insert",
-            "bind -m vi-insert -P",
-            Some(KeyMapName::ViInsert),
-        ),
+fn bind_p_output_matches_gnu_readline_oracle() {
+    for (name, reusable, keymap) in [
+        ("emacs", false, None),
+        ("emacs-standard", false, Some(KeyMapName::EmacsStandard)),
+        ("emacs-meta", false, Some(KeyMapName::EmacsMeta)),
+        ("emacs-ctlx", false, Some(KeyMapName::EmacsCtlx)),
+        ("vi-command", false, Some(KeyMapName::ViCommand)),
+        ("vi-insert", false, Some(KeyMapName::ViInsert)),
+        ("emacs", true, None),
+        ("emacs-standard", true, Some(KeyMapName::EmacsStandard)),
+        ("emacs-meta", true, Some(KeyMapName::EmacsMeta)),
+        ("emacs-ctlx", true, Some(KeyMapName::EmacsCtlx)),
+        ("vi-command", true, Some(KeyMapName::ViCommand)),
+        ("vi-insert", true, Some(KeyMapName::ViInsert)),
     ] {
+        let flag = if reusable { "-p" } else { "-P" };
+        let keymap_arg = keymap.as_ref().map(|keymap| keymap.as_str());
+        let bash_command = match keymap_arg {
+            Some(keymap) => format!("bind -m {keymap} {flag}"),
+            None => format!("bind {flag}"),
+        };
         let output = bash_oracle_command()
-            .args(["--noprofile", "--norc", "-i", "-c", bash_command])
+            .args(["--noprofile", "--norc", "-i", "-c", &bash_command])
             .output()
             .expect("bash must be available for bind oracle tests");
         assert!(
@@ -340,68 +332,15 @@ fn bind_p_descriptive_output_matches_gnu_readline_oracle() {
 
         let mut line = editor();
         let mut bind = line.bind_api();
-        let sushline = if let Some(keymap) = keymap {
-            bind.apply_builtin_args(&["-m", keymap.as_str(), "-P"])
-                .output
+        let sushline = if let Some(keymap) = keymap_arg {
+            bind.apply_builtin_args(&["-m", keymap, flag]).output
+        } else if reusable {
+            bind.print(BindQuery::PrintReusable)
         } else {
             bind.print(BindQuery::PrintFunctions)
         };
 
-        assert_eq!(sushline, bash, "{name} bind -P output differs");
-    }
-}
-
-#[test]
-fn bind_p_reusable_output_matches_gnu_readline_oracle() {
-    for (name, bash_command, keymap) in [
-        ("emacs", "bind -p", None),
-        (
-            "emacs-standard",
-            "bind -m emacs-standard -p",
-            Some(KeyMapName::EmacsStandard),
-        ),
-        (
-            "emacs-meta",
-            "bind -m emacs-meta -p",
-            Some(KeyMapName::EmacsMeta),
-        ),
-        (
-            "emacs-ctlx",
-            "bind -m emacs-ctlx -p",
-            Some(KeyMapName::EmacsCtlx),
-        ),
-        (
-            "vi-command",
-            "bind -m vi-command -p",
-            Some(KeyMapName::ViCommand),
-        ),
-        (
-            "vi-insert",
-            "bind -m vi-insert -p",
-            Some(KeyMapName::ViInsert),
-        ),
-    ] {
-        let output = bash_oracle_command()
-            .args(["--noprofile", "--norc", "-i", "-c", bash_command])
-            .output()
-            .expect("bash must be available for bind oracle tests");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let bash = String::from_utf8_lossy(&output.stdout);
-
-        let mut line = editor();
-        let mut bind = line.bind_api();
-        let sushline = if let Some(keymap) = keymap {
-            bind.apply_builtin_args(&["-m", keymap.as_str(), "-p"])
-                .output
-        } else {
-            bind.print(BindQuery::PrintReusable)
-        };
-
-        assert_eq!(sushline, bash, "{name} bind -p output differs");
+        assert_eq!(sushline, bash, "{name} bind {flag} output differs");
     }
 }
 
@@ -1058,57 +997,27 @@ fn bind_case_variant_names_match_gnu_readline_oracle() {
 }
 
 #[test]
-fn bind_p_filtered_matches_gnu_readline_oracle() {
-    for operands in [
-        vec!["abort"],
-        vec!["self-insert", "abort"],
-        vec!["nosuchfunc"],
-        vec!["abort", "abort"],
-        vec!["ABORT"],
-    ] {
-        let bash_args = vec!["--noprofile", "--norc", "-i", "-c"];
-        let mut script = String::from("bind -p");
-        for name in &operands {
-            script.push(' ');
-            script.push_str(name);
+fn bind_filtered_output_matches_gnu_readline_oracle() {
+    let cases = [
+        (None, "-p", "abort"),
+        (None, "-p", "self-insert abort"),
+        (None, "-p", "nosuchfunc"),
+        (None, "-p", "abort abort"),
+        (None, "-p", "ABORT"),
+        (None, "-P", "abort"),
+        (None, "-P", "self-insert abort"),
+        (None, "-P", "nosuchfunc"),
+        (None, "-P", "abort abort"),
+        (None, "-P", "ABORT"),
+        (Some("vi-insert"), "-p", "abort"),
+        (Some("vi-insert"), "-P", "abort"),
+    ];
+    for (keymap, flag, operands) in cases {
+        let mut script = String::from("bind");
+        if let Some(keymap) = keymap {
+            script.push_str(&format!(" -m {keymap}"));
         }
-        let output = bash_oracle_command()
-            .args({
-                let mut v = bash_args.clone();
-                v.push(&script);
-                v
-            })
-            .output()
-            .expect("bash must be available for bind oracle tests");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let bash = String::from_utf8_lossy(&output.stdout).into_owned();
-        let mut line = editor();
-        let mut bind = line.bind_api();
-        let mut sush_args = vec!["-p"];
-        sush_args.extend(operands.iter().copied());
-        let sushline = bind.apply_builtin_args(&sush_args).output;
-        assert_eq!(sushline, bash, "operands {operands:?}");
-    }
-}
-
-#[test]
-fn bind_cap_p_filtered_matches_gnu_readline_oracle() {
-    for operands in [
-        vec!["abort"],
-        vec!["self-insert", "abort"],
-        vec!["nosuchfunc"],
-        vec!["abort", "abort"],
-        vec!["ABORT"],
-    ] {
-        let mut script = String::from("bind -P");
-        for name in &operands {
-            script.push(' ');
-            script.push_str(name);
-        }
+        script.push_str(&format!(" {flag} {operands}"));
         let output = bash_oracle_command()
             .args(["--noprofile", "--norc", "-i", "-c", &script])
             .output()
@@ -1121,34 +1030,14 @@ fn bind_cap_p_filtered_matches_gnu_readline_oracle() {
         let bash = String::from_utf8_lossy(&output.stdout).into_owned();
         let mut line = editor();
         let mut bind = line.bind_api();
-        let mut sush_args = vec!["-P"];
-        sush_args.extend(operands.iter().copied());
-        let sushline = bind.apply_builtin_args(&sush_args).output;
-        assert_eq!(sushline, bash, "operands {operands:?}");
-    }
-}
-
-#[test]
-fn bind_vi_insert_filtered_matches_gnu_readline_oracle() {
-    for query in ["-p abort", "-P abort"] {
-        let script = format!("bind -m vi-insert {query}");
-        let output = bash_oracle_command()
-            .args(["--noprofile", "--norc", "-i", "-c", &script])
-            .output()
-            .expect("bash must be available for bind oracle tests");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let bash = String::from_utf8_lossy(&output.stdout).into_owned();
-        let mut line = editor();
-        let mut bind = line.bind_api();
-        let parts: Vec<&str> = query.split_whitespace().collect();
-        let mut args = vec!["-m", "vi-insert"];
-        args.extend(parts);
+        let mut args = Vec::new();
+        if let Some(keymap) = keymap {
+            args.extend(["-m", keymap]);
+        }
+        args.push(flag);
+        args.extend(operands.split_whitespace());
         let sushline = bind.apply_builtin_args(&args).output;
-        assert_eq!(sushline, bash, "{query}");
+        assert_eq!(sushline, bash, "keymap {keymap:?} {flag} {operands}");
     }
 }
 

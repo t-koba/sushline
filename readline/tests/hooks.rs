@@ -2563,177 +2563,176 @@ fn assert_shared_shape_outcome(line: &Editor<MemoryTerminal>) {
     );
 }
 
-#[test]
-fn shared_shape_helper_runs_unchanged_in_startup_hooks() {
-    struct SharedStartup;
-    impl Hooks for SharedStartup {
-        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SharedShapePhase {
+    Startup,
+    PreInput,
+    Event,
+    Completion,
+    Command,
+    CommandKey,
+}
+
+struct SharedShapeHook {
+    phase: SharedShapePhase,
+    fired: bool,
+}
+
+impl Hooks for SharedShapeHook {
+    fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+        if self.phase == SharedShapePhase::Startup {
             seeded_shared_shape(editor, b"PRE");
         }
-
-        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            assert_eq!(editor.application_name(), "shared-shape");
-        }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = SharedStartup;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"PRE".to_vec())
-    );
-    assert_shared_shape_outcome(&line);
-}
-
-#[test]
-fn shared_shape_helper_runs_unchanged_in_pre_input() {
-    struct SharedPreInput;
-    impl Hooks for SharedPreInput {
-        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            seeded_shared_shape(editor, b"IN");
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = SharedPreInput;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"IN".to_vec())
-    );
-    assert_shared_shape_outcome(&line);
-}
-
-#[test]
-fn shared_shape_helper_runs_unchanged_in_event_hook() {
-    use std::task::Poll;
-    use std::time::Duration;
-
-    struct SharedIdle {
-        fired: bool,
-    }
-    impl Hooks for SharedIdle {
-        fn event_hook_interval(&self) -> Option<Duration> {
-            Some(Duration::from_millis(1))
-        }
-
-        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
-            if !self.fired {
-                self.fired = true;
-                seeded_shared_shape(editor, b"IDLE");
-                editor.accept_line();
+    fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+        match self.phase {
+            SharedShapePhase::Startup => {
+                assert_eq!(editor.application_name(), "shared-shape");
             }
+            SharedShapePhase::PreInput => seeded_shared_shape(editor, b"IN"),
+            _ => {}
         }
     }
 
-    let mut terminal = MemoryTerminal::with_events(Vec::new());
-    terminal.reject_reads = true;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = SharedIdle { fired: false };
-    let mut read = line.start_read_line(Prompt::new("> "), &mut hooks).unwrap();
-    let mut result = Poll::Pending;
-    for _ in 0..100 {
-        if let Some(timeout) = read.next_timeout() {
-            std::thread::sleep(timeout);
-        }
-        result = read.poll(&mut hooks).unwrap();
-        if result.is_ready() {
-            break;
-        }
+    fn event_hook_interval(&self) -> Option<std::time::Duration> {
+        (self.phase == SharedShapePhase::Event).then_some(std::time::Duration::from_millis(1))
     }
-    assert_eq!(result, Poll::Ready(ReadlineResult::Line(b"IDLE".to_vec())));
-    assert!(hooks.fired);
-    drop(read);
-    assert_shared_shape_outcome(&line);
-}
 
-#[test]
-fn shared_shape_helper_runs_unchanged_in_completion_hook() {
-    struct SharedRewrite {
-        ran: bool,
+    fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+        if self.phase == SharedShapePhase::Event && !self.fired {
+            self.fired = true;
+            seeded_shared_shape(editor, b"IDLE");
+            editor.accept_line();
+        }
     }
-    impl Hooks for SharedRewrite {
-        fn rewrite_completion_word(
-            &mut self,
-            context: &CompletionContext,
-            editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<u8>> {
+
+    fn rewrite_completion_word(
+        &mut self,
+        context: &CompletionContext,
+        editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
+        if self.phase == SharedShapePhase::Completion {
             assert_eq!(context.word, b"x");
             seeded_shared_shape(editor, b"C");
-            self.ran = true;
-            None
+            self.fired = true;
+        }
+        None
+    }
+
+    fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+        match self.phase {
+            SharedShapePhase::Command => {
+                assert_eq!(context.command, "shared");
+                seeded_shared_shape(editor, b"O");
+            }
+            SharedShapePhase::CommandKey => {
+                assert_eq!(context.command, "ask");
+                editor.request_key();
+            }
+            _ => {}
         }
     }
 
-    // The entry line already holds the typed `x`, so the seeded edit applies
-    // on top of it and the helper's undo restores `x` before inserting `C`.
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x\t\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = SharedRewrite { ran: false };
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"xC".to_vec())
-    );
-    assert!(hooks.ran);
-    assert_shared_shape_outcome(&line);
-}
-
-#[test]
-fn shared_shape_helper_runs_unchanged_in_on_command() {
-    struct SharedCommand;
-    impl Hooks for SharedCommand {
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
-            assert_eq!(context.command, "shared");
-            seeded_shared_shape(editor, b"O");
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"q\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.bind_api()
-        .bind_application_command(r#""q""#, "shared")
-        .unwrap();
-    let mut hooks = SharedCommand;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"O".to_vec())
-    );
-    assert_shared_shape_outcome(&line);
-}
-
-#[test]
-fn shared_shape_helper_runs_unchanged_in_on_command_key() {
-    struct SharedKey;
-    impl Hooks for SharedKey {
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
-            assert_eq!(context.command, "ask");
-            editor.request_key();
-        }
-
-        fn on_command_key(
-            &mut self,
-            context: CommandContext<'_>,
-            key: Option<u8>,
-            editor: &mut CommandEditor<'_>,
-        ) {
+    fn on_command_key(
+        &mut self,
+        context: CommandContext<'_>,
+        key: Option<u8>,
+        editor: &mut CommandEditor<'_>,
+    ) {
+        if self.phase == SharedShapePhase::CommandKey {
             assert_eq!(context.command, "ask");
             assert_eq!(key, Some(b'X'));
             seeded_shared_shape(editor, b"K");
         }
     }
+}
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"qX\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.bind_api()
-        .bind_application_command(r#""q""#, "ask")
-        .unwrap();
-    let mut hooks = SharedKey;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"K".to_vec())
-    );
-    assert_shared_shape_outcome(&line);
+#[test]
+fn shared_shape_helper_runs_unchanged_in_every_hook() {
+    for (phase, bound_command, input, expected) in [
+        (
+            SharedShapePhase::Startup,
+            None,
+            b"\r".as_slice(),
+            b"PRE".as_slice(),
+        ),
+        (
+            SharedShapePhase::PreInput,
+            None,
+            b"\r".as_slice(),
+            b"IN".as_slice(),
+        ),
+        (
+            SharedShapePhase::Event,
+            None,
+            b"".as_slice(),
+            b"IDLE".as_slice(),
+        ),
+        (
+            SharedShapePhase::Completion,
+            None,
+            b"x\t\r".as_slice(),
+            b"xC".as_slice(),
+        ),
+        (
+            SharedShapePhase::Command,
+            Some("shared"),
+            b"q\r".as_slice(),
+            b"O".as_slice(),
+        ),
+        (
+            SharedShapePhase::CommandKey,
+            Some("ask"),
+            b"qX\r".as_slice(),
+            b"K".as_slice(),
+        ),
+    ] {
+        let terminal = if phase == SharedShapePhase::Event {
+            let mut terminal = MemoryTerminal::with_events(Vec::new());
+            terminal.reject_reads = true;
+            terminal
+        } else {
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())])
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        if let Some(command) = bound_command {
+            line.bind_api()
+                .bind_application_command(r#""q""#, command)
+                .unwrap();
+        }
+        let mut hooks = SharedShapeHook {
+            phase,
+            fired: false,
+        };
+        if phase == SharedShapePhase::Event {
+            let mut read = line.start_read_line(Prompt::new("> "), &mut hooks).unwrap();
+            let mut result = std::task::Poll::Pending;
+            for _ in 0..100 {
+                if let Some(timeout) = read.next_timeout() {
+                    std::thread::sleep(timeout);
+                }
+                result = read.poll(&mut hooks).unwrap();
+                if result.is_ready() {
+                    break;
+                }
+            }
+            assert_eq!(
+                result,
+                std::task::Poll::Ready(ReadlineResult::Line(expected.to_vec())),
+                "{phase:?}"
+            );
+            assert!(hooks.fired, "{phase:?}");
+            drop(read);
+        } else {
+            assert_eq!(
+                line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+                ReadlineResult::Line(expected.to_vec()),
+                "{phase:?}"
+            );
+        }
+        assert_shared_shape_outcome(&line);
+    }
 }
 
 /// One helper exercising the wider coincident surface through one bound.
@@ -2784,210 +2783,197 @@ fn shared_surface_edits<'a, E: HookAccess<'a>>(editor: &mut E, tag: &[u8]) {
     editor.insert_text(tag);
 }
 
-#[test]
-fn shared_surface_helper_runs_unchanged_in_startup_hooks() {
-    struct SharedSurface;
-    impl Hooks for SharedSurface {
-        fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SharedSurfacePhase {
+    Startup,
+    PreInput,
+    Event,
+    Completion,
+    Command,
+    CommandKey,
+}
+
+struct SharedSurfaceHook {
+    phase: SharedSurfacePhase,
+    fired: bool,
+}
+
+impl Hooks for SharedSurfaceHook {
+    fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
+        if self.phase == SharedSurfacePhase::Startup {
             shared_surface_edits(editor, b"PRE");
         }
-
-        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            assert_eq!(
-                editor.application_name(),
-                Config::default().application_name
-            );
-            assert_eq!(
-                editor.screen_size(),
-                TerminalSize {
-                    columns: 17,
-                    rows: 9,
-                }
-            );
-        }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let output = line.terminal_mut().capture_output();
-    let mut hooks = SharedSurface;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"PRE".to_vec())
-    );
-    let rendered = output.lock().unwrap().clone();
-    assert!(
-        rendered.contains("shared> "),
-        "startup prompt replacement must be visible: {rendered:?}"
-    );
-}
-
-#[test]
-fn shared_surface_helper_runs_unchanged_in_pre_input() {
-    struct SharedSurfacePreInput;
-    impl Hooks for SharedSurfacePreInput {
-        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            shared_surface_edits(editor, b"IN");
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"\x01".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let output = line.terminal_mut().capture_output();
-    let mut hooks = SharedSurfacePreInput;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"IN".to_vec())
-    );
-    let rendered = output.lock().unwrap().clone();
-    assert!(
-        rendered.contains("shared> "),
-        "pre-input prompt replacement must appear on redisplay: {rendered:?}"
-    );
-}
-
-#[test]
-fn shared_surface_helper_runs_unchanged_in_event_hook() {
-    use std::task::Poll;
-    use std::time::Duration;
-
-    struct SharedSurfaceIdle {
-        fired: bool,
-    }
-    impl Hooks for SharedSurfaceIdle {
-        fn event_hook_interval(&self) -> Option<Duration> {
-            Some(Duration::from_millis(1))
-        }
-
-        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
-            if !self.fired {
-                self.fired = true;
-                shared_surface_edits(editor, b"IDLE");
-                editor.accept_line();
+    fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+        match self.phase {
+            SharedSurfacePhase::Startup => {
+                assert_eq!(
+                    editor.application_name(),
+                    Config::default().application_name
+                );
+                assert_eq!(
+                    editor.screen_size(),
+                    TerminalSize {
+                        columns: 17,
+                        rows: 9,
+                    }
+                );
             }
+            SharedSurfacePhase::PreInput => shared_surface_edits(editor, b"IN"),
+            _ => {}
         }
     }
 
-    let mut terminal = MemoryTerminal::with_events(Vec::new());
-    terminal.reject_reads = true;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let output = line.terminal_mut().capture_output();
-    let mut hooks = SharedSurfaceIdle { fired: false };
-    let mut read = line.start_read_line(Prompt::new("> "), &mut hooks).unwrap();
-    let mut result = Poll::Pending;
-    for _ in 0..100 {
-        if let Some(timeout) = read.next_timeout() {
-            std::thread::sleep(timeout);
-        }
-        result = read.poll(&mut hooks).unwrap();
-        if result.is_ready() {
-            break;
-        }
+    fn event_hook_interval(&self) -> Option<std::time::Duration> {
+        (self.phase == SharedSurfacePhase::Event).then_some(std::time::Duration::from_millis(1))
     }
-    assert_eq!(result, Poll::Ready(ReadlineResult::Line(b"IDLE".to_vec())));
-    assert!(hooks.fired);
-    drop(read);
-    let rendered = output.lock().unwrap().clone();
-    assert!(
-        rendered.contains("shared> "),
-        "idle prompt replacement must be visible: {rendered:?}"
-    );
-}
 
-#[test]
-fn shared_surface_helper_runs_unchanged_in_completion_hook() {
-    struct SharedSurfaceRewrite {
-        ran: bool,
+    fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+        if self.phase == SharedSurfacePhase::Event && !self.fired {
+            self.fired = true;
+            shared_surface_edits(editor, b"IDLE");
+            editor.accept_line();
+        }
     }
-    impl Hooks for SharedSurfaceRewrite {
-        fn rewrite_completion_word(
-            &mut self,
-            context: &CompletionContext,
-            editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<u8>> {
+
+    fn rewrite_completion_word(
+        &mut self,
+        context: &CompletionContext,
+        editor: &mut HookEditor<'_>,
+    ) -> Option<Vec<u8>> {
+        if self.phase == SharedSurfacePhase::Completion {
             assert_eq!(context.word, b"x");
             shared_surface_edits(editor, b"C");
-            self.ran = true;
-            None
+            self.fired = true;
+        }
+        None
+    }
+
+    fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+        match self.phase {
+            SharedSurfacePhase::Command => {
+                assert_eq!(context.command, "shared");
+                shared_surface_edits(editor, b"O");
+            }
+            SharedSurfacePhase::CommandKey => {
+                assert_eq!(context.command, "ask");
+                editor.request_key();
+            }
+            _ => {}
         }
     }
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"x\t\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    let mut hooks = SharedSurfaceRewrite { ran: false };
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"xC".to_vec())
-    );
-    assert!(hooks.ran);
-}
-
-#[test]
-fn shared_surface_helper_runs_unchanged_in_on_command() {
-    struct SharedSurfaceCommand;
-    impl Hooks for SharedSurfaceCommand {
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
-            assert_eq!(context.command, "shared");
-            shared_surface_edits(editor, b"O");
-        }
-    }
-
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"q\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.bind_api()
-        .bind_application_command(r#""q""#, "shared")
-        .unwrap();
-    let output = line.terminal_mut().capture_output();
-    let mut hooks = SharedSurfaceCommand;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"O".to_vec())
-    );
-    let rendered = output.lock().unwrap().clone();
-    assert!(
-        rendered.contains("shared> "),
-        "command prompt replacement must be visible: {rendered:?}"
-    );
-}
-
-#[test]
-fn shared_surface_helper_runs_unchanged_in_on_command_key() {
-    struct SharedSurfaceKey;
-    impl Hooks for SharedSurfaceKey {
-        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
-            assert_eq!(context.command, "ask");
-            editor.request_key();
-        }
-
-        fn on_command_key(
-            &mut self,
-            context: CommandContext<'_>,
-            key: Option<u8>,
-            editor: &mut CommandEditor<'_>,
-        ) {
+    fn on_command_key(
+        &mut self,
+        context: CommandContext<'_>,
+        key: Option<u8>,
+        editor: &mut CommandEditor<'_>,
+    ) {
+        if self.phase == SharedSurfacePhase::CommandKey {
             assert_eq!(context.command, "ask");
             assert_eq!(key, Some(b'X'));
             shared_surface_edits(editor, b"K");
         }
     }
+}
 
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"qX\r".to_vec())]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.bind_api()
-        .bind_application_command(r#""q""#, "ask")
-        .unwrap();
-    let output = line.terminal_mut().capture_output();
-    let mut hooks = SharedSurfaceKey;
-    assert_eq!(
-        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        ReadlineResult::Line(b"K".to_vec())
-    );
-    let rendered = output.lock().unwrap().clone();
-    assert!(
-        rendered.contains("shared> "),
-        "command-key prompt replacement must be visible: {rendered:?}"
-    );
+#[test]
+fn shared_surface_helper_runs_unchanged_in_every_hook() {
+    for (phase, bound_command, input, expected, prompt_visible) in [
+        (
+            SharedSurfacePhase::Startup,
+            None,
+            b"\r".as_slice(),
+            b"PRE".as_slice(),
+            true,
+        ),
+        (
+            SharedSurfacePhase::PreInput,
+            None,
+            b"\x01\r".as_slice(),
+            b"IN".as_slice(),
+            true,
+        ),
+        (
+            SharedSurfacePhase::Event,
+            None,
+            b"".as_slice(),
+            b"IDLE".as_slice(),
+            true,
+        ),
+        (
+            SharedSurfacePhase::Completion,
+            None,
+            b"x\t\r".as_slice(),
+            b"xC".as_slice(),
+            false,
+        ),
+        (
+            SharedSurfacePhase::Command,
+            Some("shared"),
+            b"q\r".as_slice(),
+            b"O".as_slice(),
+            true,
+        ),
+        (
+            SharedSurfacePhase::CommandKey,
+            Some("ask"),
+            b"qX\r".as_slice(),
+            b"K".as_slice(),
+            true,
+        ),
+    ] {
+        let terminal = if phase == SharedSurfacePhase::Event {
+            let mut terminal = MemoryTerminal::with_events(Vec::new());
+            terminal.reject_reads = true;
+            terminal
+        } else {
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())])
+        };
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        if let Some(command) = bound_command {
+            line.bind_api()
+                .bind_application_command(r#""q""#, command)
+                .unwrap();
+        }
+        let output = line.terminal_mut().capture_output();
+        let mut hooks = SharedSurfaceHook {
+            phase,
+            fired: false,
+        };
+        if phase == SharedSurfacePhase::Event {
+            let mut read = line.start_read_line(Prompt::new("> "), &mut hooks).unwrap();
+            let mut result = std::task::Poll::Pending;
+            for _ in 0..100 {
+                if let Some(timeout) = read.next_timeout() {
+                    std::thread::sleep(timeout);
+                }
+                result = read.poll(&mut hooks).unwrap();
+                if result.is_ready() {
+                    break;
+                }
+            }
+            assert_eq!(
+                result,
+                std::task::Poll::Ready(ReadlineResult::Line(expected.to_vec())),
+                "{phase:?}"
+            );
+            assert!(hooks.fired, "{phase:?}");
+            drop(read);
+        } else {
+            assert_eq!(
+                line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+                ReadlineResult::Line(expected.to_vec()),
+                "{phase:?}"
+            );
+        }
+        if prompt_visible {
+            let rendered = output.lock().unwrap().clone();
+            assert!(
+                rendered.contains("shared> "),
+                "{phase:?}: prompt replacement must be visible: {rendered:?}"
+            );
+        }
+    }
 }

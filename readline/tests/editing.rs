@@ -414,160 +414,157 @@ fn numeric_backward_delete_char_kills_for_yank() {
 }
 
 #[test]
-fn forward_backward_delete_char_honors_numeric_argument() {
-    let inputrc = "\"\\C-o\": forward-backward-delete-char";
-    for (name, keys, expected) in [
+fn numeric_argument_char_deletion_cases() {
+    for (name, command, keys, expected) in [
         (
-            "interior_positive",
+            "forward_backward interior positive",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x1b3\x0f\r".as_slice(),
             "abf",
         ),
         (
-            "interior_zero",
+            "forward_backward interior zero",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x1b0\x0f\r".as_slice(),
             "abcdef",
         ),
         (
-            "interior_negative",
+            "forward_backward interior negative",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x1b-1\x0f\r".as_slice(),
             "acdef",
         ),
         (
-            "interior_overrun",
+            "forward_backward interior overrun",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x1b5\x0f\r".as_slice(),
             "ab",
         ),
         (
-            "interior_uncounted",
+            "forward_backward interior uncounted",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x0f\r".as_slice(),
             "abdef",
         ),
-        ("eol_positive", b"abcdef\x1b3\x0f\r".as_slice(), "abc"),
-        ("eol_zero", b"abcdef\x1b0\x0f\r".as_slice(), "abcdef"),
-        ("eol_negative", b"abcdef\x1b-1\x0f\r".as_slice(), "abcdef"),
-        ("eol_uncounted", b"abcdef\x0f\r".as_slice(), "abcde"),
-    ] {
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(isolated_config(), terminal, History::new());
-        line.load_inputrc_str(inputrc).unwrap();
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(expected.as_bytes().to_vec()),
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn forward_backward_delete_char_counted_kills_for_yank() {
-    let inputrc = "\"\\C-o\": forward-backward-delete-char";
-    for (name, keys, expected) in [
         (
-            "interior_positive",
+            "forward_backward eol positive",
+            "forward-backward-delete-char",
+            b"abcdef\x1b3\x0f\r".as_slice(),
+            "abc",
+        ),
+        (
+            "forward_backward eol zero",
+            "forward-backward-delete-char",
+            b"abcdef\x1b0\x0f\r".as_slice(),
+            "abcdef",
+        ),
+        (
+            "forward_backward eol negative",
+            "forward-backward-delete-char",
+            b"abcdef\x1b-1\x0f\r".as_slice(),
+            "abcdef",
+        ),
+        (
+            "forward_backward eol uncounted",
+            "forward-backward-delete-char",
+            b"abcdef\x0f\r".as_slice(),
+            "abcde",
+        ),
+        (
+            "forward_backward interior positive yank",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x1b3\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "interior_negative",
+            "forward_backward interior negative yank",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x1b-1\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "eol_positive",
+            "forward_backward eol positive yank",
+            "forward-backward-delete-char",
             b"abcdef\x1b3\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "eol_negative",
+            "forward_backward eol negative yank",
+            "forward-backward-delete-char",
             b"abcdef\x1b-1\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "zero",
+            "forward_backward zero yank",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x1b0\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "interior_uncounted",
+            "forward_backward interior uncounted yank",
+            "forward-backward-delete-char",
             b"abcdef\x01\x06\x06\x0f\x19\r".as_slice(),
             "abdef",
         ),
-        ("eol_uncounted", b"abcdef\x0f\x19\r".as_slice(), "abcde"),
-    ] {
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(isolated_config(), terminal, History::new());
-        line.load_inputrc_str(inputrc).unwrap();
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(expected.as_bytes().to_vec()),
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn delete_char_or_list_honors_numeric_argument() {
-    let inputrc = "\"\\C-o\": delete-char-or-list";
-    for (name, keys, expected) in [
         (
-            "positive",
+            "forward_backward eol uncounted yank",
+            "forward-backward-delete-char",
+            b"abcdef\x0f\x19\r".as_slice(),
+            "abcde",
+        ),
+        (
+            "delete_char_or_list positive",
+            "delete-char-or-list",
             b"abcdef\x01\x06\x06\x1b3\x0f\r".as_slice(),
             "abf",
         ),
         (
-            "zero",
+            "delete_char_or_list zero",
+            "delete-char-or-list",
             b"abcdef\x01\x06\x06\x1b0\x0f\r".as_slice(),
             "abcdef",
         ),
         (
-            "negative",
+            "delete_char_or_list negative",
+            "delete-char-or-list",
             b"abcdef\x01\x06\x06\x1b-1\x0f\r".as_slice(),
             "acdef",
         ),
-        ("uncounted", b"abcdef\x01\x06\x06\x0f\r".as_slice(), "abdef"),
-    ] {
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
-        let mut line = Editor::new(isolated_config(), terminal, History::new());
-        line.load_inputrc_str(inputrc).unwrap();
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line(expected.as_bytes().to_vec()),
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn delete_char_or_list_counted_deletions_kill_for_yank() {
-    let inputrc = "\"\\C-o\": delete-char-or-list";
-    for (name, keys, expected) in [
         (
-            "positive",
+            "delete_char_or_list uncounted",
+            "delete-char-or-list",
+            b"abcdef\x01\x06\x06\x0f\r".as_slice(),
+            "abdef",
+        ),
+        (
+            "delete_char_or_list positive yank",
+            "delete-char-or-list",
             b"abcdef\x01\x06\x06\x1b3\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "negative",
+            "delete_char_or_list negative yank",
+            "delete-char-or-list",
             b"abcdef\x01\x06\x06\x1b-1\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "zero",
+            "delete_char_or_list zero yank",
+            "delete-char-or-list",
             b"abcdef\x01\x06\x06\x1b0\x0f\x19\r".as_slice(),
             "abcdef",
         ),
         (
-            "uncounted",
+            "delete_char_or_list uncounted yank",
+            "delete-char-or-list",
             b"abcdef\x01\x06\x06\x0f\x19\r".as_slice(),
             "abdef",
         ),
     ] {
+        let inputrc = format!("\"\\C-o\": {command}");
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
         let mut line = Editor::new(isolated_config(), terminal, History::new());
-        line.load_inputrc_str(inputrc).unwrap();
+        line.load_inputrc_str(&inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(
             result,

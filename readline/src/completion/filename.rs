@@ -627,12 +627,17 @@ fn filename_stat_kind(
     default_path: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
     read_kind: impl FnOnce(&Path) -> CompletionFileKind,
 ) -> Option<CompletionFileKind> {
-    let (cached_kind, alias, word) = match metadata {
+    let (cached_kind, word) = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => return Some(*kind),
         // Built-in rows already include the full output prefix, even if it
         // was rewritten to be empty. Do not put the typed directory back.
-        Some(FilenameMetadata::Filesystem { kind, alias, .. }) => (Some(*kind), *alias, &[][..]),
-        None => (None, false, word),
+        // A rewritten basename (alias) has no cached kind: it falls back to
+        // the visible spelling so GNU Readline 8.3-p6 and Sushline both
+        // treat a missing alias as a non-directory.
+        Some(FilenameMetadata::Filesystem { kind, alias, .. }) => {
+            ((!*alias).then_some(*kind), &[][..])
+        }
+        None => (None, word),
     };
     let path = completion_replacement_path(word, replacement);
     if let Some(bytes) = path
@@ -641,12 +646,6 @@ fn filename_stat_kind(
         && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes, editor)
     {
         return Some(read_kind(&path_from_bytes(&alternate)?));
-    }
-    if alias {
-        // A rewritten basename (alias) falls back to the visible spelling so
-        // GNU Readline 8.3-p6 and Sushline both treat a missing alias as a
-        // non-directory. Unrewritten rows keep the cached kind.
-        return Some(read_kind(&default_path(path)?));
     }
     cached_kind.or_else(|| Some(read_kind(&default_path(path)?)))
 }

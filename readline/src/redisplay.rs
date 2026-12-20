@@ -88,10 +88,7 @@ impl RedisplayFrame {
 
     /// Frame for output confined to a single visual row.
     pub fn single_line() -> Self {
-        Self {
-            last_row: 0,
-            cursor_row: 0,
-        }
+        Self::new(0, 0)
     }
 }
 

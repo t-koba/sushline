@@ -5076,36 +5076,6 @@ fn bash_readline_and_sushline_empty_undo_rings_like_bash() {
 }
 
 #[test]
-fn bash_readline_and_sushline_noop_kill_revert_ring_like_bash() {
-    // backward-kill-line and revert-line with nothing to act on ring once
-    // in the tested Bash 5.3 PTY fixtures; successful reverts stay silent.
-    // Runtime observation, not GNU source proof.
-    let mut contexts = Vec::new();
-    let mut cases = Vec::new();
-    for (desc, keys, bells) in [
-        ("bkill_empty", b"\x18\x7f\r".as_slice(), 1usize),
-        ("revert_empty", b"\x1br\r".as_slice(), 1),
-        ("revert_restores", b"abc\x1br\r".as_slice(), 0),
-    ] {
-        contexts.push(desc);
-        cases.push((keys.to_vec(), bells));
-    }
-    let batched = contexts
-        .iter()
-        .copied()
-        .zip(cases)
-        .map(|(context, (keys, bells))| BatchedEditingCase {
-            context,
-            keys,
-            expected: b"",
-            expected_bells: Some(bells),
-        })
-        .collect::<Vec<_>>();
-    let cwd = std::env::current_dir().expect("current directory");
-    assert_batched_editing_cases(&cwd, "", &[], &batched);
-}
-
-#[test]
 fn bash_readline_and_sushline_empty_yank_rings_like_bash() {
     // yank and yank-pop with nothing to yank ring once in the tested Bash
     // 5.3 PTY fixtures. Runtime observation, not GNU source proof.
@@ -5174,8 +5144,9 @@ fn bash_readline_and_sushline_abort_rings_like_bash() {
 #[test]
 fn bash_readline_and_sushline_kill_line_variants_ring_like_bash() {
     // kill-line and kill-whole-line stay silent with nothing to kill, while
-    // backward-kill-line with nothing behind point rings once, in the tested
-    // Bash 5.3 PTY fixtures. Runtime observation, not GNU source proof.
+    // backward-kill-line and revert-line with nothing to act on ring once;
+    // successful kills and reverts stay silent, in the tested Bash 5.3 PTY
+    // fixtures. Runtime observation, not GNU source proof.
     let kwh = "\"\\C-o\": kill-whole-line";
     let cases = [
         ("kill_line_empty", "", b"\x0b\r".as_slice(), "", 0),
@@ -5184,6 +5155,8 @@ fn bash_readline_and_sushline_kill_line_variants_ring_like_bash() {
         ("bkill_empty", "", b"\x18\x7f\r".as_slice(), "", 1),
         ("bkill_bol", "", b"abc\x01\x18\x7f\r".as_slice(), "abc", 1),
         ("kill_line_bol", "", b"abc\x01\x0b\r".as_slice(), "", 0),
+        ("revert_empty", "", b"\x1br\r".as_slice(), "", 1),
+        ("revert_restores", "", b"abc\x1br\r".as_slice(), "", 0),
     ];
     for inputrc in ["", kwh] {
         let batched = cases

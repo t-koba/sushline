@@ -850,9 +850,18 @@ where
             items.push(item);
         }
         let common_bytes = response_common_prefix_bytes(response);
-        let common_prefix = common_bytes
-            .as_deref()
-            .map(|bytes| self.render_completion_bytes(bytes));
+        // Items live in one text domain: filename items are basenames
+        // (`filename_display_name`), while other items are rendered. Prefixes
+        // and replacements compared against them must use that same domain,
+        // or they never match and over-count what they share.
+        let item_text = |bytes: &[u8]| {
+            if response.options.filenames {
+                filename_display_name(bytes)
+            } else {
+                self.render_completion_bytes(bytes)
+            }
+        };
+        let common_prefix = common_bytes.as_deref().map(item_text);
         let prefix_limit = self
             .variables
             .get("completion-prefix-display-length")
@@ -860,60 +869,26 @@ where
             .filter(|value| *value > 0)
             .map(|value| value as usize)
             .unwrap_or(0);
-        if prefix_limit > 0 {
-            if response.options.filenames {
-                // Filename items are basenames (`filename_display_name`), so
-                // the prefix must be in the same domain: the full-path common
-                // prefix never matches basename items once a directory is
-                // shared, and its length over-counts the directory part.
-                if let Some(prefix) = common_bytes.as_deref().map(filename_display_name)
-                    && prefix.chars().count() > prefix_limit
-                {
-                    abbreviate_completion_prefix(&mut items, &prefix);
-                }
-            } else if let Some(prefix) = common_prefix.as_deref()
-                && prefix.chars().count() > prefix_limit
-            {
-                abbreviate_completion_prefix(&mut items, prefix);
-            }
+        if prefix_limit > 0
+            && let Some(prefix) = common_prefix.as_deref()
+            && prefix.chars().count() > prefix_limit
+        {
+            abbreviate_completion_prefix(&mut items, prefix);
         }
         // Readline 8.3 makes these two display options mutually exclusive:
         // any positive prefix-display-length takes precedence over coloring.
-        if prefix_limit == 0 && self.variable_is_on("colored-completion-prefix") {
-            if response.options.filenames {
-                // Filename items are basenames (`filename_display_name`), so
-                // both prefix and replacement must be basenames too: full-path
-                // strings would over-count the shared directory when slicing
-                // the item.
-                if let Some(prefix) = common_bytes.as_deref().map(filename_display_name) {
-                    let prefix = prefix.as_str();
-                    for (item, candidate) in items.iter_mut().zip(response.candidates.iter()) {
-                        let replacement = filename_display_name(candidate.replacement_bytes());
-                        *item = color_completion_prefix_with_ls_colors(
-                            item,
-                            &replacement,
-                            prefix,
-                            ls_colors,
-                        );
-                    }
-                }
-            } else if let Some(prefix) = common_prefix.as_deref() {
-                // Non-filename items are rendered, so compare against the
-                // rendered replacement: the lossy string never matches a
-                // rendered prefix once non-UTF8 bytes expand.
-                let rendered = response
-                    .candidates
-                    .iter()
-                    .map(|candidate| self.render_completion_bytes(candidate.replacement_bytes()))
-                    .collect::<Vec<_>>();
-                for (item, replacement) in items.iter_mut().zip(rendered.iter()) {
-                    *item = color_completion_prefix_with_ls_colors(
-                        item,
-                        replacement,
-                        prefix,
-                        ls_colors,
-                    );
-                }
+        if prefix_limit == 0
+            && self.variable_is_on("colored-completion-prefix")
+            && let Some(prefix) = common_prefix.as_deref()
+        {
+            let replacements: Vec<String> = response
+                .candidates
+                .iter()
+                .map(|candidate| item_text(candidate.replacement_bytes()))
+                .collect();
+            for (item, replacement) in items.iter_mut().zip(replacements.iter()) {
+                *item =
+                    color_completion_prefix_with_ls_colors(item, replacement, prefix, ls_colors);
             }
         }
         if self.variable_is_on("visible-stats") && !response.options.filenames {

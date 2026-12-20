@@ -4,9 +4,8 @@ use crate::inputrc::{
     split_set_line,
 };
 use crate::keymap::{
-    BIND_FUNCTION_NAMES, EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence,
-    SUSHLINE_VI_REGISTER_COMMAND, bind_function_names, canonical_bind_function_name,
-    is_bindable_function_name_with_registers,
+    BIND_FUNCTION_NAMES, KeyBinding, KeyMap, KeyMapName, KeySequence, SUSHLINE_VI_REGISTER_COMMAND,
+    bind_function_names, canonical_bind_function_name, is_bindable_function_name_with_registers,
 };
 use crate::state::shifted_history_index;
 use crate::variables::Variables;
@@ -601,7 +600,7 @@ impl<'a> BindApi<'a> {
     pub fn print(&self, query: BindQuery) -> String {
         match query {
             BindQuery::ListFunctionNames => self.list_function_names(),
-            BindQuery::PrintReusable => self.print_reusable_bindings(None),
+            BindQuery::PrintReusable => self.print_reusable_keymap(),
             BindQuery::PrintFunctions => self.print_functions(),
             BindQuery::PrintVariablesReusable => self.print_variables(true),
             BindQuery::PrintVariables => self.print_variables(false),
@@ -683,41 +682,6 @@ impl<'a> BindApi<'a> {
 
     fn list_function_names(&self) -> String {
         bind_function_names(self.vi_registers_enabled()).join("\n") + "\n"
-    }
-
-    fn print_reusable_bindings(&self, filter: Option<EditCommand>) -> String {
-        if filter.is_none() {
-            return self.print_reusable_keymap();
-        }
-        let mut lines = Vec::new();
-        for (seq, binding) in self.keymap.iter_map(&self.target_map) {
-            match binding {
-                KeyBinding::Command(command) if filter.is_none_or(|f| f == *command) => {
-                    lines.push((
-                        seq.clone(),
-                        format!("{}: {}", seq.display_inputrc(), command.as_str()),
-                    ));
-                }
-                KeyBinding::NamedCommand(command)
-                    if filter.is_none()
-                        && (command != SUSHLINE_VI_REGISTER_COMMAND
-                            || self.vi_registers_enabled()) =>
-                {
-                    lines.push((seq.clone(), format!("{}: {command}", seq.display_inputrc())));
-                }
-                KeyBinding::ApplicationCommand(command) if filter.is_none() => {
-                    lines.push((
-                        seq.clone(),
-                        format!("{}: \"{}\"", seq.display_inputrc(), escape(command)),
-                    ));
-                }
-                _ => {}
-            }
-        }
-        // GNU lists keys in raw-byte order, not formatted-text order.
-        lines.sort_by(|left, right| left.0.cmp(&right.0));
-        let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
-        lines.join("\n") + optional_newline(!lines.is_empty())
     }
 
     fn print_reusable_keymap(&self) -> String {

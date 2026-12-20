@@ -330,7 +330,6 @@ where
             &context.edit,
             CandidateSelection {
                 index: next_index - 1,
-                multiple_matches: false,
             },
             completion_type,
             hooks,

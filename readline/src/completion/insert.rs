@@ -132,7 +132,6 @@ pub(super) struct RequoteOptions {
 #[derive(Clone, Copy)]
 pub(super) struct CandidateSelection {
     pub(super) index: usize,
-    pub(super) multiple_matches: bool,
 }
 
 // Include the actual closer, but not adjacent shell words. Whitespace and escaped
@@ -272,10 +271,7 @@ where
                     Self::completion_replacement_with_directory(
                         &response,
                         edit,
-                        CandidateSelection {
-                            index: 0,
-                            multiple_matches: false,
-                        },
+                        CandidateSelection { index: 0 },
                         completion_type,
                         hooks,
                         editor,
@@ -956,7 +952,7 @@ where
                 filename_candidates: response.options.filenames,
                 close_quote,
                 slash_after_quote: append_slash && directory_needs_quote,
-                multiple_matches: selection.multiple_matches,
+                multiple_matches: false,
             },
             hooks,
             editor,

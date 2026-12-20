@@ -121,13 +121,7 @@ impl History {
     /// [`HistoryReadOptions::write_timestamps`] to flip and join
     /// leading-stamped files.
     pub fn read_file(path: impl AsRef<Path>) -> io::Result<Self> {
-        let file = fs::File::open(path)?;
-        let mut history = Self::new();
-        // A fresh default carries wt=false and ml=0, so the post-transition
-        // counter is 0 (PerLine) and never flips; no leading peek is needed.
-        let _ = history.import_per_line_file(file, HistoryNulPolicy::Preserve, None)?;
-        history.file_loaded_len = history.entries.len();
-        Ok(history)
+        Self::read_file_with_options(path, HistoryReadOptions::default())
     }
 
     /// Read file with a multiline policy.
@@ -221,32 +215,7 @@ impl History {
         from: usize,
         to: Option<usize>,
     ) -> io::Result<Self> {
-        let file = fs::File::open(path)?;
-        let mut history = Self::new();
-        // A fresh default carries wt=false and ml=0, so grouping is always
-        // PerLine and the counter never flips.
-        let range_policy = HistoryRangePolicy::GnuReadline83;
-        let gnu_edge =
-            range_policy == HistoryRangePolicy::GnuReadline83 && to.is_some_and(|to| to <= from);
-        let count = if gnu_edge { 1 } else { range_count(from, to) };
-        let limit = to
-            .filter(|to| gnu_edge || *to >= from)
-            .map(|_| from.saturating_add(count));
-        // Stream the range without materializing physical blocks; retention is
-        // unbounded here (no cap), so the selected entries are held once.
-        let (records, _, _) = read_history_range_per_line_stream(
-            file,
-            from,
-            count,
-            limit,
-            None,
-            HistoryNulPolicy::Preserve,
-            None,
-            gnu_edge,
-        )?;
-        history.import_records(records, None);
-        history.file_loaded_len = history.entries.len();
-        Ok(history)
+        Self::read_file_range_with_options(path, from, to, HistoryReadOptions::default())
     }
 
     /// Read file range with a multiline policy.

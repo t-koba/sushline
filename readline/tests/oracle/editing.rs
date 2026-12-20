@@ -698,13 +698,13 @@ fn emacs_word_class_follows_measured_glibc_alnum() {
 }
 
 #[test]
-fn bash_and_sushline_c_locale_backward_char_is_bytewise() {
-    assert_character_motion_bytes("中x\x02\x02Y\r".as_bytes(), "59e4b8ad78");
-}
-
-#[test]
-fn bash_and_sushline_c_locale_forward_char_is_bytewise() {
-    assert_character_motion_bytes("中x\x01\x06\x06Y\r".as_bytes(), "e4b8ad7859");
+fn bash_and_sushline_c_locale_character_motion_is_bytewise() {
+    for (keys, scalar_hex) in [
+        ("中x\x02\x02Y\r".as_bytes(), "59e4b8ad78"),
+        ("中x\x01\x06\x06Y\r".as_bytes(), "e4b8ad7859"),
+    ] {
+        assert_character_motion_bytes(keys, scalar_hex);
+    }
 }
 
 fn assert_character_motion_bytes(keys: &[u8], scalar_hex: &str) {

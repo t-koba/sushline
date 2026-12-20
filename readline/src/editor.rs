@@ -739,25 +739,16 @@ where
         };
         let tracked = self.tracked_terminal_columns(state).max(1);
         let origin = state.display.initial_column.min(tracked.saturating_sub(1)) as u16;
-        if self.has_redisplay_callback() {
-            if state.display.rendered_cursor_row > 0 {
-                self.terminal.move_up(state.display.rendered_cursor_row)?;
-            }
-            self.terminal.move_to_column(origin)?;
-            self.terminal.clear_to_screen_end()?;
-            self.terminal.write(interrupt_echo)?;
-            self.terminal.flush()?;
-            Self::reset_display_frame(state);
-            return Ok(());
-        }
         if state.display.rendered_cursor_row > 0 {
             self.terminal.move_up(state.display.rendered_cursor_row)?;
         }
         self.terminal.move_to_column(origin)?;
         self.terminal.clear_to_screen_end()?;
-        let (prompt, _) = self.effective_prompt(state);
-        self.terminal
-            .write_bytes(&crate::buffer::rendered_string_to_bytes(&prompt))?;
+        if !self.has_redisplay_callback() {
+            let (prompt, _) = self.effective_prompt(state);
+            self.terminal
+                .write_bytes(&crate::buffer::rendered_string_to_bytes(&prompt))?;
+        }
         self.terminal.write(interrupt_echo)?;
         self.terminal.flush()?;
         Self::reset_display_frame(state);

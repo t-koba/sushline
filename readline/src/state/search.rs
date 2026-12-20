@@ -809,6 +809,29 @@ fn indexed_entries(
     indexes.filter_map(|index| Some((index, history.get(index)?)))
 }
 
+/// Find the first entry in `entries` whose line matches `needle`, returning
+/// its index and line. An empty query matches nothing, and the entry the
+/// search starts on is exempt from the reachability skip.
+fn find_history_match<'a>(
+    mut entries: impl Iterator<Item = (usize, &'a HistoryEntry)>,
+    needle: &[u8],
+    ignore_case: bool,
+    locale_lowercase: Option<&LocaleLowercase>,
+    start_index: Option<usize>,
+) -> Option<(usize, Vec<u8>)> {
+    if needle.is_empty() {
+        return None;
+    }
+    entries
+        .find(|(index, entry)| {
+            let line = &entry.line_bytes;
+            (Some(*index) == start_index
+                || incremental_history_line_reachable(line, needle, ignore_case, locale_lowercase))
+                && search_bytes_offset(line, needle, ignore_case, locale_lowercase, false).is_some()
+        })
+        .map(|(index, entry)| (index, entry.line_bytes.clone()))
+}
+
 pub(crate) fn search_history_backward(
     history: &impl HistoryBackend,
     needle: &[u8],
@@ -827,30 +850,14 @@ pub(crate) fn search_history_backward_with_start(
     locale_lowercase: Option<&LocaleLowercase>,
     start_index: Option<usize>,
 ) -> Option<(usize, Vec<u8>)> {
-    if needle.is_empty() {
-        return None;
-    }
     let end = before.unwrap_or(history.len()).min(history.len());
-    indexed_entries(history, 0..end)
-        .rev()
-        .find(|(idx, entry)| {
-            (Some(*idx) == start_index
-                || incremental_history_line_reachable(
-                    &entry.line_bytes,
-                    needle,
-                    ignore_case,
-                    locale_lowercase,
-                ))
-                && search_bytes_offset(
-                    &entry.line_bytes,
-                    needle,
-                    ignore_case,
-                    locale_lowercase,
-                    false,
-                )
-                .is_some()
-        })
-        .map(|(idx, entry)| (idx, entry.line_bytes.clone()))
+    find_history_match(
+        indexed_entries(history, 0..end).rev(),
+        needle,
+        ignore_case,
+        locale_lowercase,
+        start_index,
+    )
 }
 
 pub(crate) fn search_history_forward(
@@ -892,29 +899,14 @@ pub(crate) fn search_history_forward_from_with_start(
     locale_lowercase: Option<&LocaleLowercase>,
     start_index: Option<usize>,
 ) -> Option<(usize, Vec<u8>)> {
-    if needle.is_empty() {
-        return None;
-    }
     let start = start.min(history.len());
-    indexed_entries(history, start..history.len())
-        .find(|(index, entry)| {
-            (Some(*index) == start_index
-                || incremental_history_line_reachable(
-                    &entry.line_bytes,
-                    needle,
-                    ignore_case,
-                    locale_lowercase,
-                ))
-                && search_bytes_offset(
-                    &entry.line_bytes,
-                    needle,
-                    ignore_case,
-                    locale_lowercase,
-                    false,
-                )
-                .is_some()
-        })
-        .map(|(index, entry)| (index, entry.line_bytes.clone()))
+    find_history_match(
+        indexed_entries(history, start..history.len()),
+        needle,
+        ignore_case,
+        locale_lowercase,
+        start_index,
+    )
 }
 
 /// Match starts in `haystack`, last occurrence first. Each step searches a

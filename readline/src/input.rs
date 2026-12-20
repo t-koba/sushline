@@ -1,4 +1,4 @@
-use crate::buffer::{LineBuffer, decode_unit_at, utf8_sequence_len};
+use crate::buffer::{LineBuffer, decode_unit_at};
 use crate::editor::{Editor, EditorOutcome, ReadlineError, ReadlineResult};
 use crate::hooks::Hooks;
 use crate::keymap::{EditCommand, KeyBinding, KeyMapName};
@@ -1464,16 +1464,10 @@ where
 /// input: a valid lead byte plus only continuation bytes so far, shorter
 /// than the char length.
 fn is_incomplete_utf8_prefix(bytes: &[u8]) -> bool {
-    let Some(first) = bytes.first() else {
-        return false;
-    };
-    let sequence_len = utf8_sequence_len(*first);
-    sequence_len > 1
-        && bytes.len() < sequence_len
-        && matches!(
-            std::str::from_utf8(bytes),
-            Err(error) if error.valid_up_to() == 0 && error.error_len().is_none()
-        )
+    matches!(
+        std::str::from_utf8(bytes),
+        Err(error) if error.valid_up_to() == 0 && error.error_len().is_none()
+    )
 }
 
 /// Splits the first input unit (one ASCII byte or one complete multibyte

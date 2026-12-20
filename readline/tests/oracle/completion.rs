@@ -1593,13 +1593,15 @@ fn bash_readline_and_sushline_mark_directories_for_glob_completion_only() {
 }
 
 #[test]
-fn bash_readline_and_sushline_quote_same_completed_filename_with_space() {
+fn bash_readline_and_sushline_complete_same_filename_with_space() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("alpha file");
     fs::write(&file, "").expect("write fixture");
     for typed in [
         format!("{}/alp\t\r", dir.path().display()),
         format!("{}/alpha\\ f\t\r", dir.path().display()),
+        format!("cat \"{}/alp\t\r", dir.path().display()),
+        format!("cat '{}/alp\t\r", dir.path().display()),
     ] {
         let bash = run_bash_readline(typed.as_bytes());
         let sushline = run_sushline_harness(typed.as_bytes());
@@ -1637,65 +1639,34 @@ fn bash_readline_and_sushline_quote_same_completed_filename_with_shell_metachara
 }
 
 #[test]
-fn bash_readline_and_sushline_complete_same_quoted_filename_with_space() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("alpha file");
-    fs::write(&file, "").expect("write fixture");
-    let typed = format!("cat \"{}/alp\t\r", dir.path().display());
+fn bash_readline_and_sushline_ring_same_bell_for_ambiguous_completion() {
+    for (fixtures, typed_suffix, expect_bell) in [
+        (&["alpha", "beta"][..], "", true),
+        (&["alpha", "alpine"][..], "a", false),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for fixture in fixtures {
+            fs::write(dir.path().join(fixture), "").expect("write fixture");
+        }
+        let typed = format!("{}/{typed_suffix}\t\r", dir.path().display());
 
-    let bash = run_bash_readline(typed.as_bytes());
-    let sushline = run_sushline_harness(typed.as_bytes());
+        let bash = run_bash_readline(typed.as_bytes());
+        let sushline = run_sushline_harness(typed.as_bytes());
 
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-}
-
-#[test]
-fn bash_readline_and_sushline_ring_same_bell_for_unmodified_ambiguous_completion() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    fs::write(dir.path().join("alpha"), "").expect("write alpha fixture");
-    fs::write(dir.path().join("beta"), "").expect("write beta fixture");
-    let typed = format!("{}/\t\r", dir.path().display());
-
-    let bash = run_bash_readline(typed.as_bytes());
-    let sushline = run_sushline_harness(typed.as_bytes());
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(
-        bell_count(&sushline),
-        bell_count(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-    assert!(bell_count(&bash) > 0, "bash={bash}");
-}
-
-#[test]
-fn bash_readline_and_sushline_ring_same_bell_when_ambiguous_completion_extends_prefix() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    fs::write(dir.path().join("alpha"), "").expect("write alpha fixture");
-    fs::write(dir.path().join("alpine"), "").expect("write alpine fixture");
-    let typed = format!("{}/a\t\r", dir.path().display());
-
-    let bash = run_bash_readline(typed.as_bytes());
-    let sushline = run_sushline_harness(typed.as_bytes());
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
-    assert_eq!(
-        bell_count(&sushline),
-        bell_count(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+        assert_eq!(
+            accepted_line(&sushline),
+            accepted_line(&bash),
+            "bash={bash}\nsushline={sushline}"
+        );
+        assert_eq!(
+            bell_count(&sushline),
+            bell_count(&bash),
+            "bash={bash}\nsushline={sushline}"
+        );
+        if expect_bell {
+            assert!(bell_count(&bash) > 0, "bash={bash}");
+        }
+    }
 }
 
 #[test]
@@ -2302,14 +2273,19 @@ fn assert_batched_completion_cases(
 
 #[cfg(unix)]
 #[test]
-fn complete_filename_quotes_shell_operator_characters_like_bash_5_3() {
+fn complete_filename_quotes_shell_special_characters_like_bash_5_3() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    // Runtime-only Bash 5.3 PTY probe d1ae9790e3794a9993c5ae9f93f40f5c under LC_ALL=C.
+    // Runtime-only Bash 5.3 PTY probes under LC_ALL=C:
+    // shell operators d1ae9790e3794a9993c5ae9f93f40f5c;
+    // braces 88af856c22964c71ad647ce4a603d87b, 6cd608b17a944ff7a450044b226085c3,
+    // dcf436468d2144c0b8fb0c9dbe3f6524, 123a10571d184bfd9907dc04c198dd89;
+    // globs f1b3cb92aaf149018ad0d6d0986ee52a, 2f13e689917b4fac8e4310b647fdfb94,
+    // af1d4a4c0484459e9106ae06e0a1a2ef, e6baaf57f6e643a9a5e5aed8ef1e1bf3.
     let root = tempfile::tempdir().expect("temp completion root");
     let cwd = root.path().join("cwd");
-    fs::create_dir(&cwd).expect("create shell-operator fixture cwd");
+    fs::create_dir(&cwd).expect("create quoting fixture cwd");
     let fixtures = [
         (
             "semicolon-internal",
@@ -2395,71 +2371,6 @@ fn complete_filename_quotes_shell_operator_characters_like_bash_5_3() {
             b"op14-safe-trail\\) ".as_slice(),
             b"op14-safe-".as_slice(),
         ),
-    ];
-    let inputrc = r#""\C-o": complete-filename
-set expand-tilde off
-set mark-directories off
-set completion-query-items 999
-set page-completions off"#;
-    for (_, basename, _, _) in &fixtures {
-        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
-            .expect("write shell-operator fixture");
-    }
-    // Every case shares the same inputrc, LC_ALL=C, and cwd, so one Bash
-    // session (looped `read -e` with the per-edit Ctrl-G line-buffer probe)
-    // and one Sushline session (`SUSHLINE_READS`) cover the whole group.
-    // Each case keeps its exact expected-byte and Bash-vs-Sushline checks;
-    // the shared runner checks zero bells once for the full batch. The `opNN-safe-`
-    // stems are unique neutral ASCII prefixes, so each typed prefix still
-    // matches exactly one candidate in the shared cwd.
-    let mut cases: Vec<BatchedCase> = Vec::new();
-    for (fixture, basename, expected_unquoted, stem) in &fixtures {
-        for (form, opening, quote) in [
-            ("unquoted", b"".as_slice(), None),
-            ("single-quoted", b"'".as_slice(), Some(b'\'')),
-            ("double-quoted", b"\"".as_slice(), Some(b'"')),
-        ] {
-            let mut prefix = Vec::new();
-            prefix.extend_from_slice(opening);
-            prefix.extend_from_slice(stem);
-            let mut expected = Vec::new();
-            if let Some(quote) = quote {
-                expected.push(quote);
-                expected.extend_from_slice(basename);
-                expected.push(quote);
-                expected.push(b' ');
-            } else {
-                expected.extend_from_slice(expected_unquoted);
-            }
-            let mut bash_keys = prefix.clone();
-            bash_keys.extend_from_slice(b"\x0f\x07\r");
-            let mut sushline_keys = prefix;
-            sushline_keys.extend_from_slice(b"\x0f\r");
-            cases.push(BatchedCase {
-                context: format!("{fixture}/{form} completion"),
-                bash_keys,
-                sushline_keys,
-                expected,
-            });
-        }
-    }
-    let batch_len = cases.len();
-    assert_eq!(batch_len, 42, "all original shell-operator cases ran");
-    assert_batched_completion_cases(&cwd, inputrc, &[], "", &cases, Some(0));
-}
-
-#[cfg(unix)]
-#[test]
-fn complete_filename_quotes_brace_expansion_characters_like_bash_5_3() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    // Runtime-only Bash 5.3 PTY probes 88af856c22964c71ad647ce4a603d87b,
-    // 6cd608b17a944ff7a450044b226085c3, dcf436468d2144c0b8fb0c9dbe3f6524,
-    // and 123a10571d184bfd9907dc04c198dd89 under LC_ALL=C.
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path();
-    let fixtures = [
         (
             "open-internal",
             b"brace01-safe-left{item".as_slice(),
@@ -2520,64 +2431,6 @@ fn complete_filename_quotes_brace_expansion_characters_like_bash_5_3() {
             b"brace10-safe-a,b ".as_slice(),
             b"brace10-safe-".as_slice(),
         ),
-    ];
-    let inputrc = r#""\C-o": complete-filename
-set expand-tilde off
-set mark-directories off
-set completion-query-items 999
-set page-completions off"#;
-    for &(_, basename, _, _) in &fixtures {
-        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
-            .expect("write brace fixture");
-    }
-    // Flat unique stems keep each typed prefix matched to exactly one fixture
-    // in the shared cwd.
-    let mut cases = Vec::with_capacity(fixtures.len() * 3);
-    for &(fixture, basename, expected_unquoted, stem) in &fixtures {
-        for (form, opening, quote) in [
-            ("unquoted", b"".as_slice(), None),
-            ("single-quoted", b"'".as_slice(), Some(b'\'')),
-            ("double-quoted", b"\"".as_slice(), Some(b'"')),
-        ] {
-            let mut prefix = opening.to_vec();
-            prefix.extend_from_slice(stem);
-            let mut expected = Vec::new();
-            if let Some(quote) = quote {
-                expected.push(quote);
-                expected.extend_from_slice(basename);
-                expected.push(quote);
-                expected.push(b' ');
-            } else {
-                expected.extend_from_slice(expected_unquoted);
-            }
-            let mut bash_keys = prefix.clone();
-            bash_keys.extend_from_slice(b"\x0f\x07\r");
-            let mut sushline_keys = prefix;
-            sushline_keys.extend_from_slice(b"\x0f\r");
-            cases.push(BatchedCase {
-                context: format!("{fixture}/{form} completion"),
-                bash_keys,
-                sushline_keys,
-                expected,
-            });
-        }
-    }
-    assert_eq!(cases.len(), 30, "all original brace cases ran");
-    assert_batched_completion_cases(cwd, inputrc, &[], "", &cases, Some(0));
-}
-
-#[cfg(unix)]
-#[test]
-fn complete_filename_quotes_glob_characters_like_bash_5_3() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    // Runtime-only Bash 5.3 PTY probes f1b3cb92aaf149018ad0d6d0986ee52a,
-    // 2f13e689917b4fac8e4310b647fdfb94, af1d4a4c0484459e9106ae06e0a1a2ef,
-    // and e6baaf57f6e643a9a5e5aed8ef1e1bf3 under LC_ALL=C.
-    let root = tempfile::tempdir().expect("temp completion root");
-    let cwd = root.path();
-    let fixtures = [
         (
             "star-internal",
             b"glob01-safe-star*item".as_slice(),
@@ -2645,7 +2498,8 @@ set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
     for &(_, basename, _, _) in &fixtures {
-        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "").expect("write glob fixture");
+        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
+            .expect("write quoting fixture");
     }
     // Flat unique stems keep each typed prefix matched to exactly one fixture
     // in the shared cwd.
@@ -2679,10 +2533,9 @@ set page-completions off"#;
             });
         }
     }
-    assert_eq!(cases.len(), 30, "all original glob cases ran");
-    assert_batched_completion_cases(cwd, inputrc, &[], "", &cases, Some(0));
+    assert_eq!(cases.len(), 102, "all original quoting cases ran");
+    assert_batched_completion_cases(&cwd, inputrc, &[], "", &cases, Some(0));
 }
-
 #[cfg(unix)]
 #[test]
 fn complete_filename_escapes_a_word_leading_hash_like_bash_5_3() {
@@ -3801,127 +3654,85 @@ set page-completions off"#;
 
 #[cfg(unix)]
 #[test]
-fn complete_filename_preserves_carets_with_bash_history_expansion() {
+fn complete_filename_history_expansion_specials_match_bash_5_3() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    // Runtime-only Bash 5.3 PTY probe b44d41e4c15146e48f74ba51af6a2d6c under LC_ALL=C.
-    let root = tempfile::tempdir().expect("temp completion root");
-    let fixtures = [
-        ("leading", b"^safe-item".as_slice(), b"^safe-".as_slice()),
-        (
-            "internal",
-            b"safe-caret^item".as_slice(),
-            b"safe-".as_slice(),
-        ),
-        ("trailing", b"safe-trail^".as_slice(), b"safe-".as_slice()),
-    ];
-    let inputrc = r#""\C-o": complete-filename
-set expand-tilde off
-set mark-directories off
-set completion-query-items 999
-set page-completions off"#;
-
-    for &(fixture, basename, unquoted_prefix) in &fixtures {
-        let cwd = root.path().join(fixture);
-        fs::create_dir(&cwd).expect("create caret fixture directory");
-        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
-            .expect("write caret fixture");
-        for history in ["on", "off"] {
-            let bash_setup = if history == "on" { "set -H" } else { "set +H" };
-            let mut cases = Vec::with_capacity(3);
-            for (form, quote) in [
-                ("unquoted", None),
-                ("single-quoted", Some(b'\'')),
-                ("double-quoted", Some(b'"')),
-            ] {
-                let mut prefix = Vec::new();
-                if let Some(quote) = quote {
-                    prefix.push(quote);
-                }
-                prefix.extend_from_slice(unquoted_prefix);
-                let mut expected = Vec::new();
-                if let Some(quote) = quote {
-                    expected.push(quote);
-                }
-                expected.extend_from_slice(basename);
-                if let Some(quote) = quote {
-                    expected.push(quote);
-                }
-                expected.push(b' ');
-                let mut bash_keys = prefix.clone();
-                bash_keys.extend_from_slice(b"\x0f\x07\r");
-                let mut sushline_keys = prefix;
-                sushline_keys.extend_from_slice(b"\x0f\r");
-                cases.push(BatchedCase {
-                    context: format!("{fixture}/{form}, history expansion {history}"),
-                    bash_keys,
-                    sushline_keys,
-                    expected,
-                });
-            }
-            assert_batched_completion_cases(&cwd, inputrc, &[], bash_setup, &cases, Some(0));
-        }
+    // Runtime-only Bash 5.3 PTY probes under LC_ALL=C: carets
+    // b44d41e4c15146e48f74ba51af6a2d6c; exclamation marks
+    // fd00643bc4884d47891859def4c4a35e and 0ab22fd1610847feb11392dc08bfda78.
+    struct Fixture {
+        dir: &'static str,
+        basename: &'static [u8],
+        prefixes: [&'static [u8]; 3],
+        expected: [&'static [u8]; 3],
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn complete_filename_quotes_exclamation_marks_with_bash_history_expansion() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    // Runtime-only Bash 5.3 PTY probes fd00643bc4884d47891859def4c4a35e and
-    // 0ab22fd1610847feb11392dc08bfda78 under LC_ALL=C.
-    let root = tempfile::tempdir().expect("temp completion root");
     let fixtures = [
-        (
-            "internal",
-            b"safe-bang!item".as_slice(),
-            [
-                b"safe-bang\\!item ".as_slice(),
-                b"'safe-bang!item' ".as_slice(),
-                b"\"safe-bang!item\" ".as_slice(),
+        Fixture {
+            dir: "caret-leading",
+            basename: b"^safe-item",
+            prefixes: [b"^safe-", b"'^safe-", b"\"^safe-"],
+            expected: [b"^safe-item ", b"'^safe-item' ", b"\"^safe-item\" "],
+        },
+        Fixture {
+            dir: "caret-internal",
+            basename: b"safe-caret^item",
+            prefixes: [b"safe-", b"'safe-", b"\"safe-"],
+            expected: [
+                b"safe-caret^item ",
+                b"'safe-caret^item' ",
+                b"\"safe-caret^item\" ",
             ],
-        ),
-        (
-            "trailing",
-            b"safe-trail!".as_slice(),
-            [
-                b"safe-trail\\! ".as_slice(),
-                b"'safe-trail!' ".as_slice(),
-                b"\"safe-trail!\" ".as_slice(),
+        },
+        Fixture {
+            dir: "caret-trailing",
+            basename: b"safe-trail^",
+            prefixes: [b"safe-", b"'safe-", b"\"safe-"],
+            expected: [b"safe-trail^ ", b"'safe-trail^' ", b"\"safe-trail^\" "],
+        },
+        Fixture {
+            dir: "bang-internal",
+            basename: b"safe-bang!item",
+            prefixes: [b"safe-", b"'safe-", b"\"safe-"],
+            expected: [
+                b"safe-bang\\!item ",
+                b"'safe-bang!item' ",
+                b"\"safe-bang!item\" ",
             ],
-        ),
+        },
+        Fixture {
+            dir: "bang-trailing",
+            basename: b"safe-trail!",
+            prefixes: [b"safe-", b"'safe-", b"\"safe-"],
+            expected: [b"safe-trail\\! ", b"'safe-trail!' ", b"\"safe-trail!\" "],
+        },
     ];
     let inputrc = r#""\C-o": complete-filename
 set expand-tilde off
 set mark-directories off
 set completion-query-items 999
 set page-completions off"#;
+    let root = tempfile::tempdir().expect("temp completion root");
 
-    for (fixture, basename, expected) in fixtures {
-        let cwd = root.path().join(fixture);
-        fs::create_dir(&cwd).expect("create exclamation fixture directory");
-        fs::write(cwd.join(OsString::from_vec(basename.to_vec())), "")
-            .expect("write exclamation fixture");
+    for fixture in &fixtures {
+        let cwd = root.path().join(fixture.dir);
+        fs::create_dir(&cwd).expect("create history-expansion fixture directory");
+        fs::write(cwd.join(OsString::from_vec(fixture.basename.to_vec())), "")
+            .expect("write history-expansion fixture");
         for history in ["on", "off"] {
             let bash_setup = if history == "on" { "set -H" } else { "set +H" };
             let mut cases = Vec::with_capacity(3);
-            for ((form, prefix), expected) in [
-                ("unquoted", b"safe-".as_slice()),
-                ("single-quoted", b"'safe-".as_slice()),
-                ("double-quoted", b"\"safe-".as_slice()),
-            ]
-            .into_iter()
-            .zip(expected)
-            {
+            for (form, prefix, expected) in [
+                ("unquoted", fixture.prefixes[0], fixture.expected[0]),
+                ("single-quoted", fixture.prefixes[1], fixture.expected[1]),
+                ("double-quoted", fixture.prefixes[2], fixture.expected[2]),
+            ] {
                 let mut bash_keys = prefix.to_vec();
                 bash_keys.extend_from_slice(b"\x0f\x07\r");
                 let mut sushline_keys = prefix.to_vec();
                 sushline_keys.extend_from_slice(b"\x0f\r");
                 cases.push(BatchedCase {
-                    context: format!("{fixture}/{form}, history expansion {history}"),
+                    context: format!("{}/{form}, history expansion {history}", fixture.dir),
                     bash_keys,
                     sushline_keys,
                     expected: expected.to_vec(),
@@ -6769,23 +6580,6 @@ fn bash_readline_and_sushline_complete_literal_escaped_tilde_in_double_quotes() 
             "expand-tilde={expand_tilde}\nbash={bash}\nsushline={sushline}"
         );
     }
-}
-
-#[test]
-fn bash_readline_and_sushline_complete_same_single_quoted_filename_with_space() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("alpha file");
-    fs::write(&file, "").expect("write fixture");
-    let typed = format!("cat '{}/alp\t\r", dir.path().display());
-
-    let bash = run_bash_readline(typed.as_bytes());
-    let sushline = run_sushline_harness(typed.as_bytes());
-
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
 }
 
 #[cfg(unix)]

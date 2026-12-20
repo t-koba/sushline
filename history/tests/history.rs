@@ -30,7 +30,7 @@ fn tmp_history_path() -> (tempfile::TempDir, std::path::PathBuf) {
 
 fn write_options(write_timestamps: bool) -> HistoryWriteOptions {
     let mut options = HistoryWriteOptions::default();
-    options.write_timestamps = write_timestamps;
+    options.write_timestamps = Some(write_timestamps);
     options
 }
 
@@ -38,13 +38,13 @@ fn write_options_with(
     mut options: HistoryWriteOptions,
     write_timestamps: bool,
 ) -> HistoryWriteOptions {
-    options.write_timestamps = write_timestamps;
+    options.write_timestamps = Some(write_timestamps);
     options
 }
 
 fn append_options(write_timestamps: bool) -> HistoryAppendOptions {
     HistoryAppendOptions {
-        write_timestamps,
+        write_timestamps: Some(write_timestamps),
         ..Default::default()
     }
 }
@@ -53,7 +53,7 @@ fn append_options_with(
     mut options: HistoryAppendOptions,
     write_timestamps: bool,
 ) -> HistoryAppendOptions {
-    options.write_timestamps = write_timestamps;
+    options.write_timestamps = Some(write_timestamps);
     options
 }
 
@@ -1972,28 +1972,71 @@ fn range_bounds_count_blank_lines_in_both_modes() {
 }
 
 #[test]
-fn timestamped_load_changes_only_subsequent_default_grouping() {
-    // Pinned GNU s2 with wt=1: a fresh default load of a leading-stamped file
-    // flips 0->1 and joins same-read; the second load with the flag set joins
-    // across the whole file. wt=0 stays PerLine (pinned s3).
+fn plain_save_and_load_round_trip_follows_write_timestamps() {
+    // Table over the History policy. Pinned GNU semantics: with the policy on,
+    // a plain save or append emits the stored timestamp records and a later
+    // default load keeps timestamp-delimited multiline grouping (s2). With it
+    // off, the file is plain and the load splits per physical line (s3).
+    // Per-call `Some(...)` overrides are covered by the explicit-options tests.
     let (dir, path) = tmp_history_path();
-    fs::write(&path, b"#123\none\ntwo\n#456\nthree\n").unwrap();
-    let mut history = History::new();
-    history.set_write_timestamps(true);
-    assert_eq!(history.multiline_entries(), 0);
-    history.load_file(&path, None).unwrap();
-    assert_eq!(history.len(), 2);
-    assert_eq!(history.entries()[0].line_bytes, b"one\ntwo");
-    assert_eq!(history.entries()[1].line_bytes, b"three");
-    assert_eq!(history.multiline_entries(), 1);
-    history.write_file(&path).unwrap();
-    assert_eq!(history.multiline_entries(), 1);
-    history.clear();
-    assert_eq!(history.multiline_entries(), 1);
-    history.load_file(&path, None).unwrap();
-    assert_eq!(history.len(), 1);
-    assert_eq!(history.entries()[0].line_bytes, b"one\ntwo\nthree");
-    assert_eq!(history.multiline_entries(), 1);
+    for (name, setting) in [("on", true), ("off", false)] {
+        fs::write(&path, b"#123\none\ntwo\n#456\nthree\n").unwrap();
+        let mut history = History::new();
+        history.set_write_timestamps(setting);
+        history.load_file(&path, None).unwrap();
+
+        let saved = dir.path().join(format!("{name}-saved"));
+        let appended = dir.path().join(format!("{name}-appended"));
+        history.write_file(&saved).unwrap();
+        history.append_file(&appended, 0).unwrap();
+        let expected: &[u8] = if setting {
+            b"#123\none\ntwo\n#456\nthree\n"
+        } else {
+            b"one\ntwo\nthree\n"
+        };
+        assert_eq!(fs::read(&saved).unwrap(), expected, "{name}: write");
+        assert_eq!(fs::read(&appended).unwrap(), expected, "{name}: append");
+
+        let mut reloaded = History::new();
+        reloaded.set_write_timestamps(setting);
+        reloaded.load_file(&saved, None).unwrap();
+        let lines: Vec<Vec<u8>> = reloaded
+            .entries()
+            .iter()
+            .map(|entry| entry.line_bytes.clone())
+            .collect();
+        let expected_lines: Vec<Vec<u8>> = if setting {
+            vec![b"one\ntwo".to_vec(), b"three".to_vec()]
+        } else {
+            vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
+        };
+        assert_eq!(lines, expected_lines, "{name}: reload");
+        assert_eq!(
+            reloaded.multiline_entries(),
+            if setting { 1 } else { 0 },
+            "{name}: counter"
+        );
+        if setting {
+            assert_eq!(
+                reloaded.entries()[0].timestamp.as_deref(),
+                Some(b"#123" as &[u8]),
+                "{name}: first stamp"
+            );
+            assert_eq!(
+                reloaded.entries()[1].timestamp.as_deref(),
+                Some(b"#456" as &[u8]),
+                "{name}: second stamp"
+            );
+        } else {
+            assert!(
+                reloaded
+                    .entries()
+                    .iter()
+                    .all(|entry| entry.timestamp.is_none()),
+                "{name}: stamps stripped"
+            );
+        }
+    }
 }
 
 #[test]

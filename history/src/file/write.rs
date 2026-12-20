@@ -2,6 +2,8 @@ use super::*;
 
 impl History {
     /// Write default file using the default [`HistoryWriteOptions`] (100 attempts).
+    ///
+    /// Timestamp inclusion follows [`Self::write_timestamps`].
     pub fn write_default_file(&self) -> io::Result<()> {
         self.write_default_file_with_options(HistoryWriteOptions::default())
     }
@@ -22,6 +24,9 @@ impl History {
     /// On Unix, if `path` is a symlink (or a relative symlink chain) to an
     /// existing regular file, the write replaces that file while leaving the
     /// symlink(s) in place.
+    ///
+    /// Timestamp inclusion follows [`Self::write_timestamps`]; explicit
+    /// [`HistoryWriteOptions::write_timestamps`] overrides it.
     pub fn write_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
         self.write_file_with_options(path, HistoryWriteOptions::default())
     }
@@ -31,22 +36,26 @@ impl History {
     /// Replacement semantics default to [`Self::write_file`]; permission policy,
     /// collision exhaustion and timestamp inclusion follow
     /// [`HistoryWriteOptions`]. When
-    /// [`HistoryWriteOptions::write_timestamps`] is set, stored timestamp bytes
-    /// including any NUL suffix are re-emitted verbatim and unstamped entries
-    /// stay bare; stored stamps re-emit verbatim regardless of
-    /// [`Self::comment_char`], while `false` strips all stamps. Entries gain
-    /// their timestamps at [`Self::push`] creation time, never at write time.
+    /// [`HistoryWriteOptions::write_timestamps`] resolves to `true`, stored
+    /// timestamp bytes including any NUL suffix are re-emitted verbatim and
+    /// unstamped entries stay bare; stored stamps re-emit verbatim regardless
+    /// of [`Self::comment_char`], while a resolved `false` strips all stamps.
+    /// Entries gain their timestamps at [`Self::push`] creation time, never at
+    /// write time.
     pub fn write_file_with_options(
         &self,
         path: impl AsRef<Path>,
         options: HistoryWriteOptions,
     ) -> io::Result<()> {
+        let write_timestamps = options.write_timestamps.unwrap_or(self.write_timestamps);
         write_atomic(path.as_ref(), options, |file| {
-            self.write_entries(file, options.write_timestamps)
+            self.write_entries(file, write_timestamps)
         })
     }
 
     /// Append to the default file, creating it if missing.
+    ///
+    /// Timestamp inclusion follows [`Self::write_timestamps`].
     pub fn append_default_file(&self, from: usize) -> io::Result<()> {
         self.append_default_file_with_options(from, HistoryAppendOptions::default())
     }
@@ -63,6 +72,8 @@ impl History {
     /// Append file, creating a missing destination even if no entries are selected.
     ///
     /// See [`Self::append_file_with_options`] for locking and creation policy.
+    /// Timestamp inclusion follows [`Self::write_timestamps`]; explicit
+    /// [`HistoryAppendOptions::write_timestamps`] overrides it.
     pub fn append_file(&self, path: impl AsRef<Path>, from: usize) -> io::Result<()> {
         self.append_file_with_options(path, from, HistoryAppendOptions::default())
     }
@@ -90,10 +101,11 @@ impl History {
     /// reported after successful writes and any requested sync.
     /// See [`HistoryAppendOptions`] for the fixture-scoped GNU missing-path
     /// compatibility opt-out.
-    /// When [`HistoryAppendOptions::write_timestamps`] is set, stored
-    /// timestamp bytes including any NUL suffix are re-emitted verbatim and
-    /// unstamped entries stay bare; stored stamps re-emit verbatim regardless
-    /// of [`Self::comment_char`], while `false` strips all stamps.
+    /// When [`HistoryAppendOptions::write_timestamps`] resolves to `true`,
+    /// stored timestamp bytes including any NUL suffix are re-emitted verbatim
+    /// and unstamped entries stay bare; stored stamps re-emit verbatim
+    /// regardless of [`Self::comment_char`], while a resolved `false` strips
+    /// all stamps.
     pub fn append_file_with_options(
         &self,
         path: impl AsRef<Path>,
@@ -101,6 +113,7 @@ impl History {
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
         let path = path.as_ref();
+        let write_timestamps = options.write_timestamps.unwrap_or(self.write_timestamps);
         #[cfg(any(unix, windows))]
         {
             let (mut guard, existed) = loop {
@@ -144,7 +157,7 @@ impl History {
             #[cfg(windows)]
             guard.file_mut().seek(io::SeekFrom::End(0))?;
             for entry in self.entries.iter().skip(from) {
-                write_entry(guard.file_mut(), entry, options.write_timestamps)?;
+                write_entry(guard.file_mut(), entry, write_timestamps)?;
             }
             if options.sync_data {
                 sync_append_file_data(guard.file_mut())?;
@@ -160,7 +173,7 @@ impl History {
             append_opts.append(true);
             let mut file = append_opts.open(path)?;
             for entry in self.entries.iter().skip(from) {
-                write_entry(&mut file, entry, options.write_timestamps)?;
+                write_entry(&mut file, entry, write_timestamps)?;
             }
             if options.sync_data {
                 sync_append_file_data(&file)?;
@@ -170,6 +183,8 @@ impl History {
     }
 
     /// Append the last `nelements` entries, creating the file if missing.
+    ///
+    /// Timestamp inclusion follows [`Self::write_timestamps`].
     pub fn append_last_to_file(&self, path: impl AsRef<Path>, nelements: usize) -> io::Result<()> {
         self.append_last_to_file_with_options(path, nelements, HistoryAppendOptions::default())
     }
@@ -186,6 +201,8 @@ impl History {
     }
 
     /// Append new entries to the default file, creating it if missing.
+    ///
+    /// Timestamp inclusion follows [`Self::write_timestamps`].
     pub fn append_new_to_default_file(&mut self) -> io::Result<()> {
         self.append_new_to_default_file_with_options(HistoryAppendOptions::default())
     }
@@ -199,6 +216,8 @@ impl History {
     }
 
     /// Append new entries to a file, creating it if missing.
+    ///
+    /// Timestamp inclusion follows [`Self::write_timestamps`].
     pub fn append_new_to_file(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         self.append_new_to_file_with_options(path, HistoryAppendOptions::default())
     }

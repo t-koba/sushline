@@ -1227,7 +1227,7 @@ mod tests {
                             1 => history.write_file_with_options(
                                 &path,
                                 HistoryWriteOptions {
-                                    write_timestamps: true,
+                                    write_timestamps: Some(true),
                                     ..options
                                 },
                             ),
@@ -1239,7 +1239,7 @@ mod tests {
                             1 => history.write_file_with_options(
                                 &path,
                                 HistoryWriteOptions {
-                                    write_timestamps: true,
+                                    write_timestamps: Some(true),
                                     ..HistoryWriteOptions::default()
                                 },
                             ),
@@ -1470,7 +1470,7 @@ mod tests {
             history.append_new_to_file_with_options(
                 &path,
                 HistoryAppendOptions {
-                    write_timestamps: true,
+                    write_timestamps: Some(true),
                     ..HistoryAppendOptions::default()
                 },
             )
@@ -1482,7 +1482,7 @@ mod tests {
             .append_new_to_file_with_options(
                 &path,
                 HistoryAppendOptions {
-                    write_timestamps: true,
+                    write_timestamps: Some(true),
                     ..HistoryAppendOptions::default()
                 },
             )

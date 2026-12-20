@@ -324,8 +324,8 @@ pub enum HistoryHomeUnsetPolicy {
 }
 
 /// Timestamp, missing-destination and sync policy for history-file appends.
-/// Defaults to stripping timestamps, creating missing destinations and not
-/// requesting file synchronization. See
+/// Defaults to following [`History::write_timestamps`], creating missing
+/// destinations and not requesting file synchronization. See
 /// [`History::append_file_with_options`] for locking and synchronization
 /// semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,14 +343,16 @@ pub struct HistoryAppendOptions {
     /// not make appends crash-atomic or guarantee that a new path survives a
     /// crash.
     pub sync_data: bool,
-    /// Whether appends write stored timestamp bytes (default: `false`).
+    /// Whether appends write stored timestamp bytes: `None` (the default)
+    /// follows [`History::write_timestamps`], while `Some(true)`/`Some(false)`
+    /// override it for this call.
     ///
     /// When enabled, stored timestamp bytes including any NUL suffix are
     /// re-emitted verbatim; unstamped entries stay bare. Stored stamps re-emit
-    /// verbatim regardless of [`History::comment_char`]; `false` strips all
-    /// stamps. Entries gain their timestamps at [`History::push`] creation
-    /// time, never at write time.
-    pub write_timestamps: bool,
+    /// verbatim regardless of [`History::comment_char`]; a resolved `false`
+    /// strips all stamps. Entries gain their timestamps at [`History::push`]
+    /// creation time, never at write time.
+    pub write_timestamps: Option<bool>,
 }
 
 impl Default for HistoryAppendOptions {
@@ -358,7 +360,7 @@ impl Default for HistoryAppendOptions {
         Self {
             create_missing: true,
             sync_data: false,
-            write_timestamps: false,
+            write_timestamps: None,
         }
     }
 }
@@ -397,7 +399,9 @@ pub struct HistoryWriteOptions {
     /// symlink fixture, not a general GNU compatibility guarantee. It has no
     /// effect on non-Unix platforms, non-regular files, or no-op truncation.
     pub preserve_symlink_target_mode: bool,
-    /// Whether full writes emit stored timestamp bytes (default: `false`).
+    /// Whether full writes emit stored timestamp bytes: `None` (the default)
+    /// follows [`History::write_timestamps`], while `Some(true)`/`Some(false)`
+    /// override it for this call.
     ///
     /// When enabled, stored timestamp bytes including any NUL suffix are
     /// re-emitted verbatim; unstamped entries stay bare. Stored stamps re-emit
@@ -405,7 +409,7 @@ pub struct HistoryWriteOptions {
     /// stamps. Entries gain their timestamps at [`History::push`] creation
     /// time, never at write time. Truncation does not write entries and ignores
     /// this field.
-    pub write_timestamps: bool,
+    pub write_timestamps: Option<bool>,
 }
 
 impl Default for HistoryWriteOptions {
@@ -414,7 +418,7 @@ impl Default for HistoryWriteOptions {
             temporary_file_attempts: NonZeroUsize::new(100).unwrap(),
             maximum_symlink_hops: NonZeroUsize::new(40).unwrap(),
             preserve_symlink_target_mode: false,
-            write_timestamps: false,
+            write_timestamps: None,
         }
     }
 }
@@ -1489,31 +1493,42 @@ impl History {
         self.multiline_entries = value;
     }
 
-    /// Pinned GNU `history_write_timestamps` value for default reads/loads.
+    /// Pinned GNU `history_write_timestamps` value.
     ///
     /// Starts at `false` for a fresh history. Only
-    /// [`Self::set_write_timestamps`] changes it; explicit-options reads use
+    /// [`Self::set_write_timestamps`] changes it. It is the shared timestamp
+    /// policy for default (no-options) reads and loads and for plain writes
+    /// and appends: [`HistoryWriteOptions::write_timestamps`] and
+    /// [`HistoryAppendOptions::write_timestamps`] default to `None`, which
+    /// follows this value, while `Some(true)`/`Some(false)` override it for
+    /// one call. Explicit-options reads use
     /// [`HistoryReadOptions::write_timestamps`] unchanged and ignore this
-    /// value. When `true`, the next default (no-options) full, range, or
+    /// value.
+    ///
+    /// For reads, when `true`, the next default full, range, or
     /// capped read/load increments [`Self::multiline_entries`] by one before
     /// grouping if the file's first physical line is a marker-plus-digits
     /// record for the stored [`Self::comment_char`] recognizer, matching the
     /// pinned GNU 8.3-p6 `history_write_timestamps = 1` transition. When
     /// `false`, default reads never flip and a fresh default load stays
     /// [`HistoryMultiline::PerLine`], matching `history_write_timestamps = 0`.
-    /// This never affects file writing; timestamped writes keep their
-    /// existing explicit `write_timestamps` bool parameters and options, and
-    /// emit only stored records (never write-time records) when enabled.
+    ///
+    /// For writes and appends, `true` emits stored timestamp records
+    /// verbatim (unstamped entries stay bare) and `false` strips them.
+    /// Stamping still happens at [`Self::push`] creation time, never at write
+    /// time.
     pub fn write_timestamps(&self) -> bool {
         self.write_timestamps
     }
 
-    /// Set the pinned GNU `history_write_timestamps` value for default reads.
+    /// Set the pinned GNU `history_write_timestamps` value.
     ///
     /// This mirrors assigning GNU's process-global variable. It does not
     /// reparse or regroup resident entries; it gates whether the next default
-    /// read or load may increment [`Self::multiline_entries`]. Explicit-options
-    /// reads keep using [`HistoryReadOptions::write_timestamps`] instead.
+    /// read or load may increment [`Self::multiline_entries`] and whether
+    /// plain writes and appends emit stored timestamps. Explicit-options reads
+    /// keep using [`HistoryReadOptions::write_timestamps`], and explicit
+    /// `Some` write/append options override this value.
     pub fn set_write_timestamps(&mut self, value: bool) {
         self.write_timestamps = value;
     }

@@ -404,22 +404,14 @@ impl History {
             // the effective retained limit (call cap intersect stifle), while
             // `max_entries` stays the call cap for omit accounting and the
             // final trim.
-            let (records, total, _, first_full_unmarked) = read_history_joined(
+            self.load_joined_suffix_capped(
                 file,
-                Some(limit),
+                limit,
                 options.nul_policy,
                 options.timestamp_marker,
+                max_entries,
             )?;
-            let leading_unmarked = first_full_unmarked && total <= limit;
-            let initial_len = self.entries.len();
-            let full_merge = first_full_unmarked && initial_len > 0 && total > 0;
-            let suffix_merge = leading_unmarked && initial_len > 0 && !records.is_empty();
-            let total_new = total.saturating_sub(usize::from(full_merge));
-            let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
-            self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
-            self.import_joined_records(records, leading_unmarked, max_entries);
             self.multiline_entries = ml_after;
-            self.file_loaded_len = self.entries.len();
             return Ok(());
         }
         // Uncapped explicit Joined loads stream grouping without retaining

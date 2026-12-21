@@ -1254,7 +1254,7 @@ impl LineBuffer {
 
     /// Vi forward word.
     pub fn vi_forward_word(&mut self, break_chars: Option<&str>) -> bool {
-        self.vi_word_motion_by(vi_word_matcher(break_chars), true)
+        self.vi_word_motion_by(vi_word_matcher(break_chars))
     }
 
     /// Vi change-word motion (lowercase `cw`, with a numeric argument).
@@ -1435,7 +1435,7 @@ impl LineBuffer {
         Some(ch)
     }
 
-    fn vi_word_motion_by<F>(&mut self, is_word: F, skip_whitespace: bool) -> bool
+    fn vi_word_motion_by<F>(&mut self, is_word: F) -> bool
     where
         F: Fn(char) -> bool + Copy,
     {
@@ -1471,13 +1471,11 @@ impl LineBuffer {
                 None => return false,
             }
         }
-        if skip_whitespace {
-            while let Some(ch) = self.vi_word_base_char(self.point) {
-                if !ch.is_whitespace() {
-                    break;
-                }
-                self.point = self.next_char_boundary(self.point);
+        while let Some(ch) = self.vi_word_base_char(self.point) {
+            if !ch.is_whitespace() {
+                break;
             }
+            self.point = self.next_char_boundary(self.point);
         }
         self.point != start
     }

@@ -988,39 +988,60 @@ impl sealed::Sealed for CommandEditor<'_> {
     }
 }
 
-impl<'a> HookAccess<'a> for CommandEditor<'a> {
-    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
+impl<'a> CommandEditor<'a> {
+    fn runtime(&self) -> &ActiveReadConfiguration<'a> {
         &self.runtime
     }
 
-    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+    fn runtime_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
         &mut self.runtime
     }
-
-    fn bind_api(&mut self) -> BindApi<'_> {
-        self.runtime.bind_api()
-    }
-
-    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
-        self.runtime.bind_api_for_keymap(map)
-    }
-
-    fn variables(&self) -> &Variables {
-        self.runtime.variables()
-    }
-
-    fn variables_mut(&mut self) -> &mut Variables {
-        self.runtime.variables_mut()
-    }
-
-    fn history(&self) -> &dyn HistoryBackend {
-        self.runtime.history()
-    }
-
-    fn application_name(&self) -> &str {
-        self.runtime.application_name()
-    }
 }
+
+/// Write the coincident accessors once; each editor supplies only how to reach
+/// its runtime configuration, including any staging bookkeeping.
+macro_rules! impl_hook_access {
+    ($editor:ident) => {
+        impl<'a> HookAccess<'a> for $editor<'a> {
+            fn configuration(&self) -> &ActiveReadConfiguration<'a> {
+                self.runtime()
+            }
+
+            fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
+                self.runtime_mut()
+            }
+
+            fn bind_api(&mut self) -> BindApi<'_> {
+                self.runtime_mut().bind_api()
+            }
+
+            fn bind_api_for_keymap(
+                &mut self,
+                map: &KeyMapName,
+            ) -> Result<BindApi<'_>, KeyMapError> {
+                self.runtime_mut().bind_api_for_keymap(map)
+            }
+
+            fn variables(&self) -> &Variables {
+                self.runtime().variables()
+            }
+
+            fn variables_mut(&mut self) -> &mut Variables {
+                self.runtime_mut().variables_mut()
+            }
+
+            fn history(&self) -> &dyn HistoryBackend {
+                self.runtime().history()
+            }
+
+            fn application_name(&self) -> &str {
+                self.runtime().application_name()
+            }
+        }
+    };
+}
+
+impl_hook_access!(CommandEditor);
 
 impl sealed::Sealed for HookEditor<'_> {
     fn push_shared(&mut self, operation: HookOperation) {
@@ -1084,41 +1105,9 @@ impl sealed::Sealed for HookEditor<'_> {
     }
 }
 
-impl<'a> HookAccess<'a> for HookEditor<'a> {
-    fn configuration(&self) -> &ActiveReadConfiguration<'a> {
-        &self.runtime
-    }
+impl_hook_access!(HookEditor);
 
-    fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
-        self.configuration_access()
-    }
-
-    fn bind_api(&mut self) -> BindApi<'_> {
-        self.configuration_access().bind_api()
-    }
-
-    fn bind_api_for_keymap(&mut self, map: &KeyMapName) -> Result<BindApi<'_>, KeyMapError> {
-        self.configuration_access().bind_api_for_keymap(map)
-    }
-
-    fn variables(&self) -> &Variables {
-        self.runtime.variables()
-    }
-
-    fn variables_mut(&mut self) -> &mut Variables {
-        self.configuration_access().variables_mut()
-    }
-
-    fn history(&self) -> &dyn HistoryBackend {
-        self.runtime.history()
-    }
-
-    fn application_name(&self) -> &str {
-        self.runtime.application_name()
-    }
-}
-
-macro_rules! forward_hook_access {
+macro_rules! forward_sealed {
     ($editor:ident<'_>, $field:ident) => {
         impl sealed::Sealed for $editor<'_> {
             fn push_shared(&mut self, operation: HookOperation) {
@@ -1177,48 +1166,13 @@ macro_rules! forward_hook_access {
                 self.$field.saved_prompt_value()
             }
         }
-
-        impl<'a> HookAccess<'a> for $editor<'a> {
-            fn configuration(&self) -> &ActiveReadConfiguration<'a> {
-                self.$field.configuration()
-            }
-
-            fn configuration_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
-                self.$field.configuration_mut()
-            }
-
-            fn bind_api(&mut self) -> BindApi<'_> {
-                self.$field.bind_api()
-            }
-
-            fn bind_api_for_keymap(
-                &mut self,
-                map: &KeyMapName,
-            ) -> Result<BindApi<'_>, KeyMapError> {
-                self.$field.bind_api_for_keymap(map)
-            }
-
-            fn variables(&self) -> &Variables {
-                self.$field.variables()
-            }
-
-            fn variables_mut(&mut self) -> &mut Variables {
-                self.$field.variables_mut()
-            }
-
-            fn history(&self) -> &dyn HistoryBackend {
-                self.$field.history()
-            }
-
-            fn application_name(&self) -> &str {
-                self.$field.application_name()
-            }
-        }
     };
 }
 
-forward_hook_access!(StartupEditor<'_>, shared);
-forward_hook_access!(EventEditor<'_>, startup);
+forward_sealed!(StartupEditor<'_>, shared);
+forward_sealed!(EventEditor<'_>, startup);
+impl_hook_access!(StartupEditor);
+impl_hook_access!(EventEditor);
 
 #[derive(Debug, Clone)]
 pub enum DisplayOperation {
@@ -1336,24 +1290,22 @@ impl<'a> HookEditor<'a> {
         )
     }
 
-    // Preserve custom names only when configuration could change the active map.
-    fn runtime_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
-        self.original_map
-            .get_or_insert_with(|| self.runtime.keymap.current().clone());
-        &mut self.runtime
+    fn runtime(&self) -> &ActiveReadConfiguration<'a> {
+        &self.runtime
     }
 
-    /// Record resident history state, then borrow the runtime configuration.
-    /// Mutating configuration through this helper has the same history-size
-    /// and inputrc-diagnostic reconciliation as [`HookAccess::bind_api`].
-    fn configuration_access(&mut self) -> &mut ActiveReadConfiguration<'a> {
+    /// Borrow the runtime configuration for mutation, recording the resident
+    /// history state and preserving custom keymap names first.
+    fn runtime_mut(&mut self) -> &mut ActiveReadConfiguration<'a> {
         self.history_before.get_or_insert_with(|| {
             (
                 self.runtime.history.len(),
                 self.runtime.variables.history_size_limit(),
             )
         });
-        self.runtime_mut()
+        self.original_map
+            .get_or_insert_with(|| self.runtime.keymap.current().clone());
+        &mut self.runtime
     }
 
     /// Whether this hook invocation has queued an explicit draft edit.
@@ -1376,19 +1328,25 @@ pub struct StartupEditor<'a> {
     pub(crate) shared: HookEditor<'a>,
 }
 
-impl<'a> std::ops::Deref for StartupEditor<'a> {
-    type Target = HookEditor<'a>;
+macro_rules! deref_editor {
+    ($editor:ident, $field:ident, $target:ident) => {
+        impl<'a> std::ops::Deref for $editor<'a> {
+            type Target = $target<'a>;
 
-    fn deref(&self) -> &Self::Target {
-        &self.shared
-    }
+            fn deref(&self) -> &Self::Target {
+                &self.$field
+            }
+        }
+
+        impl std::ops::DerefMut for $editor<'_> {
+            fn deref_mut(&mut self) -> &mut Self::Target {
+                &mut self.$field
+            }
+        }
+    };
 }
 
-impl std::ops::DerefMut for StartupEditor<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.shared
-    }
-}
+deref_editor!(StartupEditor, shared, HookEditor);
 
 impl StartupEditor<'_> {
     /// List possible completions at the point reached by earlier operations.
@@ -1406,19 +1364,7 @@ pub struct EventEditor<'a> {
     pub(crate) accept: bool,
 }
 
-impl<'a> std::ops::Deref for EventEditor<'a> {
-    type Target = StartupEditor<'a>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.startup
-    }
-}
-
-impl std::ops::DerefMut for EventEditor<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.startup
-    }
-}
+deref_editor!(EventEditor, startup, StartupEditor);
 
 impl EventEditor<'_> {
     /// Accept after this tick’s edits and any pending completion listing,

@@ -436,14 +436,12 @@ where
                     let alias = name != original.as_slice();
                     let metadata = FilenameMetadata::Filesystem { path, kind, alias };
                     let classified_kind = if opts.mark_directories || alias {
-                        filename_stat_kind(
+                        filename_kind(
                             display_word.as_ref(),
                             &replacement,
                             Some(&metadata),
                             hooks,
                             editor,
-                            std::convert::identity,
-                            CompletionFileKind::read,
                         )
                         .unwrap_or(kind)
                     } else {
@@ -650,6 +648,24 @@ fn filename_stat_kind(
     cached_kind.or_else(|| Some(read_kind(&default_path(path)?)))
 }
 
+fn filename_kind(
+    word: &[u8],
+    replacement: &[u8],
+    metadata: Option<&FilenameMetadata>,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
+) -> Option<CompletionFileKind> {
+    filename_stat_kind(
+        word,
+        replacement,
+        metadata,
+        hooks,
+        editor,
+        std::convert::identity,
+        CompletionFileKind::read,
+    )
+}
+
 pub(super) fn filename_directory_completion(
     word: &[u8],
     replacement: &[u8],
@@ -659,16 +675,8 @@ pub(super) fn filename_directory_completion(
     mark_directories_override: Option<bool>,
     editor: &mut HookEditor,
 ) -> Option<DirectoryCompletion> {
-    filename_stat_kind(
-        word,
-        replacement,
-        metadata,
-        hooks,
-        editor,
-        std::convert::identity,
-        CompletionFileKind::read,
-    )?
-    .directory(opts, mark_directories_override)
+    filename_kind(word, replacement, metadata, hooks, editor)?
+        .directory(opts, mark_directories_override)
 }
 
 pub(super) fn filename_listing_marks_directory(
@@ -680,16 +688,8 @@ pub(super) fn filename_listing_marks_directory(
     mark_directories_override: Option<bool>,
     editor: &mut HookEditor,
 ) -> bool {
-    filename_stat_kind(
-        word,
-        replacement,
-        metadata,
-        hooks,
-        editor,
-        std::convert::identity,
-        CompletionFileKind::read,
-    )
-    .is_some_and(|kind| kind.listing_marks_directory(opts, mark_directories_override))
+    filename_kind(word, replacement, metadata, hooks, editor)
+        .is_some_and(|kind| kind.listing_marks_directory(opts, mark_directories_override))
 }
 
 pub(super) fn cached_filename_listing_marks_directory(

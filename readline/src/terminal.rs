@@ -718,6 +718,7 @@ impl TerminalIo for Terminal {
         }
     }
 
+    #[cfg(unix)]
     fn tty_special_bindings(&self) -> Vec<(u8, &'static str)> {
         tty_special_bindings()
     }
@@ -1366,11 +1367,6 @@ fn push_tty_binding(
     if value != libc::_POSIX_VDISABLE as libc::cc_t {
         bindings.push((value, command));
     }
-}
-
-#[cfg(not(unix))]
-fn tty_special_bindings() -> Vec<(u8, &'static str)> {
-    Vec::new()
 }
 
 #[cfg(all(test, unix))]

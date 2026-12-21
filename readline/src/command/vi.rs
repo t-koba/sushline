@@ -426,7 +426,9 @@ where
                     state.buffer.set_point(column);
                 });
             }
-            "vi-eWord" | "vi-end-bigword" => {
+            "vi-eWord" | "vi-end-bigword" | "vi-end-word"
+                if command != "vi-end-word" || key == b"E" =>
+            {
                 let bytewise = self.char_motion_is_bytewise();
                 self.apply_vi_motion_with_operator(state, key, true, |state| {
                     repeat(state, |state| {
@@ -439,19 +441,6 @@ where
                 });
             }
             "vi-end-word" | "vi-eword" => {
-                if command == "vi-end-word" && key == b"E" {
-                    let bytewise = self.char_motion_is_bytewise();
-                    self.apply_vi_motion_with_operator(state, key, true, |state| {
-                        repeat(state, |state| {
-                            if bytewise {
-                                state.buffer.end_bigword_bytewise();
-                            } else {
-                                state.buffer.end_bigword();
-                            }
-                        });
-                    });
-                    return Ok(EditorOutcome::Continue);
-                }
                 let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
                     return Ok(EditorOutcome::Continue);
                 };

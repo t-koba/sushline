@@ -652,6 +652,19 @@ fn repeated_match_offset(
     }
 }
 
+/// Whether a `needle`-sized window of a line equals the needle, honoring
+/// ASCII case folding. Callers slice the line to the needle's length.
+fn window_matches(window: &[u8], needle: &[u8], ignore_case: bool) -> bool {
+    if ignore_case {
+        window
+            .iter()
+            .zip(needle)
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+    } else {
+        window == needle
+    }
+}
+
 /// Find the nearest earlier match whose whole extent lies inside `line[..end]`.
 /// Scanning candidate starts once preserves overlapping matches even when
 /// locale lowercase folds a multibyte query into fewer bytes.
@@ -681,17 +694,9 @@ fn last_match_start_before(
     if query.len() > end {
         return None;
     }
-    (0..before.min(end - query.len() + 1)).rev().find(|&start| {
-        let window = &line[start..start + query.len()];
-        if ignore_case {
-            window
-                .iter()
-                .zip(query)
-                .all(|(left, right)| left.eq_ignore_ascii_case(right))
-        } else {
-            window == query
-        }
-    })
+    (0..before.min(end - query.len() + 1))
+        .rev()
+        .find(|&start| window_matches(&line[start..start + query.len()], query, ignore_case))
 }
 
 /// Compare a query with byte stepping that matches the paired U+0130 search
@@ -1003,15 +1008,7 @@ pub(crate) fn search_bytes_offset(
         .windows(needle.len())
         .enumerate()
         .filter_map(|(offset, window)| {
-            let equal = if ignore_case {
-                window
-                    .iter()
-                    .zip(needle)
-                    .all(|(left, right)| left.eq_ignore_ascii_case(right))
-            } else {
-                window == needle
-            };
-            equal.then_some(offset)
+            window_matches(window, needle, ignore_case).then_some(offset)
         });
     if from_end {
         matches.next_back()
@@ -1038,16 +1035,9 @@ pub(crate) fn search_prefix_matches(
             })
         });
     }
-    haystack.get(..needle.len()).is_some_and(|prefix| {
-        if ignore_case {
-            prefix
-                .iter()
-                .zip(needle)
-                .all(|(left, right)| left.eq_ignore_ascii_case(right))
-        } else {
-            prefix == needle
-        }
-    })
+    haystack
+        .get(..needle.len())
+        .is_some_and(|prefix| window_matches(prefix, needle, ignore_case))
 }
 
 pub(crate) fn history_search_with_locale(

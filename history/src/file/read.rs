@@ -549,14 +549,7 @@ impl History {
                 options.timestamp_marker,
                 gnu_edge,
             )?;
-            let leading_suffix = first_unmarked && total <= effective;
-            let initial_len = self.entries.len();
-            let full_merge = first_unmarked && initial_len > 0 && total > 0;
-            let suffix_merge = leading_suffix && initial_len > 0 && !retained.is_empty();
-            let total_new = total.saturating_sub(usize::from(full_merge));
-            let suffix_new = retained.len().saturating_sub(usize::from(suffix_merge));
-            self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
-            self.import_joined_records(retained, leading_suffix, max_entries);
+            self.import_joined_suffix(retained, total, first_unmarked, effective, max_entries);
             self.multiline_entries = ml_after;
             self.file_loaded_len = self.entries.len();
             return Ok(());
@@ -611,6 +604,29 @@ impl History {
         self.front_trims = self
             .front_trims
             .saturating_add(full_import.1.saturating_sub(suffix_import.1));
+    }
+
+    /// Import a retained Joined suffix with merge accounting: restore the
+    /// omitted counts as for the full import, and merge a leading undelimited
+    /// segment into the resident last entry only when the whole result is
+    /// retained. Only the overall first entry can be undelimited, so a
+    /// truncated suffix never merges.
+    fn import_joined_suffix(
+        &mut self,
+        records: Vec<HistoryFileRecord>,
+        total: usize,
+        first_unmarked: bool,
+        retained_limit: usize,
+        max_entries: Option<usize>,
+    ) {
+        let leading_merge = first_unmarked && total <= retained_limit;
+        let initial_len = self.entries.len();
+        let full_merge = first_unmarked && initial_len > 0 && total > 0;
+        let suffix_merge = leading_merge && initial_len > 0 && !records.is_empty();
+        let total_new = total.saturating_sub(usize::from(full_merge));
+        let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
+        self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
+        self.import_joined_records(records, leading_merge, max_entries);
     }
 
     /// Import Joined records, appending a leading unmarked continuation to the
@@ -691,16 +707,7 @@ impl History {
     ) -> io::Result<()> {
         let (records, total, _, first_full_unmarked) =
             read_history_joined(file, Some(limit), nul_policy, timestamp_marker)?;
-        // Only the overall first entry can come from the undelimited leading
-        // block, so a truncated suffix never starts with one.
-        let leading_unmarked = first_full_unmarked && total <= limit;
-        let initial_len = self.entries.len();
-        let full_merge = first_full_unmarked && initial_len > 0 && total > 0;
-        let suffix_merge = leading_unmarked && initial_len > 0 && !records.is_empty();
-        let total_new = total.saturating_sub(usize::from(full_merge));
-        let suffix_new = records.len().saturating_sub(usize::from(suffix_merge));
-        self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
-        self.import_joined_records(records, leading_unmarked, max_entries);
+        self.import_joined_suffix(records, total, first_full_unmarked, limit, max_entries);
         self.file_loaded_len = self.entries.len();
         Ok(())
     }
@@ -809,16 +816,7 @@ impl History {
                     marker,
                     gnu_edge,
                 )?;
-                // A truncated suffix never starts with the overall first
-                // undelimited entry, so it never merges.
-                let leading_suffix = first_unmarked && total <= effective;
-                let initial_len = self.entries.len();
-                let full_merge = first_unmarked && initial_len > 0 && total > 0;
-                let suffix_merge = leading_suffix && initial_len > 0 && !retained.is_empty();
-                let total_new = total.saturating_sub(usize::from(full_merge));
-                let suffix_new = retained.len().saturating_sub(usize::from(suffix_merge));
-                self.account_omitted_import(initial_len, total_new, suffix_new, max_entries);
-                self.import_joined_records(retained, leading_suffix, max_entries);
+                self.import_joined_suffix(retained, total, first_unmarked, effective, max_entries);
                 self.multiline_entries = ml_after;
                 self.file_loaded_len = self.entries.len();
                 return Ok(());

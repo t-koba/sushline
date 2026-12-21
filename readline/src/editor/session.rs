@@ -869,11 +869,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     pub fn suspend(mut self) -> Result<SuspendedReadLine<'a, T, H>, ReadlineError> {
         let mut active = self.take_active()?;
         active.cleanup.suspend()?;
-        active
-            .cleanup
-            .editor
-            .move_below_rendered_line(&mut active.state)?;
-        active.cleanup.editor.terminal.flush()?;
+        active.end_display()?;
         active.cleanup.editor.save_persistent_state(&active.state);
         let editor = &mut *active.cleanup.editor;
         let current_keymap = editor.keymap.current().clone();
@@ -1487,11 +1483,7 @@ impl<T: TerminalIo, H: HistoryBackend> Drop for ReadLineSession<'_, T, H> {
             return;
         };
         if active.cleanup.armed {
-            let _ = active
-                .cleanup
-                .editor
-                .move_below_rendered_line(&mut active.state);
-            let _ = active.cleanup.editor.terminal.flush();
+            let _ = active.end_display();
         }
     }
 }

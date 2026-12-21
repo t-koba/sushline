@@ -790,18 +790,14 @@ impl<'a> BindApi<'a> {
                 };
                 // A submap's empty sequence represents its prefix fallback.
                 // Print it last without changing storage or dispatch order.
-                let entry = (seq, line);
-                if entry.0.bytes().is_empty() {
-                    fallback = Some(entry);
+                if seq.bytes().is_empty() {
+                    fallback = Some(line);
                 } else {
-                    lines.push(entry);
+                    lines.push(line);
                 }
             }
         }
-        // Both `bind -s` and `bind -S` order keys by their underlying bytes.
-        lines.sort_by(|left, right| left.0.cmp(&right.0));
-        let mut lines = lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>();
-        lines.extend(fallback.map(|(_, line)| line));
+        lines.extend(fallback);
         lines.join("\n") + optional_newline(!lines.is_empty())
     }
 
@@ -814,12 +810,9 @@ impl<'a> BindApi<'a> {
                 } else {
                     format!("{} executes `{}`", seq.display_inputrc(), escape(command))
                 };
-                lines.push((seq.clone(), line));
+                lines.push(line);
             }
         }
-        // GNU lists keys in raw-byte order, not formatted-text order.
-        lines.sort_by(|left, right| left.0.cmp(&right.0));
-        let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
         lines.join("\n") + optional_newline(!lines.is_empty())
     }
 }

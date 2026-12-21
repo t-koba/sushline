@@ -676,6 +676,29 @@ where
         .0
     }
 
+    // Quote a completion value, keeping a trailing slash outside the quote when
+    // the caller asked for it.
+    fn quote_with_slash_after(
+        value: &[u8],
+        options: RequoteOptions,
+        quote: fn(&[u8]) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let slash_after_quote = options.slash_after_quote && value.ends_with(b"/");
+        let quoted_value = if slash_after_quote {
+            &value[..value.len() - 1]
+        } else {
+            value
+        };
+        let mut quoted = quote(quoted_value);
+        if !options.close_quote {
+            quoted.pop();
+        }
+        if slash_after_quote {
+            quoted.push(b'/');
+        }
+        quoted
+    }
+
     fn requote_completion_bytes_with_hook(
         value: &[u8],
         edit: &CompletionEdit,
@@ -775,37 +798,9 @@ where
         // Preserve Bash's backslash-LF spelling for an unexpanded `~/` path.
         let single_quote_line_feeds = !(raw_word.starts_with(b"~/") && value.starts_with(b"~/"));
         let replacement = match edit.quote {
-            Some('\'') => {
-                let slash_after_quote = options.slash_after_quote && value.ends_with(b"/");
-                let quoted_value = if slash_after_quote {
-                    &value[..value.len() - 1]
-                } else {
-                    value
-                };
-                let mut quoted = quote_single_quoted_bytes(quoted_value);
-                if !options.close_quote {
-                    quoted.pop();
-                }
-                if slash_after_quote {
-                    quoted.push(b'/');
-                }
-                quoted
-            }
+            Some('\'') => Self::quote_with_slash_after(value, options, quote_single_quoted_bytes),
             Some('"') if options.filename_candidates => {
-                let slash_after_quote = options.slash_after_quote && value.ends_with(b"/");
-                let quoted_value = if slash_after_quote {
-                    &value[..value.len() - 1]
-                } else {
-                    value
-                };
-                let mut quoted = quote_double_quoted_filename_bytes(quoted_value);
-                if !options.close_quote {
-                    quoted.pop();
-                }
-                if slash_after_quote {
-                    quoted.push(b'/');
-                }
-                quoted
+                Self::quote_with_slash_after(value, options, quote_double_quoted_filename_bytes)
             }
             Some('"') => {
                 let mut quoted = quote_double_quoted_bytes(value);

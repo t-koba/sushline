@@ -1825,11 +1825,9 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         if !editor.pending_macro_replay.is_empty() {
             let remaining = std::mem::take(&mut editor.pending_macro_replay);
             let outcome = editor.replay_macro_bytes(&mut self.state, &remaining, hooks)?;
-            if let Poll::Ready(result) = self.finish_if_done(outcome)? {
+            if let Poll::Ready(result) = self.finish_pending_outcome(outcome, now)? {
                 return Ok(ControlFlow::Break(result));
             }
-            self.cleanup.editor.render(&mut self.state)?;
-            self.reset_key_timeout(now);
         }
         loop {
             if self.deadline_due(now) {
@@ -2037,12 +2035,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             }
             TerminalEvent::Eof if state.input.command_key.is_some() => {
                 let outcome = editor.resume_application_command(state, None, hooks)?;
-                let result = self.finish_if_done(outcome)?;
-                if result.is_pending() {
-                    self.cleanup.editor.render(&mut self.state)?;
-                    self.reset_key_timeout(now);
-                }
-                return Ok(result);
+                return self.finish_pending_outcome(outcome, now);
             }
             TerminalEvent::Eof => {
                 if state.completion.display.is_some() {
@@ -2087,12 +2080,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             .pending_input
             .bytes
             .append(&mut self.state.input.key_dispatch_remainder);
-        let result = self.finish_if_done(outcome)?;
-        if result.is_pending() {
-            self.cleanup.editor.render(&mut self.state)?;
-            self.reset_key_timeout(now);
-        }
-        Ok(result)
+        self.finish_pending_outcome(outcome, now)
     }
 
     fn finish_if_done(
@@ -2116,6 +2104,21 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 .finish_outcome(&mut self.state, outcome)
                 .map(Poll::Ready),
         }
+    }
+
+    /// Finish an outcome; when the read continues, redraw and rearm the key
+    /// timeout from now.
+    fn finish_pending_outcome(
+        &mut self,
+        outcome: EditorOutcome,
+        now: &mut impl FnMut() -> Instant,
+    ) -> Result<Poll<ReadlineResult>, ReadlineError> {
+        let result = self.finish_if_done(outcome)?;
+        if result.is_pending() {
+            self.cleanup.editor.render(&mut self.state)?;
+            self.reset_key_timeout(now);
+        }
+        Ok(result)
     }
 
     fn accept_line(&mut self) -> Result<ReadlineResult, ReadlineError> {

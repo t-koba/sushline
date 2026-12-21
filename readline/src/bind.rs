@@ -492,11 +492,9 @@ impl<'a> BindApi<'a> {
         let mut output = String::new();
         for name in names {
             let lookup_name = self.canonical_function_name(name);
-            let mut sequences = self
+            let sequences = self
                 .keymap
                 .bindings_for_command_name_in_map(&self.target_map, &lookup_name);
-            sequences.sort();
-            sequences.dedup();
             if sequences.is_empty() {
                 output.push_str(&format!("# {name} (not bound)\n"));
             } else {
@@ -588,11 +586,9 @@ impl<'a> BindApi<'a> {
                 message: format!("`{function}': unknown function name"),
             });
         }
-        let mut sequences = self
+        let sequences = self
             .keymap
             .bindings_for_command_name_in_map(&self.target_map, &canonical);
-        sequences.sort();
-        sequences.dedup();
         Ok(sequences)
     }
 
@@ -687,11 +683,9 @@ impl<'a> BindApi<'a> {
     fn print_reusable_keymap(&self) -> String {
         let mut lines = Vec::new();
         for command in bind_function_names(self.vi_registers_enabled()) {
-            let mut sequences = self
+            let sequences = self
                 .keymap
                 .bindings_for_command_name_in_map(&self.target_map, command);
-            sequences.sort();
-            sequences.dedup();
             let bindings: Vec<String> = sequences.iter().map(|seq| seq.display_inputrc()).collect();
             if bindings.is_empty() {
                 lines.push(format!("# {command} (not bound)"));
@@ -733,11 +727,9 @@ impl<'a> BindApi<'a> {
         if !is_bindable_function_name_with_registers(&canonical, self.vi_registers_enabled()) {
             return None;
         }
-        let mut sequences = self
+        let sequences = self
             .keymap
             .bindings_for_command_name_in_map(&self.target_map, &canonical);
-        sequences.sort();
-        sequences.dedup();
         let bound = !sequences.is_empty();
         let line = format_function_binding_line(name, &sequences, FunctionLineKind::Query) + "\n";
         Some((line, bound))
@@ -752,11 +744,9 @@ impl<'a> BindApi<'a> {
 
     fn function_binding_line(&self, command: &str, kind: FunctionLineKind) -> String {
         let lookup_name = self.canonical_function_name(command);
-        let mut sequences = self
+        let sequences = self
             .keymap
             .bindings_for_command_name_in_map(&self.target_map, &lookup_name);
-        sequences.sort();
-        sequences.dedup();
         format_function_binding_line(command, &sequences, kind)
     }
 

@@ -652,23 +652,15 @@ pub fn parse_binding_line_in_map(
 
     // GNU diagnoses an unterminated macro before binding anything (even
     // before the equivalency no-op and the empty-keyseq no-op).
-    if value_str.starts_with(['"', '\'']) && quoted_value_end(value_str.as_bytes()).is_none() {
-        return Err(format!("`{value_str}': missing closing quote for macro"));
-    }
-    if seq.bytes().is_empty() {
-        return Ok(());
-    }
-
     if let Some(quote) = value_str
         .as_bytes()
         .first()
         .copied()
         .filter(|q| *q == b'"' || *q == b'\'')
     {
-        let Some(end) = quoted_value_end(value_str.as_bytes()) else {
-            return Err(format!("`{value_str}': missing closing quote for macro"));
-        };
-        if equiv {
+        let end = quoted_value_end(value_str.as_bytes())
+            .ok_or_else(|| format!("`{value_str}': missing closing quote for macro"))?;
+        if seq.bytes().is_empty() || equiv {
             return Ok(());
         }
         let token_end = value_str[end..]
@@ -701,8 +693,11 @@ pub fn parse_binding_line_in_map(
         } {
             macro_bytes.extend_from_slice(b"\"\r");
         }
-        let _ = end;
         keymap.bind_user(map, seq, KeyBinding::Macro(macro_bytes));
+        return Ok(());
+    }
+
+    if seq.bytes().is_empty() {
         return Ok(());
     }
 

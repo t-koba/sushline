@@ -910,6 +910,46 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    struct SilentTerminal;
+
+    #[cfg(unix)]
+    impl crate::terminal::TerminalIo for SilentTerminal {
+        fn enter_raw_mode(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn restore_mode(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn read_event(
+            &mut self,
+            _timeout: Option<std::time::Duration>,
+        ) -> std::io::Result<crate::terminal::TerminalEvent> {
+            Ok(crate::terminal::TerminalEvent::Timeout)
+        }
+        fn write(&mut self, _text: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn size(&self) -> std::io::Result<crate::terminal::TerminalSize> {
+            Ok(crate::terminal::TerminalSize {
+                columns: 80,
+                rows: 24,
+            })
+        }
+        fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clear_after_cursor(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     use super::{
         completion_columns, dedup_completion_response, merge_completion_options,
         response_common_prefix_bytes,
@@ -1010,47 +1050,9 @@ mod tests {
         use crate::editor::Editor;
         use crate::prompt::Prompt;
         use crate::state::EditorState;
-        use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
         use history::History;
 
-        struct DiscardTerminal;
-        impl TerminalIo for DiscardTerminal {
-            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn restore_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn read_event(
-                &mut self,
-                _timeout: Option<std::time::Duration>,
-            ) -> std::io::Result<TerminalEvent> {
-                Ok(TerminalEvent::Timeout)
-            }
-            fn write(&mut self, _text: &str) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn size(&self) -> std::io::Result<TerminalSize> {
-                Ok(TerminalSize {
-                    columns: 80,
-                    rows: 24,
-                })
-            }
-            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let mut line = Editor::new(Config::default(), DiscardTerminal, History::new());
+        let mut line = Editor::new(Config::default(), SilentTerminal, History::new());
         line.load_inputrc_str("set colored-stats on").unwrap();
         let response = CompletionResponse {
             candidates,
@@ -1118,43 +1120,6 @@ mod tests {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
 
-        struct ProbeTerminal;
-        impl crate::terminal::TerminalIo for ProbeTerminal {
-            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn restore_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn read_event(
-                &mut self,
-                _timeout: Option<std::time::Duration>,
-            ) -> std::io::Result<crate::terminal::TerminalEvent> {
-                Ok(crate::terminal::TerminalEvent::Timeout)
-            }
-            fn write(&mut self, _text: &str) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn size(&self) -> std::io::Result<crate::terminal::TerminalSize> {
-                Ok(crate::terminal::TerminalSize {
-                    columns: 80,
-                    rows: 24,
-                })
-            }
-            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(OsString::from_vec(b"match-a".to_vec())),
@@ -1162,7 +1127,7 @@ mod tests {
         )
         .unwrap();
         let word = format!("{}/match-", dir.path().display());
-        let line = Editor::new(Config::default(), ProbeTerminal, History::new());
+        let line = Editor::new(Config::default(), SilentTerminal, History::new());
         let response = complete_filenames_bytes(
             word.as_bytes(),
             &FilenameOptions::from_variables(&line.variables),
@@ -1200,43 +1165,6 @@ mod tests {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
 
-        struct ProbeTerminal;
-        impl crate::terminal::TerminalIo for ProbeTerminal {
-            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn restore_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn read_event(
-                &mut self,
-                _timeout: Option<std::time::Duration>,
-            ) -> std::io::Result<crate::terminal::TerminalEvent> {
-                Ok(crate::terminal::TerminalEvent::Timeout)
-            }
-            fn write(&mut self, _text: &str) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn size(&self) -> std::io::Result<crate::terminal::TerminalSize> {
-                Ok(crate::terminal::TerminalSize {
-                    columns: 80,
-                    rows: 24,
-                })
-            }
-            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(OsString::from_vec(b"match-\xff".to_vec())),
@@ -1244,7 +1172,7 @@ mod tests {
         )
         .unwrap();
         let word = format!("{}/match-", dir.path().display());
-        let line = Editor::new(Config::default(), ProbeTerminal, History::new());
+        let line = Editor::new(Config::default(), SilentTerminal, History::new());
         let response = complete_filenames_bytes(
             word.as_bytes(),
             &FilenameOptions::from_variables(&line.variables),
@@ -1279,47 +1207,9 @@ mod tests {
         use crate::editor::Editor;
         use crate::prompt::Prompt;
         use crate::state::EditorState;
-        use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
         use history::History;
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
-
-        struct DiscardTerminal;
-        impl TerminalIo for DiscardTerminal {
-            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn restore_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn read_event(
-                &mut self,
-                _timeout: Option<std::time::Duration>,
-            ) -> std::io::Result<TerminalEvent> {
-                Ok(TerminalEvent::Timeout)
-            }
-            fn write(&mut self, _text: &str) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn size(&self) -> std::io::Result<TerminalSize> {
-                Ok(TerminalSize {
-                    columns: 80,
-                    rows: 24,
-                })
-            }
-            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
 
         let dir = tempfile::tempdir().unwrap();
         for name in [
@@ -1330,7 +1220,7 @@ mod tests {
             std::fs::write(dir.path().join(OsString::from_vec(name.to_vec())), b"").unwrap();
         }
         let word = format!("{}/match-", dir.path().display());
-        let mut line = Editor::new(Config::default(), DiscardTerminal, History::new());
+        let mut line = Editor::new(Config::default(), SilentTerminal, History::new());
         line.load_inputrc_str("set colored-stats on").unwrap();
         let response = complete_filenames_bytes(
             word.as_bytes(),
@@ -1395,45 +1285,7 @@ mod tests {
         use crate::editor::Editor;
         use crate::prompt::Prompt;
         use crate::state::EditorState;
-        use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize};
         use history::History;
-
-        struct ListingTerminal;
-        impl TerminalIo for ListingTerminal {
-            fn enter_raw_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn restore_mode(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn read_event(
-                &mut self,
-                _timeout: Option<std::time::Duration>,
-            ) -> std::io::Result<TerminalEvent> {
-                Ok(TerminalEvent::Timeout)
-            }
-            fn write(&mut self, _text: &str) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn write_bytes(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn size(&self) -> std::io::Result<TerminalSize> {
-                Ok(TerminalSize {
-                    columns: 80,
-                    rows: 24,
-                })
-            }
-            fn move_to_column(&mut self, _column: u16) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn clear_after_cursor(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
 
         // Host-PTY probe17 matrix: GNU lists a filesystem symlink to a
         // directory as `name@` once visible-stats applies, in every LS_COLORS
@@ -1444,7 +1296,7 @@ mod tests {
         std::os::unix::fs::symlink("realdir", dir.path().join("match-link")).unwrap();
         let word = format!("{}/match-", dir.path().display());
 
-        let completed = Editor::new(Config::default(), ListingTerminal, History::new());
+        let completed = Editor::new(Config::default(), SilentTerminal, History::new());
         let response = complete_filenames_bytes(
             word.as_bytes(),
             &FilenameOptions::from_variables(&completed.variables),
@@ -1453,7 +1305,7 @@ mod tests {
         assert_eq!(response.candidates.len(), 2);
 
         let list = |inputrc: &str, ls_colors: &str, response: &CompletionResponse| {
-            let mut line = Editor::new(Config::default(), ListingTerminal, History::new());
+            let mut line = Editor::new(Config::default(), SilentTerminal, History::new());
             line.load_inputrc_str(inputrc).unwrap();
             let mut state = EditorState::new(Prompt::new(""), None);
             let result = line.completion_display_items_with_ls_colors(

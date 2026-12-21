@@ -150,18 +150,19 @@ impl Variables {
 
     fn with_terminal_defaults(config: &Config, terminal: &DefaultCapabilities) -> Self {
         let strings = default_variable_strings(config, terminal);
-        let mut bytes = strings
+        let bytes = strings
             .iter()
             .map(|(key, value)| (key.clone(), value.as_bytes().to_vec()))
             .collect::<BTreeMap<_, _>>();
+        let mut variables = Self::from_maps(strings, bytes);
         if let Some((region_start, region_end)) = &terminal.active_region_colors {
-            bytes.insert(
+            variables.insert_bytes(
                 "active-region-start-color".to_string(),
                 region_start.clone(),
             );
-            bytes.insert("active-region-end-color".to_string(), region_end.clone());
+            variables.insert_bytes("active-region-end-color".to_string(), region_end.clone());
         }
-        Self::from_maps(strings, bytes)
+        variables
     }
 
     fn from_maps(strings: BTreeMap<String, String>, bytes: BTreeMap<String, Vec<u8>>) -> Self {
@@ -394,16 +395,6 @@ fn default_variable_strings(
     let mut variables = BTreeMap::new();
     let locale_meta = locale_uses_meta();
     variables.insert("bind-tty-special-chars".to_string(), "on".to_string());
-    if let Some((active_start, active_end)) = &terminal.active_region_colors {
-        variables.insert(
-            "active-region-start-color".to_string(),
-            String::from_utf8_lossy(active_start).into_owned(),
-        );
-        variables.insert(
-            "active-region-end-color".to_string(),
-            String::from_utf8_lossy(active_end).into_owned(),
-        );
-    }
     variables.insert("blink-matching-paren".to_string(), "off".to_string());
     variables.insert("byte-oriented".to_string(), "off".to_string());
     variables.insert("colored-completion-prefix".to_string(), "off".to_string());

@@ -1619,18 +1619,9 @@ fn rfind_case_insensitive_candidates(
     needle: &[u8],
     positions: impl Iterator<Item = usize>,
 ) -> Option<usize> {
-    const MAX_FAILED_CANDIDATES: usize = 4;
-
-    let mut failed_candidates = 0;
     for pos in positions {
         if bytes_equal(&haystack[pos..pos + needle.len()], needle, true) {
             return Some(pos);
-        }
-        failed_candidates += 1;
-        if failed_candidates > MAX_FAILED_CANDIDATES {
-            return haystack
-                .windows(needle.len())
-                .rposition(|window| bytes_equal(window, needle, true));
         }
     }
     None

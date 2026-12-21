@@ -551,10 +551,6 @@ where
         let mut combined = std::mem::take(&mut state.paste.bracketed_paste_pending);
         let pending_len = combined.len();
         combined.extend_from_slice(input.as_slice());
-        let start = *state
-            .paste
-            .bracketed_paste_start
-            .get_or_insert_with(|| state.buffer.point());
         let Some(end_pos) = combined
             .windows(BRACKETED_PASTE_END_SEQUENCE.len())
             .position(|window| window == BRACKETED_PASTE_END_SEQUENCE)
@@ -571,10 +567,7 @@ where
         if !payload.is_empty() {
             self.insert_literal(state, &payload, false);
         }
-        state.mark = Some(start);
-        state.paste.bracketed_paste = false;
-        state.paste.bracketed_paste_start = None;
-        state.paste.bracketed_paste_pending.clear();
+        self.finish_bracketed_paste(state);
         if consumed < input.as_slice().len() {
             return self.handle_key_bytes(state, input.suffix(consumed), hooks);
         }

@@ -163,10 +163,15 @@ pub(super) fn is_word_char(ch: char) -> bool {
         && !in_scalar_ranges(ch as u32, GLIBC_NON_WORD_RUST_WORD)
 }
 
-/// GNU's Emacs word class omits `_` in both UTF-8 and C locales, unlike the
-/// vi word class used by vi motions.
-fn emacs_ascii_word_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric()
+/// GNU's Emacs word class: the Unicode class in a UTF-8 locale, ASCII
+/// alphanumerics in a C locale or byte-oriented mode. `_` is a word character
+/// in neither, unlike the vi class.
+fn emacs_word_char(ch: char, unicode: bool) -> bool {
+    if unicode {
+        is_word_char(ch)
+    } else {
+        ch.is_ascii_alphanumeric()
+    }
 }
 
 pub(super) fn private_byte_char(byte: u8) -> char {
@@ -190,15 +195,8 @@ fn ascii_word_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
 }
 
-/// GNU's emacs word commands use the Unicode class in a UTF-8 locale, but
-/// classify raw non-ASCII bytes as punctuation in a C locale or byte-oriented
-/// mode. A caller-supplied break class keeps its own character test.
 fn word_matcher(break_chars: Option<&str>, unicode: bool) -> impl Fn(char) -> bool + Copy + '_ {
-    move |ch| match break_chars {
-        Some(break_chars) => is_word_char_with_breaks(ch, break_chars),
-        None if unicode => is_word_char(ch),
-        None => emacs_ascii_word_char(ch),
-    }
+    word_class_matcher(break_chars, move |ch| emacs_word_char(ch, unicode))
 }
 
 /// GNU word case commands use the declared host's one-to-one wide-character
@@ -313,17 +311,8 @@ const GLIBC_UNCASED_RUST_CASED: &[(u32, u32)] = &[
 ];
 
 fn in_scalar_ranges(value: u32, ranges: &[(u32, u32)]) -> bool {
-    ranges
-        .binary_search_by(|&(start, end)| {
-            if value < start {
-                std::cmp::Ordering::Greater
-            } else if value > end {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
+    let after = ranges.partition_point(|&(start, _)| start <= value);
+    after > 0 && value <= ranges[after - 1].1
 }
 
 fn gnu_cased(ch: char) -> bool {
@@ -340,13 +329,35 @@ fn gnu_cased(ch: char) -> bool {
         || ch.to_lowercase().ne(std::iter::once(ch))
 }
 
+/// vi word class: 0 whitespace, 1 word character, 2 punctuation.
+fn vi_class<F>(ch: char, is_word: &F) -> u8
+where
+    F: Fn(char) -> bool,
+{
+    if ch.is_whitespace() {
+        0
+    } else if is_word(ch) {
+        1
+    } else {
+        2
+    }
+}
+
 /// GNU's vi word commands classify only ASCII letters, digits and underscore
-/// as word characters in a UTF-8 locale; emacs word commands keep the Unicode
-/// class there, so vi motions need their own matcher.
+/// as word characters in a UTF-8 locale, so vi motions need their own class.
 fn vi_word_matcher(break_chars: Option<&str>) -> impl Fn(char) -> bool + Copy + '_ {
+    word_class_matcher(break_chars, ascii_word_char)
+}
+
+/// A caller-supplied break class keeps its own character test; otherwise the
+/// mode's word class decides.
+fn word_class_matcher(
+    break_chars: Option<&str>,
+    class: impl Fn(char) -> bool + Copy + 'static,
+) -> impl Fn(char) -> bool + Copy + '_ {
     move |ch| match break_chars {
         Some(break_chars) => is_word_char_with_breaks(ch, break_chars),
-        None => ascii_word_char(ch),
+        None => class(ch),
     }
 }
 
@@ -372,6 +383,20 @@ pub(super) fn is_command_word_separator(ch: char) -> bool {
 
 fn is_command_word_separator_byte(byte: u8) -> bool {
     byte.is_ascii_whitespace() || matches!(byte, b'|' | b'&' | b';' | b'<' | b'>' | b'(' | b')')
+}
+
+fn skip_command_word_separators(bytes: &[u8], mut idx: usize) -> usize {
+    while idx < bytes.len() && is_command_word_separator_byte(bytes[idx]) {
+        idx += 1;
+    }
+    idx
+}
+
+fn skip_command_word_separators_back(bytes: &[u8], mut idx: usize) -> usize {
+    while idx > 0 && is_command_word_separator_byte(bytes[idx - 1]) {
+        idx -= 1;
+    }
+    idx
 }
 
 // Completion bounds use raw bytes and share the same scanner for ordinary words
@@ -511,17 +536,10 @@ impl<'a> WordBeforePointScan<'a> {
 
 pub(super) fn command_word_end(bytes: &[u8], mut idx: usize) -> usize {
     let mut quote = None;
-    let mut escaped = false;
     while idx < bytes.len() {
         let byte = bytes[idx];
-        if escaped {
-            escaped = false;
-            idx += 1;
-            continue;
-        }
         if byte == b'\\' {
-            escaped = true;
-            idx += 1;
+            idx = (idx + 2).min(bytes.len());
             continue;
         }
         if let Some(q) = quote {
@@ -575,16 +593,9 @@ fn shell_command_group_end(bytes: &[u8], idx: usize) -> Option<usize> {
 fn paired_command_group_end(bytes: &[u8], mut cursor: usize, open: u8, close: u8) -> Option<usize> {
     let mut depth = 1usize;
     let mut quote = None;
-    let mut escape = false;
     while let Some(byte) = bytes.get(cursor).copied() {
-        if escape {
-            escape = false;
-            cursor += 1;
-            continue;
-        }
         if byte == b'\\' && quote != Some(b'\'') {
-            escape = true;
-            cursor += 1;
+            cursor += 2;
             continue;
         }
         if let Some(active) = quote {
@@ -613,37 +624,22 @@ fn paired_command_group_end(bytes: &[u8], mut cursor: usize, open: u8, close: u8
 }
 
 fn backtick_command_group_end(bytes: &[u8], idx: usize) -> usize {
-    let mut escape = false;
     let mut cursor = idx + 1;
-    while let Some(byte) = bytes.get(cursor).copied() {
-        if escape {
-            escape = false;
-            cursor += 1;
-            continue;
-        }
-        if byte == b'\\' {
-            escape = true;
-            cursor += 1;
-            continue;
-        }
-        cursor += 1;
-        if byte == b'`' {
-            break;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'\\' => cursor += 2,
+            b'`' => return cursor + 1,
+            _ => cursor += 1,
         }
     }
-    cursor
+    bytes.len()
 }
 
 pub(super) fn command_word_start(bytes: &[u8], end: usize) -> usize {
     let mut idx = 0;
     let mut last_start = 0;
     while idx < end {
-        while idx < end {
-            if !is_command_word_separator_byte(bytes[idx]) {
-                break;
-            }
-            idx += 1;
-        }
+        idx = skip_command_word_separators(&bytes[..end], idx);
         if idx >= end {
             break;
         }
@@ -655,6 +651,11 @@ pub(super) fn command_word_start(bytes: &[u8], end: usize) -> usize {
         idx = next;
     }
     last_start
+}
+
+/// vi word marks and the zero-width joiner extend the base before them.
+fn is_vi_word_extension(ch: char) -> bool {
+    is_vi_word_mark(ch) || ch == '\u{200d}'
 }
 
 fn is_vi_word_mark(ch: char) -> bool {
@@ -686,7 +687,93 @@ fn is_vi_word_mark(ch: char) -> bool {
 
 pub(super) const DEFAULT_COMPLETION_BREAK_CHARS: &[u8] = b" \t\n'\"`$|&;<>(){}";
 
+/// Repeat `find` from an advancing index. A short count still reports the last
+/// match reached.
+fn find_nth_forward(
+    count: usize,
+    mut from: usize,
+    mut find: impl FnMut(usize) -> Option<usize>,
+    mut next: impl FnMut(usize) -> usize,
+) -> (Option<usize>, bool) {
+    let mut found = None;
+    for _ in 0..count {
+        let Some(idx) = find(from) else {
+            return (found, false);
+        };
+        found = Some(idx);
+        from = next(idx);
+    }
+    (found, true)
+}
+
+/// Repeat `find` from a retreating limit. `before` returns the next limit, or
+/// `None` at index 0, which completes the search only when the count is reached.
+fn find_nth_backward(
+    count: usize,
+    mut limit: usize,
+    mut find: impl FnMut(usize) -> Option<usize>,
+    before: impl Fn(usize) -> Option<usize>,
+) -> (Option<usize>, bool) {
+    let mut found = None;
+    for taken in 1..=count {
+        let Some(idx) = find(limit) else {
+            return (found, false);
+        };
+        found = Some(idx);
+        match before(idx) {
+            Some(next) => limit = next,
+            None => return (found, taken == count),
+        }
+    }
+    (found, true)
+}
+
 impl LineBuffer {
+    /// Advance from `from` over characters matching `pred`, returning where
+    /// the run ends.
+    fn skip_chars(&self, from: usize, pred: impl Fn(char) -> bool) -> usize {
+        let mut idx = from;
+        while let Some(ch) = self.char_at(idx) {
+            if !pred(ch) {
+                break;
+            }
+            idx = self.next_char_boundary(idx);
+        }
+        idx
+    }
+
+    /// Retreat from `from` over characters matching `pred`, returning where
+    /// the run starts.
+    fn skip_chars_back(&self, from: usize, pred: impl Fn(char) -> bool) -> usize {
+        let mut idx = from;
+        while let Some((prev, ch)) = self.prev_char(idx) {
+            if !pred(ch) {
+                break;
+            }
+            idx = prev;
+        }
+        idx
+    }
+
+    /// End of the word run at `from`, extending forward past word characters.
+    fn word_run_end(&self, from: usize, is_word: impl Fn(char) -> bool + Copy) -> usize {
+        if self.char_at(from).is_some_and(is_word) {
+            self.skip_chars(from, is_word)
+        } else {
+            from
+        }
+    }
+
+    /// Start of the word run at `from`: the run start inside a word, or the
+    /// first non-whitespace character after it.
+    fn word_run_start(&self, from: usize, is_word: impl Fn(char) -> bool + Copy) -> usize {
+        if self.char_at(from).is_some_and(is_word) {
+            self.skip_chars_back(from, is_word)
+        } else {
+            self.skip_chars(from, char::is_whitespace)
+        }
+    }
+
     /// Copy backward word.
     pub fn copy_backward_word(&mut self, break_chars: Option<&str>, unicode: bool) -> Vec<u8> {
         self.copy_backward_word_by(word_matcher(break_chars, unicode))
@@ -703,16 +790,7 @@ impl LineBuffer {
         }
 
         let is_word = word_matcher(break_chars, unicode);
-        let point = self.point;
-        let mut end = point;
-        if self.char_at(point).is_some_and(is_word) {
-            while let Some(ch) = self.char_at(end) {
-                if !is_word(ch) {
-                    break;
-                }
-                end = self.next_char_boundary(end);
-            }
-        }
+        let end = self.word_run_end(self.point, is_word);
 
         let mut cursor = self.clone();
         for _ in 0..count {
@@ -728,15 +806,7 @@ impl LineBuffer {
         F: Fn(char) -> bool + Copy,
     {
         let point = self.point;
-        let mut end = point;
-        if self.char_at(point).is_some_and(is_word) {
-            while let Some(ch) = self.char_at(end) {
-                if !is_word(ch) {
-                    break;
-                }
-                end = self.next_char_boundary(end);
-            }
-        }
+        let end = self.word_run_end(point, is_word);
         self.backward_word_by(is_word);
         let start = self.point;
         self.point = point;
@@ -760,19 +830,7 @@ impl LineBuffer {
 
         let is_word = word_matcher(break_chars, unicode);
         let point = self.point;
-        let mut start = point;
-        if self.char_at(point).is_some_and(is_word) {
-            while let Some((prev, ch)) = self.prev_char(start) {
-                if !is_word(ch) {
-                    break;
-                }
-                start = prev;
-            }
-        } else {
-            while self.char_at(start).is_some_and(char::is_whitespace) {
-                start = self.next_char_boundary(start);
-            }
-        }
+        let start = self.word_run_start(point, is_word);
 
         let mut cursor = point;
         let mut end = point;
@@ -797,19 +855,7 @@ impl LineBuffer {
         F: Fn(char) -> bool + Copy,
     {
         let point = self.point;
-        let mut start = point;
-        if self.char_at(point).is_some_and(is_word) {
-            while let Some((prev, ch)) = self.prev_char(start) {
-                if !is_word(ch) {
-                    break;
-                }
-                start = prev;
-            }
-        } else {
-            while self.char_at(start).is_some_and(char::is_whitespace) {
-                start = self.next_char_boundary(start);
-            }
-        }
+        let start = self.word_run_start(point, is_word);
         self.forward_word_by(is_word);
         let end = self.point;
         self.point = point;
@@ -847,18 +893,8 @@ impl LineBuffer {
     /// Unix word rubout.
     pub fn unix_word_rubout(&mut self) -> Vec<u8> {
         let end = self.point;
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if !ch.is_whitespace() {
-                break;
-            }
-            self.point = prev;
-        }
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if ch.is_whitespace() {
-                break;
-            }
-            self.point = prev;
-        }
+        self.point = self.skip_chars_back(self.point, char::is_whitespace);
+        self.point = self.skip_chars_back(self.point, |ch| !ch.is_whitespace());
         self.delete_range_bytes(self.point, end)
     }
 
@@ -894,20 +930,8 @@ impl LineBuffer {
 
     /// Delete horizontal space.
     pub fn delete_horizontal_space(&mut self) {
-        let mut start = self.point;
-        while let Some((prev, ch)) = self.prev_char(start) {
-            if !is_horizontal_space(ch) {
-                break;
-            }
-            start = prev;
-        }
-        let mut end = self.point;
-        while let Some(ch) = self.char_at(end) {
-            if !is_horizontal_space(ch) {
-                break;
-            }
-            end = self.next_char_boundary(end);
-        }
+        let start = self.skip_chars_back(self.point, is_horizontal_space);
+        let end = self.skip_chars(self.point, is_horizontal_space);
         let _ = self.delete_range_bytes(start, end);
     }
 
@@ -1201,54 +1225,24 @@ impl LineBuffer {
         F: Fn(char) -> bool + Copy,
     {
         let start = self.point;
-        while let Some(ch) = self.char_at(self.point) {
-            if is_word(ch) {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
-        while let Some(ch) = self.char_at(self.point) {
-            if !is_word(ch) {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
+        self.point = self.skip_chars(self.point, |ch| !is_word(ch));
+        self.point = self.skip_chars(self.point, is_word);
         self.point != start
     }
 
     /// Forward bigword.
     pub fn forward_bigword(&mut self) -> bool {
         let start = self.point;
-        while let Some(ch) = self.char_at(self.point) {
-            if ch.is_whitespace() {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
-        while let Some(ch) = self.char_at(self.point) {
-            if !ch.is_whitespace() {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
+        self.point = self.skip_chars(self.point, |ch| !ch.is_whitespace());
+        self.point = self.skip_chars(self.point, char::is_whitespace);
         self.point != start
     }
 
     /// Forward bigword end.
     pub fn forward_bigword_end(&mut self) -> bool {
         let start = self.point;
-        while let Some(ch) = self.char_at(self.point) {
-            if !ch.is_whitespace() {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
-        while let Some(ch) = self.char_at(self.point) {
-            if ch.is_whitespace() {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
+        self.point = self.skip_chars(self.point, char::is_whitespace);
+        self.point = self.skip_chars(self.point, |ch| !ch.is_whitespace());
         self.point != start
     }
 
@@ -1265,16 +1259,7 @@ impl LineBuffer {
     /// a word on its first repetition.
     pub fn vi_change_words(&mut self, count: u32, break_chars: Option<&str>) -> bool {
         let is_word = vi_word_matcher(break_chars);
-        let class = |ch: char| {
-            if ch.is_whitespace() {
-                0u8
-            } else if is_word(ch) {
-                1
-            } else {
-                2
-            }
-        };
-        let class_at = |idx: usize| self.vi_word_base_char(idx).map(class);
+        let class_at = |idx: usize| self.word_class_at(idx, &is_word);
         let start = self.point;
         let end = self.len_chars();
         if start >= end {
@@ -1291,20 +1276,20 @@ impl LineBuffer {
         // A leading cluster counts as the first word. When only one scalar
         // follows it before whitespace, the first remaining loop iteration
         // just crosses that whitespace, so counted forms need one more step.
-        let separated_word = leading_grapheme.is_some_and(|end| class_at(end) == Some(0));
+        let separated_word = leading_grapheme.is_some_and(|end| class_at(end) == 0);
         let remaining = count.saturating_sub(u32::from(leading_grapheme.is_some()))
             + u32::from(count > 1 && separated_word);
         for _ in 0..remaining {
             if point >= end {
                 break;
             }
-            let current = class_at(point).unwrap();
+            let current = class_at(point);
             if current != 0 {
-                while class_at(point) == Some(current) {
+                while class_at(point) == current {
                     point = self.next_char_boundary(point);
                 }
             }
-            while class_at(point) == Some(0) {
+            while class_at(point) == 0 {
                 point = self.next_char_boundary(point);
             }
         }
@@ -1320,18 +1305,16 @@ impl LineBuffer {
             .prev_char(point)
             .zip(self.prev_grapheme_boundary_checked(point))
             .is_some_and(|((prev, _), grapheme_start)| {
-                grapheme_start < prev && class_at(grapheme_start) == Some(0)
+                grapheme_start < prev && class_at(grapheme_start) == 0
             });
         if !prev_is_whitespace_grapheme {
-            if point < end && class_at(point).is_some_and(|current| current != 0) {
+            if point < end && class_at(point) != 0 {
                 point = self.prev_char(point).map(|(prev, _)| prev).unwrap_or(point);
             }
-            while point > start && class_at(point) == Some(0) {
+            while point > start && class_at(point) == 0 {
                 point = self.prev_char(point).map(|(prev, _)| prev).unwrap_or(point);
             }
-            let advance = point == start
-                || (point < end.saturating_sub(1)
-                    && class_at(point).is_some_and(|current| current != 0));
+            let advance = point == start || (point < end.saturating_sub(1) && class_at(point) != 0);
             if advance {
                 point = self.next_char_boundary(point);
             }
@@ -1387,12 +1370,12 @@ impl LineBuffer {
             return None;
         }
         let (_, first) = self.decoded_char_at(0)?;
-        if !is_vi_word_mark(first) && first != '\u{200d}' {
+        if !is_vi_word_extension(first) {
             return None;
         }
         let mut at = self.next_char_boundary(0);
         while let Some((_, ch)) = self.decoded_char_at(at) {
-            if is_vi_word_mark(ch) || ch == '\u{200d}' {
+            if is_vi_word_extension(ch) {
                 at = self.next_char_boundary(at);
                 continue;
             }
@@ -1403,13 +1386,13 @@ impl LineBuffer {
 
     fn vi_word_base_char(&self, idx: usize) -> Option<char> {
         let (_, original) = self.decoded_char_at(idx)?;
-        let (_, mut ch) = self.decoded_char_at(idx)?;
+        let mut ch = original;
         if ch == '\u{200d}' {
             // A joiner follows the base before it when one exists; only a
             // leading joiner run takes its class from the character it joins.
             let mut back = idx;
             while let Some((prev, previous)) = self.decoded_prev_char(back) {
-                if !is_vi_word_mark(previous) && previous != '\u{200d}' {
+                if !is_vi_word_extension(previous) {
                     return Some(previous);
                 }
                 back = prev;
@@ -1423,7 +1406,7 @@ impl LineBuffer {
             }
         }
         let mut at = idx;
-        while is_vi_word_mark(ch) || ch == '\u{200d}' {
+        while is_vi_word_extension(ch) {
             match self.decoded_prev_char(at) {
                 Some((prev, previous)) => {
                     at = prev;
@@ -1435,49 +1418,36 @@ impl LineBuffer {
         Some(ch)
     }
 
+    /// Advance over vi base characters matching `pred`.
+    fn skip_vi_chars(&self, mut idx: usize, pred: impl Fn(char) -> bool) -> usize {
+        while let Some(ch) = self.vi_word_base_char(idx) {
+            if !pred(ch) {
+                break;
+            }
+            idx = self.next_char_boundary(idx);
+        }
+        idx
+    }
+
     fn vi_word_motion_by<F>(&mut self, is_word: F) -> bool
     where
         F: Fn(char) -> bool + Copy,
     {
         let start = self.point;
-        if let Some(end) = self.leading_grapheme_word_end() {
-            self.point = end;
-        } else {
-            match self.vi_word_base_char(self.point) {
+        let mut point = match self.leading_grapheme_word_end() {
+            Some(end) => end,
+            None => match self.vi_word_base_char(self.point) {
                 Some(ch) if ch.is_whitespace() => {
-                    while let Some(ch) = self.vi_word_base_char(self.point) {
-                        if !ch.is_whitespace() {
-                            break;
-                        }
-                        self.point = self.next_char_boundary(self.point);
-                    }
+                    self.skip_vi_chars(self.point, char::is_whitespace)
                 }
-                Some(ch) if is_word(ch) => {
-                    while let Some(ch) = self.vi_word_base_char(self.point) {
-                        if !is_word(ch) {
-                            break;
-                        }
-                        self.point = self.next_char_boundary(self.point);
-                    }
-                }
-                Some(_) => {
-                    while let Some(ch) = self.vi_word_base_char(self.point) {
-                        if ch.is_whitespace() || is_word(ch) {
-                            break;
-                        }
-                        self.point = self.next_char_boundary(self.point);
-                    }
-                }
+                Some(ch) if is_word(ch) => self.skip_vi_chars(self.point, is_word),
+                Some(_) => self.skip_vi_chars(self.point, |ch| !ch.is_whitespace() && !is_word(ch)),
                 None => return false,
-            }
-        }
-        while let Some(ch) = self.vi_word_base_char(self.point) {
-            if !ch.is_whitespace() {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
-        self.point != start
+            },
+        };
+        point = self.skip_vi_chars(point, char::is_whitespace);
+        self.point = point;
+        point != start
     }
 
     /// Vi backward word (lowercase `b`).
@@ -1557,16 +1527,13 @@ impl LineBuffer {
         self.point != start
     }
 
+    /// vi class at `idx`, or 3 past the end of the line.
     fn word_class_at<F>(&self, idx: usize, is_word: &F) -> u8
     where
         F: Fn(char) -> bool,
     {
-        match self.vi_word_base_char(idx) {
-            Some(ch) if ch.is_whitespace() => 0,
-            Some(ch) if is_word(ch) => 1,
-            Some(_) => 2,
-            None => 3,
-        }
+        self.vi_word_base_char(idx)
+            .map_or(3, |ch| vi_class(ch, is_word))
     }
 
     fn backup_word_point(&mut self) -> usize {
@@ -1591,15 +1558,7 @@ impl LineBuffer {
     where
         F: Fn(char) -> bool,
     {
-        let class = |ch: char| {
-            if ch.is_whitespace() {
-                0u8
-            } else if is_word(ch) {
-                1
-            } else {
-                2
-            }
-        };
+        let class = |ch: char| vi_class(ch, &is_word);
 
         let start = self.point;
         // The leading vi word can end in a blank. Stop on that final
@@ -1728,18 +1687,8 @@ impl LineBuffer {
     /// Backward bigword.
     pub fn backward_bigword(&mut self) -> bool {
         let start = self.point;
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if !ch.is_whitespace() {
-                break;
-            }
-            self.point = prev;
-        }
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if ch.is_whitespace() {
-                break;
-            }
-            self.point = prev;
-        }
+        self.point = self.skip_chars_back(self.point, char::is_whitespace);
+        self.point = self.skip_chars_back(self.point, |ch| !ch.is_whitespace());
         self.point != start
     }
 
@@ -1756,12 +1705,7 @@ impl LineBuffer {
         if self.char_at(self.point).is_some_and(is_word) {
             self.point = self.next_char_boundary(self.point);
         }
-        while let Some(ch) = self.char_at(self.point) {
-            if is_word(ch) {
-                break;
-            }
-            self.point = self.next_char_boundary(self.point);
-        }
+        self.point = self.skip_chars(self.point, |ch| !is_word(ch));
         while let Some((next, ch)) = self.next_char(self.point) {
             if !is_word(ch) {
                 break;
@@ -1779,31 +1723,15 @@ impl LineBuffer {
     /// Backward filename word.
     pub fn backward_filename_word(&mut self) -> bool {
         let start = self.point;
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if !is_filename_separator(ch) {
-                break;
-            }
-            self.point = prev;
-        }
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if is_filename_separator(ch) {
-                break;
-            }
-            self.point = prev;
-        }
+        self.point = self.skip_chars_back(self.point, is_filename_separator);
+        self.point = self.skip_chars_back(self.point, |ch| !is_filename_separator(ch));
         self.point != start
     }
 
     /// Forward command word.
     pub fn forward_command_word(&mut self) -> bool {
         let start = self.point;
-        let mut idx = self.point.min(self.bytes.len());
-        while idx < self.bytes.len() {
-            if !is_command_word_separator_byte(self.bytes[idx]) {
-                break;
-            }
-            idx += 1;
-        }
+        let mut idx = skip_command_word_separators(&self.bytes, self.point.min(self.bytes.len()));
         if idx < self.bytes.len() {
             idx = command_word_end(&self.bytes, idx).min(self.bytes.len());
         }
@@ -1814,13 +1742,8 @@ impl LineBuffer {
     /// Backward command word.
     pub fn backward_command_word(&mut self) -> bool {
         let start = self.point;
-        let mut idx = self.point.min(self.bytes.len());
-        while let Some((prev, ch)) = self.prev_char(idx) {
-            if !is_command_word_separator(ch) {
-                break;
-            }
-            idx = prev;
-        }
+        let mut idx =
+            self.skip_chars_back(self.point.min(self.bytes.len()), is_command_word_separator);
         if idx > 0 {
             idx = command_word_start(&self.bytes, idx).min(self.bytes.len());
         }
@@ -1884,19 +1807,17 @@ impl LineBuffer {
         count: usize,
         start: usize,
     ) -> (Option<usize>, bool) {
-        let mut from = start.min(self.bytes.len());
-        let mut found = None;
-        for _ in 0..count {
-            match self.bytes[from..].iter().position(|byte| *byte == target) {
-                Some(offset) => {
-                    let idx = from + offset;
-                    found = Some(idx);
-                    from = idx + 1;
-                }
-                None => return (found, false),
-            }
-        }
-        (found, true)
+        find_nth_forward(
+            count,
+            start.min(self.bytes.len()),
+            |from| {
+                self.bytes[from..]
+                    .iter()
+                    .position(|byte| *byte == target)
+                    .map(|offset| from + offset)
+            },
+            |idx| idx + 1,
+        )
     }
 
     /// Find the nth raw byte at or before `end`, stepping one byte before
@@ -1907,21 +1828,12 @@ impl LineBuffer {
         count: usize,
         end: usize,
     ) -> (Option<usize>, bool) {
-        let mut limit = end.saturating_add(1).min(self.bytes.len());
-        let mut found = None;
-        for taken in 1..=count {
-            match self.bytes[..limit].iter().rposition(|byte| *byte == target) {
-                Some(idx) => {
-                    found = Some(idx);
-                    if idx == 0 {
-                        return (found, taken == count);
-                    }
-                    limit = idx;
-                }
-                None => return (found, false),
-            }
-        }
-        (found, true)
+        find_nth_backward(
+            count,
+            end.saturating_add(1).min(self.bytes.len()),
+            |limit| self.bytes[..limit].iter().rposition(|byte| *byte == target),
+            |idx| (idx > 0).then_some(idx),
+        )
     }
 
     /// Find the nth raw byte strictly before point, as vi `F`/`T` require.
@@ -1944,18 +1856,12 @@ impl LineBuffer {
         count: usize,
         start: usize,
     ) -> (Option<usize>, bool) {
-        let mut from = start;
-        let mut found = None;
-        for _ in 0..count {
-            match self.find_forward_from(target, from) {
-                Some(idx) => {
-                    found = Some(idx);
-                    from = self.next_char_boundary(idx);
-                }
-                None => return (found, false),
-            }
-        }
-        (found, true)
+        find_nth_forward(
+            count,
+            start,
+            |from| self.find_forward_from(target, from),
+            |idx| self.next_char_boundary(idx),
+        )
     }
 
     /// Find the nth target at or before `end`, stepping before each match.
@@ -1966,27 +1872,19 @@ impl LineBuffer {
         count: usize,
         end: usize,
     ) -> (Option<usize>, bool) {
-        let mut limit = self.clamp_boundary(end);
-        let mut found = None;
-        for taken in 1..=count {
-            let candidate = self
-                .decoded_char_indices()
-                .into_iter()
-                .take_while(|(idx, _)| *idx <= limit)
-                .filter(|(_, ch)| *ch == target)
-                .last();
-            match candidate {
-                Some((idx, _)) => {
-                    found = Some(idx);
-                    if idx == 0 {
-                        return (found, taken == count);
-                    }
-                    limit = idx - 1;
-                }
-                None => return (found, false),
-            }
-        }
-        (found, true)
+        find_nth_backward(
+            count,
+            self.clamp_boundary(end),
+            |limit| {
+                self.decoded_char_indices()
+                    .into_iter()
+                    .take_while(|(idx, _)| *idx <= limit)
+                    .filter(|(_, ch)| *ch == target)
+                    .last()
+                    .map(|(idx, _)| idx)
+            },
+            |idx| idx.checked_sub(1),
+        )
     }
 
     /// Find the nth target strictly before point, as vi `F`/`T` require.
@@ -2112,18 +2010,8 @@ impl LineBuffer {
         F: Fn(char) -> bool + Copy,
     {
         let start = self.point;
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if is_word(ch) {
-                break;
-            }
-            self.point = prev;
-        }
-        while let Some((prev, ch)) = self.prev_char(self.point) {
-            if !is_word(ch) {
-                break;
-            }
-            self.point = prev;
-        }
+        self.point = self.skip_chars_back(self.point, |ch| !is_word(ch));
+        self.point = self.skip_chars_back(self.point, is_word);
         self.point != start
     }
 
@@ -2161,31 +2049,15 @@ impl LineBuffer {
     where
         F: Fn(char) -> bool + Copy,
     {
-        let mut start = self.clamp_boundary(from);
-        while let Some(ch) = self.char_at(start) {
-            if is_word(ch) {
-                break;
-            }
-            start = self.next_char_boundary(start);
-        }
+        let start = self.skip_chars(self.clamp_boundary(from), |ch| !is_word(ch));
         if start == self.bytes.len() {
             return None;
         }
-        let mut end = start;
-        while let Some(ch) = self.char_at(end) {
-            if !is_word(ch) {
-                break;
-            }
-            end = self.next_char_boundary(end);
-        }
-        Some((start, end))
+        Some((start, self.skip_chars(start, is_word)))
     }
 
     fn next_command_word_bounds_from(&self, from: usize) -> Option<(usize, usize)> {
-        let mut start = from.min(self.bytes.len());
-        while start < self.bytes.len() && is_command_word_separator_byte(self.bytes[start]) {
-            start += 1;
-        }
+        let start = skip_command_word_separators(&self.bytes, from.min(self.bytes.len()));
         if start == self.bytes.len() {
             return None;
         }
@@ -2196,31 +2068,15 @@ impl LineBuffer {
     where
         F: Fn(char) -> bool + Copy,
     {
-        let mut end = self.clamp_boundary(before);
-        while let Some((prev, ch)) = self.prev_char(end) {
-            if is_word(ch) {
-                break;
-            }
-            end = prev;
-        }
+        let end = self.skip_chars_back(self.clamp_boundary(before), |ch| !is_word(ch));
         if end == 0 {
             return None;
         }
-        let mut start = end;
-        while let Some((prev, ch)) = self.prev_char(start) {
-            if !is_word(ch) {
-                break;
-            }
-            start = prev;
-        }
-        Some((start, end))
+        Some((self.skip_chars_back(end, is_word), end))
     }
 
     fn previous_command_word_bounds(&self, before: usize) -> Option<(usize, usize)> {
-        let mut end = before.min(self.bytes.len());
-        while end > 0 && is_command_word_separator_byte(self.bytes[end - 1]) {
-            end -= 1;
-        }
+        let end = skip_command_word_separators_back(&self.bytes, before.min(self.bytes.len()));
         if end == 0 {
             return None;
         }

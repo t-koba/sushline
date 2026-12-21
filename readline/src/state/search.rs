@@ -442,11 +442,11 @@ pub(crate) fn update_reverse_search_match(
                 // GNU skips a short line only when moving to another entry:
                 // the starting/cursor entry stays reachable in both the
                 // point-skipped and fallback scans.
-                let scan = |start: usize| {
+                let scan = |from: usize| {
                     search_history_forward_from_with_start(
                         history,
                         &search.query,
-                        start,
+                        from,
                         ignore_case,
                         locale_lowercase,
                         Some(start),
@@ -1402,6 +1402,28 @@ mod tests {
             search.selection.displayed_line.as_deref(),
             Some("abcabc".as_bytes())
         );
+    }
+
+    #[test]
+    fn forward_search_exempts_only_the_cursor_entry_from_the_short_line_skip() {
+        let Some(locale) = utf8_locale() else {
+            return;
+        };
+        let mut history = History::new();
+        history.push("abc");
+        history.push("k");
+        // The Kelvin sign folds to k under the locale, but "k" is shorter
+        // than its first character, so GNU skips that moved-to entry. The
+        // exemption belongs to the cursor entry, not to the scan start.
+        let mut search = initial_forward_state("abc", "\u{212a}", 0);
+        assert!(!update_reverse_search_match(
+            &mut search,
+            &history,
+            false,
+            true,
+            Some(&locale)
+        ));
+        assert_eq!(search.selection.history_index(), None);
     }
 
     #[test]

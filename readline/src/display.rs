@@ -68,11 +68,7 @@ where
     }
 
     fn tracked_terminal_size(&self, state: &EditorState) -> TerminalSize {
-        state
-            .display
-            .last_terminal_size
-            .map(|size| self.effective_terminal_size(size))
-            .unwrap_or_else(|| self.usable_terminal_size())
+        self.effective_terminal_size(self.current_read_screen_size(state))
     }
 
     /// Raw screen dimensions governing the active read, before zero-size and

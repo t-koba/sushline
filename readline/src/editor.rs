@@ -796,12 +796,10 @@ where
                 // Explicit History insertions allow empty entries; automatic
                 // editor history keeps its separate empty-line suppression.
                 if self.config.auto_add_history {
-                    if bytes.is_empty() {
-                        self.history.reset_cursor();
-                    } else {
+                    if !bytes.is_empty() {
                         self.history.push_bytes(bytes.clone());
-                        self.history.reset_cursor();
                     }
+                    self.history.reset_cursor();
                     self.enforce_history_size_limit(Some(state));
                 }
                 Ok(ReadlineResult::Line(bytes))

@@ -222,10 +222,6 @@ impl EditorState {
         after_point: usize,
         yank_len: usize,
     ) {
-        self.set_vi_put_undo(before, after_point, yank_len);
-    }
-
-    fn set_vi_put_undo(&mut self, before: &LineBuffer, after_point: usize, yank_len: usize) {
         let group_before = self
             .chunk_put_undo(before, yank_len)
             .unwrap_or_else(|| before.clone());
@@ -278,7 +274,7 @@ impl EditorState {
         let mut merged = prior_entry;
         merged.inserted.extend_from_slice(&new_entry.inserted);
         self.undo.undo_stack.push(merged);
-        self.set_vi_put_undo(&before, after_point, yank_len);
+        self.start_vi_put_undo(&before, after_point, yank_len);
         true
     }
 

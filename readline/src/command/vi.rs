@@ -392,39 +392,21 @@ where
                 let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
                     return Ok(EditorOutcome::Continue);
                 };
+                // `B` is `vi-prev-word` in GNU's keymap and moves by bigword.
+                let bigword = command == "vi-prev-word" && key == b"B";
                 // GNU rings when b/B fails on its first step from column zero,
                 // including counted motions and pending change operators;
                 // later steps that run out of line after a successful first
                 // step stay silent.
-                if command == "vi-prev-word" && key == b"B" {
-                    let mut stalled = false;
-                    self.apply_vi_motion_with_operator(state, key, false, |state| {
-                        let mut first = true;
-                        repeat(state, |state| {
-                            let before = state.buffer.point();
-                            if bytewise {
-                                vi_bytewise_backward_word(state, word_breaks.as_deref(), true);
-                            } else {
-                                state.buffer.backward_bigword();
-                            }
-                            if first && state.buffer.point() == before {
-                                stalled = true;
-                            }
-                            first = false;
-                        });
-                    });
-                    if stalled {
-                        self.ding()?;
-                    }
-                    return Ok(EditorOutcome::Continue);
-                }
                 let mut stalled = false;
                 self.apply_vi_motion_with_operator(state, key, false, |state| {
                     let mut first = true;
                     repeat(state, |state| {
                         let before = state.buffer.point();
                         if bytewise {
-                            vi_bytewise_backward_word(state, word_breaks.as_deref(), false);
+                            vi_bytewise_backward_word(state, word_breaks.as_deref(), bigword);
+                        } else if bigword {
+                            state.buffer.backward_bigword();
                         } else {
                             state.buffer.vi_backward_word(word_breaks.as_deref());
                         }

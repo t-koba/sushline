@@ -388,27 +388,22 @@ pub fn expand_history_with_status_with_state(
         modifier_status.quote_mode = None;
         modifier_status.reset_substitutions();
         if line.get(next) == Some(&b':') {
-            next += 1;
-            let designator_start = next;
+            let designator_start = next + 1;
             let percent_word = matched_word
                 .as_deref()
                 .or(state.last_matched_word.as_deref());
-            let (selected, next_after_designator) =
-                apply_history_word_designator(&event, percent_word, line, next, policy)?;
-            event = selected;
-            next = next_after_designator;
-            if next == designator_start {
-                let (modified, next_after_modifier) = apply_history_modifier(
-                    &event,
-                    line,
-                    next,
-                    &mut state.last_substitution,
-                    state.last_search.as_deref(),
-                    policy,
-                    &mut modifier_status,
-                )?;
-                event = modified;
-                next = next_after_modifier;
+            let (selected, next_after_designator) = apply_history_word_designator(
+                &event,
+                percent_word,
+                line,
+                designator_start,
+                policy,
+            )?;
+            // An empty designator leaves the colon for the modifier chain
+            // below, which applies the modifier that follows it.
+            if next_after_designator > designator_start {
+                event = selected;
+                next = next_after_designator;
             }
         } else if !word_specifier_consumed
             && line

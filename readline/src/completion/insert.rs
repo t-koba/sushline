@@ -1,6 +1,7 @@
 use crate::completion::display::response_common_prefix_bytes;
 use crate::completion::filename::{
-    filename_candidate_prefix_len, filename_directory_completion, is_named_user_tilde_path,
+    FilenameOptions, filename_candidate_prefix_len, filename_directory_completion,
+    is_named_user_tilde_path,
 };
 use crate::completion::quoting::*;
 use crate::completion::{
@@ -228,8 +229,12 @@ where
             );
         }
         let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
-        if response.options.filenames
-            && response.options.quote_filename()
+        let quoted_filenames = response.options.filenames && response.options.quote_filename();
+        let menu_completion = matches!(
+            completion_type,
+            CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
+        );
+        if quoted_filenames
             && matches!(
                 completion_type,
                 CompletionType::Complete | CompletionType::Filename
@@ -247,25 +252,24 @@ where
             return Ok(false);
         }
         let skip_completed_text = self.variable_is_on("skip-completed-text");
+        let expand_tilde = self.variables.is_on("expand-tilde");
         if response.candidates.len() == 1 {
             let candidate = &response.candidates[0];
             let suffix = completion_suffix_bytes(edit, state);
             // Only an exact typed filename prefix can justify consuming its right suffix.
+            let filename_options = self.filename_options();
             let filename_case_insensitive_prefix_only_match = skip_completed_text
-                && response.options.filenames
-                && response.options.quote_filename()
+                && quoted_filenames
                 && filename_candidate_prefix_len(
                     candidate.replacement_bytes(),
                     edit.matching_word(),
-                    &self.filename_options(),
+                    &filename_options,
                 )
                 .is_some()
                 && !candidate
                     .replacement_bytes()
                     .starts_with(edit.matching_word());
             let next_byte = suffix.first().copied();
-            let filename_options = self.filename_options();
-            let expand_tilde = self.variables.is_on("expand-tilde");
             let (replacement_data, edited) =
                 self.completion_hook(state, hooks, |hooks, editor| {
                     Self::completion_replacement_with_directory(
@@ -288,42 +292,27 @@ where
                 is_directory,
                 quote_hook_used,
             } = replacement_data;
-            let quoted_filename_suffix_overlap = if is_directory
-                || matches!(
-                    completion_type,
-                    CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
-                )
-                || (quote_hook_used && edit.ansi_c_quote)
-            {
-                preserve_quoted_filename_closer(
-                    &response,
-                    edit,
-                    is_directory,
-                    &suffix,
-                    &mut replacement_bytes,
-                    quote_hook_used,
-                )
-            } else {
-                0
-            };
-            let append_completion_char =
-                !matches!(
-                    completion_type,
-                    CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
-                ) || should_append_completion_char(&response, edit, candidate.replacement_bytes());
-            let mut replacement_end = edit.end;
+            let quoted_filename_suffix_overlap =
+                if is_directory || menu_completion || (quote_hook_used && edit.ansi_c_quote) {
+                    preserve_quoted_filename_closer(
+                        &response,
+                        edit,
+                        is_directory,
+                        &suffix,
+                        &mut replacement_bytes,
+                        quote_hook_used,
+                    )
+                } else {
+                    0
+                };
+            let candidate_append =
+                should_append_completion_char(&response, edit, candidate.replacement_bytes());
+            let append_completion_char = !menu_completion || candidate_append;
+            let mut consumed = 0;
+            let mut may_extend = false;
             if quoted_filename_suffix_overlap > 0 {
-                replacement_end += quoted_filename_suffix_overlap;
-                if !state
-                    .buffer
-                    .as_bytes()
-                    .get(replacement_end)
-                    .is_some_and(u8::is_ascii_whitespace)
-                    && !is_directory
-                    && append_completion_char
-                {
-                    extend_with_trailing_char(&mut replacement_bytes, &response.options);
-                }
+                consumed = quoted_filename_suffix_overlap;
+                may_extend = true;
             } else if skip_completed_text && !suffix.is_empty() {
                 let overlap = if filename_case_insensitive_prefix_only_match {
                     0
@@ -331,40 +320,27 @@ where
                     completed_suffix_overlap_len(&replacement_bytes, &suffix)
                 };
                 if overlap == suffix.len() {
-                    replacement_end += suffix.len();
+                    consumed = suffix.len();
                     let suffix_ends_with_quote = edit
                         .quote
                         .is_some_and(|quote| suffix.last() == Some(&(quote as u8)));
                     // Keep the existing delimiter behavior for a closer-only suffix,
                     // but do not append another delimiter after consuming a quoted filename tail.
-                    if !state
-                        .buffer
-                        .as_bytes()
-                        .get(replacement_end)
-                        .is_some_and(u8::is_ascii_whitespace)
-                        && !is_directory
-                        && append_completion_char
-                        && (!suffix_ends_with_quote
-                            || suffix.len() == 1
-                            || should_append_completion_char(
-                                &response,
-                                edit,
-                                candidate.replacement_bytes(),
-                            ))
-                    {
-                        extend_with_trailing_char(&mut replacement_bytes, &response.options);
-                    }
+                    may_extend = !suffix_ends_with_quote || suffix.len() == 1 || candidate_append;
                 } else {
                     replacement_bytes.truncate(replacement_bytes.len().saturating_sub(overlap));
                 }
-            } else if suffix.is_empty()
-                && !state
-                    .buffer
-                    .as_bytes()
-                    .get(edit.end)
-                    .is_some_and(u8::is_ascii_whitespace)
-                && !is_directory
-                && append_completion_char
+            } else if suffix.is_empty() {
+                may_extend = true;
+            }
+            let insertion_end = edit.end + consumed;
+            if may_extend
+                && can_extend_with_trailing_char(
+                    state,
+                    insertion_end,
+                    is_directory,
+                    append_completion_char,
+                )
             {
                 extend_with_trailing_char(&mut replacement_bytes, &response.options);
             }
@@ -374,14 +350,14 @@ where
                     edit,
                     completion_type,
                     &suffix,
-                    replacement_end.saturating_sub(edit.end),
+                    consumed,
                     candidate.replacement_bytes(),
                     &mut replacement_bytes,
                 );
             }
             state
                 .buffer
-                .replace_range_bytes(edit.start, replacement_end, &replacement_bytes);
+                .replace_range_bytes(edit.start, insertion_end, &replacement_bytes);
         } else {
             let standard_completion = matches!(
                 completion_type,
@@ -399,7 +375,6 @@ where
             let listing_mode = show_all_if_ambiguous || show_all_if_unmodified;
             // With no shared nonempty prefix, the LCD remains the typed text.
             let mut nontrivial_lcd = false;
-            let expand_tilde_for_lcd = self.variables.is_on("expand-tilde");
             let (lcd_prefix, lcd_edited) =
                 self.completion_hook(state, hooks, |hooks, editor| {
                     Self::requote_common_prefix_with_prefix(
@@ -408,33 +383,28 @@ where
                         completion_type,
                         hooks,
                         editor,
-                        expand_tilde_for_lcd,
+                        expand_tilde,
                     )
                 })?;
             if lcd_edited {
                 return Ok(true);
             }
             if let Some((common_prefix, mut replacement_bytes)) = lcd_prefix {
-                let quoting_desired = response.options.fullquote
-                    || (response.options.filenames && response.options.quote_filename());
+                let quoting_desired = response.options.fullquote || quoted_filenames;
                 // Readline compares the dequoted word only when quoting is
                 // desired. Bash's filename dequote does not expand ANSI-C
                 // escapes, so keep that spelling raw for this comparison.
-                let raw_text = edit.line.get(edit.start..edit.end).unwrap_or_default();
-                let has_quoted_text = raw_text != edit.word_bytes && !edit.ansi_c_quote;
+                let has_quoted_text = raw_word != edit.word_bytes && !edit.ansi_c_quote;
                 let match_text = if quoting_desired && has_quoted_text {
                     edit.word_bytes.as_slice()
                 } else {
-                    raw_text
+                    raw_word
                 };
                 nontrivial_lcd = match_text != common_prefix;
                 let insert_common_prefix = !listing_mode || common_prefix.len() >= match_text.len();
                 let shell_escaped_regular_filename = response.options.filenames
                     && !edit.ansi_c_quote
-                    && !matches!(
-                        completion_type,
-                        CompletionType::MenuComplete | CompletionType::MenuCompleteBackward
-                    )
+                    && !menu_completion
                     && (matches!(edit.quote, None | Some('"'))
                         || (edit.quote == Some('\'') && response.options.quote_filename()));
                 let single_quoted_regular_filename =
@@ -445,39 +415,18 @@ where
                 } else {
                     completion_suffix_bytes(edit, state)
                 };
-                let mut replacement_end = edit.end;
+                let mut consumed = 0;
                 if skip_completed_text {
                     if response.options.filenames {
-                        let overlap = filename_candidate_prefix_len(
+                        consumed = skipped_filename_prefix_overlap(
                             &common_prefix,
                             edit.matching_word(),
+                            &suffix,
+                            raw_suffix,
+                            edit.quote,
+                            shell_escaped_regular_filename,
                             &self.filename_options(),
-                        )
-                        .filter(|prefix_len| {
-                            common_prefix.get(..*prefix_len) == Some(edit.matching_word())
-                        })
-                        .map(|prefix_len| {
-                            let completion_suffix =
-                                common_prefix.get(prefix_len..).unwrap_or_default();
-                            let overlap = completion_suffix_overlap_len(completion_suffix, &suffix);
-                            if shell_escaped_regular_filename {
-                                // Match shell-decoded bytes but consume the encoded buffer length.
-                                shell_filename_suffix_overlap_len(
-                                    completion_suffix,
-                                    if edit.quote == Some('"') {
-                                        &suffix
-                                    } else {
-                                        raw_suffix
-                                    },
-                                    edit.quote,
-                                )
-                                .unwrap_or(overlap)
-                            } else {
-                                overlap
-                            }
-                        })
-                        .unwrap_or(0);
-                        replacement_end += overlap;
+                        );
                     } else {
                         replacement_bytes =
                             skip_completed_suffix_bytes(&replacement_bytes, &suffix);
@@ -487,7 +436,7 @@ where
                     // Reconcile the closer at point even with skipping disabled.
                     // Semantic overlap may consume the whole apostrophe concatenation,
                     // but the newly inserted common prefix still leaves its quote open.
-                    replacement_end = replacement_end.max(edit.end + 1);
+                    consumed = consumed.max(1);
                     if replacement_bytes.last() == Some(&b'\'') {
                         replacement_bytes.pop();
                     }
@@ -506,7 +455,7 @@ where
                         edit,
                         completion_type,
                         &suffix,
-                        replacement_end.saturating_sub(edit.end),
+                        consumed,
                         &common_prefix,
                         &mut replacement_bytes,
                     );
@@ -514,7 +463,7 @@ where
                 if insert_common_prefix {
                     state.buffer.replace_range_bytes(
                         edit.start,
-                        replacement_end,
+                        edit.end + consumed,
                         &replacement_bytes,
                     );
                 }
@@ -961,6 +910,54 @@ where
             quote_hook_used,
         }
     }
+}
+
+fn skipped_filename_prefix_overlap(
+    common_prefix: &[u8],
+    matching_word: &[u8],
+    suffix: &[u8],
+    raw_suffix: &[u8],
+    quote: Option<char>,
+    shell_escaped_regular_filename: bool,
+    filename_options: &FilenameOptions,
+) -> usize {
+    filename_candidate_prefix_len(common_prefix, matching_word, filename_options)
+        .filter(|prefix_len| common_prefix.get(..*prefix_len) == Some(matching_word))
+        .map(|prefix_len| {
+            let completion_suffix = common_prefix.get(prefix_len..).unwrap_or_default();
+            let overlap = completion_suffix_overlap_len(completion_suffix, suffix);
+            if shell_escaped_regular_filename {
+                // Match shell-decoded bytes but consume the encoded buffer length.
+                shell_filename_suffix_overlap_len(
+                    completion_suffix,
+                    if quote == Some('"') {
+                        suffix
+                    } else {
+                        raw_suffix
+                    },
+                    quote,
+                )
+                .unwrap_or(overlap)
+            } else {
+                overlap
+            }
+        })
+        .unwrap_or(0)
+}
+
+fn can_extend_with_trailing_char(
+    state: &EditorState,
+    end: usize,
+    is_directory: bool,
+    append_completion_char: bool,
+) -> bool {
+    !is_directory
+        && append_completion_char
+        && !state
+            .buffer
+            .as_bytes()
+            .get(end)
+            .is_some_and(u8::is_ascii_whitespace)
 }
 
 fn candidate_suffix<'a>(candidate: &'a CompletionCandidate, prefix: &[u8]) -> &'a [u8] {

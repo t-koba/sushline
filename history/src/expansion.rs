@@ -165,6 +165,33 @@ impl HistoryModifierStatus {
         self.global_substitution = false;
         self.each_word_substitution = false;
     }
+
+    /// Apply the colon modifier chain at `next` to `event`, then the final
+    /// quote mode, advancing `next` past everything consumed.
+    fn finish_event(
+        &mut self,
+        mut event: Vec<u8>,
+        next: &mut usize,
+        line: &[u8],
+        state: &mut HistoryExpansionState,
+        policy: &HistoryExpansionPolicy,
+    ) -> Result<Vec<u8>, HistoryExpansionError> {
+        while line.get(*next) == Some(&b':') {
+            *next += 1;
+            let (modified, next_after_modifier) = apply_history_modifier(
+                &event,
+                line,
+                *next,
+                &mut state.last_substitution,
+                state.last_search.as_deref(),
+                policy,
+                self,
+            )?;
+            event = modified;
+            *next = next_after_modifier;
+        }
+        Ok(apply_history_quote_mode(event, self.quote_mode.take()))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -310,25 +337,8 @@ pub fn expand_history_with_status_with_state(
         let substituted = replace_once_checked(&last.line_bytes, &old, &new)
             .ok_or(HistoryExpansionError::SubstitutionFailed)?;
         did_expand = true;
-        let mut event = substituted;
         let mut next = next_after_fields;
-        modifier_status.quote_mode = None;
-        modifier_status.reset_substitutions();
-        while line.get(next) == Some(&b':') {
-            next += 1;
-            let (modified, next_after_modifier) = apply_history_modifier(
-                &event,
-                line,
-                next,
-                &mut state.last_substitution,
-                state.last_search.as_deref(),
-                policy,
-                &mut modifier_status,
-            )?;
-            event = modified;
-            next = next_after_modifier;
-        }
-        event = apply_history_quote_mode(event, modifier_status.quote_mode.take());
+        let event = modifier_status.finish_event(substituted, &mut next, line, state, policy)?;
         at_word_start = event
             .last()
             .is_none_or(|byte| byte.is_ascii_whitespace() || policy.word_delimiters.contains(byte));
@@ -420,21 +430,7 @@ pub fn expand_history_with_status_with_state(
                 select_history_words(&event, &designator, policy)?
             };
         }
-        while line.get(next) == Some(&b':') {
-            next += 1;
-            let (modified, next_after_modifier) = apply_history_modifier(
-                &event,
-                line,
-                next,
-                &mut state.last_substitution,
-                state.last_search.as_deref(),
-                policy,
-                &mut modifier_status,
-            )?;
-            event = modified;
-            next = next_after_modifier;
-        }
-        event = apply_history_quote_mode(event, modifier_status.quote_mode.take());
+        let event = modifier_status.finish_event(event, &mut next, line, state, policy)?;
         at_word_start = event
             .last()
             .is_none_or(|byte| byte.is_ascii_whitespace() || policy.word_delimiters.contains(byte));

@@ -226,53 +226,30 @@ impl Prompt {
     /// Cell units for horizontal redisplay, retaining explicitly hidden bytes.
     pub(crate) fn horizontal_line(&self) -> crate::display::horizontal::DisplayLine {
         let mut line = crate::display::horizontal::DisplayLine::default();
-        if self.marked {
-            let mut span = String::new();
-            let mut was_hidden = false;
-            let flush = |line: &mut crate::display::horizontal::DisplayLine,
-                         span: &mut String,
-                         hidden: bool| {
-                let text = std::mem::take(span);
-                span.clear();
-                if hidden {
-                    line.push_hidden(text);
-                } else {
-                    line.push_prompt_text(&text);
-                }
-            };
-            parse_prompt(&self.raw, |ch, hidden| {
-                if hidden != was_hidden {
-                    flush(&mut line, &mut span, was_hidden);
-                    was_hidden = hidden;
-                }
-                span.push(ch);
-            });
-            flush(&mut line, &mut span, was_hidden);
-            return line;
-        }
-        let units = decode_prompt_bytes(&self.raw_bytes, self.escapes);
         let mut span = String::new();
         let mut was_hidden = false;
-        let mut first = true;
         let flush = |line: &mut crate::display::horizontal::DisplayLine,
                      span: &mut String,
                      hidden: bool| {
             if span.is_empty() {
                 return;
             }
-            let text = escape_raw_marker(span);
-            span.clear();
+            let text = std::mem::take(span);
+            // A marked prompt is rendered text already: a marker in it is the
+            // mark of a byte, not a character to escape.
+            let text = if self.marked {
+                text
+            } else {
+                escape_raw_marker(&text)
+            };
             if hidden {
                 line.push_hidden(text);
             } else {
                 line.push_prompt_text(&text);
             }
         };
-        for (unit, hidden) in units {
-            if first {
-                was_hidden = hidden;
-                first = false;
-            } else if hidden != was_hidden {
+        for (unit, hidden) in decode_prompt_bytes(&self.raw_bytes, self.escapes) {
+            if hidden != was_hidden {
                 flush(&mut line, &mut span, was_hidden);
                 was_hidden = hidden;
             }
@@ -595,23 +572,6 @@ fn quoted_escape(c: char) -> Option<char> {
         '$' => Some('$'),
         '`' => Some('`'),
         _ => None,
-    }
-}
-
-/// Walk a marked prompt's text, reporting each character and whether it is
-/// hidden. Marked prompts are rendered text, built without escape decoding.
-fn parse_prompt(raw: &str, mut push_decoded: impl FnMut(char, bool)) {
-    let mut hidden = false;
-    for ch in raw.chars() {
-        if ch == '\x01' {
-            hidden = true;
-            continue;
-        }
-        if ch == '\x02' {
-            hidden = false;
-            continue;
-        }
-        push_decoded(ch, hidden);
     }
 }
 

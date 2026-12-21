@@ -516,6 +516,39 @@ fn newest_entry(history: &dyn HistoryBackend) -> Option<&HistoryEntry> {
     history.get(history.len().checked_sub(1)?)
 }
 
+/// The newest entry whose line satisfies `matches`.
+fn find_newest_entry(
+    history: &dyn HistoryBackend,
+    matches: impl Fn(&HistoryEntry) -> bool,
+) -> Option<&HistoryEntry> {
+    (0..history.len())
+        .rev()
+        .filter_map(|index| history.get(index))
+        .find(|entry| matches(entry))
+}
+
+/// Advance `idx` while `stop` is false.
+fn scan_until(input: &[u8], mut idx: usize, stop: impl Fn(u8) -> bool) -> usize {
+    while input.get(idx).is_some_and(|byte| !stop(*byte)) {
+        idx += 1;
+    }
+    idx
+}
+
+/// The event-not-found error for `designator`, as it follows the `!`.
+fn event_not_found(designator: impl std::fmt::Display) -> HistoryExpansionError {
+    HistoryExpansionError::EventNotFound(format!("!{designator}"))
+}
+
+/// An expanded event with no matched word, ending at `next_index`.
+fn expanded_event(line: Vec<u8>, next_index: usize) -> HistoryEvent {
+    HistoryEvent {
+        line,
+        next_index,
+        matched_word: None,
+    }
+}
+
 fn parse_history_event(
     line: &[u8],
     mut idx: usize,
@@ -526,23 +559,24 @@ fn parse_history_event(
     active_quote: Option<u8>,
 ) -> Result<Option<HistoryEvent>, HistoryExpansionError> {
     state.word_specifier_consumed = false;
-    match line.get(idx).copied() {
-        Some(byte) if Some(byte) == ascii_marker(histchars.expansion) => {
-            idx += 1;
-            newest_entry(history)
-                .map(|entry| {
-                    Some(HistoryEvent {
-                        line: entry.line_bytes.clone(),
-                        next_index: idx,
-                        matched_word: None,
-                    })
-                })
-                .ok_or_else(|| HistoryExpansionError::EventNotFound("!!".to_string()))
+    let expansion = ascii_marker(histchars.expansion);
+    let Some(first) = line.get(idx).copied() else {
+        return Ok(None);
+    };
+    match first {
+        // `!!` and `!:` both name the newest event; `!!` consumes its marker
+        // while `!:` leaves the colon to the word designator or modifier.
+        byte if Some(byte) == expansion || byte == b':' => {
+            if Some(byte) == expansion {
+                idx += 1;
+            }
+            let entry = newest_entry(history).ok_or_else(|| event_not_found('!'))?;
+            Ok(Some(expanded_event(entry.line_bytes.clone(), idx)))
         }
-        Some(b'%') => {
+        b'%' => {
             state.word_specifier_consumed = true;
             if history.is_empty() {
-                return Err(HistoryExpansionError::EventNotFound("!%".to_string()));
+                return Err(event_not_found('%'));
             }
             let matched_word = state.last_matched_word.clone().unwrap_or_default();
             Ok(Some(HistoryEvent {
@@ -551,13 +585,105 @@ fn parse_history_event(
                 matched_word: Some(matched_word),
             }))
         }
-        Some(b'*') => {
+        kind @ (b'*' | b'$' | b'^') => {
             state.word_specifier_consumed = true;
+            let (selected, next) = newest_event_words(kind, line, idx, history, policy)?;
+            Ok(Some(expanded_event(selected, next)))
+        }
+        b'-' | b'0'..=b'9' => {
+            let start = idx;
+            idx = read_number_end(line, idx);
+            if line.get(start) == Some(&b'-') && idx == start + 1 {
+                // Dash without digits is not a relative event: GNU reports
+                // the dash-led token, so scan it the same way as a prefix.
+                idx = scan_until(line, idx, |byte| is_history_event_terminator(byte, policy));
+            }
+            let spec_text = String::from_utf8_lossy(&line[start..idx]);
+            let entry = spec_text.parse::<isize>().ok().and_then(|event| {
+                if event < 0 {
+                    history
+                        .len()
+                        .checked_sub(event.unsigned_abs())
+                        .and_then(|index| history.get(index))
+                } else {
+                    history.get_event_entry(event as usize)
+                }
+            });
+            let event = entry
+                .map(|entry| entry.line_bytes.clone())
+                .ok_or_else(|| event_not_found(spec_text.as_ref()))?;
+            Ok(Some(expanded_event(event, idx)))
+        }
+        b'?' => {
             idx += 1;
-            let words = newest_entry(history).map(|entry| command_words(&entry.line_bytes, policy));
-            let Some(words) = words else {
-                return Err(HistoryExpansionError::EventNotFound("!*".to_string()));
-            };
+            let start = idx;
+            // A needle runs to a closing `?` or newline, or to the end of the
+            // input: spaces, colons, and semicolons belong to it, so no
+            // word-designator or modifier split follows. A newline ends it
+            // like `?`, but only `?` is consumed.
+            idx = scan_until(line, idx, |byte| matches!(byte, b'?' | b'\n'));
+            let mut needle = line[start..idx].to_vec();
+            if line.get(idx) == Some(&b'?') {
+                idx += 1;
+            }
+            if needle.is_empty() {
+                needle = state.last_search.clone().unwrap_or_default();
+            }
+            // Fail closed when no prior search seeds an empty needle; an
+            // empty needle must not match-any like a fresh `find` would.
+            if needle.is_empty() {
+                return Err(event_not_found("??"));
+            }
+            let entry = find_newest_entry(history, |entry| {
+                find_bytes_local(&entry.line_bytes, &needle).is_some()
+            })
+            .ok_or_else(|| event_not_found(format!("?{}?", String::from_utf8_lossy(&needle))))?;
+            let matched_word = word_containing_last_match(&entry.line_bytes, &needle, policy);
+            state.last_search = Some(needle);
+            state.last_matched_word = matched_word.clone();
+            Ok(Some(HistoryEvent {
+                line: entry.line_bytes.clone(),
+                next_index: idx,
+                matched_word,
+            }))
+        }
+        _ => {
+            // GNU scans the prefix until a delimiter rather than accepting
+            // identifier characters: dots, slashes, and most punctuation
+            // belong to the prefix, while a dash terminates it (unless it
+            // starts a numeric relative event, handled above) for the word
+            // designator path below.
+            let start = idx;
+            idx = scan_until(line, idx, |byte| {
+                Some(byte) == active_quote || is_history_event_terminator(byte, policy)
+            });
+            if start == idx {
+                return Ok(None);
+            }
+            let prefix = &line[start..idx];
+            let entry = find_newest_entry(history, |entry| entry.line_bytes.starts_with(prefix))
+                .ok_or_else(|| event_not_found(String::from_utf8_lossy(prefix)))?;
+            Ok(Some(expanded_event(entry.line_bytes.clone(), idx)))
+        }
+    }
+}
+
+/// Select words of the newest event for a word-specifier designator.
+///
+/// `kind` is the designator byte: `*` selects every argument, `$` the last
+/// word, and `^` a range read from `line` at `start`. Returns the selected
+/// text and the index just past the designator.
+fn newest_event_words(
+    kind: u8,
+    line: &[u8],
+    start: usize,
+    history: &dyn HistoryBackend,
+    policy: &HistoryExpansionPolicy,
+) -> Result<(Vec<u8>, usize), HistoryExpansionError> {
+    let entry = newest_entry(history).ok_or_else(|| event_not_found(kind as char))?;
+    match kind {
+        b'*' => {
+            let words = command_words(&entry.line_bytes, policy);
             // GNU expands a bare `!*` to every argument of the previous
             // event, not to a prefix search. A single-word event has no
             // arguments and therefore expands to an empty string.
@@ -566,191 +692,27 @@ fn parse_history_event(
             } else {
                 Vec::new()
             };
-            Ok(Some(HistoryEvent {
-                line: arguments,
-                next_index: idx,
-                matched_word: None,
-            }))
+            Ok((arguments, start + 1))
         }
-        Some(b'$') => {
-            state.word_specifier_consumed = true;
-            idx += 1;
-            let last_arg = newest_entry(history)
-                .and_then(|entry| command_words(&entry.line_bytes, policy).last().cloned());
-            last_arg
-                .map(|event| {
-                    Some(HistoryEvent {
-                        line: event,
-                        next_index: idx,
-                        matched_word: None,
-                    })
-                })
-                .ok_or_else(|| HistoryExpansionError::EventNotFound("!$".to_string()))
+        b'$' => {
+            let last_arg = command_words(&entry.line_bytes, policy)
+                .last()
+                .cloned()
+                .ok_or_else(|| event_not_found('$'))?;
+            Ok((last_arg, start + 1))
         }
-        Some(b'^') => {
-            state.word_specifier_consumed = true;
-            let start = idx;
-            idx += 1;
+        _ => {
+            let mut end = start + 1;
             // `^*`, `^-`, `^-N`, `^-$` and `^-^` are complete ranges; bytes
             // after a completed range are literal suffixes.
-            if line.get(idx) == Some(&b'*') {
-                idx += 1;
-            } else if line.get(idx) == Some(&b'-') {
-                idx = read_word_range_end(line, idx + 1);
+            if line.get(end) == Some(&b'*') {
+                end += 1;
+            } else if line.get(end) == Some(&b'-') {
+                end = read_word_range_end(line, end + 1);
             }
-            let designator = &line[start..idx];
-            let entry = newest_entry(history)
-                .ok_or_else(|| HistoryExpansionError::EventNotFound("!^".to_string()))?;
-            let line = select_history_words(&entry.line_bytes, designator, policy)?;
-            Ok(Some(HistoryEvent {
-                line,
-                next_index: idx,
-                matched_word: None,
-            }))
+            let selected = select_history_words(&entry.line_bytes, &line[start..end], policy)?;
+            Ok((selected, end))
         }
-        Some(b'-') | Some(b'0'..=b'9') => {
-            let start = idx;
-            if line.get(idx) == Some(&b'-') {
-                idx += 1;
-            }
-            let digits_start = idx;
-            while line.get(idx).is_some_and(u8::is_ascii_digit) {
-                idx += 1;
-            }
-            if line.get(start) == Some(&b'-') && idx == digits_start {
-                // Dash without digits is not a relative event: GNU reports
-                // the dash-led token, so scan it the same way as a prefix.
-                while line
-                    .get(idx)
-                    .is_some_and(|byte| !is_history_event_terminator(*byte, policy))
-                {
-                    idx += 1;
-                }
-            }
-            let spec = &line[start..idx];
-            let spec_text = String::from_utf8_lossy(spec);
-            let event = spec_text.parse::<isize>().ok().and_then(|event| {
-                if event < 0 {
-                    history
-                        .len()
-                        .checked_sub(event.unsigned_abs())
-                        .and_then(|index| history.get(index))
-                        .map(|entry| entry.line_bytes.clone())
-                } else {
-                    history
-                        .get_event_entry(event as usize)
-                        .map(|entry| entry.line_bytes.clone())
-                }
-            });
-            event
-                .map(|event| {
-                    Some(HistoryEvent {
-                        line: event,
-                        next_index: idx,
-                        matched_word: None,
-                    })
-                })
-                .ok_or_else(|| HistoryExpansionError::EventNotFound(format!("!{spec_text}")))
-        }
-        Some(b'?') => {
-            idx += 1;
-            let start = idx;
-            if let Some(end) = line[idx..]
-                .iter()
-                .position(|byte| *byte == b'?' || *byte == b'\n')
-            {
-                idx += end;
-            } else {
-                // Without a closing `?` or newline, GNU scans the needle to
-                // the end of the input: spaces, colons, and semicolons belong
-                // to the needle, so no word-designator or modifier split
-                // follows for this event. A newline always terminates the
-                // needle like a closing `?`, but only `?` is consumed.
-                idx = line.len();
-            }
-            let mut needle = line[start..idx].to_vec();
-            if line.get(idx) == Some(&b'?') {
-                idx += 1;
-            }
-            if needle.is_empty()
-                && let Some(previous) = state.last_search.clone()
-            {
-                needle = previous;
-            }
-            // Fail closed when no prior search seeds an empty needle; an
-            // empty needle must not match-any like a fresh `find` would.
-            if needle.is_empty() {
-                return Err(HistoryExpansionError::EventNotFound("!??".to_string()));
-            }
-            let found = (0..history.len())
-                .rev()
-                .filter_map(|index| history.get(index))
-                .find(|entry| find_bytes_local(&entry.line_bytes, &needle).is_some())
-                .map(|entry| {
-                    let matched_word =
-                        word_containing_last_match(&entry.line_bytes, &needle, policy);
-                    (entry.line_bytes.clone(), matched_word)
-                });
-            match found {
-                Some((event_line, matched_word)) => {
-                    state.last_search = Some(needle.clone());
-                    state.last_matched_word = matched_word.clone();
-                    Ok(Some(HistoryEvent {
-                        line: event_line,
-                        next_index: idx,
-                        matched_word,
-                    }))
-                }
-                None => Err(HistoryExpansionError::EventNotFound(format!(
-                    "!?{}?",
-                    String::from_utf8_lossy(&needle)
-                ))),
-            }
-        }
-        Some(b':') => newest_entry(history)
-            .map(|entry| {
-                Some(HistoryEvent {
-                    line: entry.line_bytes.clone(),
-                    next_index: idx,
-                    matched_word: None,
-                })
-            })
-            .ok_or_else(|| HistoryExpansionError::EventNotFound("!!".to_string())),
-        Some(_) => {
-            // GNU scans the prefix until a delimiter rather than accepting
-            // identifier characters: dots, slashes, and most punctuation
-            // belong to the prefix, while a dash terminates it (unless it
-            // starts a numeric relative event, handled above) for the word
-            // designator path below.
-            let start = idx;
-            while line.get(idx).is_some_and(|byte| {
-                Some(*byte) != active_quote && !is_history_event_terminator(*byte, policy)
-            }) {
-                idx += 1;
-            }
-            if start == idx {
-                return Ok(None);
-            }
-            let prefix = &line[start..idx];
-            (0..history.len())
-                .rev()
-                .filter_map(|index| history.get(index))
-                .find(|entry| entry.line_bytes.starts_with(prefix))
-                .map(|entry| {
-                    Some(HistoryEvent {
-                        line: entry.line_bytes.clone(),
-                        next_index: idx,
-                        matched_word: None,
-                    })
-                })
-                .ok_or_else(|| {
-                    HistoryExpansionError::EventNotFound(format!(
-                        "!{}",
-                        String::from_utf8_lossy(prefix)
-                    ))
-                })
-        }
-        _ => Ok(None),
     }
 }
 
@@ -934,22 +896,25 @@ fn select_history_words(
     Ok(words[idx_for(spec)?].clone())
 }
 
-fn read_history_designator(input: &[u8], mut idx: usize) -> (Vec<u8>, usize) {
+/// Read an optional `-` and the ASCII digits that follow, returning the end
+/// index.
+fn read_number_end(input: &[u8], mut idx: usize) -> usize {
+    if input.get(idx) == Some(&b'-') {
+        idx += 1;
+    }
+    while input.get(idx).is_some_and(u8::is_ascii_digit) {
+        idx += 1;
+    }
+    idx
+}
+
+fn read_history_designator(input: &[u8], idx: usize) -> (Vec<u8>, usize) {
     let start = idx;
     match input.get(idx).copied() {
         Some(b'^' | b'$' | b'*' | b'%') => (vec![input[idx]], idx + 1),
-        Some(b'-') => {
-            idx += 1;
-            while input.get(idx).is_some_and(u8::is_ascii_digit) {
-                idx += 1;
-            }
-            (input[start..idx].to_vec(), idx)
-        }
-        Some(b'0'..=b'9') => {
-            while input.get(idx).is_some_and(u8::is_ascii_digit) {
-                idx += 1;
-            }
-            (input[start..idx].to_vec(), idx)
+        Some(b'-' | b'0'..=b'9') => {
+            let end = read_number_end(input, idx);
+            (input[start..end].to_vec(), end)
         }
         _ => (Vec::new(), idx),
     }

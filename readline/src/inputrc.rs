@@ -205,7 +205,7 @@ impl InputrcParser {
             let line_no = idx + 1;
             // Byte-level fast path: blank lines and `#` comments survive
             // even when the rest of the line is not valid UTF-8.
-            let trimmed_bytes = trim_ascii(raw_bytes);
+            let trimmed_bytes = raw_bytes.trim_ascii();
             if trimmed_bytes.is_empty() || trimmed_bytes.starts_with(b"#") {
                 continue;
             }
@@ -419,7 +419,7 @@ fn try_bind_raw_quoted_key(line: &[u8], ctx: &mut ParseContext<'_>) -> bool {
     let Some((colon, prefix_end)) = binding_value_prefix_bounds(line) else {
         return false;
     };
-    let key = trim_ascii(&line[..colon]);
+    let key = line[..colon].trim_ascii();
     if key.len() < 2 || !key.starts_with(b"\"") || !key.ends_with(b"\"") {
         return false;
     }
@@ -452,7 +452,7 @@ fn try_bind_raw_quoted_key(line: &[u8], ctx: &mut ParseContext<'_>) -> bool {
 }
 
 fn binding_value_prefix_bounds(line: &[u8]) -> Option<(usize, usize)> {
-    let trimmed = trim_ascii(line);
+    let trimmed = line.trim_ascii();
     if trimmed.starts_with(b"$")
         || (trimmed.len() > 3
             && trimmed[..3].eq_ignore_ascii_case(b"set")
@@ -513,7 +513,7 @@ fn binding_value_prefix_bounds(line: &[u8]) -> Option<(usize, usize)> {
 fn normalize_raw_binding_value(prefix: &[u8], colon: usize) -> Option<String> {
     std::str::from_utf8(&prefix[..=colon]).ok()?;
     let value = &prefix[colon + 1..];
-    let trimmed = trim_ascii(value);
+    let trimmed = value.trim_ascii();
     if trimmed.starts_with(b"'") {
         return None;
     }
@@ -558,22 +558,6 @@ fn quoted_value_end(value: &[u8]) -> Option<usize> {
         }
     }
     None
-}
-
-fn trim_ascii(line: &[u8]) -> &[u8] {
-    let start = line
-        .iter()
-        .take_while(|byte| byte.is_ascii_whitespace())
-        .count();
-    let end = line
-        .iter()
-        .rev()
-        .take_while(|byte| byte.is_ascii_whitespace())
-        .count();
-    if start + end >= line.len() {
-        return b"";
-    }
-    &line[start..line.len() - end]
 }
 
 /// Parse binding line in map.

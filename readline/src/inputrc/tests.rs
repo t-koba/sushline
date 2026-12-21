@@ -1,83 +1,398 @@
 use super::*;
 use crate::config::Config;
 
-#[cfg(unix)]
-#[test]
-fn explicit_inputrc_path_preserves_non_utf8_bytes() {
-    use std::os::unix::ffi::OsStrExt;
+// ---------------------------------------------------------------------------
+// Table harness
+// ---------------------------------------------------------------------------
 
-    let path = std::ffi::OsStr::from_bytes(b"/tmp/inputrc-\xff");
-    let selected = discover_inputrc_path_from_env(Some(path), None);
-    assert_eq!(selected.as_os_str().as_bytes(), path.as_bytes());
+/// One expected diagnostic: line, variable, message and directive flag.
+/// `None` fields are not asserted, so each row keeps the strength of the test
+/// case it came from.
+type Diag = (
+    Option<usize>,
+    Option<&'static str>,
+    &'static str,
+    Option<bool>,
+);
+
+const fn plain(message: &'static str) -> Diag {
+    (None, None, message, None)
 }
 
-#[test]
-fn reports_invalid_set_directives_like_gnu_readline() {
+const fn at(line: usize, message: &'static str) -> Diag {
+    (Some(line), None, message, None)
+}
+
+const fn var(variable: &'static str, message: &'static str) -> Diag {
+    (None, Some(variable), message, None)
+}
+
+const fn full(line: usize, variable: &'static str, message: &'static str) -> Diag {
+    (Some(line), Some(variable), message, None)
+}
+
+const fn flagged(
+    line: usize,
+    variable: &'static str,
+    message: &'static str,
+    directive: bool,
+) -> Diag {
+    (Some(line), Some(variable), message, Some(directive))
+}
+
+const fn directive(line: usize, message: &'static str) -> Diag {
+    (Some(line), None, message, Some(true))
+}
+
+fn check_diagnostics(label: &str, reported: &[InputrcDiagnostic], expected: &[Diag]) {
+    assert_eq!(reported.len(), expected.len(), "{label}: {reported:?}");
+    for (actual, (line, variable, message, directive)) in reported.iter().zip(expected) {
+        assert!(
+            actual.path.is_none(),
+            "{label}: string input reports no path"
+        );
+        if let Some(line) = line {
+            assert_eq!(actual.line, *line, "{label}: diagnostic line");
+        }
+        if let Some(variable) = variable {
+            assert_eq!(actual.variable, *variable, "{label}: diagnostic variable");
+        }
+        assert_eq!(actual.message, *message, "{label}: diagnostic message");
+        if let Some(directive) = directive {
+            assert_eq!(
+                actual.directive_message, *directive,
+                "{label}: directive message flag"
+            );
+        }
+    }
+}
+
+/// A binding a row expects at one key sequence.
+#[derive(Clone, Copy, Debug)]
+enum Want {
+    Command(EditCommand),
+    Macro(&'static [u8]),
+    Named(&'static str),
+    Unbound,
+    NotCommand(EditCommand),
+}
+
+impl Want {
+    fn binding(self) -> Option<KeyBinding> {
+        match self {
+            Want::Command(command) => Some(KeyBinding::Command(command)),
+            Want::Macro(bytes) => Some(KeyBinding::Macro(bytes.to_vec())),
+            Want::Named(name) => Some(KeyBinding::NamedCommand(name.to_string())),
+            Want::Unbound | Want::NotCommand(_) => None,
+        }
+    }
+}
+
+const fn cmd(command: EditCommand) -> Want {
+    Want::Command(command)
+}
+
+const fn mac(bytes: &'static [u8]) -> Want {
+    Want::Macro(bytes)
+}
+
+const fn named(name: &'static str) -> Want {
+    Want::Named(name)
+}
+
+const UNBOUND: Want = Want::Unbound;
+
+#[derive(Clone, Copy, Debug)]
+enum Map {
+    EmacsStandard,
+    ViCommand,
+    ViInsert,
+}
+
+impl Map {
+    fn name(self) -> KeyMapName {
+        match self {
+            Map::EmacsStandard => KeyMapName::EmacsStandard,
+            Map::ViCommand => KeyMapName::ViCommand,
+            Map::ViInsert => KeyMapName::ViInsert,
+        }
+    }
+}
+
+const EMACS: Map = Map::EmacsStandard;
+const VI_COMMAND: Map = Map::ViCommand;
+const VI_INSERT: Map = Map::ViInsert;
+
+/// One expected binding: keymap, key sequence and binding.
+type Bind = (Map, &'static [u8], Want);
+
+fn check_bindings(label: &str, keymap: &KeyMap, expected: &[Bind]) {
+    for (map, key, want) in expected {
+        let actual = keymap.lookup(&map.name(), key);
+        match want {
+            Want::NotCommand(command) => assert_ne!(
+                actual,
+                Some(&KeyBinding::Command(*command)),
+                "{label}: binding for {key:?}"
+            ),
+            _ => assert_eq!(
+                actual,
+                want.binding().as_ref(),
+                "{label}: binding for {key:?}"
+            ),
+        }
+    }
+}
+
+fn parse_text(input: &str) -> (KeyMap, Variables, Vec<InputrcDiagnostic>) {
+    parse_text_with(input, &Config::default(), false)
+}
+
+fn parse_text_with(
+    input: &str,
+    config: &Config,
+    defaults: bool,
+) -> (KeyMap, Variables, Vec<InputrcDiagnostic>) {
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = if defaults {
+        Variables::default_for_config(config)
+    } else {
+        Variables::new()
+    };
+    let reported = InputrcParser::new()
+        .parse_str(input, config, &mut keymap, &mut variables)
+        .unwrap_or_else(|error| panic!("{input:?}: {error:?}"));
+    (keymap, variables, reported)
+}
+
+fn parse_bytes(input: &[u8]) -> (KeyMap, Variables, Vec<InputrcDiagnostic>) {
     let config = Config::default();
     let mut keymap = KeyMap::emacs_default();
     let mut variables = Variables::new();
+    let reported = InputrcParser::new()
+        .parse_bytes(input, &config, &mut keymap, &mut variables)
+        .unwrap_or_else(|error| panic!("{input:?}: {error:?}"));
+    (keymap, variables, reported)
+}
 
-    let diagnostics = InputrcParser::new()
-        .parse_str(
-            "set bell-style no-such-style\nset no-such-variable on\nset editing-mode vi\n",
-            &config,
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
+// ---------------------------------------------------------------------------
+// set directives
+// ---------------------------------------------------------------------------
 
-    assert_eq!(diagnostics.len(), 2);
-    assert_eq!(diagnostics[0].line, 1);
-    assert_eq!(diagnostics[0].variable, "bell-style");
-    assert_eq!(
-        diagnostics[0].message,
-        "could not set value to `no-such-style'"
+#[test]
+fn set_directive_table() {
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static [&'static str],
+        &'static [Diag],
+        Option<Map>,
     );
-    assert!(diagnostics[0].path.is_none());
-    assert_eq!(diagnostics[1].line, 2);
-    assert_eq!(diagnostics[1].variable, "no-such-variable");
-    assert_eq!(diagnostics[1].message, "unknown variable name");
-    // The valid directive after the invalid ones still applies.
-    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
+    const CASES: &[Case] = &[
+        (
+            "invalid set directives report and a later directive still applies",
+            "set bell-style no-such-style\nset no-such-variable on\nset editing-mode vi\n",
+            &[],
+            &[],
+            &[
+                full(1, "bell-style", "could not set value to `no-such-style'"),
+                full(2, "no-such-variable", "unknown variable name"),
+            ],
+            Some(VI_INSERT),
+        ),
+        (
+            "GNU-accepted set values are normalized",
+            concat!(
+                "set bell-style on\n",
+                "set bell-style visible\n",
+                "set bell-style NONE\n",
+                "set editing-mode vi-command\n",
+                "set editing-mode emacs-standard\n",
+                "set comment-begin ##\n",
+            ),
+            &[("bell-style", "none"), ("editing-mode", "emacs")],
+            &[],
+            &[],
+            Some(EMACS),
+        ),
+        (
+            "quoted set values are unquoted before use and reporting",
+            concat!(
+                "set comment-begin \"\"\n",
+                "set bell-style \"none\"\n",
+                "set editing-mode \"vi-command\"\n",
+                "set bell-style \"bogus\"\n",
+            ),
+            &[
+                ("bell-style", "none"),
+                ("editing-mode", "vi"),
+                ("keymap", "vi-insert"),
+            ],
+            &[],
+            &[
+                full(1, "comment-begin", "could not set value to `'"),
+                full(4, "bell-style", "could not set value to `bogus'"),
+            ],
+            Some(VI_INSERT),
+        ),
+        (
+            "empty quoted bell-style selects audible",
+            "set bell-style none\nset bell-style \"\"\n",
+            &[("bell-style", "audible")],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "empty bare bell-style selects audible",
+            "set bell-style none\nset bell-style \n",
+            &[("bell-style", "audible")],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "GNU-rejected set values report",
+            "set comment-begin\nset editing-mode em\nset keymap not-a-keymap\n",
+            &[],
+            &[],
+            &[
+                full(1, "comment-begin", "could not set value to `'"),
+                full(2, "editing-mode", "could not set value to `em'"),
+                full(3, "keymap", "could not set value to `not-a-keymap'"),
+            ],
+            None,
+        ),
+        (
+            "set keyword accepts TAB after set",
+            "set\tbell-style none\n",
+            &[("bell-style", "none")],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "set keyword accepts repeated spaces",
+            "set  bell-style none\n",
+            &[("bell-style", "none")],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "set keyword is case-insensitive",
+            "SET bell-style none\n",
+            &[("bell-style", "none")],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "set keyword accepts mixed case and TAB",
+            "Set\t bell-style none\n",
+            &[("bell-style", "none")],
+            &[],
+            &[],
+            None,
+        ),
+    ];
+
+    for (label, input, expected_variables, absent, diagnostics, current) in CASES {
+        let (keymap, variables, reported) = parse_text(input);
+        check_diagnostics(label, &reported, diagnostics);
+        for (name, value) in expected_variables.iter() {
+            assert_eq!(&variables[*name], value, "{label}: variable {name}");
+        }
+        for name in absent.iter() {
+            assert!(
+                !variables.contains_key(name),
+                "{label}: {name} must stay unset"
+            );
+        }
+        if let Some(current) = current {
+            assert_eq!(keymap.current(), &current.name(), "{label}: current keymap");
+        }
+    }
 }
-
 #[test]
-fn accepts_the_set_values_gnu_readline_accepts() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
+fn set_variable_table() {
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static [&'static str],
+        Option<Map>,
+    );
+    const CASES: &[Case] = &[
+        (
+            "unknown variables are ignored and unknown booleans are off",
+            concat!(
+                "set completion-query-items many\n",
+                "set not-a-readline-variable on\n",
+                "set completion-ignore-case maybe\n",
+                "set disable-completion",
+            ),
+            &[
+                ("completion-query-items", "0"),
+                ("completion-ignore-case", "off"),
+                ("disable-completion", "on"),
+            ],
+            &["not-a-readline-variable"],
+            None,
+        ),
+        (
+            "history-search-delimiter-chars is not a Readline variable",
+            "set history-search-delimiter-chars X",
+            &[],
+            &["history-search-delimiter-chars"],
+            None,
+        ),
+        (
+            "the histchars family is not Readline variables",
+            concat!(
+                "set histchars %~#\n",
+                "set history-word-delimiters XYZ\n",
+                "set history-no-expand-chars XYZ\n",
+                "set history-quotes-inhibit-expansion on",
+            ),
+            &[],
+            &[
+                "histchars",
+                "history-word-delimiters",
+                "history-no-expand-chars",
+                "history-quotes-inhibit-expansion",
+            ],
+            None,
+        ),
+        (
+            "invalid editing-mode and keymap values are ignored",
+            concat!(
+                "set editing-mode vi\n",
+                "set editing-mode readline-but-not-real\n",
+                "set keymap vi-command\n",
+                "set keymap not-a-keymap",
+            ),
+            &[("editing-mode", "vi"), ("keymap", "vi")],
+            &[],
+            Some(VI_INSERT),
+        ),
+    ];
 
-    let diagnostics = InputrcParser::new()
-        .parse_str(
-            "set bell-style on\nset bell-style visible\nset bell-style NONE\nset editing-mode vi-command\nset editing-mode emacs-standard\nset comment-begin ##\n",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    // GNU stores the canonical value of the variables it normalizes.
-    assert_eq!(variables["bell-style"], "none");
-    assert_eq!(variables["editing-mode"], "emacs");
-    assert_eq!(keymap.current(), &KeyMapName::EmacsStandard);
-}
-
-#[test]
-fn final_bare_cr_is_preserved_in_unterminated_binding() {
-    for (input, binds) in [
-        (b"\"\\C-o\": backward-char\r".as_slice(), false),
-        (b"\"\\C-o\": backward-char".as_slice(), true),
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        InputrcParser::new()
-            .parse_bytes(input, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            binds.then_some(&KeyBinding::Command(EditCommand::BackwardChar)),
-            "{input:?}",
-        );
+    for (label, input, expected_variables, absent, current) in CASES {
+        let (keymap, variables, _reported) = parse_text(input);
+        for (name, value) in expected_variables.iter() {
+            assert_eq!(&variables[*name], value, "{label}: variable {name}");
+        }
+        for name in absent.iter() {
+            assert!(
+                !variables.contains_key(name),
+                "{label}: {name} must stay unset"
+            );
+        }
+        if let Some(current) = current {
+            assert_eq!(keymap.current(), &current.name(), "{label}: current keymap");
+        }
     }
 }
 
@@ -91,144 +406,697 @@ fn numeric_set_normalization_preserves_nonnumeric_values() {
     }
 }
 
-#[test]
-fn unquotes_set_values_like_gnu_readline() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-
-    let diagnostics = InputrcParser::new()
-        .parse_str(
-            "set comment-begin \"\"\nset bell-style \"none\"\nset editing-mode \"vi-command\"\nset bell-style \"bogus\"\n",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    // GNU reads the value without the surrounding quotes, so the empty
-    // value is empty and the rejected value is reported unquoted.
-    assert_eq!(diagnostics.len(), 2);
-    assert_eq!(diagnostics[0].variable, "comment-begin");
-    assert_eq!(diagnostics[0].message, "could not set value to `'");
-    assert_eq!(diagnostics[1].variable, "bell-style");
-    assert_eq!(diagnostics[1].message, "could not set value to `bogus'");
-    assert_eq!(variables["bell-style"], "none");
-    assert_eq!(variables["editing-mode"], "vi");
-    // GNU derives the keymap variable from the editing mode.
-    assert_eq!(variables["keymap"], "vi-insert");
-    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
-}
+// ---------------------------------------------------------------------------
+// bindings
+// ---------------------------------------------------------------------------
 
 #[test]
-fn empty_bell_style_values_select_audible() {
-    for suffix in ["\"\"", ""] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                &format!("set bell-style none\nset bell-style {suffix}\n"),
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-
-        assert!(diagnostics.is_empty(), "{suffix:?}: {diagnostics:?}");
-        assert_eq!(variables["bell-style"], "audible", "{suffix:?}");
-    }
-}
-
-#[test]
-fn rejects_the_set_values_gnu_readline_rejects() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-
-    let diagnostics = InputrcParser::new()
-        .parse_str(
-            "set comment-begin\nset editing-mode em\nset keymap not-a-keymap\n",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert_eq!(diagnostics.len(), 3);
-    assert_eq!(diagnostics[0].variable, "comment-begin");
-    assert_eq!(diagnostics[0].message, "could not set value to `'");
-    assert_eq!(diagnostics[1].variable, "editing-mode");
-    assert_eq!(diagnostics[1].message, "could not set value to `em'");
-    assert_eq!(diagnostics[2].variable, "keymap");
-    assert_eq!(
-        diagnostics[2].message,
-        "could not set value to `not-a-keymap'"
-    );
-}
-
-#[test]
-fn sushline_vi_register_command_is_opt_in_for_inputrc_bindings() {
-    let config = Config::default();
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    assert!(!variables.is_on("sushline-vi-registers"));
-
-    InputrcParser::new()
-        .parse_str(
-            "set keymap vi-command\n\"Q\": vi-set-register",
-            &config,
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    assert!(keymap.lookup(&KeyMapName::ViCommand, b"Q").is_none());
-
-    InputrcParser::new()
-        .parse_str(
-            "set sushline-vi-registers on\nset keymap vi-command\n\"Q\": vi-set-register",
-            &config,
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    assert!(variables.is_on("sushline-vi-registers"));
-    assert_eq!(
-        keymap.lookup(&KeyMapName::ViCommand, b"Q"),
-        Some(&KeyBinding::NamedCommand("vi-set-register".to_string()))
-    );
-}
-
-#[test]
-fn parses_variables_bindings_and_conditionals() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
+fn variables_bindings_and_conditionals_parse_together() {
     let config = Config {
         application_name: "Bash".to_string(),
-        ..Default::default()
+        ..Config::default()
     };
-    InputrcParser::new()
-        .parse_str(
-            r#"
+    let (keymap, variables, reported) = parse_text_with(
+        r#"
                 set editing-mode emacs
                 "\C-x\C-a": beginning-of-line
                 $if Bash
                 "\C-o": "echo hi"
                 $endif
                 "#,
-            &config,
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
+        &config,
+        false,
+    );
+    assert!(reported.is_empty(), "{reported:?}");
     assert_eq!(variables["editing-mode"], "emacs");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x18, 0x01]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
+    check_bindings(
+        "variables, bindings and conditionals",
+        &keymap,
+        &[
+            (EMACS, &[0x18, 0x01], cmd(EditCommand::BeginningOfLine)),
+            (EMACS, &[0x0f], mac(b"echo hi")),
+        ],
     );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"echo hi".to_vec()))
+}
+
+#[test]
+fn binding_table() {
+    type Case = (&'static str, &'static str, &'static [Bind], Option<Map>);
+    const CASES: &[Case] = &[
+        (
+            "the keymap variable selects the binding target, not the runtime map",
+            "set editing-mode vi\nset keymap vi-command\nq: accept-line",
+            &[
+                (VI_COMMAND, b"q", cmd(EditCommand::AcceptLine)),
+                (VI_INSERT, b"q", cmd(EditCommand::SelfInsert)),
+            ],
+            Some(VI_INSERT),
+        ),
+        (
+            "GNU-style conditions and trailing function text",
+            r#"
+                $if version >= 8.0
+                "\C-a": beginning-of-line trailing documentation is ignored
+                $endif
+                $if mode > vi
+                "\C-]": end-of-line
+                $endif
+                $if mode=emacs
+                "\C-o": "mode"
+                $endif
+                $if completion-ignore-case=on
+                "\C-x\C-b": end-of-line
+                $endif
+                "#,
+            &[
+                (EMACS, &[0x01], cmd(EditCommand::BeginningOfLine)),
+                (EMACS, &[0x0f], mac(b"mode")),
+                (EMACS, &[0x18, 0x02], UNBOUND),
+                (EMACS, &[0x1d], named("character-search")),
+            ],
+            None,
+        ),
+        (
+            "quoted macros parse before valid trailing text",
+            "\n\"\\C-o\": \"hello\" trailing\n\"\\C-p\": 'world' # comment\n",
+            &[
+                (EMACS, &[0x0f], mac(b"hello")),
+                (EMACS, &[0x10], mac(b"world")),
+            ],
+            None,
+        ),
+        (
+            "an unclosed conditional at EOF is recovered",
+            "$if mode=emacs\n\"\\C-o\": \"C\"\n",
+            &[(EMACS, &[0x0f], mac(b"C"))],
+            None,
+        ),
+        (
+            "space-terminated quoted key binds",
+            "\"\\C-o\" abort\n",
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "TAB-terminated quoted key binds",
+            "\"\\C-o\"\tabort\n",
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "space-terminated bare key binds its first byte",
+            "abc abort\n",
+            &[(EMACS, b"a", cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "TAB-terminated bare key binds its first byte",
+            "abc\tabort\n",
+            &[(EMACS, b"a", cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "a bare key before a separator binds its first byte",
+            "abc: abort\n",
+            &[(EMACS, b"a", cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "an escaped control sequence decodes to one byte",
+            "\\C-a\\C-o: abort\n",
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "a prefix character combines with a control escape",
+            "xC-y: abort\n",
+            &[(EMACS, &[0x19], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "control-meta decodes to the high-bit byte",
+            "C-M-x: abort\n",
+            &[(EMACS, &[0x98], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "DEL decodes to 0x7f",
+            "DEL: abort\n",
+            &[(EMACS, &[0x7f], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "a single-quoted key is its quote byte",
+            "'x': abort\n",
+            &[(EMACS, b"'", cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "meta escape binds ESC plus the key with convert-meta on",
+            "set convert-meta on\n\\M-a: abort\n",
+            &[(EMACS, &[0x1b, b'a'], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "trailing junk without whitespace joins the macro",
+            "\"\\C-o\": \"echo hi\"junk\n",
+            &[(EMACS, &[0x0f], mac(b"echo hi\"junk"))],
+            None,
+        ),
+        (
+            "an equivalency is a silent no-op",
+            "\"\\C-o\":=abort\n",
+            &[(EMACS, &[0x0f], Want::NotCommand(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "empty quoted keys and garbage lines never stop the file",
+            "\"\": abort\ngarbage line here\n\"\\C-p\": abort\n",
+            &[(EMACS, &[0x10], cmd(EditCommand::Abort))],
+            None,
+        ),
+        (
+            "junk after a quoted key still binds it",
+            "\"\\C-o\"x: abort\n",
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            None,
+        ),
+    ];
+
+    for (label, input, expected, current) in CASES {
+        let (keymap, _variables, reported) = parse_text(input);
+        assert!(reported.is_empty(), "{label}: {reported:?}");
+        check_bindings(label, &keymap, expected);
+        if let Some(current) = current {
+            assert_eq!(keymap.current(), &current.name(), "{label}: current keymap");
+        }
+    }
+}
+
+#[test]
+fn binding_diagnostic_table() {
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [Diag],
+        &'static [(&'static str, &'static str)],
+        &'static [Bind],
     );
+    const CASES: &[Case] = &[
+        (
+            "unknown directives report while unknown functions unbind silently",
+            "$unknown directive\n\"\\C-x\\C-a\": not-a-real-function\n\"\\C-o\": end-of-line\n",
+            &[full(1, "unknown", "unknown parser directive")],
+            &[],
+            &[
+                (EMACS, &[0x18, 0x01], UNBOUND),
+                (EMACS, &[0x0f], cmd(EditCommand::EndOfLine)),
+            ],
+        ),
+        (
+            "an unknown key modifier reports and parsing continues",
+            "x-y: abort\n\"\\C-p\": abort\nset bell-style audible\n",
+            &[directive(1, "x-y: unknown key modifier")],
+            &[("bell-style", "audible")],
+            &[(EMACS, &[0x10], cmd(EditCommand::Abort))],
+        ),
+        (
+            "an unterminated quoted key reports and parsing continues",
+            "\"\\C-o\n\"\\C-p\": abort\nset bell-style audible\n",
+            &[directive(1, "\"\\C-o: no closing `\"' in key binding")],
+            &[("bell-style", "audible")],
+            &[(EMACS, &[0x10], cmd(EditCommand::Abort))],
+        ),
+        (
+            "a quoted key without a terminator reports and parsing continues",
+            "\"\\C-o\"\n\"\\C-p\": abort\n",
+            &[at(1, "\"\\C-o\": no key sequence terminator")],
+            &[],
+            &[(EMACS, &[0x10], cmd(EditCommand::Abort))],
+        ),
+        (
+            "a bare key without a terminator reports and parsing continues",
+            "abc\n\"\\C-p\": abort\n",
+            &[at(1, "abc: no key sequence terminator")],
+            &[],
+            &[(EMACS, &[0x10], cmd(EditCommand::Abort))],
+        ),
+        (
+            "a separator-first line reports a missing key sequence",
+            ": abort\n\"\\C-p\": abort\n",
+            &[plain(
+                "`: abort': invalid key binding: missing key sequence",
+            )],
+            &[],
+            &[(EMACS, &[0x10], cmd(EditCommand::Abort))],
+        ),
+        (
+            "an unterminated macro reports and parsing continues",
+            "\"\\C-o\": \"unterminated\n\"\\C-p\": abort\n",
+            &[plain("`\"unterminated': missing closing quote for macro")],
+            &[],
+            &[(EMACS, &[0x10], cmd(EditCommand::Abort))],
+        ),
+        (
+            "an empty quoted key without a separator reports",
+            "\"\"\n",
+            &[plain("\"\": no key sequence terminator")],
+            &[],
+            &[],
+        ),
+    ];
+
+    for (label, input, diagnostics, expected_variables, expected_bindings) in CASES {
+        let (keymap, variables, reported) = parse_text(input);
+        check_diagnostics(label, &reported, diagnostics);
+        for (name, value) in expected_variables.iter() {
+            assert_eq!(&variables[*name], value, "{label}: variable {name}");
+        }
+        check_bindings(label, &keymap, expected_bindings);
+    }
+}
+
+#[test]
+fn binding_stage_table() {
+    type Case = (
+        &'static str,
+        &'static [&'static str],
+        &'static [Bind],
+        &'static [Bind],
+        &'static [Diag],
+    );
+    const CASES: &[Case] = &[
+        (
+            "an unknown function name unbinds silently",
+            &["\"\\C-o\": abort\n", "\"\\C-o\": nosuchfunc\n"],
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            &[(EMACS, &[0x0f], UNBOUND)],
+            &[],
+        ),
+        (
+            "an empty function name after a space unbinds silently",
+            &["\"\\C-o\": abort\n", "\"\\C-o\": \n"],
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            &[(EMACS, &[0x0f], UNBOUND)],
+            &[],
+        ),
+        (
+            "a missing function name unbinds silently",
+            &["\"\\C-o\": abort\n", "\"\\C-o\":\n"],
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            &[(EMACS, &[0x0f], UNBOUND)],
+            &[],
+        ),
+        (
+            "an equivalency still checks its macro",
+            &["\"\\C-o\":=abort\n", "\"\\C-o\":= \"unterminated\n"],
+            &[],
+            &[],
+            &[plain("`\"unterminated': missing closing quote for macro")],
+        ),
+        (
+            "a space before the separator makes the colon the function token",
+            &["\"\\C-o\": abort\n", "\"\\C-o\" : abort\n"],
+            &[(EMACS, &[0x0f], cmd(EditCommand::Abort))],
+            &[(EMACS, &[0x0f], UNBOUND)],
+            &[],
+        ),
+    ];
+
+    for (label, stages, after_first, final_bindings, diagnostics) in CASES {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        let mut reported = Vec::new();
+        for (index, input) in stages.iter().enumerate() {
+            reported = InputrcParser::new()
+                .parse_str(input, &Config::default(), &mut keymap, &mut variables)
+                .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            if index == 0 {
+                check_bindings(label, &keymap, after_first);
+            }
+            if index + 1 < stages.len() {
+                assert!(reported.is_empty(), "{label}: setup reported {reported:?}");
+            }
+        }
+        check_diagnostics(label, &reported, diagnostics);
+        check_bindings(label, &keymap, final_bindings);
+    }
+}
+
+#[test]
+fn vi_register_binding_is_opt_in() {
+    type Case = (&'static str, &'static [&'static str], bool, &'static [Bind]);
+    const CASES: &[Case] = &[
+        (
+            "the sushline vi register command is disabled by default",
+            &["set keymap vi-command\n\"Q\": vi-set-register"],
+            false,
+            &[(VI_COMMAND, b"Q", UNBOUND)],
+        ),
+        (
+            "the sushline vi register command binds when enabled",
+            &[
+                "set keymap vi-command\n\"Q\": vi-set-register",
+                "set sushline-vi-registers on\nset keymap vi-command\n\"Q\": vi-set-register",
+            ],
+            true,
+            &[(VI_COMMAND, b"Q", named("vi-set-register"))],
+        ),
+    ];
+
+    for (label, stages, enabled, expected) in CASES {
+        let mut keymap = KeyMap::emacs_default();
+        let mut variables = Variables::new();
+        for input in stages.iter() {
+            InputrcParser::new()
+                .parse_str(input, &Config::default(), &mut keymap, &mut variables)
+                .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        }
+        assert_eq!(
+            variables.is_on("sushline-vi-registers"),
+            *enabled,
+            "{label}"
+        );
+        check_bindings(label, &keymap, expected);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// raw bytes and non-UTF-8 input
+// ---------------------------------------------------------------------------
+
+#[test]
+fn non_utf8_binding_table() {
+    type Case = (&'static str, &'static [u8], &'static [u8], Want);
+    const CASES: &[Case] = &[
+        (
+            "a binding before non-UTF-8 trailing bytes still parses",
+            b"\"\\C-o\": beginning-of-line # comment \xff\n",
+            &[0x0f],
+            cmd(EditCommand::BeginningOfLine),
+        ),
+        (
+            "a binding before non-UTF-8 trailing text still parses",
+            b"\"\\C-o\": beginning-of-line trailing \xff\n",
+            &[0x0f],
+            cmd(EditCommand::BeginningOfLine),
+        ),
+        (
+            "a quoted macro parses before non-UTF-8 trailing text",
+            b"\"\\C-o\": \"hello\" trailing \xff\n",
+            &[0x0f],
+            mac(b"hello"),
+        ),
+        (
+            "a single-quoted macro parses before a non-UTF-8 comment",
+            b"\"\\C-p\": 'world' # comment \xff\n",
+            &[0x10],
+            mac(b"world"),
+        ),
+        (
+            "a raw non-UTF-8 byte inside a double-quoted key binds",
+            b"\"\xff\": beginning-of-line\n",
+            &[0xff],
+            cmd(EditCommand::BeginningOfLine),
+        ),
+        (
+            "the ASCII octal spelling of the same key binds",
+            b"\"\\377\": beginning-of-line\n",
+            &[0xff],
+            cmd(EditCommand::BeginningOfLine),
+        ),
+        (
+            "a raw non-UTF-8 key does not salvage an invalid command value",
+            b"\"\xff\": beginning-of-line\xff\n",
+            &[0xff],
+            cmd(EditCommand::SelfInsert),
+        ),
+        (
+            "a raw non-UTF-8 key does not salvage an invalid macro value",
+            b"\"\xff\": \"before \xff after\"\n",
+            &[0xff],
+            cmd(EditCommand::SelfInsert),
+        ),
+    ];
+
+    for (label, input, key, want) in CASES {
+        let (keymap, _variables, reported) = parse_bytes(input);
+        assert!(reported.is_empty(), "{label}: {reported:?}");
+        check_bindings(label, &keymap, &[(EMACS, *key, *want)]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CRLF line endings
+// ---------------------------------------------------------------------------
+
+#[test]
+fn crlf_bytes_table() {
+    for (input, binds) in [
+        (b"\"\\C-o\": backward-char\r".as_slice(), false),
+        (b"\"\\C-o\": backward-char".as_slice(), true),
+    ] {
+        let (keymap, _variables, _reported) = parse_bytes(input);
+        let expected = binds.then_some(KeyBinding::Command(EditCommand::BackwardChar));
+        assert_eq!(
+            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+            expected.as_ref(),
+            "{input:?}",
+        );
+    }
+}
+
+#[test]
+fn crlf_table() {
+    type Case = (
+        &'static str,
+        &'static str,
+        bool,
+        &'static [Diag],
+        &'static [(&'static str, &'static str)],
+        &'static [Bind],
+    );
+    const CASES: &[Case] = &[
+        (
+            "a CRLF boolean set value does not select the LF condition",
+            "set completion-ignore-case on\r\n$if completion-ignore-case = on\n\"\\C-o\": \"M\"\n$endif\n",
+            false,
+            &[],
+            &[("completion-ignore-case", "off")],
+            &[(EMACS, &[0x0f], named("operate-and-get-next"))],
+        ),
+        (
+            "an LF boolean set value selects the LF condition",
+            "set completion-ignore-case on\n$if completion-ignore-case = on\n\"\\C-o\": \"M\"\n$endif\n",
+            false,
+            &[],
+            &[("completion-ignore-case", "on")],
+            &[(EMACS, &[0x0f], mac(b"M"))],
+        ),
+        (
+            "a CRLF boolean set value does not select the LF condition: second variable",
+            "set show-all-if-ambiguous on\r\n$if show-all-if-ambiguous = on\n\"\\C-o\": \"M\"\n$endif\n",
+            false,
+            &[],
+            &[("show-all-if-ambiguous", "off")],
+            &[(EMACS, &[0x0f], named("operate-and-get-next"))],
+        ),
+        (
+            "an LF boolean set value selects the LF condition: second variable",
+            "set show-all-if-ambiguous on\n$if show-all-if-ambiguous = on\n\"\\C-o\": \"M\"\n$endif\n",
+            false,
+            &[],
+            &[("show-all-if-ambiguous", "on")],
+            &[(EMACS, &[0x0f], mac(b"M"))],
+        ),
+        (
+            "a CRLF binding is unbound unlike LF",
+            "\"\\C-o\": backward-char\r\n",
+            false,
+            &[],
+            &[],
+            &[(EMACS, &[0x0f], UNBOUND)],
+        ),
+        (
+            "an LF binding binds",
+            "\"\\C-o\": backward-char\n",
+            false,
+            &[],
+            &[],
+            &[(EMACS, &[0x0f], cmd(EditCommand::BackwardChar))],
+        ),
+        (
+            "a CRLF quoted macro includes the quote and CR",
+            "\"\\C-o\": \"TRUE\"\r\n",
+            false,
+            &[],
+            &[],
+            &[(EMACS, &[0x0f], mac(b"TRUE\"\r"))],
+        ),
+        (
+            "an LF quoted macro is clean",
+            "\"\\C-o\": \"TRUE\"\n",
+            false,
+            &[],
+            &[],
+            &[(EMACS, &[0x0f], mac(b"TRUE"))],
+        ),
+        (
+            "a final bare CR quoted macro includes the quote and CR",
+            "\"\\C-o\": \"TRUE\"\r",
+            false,
+            &[],
+            &[],
+            &[(EMACS, &[0x0f], mac(b"TRUE\"\r"))],
+        ),
+        (
+            "a lone CRLF $endif reports and parsing continues",
+            "$endif\r\n\"\\C-o\": backward-char\n",
+            false,
+            &[var("endif\r", "unknown parser directive")],
+            &[],
+            &[(EMACS, &[0x0f], cmd(EditCommand::BackwardChar))],
+        ),
+        (
+            "a nested CRLF $endif reports and parsing continues",
+            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$endif\r\n\"\\C-o\": backward-char\n",
+            false,
+            &[var("endif\r", "unknown parser directive")],
+            &[],
+            &[(EMACS, &[0x0f], cmd(EditCommand::BackwardChar))],
+        ),
+        (
+            "a bare $endif reports and parsing continues",
+            "$endif\n\"\\C-o\": \"X\"\n",
+            false,
+            &[flagged(1, "", "$endif without matching $if", true)],
+            &[],
+            &[(EMACS, &[0x0f], mac(b"X"))],
+        ),
+        (
+            "a CRLF $endif reports twice and parsing continues",
+            "$endif\r\n\"\\C-o\": backward-char\n$endif\n\"\\C-t\": \"Z\"\n",
+            false,
+            &[
+                flagged(1, "endif\r", "unknown parser directive", false),
+                flagged(3, "", "$endif without matching $if", true),
+            ],
+            &[],
+            &[
+                (EMACS, &[0x0f], cmd(EditCommand::BackwardChar)),
+                (EMACS, &[0x14], mac(b"Z")),
+            ],
+        ),
+        (
+            "CRLF conditional directives: all LF",
+            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$else\n\"\\C-o\": end-of-line\n$endif\n\"\\C-t\": \"Z\"\n",
+            false,
+            &[],
+            &[],
+            &[
+                (EMACS, &[0x0f], cmd(EditCommand::BeginningOfLine)),
+                (EMACS, &[0x14], mac(b"Z")),
+            ],
+        ),
+        (
+            "CRLF conditional directives: CR on $if",
+            "$if version >= 8.0\r\n\"\\C-o\": beginning-of-line\n$else\n\"\\C-o\": end-of-line\n$endif\n\"\\C-t\": \"Z\"\n",
+            false,
+            &[full(1, "", "trailing garbage on line: `\r'")],
+            &[],
+            &[
+                (EMACS, &[0x0f], cmd(EditCommand::EndOfLine)),
+                (EMACS, &[0x14], mac(b"Z")),
+            ],
+        ),
+        (
+            "CRLF conditional directives: CR on $else",
+            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$else\r\n\"\\C-o\": end-of-line\n$endif\n\"\\C-t\": \"Z\"\n",
+            false,
+            &[full(3, "else\r", "unknown parser directive")],
+            &[],
+            &[
+                (EMACS, &[0x0f], cmd(EditCommand::EndOfLine)),
+                (EMACS, &[0x14], mac(b"Z")),
+            ],
+        ),
+        (
+            "CRLF conditional directives: CR on $endif",
+            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$else\n\"\\C-o\": end-of-line\n$endif\r\n\"\\C-t\": \"Z\"\n",
+            false,
+            &[full(5, "endif\r", "unknown parser directive")],
+            &[],
+            &[
+                (EMACS, &[0x0f], cmd(EditCommand::BeginningOfLine)),
+                (EMACS, &[0x14], cmd(EditCommand::TransposeChars)),
+            ],
+        ),
+        (
+            "CRLF conditional directives: CR everywhere",
+            "$if version >= 8.0\r\n\"\\C-o\": beginning-of-line\n$else\r\n\"\\C-o\": end-of-line\n$endif\r\n\"\\C-t\": \"Z\"\n",
+            false,
+            &[
+                full(1, "", "trailing garbage on line: `\r'"),
+                full(3, "else\r", "unknown parser directive"),
+                full(5, "endif\r", "unknown parser directive"),
+            ],
+            &[],
+            &[
+                (EMACS, &[0x0f], named("operate-and-get-next")),
+                (EMACS, &[0x14], cmd(EditCommand::TransposeChars)),
+            ],
+        ),
+    ];
+
+    for (label, input, defaults, diagnostics, expected_variables, expected_bindings) in CASES {
+        let (keymap, variables, reported) = parse_text_with(input, &Config::default(), *defaults);
+        check_diagnostics(label, &reported, diagnostics);
+        for (name, value) in expected_variables.iter() {
+            assert_eq!(&variables[*name], value, "{label}: variable {name}");
+        }
+        check_bindings(label, &keymap, expected_bindings);
+    }
+}
+#[test]
+fn crlf_bell_style_table() {
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static [Bind],
+    );
+    const CASES: &[Case] = &[
+        (
+            "a CRLF bell-style enum does not select the LF condition",
+            "set bell-style visible\r\n$if bell-style = visible\n\"\\C-o\": \"M\"\n$endif\n",
+            &[("bell-style", "audible")],
+            &[(EMACS, &[0x0f], named("operate-and-get-next"))],
+        ),
+        (
+            "an LF bell-style enum selects the LF condition",
+            "set bell-style visible\n$if bell-style = visible\n\"\\C-o\": \"M\"\n$endif\n",
+            &[("bell-style", "visible")],
+            &[(EMACS, &[0x0f], mac(b"M"))],
+        ),
+    ];
+
+    for (label, input, expected_variables, expected_bindings) in CASES {
+        let (keymap, variables, _reported) = parse_text_with(input, &Config::default(), true);
+        for (name, value) in expected_variables.iter() {
+            assert_eq!(&variables[*name], value, "{label}: variable {name}");
+        }
+        check_bindings(label, &keymap, expected_bindings);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_inputrc_path_preserves_non_utf8_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::ffi::OsStr::from_bytes(b"/tmp/inputrc-\xff");
+    let selected = discover_inputrc_path_from_env(Some(path), None);
+    assert_eq!(selected.as_os_str().as_bytes(), path.as_bytes());
 }
 
 #[test]
@@ -259,113 +1127,6 @@ fn uppercase_condition_directives_skip_false_branch() {
 }
 
 #[test]
-fn ignores_unknown_variables_and_treats_unknown_bool_values_as_off() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-            .parse_str(
-                "set completion-query-items many\nset not-a-readline-variable on\nset completion-ignore-case maybe\nset disable-completion",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-    assert_eq!(variables["completion-query-items"], "0");
-    assert!(!variables.contains_key("not-a-readline-variable"));
-    assert_eq!(variables["completion-ignore-case"], "off");
-    assert_eq!(variables["disable-completion"], "on");
-}
-
-#[test]
-fn history_search_delimiter_chars_is_not_a_readline_variable() {
-    // GNU Readline 8.3 has no `history-search-delimiter-chars` variable
-    // (`bind` rejects it as unknown), so setting it stores nothing and the
-    // omitted-`?` needle scans to the end of the line regardless.
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "set history-search-delimiter-chars X",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    assert!(!variables.contains_key("history-search-delimiter-chars"));
-}
-
-#[test]
-fn histchars_family_variables_are_not_readline_variables() {
-    // GNU rejects `histchars`, `history-word-delimiters`,
-    // `history-no-expand-chars`, and `history-quotes-inhibit-expansion` as
-    // unknown, so none of them may be stored.
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "set histchars %~#\nset history-word-delimiters XYZ\nset history-no-expand-chars XYZ\nset history-quotes-inhibit-expansion on",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-    for name in [
-        "histchars",
-        "history-word-delimiters",
-        "history-no-expand-chars",
-        "history-quotes-inhibit-expansion",
-    ] {
-        assert!(!variables.contains_key(name), "{name}");
-    }
-}
-
-#[test]
-fn ignores_invalid_editing_mode_and_keymap_values() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-            .parse_str(
-                "set editing-mode vi\nset editing-mode readline-but-not-real\nset keymap vi-command\nset keymap not-a-keymap",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-    assert_eq!(variables["editing-mode"], "vi");
-    assert_eq!(variables["keymap"], "vi");
-    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
-}
-
-#[test]
-fn reports_unknown_directives_and_ignores_unknown_function_bindings() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    let diagnostics = InputrcParser::new()
-        .parse_str(
-            "$unknown directive\n\"\\C-x\\C-a\": not-a-real-function\n\"\\C-o\": end-of-line",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].path, None);
-    assert_eq!(diagnostics[0].line, 1);
-    assert_eq!(diagnostics[0].variable, "unknown");
-    assert_eq!(diagnostics[0].message, "unknown parser directive");
-    assert!(
-        keymap
-            .lookup(&KeyMapName::EmacsStandard, &[0x18, 0x01])
-            .is_none()
-    );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Command(EditCommand::EndOfLine))
-    );
-}
-
-#[test]
 fn inactive_include_is_recognized_but_not_loaded() {
     let dir = tempfile::tempdir().unwrap();
     let include = dir.path().join("inactive.inputrc");
@@ -382,74 +1143,6 @@ fn inactive_include_is_recognized_but_not_loaded() {
 
     assert!(diagnostics.is_empty());
     assert!(!variables.is_on("completion-ignore-case"));
-}
-
-#[test]
-fn keymap_variable_selects_binding_target_without_changing_runtime_map() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "set editing-mode vi\nset keymap vi-command\nq: accept-line",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert_eq!(keymap.current(), &KeyMapName::ViInsert);
-    assert!(matches!(
-        keymap.lookup(&KeyMapName::ViCommand, b"q"),
-        Some(KeyBinding::Command(EditCommand::AcceptLine))
-    ));
-    assert!(matches!(
-        keymap.lookup(&KeyMapName::ViInsert, b"q"),
-        Some(KeyBinding::Command(EditCommand::SelfInsert))
-    ));
-}
-
-#[test]
-fn parses_gnu_style_conditions_and_trailing_function_text() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            r#"
-                $if version >= 8.0
-                "\C-a": beginning-of-line trailing documentation is ignored
-                $endif
-                $if mode > vi
-                "\C-]": end-of-line
-                $endif
-                $if mode=emacs
-                "\C-o": "mode"
-                $endif
-                $if completion-ignore-case=on
-                "\C-x\C-b": end-of-line
-                $endif
-                "#,
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .unwrap();
-
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x01]),
-        Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-    );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"mode".to_vec()))
-    );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x18, 0x02]),
-        None
-    );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x1d]),
-        Some(&KeyBinding::NamedCommand("character-search".to_string()))
-    );
 }
 
 #[test]
@@ -1025,294 +1718,6 @@ fn finite_recursive_include_observes_variable_changes() {
 }
 
 #[test]
-fn parses_valid_binding_before_non_utf8_trailing_bytes() {
-    for prefix in [
-        br##""\C-o": beginning-of-line # comment "##.as_slice(),
-        br##""\C-o": beginning-of-line trailing "##.as_slice(),
-    ] {
-        let mut bytes = prefix.to_vec();
-        bytes.push(0xff);
-        bytes.push(b'\n');
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-
-        InputrcParser::new()
-            .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-        );
-    }
-}
-
-#[test]
-fn does_not_strip_non_utf8_comments_from_set_directives() {
-    let mut bytes = b"set bell-style none # comment ".to_vec();
-    bytes.push(0xff);
-    bytes.push(b'\n');
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::default_for_config(&Config::default());
-
-    InputrcParser::new()
-        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-
-    assert_eq!(variables["bell-style"], "audible");
-}
-
-#[test]
-fn crlf_boolean_set_values_do_not_select_lf_conditions() {
-    for variable in ["completion-ignore-case", "show-all-if-ambiguous"] {
-        for (ending, expected_value, selected) in [("\r\n", "off", false), ("\n", "on", true)] {
-            let inputrc =
-                format!("set {variable} on{ending}$if {variable} = on\n\"\\C-o\": \"M\"\n$endif\n");
-            let mut keymap = KeyMap::emacs_default();
-            let mut variables = Variables::new();
-            let diagnostics = InputrcParser::new()
-                .parse_str(&inputrc, &Config::default(), &mut keymap, &mut variables)
-                .unwrap();
-
-            let expected_binding = if selected {
-                KeyBinding::Macro(b"M".to_vec())
-            } else {
-                KeyBinding::NamedCommand("operate-and-get-next".to_string())
-            };
-            assert!(diagnostics.is_empty(), "{inputrc:?}: {diagnostics:?}");
-            assert_eq!(
-                keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-                Some(&expected_binding),
-                "{inputrc:?}"
-            );
-            assert_eq!(variables[variable], expected_value);
-        }
-    }
-}
-
-#[test]
-fn crlf_bell_style_enum_does_not_select_lf_condition() {
-    for (ending, selected) in [("\r\n", false), ("\n", true)] {
-        let inputrc = format!(
-            "set bell-style visible{ending}$if bell-style = visible\n\"\\C-o\": \"M\"\n$endif\n"
-        );
-        let config = Config::default();
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::default_for_config(&config);
-        InputrcParser::new()
-            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
-            .unwrap();
-
-        let expected_binding = if selected {
-            KeyBinding::Macro(b"M".to_vec())
-        } else {
-            KeyBinding::NamedCommand("operate-and-get-next".to_string())
-        };
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&expected_binding),
-            "{inputrc:?}"
-        );
-        assert_eq!(
-            variables["bell-style"],
-            if selected { "visible" } else { "audible" }
-        );
-    }
-}
-
-#[test]
-fn crlf_backward_char_binding_unbinds_unlike_lf() {
-    for (inputrc, expected) in [
-        ("\"\\C-o\": backward-char\r\n", None),
-        (
-            "\"\\C-o\": backward-char\n",
-            Some(KeyBinding::Command(EditCommand::BackwardChar)),
-        ),
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-
-        assert!(diagnostics.is_empty(), "{inputrc:?}: {diagnostics:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            expected.as_ref(),
-            "{inputrc:?}"
-        );
-    }
-}
-
-#[test]
-fn crlf_and_final_bare_cr_quoted_macros_include_quote_and_cr_unlike_lf() {
-    for (inputrc, expected) in [
-        ("\"\\C-o\": \"TRUE\"\r\n", b"TRUE\"\r".as_slice()),
-        ("\"\\C-o\": \"TRUE\"\n", b"TRUE".as_slice()),
-        ("\"\\C-o\": \"TRUE\"\r", b"TRUE\"\r".as_slice()),
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-
-        assert!(diagnostics.is_empty(), "{inputrc:?}: {diagnostics:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Macro(expected.to_vec())),
-            "{inputrc:?}"
-        );
-    }
-}
-
-#[test]
-fn parses_quoted_macros_before_valid_trailing_text() {
-    let inputrc = r#"
-"\C-o": "hello" trailing
-"\C-p": 'world' # comment
-"#;
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-
-    InputrcParser::new()
-        .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"hello".to_vec()))
-    );
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
-        Some(&KeyBinding::Macro(b"world".to_vec()))
-    );
-}
-
-#[test]
-fn parses_quoted_macros_before_non_utf8_trailing_bytes() {
-    for (line, key, expected) in [
-        (
-            br##""\C-o": "hello" trailing "##.as_slice(),
-            &[0x0f][..],
-            b"hello".as_slice(),
-        ),
-        (
-            br##""\C-p": 'world' # comment "##.as_slice(),
-            &[0x10][..],
-            b"world".as_slice(),
-        ),
-    ] {
-        let mut bytes = line.to_vec();
-        bytes.push(0xff);
-        bytes.push(b'\n');
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-
-        InputrcParser::new()
-            .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, key),
-            Some(&KeyBinding::Macro(expected.to_vec()))
-        );
-    }
-}
-
-#[test]
-fn binds_raw_non_utf8_byte_inside_double_quoted_key() {
-    // Measured Bash 5.3 PTY case: a single raw `0xFF` inside a
-    // double-quoted key binds as that key byte; the ASCII `\377` form
-    // remains supported by the regular UTF-8 parser.
-    let mut raw = b"\"".to_vec();
-    raw.push(0xff);
-    raw.extend_from_slice(b"\": beginning-of-line\n");
-    for (bytes, text) in [
-        (raw.as_slice().to_vec(), None),
-        (
-            b"\"\\377\": beginning-of-line\n".to_vec(),
-            Some("\"\\377\": beginning-of-line\n"),
-        ),
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        if let Some(line) = text {
-            InputrcParser::new()
-                .parse_str(line, &Config::default(), &mut keymap, &mut variables)
-                .unwrap();
-        } else {
-            InputrcParser::new()
-                .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-                .unwrap();
-        }
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
-            Some(&KeyBinding::Command(EditCommand::BeginningOfLine))
-        );
-    }
-}
-
-#[test]
-fn raw_non_utf8_key_respects_inactive_nested_conditionals() {
-    let mut bytes = b"$if version < 0.0\n".to_vec();
-    bytes.push(b'"');
-    bytes.push(0xff);
-    bytes.extend_from_slice(b"\": beginning-of-line\n\"\\377\": beginning-of-line\n");
-    bytes.extend_from_slice(b"$if version >= 0.0\n\"");
-    bytes.push(0xfe);
-    bytes.extend_from_slice(b"\": beginning-of-line\n$else\n\"");
-    bytes.push(0xfc);
-    bytes.extend_from_slice(b"\": beginning-of-line\n$endif\n$else\n\"");
-    bytes.push(0xfd);
-    bytes.extend_from_slice(b"\": end-of-line\n$endif\n");
-
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-
-    for key in [0xff, 0xfe, 0xfc] {
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[key]),
-            Some(&KeyBinding::Command(EditCommand::SelfInsert))
-        );
-    }
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0xfd]),
-        Some(&KeyBinding::Command(EditCommand::EndOfLine))
-    );
-}
-
-#[test]
-fn raw_non_utf8_key_does_not_salvage_invalid_binding_values() {
-    let mut invalid_command = b"\"".to_vec();
-    invalid_command.push(0xff);
-    invalid_command.extend_from_slice(b"\": beginning-of-line");
-    invalid_command.push(0xff);
-    invalid_command.push(b'\n');
-
-    let mut invalid_macro = b"\"".to_vec();
-    invalid_macro.push(0xff);
-    invalid_macro.extend_from_slice(b"\": \"before ");
-    invalid_macro.push(0xff);
-    invalid_macro.extend_from_slice(b" after\"\n");
-
-    for bytes in [invalid_command, invalid_macro] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        InputrcParser::new()
-            .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0xff]),
-            Some(&KeyBinding::Command(EditCommand::SelfInsert))
-        );
-    }
-}
-
-#[test]
 fn parses_measured_raw_0x80_0xfe_and_0xff_binding_values() {
     for (value, expected) in [
         (
@@ -1384,36 +1789,6 @@ fn parses_measured_raw_0x80_0xfe_and_0xff_binding_values() {
 }
 
 #[test]
-fn non_utf8_comment_bytes_do_not_fail_surrounding_lines() {
-    // Valid lines survive a Latin-1 0xFF comment byte; eight-bit escapes
-    // still decode to bytes.
-    let bytes = b"set editing-mode emacs\n# \xff\n\"\\C-o\": \"\\377\"\n".to_vec();
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-    assert_eq!(variables["editing-mode"], "emacs");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(vec![0xff]))
-    );
-    // Same bytes via a file read take the byte path, not read_to_string.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("inputrc");
-    std::fs::write(&path, &bytes).unwrap();
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_file(&path, &Config::default(), &mut keymap, &mut variables)
-        .unwrap();
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(vec![0xff]))
-    );
-}
-
-#[test]
 fn eight_bit_escapes_do_not_abort_later_lines() {
     // `"\\400"` wraps to NUL and `"\\x"` stays `x`; none fails the file.
     for (escape, key) in [
@@ -1437,23 +1812,6 @@ fn eight_bit_escapes_do_not_abort_later_lines() {
             "{escape:?}"
         );
         assert_eq!(variables["bell-style"], "none", "{escape:?}");
-    }
-}
-
-#[test]
-fn set_keyword_accepts_case_insensitive_whitespace_runs() {
-    for line in [
-        "set\tbell-style none\n",
-        "set  bell-style none\n",
-        "SET bell-style none\n",
-        "Set\t bell-style none\n",
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        InputrcParser::new()
-            .parse_str(line, &Config::default(), &mut keymap, &mut variables)
-            .unwrap_or_else(|err| panic!("line {line:?} must parse: {err:?}"));
-        assert_eq!(variables["bell-style"], "none", "line {line:?}");
     }
 }
 
@@ -1947,172 +2305,6 @@ fn meta_alias_conditions_observe_the_last_write_without_coercion() {
 }
 
 #[test]
-fn crlf_conditional_directives_report_diagnostics_and_apply_gnu_bindings() {
-    // The same five placements as the PTY fixture, checked at the parser
-    // boundary: the CR is a condition-line error for `$if`, part of the
-    // unknown-directive name for `$else` and `$endif`. The post-block
-    // sentinel is skipped because `$else` left the branch inactive, not
-    // because parsing stopped.
-    for (case, if_end, else_end, endif_end, diagnostics, ctrl_o, ctrl_t) in [
-        (
-            "all-lf",
-            "\n",
-            "\n",
-            "\n",
-            &[] as &[(usize, &str, &str)],
-            KeyBinding::Command(EditCommand::BeginningOfLine),
-            KeyBinding::Macro(b"Z".to_vec()),
-        ),
-        (
-            "if-cr",
-            "\r\n",
-            "\n",
-            "\n",
-            &[(1, "", "trailing garbage on line: `\r'")],
-            KeyBinding::Command(EditCommand::EndOfLine),
-            KeyBinding::Macro(b"Z".to_vec()),
-        ),
-        (
-            "else-cr",
-            "\n",
-            "\r\n",
-            "\n",
-            &[(3, "else\r", "unknown parser directive")],
-            KeyBinding::Command(EditCommand::EndOfLine),
-            KeyBinding::Macro(b"Z".to_vec()),
-        ),
-        (
-            "endif-cr",
-            "\n",
-            "\n",
-            "\r\n",
-            &[(5, "endif\r", "unknown parser directive")],
-            KeyBinding::Command(EditCommand::BeginningOfLine),
-            KeyBinding::Command(EditCommand::TransposeChars),
-        ),
-        (
-            "all-cr",
-            "\r\n",
-            "\r\n",
-            "\r\n",
-            &[
-                (1, "", "trailing garbage on line: `\r'"),
-                (3, "else\r", "unknown parser directive"),
-                (5, "endif\r", "unknown parser directive"),
-            ],
-            KeyBinding::NamedCommand("operate-and-get-next".to_string()),
-            KeyBinding::Command(EditCommand::TransposeChars),
-        ),
-    ] {
-        let inputrc = format!(
-            "$if version >= 8.0{if_end}\"\\C-o\": beginning-of-line\n$else{else_end}\"\\C-o\": end-of-line\n$endif{endif_end}\"\\C-t\": \"Z\"\n"
-        );
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let reported = InputrcParser::new()
-            .parse_str(&inputrc, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        let actual: Vec<_> = reported
-            .iter()
-            .map(|d| (d.line, d.variable.as_str(), d.message.as_str()))
-            .collect();
-        assert_eq!(actual, diagnostics, "{case}: {inputrc:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&ctrl_o),
-            "{case}: {inputrc:?}"
-        );
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x14]),
-            Some(&ctrl_t),
-            "{case}: {inputrc:?}"
-        );
-    }
-}
-
-#[test]
-fn unknown_endif_cr_reports_a_diagnostic_and_keeps_parsing() {
-    for (inputrc, endif_line) in [
-        ("$endif\r\n\"\\C-o\": backward-char\n", 1),
-        (
-            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$endif\r\n\"\\C-o\": backward-char\n",
-            3,
-        ),
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let reported = InputrcParser::new()
-            .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        let actual: Vec<_> = reported
-            .iter()
-            .map(|d| (d.line, d.variable.as_str(), d.message.as_str()))
-            .collect();
-        assert_eq!(
-            actual,
-            vec![(endif_line, "endif\r", "unknown parser directive")],
-            "{inputrc:?}"
-        );
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Command(EditCommand::BackwardChar)),
-            "{inputrc:?}"
-        );
-    }
-}
-
-#[test]
-fn bare_endif_reports_diagnostics_and_keeps_parsing() {
-    for (inputrc, expected, ctrl_o, ctrl_t) in [
-        (
-            "$endif\n\"\\C-o\": \"X\"\n",
-            vec![(1, "", "$endif without matching $if", true)],
-            Some(KeyBinding::Macro(b"X".to_vec())),
-            None,
-        ),
-        (
-            "$endif\r\n\"\\C-o\": backward-char\n$endif\n\"\\C-t\": \"Z\"\n",
-            vec![
-                (1, "endif\r", "unknown parser directive", false),
-                (3, "", "$endif without matching $if", true),
-            ],
-            Some(KeyBinding::Command(EditCommand::BackwardChar)),
-            Some(KeyBinding::Macro(b"Z".to_vec())),
-        ),
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let reported = InputrcParser::new()
-            .parse_str(inputrc, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        let actual: Vec<_> = reported
-            .iter()
-            .map(|d| {
-                (
-                    d.line,
-                    d.variable.as_str(),
-                    d.message.as_str(),
-                    d.directive_message,
-                )
-            })
-            .collect();
-        assert_eq!(actual, expected, "{inputrc:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            ctrl_o.as_ref(),
-            "{inputrc:?}"
-        );
-        if let Some(want) = ctrl_t.as_ref() {
-            assert_eq!(
-                keymap.lookup(&KeyMapName::EmacsStandard, &[0x14]),
-                Some(want),
-                "{inputrc:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn bare_else_reports_a_diagnostic_and_keeps_parsing() {
     let inputrc = "\"\\C-o\": \"A\"\n$else\n\"\\C-o\": \"C\"\n";
     let mut keymap = KeyMap::emacs_default();
@@ -2206,24 +2398,6 @@ fn conditional_frames_span_includes() {
             Some(&KeyBinding::Macro(expected.to_vec()))
         );
     }
-}
-
-#[test]
-fn top_level_unclosed_if_is_recovered_at_eof() {
-    let mut keymap = KeyMap::emacs_default();
-    let mut variables = Variables::new();
-    InputrcParser::new()
-        .parse_str(
-            "$if mode=emacs\n\"\\C-o\": \"C\"\n",
-            &Config::default(),
-            &mut keymap,
-            &mut variables,
-        )
-        .expect("open conditional at EOF is recoverable");
-    assert_eq!(
-        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-        Some(&KeyBinding::Macro(b"C".to_vec()))
-    );
 }
 
 #[test]
@@ -2493,351 +2667,79 @@ fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
         }
     }
 }
+#[test]
+fn does_not_strip_non_utf8_comments_from_set_directives() {
+    let mut bytes = b"set bell-style none # comment ".to_vec();
+    bytes.push(0xff);
+    bytes.push(b'\n');
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = Variables::default_for_config(&Config::default());
+
+    InputrcParser::new()
+        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
+        .unwrap();
+
+    assert_eq!(variables["bell-style"], "audible");
+}
 
 #[test]
-fn gnu_binding_grammar_matches_rl_parse_and_bind() {
-    use crate::keymap::KeyBinding;
+fn raw_non_utf8_key_respects_inactive_nested_conditionals() {
+    let mut bytes = b"$if version < 0.0\n".to_vec();
+    bytes.push(b'"');
+    bytes.push(0xff);
+    bytes.extend_from_slice(b"\": beginning-of-line\n\"\\377\": beginning-of-line\n");
+    bytes.extend_from_slice(b"$if version >= 0.0\n\"");
+    bytes.push(0xfe);
+    bytes.extend_from_slice(b"\": beginning-of-line\n$else\n\"");
+    bytes.push(0xfc);
+    bytes.extend_from_slice(b"\": beginning-of-line\n$endif\n$else\n\"");
+    bytes.push(0xfd);
+    bytes.extend_from_slice(b"\": end-of-line\n$endif\n");
 
-    // Space and tab terminators bind, quoted and unquoted.
-    for line in [
-        "\"\\C-o\" abort\n",
-        "\"\\C-o\"\tabort\n",
-        "abc abort\n",
-        "abc\tabort\n",
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(line, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{line:?}: {diagnostics:?}");
-        if line.starts_with('"') {
-            assert_eq!(
-                keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-                Some(&KeyBinding::Command(EditCommand::Abort)),
-                "{line:?}"
-            );
-        } else {
-            assert_eq!(
-                keymap.lookup(&KeyMapName::EmacsStandard, b"a"),
-                Some(&KeyBinding::Command(EditCommand::Abort)),
-                "{line:?}"
-            );
-        }
-    }
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = Variables::new();
+    InputrcParser::new()
+        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
+        .unwrap();
 
-    // Unquoted key forms decode to GNU's single byte.
-    for (line, expected) in [
-        ("abc: abort\n", vec![b'a']),
-        ("\\C-a\\C-o: abort\n", vec![0x0f]),
-        ("xC-y: abort\n", vec![0x19]),
-        ("C-M-x: abort\n", vec![0x98]),
-        ("DEL: abort\n", vec![0x7f]),
-        ("'x': abort\n", vec![b'\'']),
-    ] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(line, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{line:?}: {diagnostics:?}");
+    for key in [0xff, 0xfe, 0xfc] {
         assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &expected),
-            Some(&KeyBinding::Command(EditCommand::Abort)),
-            "{line:?}"
+            keymap.lookup(&KeyMapName::EmacsStandard, &[key]),
+            Some(&KeyBinding::Command(EditCommand::SelfInsert))
         );
     }
-    // `\M-a` with convert-meta on binds ESC + `a`.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "set convert-meta on\n\\M-a: abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x1b, b'a']),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-    }
-    // Unknown key modifier reports GNU's diagnostic and keeps the file going.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "x-y: abort\n\"\\C-p\": abort\nset bell-style audible\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].line, 1);
-        assert_eq!(diagnostics[0].message, "x-y: unknown key modifier");
-        assert!(diagnostics[0].directive_message);
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-        assert_eq!(variables["bell-style"], "audible");
-    }
+    assert_eq!(
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0xfd]),
+        Some(&KeyBinding::Command(EditCommand::EndOfLine))
+    );
+}
 
-    // Unknown and empty function names unbind silently.
-    for line in ["\"\\C-o\": nosuchfunc\n", "\"\\C-o\": \n", "\"\\C-o\":\n"] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\": abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-        let diagnostics = InputrcParser::new()
-            .parse_str(line, &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{line:?}: {diagnostics:?}");
-        assert!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]).is_none()
-                || keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f])
-                    != Some(&KeyBinding::Command(EditCommand::Abort)),
-            "{line:?}"
-        );
-    }
-
-    // Unterminated quoted key reports and continues, including a set line.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\n\"\\C-p\": abort\nset bell-style audible\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].line, 1);
-        assert_eq!(
-            diagnostics[0].message,
-            "\"\\C-o: no closing `\"' in key binding"
-        );
-        assert!(diagnostics[0].directive_message);
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-        assert_eq!(variables["bell-style"], "audible");
-    }
-
-    // Missing key sequence terminator, quoted and unquoted.
-    for (line, token) in [("\"\\C-o\"\n", "\"\\C-o\""), ("abc\n", "abc")] {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                &format!("{line}\"\\C-p\": abort\n"),
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(diagnostics.len(), 1, "{line:?}");
-        assert_eq!(diagnostics[0].line, 1);
-        assert_eq!(
-            diagnostics[0].message,
-            format!("{token}: no key sequence terminator")
-        );
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
-            Some(&KeyBinding::Command(EditCommand::Abort)),
-            "{line:?}"
-        );
-    }
-
-    // Separator-first lines report a missing key sequence.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                ": abort\n\"\\C-p\": abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(
-            diagnostics[0].message,
-            "`: abort': invalid key binding: missing key sequence"
-        );
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-    }
-
-    // Unterminated macro reports GNU's diagnostic and continues.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\": \"unterminated\n\"\\C-p\": abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(
-            diagnostics[0].message,
-            "`\"unterminated': missing closing quote for macro"
-        );
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-    }
-
-    // Trailing junk without whitespace joins the macro.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\": \"echo hi\"junk\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Macro(b"echo hi\"junk".to_vec()))
-        );
-    }
-
-    // Equivalency is a silent no-op that still checks macros.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\":=abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert!(diagnostics.is_empty());
-        assert_ne!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\":= \"unterminated\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(
-            diagnostics[0].message,
-            "`\"unterminated': missing closing quote for macro"
-        );
-    }
-
-    // Empty quoted keys and garbage lines never stop the file.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\": abort\ngarbage line here\n\"\\C-p\": abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x10]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-    }
-
-    // `"\C-o"x: abort` binds through junk after the quoted key.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\"x: abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-    }
-
-    // A space separator followed by `:` makes `:` the function token:
-    // unknown, so the key unbinds silently (GNU rl_parse_and_bind).
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\": abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        let diagnostics = InputrcParser::new()
-            .parse_str(
-                "\"\\C-o\" : abort\n",
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_ne!(
-            keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
-            Some(&KeyBinding::Command(EditCommand::Abort))
-        );
-    }
-
-    // An empty quoted key with no separator still reports the missing
-    // terminator, like GNU.
-    {
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        let diagnostics = InputrcParser::new()
-            .parse_str("\"\"\n", &Config::default(), &mut keymap, &mut variables)
-            .unwrap();
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].message, "\"\": no key sequence terminator");
-    }
+#[test]
+fn non_utf8_comment_bytes_do_not_fail_surrounding_lines() {
+    // Valid lines survive a Latin-1 0xFF comment byte; eight-bit escapes
+    // still decode to bytes.
+    let bytes = b"set editing-mode emacs\n# \xff\n\"\\C-o\": \"\\377\"\n".to_vec();
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = Variables::new();
+    InputrcParser::new()
+        .parse_bytes(&bytes, &Config::default(), &mut keymap, &mut variables)
+        .unwrap();
+    assert_eq!(variables["editing-mode"], "emacs");
+    assert_eq!(
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+        Some(&KeyBinding::Macro(vec![0xff]))
+    );
+    // Same bytes via a file read take the byte path, not read_to_string.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inputrc");
+    std::fs::write(&path, &bytes).unwrap();
+    let mut keymap = KeyMap::emacs_default();
+    let mut variables = Variables::new();
+    InputrcParser::new()
+        .parse_file(&path, &Config::default(), &mut keymap, &mut variables)
+        .unwrap();
+    assert_eq!(
+        keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
+        Some(&KeyBinding::Macro(vec![0xff]))
+    );
 }

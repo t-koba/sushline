@@ -437,13 +437,11 @@ where
         &self,
         state: &EditorState,
     ) -> (String, usize, horizontal::DisplayLine) {
-        if let Some((prompt, extra)) = active_search_prompt(state) {
-            let width = last_line_width(&prompt) + extra;
-            let geometry = search_prompt_geometry(&prompt, width);
-            return (prompt, width, geometry);
-        }
-        if let Some(search) = state.search.non_incremental_search.as_ref() {
-            let (prompt, extra) = search.prompt_text();
+        let search_prompt = active_search_prompt(state).or_else(|| {
+            let search = state.search.non_incremental_search.as_ref()?;
+            Some(search.prompt_text())
+        });
+        if let Some((prompt, extra)) = search_prompt {
             let width = last_line_width(&prompt) + extra;
             let geometry = search_prompt_geometry(&prompt, width);
             return (prompt, width, geometry);

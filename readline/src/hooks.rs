@@ -392,10 +392,7 @@ impl ActiveReadConfiguration<'_> {
         self.history
             .enforce_max_len_preserving_position(self.variables.history_size_limit());
         let removed = before.saturating_sub(self.history.len());
-        if removed != 0 {
-            *self.persistent_match_index =
-                shifted_history_index(*self.persistent_match_index, removed);
-        }
+        *self.persistent_match_index = shifted_history_index(*self.persistent_match_index, removed);
     }
 }
 

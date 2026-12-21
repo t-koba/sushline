@@ -623,7 +623,6 @@ fn filename_stat_kind(
     hooks: &mut dyn Hooks,
     editor: &mut HookEditor,
     default_path: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
-    read_kind: impl FnOnce(&Path) -> CompletionFileKind,
 ) -> Option<CompletionFileKind> {
     let (cached_kind, word) = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => return Some(*kind),
@@ -643,9 +642,9 @@ fn filename_stat_kind(
         .and_then(|path| os_str_to_completion_bytes(path.as_os_str()))
         && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes, editor)
     {
-        return Some(read_kind(&path_from_bytes(&alternate)?));
+        return Some(CompletionFileKind::read(&path_from_bytes(&alternate)?));
     }
-    cached_kind.or_else(|| Some(read_kind(&default_path(path)?)))
+    cached_kind.or_else(|| Some(CompletionFileKind::read(&default_path(path)?)))
 }
 
 fn filename_kind(
@@ -662,7 +661,6 @@ fn filename_kind(
         hooks,
         editor,
         std::convert::identity,
-        CompletionFileKind::read,
     )
 }
 
@@ -710,28 +708,15 @@ pub(crate) fn filename_visible_stats_marker(
     hooks: &mut impl Hooks,
     editor: &mut HookEditor,
 ) -> Option<char> {
-    filename_stat_kind(
-        word,
-        replacement,
-        metadata,
-        hooks,
-        editor,
-        |_| {
-            // Only the hook uses the typed directory. By default visible stats
-            // stat the replacement itself, ignoring any trailing slashes.
-            let end = replacement
-                .iter()
-                .rposition(|byte| *byte != b'/')
-                .map_or(0, |pos| pos + 1);
-            path_from_bytes(&expand_tilde_bytes(&replacement[..end]))
-        },
-        |path| {
-            path.symlink_metadata()
-                .map_or(CompletionFileKind::Other, |metadata| {
-                    CompletionFileKind::from_metadata(&metadata, || false)
-                })
-        },
-    )?
+    filename_stat_kind(word, replacement, metadata, hooks, editor, |_| {
+        // Only the hook uses the typed directory. By default visible stats
+        // stat the replacement itself, ignoring any trailing slashes.
+        let end = replacement
+            .iter()
+            .rposition(|byte| *byte != b'/')
+            .map_or(0, |pos| pos + 1);
+        path_from_bytes(&expand_tilde_bytes(&replacement[..end]))
+    })?
     .visible_stats_marker()
 }
 

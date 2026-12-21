@@ -152,11 +152,7 @@ where
         } else {
             0
         };
-        let next_byte = if completion_suffix_overlap > 0 {
-            suffix.get(completion_suffix_overlap).copied()
-        } else {
-            suffix.first().copied()
-        };
+        let next_byte = suffix.get(completion_suffix_overlap).copied();
         let filename_options = self.filename_options();
         let expand_tilde = self.variables.is_on("expand-tilde");
         let (replacement_tuple, menu_edited) =

@@ -737,8 +737,7 @@ where
         } else {
             "\r\n"
         };
-        let tracked = self.tracked_terminal_columns(state).max(1);
-        let origin = state.display.initial_column.min(tracked.saturating_sub(1)) as u16;
+        let origin = self.origin_column(state) as u16;
         if state.display.rendered_cursor_row > 0 {
             self.terminal.move_up(state.display.rendered_cursor_row)?;
         }

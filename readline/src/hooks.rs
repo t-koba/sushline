@@ -77,8 +77,7 @@ impl LineHint {
 
 pub(crate) fn is_valid_sgr(sgr: &str) -> bool {
     let bytes = sgr.as_bytes();
-    bytes.len() >= 3
-        && bytes.starts_with(b"\x1b[")
+    bytes.starts_with(b"\x1b[")
         && bytes.last() == Some(&b'm')
         && bytes[2..bytes.len() - 1]
             .iter()

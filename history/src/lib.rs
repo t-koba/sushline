@@ -1284,39 +1284,26 @@ impl History {
         match direction {
             HistoryDirection::Previous => {
                 let end = pos.min(self.entries.len().saturating_sub(1));
+                let needle_mask = byte_bigram_mask(needle);
                 // A one-byte ignore-case query has no bigram bits to filter on.
-                if !anchored && (!ignore_case || needle.len() > 1) {
-                    let needle_mask = byte_bigram_mask(needle);
-                    let finder = memchr::memmem::FinderRev::new(needle);
-                    return self.entries.range(..=end).enumerate().rev().find_map(
-                        |(idx, entry)| {
-                            if self.search_masks[idx] & needle_mask != needle_mask {
-                                return None;
-                            }
-                            let byte_offset = if ignore_case {
-                                rfind_bytes_with_case(&entry.line_bytes, needle, ignore_case)
-                            } else {
-                                finder.rfind(&entry.line_bytes)
-                            }?;
-                            Some(HistorySearchMatch {
-                                entry_index: idx,
-                                byte_offset,
-                                line_bytes: entry.line_bytes.clone(),
-                            })
-                        },
-                    );
-                }
+                let prefilter = !anchored && (!ignore_case || needle.len() > 1);
+                let finder = memchr::memmem::FinderRev::new(needle);
                 self.entries
                     .range(..=end)
                     .enumerate()
                     .rev()
                     .find_map(|(idx, entry)| {
+                        if prefilter && self.search_masks[idx] & needle_mask != needle_mask {
+                            return None;
+                        }
                         let byte_offset = if anchored {
                             starts_with_bytes(&entry.line_bytes, needle, ignore_case).then_some(0)
+                        } else if ignore_case {
+                            rfind_bytes_with_case(&entry.line_bytes, needle, ignore_case)
                         } else {
                             // GNU scans backwards from the end of the line,
                             // so the offset is the last occurrence.
-                            rfind_bytes_with_case(&entry.line_bytes, needle, ignore_case)
+                            finder.rfind(&entry.line_bytes)
                         }?;
                         Some(HistorySearchMatch {
                             entry_index: idx,

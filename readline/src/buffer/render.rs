@@ -191,25 +191,11 @@ pub(crate) fn bytes_lossless(bytes: &[u8]) -> String {
 /// that spells out no character is written as its placeholder. The text is
 /// compared with the buffer's characters, so it carries no raw-byte marker.
 pub(crate) fn append_bytes_decoded_lossless(out: &mut String, bytes: &[u8]) {
-    let mut idx = 0;
-    while idx < bytes.len() {
-        let first = bytes[idx];
-        let needed = utf8_sequence_len(first);
-        if needed > 1
-            && idx + needed <= bytes.len()
-            && let Ok(text) = std::str::from_utf8(&bytes[idx..idx + needed])
-            && let Some(ch) = text.chars().next()
-        {
-            out.push(ch);
-            idx += needed;
-            continue;
+    for (_, _, unit) in decoded_units(bytes) {
+        match unit {
+            DecodedUnit::Char(ch) => out.push(ch),
+            DecodedUnit::Raw(byte) => out.push(private_byte_char(byte)),
         }
-        if first.is_ascii() {
-            out.push(first as char);
-        } else {
-            out.push(private_byte_char(first));
-        }
-        idx += 1;
     }
 }
 

@@ -1199,34 +1199,16 @@ mod tests {
                     fs::write(unique_tmp_path(&base, nonce), b"collision").unwrap();
                 }
                 with_tmp_nonce(|| {
-                    let result = if let Some(attempts) = attempts {
-                        let options = HistoryWriteOptions {
-                            temporary_file_attempts: NonZeroUsize::new(attempts).unwrap(),
-                            ..HistoryWriteOptions::default()
-                        };
-                        match operation {
-                            0 => history.write_file_with_options(&path, options),
-                            1 => history.write_file_with_options(
-                                &path,
-                                HistoryWriteOptions {
-                                    write_timestamps: Some(true),
-                                    ..options
-                                },
-                            ),
-                            limit => History::truncate_file_with_options(&path, limit - 2, options),
-                        }
-                    } else {
-                        match operation {
-                            0 => history.write_file(&path),
-                            1 => history.write_file_with_options(
-                                &path,
-                                HistoryWriteOptions {
-                                    write_timestamps: Some(true),
-                                    ..HistoryWriteOptions::default()
-                                },
-                            ),
-                            limit => History::truncate_file(&path, limit - 2),
-                        }
+                    let mut options = HistoryWriteOptions {
+                        write_timestamps: (operation == 1).then_some(true),
+                        ..HistoryWriteOptions::default()
+                    };
+                    if let Some(attempts) = attempts {
+                        options.temporary_file_attempts = NonZeroUsize::new(attempts).unwrap();
+                    }
+                    let result = match operation {
+                        0 | 1 => history.write_file_with_options(&path, options),
+                        limit => History::truncate_file_with_options(&path, limit - 2, options),
                     };
                     if succeeds {
                         result.unwrap();

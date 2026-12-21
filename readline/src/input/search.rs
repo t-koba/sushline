@@ -1231,18 +1231,6 @@ where
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
-            &[0x07] => {
-                state.search.quoted_pending = false;
-                state.buffer = LineBuffer::from_bytes(search.original_line.clone());
-                state.history_entry_index = search.original_history_entry_index;
-                state.undo = search.original_undo.clone();
-                self.history.set_pos(search.original_history_pos);
-                // GNU rings on a non-incremental abort; incremental search
-                // stays quiet.
-                self.ding()?;
-                state.after_non_kill_command();
-                Ok(EditorOutcome::Continue)
-            }
             &[0x1b] if search.vi => {
                 // GNU vi non-incremental search treats ESC as query text, not
                 // an abort key: a history entry containing ESC is matchable.
@@ -1252,7 +1240,9 @@ where
                 state.input.changed_display = true;
                 Ok(EditorOutcome::Continue)
             }
-            &[0x1b] => {
+            // GNU rings on a non-incremental abort (C-g or ESC);
+            // incremental search stays quiet.
+            &[0x07] | &[0x1b] => {
                 state.search.quoted_pending = false;
                 state.buffer = LineBuffer::from_bytes(search.original_line.clone());
                 state.history_entry_index = search.original_history_entry_index;

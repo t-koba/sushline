@@ -5,7 +5,7 @@ use crate::completion::{
     CompletionWordScope, MenuCompletionEntryResult,
 };
 use crate::config::{Config, EditingMode, InputrcPath};
-use crate::inputrc::{InputrcDiagnostic, InputrcParser};
+use crate::inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
 use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
 use crate::prompt::{Prompt, SavedPrompt};
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
@@ -305,27 +305,31 @@ impl ActiveReadConfiguration<'_> {
 
     /// Load inputrc text into the active read's keymap and variables.
     pub fn load_inputrc_str(&mut self, source: &str) -> Result<(), crate::editor::ReadlineError> {
-        let diagnostics = InputrcParser::new()
-            .parse_str(source, self.config, self.keymap, self.variables)
-            .map_err(|e| {
-                crate::editor::ReadlineError::Inputrc(format!("line {}: {}", e.line, e.message))
-            })?;
-        *self.diagnostics = diagnostics;
-        *self.diagnostics_pending = !self.diagnostics.is_empty();
-        self.enforce_history_limit();
-        Ok(())
+        let parsed =
+            InputrcParser::new().parse_str(source, self.config, self.keymap, self.variables);
+        self.accept_inputrc(parsed)
     }
 
     /// Load an inputrc file into the active read's keymap and variables.
     pub fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
-        let diagnostics = InputrcParser::new()
-            .parse_file(path, self.config, self.keymap, self.variables)
-            .map_err(|e| {
-                crate::editor::ReadlineError::Inputrc(format!("line {}: {}", e.line, e.message))
-            })?;
+        let parsed =
+            InputrcParser::new().parse_file(path, self.config, self.keymap, self.variables);
+        self.accept_inputrc(parsed)?;
+        self.config.inputrc_path = InputrcPath::Path(path.to_path_buf());
+        Ok(())
+    }
+
+    /// Publish one parse outcome: map a parse error, then record the
+    /// diagnostics and reconcile the history limit.
+    fn accept_inputrc(
+        &mut self,
+        parsed: Result<Vec<InputrcDiagnostic>, InputrcError>,
+    ) -> Result<(), crate::editor::ReadlineError> {
+        let diagnostics = parsed.map_err(|e| {
+            crate::editor::ReadlineError::Inputrc(format!("line {}: {}", e.line, e.message))
+        })?;
         *self.diagnostics = diagnostics;
         *self.diagnostics_pending = !self.diagnostics.is_empty();
-        self.config.inputrc_path = InputrcPath::Path(path.to_path_buf());
         self.enforce_history_limit();
         Ok(())
     }

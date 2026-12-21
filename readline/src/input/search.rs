@@ -1006,24 +1006,20 @@ where
                 || failed_repeat_at_oldest)
             && (search.selection.survived_switch || !forward_query_failed);
         search.direction = direction;
+        // An empty query recalls the previous completed incremental search.
+        if search.query.is_empty()
+            && let Some(previous) = state.search.last_incremental_search.clone()
+        {
+            search.query = previous;
+        }
         if switched && !stale_draft && (search.selection.is_draft() || has_live_match) {
             search.selection.survived_switch = true;
-            if search.query.is_empty()
-                && let Some(previous) = state.search.last_incremental_search.clone()
-            {
-                search.query = previous;
-            }
             self.apply_search_match(state, &search);
             state.search.reverse_search = Some(search);
             return Ok(EditorOutcome::Continue);
         }
         if switched && !stale_draft && search.selection.is_draft() {
             search.selection.location = None;
-        }
-        if search.query.is_empty()
-            && let Some(previous) = state.search.last_incremental_search.clone()
-        {
-            search.query = previous;
         }
         // With no previous query to recall, a same-direction repeat is a
         // no-op: keep either the fresh prompt or the failure left by DEL.

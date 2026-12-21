@@ -883,46 +883,30 @@ where
         text: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(Option<CompletionResponse>, bool), ReadlineError> {
-        let (first, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            hooks.menu_completion_entry(text, 0, editor)
-        })?;
-        if edited {
-            return Ok((None, true));
-        }
         let mut candidates = Vec::new();
-        let mut filenames = matches!(&first, MenuCompletionEntryResult::FilenameEntry(_));
-        match first {
-            MenuCompletionEntryResult::UseDefault => return Ok((None, false)),
-            MenuCompletionEntryResult::End => {}
-            MenuCompletionEntryResult::Entry(entry)
-            | MenuCompletionEntryResult::FilenameEntry(entry) => {
-                candidates.push(CompletionCandidate::plain(entry));
-                let mut index = 1usize;
-                loop {
-                    let (next, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                        hooks.menu_completion_entry(text, index, editor)
-                    })?;
-                    if edited {
-                        return Ok((None, true));
-                    }
-                    let next_is_filename =
-                        matches!(&next, MenuCompletionEntryResult::FilenameEntry(_));
-                    match next {
-                        MenuCompletionEntryResult::Entry(entry)
-                        | MenuCompletionEntryResult::FilenameEntry(entry) => {
-                            filenames |= next_is_filename;
-                            candidates.push(CompletionCandidate::plain(entry));
-                        }
-                        MenuCompletionEntryResult::UseDefault | MenuCompletionEntryResult::End => {
-                            break;
-                        }
-                    }
-                    let Some(next_index) = index.checked_add(1) else {
-                        break;
-                    };
-                    index = next_index;
-                }
+        let mut filenames = false;
+        let mut index = 0usize;
+        loop {
+            let (next, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.menu_completion_entry(text, index, editor)
+            })?;
+            if edited {
+                return Ok((None, true));
             }
+            let next_is_filename = matches!(&next, MenuCompletionEntryResult::FilenameEntry(_));
+            match next {
+                MenuCompletionEntryResult::Entry(entry)
+                | MenuCompletionEntryResult::FilenameEntry(entry) => {
+                    filenames |= next_is_filename;
+                    candidates.push(CompletionCandidate::plain(entry));
+                }
+                MenuCompletionEntryResult::UseDefault if index == 0 => return Ok((None, false)),
+                MenuCompletionEntryResult::UseDefault | MenuCompletionEntryResult::End => break,
+            }
+            let Some(next_index) = index.checked_add(1) else {
+                break;
+            };
+            index = next_index;
         }
         // Measured GNU behavior for `rl_filename_completion_desired` set inside
         // `rl_menu_completion_entry_function`: the prune hook still observes a

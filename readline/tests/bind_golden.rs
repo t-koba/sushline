@@ -32,6 +32,56 @@ fn bash_oracle_command_with_inherited_term() -> Command {
     command
 }
 
+/// Runs one interactive Bash `bind` script and returns its standard output.
+///
+/// Interactive Bash may warn about the missing tty on standard error; those
+/// shell lines are not bind diagnostics. Any other line fails the assertion.
+fn bash_bind_stdout(script: &str) -> String {
+    let output = bash_oracle_command()
+        .env("INPUTRC", "/dev/null")
+        .args(["--noprofile", "--norc", "-i", "-c", script])
+        .output()
+        .expect("bash bind oracle");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let unexpected: Vec<_> = stderr
+        .lines()
+        .filter(|line| !is_tty_warning(line))
+        .collect();
+    assert!(unexpected.is_empty(), "{stderr:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Joins bind arguments into one shell command line, each followed by a space.
+fn bind_script(args: &[&str]) -> String {
+    let mut script = String::new();
+    for arg in args {
+        script.push_str(arg);
+        script.push(' ');
+    }
+    script
+}
+
+/// Whether an interactive Bash stderr line is its warning about running
+/// without a terminal; such lines are not bind diagnostics.
+fn is_tty_warning(line: &str) -> bool {
+    line.contains("cannot set terminal process group")
+        || line.contains("no job control in this shell")
+}
+
+/// The status lines starting with one of `prefixes`, in output order.
+fn bind_markers(stdout: &str, prefixes: &[&str]) -> Vec<String> {
+    stdout
+        .lines()
+        .filter(|line| prefixes.iter().any(|prefix| line.starts_with(prefix)))
+        .map(str::to_string)
+        .collect()
+}
+
 #[test]
 fn bind_x_reusable_output_matches_gnu_readline_oracle() {
     let bash = bash_oracle_command()
@@ -927,10 +977,7 @@ fn bind_unbound_query_and_print_punctuation_match_bash() {
         // (in particular a bind diagnostic) fails the assertion.
         let bash_stderr = String::from_utf8_lossy(&bash_query.stderr);
         assert!(
-            bash_stderr
-                .lines()
-                .all(|line| line.contains("cannot set terminal process group")
-                    || line.contains("no job control in this shell")),
+            bash_stderr.lines().all(is_tty_warning),
             "{map}: {bash_stderr}"
         );
         assert_eq!(
@@ -1368,43 +1415,13 @@ fn bind_f_in_file_set_keymap_selects_later_and_subsequent_targets_like_bash() {
     let path_str = path.to_str().unwrap().to_string();
 
     fn bash_transcript(path_str: &str, prefix: &[&str]) -> (String, Vec<String>) {
-        let mut script = String::new();
-        for arg in prefix {
-            script.push_str(arg);
-            script.push(' ');
-        }
+        let mut script = bind_script(prefix);
         script.push_str(&format!(
             "-f {} -q abort; echo during=$?; bind -q abort; echo after=$?",
             shell_single_quote(path_str)
         ));
-        let output = bash_oracle_command()
-            .env("INPUTRC", "/dev/null")
-            .args(["--noprofile", "--norc", "-i", "-c", &script])
-            .output()
-            .expect("bash bind -f oracle");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        // Interactive Bash may warn about the missing tty on stderr;
-        // those shell lines are not bind diagnostics. Any other line
-        // (in particular a bind diagnostic) fails the assertion.
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let unexpected: Vec<_> = stderr
-            .lines()
-            .filter(|line| {
-                !line.contains("cannot set terminal process group")
-                    && !line.contains("no job control in this shell")
-            })
-            .collect();
-        assert!(unexpected.is_empty(), "{stderr:?}");
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let markers: Vec<String> = stdout
-            .lines()
-            .filter(|line| line.starts_with("during=") || line.starts_with("after="))
-            .map(str::to_string)
-            .collect();
+        let stdout = bash_bind_stdout(&script);
+        let markers = bind_markers(&stdout, &["during=", "after="]);
         (stdout, markers)
     }
 
@@ -1480,41 +1497,14 @@ fn bind_m_operand_editing_mode_keeps_subsequent_target_like_bash() {
     // subsequent plain `-q` is back on emacs, like Bash. Without `-m` the
     // operand's vi-insert selection is adopted instead.
     fn bash_transcript(prefix: &[&str]) -> (String, Vec<String>) {
-        let mut script = String::new();
-        for arg in prefix {
-            script.push_str(arg);
-            script.push(' ');
-        }
+        let mut script = bind_script(prefix);
         script.push_str(&format!(
             "{} {}; bind -q abort; echo after=$?; bind -m vi-insert -q abort; echo vi=$?",
             shell_single_quote("set editing-mode vi"),
             shell_single_quote("\"\\C-x\\C-d\": abort"),
         ));
-        let output = bash_oracle_command()
-            .env("INPUTRC", "/dev/null")
-            .args(["--noprofile", "--norc", "-i", "-c", &script])
-            .output()
-            .expect("bash bind -m operand oracle");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let unexpected: Vec<_> = stderr
-            .lines()
-            .filter(|line| {
-                !line.contains("cannot set terminal process group")
-                    && !line.contains("no job control in this shell")
-            })
-            .collect();
-        assert!(unexpected.is_empty(), "{stderr:?}");
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let markers: Vec<String> = stdout
-            .lines()
-            .filter(|line| line.starts_with("after=") || line.starts_with("vi="))
-            .map(str::to_string)
-            .collect();
+        let stdout = bash_bind_stdout(&script);
+        let markers = bind_markers(&stdout, &["after=", "vi="]);
         (stdout, markers)
     }
 
@@ -1606,40 +1596,13 @@ fn bind_f_with_m_editing_mode_keeps_subsequent_target_like_bash() {
     let path_str = path.to_str().unwrap().to_string();
 
     fn bash_transcript(path_str: &str, prefix: &[&str]) -> (String, Vec<String>) {
-        let mut script = String::new();
-        for arg in prefix {
-            script.push_str(arg);
-            script.push(' ');
-        }
+        let mut script = bind_script(prefix);
         script.push_str(&format!(
             "-f {} -q abort; echo during=$?; bind -q abort; echo after=$?",
             shell_single_quote(path_str)
         ));
-        let output = bash_oracle_command()
-            .env("INPUTRC", "/dev/null")
-            .args(["--noprofile", "--norc", "-i", "-c", &script])
-            .output()
-            .expect("bash bind -f oracle");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let unexpected: Vec<_> = stderr
-            .lines()
-            .filter(|line| {
-                !line.contains("cannot set terminal process group")
-                    && !line.contains("no job control in this shell")
-            })
-            .collect();
-        assert!(unexpected.is_empty(), "{stderr:?}");
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let markers: Vec<String> = stdout
-            .lines()
-            .filter(|line| line.starts_with("during=") || line.starts_with("after="))
-            .map(str::to_string)
-            .collect();
+        let stdout = bash_bind_stdout(&script);
+        let markers = bind_markers(&stdout, &["during=", "after="]);
         (stdout, markers)
     }
 
@@ -1767,13 +1730,7 @@ fn check_bind_r(mode: &str, operand: &str, seed: &str, other: &str) {
         .output()
         .expect("bash bind oracle");
     let stderr = String::from_utf8_lossy(&bash.stderr);
-    assert!(
-        stderr
-            .lines()
-            .all(|line| line.contains("cannot set terminal process group")
-                || line.contains("no job control in this shell")),
-        "{operand:?}: {stderr}"
-    );
+    assert!(stderr.lines().all(is_tty_warning), "{operand:?}: {stderr}");
     assert_eq!(bash.status.code(), Some(0), "{operand:?}");
     let mut line = editor();
     let mut bind = line.bind_api();

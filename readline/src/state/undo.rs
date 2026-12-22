@@ -331,7 +331,7 @@ impl EditorState {
 
     pub(crate) fn commit_pending_undo(&mut self) {
         self.undo.pending_insert = None;
-        self.undo.pure_insert = false;
+        let pure_insert = std::mem::take(&mut self.undo.pure_insert);
         let Some(before) = self.undo.pending_undo.take() else {
             self.undo.pending_insert_undo_point = None;
             return;
@@ -339,7 +339,28 @@ impl EditorState {
         let noop = std::mem::take(&mut self.undo.pending_noop_undo);
         let undo_point = self.undo.pending_replace_undo_point.take();
         let insert_point = self.undo.pending_insert_undo_point.take();
-        if let Some(mut entry) = UndoRecord::from_buffers(&before, &self.buffer) {
+        let entry = if pure_insert {
+            // A pure insert run only appends bytes at its start point, so its
+            // diff is that span. Diffing the whole buffer per 20-byte undo
+            // group would make a long paste quadratic in the line length.
+            insert_point.and_then(|start| {
+                let inserted = self
+                    .buffer
+                    .as_bytes()
+                    .len()
+                    .checked_sub(before.as_bytes().len())?;
+                let end = start.checked_add(inserted)?;
+                (inserted > 0 && end <= self.buffer.as_bytes().len()).then(|| UndoRecord {
+                    start,
+                    deleted: Vec::new(),
+                    inserted: self.buffer.as_bytes()[start..end].to_vec(),
+                    undo_point: None,
+                })
+            })
+        } else {
+            None
+        };
+        if let Some(mut entry) = entry.or_else(|| UndoRecord::from_buffers(&before, &self.buffer)) {
             if undo_point.is_some() {
                 entry.undo_point = undo_point;
             } else if entry.deleted.is_empty() {

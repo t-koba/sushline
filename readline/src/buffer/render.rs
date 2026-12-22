@@ -51,9 +51,17 @@ pub(crate) fn tab_expansion(col: usize) -> &'static str {
 /// read as a byte.
 pub(crate) const RAW_BYTE_MARKER: char = '\u{200b}';
 
+/// Append the rendered text of a raw byte: the marker and the byte's placeholder.
+fn push_raw_byte_text(out: &mut String, byte: u8) {
+    out.push(RAW_BYTE_MARKER);
+    out.push(private_byte_char(byte));
+}
+
 /// The rendered text of a raw byte: the marker and the byte's placeholder.
 fn raw_byte_text(byte: u8) -> String {
-    format!("{RAW_BYTE_MARKER}{}", private_byte_char(byte))
+    let mut out = String::new();
+    push_raw_byte_text(&mut out, byte);
+    out
 }
 
 /// Genuine text with the raw-byte marker escaped.
@@ -66,22 +74,26 @@ pub(crate) fn escape_raw_marker(text: &str) -> String {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
+    push_escaped_raw_marker(&mut out, text);
+    out
+}
+
+/// Append genuine text with the raw-byte marker escaped.
+pub(crate) fn push_escaped_raw_marker(out: &mut String, text: &str) {
     for ch in text.chars() {
         if ch == RAW_BYTE_MARKER {
             out.push(RAW_BYTE_MARKER);
         }
         out.push(ch);
     }
-    out
 }
 
-/// A genuine character as rendered text, with the marker escaped.
-fn display_genuine_char(ch: char) -> String {
+/// Append a genuine character as rendered text, with the marker escaped.
+fn push_genuine_char(out: &mut String, ch: char) {
     if ch == RAW_BYTE_MARKER {
-        format!("{RAW_BYTE_MARKER}{RAW_BYTE_MARKER}")
-    } else {
-        ch.to_string()
+        out.push(RAW_BYTE_MARKER);
     }
+    out.push(ch);
 }
 
 /// The display of a byte that spells out no character.
@@ -90,10 +102,21 @@ fn display_genuine_char(ch: char) -> String {
 /// survives the round trip through rendered text; otherwise it is written
 /// as octal notation.
 pub(super) fn display_raw_byte(byte: u8, output_meta: bool) -> String {
+    let mut out = String::new();
+    push_display_raw_byte(&mut out, byte, output_meta);
+    out
+}
+
+/// Append the display of a byte that spells out no character.
+pub(super) fn push_display_raw_byte(out: &mut String, byte: u8, output_meta: bool) {
     if !output_meta || byte.is_ascii_control() {
-        return format!("\\{byte:03o}");
+        out.push('\\');
+        out.push(char::from(b'0' + ((byte >> 6) & 7)));
+        out.push(char::from(b'0' + ((byte >> 3) & 7)));
+        out.push(char::from(b'0' + (byte & 7)));
+        return;
     }
-    raw_byte_text(byte)
+    push_raw_byte_text(out, byte);
 }
 
 pub(crate) fn display_char(
@@ -103,11 +126,26 @@ pub(crate) fn display_char(
     utf8_locale: bool,
     col: usize,
 ) -> String {
+    let mut out = String::new();
+    push_display_char(&mut out, ch, output_meta, byte_oriented, utf8_locale, col);
+    out
+}
+
+/// Append the rendered text of `ch`.
+pub(crate) fn push_display_char(
+    out: &mut String,
+    ch: char,
+    output_meta: bool,
+    byte_oriented: bool,
+    utf8_locale: bool,
+    col: usize,
+) {
     // UTF-8 locales preserve valid multibyte characters in character mode.
     // Byte-oriented mode or a non-UTF-8 locale renders constituent bytes;
     // `output-meta` selects raw bytes versus octal notation.
     if renders_byte_split(ch, byte_oriented, utf8_locale) {
-        return byte_split_prefix(ch, ch.len_utf8(), output_meta);
+        out.push_str(&byte_split_prefix(ch, ch.len_utf8(), output_meta));
+        return;
     }
     // GNU expands TAB to spaces up to the next multiple-of-8 tab stop
     // (patch 0 Bash 5.3 PTY oracle: `a<TAB>b` after the 15-column
@@ -116,18 +154,19 @@ pub(crate) fn display_char(
     // off. Tab stops use the unwrapped absolute column from line start so
     // the buffer render and screen-position math share one basis.
     if ch == '\t' {
-        return tab_expansion(col).to_string();
+        out.push_str(tab_expansion(col));
+        return;
     }
     // Bash 5.3 PTY probes keep quoted-inserted SOH and DEL caret-visible
     // regardless of `echo-control-characters`.
     match ch {
-        '\n' => "\r\n".to_string(),
+        '\n' => out.push_str("\r\n"),
         '\x00'..='\x1f' => {
-            let caret = char::from_u32((ch as u32) + 0x40).unwrap_or('@');
-            format!("^{caret}")
+            out.push('^');
+            out.push(char::from_u32((ch as u32) + 0x40).unwrap_or('@'));
         }
-        '\x7f' => "^?".to_string(),
-        _ => display_genuine_char(ch),
+        '\x7f' => out.push_str("^?"),
+        _ => push_genuine_char(out, ch),
     }
 }
 
@@ -482,13 +521,20 @@ impl LineBuffer {
         columns: usize,
         options: RenderOptions<'_>,
     ) -> (usize, usize) {
-        let positions =
-            self.display_buffer(&[])
-                .screen_positions(prompt_width, columns.max(1), options);
-        positions
-            .iter()
-            .find_map(|(idx, pos)| (*idx == target.min(self.bytes.len())).then_some(*pos))
-            .unwrap_or((0, prompt_width % columns.max(1)))
+        let columns = columns.max(1);
+        let target = target.min(self.bytes.len());
+        let mut found = None;
+        self.display_buffer(&[]).walk_screen_positions(
+            prompt_width,
+            columns,
+            options,
+            |idx, pos| {
+                if found.is_none() && idx == target {
+                    found = Some(pos);
+                }
+            },
+        );
+        found.unwrap_or((0, prompt_width % columns))
     }
 
     fn region(&self, mark: Option<usize>, active: bool) -> Option<(usize, usize)> {
@@ -632,19 +678,23 @@ impl DisplayBuffer<'_> {
         units
     }
 
-    fn screen_positions(
+    /// Visit the screen position of every buffer byte index in order, as the
+    /// full position table would record it: index 0 first, then each unit's
+    /// interior bytes and its end.
+    fn walk_screen_positions(
         &self,
         prompt_width: usize,
         columns: usize,
         options: RenderOptions<'_>,
-    ) -> Vec<(usize, (usize, usize))> {
-        let mut positions = Vec::new();
+        mut visit: impl FnMut(usize, (usize, usize)),
+    ) {
         let mut row = prompt_width / columns;
         let mut col = prompt_width % columns;
         // Unwrapped absolute column from line start; TAB expansion shares
         // this basis with `render_text` so cursor math and output agree.
         let mut abs_col = prompt_width;
-        positions.push((0, (row, col)));
+        visit(0, (row, col));
+        let mut display = String::new();
         for unit in self.render_units(options.clone()) {
             let start_row = row;
             let start_col = col;
@@ -662,28 +712,32 @@ impl DisplayBuffer<'_> {
                     // cell; bytes inside a scalar keep the scalar-start cell.
                     let first_scalar_end = unit.start + first_scalar_len;
                     for interior in (unit.start + 1)..unit.end {
-                        positions.push((
+                        visit(
                             interior,
                             if interior < first_scalar_end {
                                 (start_row, start_col)
                             } else {
                                 (row, col)
                             },
-                        ));
+                        );
                     }
-                    positions.push((unit.end, (row, col)));
+                    visit(unit.end, (row, col));
                 }
                 RenderUnitKind::Decoded(decoded) => {
-                    let display = match decoded {
-                        DecodedUnit::Char(ch) => display_char(
+                    display.clear();
+                    match decoded {
+                        DecodedUnit::Char(ch) => push_display_char(
+                            &mut display,
                             *ch,
                             options.output_meta,
                             options.byte_oriented,
                             options.utf8_locale,
                             abs_col,
                         ),
-                        DecodedUnit::Raw(byte) => display_raw_byte(*byte, options.output_meta),
-                    };
+                        DecodedUnit::Raw(byte) => {
+                            push_display_raw_byte(&mut display, *byte, options.output_meta)
+                        }
+                    }
                     for rendered in display.chars() {
                         if rendered == '\n' {
                             row += 1;
@@ -721,18 +775,30 @@ impl DisplayBuffer<'_> {
                                     row_k += added;
                                     col_k = next_col;
                                 }
-                                positions.push((idx + prefix_len, (row_k, col_k)));
+                                visit(idx + prefix_len, (row_k, col_k));
                             }
                         } else {
                             for interior in (idx + 1)..next {
-                                positions.push((interior, (start_row, start_col)));
+                                visit(interior, (start_row, start_col));
                             }
                         }
                     }
-                    positions.push((next, (row, col)));
+                    visit(next, (row, col));
                 }
             }
         }
+    }
+
+    fn screen_positions(
+        &self,
+        prompt_width: usize,
+        columns: usize,
+        options: RenderOptions<'_>,
+    ) -> Vec<(usize, (usize, usize))> {
+        let mut positions = Vec::new();
+        self.walk_screen_positions(prompt_width, columns, options, |idx, pos| {
+            positions.push((idx, pos));
+        });
         positions
     }
 
@@ -890,32 +956,33 @@ impl DisplayBuffer<'_> {
             }
             match &unit.kind {
                 RenderUnitKind::Cluster { text, width: w, .. } => {
-                    let display = escape_raw_marker(text);
                     let w = *w;
                     width += w;
                     tab_col += w;
-                    out.push_str(&display);
+                    push_escaped_raw_marker(&mut out, text);
                 }
                 RenderUnitKind::Decoded(decoded) => {
-                    let display = match decoded {
-                        DecodedUnit::Char(ch) => display_char(
+                    let start = out.len();
+                    match decoded {
+                        DecodedUnit::Char(ch) => push_display_char(
+                            &mut out,
                             *ch,
                             options.output_meta,
                             options.byte_oriented,
                             options.utf8_locale,
                             tab_col,
                         ),
-                        DecodedUnit::Raw(byte) => display_raw_byte(*byte, options.output_meta),
-                    };
+                        DecodedUnit::Raw(byte) => {
+                            push_display_raw_byte(&mut out, *byte, options.output_meta)
+                        }
+                    }
                     if matches!(decoded, DecodedUnit::Char('\n')) {
-                        out.push_str(&display);
                         tab_col = 0;
                         continue;
                     }
-                    let w = display.chars().map(char_width).sum::<usize>();
+                    let w = out[start..].chars().map(char_width).sum::<usize>();
                     width += w;
                     tab_col += w;
-                    out.push_str(&display);
                 }
             }
         }
@@ -938,12 +1005,15 @@ impl DisplayBuffer<'_> {
         columns: usize,
         options: RenderOptions<'_>,
     ) -> (usize, usize, usize) {
-        let positions = self.screen_positions(prompt_width, columns.max(1), options);
-        let (point_row, point_col) = positions
-            .iter()
-            .find_map(|(idx, pos)| (*idx == self.point).then_some(*pos))
-            .unwrap_or((0, 0));
-        let total_row = positions.last().map(|(_, (row, _))| *row).unwrap_or(0);
+        let mut point_position = None;
+        let mut total_row = 0;
+        self.walk_screen_positions(prompt_width, columns.max(1), options, |idx, (row, col)| {
+            if point_position.is_none() && idx == self.point {
+                point_position = Some((row, col));
+            }
+            total_row = row;
+        });
+        let (point_row, point_col) = point_position.unwrap_or((0, 0));
         (total_row, point_row, point_col)
     }
 }

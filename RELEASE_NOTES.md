@@ -13,6 +13,10 @@
   records its undo span directly instead of copying or rescanning the whole
   line every 20 bytes, so undo bookkeeping for appended text no longer grows
   quadratically with line length.
+- Redisplay of a long line stays linear and allocation-light: rows and the
+  point position are computed in one streaming pass instead of building a
+  table with an entry per byte, and rendered characters are appended to the
+  output instead of allocated one by one.
 - Non-incremental history search now removes one whole UTF-8 character for
   both Ctrl-H and Backspace/DEL, matching incremental search and GNU behavior.
 - Unused line-buffer methods for single-step case conversion, transposition,

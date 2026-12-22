@@ -2214,52 +2214,65 @@ fn isearch_termination_after_live_edits_rescans_the_accepted_buffer() {
     }
 }
 
-/// A reverse search that starts at the end of a prefixed line selects that
-/// line's last occurrence, not its first.
+/// A terminated isearch keeps the selected occurrence: each case pins the
+/// point when the search ends and the buffer after `!`.
 #[test]
-fn isearch_termination_after_a_prepend_and_end() {
-    let mut history = History::new();
-    history.push("abcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x01x\x1b[F\x12abc\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.point(), 4);
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"xabc!abc");
-}
+fn isearch_termination_keeps_the_selected_position() {
+    // Each case is a history entry, the inputrc line to load (if any), the
+    // keys typed, the point when the search terminates, and the buffer after
+    // `!`. The forward cases bind C-t to forward-search-history.
+    type Case<'a> = (&'a str, Option<&'a str>, &'a [u8], usize, &'a [u8]);
+    let cases: &[Case<'_>] = &[
+        // A reverse search that starts at the end of a prefixed line selects that
+        // line's last occurrence, not its first.
+        ("abcabc", None, b"\x10\x01x\x1b[F\x12abc\n", 4, b"xabc!abc"),
+        // A reverse search starting inside an overlapping occurrence selects the
+        // occurrence beginning at the point, as GNU's byte-step scan does.
+        ("aaa", None, b"\x10X\x01\x06\x12aa\n", 1, b"a!aaX"),
+        // An appended query copy must not be mistaken for a prepended prefix when
+        // translating the selected occurrence into the accepted buffer.
+        ("abcabc", None, b"\x10\x1b[Fabc\x12abc\n", 6, b"abcabc!abc"),
+        // A forward search selects the first occurrence at or after its starting
+        // point, not the line's first occurrence.
+        (
+            "abcabc",
+            Some(r#""\C-t": forward-search-history"#),
+            b"\x10\x01\x1b[C\x1b[C\x1b[C\x14abc\n",
+            3,
+            b"abc!abc",
+        ),
+        // A forward repeat advances to the next occurrence after the search point.
+        (
+            "abcabc",
+            Some(r#""\C-t": forward-search-history"#),
+            b"\x10\x01x\x14abc\x14\n",
+            4,
+            b"xabc!abc",
+        ),
+    ];
+    for &(history_line, inputrc, keys, point, final_buffer) in cases {
+        let mut history = History::new();
+        history.push(history_line);
+        let mut line =
+            Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
+        if let Some(inputrc) = inputrc {
+            line.load_inputrc_str(inputrc).unwrap();
+        }
+        let mut state = EditorState::new(Prompt::new("> "), None);
+        let (outcome, remainder, _) = line
+            .dispatch_input_bytes(&mut state, keys, &mut ())
+            .unwrap();
+        assert!(matches!(outcome, EditorOutcome::Continue));
+        assert!(remainder.is_empty());
+        assert_eq!(state.buffer.point(), point);
 
-/// A reverse search starting inside an overlapping occurrence selects the
-/// occurrence beginning at the point, as GNU's byte-step scan does.
-#[test]
-fn isearch_termination_keeps_an_overlapping_occurrence_at_the_point() {
-    let mut history = History::new();
-    history.push("aaa");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10X\x01\x06\x12aa\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.point(), 1);
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"a!aaX");
+        let (outcome, remainder, _) = line
+            .dispatch_input_bytes(&mut state, b"!", &mut ())
+            .unwrap();
+        assert!(matches!(outcome, EditorOutcome::Continue));
+        assert!(remainder.is_empty());
+        assert_eq!(state.buffer.as_bytes(), final_buffer);
+    }
 }
 
 /// A reverse search inside an overlapping occurrence selects the last start
@@ -2289,81 +2302,6 @@ fn isearch_termination_selects_the_last_overlap_at_or_before_the_point() {
         assert!(remainder.is_empty());
         assert_eq!(state.buffer.as_bytes(), *expected);
     }
-}
-
-/// A forward search selects the first occurrence at or after its starting
-/// point, not the line's first occurrence.
-#[test]
-fn forward_isearch_termination_uses_the_start_point() {
-    let mut history = History::new();
-    history.push("abcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    line.load_inputrc_str(r#""\C-t": forward-search-history"#)
-        .unwrap();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x01\x1b[C\x1b[C\x1b[C\x14abc\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.point(), 3);
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abc!abc");
-}
-
-/// A forward repeat advances to the next occurrence after the search point.
-#[test]
-fn forward_isearch_termination_advances_on_repeat() {
-    let mut history = History::new();
-    history.push("abcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    line.load_inputrc_str(r#""\C-t": forward-search-history"#)
-        .unwrap();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x01x\x14abc\x14\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.point(), 4);
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"xabc!abc");
-}
-
-/// An appended query copy must not be mistaken for a prepended prefix when
-/// translating the selected occurrence into the accepted buffer.
-#[test]
-fn isearch_termination_after_an_appended_query_copy() {
-    let mut history = History::new();
-    history.push("abcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x1b[Fabc\x12abc\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.point(), 6);
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abcabc!abc");
 }
 
 /// A repeated search on an edited multibyte line keeps the middle occurrence.

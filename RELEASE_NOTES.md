@@ -9,9 +9,10 @@
   or minus is unchanged.
 - UTF-8 character-mode incremental search now ignores an unquoted NUL and stays active, so later input extends the query; quoted NUL still enters the query literally.
 - Impossible partial UTF-8 input is processed as raw bytes without waiting for a continuation that cannot make it valid.
-- A long paste into the line stays fast: an insert run records its undo span
-  directly instead of rescanning the whole line every 20 bytes, so undo
-  bookkeeping no longer grows quadratically with line length.
+- A long paste or macro replay into the line stays fast: a self-insert run
+  records its undo span directly instead of copying or rescanning the whole
+  line every 20 bytes, so undo bookkeeping for appended text no longer grows
+  quadratically with line length.
 - Non-incremental history search now removes one whole UTF-8 character for
   both Ctrl-H and Backspace/DEL, matching incremental search and GNU behavior.
 - Unused line-buffer methods for single-step case conversion, transposition,

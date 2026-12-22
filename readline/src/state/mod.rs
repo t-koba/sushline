@@ -183,7 +183,7 @@ impl EditorState {
             Some(ByteCountLimit::Threshold(count) | ByteCountLimit::Bytewise(count)) => {
                 self.buffer.as_bytes().len() >= count.get()
             }
-            Some(ByteCountLimit::Characterwise(count)) => self.buffer.char_count() >= count.get(),
+            Some(ByteCountLimit::Characterwise(count)) => self.buffer.len_chars() >= count.get(),
         }
     }
 

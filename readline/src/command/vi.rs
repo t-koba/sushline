@@ -34,7 +34,7 @@ fn clamp_vi_word_motion_point(
         // combining mark; GNU treats that grapheme as one character.
         state.buffer.snap_final_grapheme_point();
     }
-    if had_operator || state.buffer.is_empty() || state.buffer.point() < state.buffer.len_chars() {
+    if had_operator || state.buffer.is_empty() || state.buffer.point() < state.buffer.len_bytes() {
         return;
     }
     let bytes = state.buffer.as_bytes();
@@ -593,7 +593,7 @@ where
                         state,
                         ViOperator::Change,
                         state.buffer.point(),
-                        state.buffer.len_chars(),
+                        state.buffer.len_bytes(),
                     );
                     state.begin_vi_insert_change(key);
                     state.after_non_kill_command();
@@ -604,7 +604,7 @@ where
                         state,
                         ViOperator::Change,
                         0,
-                        state.buffer.len_chars(),
+                        state.buffer.len_bytes(),
                     );
                     state.begin_vi_insert_change(b"cc");
                 });
@@ -618,7 +618,7 @@ where
                 repeat(state, |state| {
                     if let Some(bytes) = state.delete_forward_unit(bytewise) {
                         deleted.extend_from_slice(&bytes);
-                        if state.buffer.point() == state.buffer.len_chars() {
+                        if state.buffer.point() == state.buffer.len_bytes() {
                             reached_end = true;
                         }
                     }
@@ -641,7 +641,7 @@ where
                         state,
                         ViOperator::Delete,
                         state.buffer.point(),
-                        state.buffer.len_chars(),
+                        state.buffer.len_bytes(),
                     );
                     let change = state.vi_key_sequence_for_change(key);
                     state.set_vi_redo(change);
@@ -653,7 +653,7 @@ where
                         state,
                         ViOperator::Delete,
                         0,
-                        state.buffer.len_chars(),
+                        state.buffer.len_bytes(),
                     );
                     state.set_vi_redo(vec![b'd', b'd']);
                 });
@@ -704,7 +704,7 @@ where
                 if key == b"Y" {
                     let text = state
                         .buffer
-                        .range_bytes(state.buffer.point(), state.buffer.len_chars());
+                        .range_bytes(state.buffer.point(), state.buffer.len_bytes());
                     state.push_kill(text, KillDirection::Forward, self.kill_append_allowed());
                     state.after_non_kill_command();
                     return Ok(EditorOutcome::Continue);
@@ -1308,7 +1308,7 @@ where
             }
             CharSearchMode::TillBackward => {
                 pos = if bytewise {
-                    (pos + 1).min(state.buffer.len_chars())
+                    (pos + 1).min(state.buffer.len_bytes())
                 } else {
                     state.buffer.next_char_boundary(pos)
                 };
@@ -1335,12 +1335,12 @@ where
         if inclusive {
             if end >= start {
                 end = if self.char_motion_is_bytewise() {
-                    (end + 1).min(state.buffer.len_chars())
+                    (end + 1).min(state.buffer.len_bytes())
                 } else {
                     state
                         .buffer
                         .next_boundary(end)
-                        .unwrap_or_else(|| state.buffer.len_chars())
+                        .unwrap_or_else(|| state.buffer.len_bytes())
                 };
             }
         } else if end > start && matches!(op, ViOperator::Delete) {
@@ -1377,7 +1377,7 @@ where
         // GNU leaves the cursor on the last remaining character after a
         // delete that ran to the end of the line. Change enters insert mode
         // at the deletion point instead, so only delete moves back.
-        let delete_to_end = matches!(op, ViOperator::Delete) && end >= state.buffer.len_chars();
+        let delete_to_end = matches!(op, ViOperator::Delete) && end >= state.buffer.len_bytes();
         match op {
             ViOperator::Delete | ViOperator::Change => {
                 state.record_undo();

@@ -290,7 +290,7 @@ where
             } else if matches!(search.direction, SearchDirection::Forward)
                 && search.origin.history_pos >= self.history.len()
             {
-                search.origin.point.min(state.buffer.len_chars())
+                search.origin.point.min(state.buffer.len_bytes())
             } else {
                 0
             };

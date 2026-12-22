@@ -24,7 +24,7 @@ where
                 && let Some(ch) = search_target
             {
                 let end = state.buffer.point() + ch.len_utf8() - 1;
-                state.buffer.set_point(end.min(state.buffer.len_chars()));
+                state.buffer.set_point(end.min(state.buffer.len_bytes()));
             }
             if !self.apply_vi_operator_range(state, op, start, inclusive) {
                 // GNU still enters insert mode when a change motion spans no
@@ -164,7 +164,7 @@ where
                 // A counted set-mark outside the buffer is rejected: the
                 // argument is consumed but an existing mark survives.
                 match state.numeric_arg.take() {
-                    Some(arg) if arg >= 0 && (arg as usize) <= state.buffer.len_chars() => {
+                    Some(arg) if arg >= 0 && (arg as usize) <= state.buffer.len_bytes() => {
                         state.mark = Some(arg as usize);
                     }
                     Some(_) => {}
@@ -308,7 +308,7 @@ fn move_by_char_vi_forward(state: &mut EditorState, bytewise: bool) -> bool {
     for _ in 0..count {
         let before = state.buffer.byte_point();
         let stepped = state.move_forward_unit(bytewise);
-        if !stepped || state.buffer.byte_point() >= state.buffer.len_chars() {
+        if !stepped || state.buffer.byte_point() >= state.buffer.len_bytes() {
             state.buffer.set_point(before);
             return moved;
         }

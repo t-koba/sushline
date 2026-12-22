@@ -25,7 +25,7 @@ fn highlight_ranges_expand_to_rendered_utf8_units_and_reject_invalid_sets() {
 #[test]
 fn edits_unicode_buffer_by_graphemes() {
     let mut b = LineBuffer::from("a界b");
-    assert_eq!(b.len_chars(), "a界b".len());
+    assert_eq!(b.len_bytes(), "a界b".len());
     let (rendered, point_width) = b.render_text(None, RenderOptions::default(), 0);
     assert_eq!(rendered, "a界b");
     assert_eq!(point_width, 4);
@@ -546,25 +546,25 @@ fn backward_delete_removes_only_a_stray_continuation_byte() {
 }
 
 #[test]
-fn char_count_cache_tracks_content_mutations() {
+fn len_chars_cache_tracks_content_mutations() {
     let mut buffer = LineBuffer::from("ab");
-    assert_eq!(buffer.char_count(), 2);
+    assert_eq!(buffer.len_chars(), 2);
     buffer.insert_str("cd");
-    assert_eq!(buffer.char_count(), 4);
+    assert_eq!(buffer.len_chars(), 4);
     assert!(buffer.backward_delete_char());
-    assert_eq!(buffer.char_count(), 3);
+    assert_eq!(buffer.len_chars(), 3);
     buffer.replace_range_bytes(0, 1, &[0xff]);
-    assert_eq!(buffer.char_count(), 3);
+    assert_eq!(buffer.len_chars(), 3);
     buffer.insert_char('\u{3042}');
-    assert_eq!(buffer.char_count(), 4);
+    assert_eq!(buffer.len_chars(), 4);
     buffer.delete_range_bytes(0, buffer.as_bytes().len());
-    assert_eq!(buffer.char_count(), 0);
+    assert_eq!(buffer.len_chars(), 0);
 
     // Completing an incomplete trailing sequence keeps one character.
     let mut partial = LineBuffer::from_bytes(vec![0xe3, 0x81]);
-    assert_eq!(partial.char_count(), 1);
+    assert_eq!(partial.len_chars(), 1);
     partial.insert_bytes(&[0x82]);
-    assert_eq!(partial.char_count(), 1);
+    assert_eq!(partial.len_chars(), 1);
 }
 
 #[test]
@@ -574,7 +574,7 @@ fn line_buffer_remains_sync_and_cache_is_not_state() {
 
     // A warmed cache is derived state: equality ignores it.
     let warm = LineBuffer::from("ab");
-    assert_eq!(warm.char_count(), 2);
+    assert_eq!(warm.len_chars(), 2);
     assert_eq!(warm, LineBuffer::from("ab"));
     assert_eq!(warm.clone(), LineBuffer::from("ab"));
 }

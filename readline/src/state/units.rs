@@ -54,7 +54,7 @@ impl EditorState {
     /// Move point back one unit when text ends at point, as vi command mode
     /// requires after deleting or undoing to the end of the line.
     pub(crate) fn back_off_final_unit(&mut self, bytewise: bool) -> bool {
-        if self.buffer.is_empty() || self.buffer.point() != self.buffer.len_chars() {
+        if self.buffer.is_empty() || self.buffer.point() != self.buffer.len_bytes() {
             return false;
         }
         self.move_backward_unit(bytewise)

@@ -675,7 +675,7 @@ where
                 // In bytewise mode `r` overwrites one destination byte, not
                 // the whole byte sequence that happens to contain point.
                 let replaced = if bytewise {
-                    if start < state.buffer.len_chars() {
+                    if start < state.buffer.len_bytes() {
                         last_displaced = Some(state.buffer.range_bytes(start, start + 1));
                         state
                             .buffer
@@ -748,7 +748,7 @@ where
         let raw_overwrite = state.input.quoted_multibyte_tail
             || (!state.input.quoted_single_byte && bytes.iter().any(|byte| *byte >= 0x80));
         let overwrites = state.overwrite_mode
-            && state.buffer.point() < state.buffer.len_chars()
+            && state.buffer.point() < state.buffer.len_bytes()
             && !state.input.quoted_single_byte;
         state.record_insert_undo(
             count == 1 && bytes.len() == 1,
@@ -782,7 +782,7 @@ where
                         .next_boundary(point)
                         .unwrap_or(state.buffer.as_bytes().len());
                     let replaced = state.buffer.as_bytes()[point..end].to_vec();
-                    if point < state.buffer.len_chars() {
+                    if point < state.buffer.len_bytes() {
                         let _ = state.buffer.delete_char_bytes();
                     }
                     state.buffer.replace_range_bytes(point, point, &[*byte]);

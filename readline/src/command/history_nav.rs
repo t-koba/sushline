@@ -99,7 +99,7 @@ where
                     if !self.flag(BoolVariable::HistoryPreservePoint) {
                         state.buffer.set_point(prefix.len());
                     }
-                    state.mark = Some(state.buffer.len_chars());
+                    state.mark = Some(state.buffer.len_bytes());
                 }
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
@@ -174,7 +174,7 @@ where
                     if !self.flag(BoolVariable::HistoryPreservePoint) {
                         state.buffer.set_point(prefix.len());
                     }
-                    state.mark = Some(state.buffer.len_chars());
+                    state.mark = Some(state.buffer.len_bytes());
                 }
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
@@ -416,7 +416,7 @@ where
                     }
                 }
                 if matched && !needle.is_empty() {
-                    state.mark = Some(state.buffer.len_chars());
+                    state.mark = Some(state.buffer.len_bytes());
                     // Forward search leaves point at the line end when a repeated
                     // count runs past the newest match.
                     if (!search_forward || all_matched)

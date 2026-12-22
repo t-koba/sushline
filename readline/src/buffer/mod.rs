@@ -132,12 +132,12 @@ fn decoded_units(bytes: &[u8]) -> impl Iterator<Item = (usize, usize, DecodedUni
 pub struct LineBuffer {
     bytes: Vec<u8>,
     point: usize,
-    /// Cached [`Self::char_count`] result, or `usize::MAX` when invalid;
+    /// Cached [`Self::len_chars`] result, or `usize::MAX` when invalid;
     /// every content mutation resets it to the sentinel, so unchanged drafts
     /// (cursor motion, repeated cutoff checks) never rescan the whole buffer.
     /// A single atomic keeps `LineBuffer` `Sync` as before with no torn
     /// flag/value pair; the cache is derived state excluded from equality.
-    char_count_cache: std::sync::atomic::AtomicUsize,
+    len_chars_cache: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for LineBuffer {
@@ -145,7 +145,7 @@ impl Default for LineBuffer {
         Self {
             bytes: Vec::new(),
             point: 0,
-            char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
+            len_chars_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
 }
@@ -156,8 +156,8 @@ impl Clone for LineBuffer {
         Self {
             bytes: self.bytes.clone(),
             point: self.point,
-            char_count_cache: std::sync::atomic::AtomicUsize::new(
-                self.char_count_cache.load(Relaxed),
+            len_chars_cache: std::sync::atomic::AtomicUsize::new(
+                self.len_chars_cache.load(Relaxed),
             ),
         }
     }
@@ -182,7 +182,7 @@ impl LineBuffer {
         Self {
             bytes: text.as_bytes().to_vec(),
             point: text.len(),
-            char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
+            len_chars_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
 
@@ -192,7 +192,7 @@ impl LineBuffer {
         Self {
             bytes,
             point,
-            char_count_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
+            len_chars_cache: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
     }
 
@@ -213,19 +213,19 @@ impl LineBuffer {
     /// as one, each invalid byte counts as one, and an incomplete trailing
     /// UTF-8 sequence counts as one character total. The result is cached
     /// and only recomputed after a content-changing mutation.
-    pub(crate) fn char_count(&self) -> usize {
+    pub fn len_chars(&self) -> usize {
         use std::sync::atomic::Ordering::Relaxed;
-        let cached = self.char_count_cache.load(Relaxed);
+        let cached = self.len_chars_cache.load(Relaxed);
         if cached != usize::MAX {
             return cached;
         }
         let count = buffer_char_count(&self.bytes);
-        self.char_count_cache.store(count, Relaxed);
+        self.len_chars_cache.store(count, Relaxed);
         count
     }
 
-    fn invalidate_char_count(&self) {
-        self.char_count_cache
+    fn invalidate_len_chars(&self) {
+        self.len_chars_cache
             .store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -234,22 +234,13 @@ impl LineBuffer {
         self.point
     }
 
-    /// Byte index for char index.
-    pub fn byte_index_for_char_index(&self, index: usize) -> usize {
-        if index >= self.bytes.len() {
-            self.bytes.len()
-        } else {
-            index
-        }
-    }
-
     /// Byte point.
     pub fn byte_point(&self) -> usize {
         self.point
     }
 
-    /// Len chars.
-    pub fn len_chars(&self) -> usize {
+    /// Line length in bytes.
+    pub fn len_bytes(&self) -> usize {
         self.bytes.len()
     }
 
@@ -277,7 +268,7 @@ impl LineBuffer {
     /// Insert bytes.
     pub fn insert_bytes(&mut self, bytes: &[u8]) {
         let point = self.point.min(self.bytes.len());
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.splice(point..point, bytes.iter().copied());
         self.point = point + bytes.len();
     }
@@ -287,7 +278,7 @@ impl LineBuffer {
         let Some(end) = self.next_grapheme_boundary_checked(self.point) else {
             return false;
         };
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.splice(self.point..end, bytes.iter().copied());
         self.point += bytes.len();
         true
@@ -301,7 +292,7 @@ impl LineBuffer {
     /// Replace range bytes.
     pub fn replace_range_bytes(&mut self, start: usize, end: usize, bytes: &[u8]) {
         let (start, end) = self.normalized_range(start, end);
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.splice(start..end, bytes.iter().copied());
         self.point = start + bytes.len();
     }
@@ -371,7 +362,7 @@ impl LineBuffer {
     pub fn delete_range_bytes(&mut self, start: usize, end: usize) -> Vec<u8> {
         let (start, end) = self.normalized_range(start, end);
         let deleted = self.bytes[start..end].to_vec();
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.drain(start..end);
         self.point = start;
         deleted
@@ -545,7 +536,7 @@ impl LineBuffer {
         if self.point >= self.bytes.len() {
             return None;
         }
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         Some(vec![self.bytes.remove(self.point)])
     }
 
@@ -555,7 +546,7 @@ impl LineBuffer {
             return None;
         }
         self.point -= 1;
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         Some(vec![self.bytes.remove(self.point)])
     }
 
@@ -568,7 +559,7 @@ impl LineBuffer {
     pub fn delete_char_bytes(&mut self) -> Option<Vec<u8>> {
         let end = self.next_grapheme_boundary_checked(self.point)?;
         let deleted = self.bytes[self.point..end].to_vec();
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.drain(self.point..end);
         Some(deleted)
     }
@@ -582,7 +573,7 @@ impl LineBuffer {
     pub fn backward_delete_char_bytes(&mut self) -> Option<Vec<u8>> {
         let start = self.prev_grapheme_boundary_checked(self.point)?;
         let deleted = self.bytes[start..self.point].to_vec();
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.drain(start..self.point);
         self.point = start;
         Some(deleted)
@@ -593,7 +584,7 @@ impl LineBuffer {
         let Some(start) = self.prev_grapheme_boundary_checked(self.point) else {
             return false;
         };
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.splice(start..self.point, *b" ");
         self.point = start;
         true
@@ -676,7 +667,7 @@ impl LineBuffer {
         let mut replacement = Vec::with_capacity(following.len() + left.len());
         replacement.extend_from_slice(&following);
         replacement.extend_from_slice(&left);
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.splice(left_start..right_end, replacement);
         self.point = right_end;
         true
@@ -715,7 +706,7 @@ impl LineBuffer {
         let mut replacement = Vec::with_capacity(following.len() + left.len());
         replacement.extend_from_slice(&following);
         replacement.extend_from_slice(&left);
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes.splice(left_start..right_end, replacement);
         self.point = right_end;
         true
@@ -966,7 +957,7 @@ impl LineBuffer {
         {
             replacement.push_str(&f(idx, ch));
         }
-        self.invalidate_char_count();
+        self.invalidate_len_chars();
         self.bytes
             .splice(start..end, replacement.as_bytes().iter().copied());
     }

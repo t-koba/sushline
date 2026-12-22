@@ -18,6 +18,10 @@
 - Unused line-buffer methods for single-step case conversion, transposition,
   character replacement, command-word killing, and character search were
   removed; the corresponding editor commands are unchanged.
+- The public `LineBuffer` length API now matches its names: `len_bytes` is
+  the byte length, `len_chars` is the cached character count (each valid UTF-8
+  scalar, invalid byte, or incomplete trailing sequence counts once), and the
+  identity `byte_index_for_char_index` conversion was removed.
 - UTF-8 character mode renders and edits using extended grapheme clusters,
   including joined emoji, skin-tone sequences, flags, keycaps, variation
   selectors and accented bases. Cursor steps, deletion, replacement and

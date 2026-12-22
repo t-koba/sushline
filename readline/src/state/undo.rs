@@ -540,7 +540,7 @@ impl UndoRecord {
     fn undo(self, buffer: &mut LineBuffer) {
         buffer.replace_range_bytes(self.start, self.start + self.inserted.len(), &self.deleted);
         if let Some(point) = self.undo_point {
-            buffer.set_point(point.min(buffer.len_chars()));
+            buffer.set_point(point.min(buffer.len_bytes()));
         }
     }
 }

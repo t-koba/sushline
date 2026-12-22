@@ -1234,7 +1234,7 @@ impl LineBuffer {
         let is_word = vi_word_matcher(break_chars);
         let class_at = |idx: usize| self.word_class_at(idx, &is_word);
         let start = self.point;
-        let end = self.len_chars();
+        let end = self.len_bytes();
         if start >= end {
             return false;
         }

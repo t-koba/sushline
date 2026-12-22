@@ -130,8 +130,8 @@ where
         self.write_tracked_bytes(state, format!("{}\n", matches.len()).as_bytes())?;
         self.write_tracked_bytes(state, &edit.word_bytes)?;
         self.write_tracked_bytes(state, b"\n")?;
-        let start = state.buffer.byte_index_for_char_index(edit.start);
-        let end = state.buffer.byte_index_for_char_index(edit.end);
+        let start = edit.start;
+        let end = edit.end;
         self.write_tracked_bytes(state, format!("{start}:{end}\n").as_bytes())?;
         for candidate in matches {
             self.write_tracked_bytes(state, &candidate)?;

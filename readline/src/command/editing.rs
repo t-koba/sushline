@@ -31,7 +31,7 @@ where
         }
         for &byte in bytes {
             let point = state.buffer.point();
-            if point < state.buffer.len_chars() {
+            if point < state.buffer.len_bytes() {
                 state.buffer.replace_range_bytes(point, point + 1, &[byte]);
             } else {
                 state.buffer.insert_bytes(&[byte]);
@@ -66,7 +66,7 @@ where
                 } else {
                     let bytewise = self.char_motion_is_bytewise();
                     let changed = if state.overwrite_mode {
-                        if state.buffer.point() == state.buffer.len_chars()
+                        if state.buffer.point() == state.buffer.len_bytes()
                             && !state.buffer.is_empty()
                         {
                             state.delete_backward_unit(bytewise).is_some()
@@ -106,7 +106,7 @@ where
                 state.record_undo();
                 if let Some(arg) = state.take_numeric_arg() {
                     if arg == 0 {
-                        if state.buffer.point() >= state.buffer.len_chars() {
+                        if state.buffer.point() >= state.buffer.len_bytes() {
                             self.ding()?;
                         }
                         state.after_non_kill_command();
@@ -200,7 +200,7 @@ where
                 // `readline/tests/oracle/editing.rs`.
                 let count: u32 = if raw < 0 { 0 } else { raw as u32 };
                 let overwrites = state.overwrite_mode
-                    && state.buffer.point() < state.buffer.len_chars()
+                    && state.buffer.point() < state.buffer.len_bytes()
                     && !key.iter().any(|byte| byte.is_ascii_control())
                     && (std::str::from_utf8(key).is_ok() || self.char_motion_is_bytewise());
                 state.record_insert_undo(
@@ -234,7 +234,7 @@ where
                                 let mut encoded = [0u8; 4];
                                 let bytes = ch.encode_utf8(&mut encoded).as_bytes();
                                 let start = state.buffer.byte_point();
-                                if state.overwrite_mode && start < state.buffer.len_chars() {
+                                if state.overwrite_mode && start < state.buffer.len_bytes() {
                                     if self.char_motion_is_bytewise() {
                                         // GNU tracks each raw byte of a
                                         // multibyte key as its own replace
@@ -255,7 +255,7 @@ where
                                         let end = state
                                             .buffer
                                             .next_boundary(start)
-                                            .unwrap_or_else(|| state.buffer.len_chars());
+                                            .unwrap_or_else(|| state.buffer.len_bytes());
                                         let replaced = state.buffer.as_bytes()[start..end].to_vec();
                                         state.buffer.replace_range_bytes(start, end, bytes);
                                         state.buffer.set_point(start + bytes.len());
@@ -428,7 +428,7 @@ where
             }
             "delete-char-or-list" => {
                 let mut counted_kill = false;
-                if state.buffer.point() >= state.buffer.len_chars() {
+                if state.buffer.point() >= state.buffer.len_bytes() {
                     self.complete(
                         state,
                         key,
@@ -455,13 +455,13 @@ where
                 state.record_undo();
                 let numeric_arg = state.take_numeric_arg();
                 let arg = numeric_arg.unwrap_or(1);
-                let at_end = state.buffer.point() >= state.buffer.len_chars();
+                let at_end = state.buffer.point() >= state.buffer.len_bytes();
                 // Normal counts delete forward except at EOL; negative counts reverse it.
                 let forward = if arg < 0 { at_end } else { !at_end };
                 let mut counted_kill = false;
                 if let Some(arg) = numeric_arg {
                     let can_delete = if forward {
-                        state.buffer.point() < state.buffer.len_chars()
+                        state.buffer.point() < state.buffer.len_bytes()
                     } else {
                         state.buffer.point() > 0
                     };

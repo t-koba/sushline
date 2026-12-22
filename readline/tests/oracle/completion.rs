@@ -15,6 +15,57 @@ use super::pty::*;
 use super::screen::Screen;
 use std::fs;
 
+/// Asserts that the `marker` written after `name` follows the colored span's
+/// reset sequence, so it is not part of the colored text.
+#[cfg(unix)]
+fn assert_colored_marker_outside(output: &str, name: &str, code: &str, marker: char) {
+    let colored = format!("\x1b[{code}m{name}\x1b[0m");
+    let after = output
+        .split_once(&colored)
+        .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
+        .1;
+    assert!(
+        after
+            .strip_prefix("\x1b[K")
+            .unwrap_or(after)
+            .starts_with(marker),
+        "the {marker:?} marker must follow the reset, outside colored text: {output:?}"
+    );
+    assert!(
+        !output.contains(&format!("\x1b[{code}m{name}{marker}\x1b[0m")),
+        "the marker must not be colored: {output:?}"
+    );
+}
+
+/// Asserts that a symlink's `@` marker follows the colored span's reset.
+#[cfg(unix)]
+fn assert_symlink_marker_outside(output: &str, name: &str, code: &str) {
+    assert_colored_marker_outside(output, name, code, '@');
+}
+
+/// Asserts that no SGR span wraps `name` in `output`.
+#[cfg(unix)]
+fn assert_no_sgr_span(output: &str, name: &str) {
+    assert!(output.contains(name), "missing {name:?} in {output:?}");
+    let needle = format!("{name}\x1b[0m");
+    let mut search = output;
+    while let Some(pos) = search.find(&needle) {
+        let before = &search[..pos];
+        let spanned = before.rfind("\x1b[").is_some_and(|esc| {
+            let after = &before[esc + 2..];
+            match after.find('m') {
+                Some(end) => {
+                    after[end + 1..].is_empty()
+                        && after[..end].chars().all(|c| c.is_ascii_digit() || c == ';')
+                }
+                None => false,
+            }
+        });
+        assert!(!spanned, "unexpected SGR span around {name:?}: {output:?}");
+        search = &search[pos + 1..];
+    }
+}
+
 #[cfg(unix)]
 /// Return every nonempty screen row between a completion query and its redraw or acceptance.
 /// Keeping the whole region catches unrelated visible candidates as well as the
@@ -7234,25 +7285,6 @@ fn bash_readline_and_sushline_color_ln_target_absent_socket_builtin() {
         "match-sock@".to_owned(),
     ]];
 
-    fn assert_colored_marker_outside(output: &str, name: &str, code: &str) {
-        let colored = format!("\x1b[{code}m{name}\x1b[0m");
-        let after = output
-            .split_once(&colored)
-            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
-            .1;
-        assert!(
-            after
-                .strip_prefix("\x1b[K")
-                .unwrap_or(after)
-                .starts_with('@'),
-            "the symlink marker must follow the reset, outside colored text: {output:?}"
-        );
-        assert!(
-            !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
-            "the symlink marker must not be colored: {output:?}"
-        );
-    }
-
     fn assert_unstyled(output: &str, name: &str) {
         // The listing ends every row with a reset; a styled row opens an SGR
         // span immediately before the name, while an unstyled row carries no
@@ -7291,7 +7323,7 @@ fn bash_readline_and_sushline_color_ln_target_absent_socket_builtin() {
             ("match-sock", "01;35"),
             ("match-char", "01;33"),
         ] {
-            assert_colored_marker_outside(output, name, code);
+            assert_symlink_marker_outside(output, name, code);
         }
         assert_unstyled(output, "match-file");
         assert_eq!(
@@ -7344,25 +7376,6 @@ fn bash_readline_and_sushline_color_ln_target_directory_symlink_stats() {
         "match-dirlink@".to_owned(),
         "match-execlink@".to_owned(),
     ]];
-
-    fn assert_colored_marker_outside(output: &str, name: &str, code: &str, marker: char) {
-        let colored = format!("\x1b[{code}m{name}\x1b[0m");
-        let after = output
-            .split_once(&colored)
-            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
-            .1;
-        assert!(
-            after
-                .strip_prefix("\x1b[K")
-                .unwrap_or(after)
-                .starts_with(marker),
-            "the {marker:?} marker must follow the reset, outside colored text: {output:?}"
-        );
-        assert!(
-            !output.contains(&format!("\x1b[{code}m{name}{marker}\x1b[0m")),
-            "the marker must not be colored: {output:?}"
-        );
-    }
 
     // Explicit link style: every symlink keeps only `@`, the plain
     // directory keeps `/`, and no `/` ever joins the `@`.
@@ -7452,25 +7465,6 @@ fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
         "match-orphan@".to_owned(),
     ]];
 
-    fn assert_colored_marker_outside(output: &str, name: &str, code: &str) {
-        let colored = format!("\x1b[{code}m{name}\x1b[0m");
-        let after = output
-            .split_once(&colored)
-            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
-            .1;
-        assert!(
-            after
-                .strip_prefix("\x1b[K")
-                .unwrap_or(after)
-                .starts_with('@'),
-            "the symlink marker must follow the reset, outside colored text: {output:?}"
-        );
-        assert!(
-            !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
-            "the symlink marker must not be colored: {output:?}"
-        );
-    }
-
     // (LS_COLORS, orphan SGR, link SGR, file SGR or None for unstyled).
     let cases: [(Option<&str>, &str, &str, Option<&str>); 7] = [
         (Some("ln=36:or=31:fi=34"), "31", "36", Some("34")),
@@ -7504,8 +7498,8 @@ fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
                     "complete orphan listing for {implementation}, LS_COLORS={ls_colors:?}: {output:?}"
                 );
             }
-            assert_colored_marker_outside(output, "match-orphan", orphan_code);
-            assert_colored_marker_outside(output, "match-link", link_code);
+            assert_symlink_marker_outside(output, "match-orphan", orphan_code);
+            assert_symlink_marker_outside(output, "match-link", link_code);
             let file_colored = format!(
                 "\x1b[{}mmatch-file\x1b[0m",
                 file_code.expect("explicit file style")
@@ -7545,8 +7539,8 @@ fn bash_readline_and_sushline_display_colored_orphan_symlink_stats() {
             expected_rows,
             "fallback orphan listing for {implementation}: {output:?}"
         );
-        assert_colored_marker_outside(output, "match-orphan", "01;36");
-        assert_colored_marker_outside(output, "match-link", "01;36");
+        assert_symlink_marker_outside(output, "match-orphan", "01;36");
+        assert_symlink_marker_outside(output, "match-link", "01;36");
         assert!(
             !output.contains("\x1b[34mmatch-file"),
             "regular file must stay unstyled for {implementation}: {output:?}"
@@ -7601,25 +7595,6 @@ fn bash_readline_and_sushline_display_colored_unresolvable_symlink_stats() {
         "match-orphan@".to_owned(),
     ]];
 
-    fn assert_colored_marker_outside(output: &str, name: &str, code: &str) {
-        let colored = format!("\x1b[{code}m{name}\x1b[0m");
-        let after = output
-            .split_once(&colored)
-            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
-            .1;
-        assert!(
-            after
-                .strip_prefix("\x1b[K")
-                .unwrap_or(after)
-                .starts_with('@'),
-            "the symlink marker must follow the reset, outside colored text: {output:?}"
-        );
-        assert!(
-            !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
-            "the symlink marker must not be colored: {output:?}"
-        );
-    }
-
     // (LS_COLORS, orphan SGR, link SGR, file SGR or None for unstyled).
     let cases: [(Option<&str>, &str, &str, Option<&str>); 3] = [
         (Some("ln=36:or=31:fi=34"), "31", "36", Some("34")),
@@ -7645,9 +7620,9 @@ fn bash_readline_and_sushline_display_colored_unresolvable_symlink_stats() {
                 );
             }
             for name in ["match-orphan", "match-loop", "match-notdir"] {
-                assert_colored_marker_outside(output, name, orphan_code);
+                assert_symlink_marker_outside(output, name, orphan_code);
             }
-            assert_colored_marker_outside(output, "match-link", link_code);
+            assert_symlink_marker_outside(output, "match-link", link_code);
             let file_colored = format!(
                 "\x1b[{}mmatch-file\x1b[0m",
                 file_code.expect("explicit file style")
@@ -7750,46 +7725,6 @@ fn bash_readline_and_sushline_display_colored_ex_su_sg_fallthrough_stats() {
         );
     }
 
-    fn assert_colored_marker_outside(output: &str, name: &str, code: &str, marker: char) {
-        let colored = format!("\x1b[{code}m{name}\x1b[0m");
-        let after = output
-            .split_once(&colored)
-            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
-            .1;
-        assert!(
-            after
-                .strip_prefix("\x1b[K")
-                .unwrap_or(after)
-                .starts_with(marker),
-            "marker {marker:?} must follow the reset, outside colored text: {output:?}"
-        );
-        assert!(
-            !output.contains(&format!("\x1b[{code}m{name}{marker}\x1b[0m")),
-            "marker must not be colored: {output:?}"
-        );
-    }
-
-    fn assert_no_sgr_span(output: &str, name: &str) {
-        assert!(output.contains(name), "missing {name:?} in {output:?}");
-        let needle = format!("{name}\x1b[0m");
-        let mut search = output;
-        while let Some(pos) = search.find(&needle) {
-            let before = &search[..pos];
-            let spanned = before.rfind("\x1b[").is_some_and(|esc| {
-                let after = &before[esc + 2..];
-                match after.find('m') {
-                    Some(end) => {
-                        after[end + 1..].is_empty()
-                            && after[..end].chars().all(|c| c.is_ascii_digit() || c == ';')
-                    }
-                    None => false,
-                }
-            });
-            assert!(!spanned, "unexpected SGR span around {name:?}: {output:?}");
-            search = &search[pos + 1..];
-        }
-    }
-
     // (LS_COLORS, name, expected code or None for uncolored, marker or None).
     let cases: [(&str, &str, Option<&str>, Option<char>); 8] = [
         (
@@ -7882,46 +7817,6 @@ fn bash_readline_and_sushline_display_colored_ln_target_ex_fallthrough_stats() {
     let inputrc =
         "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
 
-    fn assert_colored_marker_outside(output: &str, name: &str, code: &str) {
-        let colored = format!("\x1b[{code}m{name}\x1b[0m");
-        let after = output
-            .split_once(&colored)
-            .unwrap_or_else(|| panic!("missing {colored:?} in {output:?}"))
-            .1;
-        assert!(
-            after
-                .strip_prefix("\x1b[K")
-                .unwrap_or(after)
-                .starts_with('@'),
-            "the symlink marker must follow the reset, outside colored text: {output:?}"
-        );
-        assert!(
-            !output.contains(&format!("\x1b[{code}m{name}@\x1b[0m")),
-            "the symlink marker must not be colored: {output:?}"
-        );
-    }
-
-    fn assert_no_sgr_span(output: &str, name: &str) {
-        assert!(output.contains(name), "missing {name:?} in {output:?}");
-        let needle = format!("{name}\x1b[0m");
-        let mut search = output;
-        while let Some(pos) = search.find(&needle) {
-            let before = &search[..pos];
-            let spanned = before.rfind("\x1b[").is_some_and(|esc| {
-                let after = &before[esc + 2..];
-                match after.find('m') {
-                    Some(end) => {
-                        after[end + 1..].is_empty()
-                            && after[..end].chars().all(|c| c.is_ascii_digit() || c == ';')
-                    }
-                    None => false,
-                }
-            });
-            assert!(!spanned, "unexpected SGR span around {name:?}: {output:?}");
-            search = &search[pos + 1..];
-        }
-    }
-
     // (LS_COLORS, link name, expected code or None for uncolored).
     let cases: [(&str, &str, Option<&str>); 7] = [
         ("ln=target:ex=:*.txt=33:fi=34", "match-lex.txt", Some("33")),
@@ -7946,7 +7841,7 @@ fn bash_readline_and_sushline_display_colored_ln_target_ex_fallthrough_stats() {
         let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
         for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
             match code {
-                Some(code) => assert_colored_marker_outside(output, name, code),
+                Some(code) => assert_symlink_marker_outside(output, name, code),
                 None => assert_no_sgr_span(output, name),
             }
             assert_eq!(
@@ -7967,7 +7862,7 @@ fn bash_readline_and_sushline_display_colored_ln_target_ex_fallthrough_stats() {
     let bash = run_bash_readline_with_inputrc_file_and_env(typed.as_bytes(), inputrc, &env);
     let sushline = run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &env);
     for (output, implementation) in [(&bash, "Bash"), (&sushline, "Sushline")] {
-        assert_colored_marker_outside(output, "match-lsg.txt", "01;32");
+        assert_symlink_marker_outside(output, "match-lsg.txt", "01;32");
         assert_eq!(
             accepted_line(output),
             Some(expected_line.clone()),
@@ -8003,27 +7898,6 @@ fn bash_readline_and_sushline_malformed_ls_colors_disables_coloring() {
     let expected_line = format!("{}/match-", dir.path().display());
     let inputrc =
         "\"\\C-o\": possible-filename-completions\nset colored-stats on\nset visible-stats on";
-
-    fn assert_no_sgr_span(output: &str, name: &str) {
-        assert!(output.contains(name), "missing {name:?} in {output:?}");
-        let needle = format!("{name}\x1b[0m");
-        let mut search = output;
-        while let Some(pos) = search.find(&needle) {
-            let before = &search[..pos];
-            let spanned = before.rfind("\x1b[").is_some_and(|esc| {
-                let after = &before[esc + 2..];
-                match after.find('m') {
-                    Some(end) => {
-                        after[end + 1..].is_empty()
-                            && after[..end].chars().all(|c| c.is_ascii_digit() || c == ';')
-                    }
-                    None => false,
-                }
-            });
-            assert!(!spanned, "unexpected SGR span around {name:?}: {output:?}");
-            search = &search[pos + 1..];
-        }
-    }
 
     let malformed = [
         ".txt=32:fi=34",

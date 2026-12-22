@@ -44,6 +44,10 @@ This example uses the facade crate. When depending on the individual crates,
 use `readline::` for `sushline-readline` and `history::` for
 `sushline-history`.
 
+A complete, runnable program is in
+[`examples/mini-shell.rs`](examples/mini-shell.rs) (`cargo run --example
+mini-shell`): it reads lines with history and command-name completion.
+
 ### Right prompts
 
 `Prompt::with_right_prompt` adds an optional status prompt to the built-in

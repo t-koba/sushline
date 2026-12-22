@@ -55,6 +55,10 @@
 
 - Caught signals wake blocked Unix reads even when delivered to another thread, so signal handling and terminal restoration do not depend on a keystroke. `SIGWINCH` continues to reach the editor while saved embedder handlers are chained and restored safely across raw-terminal setup and teardown, including concurrent delivery.
 
+## Examples
+
+- `examples/mini-shell.rs` is a runnable embedding example (`cargo run --example mini-shell`) that reads lines with history and completes command names from a hook.
+
 ## Compatibility guide
 
 - The compatibility guide now clarifies that the built-in terminal does not enable a meta-key mode, while custom backends may implement one; its GNU-to-Rust API map and intentional differences remain in `COMPATIBILITY.md`.

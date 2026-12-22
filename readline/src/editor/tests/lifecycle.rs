@@ -1787,50 +1787,37 @@ fn named_digit_argument_with_an_empty_key_does_not_panic() {
     ));
 }
 
+/// A UTF-8 sequence split across input chunks stays pending in the search
+/// prefix: the bytes that complete or invalidate it join the query instead of
+/// being swallowed.
 #[test]
-fn fragmented_utf8_search_prefix_keeps_the_following_byte() {
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    line.variables.use_utf8_io_defaults();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-
-    for chunk in [&b"\x12"[..], &b"\xc3"[..], &b"a"[..]] {
-        let (outcome, remainder, _) = line
-            .dispatch_input_bytes(&mut state, chunk, &mut ())
-            .unwrap();
-        assert!(matches!(outcome, EditorOutcome::Continue));
-        assert!(remainder.is_empty());
+fn utf8_search_prefix_keeps_the_bytes_that_follow_it() {
+    type Case<'a> = (&'a [&'a [u8]], &'a [u8]);
+    let cases: &[Case<'_>] = &[
+        (&[&b"\x12"[..], &b"\xc3"[..], &b"a"[..]], b"\xc3a"),
+        (&[&b"\x12"[..], &b"\xc3"[..], &b"\x0d"[..]], b"\xc3\r"),
+        (&[&b"\x12"[..], &b"\xc3"[..], &b"\xc3a"[..]], b"\xc3\xc3a"),
+        (&[&b"\x12"[..], &b"\xe2\x82"[..], &b"a"[..]], b"\xe2\x82a"),
+    ];
+    for &(chunks, expected_query) in cases {
+        let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+        line.variables.use_utf8_io_defaults();
+        let mut state = EditorState::new(Prompt::new("> "), None);
+        for chunk in chunks {
+            let (outcome, remainder, _) = line
+                .dispatch_input_bytes(&mut state, chunk, &mut ())
+                .unwrap();
+            assert!(matches!(outcome, EditorOutcome::Continue));
+            assert!(remainder.is_empty());
+        }
+        let search = state
+            .search
+            .reverse_search
+            .as_ref()
+            .expect("the query is still active");
+        assert_eq!(search.query, expected_query, "{chunks:?}");
+        assert!(state.input.pending_char_bytes.is_empty());
     }
-
-    let search = state
-        .search
-        .reverse_search
-        .as_ref()
-        .expect("the query is still active");
-    assert_eq!(search.query, b"\xc3a");
-    assert!(state.input.pending_char_bytes.is_empty());
-}
-
-#[test]
-fn fragmented_utf8_search_prefix_keeps_a_following_control_byte() {
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    line.variables.use_utf8_io_defaults();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-
-    for chunk in [&b"\x12"[..], &b"\xc3"[..], &b"\x0d"[..]] {
-        let (outcome, remainder, _) = line
-            .dispatch_input_bytes(&mut state, chunk, &mut ())
-            .unwrap();
-        assert!(matches!(outcome, EditorOutcome::Continue));
-        assert!(remainder.is_empty());
-    }
-
-    let search = state
-        .search
-        .reverse_search
-        .as_ref()
-        .expect("the query is still active");
-    assert_eq!(search.query, b"\xc3\r");
-    assert!(state.input.pending_char_bytes.is_empty());
 }
 
 #[test]
@@ -1848,52 +1835,6 @@ fn fragmented_utf8_search_prefix_does_not_swallow_abort() {
     }
 
     assert!(state.search.reverse_search.is_none());
-    assert!(state.input.pending_char_bytes.is_empty());
-}
-
-#[test]
-fn batched_utf8_search_prefix_keeps_the_invalidating_byte() {
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    line.variables.use_utf8_io_defaults();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-
-    for chunk in [&b"\x12"[..], &b"\xc3"[..], &b"\xc3a"[..]] {
-        let (outcome, remainder, _) = line
-            .dispatch_input_bytes(&mut state, chunk, &mut ())
-            .unwrap();
-        assert!(matches!(outcome, EditorOutcome::Continue));
-        assert!(remainder.is_empty());
-    }
-
-    let search = state
-        .search
-        .reverse_search
-        .as_ref()
-        .expect("the query is still active");
-    assert_eq!(search.query, b"\xc3\xc3a");
-    assert!(state.input.pending_char_bytes.is_empty());
-}
-
-#[test]
-fn three_byte_utf8_search_prefix_keeps_the_invalidating_byte() {
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    line.variables.use_utf8_io_defaults();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-
-    for chunk in [&b"\x12"[..], &b"\xe2\x82"[..], &b"a"[..]] {
-        let (outcome, remainder, _) = line
-            .dispatch_input_bytes(&mut state, chunk, &mut ())
-            .unwrap();
-        assert!(matches!(outcome, EditorOutcome::Continue));
-        assert!(remainder.is_empty());
-    }
-
-    let search = state
-        .search
-        .reverse_search
-        .as_ref()
-        .expect("the query is still active");
-    assert_eq!(search.query, b"\xe2\x82a");
     assert!(state.input.pending_char_bytes.is_empty());
 }
 
@@ -2179,138 +2120,98 @@ fn isearch_termination_uses_the_selected_folded_byte_offset() {
     assert!(remainder.is_empty());
 }
 
-/// A search can select an occurrence in a history entry whose live buffer was
-/// shortened. The stored match offset then points past the accepted edit, so
-/// termination must rescan the query in that buffer.
+/// A search terminated after a live edit rescans the accepted buffer, so a
+/// stored match offset that no longer holds is rebased there.
 #[test]
-fn isearch_termination_after_a_shortened_live_edit_rescans_the_query() {
-    let mut history = History::new();
-    history.push("abcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abc");
-    assert_eq!(state.buffer.point(), 0);
+fn isearch_termination_after_live_edits_rescans_the_accepted_buffer() {
+    // Each case is a history entry, the keys typed, the accepted buffer and
+    // point when the search terminates, and the buffer after `!`.
+    type Case<'a> = (&'a str, &'a [u8], &'a [u8], usize, &'a [u8]);
+    let cases: &[Case<'_>] = &[
+        // A search can select an occurrence in a history entry whose live buffer was
+        // shortened. The stored match offset then points past the accepted edit, so
+        // termination must rescan the query in that buffer.
+        ("abcabc", b"\x10\x7f\x7f\x7f\x12abc\n", b"abc", 0, b"!abc"),
+        // A shortened live edit can contain the query more than once. The stored
+        // match selects the last occurrence in `abcabcabc` (byte 6), so the rescan
+        // in `abcabc` must resume at its last occurrence (byte 3).
+        (
+            "abcabcabc",
+            b"\x10\x7f\x7f\x7f\x12abc\n",
+            b"abcabc",
+            3,
+            b"abc!abc",
+        ),
+        // Another Ctrl-R after the shortened live edit steps from the stored last
+        // `abc` (byte 6) to byte 3; termination must rebase that selection to the
+        // start of the accepted `abcabc` buffer instead of rescanning its last match.
+        (
+            "abcabcabc",
+            b"\x10\x7f\x7f\x7f\x12abc\x12\n",
+            b"abcabc",
+            0,
+            b"!abcabc",
+        ),
+        // A second repeat underflows the live-buffer rebasing (stored byte 0 minus
+        // the three removed bytes), so termination falls back to the first `abc` in
+        // the accepted buffer.
+        (
+            "abcabcabc",
+            b"\x10\x7f\x7f\x7f\x12abc\x12\x12\n",
+            b"abcabc",
+            0,
+            b"!abcabc",
+        ),
+        // With a prefix before the three repeated groups, one repeat selects stored
+        // byte 4; removing the tail shifts it to byte 1 of the accepted `xabcabc`.
+        (
+            "xabcabcabc",
+            b"\x10\x7f\x7f\x7f\x12abc\x12\n",
+            b"xabcabc",
+            1,
+            b"x!abcabc",
+        ),
+        // A suffix appended after the recalled entry leaves the stored last `abc`
+        // last in the accepted buffer too, so termination resumes at byte 6 of
+        // `abcabcabcX`.
+        (
+            "abcabcabc",
+            b"\x10\x1b[FX\x12abc\n",
+            b"abcabcabcX",
+            6,
+            b"abcabc!abcX",
+        ),
+        // A repeat steps to the middle `abc` of both the stored entry and the
+        // accepted buffer with its appended suffix.
+        (
+            "abcabcabc",
+            b"\x10\x1b[FX\x12abc\x12\n",
+            b"abcabcabcX",
+            3,
+            b"abc!abcabcX",
+        ),
+    ];
+    for &(history_line, keys, accepted, point, final_buffer) in cases {
+        let mut history = History::new();
+        history.push(history_line);
+        let mut line =
+            Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
+        let mut state = EditorState::new(Prompt::new("> "), None);
+        let (outcome, remainder, _) = line
+            .dispatch_input_bytes(&mut state, keys, &mut ())
+            .unwrap();
+        assert!(matches!(outcome, EditorOutcome::Continue));
+        assert!(remainder.is_empty());
+        assert_eq!(state.buffer.as_bytes(), accepted);
+        assert_eq!(state.buffer.point(), point);
 
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"!abc");
-}
-
-/// A shortened live edit can contain the query more than once. The stored
-/// match selects the last occurrence in `abcabcabc` (byte 6), so the rescan
-/// in `abcabc` must resume at its last occurrence (byte 3).
-#[test]
-fn isearch_termination_after_a_shortened_live_edit_rescans_the_last_occurrence() {
-    let mut history = History::new();
-    history.push("abcabcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abcabc");
-    assert_eq!(state.buffer.point(), 3);
-
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abc!abc");
-}
-
-/// Another Ctrl-R after the shortened live edit steps from the stored last
-/// `abc` (byte 6) to byte 3; termination must rebase that selection to the
-/// start of the accepted `abcabc` buffer instead of rescanning its last match.
-#[test]
-fn isearch_termination_after_a_shortened_live_edit_and_one_repeat() {
-    let mut history = History::new();
-    history.push("abcabcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\x12\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abcabc");
-    assert_eq!(state.buffer.point(), 0);
-
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"!abcabc");
-}
-
-/// A second repeat underflows the live-buffer rebasing (stored byte 0 minus
-/// the three removed bytes), so termination falls back to the first `abc` in
-/// the accepted buffer.
-#[test]
-fn isearch_termination_after_a_shortened_live_edit_and_two_repeats() {
-    let mut history = History::new();
-    history.push("abcabcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\x12\x12\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abcabc");
-    assert_eq!(state.buffer.point(), 0);
-
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"!abcabc");
-}
-
-/// With a prefix before the three repeated groups, one repeat selects stored
-/// byte 4; removing the tail shifts it to byte 1 of the accepted `xabcabc`.
-#[test]
-fn isearch_termination_after_a_shortened_live_edit_and_one_repeat_with_prefix() {
-    let mut history = History::new();
-    history.push("xabcabcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x7f\x7f\x7f\x12abc\x12\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"xabcabc");
-    assert_eq!(state.buffer.point(), 1);
-
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"x!abcabc");
+        let (outcome, remainder, _) = line
+            .dispatch_input_bytes(&mut state, b"!", &mut ())
+            .unwrap();
+        assert!(matches!(outcome, EditorOutcome::Continue));
+        assert!(remainder.is_empty());
+        assert_eq!(state.buffer.as_bytes(), final_buffer);
+    }
 }
 
 /// A reverse search that starts at the end of a prefixed line selects that
@@ -2533,59 +2434,6 @@ fn isearch_termination_after_partial_tail_edits() {
         assert!(remainder.is_empty());
         assert_eq!(state.buffer.as_bytes(), expected, "{keys:?}");
     }
-}
-
-/// A suffix appended after the recalled entry leaves the stored last `abc`
-/// last in the accepted buffer too, so termination resumes at byte 6 of
-/// `abcabcabcX`.
-#[test]
-fn isearch_termination_after_an_appended_live_edit() {
-    let mut history = History::new();
-    history.push("abcabcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x1b[FX\x12abc\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abcabcabcX");
-    assert_eq!(state.buffer.point(), 6);
-
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abcabc!abcX");
-}
-
-/// A repeat steps to the middle `abc` of both the stored entry and the
-/// accepted buffer with its appended suffix.
-#[test]
-fn isearch_termination_after_an_appended_live_edit_and_one_repeat() {
-    let mut history = History::new();
-    history.push("abcabcabc");
-    let mut line =
-        Editor::new_without_inputrc(Config::default(), MemoryTerminal::default(), history);
-    let mut state = EditorState::new(Prompt::new("> "), None);
-    let keys = b"\x10\x1b[FX\x12abc\x12\n";
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, keys, &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abcabcabcX");
-    assert_eq!(state.buffer.point(), 3);
-
-    let (outcome, remainder, _) = line
-        .dispatch_input_bytes(&mut state, b"!", &mut ())
-        .unwrap();
-    assert!(matches!(outcome, EditorOutcome::Continue));
-    assert!(remainder.is_empty());
-    assert_eq!(state.buffer.as_bytes(), b"abc!abcabcX");
 }
 
 fn incremental_search_result(entries: &[&str], terminal: MemoryTerminal) -> (Vec<u8>, usize) {

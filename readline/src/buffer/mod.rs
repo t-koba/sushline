@@ -328,20 +328,6 @@ impl LineBuffer {
         idx
     }
 
-    /// Set char at point.
-    pub fn set_char_at_point(&mut self, ch: char) -> bool {
-        let Some(end) = self.next_grapheme_boundary_checked(self.point) else {
-            return false;
-        };
-        let mut bytes = [0; 4];
-        self.invalidate_char_count();
-        self.bytes.splice(
-            self.point..end,
-            ch.encode_utf8(&mut bytes).as_bytes().iter().copied(),
-        );
-        true
-    }
-
     pub(crate) fn search_char_for_byte(byte: u8) -> char {
         if byte < 0x80 {
             byte as char
@@ -357,21 +343,6 @@ impl LineBuffer {
         } else {
             private_byte_value(ch)
         }
-    }
-
-    /// Set char before point.
-    pub fn set_char_before_point(&mut self, ch: char) -> bool {
-        let Some(start) = self.prev_grapheme_boundary_checked(self.point) else {
-            return false;
-        };
-        let mut bytes = [0; 4];
-        self.invalidate_char_count();
-        self.bytes.splice(
-            start..self.point,
-            ch.encode_utf8(&mut bytes).as_bytes().iter().copied(),
-        );
-        self.point = start + ch.len_utf8();
-        true
     }
 
     /// Insert comment.
@@ -672,11 +643,6 @@ impl LineBuffer {
         }
         self.point -= 1;
         true
-    }
-
-    /// Transpose chars.
-    pub fn transpose_chars(&mut self) -> bool {
-        self.transpose_chars_by_count(1)
     }
 
     /// Apply counted character transposition at point.

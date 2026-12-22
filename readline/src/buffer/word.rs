@@ -942,15 +942,6 @@ impl LineBuffer {
         })
     }
 
-    /// Upcase previous word preserving point.
-    pub fn upcase_previous_word_preserving_point(
-        &mut self,
-        break_chars: Option<&str>,
-        unicode: bool,
-    ) -> bool {
-        self.upcase_previous_words(1, break_chars, unicode)
-    }
-
     pub(crate) fn upcase_previous_words(
         &mut self,
         count: u32,
@@ -969,15 +960,6 @@ impl LineBuffer {
         })
     }
 
-    /// Downcase previous word preserving point.
-    pub fn downcase_previous_word_preserving_point(
-        &mut self,
-        break_chars: Option<&str>,
-        unicode: bool,
-    ) -> bool {
-        self.downcase_previous_words(1, break_chars, unicode)
-    }
-
     pub(crate) fn downcase_previous_words(
         &mut self,
         count: u32,
@@ -992,15 +974,6 @@ impl LineBuffer {
     /// Capitalize word.
     pub fn capitalize_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
         self.map_next_word_by(word_matcher(break_chars, unicode), capitalize_word_char)
-    }
-
-    /// Capitalize previous word preserving point.
-    pub fn capitalize_previous_word_preserving_point(
-        &mut self,
-        break_chars: Option<&str>,
-        unicode: bool,
-    ) -> bool {
-        self.capitalize_previous_words(1, break_chars, unicode)
     }
 
     pub(crate) fn capitalize_previous_words(
@@ -1751,20 +1724,6 @@ impl LineBuffer {
         self.point != start
     }
 
-    /// Kill command word.
-    pub fn kill_command_word(&mut self) -> Vec<u8> {
-        let start = self.point;
-        self.forward_command_word();
-        self.delete_range_bytes(start, self.point)
-    }
-
-    /// Backward kill command word.
-    pub fn backward_kill_command_word(&mut self) -> Vec<u8> {
-        let end = self.point;
-        self.backward_command_word();
-        self.delete_range_bytes(self.point, end)
-    }
-
     /// Move to first nonblank.
     ///
     /// GNU's `whitespace` for vi motions tests raw bytes, so only ASCII space
@@ -1775,16 +1734,6 @@ impl LineBuffer {
             .iter()
             .position(|&byte| !is_vi_whitespace(byte))
             .unwrap_or(self.bytes.len());
-    }
-
-    /// Find forward.
-    pub fn find_forward(&self, target: char, from_next: bool) -> Option<usize> {
-        let start = if from_next {
-            self.next_char_boundary(self.point)
-        } else {
-            self.point
-        };
-        self.find_forward_from(target, start)
     }
 
     /// Find forward from.
@@ -1897,65 +1846,6 @@ impl LineBuffer {
             return (None, false);
         };
         self.find_nth_backward_from(target, count, end)
-    }
-
-    /// Find backward.
-    pub fn find_backward(&self, target: char, from_previous: bool) -> Option<usize> {
-        let end = if from_previous {
-            self.prev_char_boundary_checked(self.point).unwrap_or(0)
-        } else {
-            self.point
-        };
-        self.find_backward_from(target, end)
-    }
-
-    /// Find backward from.
-    pub fn find_backward_from(&self, target: char, end: usize) -> Option<usize> {
-        let end = self.next_char_boundary(self.clamp_boundary(end));
-        let mut found = None;
-        for (idx, ch) in self.decoded_char_indices() {
-            if idx > end {
-                break;
-            }
-            if ch == target {
-                found = Some(idx);
-            }
-        }
-        found
-    }
-
-    /// Word before point.
-    pub fn word_before_point(&self, break_chars: Option<&[u8]>) -> Vec<u8> {
-        self.word_before_point_with_quoted_breaks(break_chars, &mut |_, _| false)
-    }
-
-    pub(crate) fn word_before_point_with_quoted_breaks(
-        &self,
-        break_chars: Option<&[u8]>,
-        is_quoted: &mut impl FnMut(&[u8], usize) -> bool,
-    ) -> Vec<u8> {
-        if let Some(break_chars) = break_chars {
-            // Byte stepping agrees with the character walk below: only ASCII
-            // bytes can be breaks, and a break byte is its own character, so
-            // the probe index is the same either way.
-            let mut scan = WordBeforePointScan::new(self.as_bytes(), self.point, break_chars);
-            let mut start = 0;
-            while let Some(probe) = scan.next_break() {
-                if !is_quoted(self.as_bytes(), probe) {
-                    start = probe + 1;
-                    break;
-                }
-            }
-            return self.range_bytes(start, self.point);
-        }
-        let mut start = self.point;
-        while let Some((prev, ch)) = self.prev_char(start) {
-            if !is_word_char(ch) {
-                break;
-            }
-            start = prev;
-        }
-        self.range_bytes(start, self.point)
     }
 
     /// Completion word bounds.

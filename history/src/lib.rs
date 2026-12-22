@@ -961,11 +961,6 @@ impl History {
         self.pending_edit_restore = false;
     }
 
-    /// Revert current edit.
-    pub fn revert_current_edit(&mut self) {
-        self.reset_cursor();
-    }
-
     /// Navigate bytes.
     ///
     /// After a history-size trim during navigation, backward steps from the

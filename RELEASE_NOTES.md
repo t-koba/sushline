@@ -11,6 +11,9 @@
 - Impossible partial UTF-8 input is processed as raw bytes without waiting for a continuation that cannot make it valid.
 - Non-incremental history search now removes one whole UTF-8 character for
   both Ctrl-H and Backspace/DEL, matching incremental search and GNU behavior.
+- Unused line-buffer methods for single-step case conversion, transposition,
+  character replacement, command-word killing, and character search were
+  removed; the corresponding editor commands are unchanged.
 - UTF-8 character mode renders and edits using extended grapheme clusters,
   including joined emoji, skin-tone sequences, flags, keycaps, variation
   selectors and accented bases. Cursor steps, deletion, replacement and
@@ -39,6 +42,7 @@
 
 ## History
 
+- `History::revert_current_edit` was removed as an alias of `reset_cursor`.
 - `History::file_version()` reports format version 1. History entries are exposed as a borrowed ordered deque rather than a contiguous slice; stifled appends discard only the oldest entries instead of shifting every survivor. New entries receive their timestamp from the current comment character, and later writes preserve stored records. A default file load with a custom marker timestamps only imported commands; resident entries keep their stored timestamps. Timestamped reads group according to the read-side option and the file's leading marker.
 - Appends and truncation now serialize across threads and processes for the same
   history file, preventing appended commands from disappearing during atomic

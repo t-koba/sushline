@@ -122,8 +122,9 @@ group closes the preceding pending edit, applies each
 change to line bytes, byte point, and/or mark in order, then commits one undo
 diff between the initial and final bytes. An unchanged line adds no record.
 Built-in undo uses the existing editor path, including its mode-specific point
-handling; the group is independent of neighboring edits. Applications cannot
-write undo records or supply undo callbacks.
+handling; the group is independent of neighboring edits. Applications can
+register an inverse edit with `register_undo_edit` and invoke undo, but cannot
+mutate the undo stack directly or supply undo callbacks.
 
 `ReadLineSession::snapshot` inspects the active read without advancing input and
 returns `None` after completion or failure. Both this snapshot and

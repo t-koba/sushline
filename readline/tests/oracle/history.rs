@@ -5807,7 +5807,7 @@ fn bash_and_sushline_vi_fetch_history_empty_history_explicit_one_rings() {
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_incremental_search_continuation_after_resize() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
 
     // The resize is a stressor only: this pins that the pending query survives
     // and accepts the same match, not post-resize repaint or redraw bytes.
@@ -5840,20 +5840,10 @@ fn bash_and_sushline_pin_incremental_search_continuation_after_resize() {
             command,
             &[(READY_PROMPT, &b"\x12nee"[..])],
             dir.path(),
-            PtySize {
-                rows: 30,
-                cols: 100,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            pty_size(30, 100),
             PtyResizeAction {
                 marker: "nee",
-                size: PtySize {
-                    rows: 12,
-                    cols: 20,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                size: pty_size(12, 20),
                 post_resize_marker: None,
                 after_keys: b"dle\r",
             },

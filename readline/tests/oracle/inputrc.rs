@@ -4,7 +4,7 @@
 //! summarizes the tested surface and evidence limits.
 
 use super::pty::*;
-use portable_pty::{CommandBuilder, PtySize};
+use portable_pty::CommandBuilder;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -402,12 +402,7 @@ fn bash_dies_with_a_segmentation_fault_on_a_cyclic_inputrc_include() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, format!("$include {}\n", path.display())).expect("write inputrc");
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
 
     // The shell reports the signal death of its child as 128 + SIGSEGV, so
     // the trailing exit keeps the shell from replacing itself with the child.
@@ -2639,12 +2634,7 @@ fn bash_bind_v_and_sushline_store_measured_numeric_matrix() {
         let output = run_pty_steps_with_size_until(
             command,
             &[("READY>", script.as_bytes())],
-            PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            pty_size(24, 80),
             "NUMERIC_MATRIX_DONE:ok",
         );
         // The sentinel is set only in the startup inputrc file, so default
@@ -2762,12 +2752,7 @@ fn bash_bind_v_and_sushline_store_quoted_boolean_line_endings() {
         let bash = run_pty_steps_with_size_until(
             command,
             &[("READY>", script.as_bytes())],
-            PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            pty_size(24, 80),
             "QUOTED_BOOLEAN_DONE:ok",
         );
         assert!(bash.contains("QUOTED_BOOLEAN_DONE:ok"), "{label}: {bash:?}");
@@ -3119,12 +3104,7 @@ fn bash_readline_and_sushline_report_if_condition_diagnostics_and_branch_state()
             let output = run_pty_steps_with_size_until(
                 command,
                 &[("READY>", script.as_bytes())],
-                PtySize {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                pty_size(24, 80),
                 "IF_DIAG_DONE:ok",
             );
             assert!(

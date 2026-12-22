@@ -9,7 +9,7 @@
 
 use super::pty::*;
 use super::screen::Screen;
-use portable_pty::{CommandBuilder, PtySize};
+use portable_pty::CommandBuilder;
 use std::fs;
 use std::path::Path;
 
@@ -50,7 +50,13 @@ fn run_bash_with_redirected_sink(dir: &Path, inputrc: &Path, keys: &[u8], sink: 
         ),
     ]);
     command.env("INPUTRC", inputrc.to_string_lossy().as_ref());
-    run_pty_in_dir_with_size_raw_until(command, keys, dir, pty_size(), "SUSHLINE_ACCEPTED:")
+    run_pty_in_dir_with_size_raw_until(
+        command,
+        keys,
+        dir,
+        pty_size(SCREEN_ROWS, SCREEN_COLUMNS),
+        "SUSHLINE_ACCEPTED:",
+    )
 }
 
 /// Runs Sushline with the diagnostic sink redirected to a file.
@@ -77,7 +83,13 @@ fn run_sushline_with_redirected_sink(
     command.env("SUSHLINE_INPUTRC_FILE", inputrc.to_string_lossy().as_ref());
     command.env("SUSHLINE_PROMPT", READY_PROMPT);
     command.env("SUSHLINE_HISTORY", "");
-    run_pty_in_dir_with_size_raw_until(command, keys, dir, pty_size(), "SUSHLINE_ACCEPTED:")
+    run_pty_in_dir_with_size_raw_until(
+        command,
+        keys,
+        dir,
+        pty_size(SCREEN_ROWS, SCREEN_COLUMNS),
+        "SUSHLINE_ACCEPTED:",
+    )
 }
 
 /// The line the editor accepted, without the terminal's carriage return.
@@ -88,15 +100,6 @@ fn accepted_line(output: &[u8]) -> String {
         .map(|(_, rest)| rest.lines().next().unwrap_or_default().trim())
         .unwrap_or_default()
         .to_string()
-}
-
-fn pty_size() -> PtySize {
-    PtySize {
-        rows: SCREEN_ROWS,
-        cols: SCREEN_COLUMNS,
-        pixel_width: 0,
-        pixel_height: 0,
-    }
 }
 
 /// A diagnostic that does not reach the terminal's screen must not consume

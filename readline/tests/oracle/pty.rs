@@ -17,6 +17,16 @@ use std::time::{Duration, Instant};
 
 pub(super) const READY_PROMPT: &str = "SUSHLINE_READY>";
 
+/// A terminal size for text layout: `rows` by `cols`, with no pixel size.
+pub(super) fn pty_size(rows: u16, cols: u16) -> PtySize {
+    PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
 pub(super) fn c_utf8_locale_available() -> bool {
     let Ok(locale) = Command::new("locale")
         .arg("charmap")
@@ -50,16 +60,7 @@ pub(super) fn run_bash_readline_with_setup(keys: &[u8], setup: &str) -> String {
             r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {setup}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
-    run_pty_with_size(
-        command,
-        keys,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_pty_with_size(command, keys, pty_size(24, 80))
 }
 
 /// Runs the GNU host's interrupt case, retrying a host hang.
@@ -363,18 +364,7 @@ pub(super) fn run_bash_readline_with_bindings_and_env(
     bindings: &str,
     env: &[(&str, &str)],
 ) -> String {
-    run_bash_readline_with_size_and_env(
-        keys,
-        bindings,
-        &[],
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-        env,
-    )
+    run_bash_readline_with_size_and_env(keys, bindings, &[], pty_size(24, 80), env)
 }
 
 /// Runs an interactive command, types `before` at the prompt, waits for a
@@ -389,12 +379,7 @@ pub(super) fn run_pty_paused_until(
     require_oracle_host();
     command.env("TERM", "xterm-256color");
     command.cwd("/");
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let mut session = PtySession::spawn(command, size);
     let deadline = Instant::now() + PTY_HANG_BOUND;
     let mut out = Vec::new();
@@ -517,17 +502,7 @@ pub(super) fn run_bash_readline_with_term(
     inputrc: &str,
     term: Option<&str>,
 ) -> String {
-    run_bash_readline_with_term_and_size(
-        keys,
-        inputrc,
-        term,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_bash_readline_with_term_and_size(keys, inputrc, term, pty_size(24, 80))
 }
 
 pub(super) fn run_bash_readline_with_term_and_size(
@@ -563,17 +538,7 @@ pub(super) fn run_sushline_harness_with_term(
     inputrc: &str,
     term: Option<&str>,
 ) -> String {
-    run_sushline_harness_with_term_and_size(
-        keys,
-        inputrc,
-        term,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_sushline_harness_with_term_and_size(keys, inputrc, term, pty_size(24, 80))
 }
 
 pub(super) fn run_sushline_harness_with_term_and_size(
@@ -777,18 +742,7 @@ pub(super) fn run_bash_readline_with_inputrc_file_and_env_in_dir_diagnostic(
     cwd: &std::path::Path,
 ) -> PtyRunDiagnostics {
     let (command, _guard) = bash_readline_with_inputrc_and_env_command(inputrc, env);
-    run_pty_in_dir_with_size_diagnostics(
-        command,
-        keys,
-        cwd,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-        "SUSHLINE_ACCEPTED:",
-    )
+    run_pty_in_dir_with_size_diagnostics(command, keys, cwd, pty_size(24, 80), "SUSHLINE_ACCEPTED:")
 }
 
 pub(super) fn run_bash_programmable_completion_in_dir(
@@ -819,18 +773,7 @@ bind -x '"\C-g": printf "BASH_COMPLETION_INVOKED:%s\n" "${{BASH_COMPLETION_INVOK
     command.env("PS1", READY_PROMPT);
     command.env("BASH_COMPLETION_REPLY", reply.unwrap_or(""));
     command.args(["--noprofile", "--rcfile", &rcfile_path, "-i"]);
-    run_pty_in_dir_with_size_raw_until(
-        command,
-        keys,
-        cwd,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-        "BASH_READLINE_HEX:",
-    )
+    run_pty_in_dir_with_size_raw_until(command, keys, cwd, pty_size(24, 80), "BASH_READLINE_HEX:")
 }
 
 pub(super) fn run_bash_readline_with_inputrc_file_and_env_removing(
@@ -1070,17 +1013,7 @@ pub(super) fn run_bash_readline_with_bindings_and_history(
     bindings: &str,
     history: &[&str],
 ) -> String {
-    run_bash_readline_with_size(
-        keys,
-        bindings,
-        history,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_bash_readline_with_size(keys, bindings, history, pty_size(24, 80))
 }
 
 pub(super) fn run_bash_readline_with_size(
@@ -1259,17 +1192,7 @@ pub(super) fn run_sushline_harness_with_inputrc_and_env_raw(
     for (name, value) in env {
         command.env(name, value);
     }
-    run_pty_in_dir_with_size_raw(
-        command,
-        keys,
-        Path::new("/"),
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_pty_in_dir_with_size_raw(command, keys, Path::new("/"), pty_size(24, 80))
 }
 
 fn sushline_harness_with_inputrc_and_env_command(
@@ -1310,12 +1233,7 @@ pub(super) fn run_sushline_harness_with_inputrc_and_env_in_dir_diagnostic(
         sushline_harness_with_inputrc_and_env_command(inputrc, env),
         keys,
         cwd,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
         "SUSHLINE_ACCEPTED:",
     )
 }
@@ -1408,12 +1326,7 @@ pub(super) fn run_sushline_harness_with_bind_lines_and_history(
         keys,
         "",
         history,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
         &[("SUSHLINE_BIND_LINES", bind_lines)],
     )
 }
@@ -1432,18 +1345,7 @@ pub(super) fn run_sushline_harness_with_inputrc_and_history_and_env(
     history: &[&str],
     env: &[(&str, &str)],
 ) -> String {
-    run_sushline_harness_with_size_and_env(
-        keys,
-        inputrc,
-        history,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-        env,
-    )
+    run_sushline_harness_with_size_and_env(keys, inputrc, history, pty_size(24, 80), env)
 }
 
 #[cfg(unix)]
@@ -1585,15 +1487,7 @@ fn run_pty_with_canonical_paste_eof(mut command: CommandBuilder, suffix: &[u8]) 
     require_oracle_host();
     command.env("TERM", "xterm-256color");
     command.cwd("/");
-    let mut session = PtySession::spawn(
-        command,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    );
+    let mut session = PtySession::spawn(command, pty_size(24, 80));
     let master_fd = session.master_fd();
     let deadline = Instant::now() + PTY_HANG_BOUND;
     let mut output = Vec::new();
@@ -1685,16 +1579,7 @@ fn run_pty_with_canonical_paste_eof(mut command: CommandBuilder, suffix: &[u8]) 
 }
 
 pub(super) fn run_pty(command: CommandBuilder, keys: &[u8]) -> String {
-    run_pty_with_size(
-        command,
-        keys,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_pty_with_size(command, keys, pty_size(24, 80))
 }
 
 pub(super) fn run_pty_in_dir(
@@ -1706,12 +1591,7 @@ pub(super) fn run_pty_in_dir(
         command,
         keys,
         cwd,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
     ))
 }
 
@@ -1854,15 +1734,7 @@ pub(super) fn run_bash_interactive_with_sink(
     command.env("INPUTRC", inputrc.to_string_lossy().as_ref());
     command.env("TERM", "xterm-256color");
     command.cwd("/");
-    let mut session = PtySession::spawn(
-        command,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    );
+    let mut session = PtySession::spawn(command, pty_size(24, 80));
     session.write(input);
     let deadline = Instant::now() + PTY_HANG_BOUND;
     let mut last = String::new();
@@ -1901,17 +1773,7 @@ fn sink_text(sink: &Path) -> String {
 }
 
 pub(super) fn run_pty_until(command: CommandBuilder, keys: &[u8], stop_marker: &str) -> String {
-    run_pty_with_size_until(
-        command,
-        keys,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-        stop_marker,
-    )
+    run_pty_with_size_until(command, keys, pty_size(24, 80), stop_marker)
 }
 
 pub(super) fn run_pty_steps_until(
@@ -1919,17 +1781,7 @@ pub(super) fn run_pty_steps_until(
     steps: &[(&str, &[u8])],
     stop_marker: &str,
 ) -> String {
-    run_pty_steps_with_size_until(
-        command,
-        steps,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-        stop_marker,
-    )
+    run_pty_steps_with_size_until(command, steps, pty_size(24, 80), stop_marker)
 }
 
 /// True once the stop marker plus the end of its line have arrived.
@@ -2021,12 +1873,7 @@ pub(super) fn run_pty_steps_until_with_timeout(
         command,
         steps,
         std::path::Path::new("/"),
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
         stop_marker,
         1,
         timeout,
@@ -2139,12 +1986,7 @@ pub(super) fn assert_batched_read_cases(
         sushline_command.env(name, value);
     }
 
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     // Distinct prompts are readiness barriers: redisplay can repeat the
     // current prompt, so output-idle timing cannot safely advance a batch.
     let prompts = (1..=cases.len())
@@ -2381,12 +2223,7 @@ pub(super) fn run_pty_query_then_enter_with_marker(
         command,
         &[(READY_PROMPT, query_keys), (final_marker, b"\r")],
         Path::new("/"),
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
     );
     (lossy_output(&output), before_enter)
 }
@@ -2525,12 +2362,7 @@ fn run_pty_steps_until_markers<'a>(
         &steps,
         PtyStepRun {
             cwd: std::path::Path::new("/"),
-            size: PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            size: pty_size(24, 80),
             stop_marker,
             stop_count: 1,
             timeout: PTY_HANG_BOUND,
@@ -2625,16 +2457,7 @@ fn take_pty_step<'a>(
 }
 
 fn screen_shows_row(output: &[u8], row_marker: &str) -> bool {
-    screen_shows_row_at_size(
-        output,
-        row_marker,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    screen_shows_row_at_size(output, row_marker, pty_size(24, 80))
 }
 
 fn screen_cursor_row_is(output: &[u8], row_marker: &str) -> bool {
@@ -2804,12 +2627,7 @@ pub(super) fn run_pty_after_prompt(
     run_pty_with_size_until_after_prompt(
         command,
         keys,
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
         "SUSHLINE_ACCEPTED:",
         Some(after_prompt),
     )
@@ -3442,12 +3260,7 @@ fn resize_screen_contains_input_suffix(frame: &[u8], size: PtySize, suffix: &[u8
 #[test]
 #[cfg(target_os = "linux")]
 fn resize_checkpoint_waits_for_cursor_tail_after_rendered_suffix() {
-    let size = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 80);
     // The row deliberately differs from the fixture, and its cursor-restoration
     // escape arrives in a later PTY chunk after the visible suffix.
     let redraw = "\x1b[H\x1b[2JP>abcdefghi· jklmno".as_bytes();
@@ -3687,12 +3500,7 @@ fn pty_diagnostics_report_readiness_key_delivery_and_stop_marker() {
     let result = run_pty_with_size_until_after_prompt_inner_diagnostic(
         command,
         b"answer\n",
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
         b"SUSHLINE_READY>",
         "SUSHLINE_ACCEPTED:",
         None::<fn()>,
@@ -3720,12 +3528,7 @@ fn pty_diagnostics_report_reader_end_and_child_status_without_ready_prompt() {
     let result = run_pty_with_size_until_after_prompt_inner_diagnostic(
         command,
         b"must-not-be-sent\n",
-        PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
+        pty_size(24, 80),
         b"SUSHLINE_READY>",
         "SUSHLINE_ACCEPTED:",
         None::<fn()>,

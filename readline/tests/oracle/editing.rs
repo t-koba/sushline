@@ -63,12 +63,7 @@ fn named_query_outputs_with_env(
     row: &str,
     env: &[(&str, &str)],
 ) -> [(&'static str, String); 2] {
-    let size = portable_pty::PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     [
         (
             "Bash",
@@ -137,16 +132,9 @@ fn assert_sushline_bytewise_editing_bytes(
     inputrc: &str,
     env: &[(&str, &str)],
 ) {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let dir = tempfile::tempdir().expect("tempdir");
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let sush = run_sushline_bytewise_editing(keys, inputrc, env, dir.path(), size);
     let expected_hex = expected
         .iter()
@@ -4780,12 +4768,7 @@ fn bash_readline_and_sushline_blink_offscreen_matching_paren_with_horizontal_scr
 
 #[test]
 fn bash_readline_and_sushline_blink_offscreen_matching_paren_on_wrapped_line() {
-    let size = portable_pty::PtySize {
-        rows: 4,
-        cols: 20,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(4, 20);
     let inputrc = "set horizontal-scroll-mode off\nset blink-matching-paren on\n";
     let accepted = format!("({})", "a".repeat(100));
     let keys = format!("{accepted}\r");
@@ -5944,7 +5927,7 @@ fn bash_and_sushline_match_bracketed_paste_terminal_mode_matrix() {
 }
 
 fn run_bracketed_paste_checkpoints(paste: &[u8], include_hex: bool) -> (Vec<String>, Vec<String>) {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
     use std::fs;
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -5976,12 +5959,7 @@ fn run_bracketed_paste_checkpoints(paste: &[u8], include_hex: bool) -> (Vec<Stri
     }
     sushline.env("SUSHLINE_BIN", env!("CARGO_BIN_EXE_sushline-harness"));
     sushline.args(["-c", "\"$SUSHLINE_BIN\"; printf 'SUSHLINE_DONE\\n'"]);
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     // An unfinished paste consumes Ctrl-G literally, so it cannot be probed
     // with an abort barrier. Only checkpoint after the complete terminator.
     // Partial-buffer and split-marker invariants are checked synchronously in
@@ -6392,7 +6370,7 @@ fn bash_and_sushline_read_consecutive_bytes_for_negative_quoted_insert() {
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_multiline_bracketed_paste_across_resize() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
 
     let dir = tempfile::tempdir().expect("paste resize dir");
     let inputrc = "set enable-bracketed-paste on\nset bell-style audible\n";
@@ -6420,20 +6398,10 @@ fn bash_and_sushline_pin_multiline_bracketed_paste_across_resize() {
             command,
             &[(READY_PROMPT, &b"\x1b[200~first\nsecond\x1b[201~"[..])],
             dir.path(),
-            PtySize {
-                rows: 30,
-                cols: 100,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            pty_size(30, 100),
             PtyResizeAction {
                 marker: "second",
-                size: PtySize {
-                    rows: 12,
-                    cols: 20,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                size: pty_size(12, 20),
                 post_resize_marker: Some(READY_PROMPT),
                 after_keys: b"\r",
             },
@@ -6464,7 +6432,7 @@ fn bash_and_sushline_pin_multiline_bracketed_paste_across_resize() {
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_bracketed_paste_across_resize_before_end_marker() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
 
     let dir = tempfile::tempdir().expect("paste resize dir");
     let inputrc = "set enable-bracketed-paste on\nset bell-style audible\n";
@@ -6508,20 +6476,10 @@ fn bash_and_sushline_pin_bracketed_paste_across_resize_before_end_marker() {
                     ("PASTE_NOW", second_step),
                 ],
                 dir.path(),
-                PtySize {
-                    rows: 30,
-                    cols: 100,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                pty_size(30, 100),
                 PtyResizeAction {
                     marker: "RESIZE_NOW",
-                    size: PtySize {
-                        rows: 12,
-                        cols: 20,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    },
+                    size: pty_size(12, 20),
                     post_resize_marker: None,
                     after_keys,
                 },
@@ -9957,8 +9915,6 @@ fn bash_and_sushline_bytewise_insertion_inside_utf8_keeps_raw_bytes() {
 /// or absent before `accept-line` can affect redisplay.
 #[test]
 fn bash_and_sushline_bytewise_insertion_paint_differs_before_enter() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let dir = tempfile::tempdir().expect("tempdir");
     let inputrc = "\"\\C-xf\": forward-byte\n\"\\C-xb\": backward-byte\n";
@@ -9967,12 +9923,7 @@ fn bash_and_sushline_bytewise_insertion_paint_differs_before_enter() {
     let script = r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "SUSHLINE_READY>" line; printf 'BASH_ACCEPTED_HEX:'; printf '%s' "$line" | od -An -v -tx1 | tr -d ' 
 '; printf '
 '"#;
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let steps: Vec<Vec<u8>> = vec![
         b"\xc3\xa4b".to_vec(),
         vec![0x01],
@@ -15007,13 +14958,7 @@ fn bash_readline_and_sushline_show_named_command_query_in_prompt() {
 /// out of view, leaving the same tail in both editors.
 #[test]
 fn bash_readline_and_sushline_keep_named_command_query_on_one_row() {
-    use portable_pty::PtySize;
-    let size = PtySize {
-        rows: 24,
-        cols: 24,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 24);
     let inputrc = "set horizontal-scroll-mode on\n\"\\C-o\": execute-named-command\n";
     for (label, keys, row) in [
         ("short", b"\x0fabc".as_slice(), "SUSHLINE_READY>!abc"),
@@ -18014,12 +17959,7 @@ fn bash_and_sushline_reprint_prompt_after_unterminated_output() {
     let prompt = "SUSHLINE_READY>\u{20ac}\u{1}\u{1b}[0m\u{2} ";
     let keys = b"X\r\r";
     let prelude = "abc";
-    let size = portable_pty::PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let outputs = [
         (
             "Bash",
@@ -18083,12 +18023,7 @@ fn bash_and_sushline_initial_prompt_after_unterminated_output() {
     // reproduces the nonzero starting column of `echo -n test`.
     let prompt = "SUSHLINE_READY>\u{20ac}\u{1}\u{1b}[0m\u{2} ";
     let prelude = "test";
-    let size = portable_pty::PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let dir = tempfile::tempdir().expect("tempdir");
     let inputrc_path = dir.path().join("inputrc");
     std::fs::write(&inputrc_path, "").expect("write inputrc");
@@ -18164,12 +18099,7 @@ fn bash_and_sushline_initial_prompt_after_unterminated_output() {
 fn bash_and_sushline_long_wrapped_prompt_with_invisible_prefix_accepts_line() {
     require_oracle_host();
     let env = [("LC_ALL", "C.UTF-8")];
-    let size = portable_pty::PtySize {
-        rows: 24,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 12);
     // About 240 wrapped rows at this width, with a leading invisible escape
     // run. Compare the visible tail as well as the accepted edit at this size.
     let prompt = format!(
@@ -18208,12 +18138,7 @@ fn bash_and_sushline_accept_prompt_above_former_wrap_limit() {
         return;
     }
     let env = [("LC_ALL", "C.UTF-8")];
-    let size = portable_pty::PtySize {
-        rows: 24,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 12);
     // 268 wrapped rows at 12 columns. Readline 8.3 patch 005 fixes the
     // abort this prompt triggered at patch level 0.
     let prompt = format!("SUSHLINE_READY>\u{1}\u{1b}[31m\u{2}{}", "P".repeat(3200));

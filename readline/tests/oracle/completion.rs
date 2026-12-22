@@ -71,8 +71,6 @@ fn visible_completion_listing_tokens(
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_compare_resize_during_completion_query() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("completion resize root");
     let cwd = root.path().join("cwd");
@@ -85,18 +83,8 @@ fn bash_and_sushline_compare_resize_during_completion_query() {
     let inputrc = r#""\C-o": possible-completions
 set completion-query-items 1
 set page-completions off"#;
-    let initial_size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    let resized_size = PtySize {
-        rows: 12,
-        cols: 32,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial_size = pty_size(24, 80);
+    let resized_size = pty_size(12, 32);
     let steps = [(READY_PROMPT, b"echo al\x0f".as_slice())];
 
     let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
@@ -146,7 +134,7 @@ set page-completions off"#;
 #[cfg(unix)]
 #[test]
 fn export_completions_match_bash_records() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
 
     require_oracle_host();
     let inputrc_text = "\"\\C-o\": export-completions\n";
@@ -205,12 +193,7 @@ fn export_completions_match_bash_records() {
         command.env("BASH_ACCEPTED_MARKER", "\u{1f}BASH_ACCEPTED:");
         command.env("BASH_ACCEPTED_END", "BASH_ACCEPTED_END");
         command.env("LC_ALL", "C.UTF-8");
-        let size = PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        };
+        let size = pty_size(24, 80);
         let keys = format!("{line}\x0f\r");
         let bash = String::from_utf8_lossy(&run_pty_steps_in_dir_with_size_raw_until_count(
             command,
@@ -1956,7 +1939,7 @@ set page-completions off"#;
 #[cfg(unix)]
 #[test]
 fn complete_filename_quotes_line_feed_filenames_like_bash_5_3() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
     use std::ffi::OsString;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
@@ -1986,12 +1969,7 @@ fn complete_filename_quotes_line_feed_filenames_like_bash_5_3() {
             command,
             keys,
             cwd.path(),
-            PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            pty_size(24, 80),
             "BASH_READLINE_HEX:",
         )
     };
@@ -2007,12 +1985,7 @@ fn complete_filename_quotes_line_feed_filenames_like_bash_5_3() {
             command,
             keys,
             cwd.path(),
-            PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
+            pty_size(24, 80),
             "SUSHLINE_ACCEPTED_HEX:",
         )
     };
@@ -3746,7 +3719,7 @@ set page-completions off"#;
 #[cfg(unix)]
 #[test]
 fn complete_filename_preserves_control_bytes_in_unquoted_and_quoted_contexts_like_bash_5_3() {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
@@ -3840,12 +3813,7 @@ set page-completions off"#;
                 bash_command,
                 &bash_keys,
                 &dir,
-                PtySize {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                pty_size(24, 80),
                 "BASH_READLINE_HEX:",
             );
 
@@ -3859,12 +3827,7 @@ set page-completions off"#;
                 sushline_command,
                 &sushline_keys,
                 &dir,
-                PtySize {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                pty_size(24, 80),
                 "SUSHLINE_ACCEPTED_HEX:",
             );
 
@@ -3905,7 +3868,7 @@ fn run_raw_filename_completion_pair(
     cwd: &std::path::Path,
     report_sushline_accepted_hex: bool,
 ) -> (Vec<u8>, Vec<u8>) {
-    use portable_pty::{CommandBuilder, PtySize};
+    use portable_pty::CommandBuilder;
 
     let inputrc_path = cwd.join("inputrc");
     fs::write(&inputrc_path, inputrc).expect("write inputrc");
@@ -3941,12 +3904,7 @@ fn run_raw_filename_completion_pair(
         sushline_command.env(name, value);
     }
 
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let bash = run_pty_in_dir_with_size_raw(bash_command, keys, cwd, size);
     let sushline = if report_sushline_accepted_hex {
         run_pty_in_dir_with_size_raw_until(
@@ -4218,8 +4176,6 @@ fn filename_completion_redraw_respects_locale_output_meta_defaults_for_invalid_b
 #[cfg(unix)]
 #[test]
 fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
-    use portable_pty::PtySize;
-
     // Bash 5.3 PTY runtime evidence only: this 100-column fixture checks the
     // exact 20/21 display-width boundary and the two observed row orders.
     let dir = tempfile::tempdir().expect("temp completion directory");
@@ -4229,12 +4185,7 @@ fn bash_readline_and_sushline_pack_completion_columns_at_width_boundary() {
     for candidate in &candidates {
         fs::write(dir.path().join(candidate), "").expect("write completion fixture");
     }
-    let size = PtySize {
-        rows: 24,
-        cols: 100,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 100);
     let prompt = format!("{READY_PROMPT}{}/a", dir.path().display());
 
     for width in [20, 21] {
@@ -4322,8 +4273,6 @@ fn bash_readline_and_sushline_query_completion_items_at_measured_boundaries() {
 #[cfg(unix)]
 #[test]
 fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size() {
-    use portable_pty::PtySize;
-
     // Bash 5.3 / Readline 8.3 and Sushline show seven one-column rows before
     // the pager at 8x40, or all ten with paging disabled. This is fixture-scoped.
     let dir = tempfile::tempdir().expect("temp completion directory");
@@ -4334,12 +4283,7 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
         fs::write(dir.path().join(candidate), "").expect("write completion fixture");
     }
 
-    let size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 40);
     let mut expected_page = candidates[..7].to_vec();
     expected_page.push("--More--".to_owned());
     for page_completions in ["on", "off"] {
@@ -4419,8 +4363,6 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_completion_pager_response_keys() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("pager key root");
     let cwd = root.path().join("cwd");
@@ -4438,12 +4380,7 @@ fn bash_and_sushline_pin_completion_pager_response_keys() {
 set completion-query-items 0
 set print-completions-horizontally off
 set page-completions on"#;
-    let size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 40);
     let line = format!("{}/al", cwd.display());
     let completion_keys = format!("{line}\x0f");
 
@@ -4499,7 +4436,6 @@ fn bash_and_sushline_compare_resize_during_completion_pagination() {
     // that alone is not proof it exited the pager: q is still a pager response.
     // Both editors page once after the resize; compare accepted lines, not
     // redraw bytes.
-    use portable_pty::PtySize;
 
     require_oracle_host();
     let root = tempfile::tempdir().expect("completion pagination resize root");
@@ -4519,18 +4455,8 @@ fn bash_and_sushline_compare_resize_during_completion_pagination() {
 set completion-query-items 0
 set print-completions-horizontally off
 set page-completions on"#;
-    let initial_size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    let resized_size = PtySize {
-        rows: 5,
-        cols: 32,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial_size = pty_size(8, 40);
+    let resized_size = pty_size(5, 32);
     let keys = format!("{}/al\x0f", cwd.display());
     let steps = [(READY_PROMPT, keys.as_bytes())];
 
@@ -8509,8 +8435,6 @@ fn closed_and_reopened_double_quote_filename_completion_matches_bash_5_3() {
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_completion_confirmation_response_keys() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("confirmation root");
     let cwd = root.path().join("cwd");
@@ -8528,12 +8452,7 @@ fn bash_and_sushline_pin_completion_confirmation_response_keys() {
 set completion-query-items 1
 set print-completions-horizontally off
 set page-completions off"#;
-    let size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 40);
     let line = format!("{}/al", cwd.display());
     let completion_keys = format!("{line}\x0f");
 
@@ -8595,7 +8514,6 @@ set page-completions off"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_ring_before_completion_prompt_answers() {
-    use portable_pty::PtySize;
     use std::time::Duration;
 
     require_oracle_host();
@@ -8611,12 +8529,7 @@ fn bash_and_sushline_ring_before_completion_prompt_answers() {
     }
     let home = root.path().join("home");
     fs::create_dir(&home).expect("bell home");
-    let size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 40);
     let line = format!("{}/al", cwd.display());
     let completion_keys = format!("{line}\x0f");
 
@@ -8676,7 +8589,6 @@ set page-completions on"#,
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_keep_completion_query_threshold_under_show_all() {
-    use portable_pty::PtySize;
     use std::time::Duration;
 
     require_oracle_host();
@@ -8692,12 +8604,7 @@ fn bash_and_sushline_keep_completion_query_threshold_under_show_all() {
     }
     let home = root.path().join("home");
     fs::create_dir(&home).expect("show-all home");
-    let size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 40);
     let line = format!("{}/al", cwd.display());
     let completion_keys = format!("{line}\x0f");
     let common = format!("{}/alpha-long-completion-item-", cwd.display());
@@ -8765,7 +8672,6 @@ set page-completions on"#
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_visible_bell_at_completion_prompts() {
-    use portable_pty::PtySize;
     use std::time::Duration;
 
     require_oracle_host();
@@ -8781,12 +8687,7 @@ fn bash_and_sushline_pin_visible_bell_at_completion_prompts() {
     }
     let home = root.path().join("home");
     fs::create_dir(&home).expect("visible bell home");
-    let size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 40);
     let line = format!("{}/al", cwd.display());
     let completion_keys = format!("{line}\x0f");
     let no_match = format!("{}/no-such-zzz-prefix\x0f", cwd.display());
@@ -8858,8 +8759,6 @@ set page-completions off"#
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_completion_pager_page_size_after_resize() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("pager resize root");
     let cwd = root.path().join("cwd");
@@ -8877,12 +8776,7 @@ fn bash_and_sushline_pin_completion_pager_page_size_after_resize() {
 set completion-query-items 0
 set print-completions-horizontally off
 set page-completions on"#;
-    let initial_size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial_size = pty_size(8, 40);
     let line = format!("{}/al", cwd.display());
     let completion_keys = format!("{line}\x0f");
     let steps = [(READY_PROMPT, completion_keys.as_bytes())];
@@ -8907,12 +8801,7 @@ set page-completions on"#;
                 initial_size,
                 PtyResizeAction {
                     marker: "--More--",
-                    size: PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    },
+                    size: pty_size(rows, cols),
                     post_resize_marker: None,
                     after_keys: b" q\r",
                 },
@@ -8944,8 +8833,6 @@ set page-completions on"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_unpaged_listing_resize() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("unpaged resize root");
     let cwd = root.path().join("cwd");
@@ -8960,12 +8847,7 @@ fn bash_and_sushline_pin_unpaged_listing_resize() {
 set completion-query-items 0
 set page-completions off
 set print-completions-horizontally off"#;
-    let initial_size = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial_size = pty_size(8, 40);
     // Bash 5.3/Readline 8.3 PTY rows below are fixture-scoped to 14x40 and
     // 8x20 terminals. The short query fits both widths; resize precedes listing.
     let line = "al".to_owned();
@@ -8990,12 +8872,7 @@ set print-completions-horizontally off"#;
                 initial_size,
                 PtyResizeAction {
                     marker: &line,
-                    size: PtySize {
-                        rows,
-                        cols,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    },
+                    size: pty_size(rows, cols),
                     post_resize_marker: None,
                     after_keys: b"\x0f\r",
                 },
@@ -9038,8 +8915,6 @@ set print-completions-horizontally off"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_explicit_completion_width_against_terminal_width() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("explicit width root");
     let cwd = root.path().join("cwd");
@@ -9058,12 +8933,7 @@ set completion-display-width 21"#;
     let keys = format!("{line}\x0f\r");
 
     for (label, cols, expected) in [("wider", 100, vec![2; 10]), ("narrow", 20, vec![1; 20])] {
-        let size = PtySize {
-            rows: 12,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        };
+        let size = pty_size(12, cols);
         let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
             inputrc,
             &home,
@@ -9102,8 +8972,6 @@ set completion-display-width 21"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_columns_behind_queried_width() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("COLUMNS width root");
     let cwd = root.path().join("cwd");
@@ -9120,12 +8988,7 @@ set print-completions-horizontally on"#;
     let line = format!("{}/al", cwd.display());
 
     for (label, cols, expected) in [("wider", 100, vec![9, 9, 2]), ("narrow", 20, vec![1; 20])] {
-        let size = PtySize {
-            rows: 12,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        };
+        let size = pty_size(12, cols);
         let keys = format!("{line}\x0f\r");
         let steps = [(READY_PROMPT, keys.as_bytes())];
         let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_history_env_command(
@@ -9167,8 +9030,6 @@ set print-completions-horizontally on"#;
 #[cfg(unix)]
 #[test]
 fn bash_and_sushline_pin_columns_fallback_when_width_is_zero() {
-    use portable_pty::PtySize;
-
     require_oracle_host();
     let root = tempfile::tempdir().expect("zero width root");
     let cwd = root.path().join("cwd");
@@ -9180,12 +9041,7 @@ fn bash_and_sushline_pin_columns_fallback_when_width_is_zero() {
 set completion-query-items 0
 set page-completions off
 set print-completions-horizontally on"#;
-    let size = PtySize {
-        rows: 24,
-        cols: 0,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 0);
     let line = format!("{}/al", cwd.display());
     let keys = format!("{line}\x0f\r");
 

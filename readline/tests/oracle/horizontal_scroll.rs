@@ -4,7 +4,7 @@
 //! the compatibility scope and evidence limits.
 
 use super::pty::*;
-use portable_pty::{CommandBuilder, PtySize};
+use portable_pty::CommandBuilder;
 use unicode_width::UnicodeWidthChar;
 
 // Cell-width screen replay for tested ASCII and Unicode cases, not a full
@@ -193,17 +193,7 @@ fn checkpoint_outputs_with_locale_and_horizontal_scroll(
         .next()
         .unwrap_or(wait_prompt.as_str())
         .to_owned();
-    run_pty_checkpoints(
-        command,
-        &wait_prompt,
-        steps,
-        PtySize {
-            rows: 24,
-            cols: columns,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_pty_checkpoints(command, &wait_prompt, steps, pty_size(24, columns))
 }
 
 /// The checkpoint frames as raw bytes, so a caller can observe output that
@@ -218,17 +208,7 @@ fn checkpoint_outputs_raw_with_locale(
     let dir = tempfile::tempdir().unwrap();
     let command = horizontal_scroll_command(bash, prompt, dir.path(), locale, true);
     let wait_prompt = prompt.replace(['\x01', '\x02'], "");
-    run_pty_checkpoints_raw(
-        command,
-        &wait_prompt,
-        steps,
-        PtySize {
-            rows: 24,
-            cols: columns,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    )
+    run_pty_checkpoints_raw(command, &wait_prompt, steps, pty_size(24, columns))
 }
 
 #[test]
@@ -1017,12 +997,7 @@ fn sushline_unicode_width_probe_baseline_fixtures() {
     }
     // Sushline baseline for exactly these fixtures, pending direct pinned GNU reports.
     let fixtures = ["e\u{301}", "·", "界", "✈\u{fe0f}"];
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let prompt = "P>";
     for fixture in fixtures {
         let bytes = fixture.as_bytes();
@@ -1100,12 +1075,7 @@ fn bash_and_sushline_horizontal_scroll_green_prompt_wrap_motion_accepts() {
     let prompt = "\x01\x1b[32m\x02STATIC PROMPT> \x01\x1b[0m\x02";
     let visible = "STATIC PROMPT> ";
     let command_text = "a".repeat(90);
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     let expected_row0 = format!("STATIC PROMPT> {}", "a".repeat(65));
     let expected_row1 = "a".repeat(25);
     let expected_cursors = [(1, 25), (0, 15), (0, 75), (1, 5), (0, 15)];

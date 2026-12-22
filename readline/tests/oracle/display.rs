@@ -21,12 +21,7 @@ fn run_sgr_widen_fixture(root: &std::path::Path, bash: bool) -> (Vec<u8>, Vec<u8
     std::fs::write(&inputrc_path, inputrc).expect("write colored resize inputrc");
     let prompt = "\x01\x1b[32m\x02LONGPROMPT012\n3456789>\x01\x1b[0m\x02";
     let plain_prompt = "3456789>";
-    let initial = PtySize {
-        rows: 8,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial = pty_size(8, 12);
     let widened = PtySize {
         cols: 40,
         ..initial
@@ -117,12 +112,7 @@ fn bash_and_sushline_emit_newline_for_empty_prompt_empty_line() {
         host_carries(MEASURED_RELEASE),
         "empty-prompt fixture requires GNU Readline 8.3"
     );
-    let size = PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 80);
     use portable_pty::CommandBuilder;
 
     let root = tempfile::tempdir().expect("empty-prompt PTY root");
@@ -181,28 +171,8 @@ fn bash_and_sushline_emit_newline_for_empty_prompt_empty_line() {
 #[test]
 fn bash_readline_and_sushline_accept_same_edit_under_narrow_terminal() {
     let keys = b"abcdef ghijkl\x01X\r";
-    let bash = run_bash_readline_with_size(
-        keys,
-        "",
-        &[],
-        PtySize {
-            rows: 4,
-            cols: 12,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    );
-    let sushline = run_sushline_harness_with_size(
-        keys,
-        "",
-        &[],
-        PtySize {
-            rows: 4,
-            cols: 12,
-            pixel_width: 0,
-            pixel_height: 0,
-        },
-    );
+    let bash = run_bash_readline_with_size(keys, "", &[], pty_size(4, 12));
+    let sushline = run_sushline_harness_with_size(keys, "", &[], pty_size(4, 12));
 
     assert_eq!(
         accepted_line(&bash),
@@ -222,12 +192,7 @@ fn bash_readline_and_sushline_accept_same_edit_under_narrow_terminal() {
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_partial_input_after_live_pty_resize() {
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     assert_live_resize_redisplay(
         wide,
@@ -242,12 +207,7 @@ fn bash_and_sushline_redisplay_partial_input_after_live_pty_resize() {
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_wrapped_partial_input_with_interior_cursor_after_live_pty_shrink() {
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 13]); // C-f: move point after byte 13
@@ -265,12 +225,7 @@ fn bash_and_sushline_redisplay_wrapped_partial_input_with_interior_cursor_after_
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_wrap_boundary_cursor_after_live_pty_shrink() {
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 10]); // Point after byte 10: last column at 12 cols
@@ -292,12 +247,7 @@ fn bash_and_sushline_redisplay_utf8_wrap_boundary_cursor_after_live_pty_shrink()
         c_utf8_locale_available(),
         "C.UTF-8 locale required for the live-resize fixture"
     );
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 10]); // Move after nine ASCII chars and one UTF-8 char
@@ -320,12 +270,7 @@ fn bash_and_sushline_redisplay_utf8_wrap_boundary_cursor_after_live_pty_growth()
         c_utf8_locale_available(),
         "C.UTF-8 locale required for the live-resize fixture"
     );
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 10]); // Move after nine ASCII chars and one UTF-8 char
@@ -363,12 +308,7 @@ fn bash_and_sushline_advance_one_cell_for_halfwidth_katakana_marks() {
     let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
     let path = root.path().join("inputrc");
     std::fs::write(&path, inputrc).expect("write katakana inputrc");
-    let wide = PtySize {
-        rows: 4,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(4, 80);
     let narrow = PtySize { cols: 12, ..wide };
 
     for text in ["ﾊﾟXYZ", "ｸﾞXYZ", "ﾊｸXYZ"] {
@@ -428,12 +368,7 @@ fn bash_and_sushline_redisplay_ambiguous_width_dot_after_live_pty_growth() {
         c_utf8_locale_available(),
         "C.UTF-8 locale required for the live-resize fixture"
     );
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 10]); // C-f: move after nine ASCII chars and U+00B7
@@ -456,12 +391,7 @@ fn bash_and_sushline_redisplay_cjk_wrap_boundary_cursor_after_live_pty_growth() 
         c_utf8_locale_available(),
         "C.UTF-8 locale required for the live-resize fixture"
     );
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 10]); // Move after nine ASCII chars and one wide CJK char
@@ -484,12 +414,7 @@ fn bash_and_sushline_redisplay_decomposed_accent_after_live_pty_growth() {
         c_utf8_locale_available(),
         "C.UTF-8 locale required for the live-resize fixture"
     );
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x05]; // C-e: end of line
     position_keys.extend([0x02; 6]); // C-b over six ASCII suffix characters
@@ -508,12 +433,7 @@ fn bash_and_sushline_redisplay_decomposed_accent_after_live_pty_growth() {
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_partial_input_after_live_pty_growth() {
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     assert_live_resize_redisplay(
         narrow,
@@ -528,12 +448,7 @@ fn bash_and_sushline_redisplay_partial_input_after_live_pty_growth() {
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_wrapped_partial_input_after_live_pty_growth() {
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     assert_live_resize_redisplay(
         narrow,
@@ -558,12 +473,7 @@ fn bash_and_sushline_redisplay_wrapped_prompt_with_invisible_runs_after_live_pty
         host_carries(MEASURED_RELEASE),
         "resize fixture requires Readline 8.3"
     );
-    let wide = PtySize {
-        rows: 8,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 40);
     let narrow = PtySize { cols: 12, ..wide };
     // Two invisible-marker runs surround the color and reset escapes. The
     // 16-cell prompt itself wraps at 12 columns; prompt plus input fits at 40.
@@ -625,12 +535,7 @@ fn bash_and_sushline_redisplay_wrapped_prompt_with_invisible_runs_after_live_pty
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_wrapped_partial_input_with_interior_cursor_after_live_pty_growth() {
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 13]); // C-f: move point after byte 13
@@ -648,12 +553,7 @@ fn bash_and_sushline_redisplay_wrapped_partial_input_with_interior_cursor_after_
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_wrap_boundary_cursor_after_live_pty_growth() {
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let mut position_keys = vec![0x01]; // C-a: beginning of line
     position_keys.extend([0x06; 10]); // Point after byte 10: last column at 12 cols
@@ -671,12 +571,7 @@ fn bash_and_sushline_redisplay_wrap_boundary_cursor_after_live_pty_growth() {
 #[cfg(target_os = "linux")]
 #[test]
 fn bash_and_sushline_redisplay_wrap_boundary_cursor_after_live_pty_shrink_then_growth() {
-    let initial = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial = pty_size(8, 80);
     let narrow = PtySize {
         cols: 12,
         ..initial
@@ -810,12 +705,7 @@ fn unwrapped_ansi_prompt_redisplay_counts_unmarked_escapes() {
     let inputrc = inputrc_path.to_string_lossy().into_owned();
     let home = root.path().to_string_lossy().into_owned();
     let history = root.path().join("history").to_string_lossy().into_owned();
-    let size = PtySize {
-        rows: 24,
-        cols: 10,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 10);
     // The shell emits a control-byte sentinel; C-a/C-e force redraw across the
     // narrow wrap before Enter accepts the command.
     let keys = b"printf '\\x1fBASHDONE\\n'\x01\x05\r";
@@ -900,12 +790,7 @@ fn unwrapped_ansi_prompt_redisplay_counts_unmarked_escapes() {
 
 #[test]
 fn bash_readline_and_sushline_accept_same_screen_line_motion() {
-    let size = PtySize {
-        rows: 4,
-        cols: 20,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(4, 20);
     for (command, keys) in [
         (
             "previous-screen-line",
@@ -993,12 +878,7 @@ fn the_prompt_is_drawn_as_given_and_the_shell_spelling_is_opt_in() {
     let inputrc = inputrc_path.to_string_lossy().into_owned();
     let home = root.path().to_string_lossy().into_owned();
     let history = root.path().join("history");
-    let size = PtySize {
-        rows: 24,
-        cols: 40,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(24, 40);
     let keys = b"printf '\\x1fPROMPTDONE\\n'\r";
 
     let run_bash = |prompt: &str| {
@@ -1217,12 +1097,7 @@ fn bash_and_sushline_do_not_mark_fresh_lines() {
 
 #[test]
 fn bash_readline_and_sushline_wrap_before_the_last_column_without_xenl() {
-    let size = PtySize {
-        rows: 8,
-        cols: 20,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 20);
     let keys = b"xxxxx\x7f\r";
     let bash = run_bash_readline_with_term_and_size(keys, "", Some("ansi"), size);
     let sushline = run_sushline_harness_with_term_and_size(keys, "", Some("ansi"), size);
@@ -1241,12 +1116,7 @@ fn bash_readline_and_sushline_wrap_before_the_last_column_without_xenl() {
 
 #[test]
 fn bash_readline_and_sushline_keep_deferred_wrap_with_xenl() {
-    let size = PtySize {
-        rows: 8,
-        cols: 20,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 20);
     let keys = b"xxxxx\x7f\r";
     let bash = run_bash_readline_with_term_and_size(keys, "", Some("xterm-256color"), size);
     let sushline = run_sushline_harness_with_term_and_size(keys, "", Some("xterm-256color"), size);
@@ -1262,12 +1132,7 @@ fn bash_readline_and_sushline_keep_deferred_wrap_with_xenl() {
 
 #[test]
 fn sushline_uses_explicit_wrap_with_short_terminfo_boolean_section() {
-    let size = PtySize {
-        rows: 8,
-        cols: 20,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 20);
     let keys = b"xxxxx\x7f\r";
     let output = run_sushline_harness_with_term_and_size(keys, "", Some("dumb"), size);
 
@@ -1300,12 +1165,7 @@ fn bash_and_sushline_match_wrapped_wide_prompt_cursor_at_nonzero_origin() {
     let inputrc = "set editing-mode emacs\nset horizontal-scroll-mode off\nset enable-bracketed-paste off\nset bell-style audible\n";
     let inputrc_path = root.path().join("inputrc");
     std::fs::write(&inputrc_path, inputrc).expect("write wrapped-prompt inputrc");
-    let size = PtySize {
-        rows: 8,
-        cols: 8,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 8);
 
     let mut bash = CommandBuilder::new("bash");
     bash.args([
@@ -1390,12 +1250,7 @@ fn wrapped_prompt_resize_outcomes(resizes: &[PtySize]) -> Option<Vec<WrappedProm
     let inputrc_path = root.path().join("inputrc");
     std::fs::write(&inputrc_path, inputrc).expect("write wrapped-prompt inputrc");
     let prompt = "LONGPROMPT012\n3456789>";
-    let initial = PtySize {
-        rows: 8,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial = pty_size(8, 12);
     let final_size = *resizes.last().expect("at least one resize");
     let mut outcomes = Vec::new();
 
@@ -1468,12 +1323,7 @@ fn wrapped_prompt_resize_outcomes(resizes: &[PtySize]) -> Option<Vec<WrappedProm
 fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_widening() {
     use portable_pty::PtySize;
 
-    let initial = PtySize {
-        rows: 8,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial = pty_size(8, 12);
     let widened = PtySize {
         cols: 40,
         ..initial
@@ -1499,12 +1349,7 @@ fn bash_and_sushline_wrapped_prompt_settles_after_explicit_redraw_following_wide
 fn bash_and_sushline_match_wrapped_prompt_after_successive_resizes() {
     use portable_pty::PtySize;
 
-    let initial = PtySize {
-        rows: 8,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial = pty_size(8, 12);
     let widened = PtySize {
         cols: 40,
         ..initial
@@ -1615,12 +1460,7 @@ fn bash_and_sushline_automatic_widening_pins_p6_prompt_rendering() {
     let path = root.path().join("inputrc");
     std::fs::write(&path, inputrc).expect("write resize inputrc");
     let prompt = "LONGPROMPT012\n3456789>";
-    let initial = PtySize {
-        rows: 8,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial = pty_size(8, 12);
     let widened = PtySize {
         cols: 40,
         ..initial
@@ -1718,12 +1558,7 @@ fn bash_and_sushline_paired_automatic_widenings_pin_p6_prompt_rendering() {
     let path = root.path().join("inputrc");
     std::fs::write(&path, inputrc).expect("write resize inputrc");
     let prompt = "LONGPROMPT012\n3456789>";
-    let initial = PtySize {
-        rows: 8,
-        cols: 12,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let initial = pty_size(8, 12);
     let first = PtySize {
         cols: 40,
         ..initial
@@ -1884,12 +1719,7 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
     let inputrc = root.path().join("inputrc");
     let inputrc_text = "set horizontal-scroll-mode off\nset enable-bracketed-paste off\n";
     std::fs::write(&inputrc, inputrc_text).expect("write TAB prompt inputrc");
-    let size = PtySize {
-        rows: 8,
-        cols: 24,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let size = pty_size(8, 24);
     let prompt = "123456789012345\t1234567> ";
     let mut reference = None;
 
@@ -1985,12 +1815,7 @@ fn bash_and_sushline_measure_geometry_after_external_sigstop_sigcont() {
         host_carries(MEASURED_RELEASE),
         "SIGCONT fixture requires Readline 8.3"
     );
-    let wide = PtySize {
-        rows: 8,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
+    let wide = pty_size(8, 80);
     let narrow = PtySize { cols: 12, ..wide };
     let partial = b"abcdefghijklmnop";
     let mut position_keys = vec![0x01];

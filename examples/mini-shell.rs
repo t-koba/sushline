@@ -6,7 +6,7 @@
 
 use sushline::readline::{
     CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, Config, Editor,
-    History, HookEditor, Hooks, Prompt, ReadlineResult, Terminal,
+    History, HookEditor, Hooks, Prompt, ReadlineResult, SigintPolicy, Terminal,
 };
 
 /// The commands this toy shell knows, used for completion and `help`.
@@ -48,7 +48,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         auto_add_history: true,
         ..Config::default()
     };
-    let mut editor = Editor::new(config, Terminal::new(), History::new());
+    // Ctrl-C abandons the current line instead of ending the shell. On Unix
+    // the built-in terminal by default re-delivers a caught SIGINT to
+    // `SIG_DFL`, which terminates the process; opt out of that fatal
+    // re-delivery and ask the read to return `Interrupted` instead.
+    let mut terminal = Terminal::new();
+    terminal.set_reraise_sigint_default(false);
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor.set_sigint_policy(SigintPolicy::Interrupted);
     let mut hooks = CommandCompletion;
 
     loop {
@@ -73,8 +80,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     other => println!("mini-shell: command not found: {other}"),
                 }
             }
-            // Ctrl-C abandons the current line and starts a new one.
-            ReadlineResult::Interrupted => println!(),
+            // Ctrl-C abandons the current line; the editor already ended the
+            // interrupt display with a newline, so start the next read directly.
+            ReadlineResult::Interrupted => {}
             // Ctrl-D on an empty line ends the session.
             ReadlineResult::Eof => break,
             // No deadline is set in this example, so this arm cannot happen.

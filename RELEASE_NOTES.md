@@ -67,6 +67,7 @@
 ## Examples
 
 - `examples/mini-shell.rs` is a runnable embedding example (`cargo run --example mini-shell`) that reads lines with history and completes command names from a hook.
+- The mini-shell example keeps running on Ctrl-C: it opts out of fatal SIGINT re-delivery and asks the read to return `Interrupted`, so Ctrl-C abandons the current line as its comment says, without an extra blank line.
 
 ## Compatibility guide
 

@@ -369,6 +369,13 @@ fn capitalize_word_char(index: usize, ch: char) -> String {
     }
 }
 
+/// GNU's vi word boundary: whitespace or (ASCII) punctuation. Non-ASCII
+/// punctuation and raw bytes are word characters, matching GNU's bytewise
+/// classification and its multibyte whole-word deletion.
+fn is_vi_unix_word_boundary(ch: char) -> bool {
+    ch.is_whitespace() || ch.is_ascii_punctuation()
+}
+
 pub(super) fn is_horizontal_space(ch: char) -> bool {
     ch == ' ' || ch == '\t'
 }
@@ -896,6 +903,17 @@ impl LineBuffer {
         self.point = self.skip_chars_back(self.point, char::is_whitespace);
         self.point = self.skip_chars_back(self.point, |ch| !ch.is_whitespace());
         self.delete_range_bytes(self.point, end)
+    }
+
+    /// Vi unix word rubout: GNU's vi boundary class (whitespace or ASCII
+    /// punctuation separates words; raw bytes above ASCII stay word bytes,
+    /// as in GNU's bytewise classification) with the boundary run and the
+    /// word run behind point deleted in one press. Unlike Readline 8.3,
+    /// which deletes one run per press and can delete nothing at a
+    /// word/boundary point, this always makes progress while point is not
+    /// at the start.
+    pub(crate) fn vi_unix_word_rubout(&mut self) -> Vec<u8> {
+        self.backward_kill_word_by(|ch| !is_vi_unix_word_boundary(ch))
     }
 
     fn backward_kill_word_by<F>(&mut self, is_word: F) -> Vec<u8>

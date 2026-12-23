@@ -147,6 +147,70 @@ fn vi_unix_word_rubout_uses_readline_word_boundary() {
 }
 
 #[test]
+fn vi_unix_word_rubout_erases_boundary_and_word_runs() {
+    // GNU Readline 8.3 deletes one run per press and can delete nothing at
+    // a word/boundary point; sushline deletes the boundary run and the word
+    // run behind point together, so C-w never sticks. The single-press
+    // outcomes (foo/bar -> foo/) match GNU; multi-press spans are the
+    // documented deliberate difference. Each case types a prefix, presses
+    // C-w, then types the suffix, so the accepted line pins the span.
+    for (typed, presses, suffix, expected) in [
+        ("echo \"ciao\" \"mondo", 1, "", "echo \"ciao\" \""),
+        ("echo \"ciao\" \"mondo", 2, "", "echo \""),
+        ("echo \"ciao\" \"mondo", 3, "", ""),
+        ("echo hello| world", 1, "", "echo hello| "),
+        ("echo hello| world", 2, "", "echo "),
+        ("echo hello| world", 3, "", ""),
+        ("foo/bar", 2, "", ""),
+        ("foo/", 1, "", ""),
+        // Point right after `ciao"`: the position where GNU 8.3 deletes
+        // nothing. The boundary run `"` and the word `ciao` go.
+        ("echo \"ciao\"", 1, " \"mondo", "echo \" \"mondo"),
+    ] {
+        let mut events = vec![TerminalEvent::Bytes(typed.as_bytes().to_vec())];
+        for _ in 0..presses {
+            events.push(TerminalEvent::Bytes(vec![0x17]));
+        }
+        if !suffix.is_empty() {
+            events.push(TerminalEvent::Bytes(suffix.as_bytes().to_vec()));
+        }
+        events.push(TerminalEvent::Bytes(b"\r".to_vec()));
+        let terminal = MemoryTerminal::with_events(events);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("set editing-mode vi").unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "typed={typed:?} presses={presses} suffix={suffix:?}"
+        );
+    }
+}
+
+#[test]
+fn vi_unix_word_rubout_bytewise_keeps_multibyte_words_whole() {
+    for (inputrc, expected) in [
+        ("set editing-mode vi", ""),
+        ("set editing-mode vi\nset byte-oriented on", ""),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes("foo café".as_bytes().to_vec()),
+            TerminalEvent::Bytes(vec![0x17]),
+            TerminalEvent::Bytes(vec![0x17]),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str(inputrc).unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "inputrc={inputrc:?}"
+        );
+    }
+}
+
+#[test]
 fn named_vi_operator_commands_handle_double_operator() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"one two".to_vec()),

@@ -1035,6 +1035,13 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   `fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc`). This
   note is limited to that sequence, not general terminal-output or redraw-byte
   parity.
+- **Vi unix word rubout.** `vi-unix-word-rubout` uses GNU's boundary class
+  (whitespace or ASCII punctuation) and deletes the boundary run and the
+  word run behind point in one press, so it always makes progress. Pinned
+  Readline 8.3 deletes one run per press and can delete nothing when point
+  sits between a word character and a boundary character, leaving C-w
+  stuck; upstream devel fixes the stuck press. Single-press outcomes at a
+  word end (such as `foo/bar` -> `foo/`) match 8.3.
 - **Numeric arguments.** Digit and minus argument keys always compose the
   pending count in Sushline. GNU Readline agrees after a bare
   `universal-argument`, but after an explicit count (such as `M-3`) it inserts

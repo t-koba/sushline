@@ -305,8 +305,7 @@ where
             }
             "vi-unix-word-rubout" => {
                 record_kill_undo(state);
-                let unicode = !self.char_motion_is_bytewise();
-                let killed = state.buffer.backward_kill_word(None, unicode);
+                let killed = state.buffer.vi_unix_word_rubout();
                 state.push_kill(killed, KillDirection::Backward, self.kill_append_allowed());
             }
             _ => unreachable!("named command group mismatch"),

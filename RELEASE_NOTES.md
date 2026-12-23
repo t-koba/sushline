@@ -1,5 +1,9 @@
 ## Editing and hooks
 
+- The built-in Unix terminal now reads non-terminal input, such as a pipe or a
+  file, instead of failing: it skips raw mode and its signal handlers, keeps
+  normal editing semantics for the input bytes, and discards display output
+  when standard output is not a terminal, so piped output stays clean.
 - Startup, pre-input, and idle hooks now redraw the prompt and draft correctly after clearing or moving the line. Hooks share one `HookAccess` capability shape for the operations available at each point; embedders can also resize the active read, set a per-editor timeout, and get the byte count queued by `insert_text`.
 - `BindApi::apply_builtin_args` returns a `BindOutcome` that keeps output, ordered diagnostics, and invocation success separate. Recoverable `bind` diagnostics no longer discard output; an unreadable `-f` file still fails.
 - After an explicit numeric count, digit and minus keys now compose the count

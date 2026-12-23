@@ -189,10 +189,22 @@ fn failed_raw_entry_child_probe() {
         );
     }
     let before = current_handler(libc::SIGTERM);
+    // Construct while stdin is still the terminal so raw-mode entry is
+    // attempted, then hand the backend an unusable stream to make it fail.
     let mut terminal = Terminal::new();
+    let pty_copy = unsafe { libc::dup(libc::STDIN_FILENO) };
+    assert!(pty_copy >= 0, "dup PTY stdin");
+    let null_fd = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDWR) };
+    assert!(null_fd >= 0, "open /dev/null");
+    assert_eq!(
+        unsafe { libc::dup2(null_fd, libc::STDIN_FILENO) },
+        libc::STDIN_FILENO,
+        "redirect stdin to /dev/null"
+    );
+    unsafe { libc::close(null_fd) };
     assert!(
         terminal.enter_raw_mode().is_err(),
-        "non-TTY stdin must fail raw-mode entry"
+        "raw-mode entry on an unusable stream must fail"
     );
     assert_eq!(
         current_handler(libc::SIGTERM),
@@ -211,30 +223,51 @@ fn failed_raw_entry_child_probe() {
         before,
         "Drop after failed entry must preserve disposition"
     );
-    let mut retry = Terminal::new();
-    let retry_error = retry
-        .enter_raw_mode()
-        .expect_err("non-TTY raw-mode retry must still fail for the terminal, not the lease");
-    assert_ne!(
-        retry_error.kind(),
-        std::io::ErrorKind::WouldBlock,
-        "failed entry must release the process-wide raw-mode lease"
+    assert_eq!(
+        unsafe { libc::dup2(pty_copy, libc::STDIN_FILENO) },
+        libc::STDIN_FILENO,
+        "restore PTY stdin"
     );
+    unsafe { libc::close(pty_copy) };
+    let mut retry = Terminal::new();
+    retry
+        .enter_raw_mode()
+        .expect("failed entry must release the process-wide raw-mode lease");
+    retry.restore_mode().unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn failed_raw_entry_preserves_prior_disposition() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
     if std::env::var("SUSHLINE_FAILED_ENTRY_PROBE").as_deref() == Ok("1") {
         return;
     }
+    let mut master = -1;
+    let mut slave = -1;
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        },
+        0,
+        "open PTY for isolated raw-entry probe"
+    );
+    let _master = unsafe { OwnedFd::from_raw_fd(master) };
+    let slave = unsafe { OwnedFd::from_raw_fd(slave) };
     let exe = std::env::current_exe().expect("current test exe");
     let output = std::process::Command::new(exe)
         .arg("failed_raw_entry_child_probe")
         .arg("--exact")
         .arg("--nocapture")
         .env("SUSHLINE_FAILED_ENTRY_PROBE", "1")
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::from(slave))
         .output()
         .expect("spawn child probe");
     assert!(

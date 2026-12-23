@@ -1044,6 +1044,18 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   twelve); Sushline leaves an explicit count unchanged.
 - **Embedding and terminal policy.** Rust application outcomes and genuine
   ownership boundaries are mapped in [Embedding API map](#embedding-api-map).
+  On Unix, the built-in terminal samples whether standard input and output are
+  terminals when it is created. A non-terminal input is read without raw mode
+  or the built-in signal handlers, and the editor still processes its bytes as
+  keys, so accepted lines keep the normal editing semantics. When standard
+  output is not a terminal, display bytes are discarded rather than writing
+  prompt, redraw, or cursor sequences into the stream; diagnostics still go to
+  standard error. GNU Readline also runs its editor over non-terminal input and
+  writes prompt and echo to its output stream through a display limited by the
+  terminal capabilities. Sushline's policy keeps a piped output stream clean.
+  The [non-terminal input test](readline/tests/non_terminal_input.rs) covers
+  piped lines, editing keys, a final unterminated line, and EOF; it does not
+  compare display bytes.
   On Unix, a caught
   SIGINT is redelivered to the saved disposition by default; the application can
   opt out for `SIG_DFL` as described in [README](README.md).

@@ -8,11 +8,14 @@
 //! The built-in backend supports Unix terminals and modern Windows consoles
 //! with VT output. Windows uses native Unicode key records (Ctrl-C is input,
 //! not a POSIX signal), and requires console stdin/stdout rather than pipes.
-//! Other targets return `Unsupported` for live terminal operations.
+//! On Unix, a non-terminal standard input (a pipe or a regular file) is read
+//! without raw mode or signal handlers, and display output is discarded when
+//! standard output is not a terminal. Other targets return `Unsupported` for
+//! live terminal operations.
 
 #[cfg(not(windows))]
 use std::io::Stdout;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
@@ -164,6 +167,11 @@ pub trait TerminalIo {
     }
 
     /// Enters raw terminal mode.
+    ///
+    /// The built-in Unix [`Terminal`] does nothing when standard input is not
+    /// a terminal: there is no line discipline to change and no
+    /// terminal-generated signals to catch, and the input bytes are read as
+    /// they arrive.
     fn enter_raw_mode(&mut self) -> io::Result<()>;
     /// Restores the previous terminal mode.
     fn restore_mode(&mut self) -> io::Result<()>;
@@ -223,7 +231,9 @@ pub trait TerminalIo {
     }
     /// Writes bytes to the terminal.
     /// The built-in Windows console substitutes one U+FFFD cell per invalid
-    /// UTF-8 byte instead of failing the write.
+    /// UTF-8 byte instead of failing the write. The built-in Unix terminal
+    /// discards display bytes when standard output is not a terminal, since
+    /// there is no screen to render them on; diagnostics keep their own sink.
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()>;
     /// Flushes pending terminal output.
     fn flush(&mut self) -> io::Result<()>;
@@ -289,13 +299,26 @@ pub trait TerminalIo {
 ///
 /// Only one built-in `Terminal` may hold raw mode at a time because console
 /// modes (and Unix signal dispositions) are shared; a second active entry returns
-/// `WouldBlock`.
+/// `WouldBlock`. On Unix, whether standard input and output are terminals is
+/// sampled when the backend is created: a non-terminal input is read without
+/// raw mode, and display output for a non-terminal output is discarded.
 pub struct Terminal {
     #[cfg(not(windows))]
     stdout: Stdout,
     #[cfg(windows)]
     console: windows::Console,
     raw: bool,
+    /// Whether standard input is a terminal, sampled at construction.
+    ///
+    /// A non-terminal input stream has no line discipline to put into raw
+    /// mode; its bytes are still processed by the editor.
+    #[cfg(unix)]
+    input_is_terminal: bool,
+    /// Whether standard output is a terminal, sampled at construction.
+    ///
+    /// Display output is discarded when there is no terminal to render it.
+    #[cfg(not(windows))]
+    output_is_terminal: bool,
     #[cfg(unix)]
     catch_signals: bool,
     #[cfg(unix)]
@@ -330,6 +353,10 @@ impl Terminal {
             #[cfg(windows)]
             console: windows::Console::default(),
             raw: false,
+            #[cfg(unix)]
+            input_is_terminal: io::stdin().is_terminal(),
+            #[cfg(not(windows))]
+            output_is_terminal: io::stdout().is_terminal(),
             #[cfg(unix)]
             catch_signals: true,
             #[cfg(unix)]
@@ -496,6 +523,13 @@ impl TerminalIo for Terminal {
         }
         #[cfg(unix)]
         {
+            // A non-terminal input stream has no line discipline to change and
+            // delivers no terminal-generated signals. Read its bytes as they
+            // come and let the editor's normal key processing decide their
+            // meaning, as GNU Readline does when its input stream is not a tty.
+            if !self.input_is_terminal {
+                return Ok(());
+            }
             if RAW_TERMINAL_ACTIVE
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                 .is_err()
@@ -649,7 +683,14 @@ impl TerminalIo for Terminal {
             self.console.write(bytes)
         }
         #[cfg(not(windows))]
-        self.stdout.write_all(bytes)
+        {
+            // Without a terminal there is no screen for display output, so
+            // keep a piped byte stream clean. Diagnostics use their own sink.
+            if !self.output_is_terminal {
+                return Ok(());
+            }
+            self.stdout.write_all(bytes)
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {

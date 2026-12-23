@@ -312,10 +312,11 @@ impl History {
         from: usize,
         write_timestamps: bool,
     ) -> io::Result<()> {
+        let mut writer = io::BufWriter::new(file);
         for entry in self.entries.iter().skip(from) {
-            write_entry(file, entry, write_timestamps)?;
+            write_entry(&mut writer, entry, write_timestamps)?;
         }
-        Ok(())
+        writer.flush()
     }
 }
 
@@ -622,7 +623,7 @@ pub(super) fn unique_tmp_path(base: &Path, nonce: u64) -> PathBuf {
 }
 
 fn write_entry(
-    file: &mut fs::File,
+    file: &mut impl Write,
     entry: &HistoryEntry,
     write_timestamps: bool,
 ) -> io::Result<()> {

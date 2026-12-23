@@ -10,8 +10,8 @@
 //! not a POSIX signal), and requires console stdin/stdout rather than pipes.
 //! On Unix, a non-terminal standard input (a pipe or a regular file) is read
 //! without raw mode or signal handlers, and display output is discarded when
-//! standard output is not a terminal. Other targets return `Unsupported` for
-//! live terminal operations.
+//! neither standard input nor standard output is a terminal. Other targets
+//! return `Unsupported` for live terminal operations.
 
 #[cfg(not(windows))]
 use std::io::IsTerminal;
@@ -234,8 +234,9 @@ pub trait TerminalIo {
     /// Writes bytes to the terminal.
     /// The built-in Windows console substitutes one U+FFFD cell per invalid
     /// UTF-8 byte instead of failing the write. The built-in Unix terminal
-    /// discards display bytes when standard output is not a terminal, since
-    /// there is no screen to render them on; diagnostics keep their own sink.
+    /// discards display bytes when neither standard input nor standard output
+    /// is a terminal, since there is no screen to render them on; diagnostics
+    /// keep their own sink.
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()>;
     /// Flushes pending terminal output.
     fn flush(&mut self) -> io::Result<()>;
@@ -303,7 +304,8 @@ pub trait TerminalIo {
 /// modes (and Unix signal dispositions) are shared; a second active entry returns
 /// `WouldBlock`. On Unix, whether standard input and output are terminals is
 /// sampled when the backend is created: a non-terminal input is read without
-/// raw mode, and display output for a non-terminal output is discarded.
+/// raw mode, and display output is discarded only when neither stream is a
+/// terminal.
 pub struct Terminal {
     #[cfg(not(windows))]
     stdout: Stdout,
@@ -316,11 +318,10 @@ pub struct Terminal {
     /// mode; its bytes are still processed by the editor.
     #[cfg(unix)]
     input_is_terminal: bool,
-    /// Whether standard output is a terminal, sampled at construction.
-    ///
-    /// Display output is discarded when there is no terminal to render it.
+    /// Whether display output has no terminal to appear on, sampled at
+    /// construction: neither standard input nor standard output is a terminal.
     #[cfg(not(windows))]
-    output_is_terminal: bool,
+    suppress_display: bool,
     #[cfg(unix)]
     catch_signals: bool,
     #[cfg(unix)]
@@ -358,7 +359,7 @@ impl Terminal {
             #[cfg(unix)]
             input_is_terminal: io::stdin().is_terminal(),
             #[cfg(not(windows))]
-            output_is_terminal: io::stdout().is_terminal(),
+            suppress_display: !(io::stdin().is_terminal() || io::stdout().is_terminal()),
             #[cfg(unix)]
             catch_signals: true,
             #[cfg(unix)]
@@ -686,9 +687,11 @@ impl TerminalIo for Terminal {
         }
         #[cfg(not(windows))]
         {
-            // Without a terminal there is no screen for display output, so
-            // keep a piped byte stream clean. Diagnostics use their own sink.
-            if !self.output_is_terminal {
+            // With no terminal on either side there is no screen for
+            // display output, so keep a piped byte stream clean. Diagnostics
+            // use their own sink, and a terminal on either side keeps
+            // GNU-compatible output.
+            if self.suppress_display {
                 return Ok(());
             }
             self.stdout.write_all(bytes)

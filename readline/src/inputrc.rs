@@ -1370,20 +1370,55 @@ mod tests;
 pub(crate) fn discover_inputrc_path() -> PathBuf {
     let inputrc = std::env::var_os("INPUTRC");
     let home = crate::home::env_home();
-    discover_inputrc_path_from_env(inputrc.as_deref(), home.as_deref())
+    let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME");
+    discover_inputrc_path_from_env(
+        inputrc.as_deref(),
+        home.as_deref(),
+        xdg_config_home.as_deref(),
+    )
 }
 
-fn discover_inputrc_path_from_env(inputrc: Option<&OsStr>, home: Option<&OsStr>) -> PathBuf {
+/// Whether `path` is a regular file that can be opened for reading.
+///
+/// Metadata is checked first so a non-regular file (a directory, or a FIFO
+/// that would block on open) is rejected without opening it.
+fn readable_file(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|metadata| metadata.is_file())
+        .unwrap_or(false)
+        && fs::File::open(path).is_ok()
+}
+
+/// GNU's init-file lookup order: `INPUTRC` when non-empty, then a readable
+/// `~/.inputrc`, then the XDG location, then `/etc/inputrc`.
+///
+/// The XDG step is `$XDG_CONFIG_HOME/readline/inputrc`; an unset, empty or
+/// relative `XDG_CONFIG_HOME` selects `~/.config/readline/inputrc`, as the XDG
+/// Base Directory Specification requires ignoring relative values. Each
+/// earlier file is skipped when it cannot be read, not only when it is absent.
+fn discover_inputrc_path_from_env(
+    inputrc: Option<&OsStr>,
+    home: Option<&OsStr>,
+    xdg_config_home: Option<&OsStr>,
+) -> PathBuf {
     if let Some(path) = inputrc.filter(|path| !path.is_empty()) {
         return PathBuf::from(path);
     }
-    let user_inputrc = home
+    let home_dir = home
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".inputrc");
-    if user_inputrc.is_file() {
-        user_inputrc
-    } else {
-        PathBuf::from("/etc/inputrc")
+        .unwrap_or_else(|| PathBuf::from("."));
+    let user_inputrc = home_dir.join(".inputrc");
+    if readable_file(&user_inputrc) {
+        return user_inputrc;
     }
+    let xdg_dir =
+        match xdg_config_home.filter(|path| !path.is_empty() && Path::new(*path).is_absolute()) {
+            Some(path) => PathBuf::from(path),
+            None => home_dir.join(".config"),
+        };
+    let xdg_inputrc = xdg_dir.join("readline").join("inputrc");
+    if readable_file(&xdg_inputrc) {
+        return xdg_inputrc;
+    }
+    PathBuf::from("/etc/inputrc")
 }

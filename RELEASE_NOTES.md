@@ -42,6 +42,7 @@
 
 ## Bindings and inputrc
 
+- Startup init-file lookup now checks `$XDG_CONFIG_HOME/readline/inputrc` (or `~/.config/readline/inputrc`) after `~/.inputrc` and before `/etc/inputrc`, following GNU Readline's current order; `INPUTRC` still wins.
 - `bind -p`, `-P`, `-s`, and `-X` now match GNU ordering and formatting; `-p` lists functions rather than macros. Binding names resolve case-insensitively, aliases work in name queries, and `bind -v`/`-V` report canonical keymap names.
 - Inputrc parsing and `bind -f` now follow GNU's binding grammar, condition rules, and diagnostics for invalid values, malformed conditions, and unreadable files. Unknown functions unbind their keys, bad lines are reported without aborting the file, and an empty path is ignored.
 - The inputrc parser and its error type are no longer exported: inputrc loads go through `Editor::load_inputrc_str`/`load_inputrc_file`, `BindApi`, or an active read's configuration, while `InputrcDiagnostic` stays public for reported diagnostics.

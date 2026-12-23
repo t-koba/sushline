@@ -1066,7 +1066,12 @@ are borrowed from it, and the Rust API preserves bytes rather than C strings.
   by SIGSEGV before its first prompt, while Sushline fails the load with
   `inputrc include depth exceeded`; this result is limited to that fixture.
   Home and tilde lookup use platform-specific sources; named vi registers and
-  `prefix-meta` are opt-in extensions.
+  `prefix-meta` are opt-in extensions. The default init-file lookup follows
+  GNU's current order: `INPUTRC` when non-empty, a readable `~/.inputrc`,
+  `$XDG_CONFIG_HOME/readline/inputrc` (or `~/.config/readline/inputrc` when
+  `XDG_CONFIG_HOME` is unset, empty or relative), then `/etc/inputrc`. The XDG
+  step comes from GNU's devel branch and is not in the pinned 8.3-p6 release;
+  an application can still choose an exact path through `InputrcPath`.
 - **History persistence.** Full writes and truncation use atomic replacement,
   with Unix mode `0600` by default; this prioritizes safe replacement rather
   than reproducing GNU's update mechanism. On Unix and Windows, concurrent

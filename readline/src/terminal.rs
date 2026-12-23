@@ -14,8 +14,10 @@
 //! live terminal operations.
 
 #[cfg(not(windows))]
+use std::io::IsTerminal;
+#[cfg(not(windows))]
 use std::io::Stdout;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]

@@ -18,7 +18,9 @@
 ## Completion
 
 - The compatibility map distinguishes empty-key startup and idle completion
-  listings from command-hook listings that use the invoking key.
+  listings from command-hook listings that use the invoking key, names key
+  unbinding alongside binding, and states that display and picker hooks
+  receive the finalized candidates.
 
 ## Inputrc and hooks
 

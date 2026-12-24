@@ -1,6 +1,7 @@
 use super::*;
 use crate::{DisplayStream, Terminal, TerminalIo};
 use std::fs::{File, OpenOptions};
+use std::sync::{Mutex, MutexGuard};
 
 fn key(unit: u16, code: u16, flags: u32, repeat: u16) -> KEY_EVENT_RECORD {
     KEY_EVENT_RECORD {
@@ -85,16 +86,25 @@ fn native_key_encoding() {
     assert_eq!(console.key(key(0xdc00, 0, 0, 1)), "�".as_bytes());
 }
 
+// Console allocation and standard handles are process-wide, so keep each
+// fixture isolated from the other console tests even under Rust's test runner.
+static TEST_CONSOLE_LOCK: Mutex<()> = Mutex::new(());
+
 // This test deliberately creates a console even on a headless CI runner.
 // Never skip: a Windows job without usable console APIs is not evidence.
 struct TestConsole {
     old: [HANDLE; 3],
     input: File,
     output: File,
+    // Drop the guard after the console files, so the next fixture cannot race cleanup.
+    _lock: MutexGuard<'static, ()>,
 }
 
 impl TestConsole {
     fn new() -> Self {
+        let lock = TEST_CONSOLE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let old = unsafe {
             [
                 GetStdHandle(STD_INPUT_HANDLE),
@@ -122,6 +132,7 @@ impl TestConsole {
             old,
             input: open("CONIN$"),
             output: open("CONOUT$"),
+            _lock: lock,
         };
         console.handles();
         console

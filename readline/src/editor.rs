@@ -137,6 +137,9 @@ where
     pub(crate) sigint_policy: SigintPolicy,
     /// Whether the terminal defers wrapping after its rightmost column.
     pub(crate) auto_wrap: bool,
+    /// Whether this read requested terminal meta mode, retained for cleanup
+    /// even if an in-read hook changes the mutable `enable-meta-key` value.
+    meta_key_mode_requested: bool,
     pub(crate) screen_size_override: Option<TerminalSize>,
     pub(crate) history: H,
     pub(crate) keymap: KeyMap,
@@ -221,6 +224,7 @@ where
             config,
             sigint_policy: terminal.sigint_policy(),
             auto_wrap: terminal.auto_wrap(),
+            meta_key_mode_requested: false,
             screen_size_override: None,
             terminal,
             history,
@@ -655,8 +659,12 @@ where
             let _ = self.terminal.write(escape::BRACKETED_PASTE_OFF);
             let _ = self.terminal.flush();
         }
-        if self.flag(BoolVariable::EnableMetaKey) {
-            let _ = self.terminal.set_meta_key_enabled(false);
+        if self.meta_key_mode_requested {
+            // Hooks can change the live variable after setup; cleanup follows
+            // the mode request made for this read rather than that new value.
+            if self.terminal.set_meta_key_enabled(false).is_ok() {
+                self.meta_key_mode_requested = false;
+            }
             let _ = self.terminal.flush();
         }
         if self.flag(BoolVariable::EnableKeypad) {
@@ -671,8 +679,16 @@ where
         self.terminal
             .set_input_meta_enabled(self.flag(BoolVariable::InputMeta))?;
         self.terminal.enter_raw_mode()?;
-        self.terminal
-            .set_meta_key_enabled(self.flag(BoolVariable::EnableMetaKey))?;
+        let enable_meta_key = self.flag(BoolVariable::EnableMetaKey);
+        if enable_meta_key {
+            // Record first so cleanup is attempted even if a backend reports
+            // an error after partially applying the terminal mode.
+            self.meta_key_mode_requested = true;
+        }
+        self.terminal.set_meta_key_enabled(enable_meta_key)?;
+        if !enable_meta_key {
+            self.meta_key_mode_requested = false;
+        }
         if self.flag(BoolVariable::EnableKeypad) {
             self.terminal.set_application_keypad_enabled(true)?;
         }

@@ -1683,22 +1683,17 @@ fn bash_readline_and_sushline_terminal_mode_sequences_follow_runtime_boundary() 
                 Some(String::new()),
                 "{setting} enable-meta-key, TERM={term:?}: bash={bash:?} sushline={sushline:?}"
             );
-            assert_no_meta_key_sequences(&bash, "Bash 5.3", term, setting);
-            assert_no_meta_key_sequences(&sushline, "Sushline", term, setting);
+            assert_meta_key_sequences_match(&bash, &sushline, term, setting);
         }
     }
 }
 
-fn assert_no_meta_key_sequences(
-    output: &str,
-    implementation: &str,
-    term: Option<&str>,
-    setting: &str,
-) {
-    for forbidden in ["\x1b[?1034h", "\x1b[?1034l"] {
-        assert!(
-            !output.contains(forbidden),
-            "{implementation} emitted meta-key mode sequence {forbidden:?} with {setting}, TERM={term:?}: {output:?}"
+fn assert_meta_key_sequences_match(bash: &str, sushline: &str, term: Option<&str>, setting: &str) {
+    for sequence in ["\x1b[?1034h", "\x1b[?1034l"] {
+        assert_eq!(
+            bash.matches(sequence).count(),
+            sushline.matches(sequence).count(),
+            "enable-meta-key {setting}, TERM={term:?}: Bash={bash:?}; Sushline={sushline:?}"
         );
     }
 }

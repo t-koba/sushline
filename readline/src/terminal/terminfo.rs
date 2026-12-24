@@ -12,6 +12,30 @@ pub(super) fn terminfo_keypad_sequence(enabled: bool) -> Option<Vec<u8>> {
 }
 
 #[cfg(unix)]
+pub(super) fn terminfo_meta_key_sequence(
+    currently_enabled: bool,
+    enabled: bool,
+) -> Option<Vec<u8>> {
+    meta_key_sequence(terminfo_capabilities()?, currently_enabled, enabled)
+}
+
+fn meta_key_sequence(
+    capabilities: &TerminfoCapabilities,
+    currently_enabled: bool,
+    enabled: bool,
+) -> Option<Vec<u8>> {
+    if !capabilities.has_meta_key || currently_enabled == enabled {
+        return None;
+    }
+    let cap = if enabled { "smm" } else { "rmm" };
+    capabilities
+        .strings
+        .get(cap)
+        .filter(|sequence| !sequence.is_empty())
+        .cloned()
+}
+
+#[cfg(unix)]
 pub(super) fn terminfo_sequence(cap: &str) -> Option<Vec<u8>> {
     terminfo_capabilities()
         .and_then(|caps| caps.strings.get(cap).cloned())
@@ -89,6 +113,7 @@ fn hardcoded_terminfo_fallback(cap: &str) -> Option<Vec<u8>> {
 struct TerminfoCapabilities {
     strings: HashMap<&'static str, Vec<u8>>,
     am: bool,
+    has_meta_key: bool,
     xenl: bool,
 }
 
@@ -226,6 +251,7 @@ fn parse_terminfo(bytes: &[u8]) -> Option<TerminfoCapabilities> {
     Some(TerminfoCapabilities {
         strings: caps,
         am: flag(1),
+        has_meta_key: flag(8),
         xenl: flag(4),
     })
 }
@@ -365,13 +391,15 @@ const STANDARD_STRING_CAPS: &[(&str, usize)] = &[
     ("flash", 45),
     ("rmkx", 88),
     ("smkx", 89),
+    ("rmm", 101),
+    ("smm", 102),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::{
         DefaultCapabilities, default_capabilities_from_terminfo, find_terminfo_path_with_env,
-        parse_terminfo,
+        meta_key_sequence, parse_terminfo,
     };
     use std::collections::HashMap;
     use std::ffi::OsStr;
@@ -385,8 +413,45 @@ mod tests {
                 .map(|(name, value)| (*name, value.to_vec()))
                 .collect(),
             am: true,
+            has_meta_key: false,
             xenl: true,
         }
+    }
+
+    fn meta_terminfo_entry() -> Vec<u8> {
+        let names = b"auditmeta\0";
+        let mut booleans = vec![0; 9];
+        booleans[8] = 1;
+        let mut string_offsets = vec![-1i16; 103];
+        let mut string_table = Vec::new();
+        string_offsets[101] = 0;
+        string_table.extend_from_slice(b"META_OFF");
+        string_table.push(0);
+        string_offsets[102] = string_table.len() as i16;
+        string_table.extend_from_slice(b"META_ON");
+        string_table.push(0);
+
+        let mut bytes = Vec::new();
+        for field in [
+            0x011au16,
+            names.len() as u16,
+            booleans.len() as u16,
+            0,
+            string_offsets.len() as u16,
+            string_table.len() as u16,
+        ] {
+            bytes.extend(field.to_le_bytes());
+        }
+        bytes.extend_from_slice(names);
+        bytes.extend_from_slice(&booleans);
+        if !(12 + names.len() + booleans.len()).is_multiple_of(2) {
+            bytes.push(0);
+        }
+        for offset in string_offsets {
+            bytes.extend(offset.to_le_bytes());
+        }
+        bytes.extend_from_slice(&string_table);
+        bytes
     }
 
     fn terminfo_entry(smkx: &[u8], rmkx: &[u8]) -> Vec<u8> {
@@ -436,6 +501,35 @@ mod tests {
     ) -> HashMap<&'static str, Vec<u8>> {
         let path = find_terminfo_path_with_env(term, terminfo, terminfo_dirs, home).unwrap();
         parse_terminfo(&fs::read(path).unwrap()).unwrap().strings
+    }
+
+    #[test]
+    fn meta_mode_uses_only_advertised_capabilities() {
+        let parsed = parse_terminfo(&meta_terminfo_entry()).unwrap();
+        assert!(parsed.has_meta_key);
+        assert_eq!(
+            meta_key_sequence(&parsed, false, true).as_deref(),
+            Some(b"META_ON".as_slice())
+        );
+        assert_eq!(
+            meta_key_sequence(&parsed, true, false).as_deref(),
+            Some(b"META_OFF".as_slice())
+        );
+        assert_eq!(meta_key_sequence(&parsed, false, false), None);
+        assert_eq!(meta_key_sequence(&parsed, true, true), None);
+
+        let mut no_meta_key = parsed.clone();
+        no_meta_key.has_meta_key = false;
+        assert_eq!(meta_key_sequence(&no_meta_key, false, true), None);
+        assert_eq!(meta_key_sequence(&no_meta_key, true, false), None);
+
+        let mut no_meta_on = parsed.clone();
+        no_meta_on.strings.remove("smm");
+        assert_eq!(meta_key_sequence(&no_meta_on, false, true), None);
+        assert_eq!(
+            meta_key_sequence(&no_meta_on, true, false).as_deref(),
+            Some(b"META_OFF".as_slice())
+        );
     }
 
     #[test]
@@ -720,6 +814,14 @@ mod tests {
 
 #[cfg(not(unix))]
 pub(super) fn terminfo_keypad_sequence(_enabled: bool) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(unix))]
+pub(super) fn terminfo_meta_key_sequence(
+    _currently_enabled: bool,
+    _enabled: bool,
+) -> Option<Vec<u8>> {
     None
 }
 

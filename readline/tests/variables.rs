@@ -1,7 +1,10 @@
 mod common;
 
 use common::MemoryTerminal;
-use readline::{Config, Editor, History, Prompt, ReadlineResult, TerminalEvent};
+use readline::{
+    Config, Editor, History, HookAccess, Hooks, InputrcPath, Prompt, ReadlineResult, StartupEditor,
+    TerminalEvent,
+};
 
 #[test]
 fn variables_api_exposes_variables_without_map_leakage() {
@@ -82,6 +85,33 @@ fn output_meta_and_enable_meta_key_have_terminal_side_effects() {
     assert_eq!(result, ReadlineResult::Line(vec![0xff]));
     assert!(line.terminal().out.contains("\\377"));
     assert_eq!(line.terminal().meta_enabled, vec![false]);
+}
+
+#[test]
+fn meta_key_mode_cleanup_uses_the_read_setup_when_a_hook_disables_it() {
+    struct DisableMetaKey;
+
+    impl Hooks for DisableMetaKey {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            editor
+                .variables_mut()
+                .insert("enable-meta-key".to_owned(), "off".to_owned());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    assert!(line.variables().is_on("enable-meta-key"));
+    let result = line
+        .read_line(Prompt::new("> "), &mut DisableMetaKey)
+        .unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    assert_eq!(line.terminal().meta_enabled, [true, false]);
 }
 
 #[test]

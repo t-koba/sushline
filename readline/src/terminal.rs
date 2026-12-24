@@ -31,7 +31,7 @@ mod terminfo;
 #[cfg(windows)]
 mod windows;
 pub(crate) use terminfo::{DefaultCapabilities, default_capabilities};
-use terminfo::{terminfo_keypad_sequence, terminfo_sequence};
+use terminfo::{terminfo_keypad_sequence, terminfo_meta_key_sequence, terminfo_sequence};
 
 /// A terminal's raw dimensions, measured in character cells.
 ///
@@ -275,8 +275,9 @@ pub trait TerminalIo {
     }
     /// Notifies the backend that Readline meta-key handling is enabled or disabled.
     ///
-    /// The built-in [`Terminal`] does not emit a terminal mode sequence for this
-    /// setting. Custom backends may implement their own terminal policy.
+    /// The built-in Unix [`Terminal`] uses the active terminfo entry's `km` flag
+    /// and the requested `smm`/`rmm` string; a missing capability is a no-op.
+    /// Custom backends may implement their own terminal policy.
     fn set_meta_key_enabled(&mut self, _enabled: bool) -> io::Result<()> {
         Ok(())
     }
@@ -330,6 +331,8 @@ pub struct Terminal {
     reraise_sigint_default: bool,
     #[cfg(unix)]
     input_meta_enabled: bool,
+    #[cfg(unix)]
+    meta_key_mode_enabled: bool,
     /// Input that was read before a signal was noticed.
     ///
     /// The signal is reported before the data, like GNU Readline, which
@@ -368,6 +371,8 @@ impl Terminal {
             reraise_sigint_default: true,
             #[cfg(unix)]
             input_meta_enabled: false,
+            #[cfg(unix)]
+            meta_key_mode_enabled: false,
             #[cfg(unix)]
             pending: Vec::new(),
             #[cfg(unix)]
@@ -455,6 +460,7 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         #[cfg(unix)]
         {
+            let _ = self.set_meta_key_enabled(false);
             // A live owner can retry a failed restore, but destruction cannot.
             // Release the process-global lease and handlers even when the
             // terminal itself could not be restored.
@@ -754,6 +760,17 @@ impl TerminalIo for Terminal {
         } else {
             self.write_bytes(escape::VISIBLE_BELL.as_bytes())
         }
+    }
+
+    fn set_meta_key_enabled(&mut self, enabled: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        if let Some(sequence) = terminfo_meta_key_sequence(self.meta_key_mode_enabled, enabled) {
+            self.write_bytes(&sequence)?;
+            self.meta_key_mode_enabled = enabled;
+        }
+        #[cfg(not(unix))]
+        let _ = enabled;
+        Ok(())
     }
 
     fn set_application_keypad_enabled(&mut self, enabled: bool) -> io::Result<()> {

@@ -1616,7 +1616,7 @@ jobs:
           # handling only, not shell parsing or glob expansion.
           SUSHLINE_HISTORY_TOKENIZE_REPORT=/tmp/history_tokenize_primary.out \
             cargo test -p sushline-history --test history \
-            pinned_history_tokenize_and_arg_extract_match_measured_c_library \
+            expansion::pinned_history_tokenize_and_arg_extract_match_measured_c_library \
             -- --exact --nocapture
       - name: Measure the pinned release's history timestamp rule
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_upstream_measurements }}

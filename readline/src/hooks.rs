@@ -207,7 +207,9 @@ impl CommandEditor<'_> {
     ///
     /// The editor runs the normal completion hooks and formats candidates through its
     /// configured display path. A configured pager suspends later operations until dismissed.
-    /// Listing does not ask for confirmation before displaying a large candidate set.
+    /// Listing does not ask for confirmation before displaying a large candidate set. Like
+    /// ordinary completion, a configured [`Hooks::select_completion_candidate`] picker may
+    /// insert its selection instead of displaying the candidates.
     pub fn list_completions(&mut self) {
         self.operations.push(CommandOperation::ListCompletions(
             self.invocation_key.to_vec(),

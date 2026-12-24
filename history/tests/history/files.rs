@@ -80,7 +80,8 @@ fn concurrent_history_appends_keep_whole_batches_intact_across_processes() {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    const TEST: &str = "concurrent_history_appends_keep_whole_batches_intact_across_processes";
+    const TEST: &str =
+        "files::concurrent_history_appends_keep_whole_batches_intact_across_processes";
     const CHILD_DIR: &str = "SUSHLINE_TEST_APPEND_CHILD_DIR";
     const WRITERS: usize = 4;
     const RECORDS: usize = 2048;

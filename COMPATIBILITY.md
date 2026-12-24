@@ -145,7 +145,7 @@ history indices and redraws before returning. See
 | `readline`, `rl_instream`, `rl_outstream`, `rl_getc_function` | `Editor::read_line` uses per-editor `TerminalIo`; host sessions receive events; no global `FILE *`. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) | Blocking reads own stream I/O; hooks cannot touch streams or re-enter; hosts use `feed`/`poll`. |
 | `rl_redisplay_function` | `Editor::set_redisplay_callback`/`clear_redisplay_callback` with `RedisplayContext`, `RedisplayIo`, `RedisplayFrame`; no global. GNU p6 probe observes line/point and accepts `abc`. | [display](readline/tests/display.rs) | Shared `HookAccess` setters; next redraw; hosts via `ReadLineSession::with_configuration`. |
 | `rl_readline_name` | `Config.application_name` selects application-conditioned inputrc stanzas; editor-owned. | [bind](readline/tests/bind.rs) | Shared `HookAccess::application_name`/`set_application_name`; affects later loads. |
-| `rl_startup_hook`, `rl_pre_input_hook` | Both receive `&mut StartupEditor` for input/edits, prompt, message, cutoff, bindings/variables, dispatch map. GNU probe pins prompt replacement, `01` (`Ctrl-A`) binding to `rl_beg_of_line`. | [hooks](readline/tests/hooks.rs) | `pre_prompt` before first render; `pre_input` after display before key dispatch; edits redisplay, prompt replacement alone waits. |
+| `rl_startup_hook`, `rl_pre_input_hook` | Both receive `&mut StartupEditor` for input/edits, prompt, message, cutoff, bindings/variables, dispatch map. GNU probe pins prompt replacement; startup binds `x` to `rl_beg_of_line`, pre-input binds `01` (`Ctrl-A`) to a custom application command. | [hooks](readline/tests/hooks.rs) | `pre_prompt` before first render; `pre_input` after display before key dispatch; edits redisplay, prompt replacement alone waits. |
 | `rl_possible_completions` | `StartupEditor::list_completions` (also `EventEditor`) requests `PossibleCompletions` with empty key, no picker insertion. | [hook listing](readline/tests/command_keys.rs) | Startup, pre-input, idle listing; threshold prompting, custom display without query. |
 | `rl_prompt`, `rl_set_prompt` | `Prompt` supplies prompt; `ReadLineSession::set_prompt` and `HookAccess::set_prompt` replace/redraw without editing state. GNU probe pins replacement; SGR `shared-prefix`/point-2 cases confirm visibility only. | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) | Active session `set_prompt`; `HookAccess::set_prompt` in `pre_prompt` or deferred in `pre_input`; in-read hooks redisplay on return, completion hooks defer, command hooks redraw. |
 | `rl_already_prompted` | Rust-only `ReadOptions::already_prompted` with `Editor::read_line_with`, `Editor::start_read_line_with`, `SuspendedReadLine::start_nested_read_line_with`; host renders `Prompt` first; no global flag. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) | Read-start only; cannot change after initial render. |
@@ -155,7 +155,7 @@ history indices and redraws before returning. See
 | `rl_read_init_file`, `rl_parse_and_bind`, `rl_re_read_init_file` | `Editor::load_inputrc_file`, `Editor::load_inputrc_str`, `Editor::reload_inputrc`, `BindApi::apply_line`; parsing diagnoses unknown names/invalid values. | [bind](readline/tests/bind.rs), [inputrc oracle](readline/tests/oracle/inputrc.rs) | Editor-owned, no global parser; hooks use `HookAccess::load_inputrc_file`/`load_inputrc_str`/`apply_line`; `Editor::reload_inputrc`; no hook `reload_inputrc`. |
 | `rl_set_keymap` | `Editor::select_keymap` and shared `HookAccess::select_keymap` choose map; Emacs selection persists, vi starts in insertion map. Keymap-targeted binding (`Editor::bind_api_for_keymap`, `HookAccess::bind_api_for_keymap`, `BindApi`) never changes dispatch. | [custom keymaps](readline/tests/custom_keymaps.rs), [hooks](readline/tests/hooks.rs) | Startup (first key), idle (next), command dispatch (later keys), hosts via `ReadLineSession::with_configuration`; input hooks before batch; timeout before `KeySequence`/`ReadDeadline`; other in-read hooks later keys. |
 | `rl_variable_bind`, `rl_variable_value` | `Variables`, `Editor::variables_mut`; `BindApi`/inputrc apply settings and diagnose invalid; `enable-meta-key` forwards to `Terminal::set_meta_key_enabled` (built-in emits no mode sequence). | [variables](readline/tests/variables.rs), [bind](readline/tests/bind.rs), [guarded bind oracle](readline/tests/bind_golden.rs) | Hooks share `HookAccess::bind_api` and `variables`/`variables_mut`; hosts via `ReadLineSession::with_configuration`. |
-| `rl_erase_empty_line` | Per-editor `erase-empty-line` defaults `off`, not inputrc; affects only normal empty-line `accept-line`, clearing visible display without changing bytes/history. | [session](readline/tests/session.rs) | Set via `HookAccess::bind_api`; read on `accept-line`; hosts via `ReadLineSession::with_configuration`. |
+| `rl_erase_empty_line` | Per-editor `erase-empty-line` defaults `off`, not inputrc; affects only normal empty-line `accept-line`, clearing visible display without changing bytes/history. | [session](readline/tests/session.rs) | Set during a read via `HookAccess::variables_mut().insert("erase-empty-line", "on")` (not an inputrc variable); read on `accept-line`; hosts via `ReadLineSession::with_configuration`. |
 | `rl_callback_handler_install`, `rl_callback_read_char`, `rl_callback_handler_remove`, `rl_callback_sigcleanup` | `ReadLineSession` host-fed `feed`/`poll` and editor-owned cleanup; no C callback handler/cleanup. | [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs), [host-driven session](README.md#host-driven-line-sessions) | Event-loop alternative; not reentrant for blocking-read hooks. |
 | `rl_filename_completion_desired`, `rl_filename_quoting_desired`, `rl_full_quoting_desired` | `CompletionOptions::filenames`, `noquote`, `fullquote`; `fullquote` forces filename-style quoting and applies `Hooks::filename_quote_characters` to non-filename candidates. GNU resets globals per attempt; Sushline scopes one `CompletionResponse`. | [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs) | `fullquote` overrides `noquote`; `filenames` + `noquote` disables default filename quoting. |
 | `rl_filename_quoting_function`, `rl_filename_dequoting_function`, `rl_filename_quote_characters` | `Hooks::quote_completion` spelling (candidate, delimiter, type, `quote_filename`, match flag); `filename_quote_characters` escapes; `dequote_completion_word` semantic bytes (`Application` once per new request, reuse if equal, else `Filename`). | [completion](readline/tests/completion.rs), [hooks](readline/tests/hooks.rs) | At insertion; explicit edit cancels and stops generation/export incl `plusdirs`; menu/dynamic-history skip dequote. |
@@ -598,13 +598,16 @@ bypass them, built-in fallback uses them:
 - `Hooks::rewrite_filename_lookup_word` gets the platform-dequoted word or `Hooks::dequote_completion_word`
 bytes, selected delimiter (`None` unquoted), and `&mut HookEditor`; after `glob_expand` declines a
 non-pattern it gets the original word with no delimiter or filename-scope dequoter. Return changes lookup
-only. - `Hooks::rewrite_filename_directory` gets the directory after lookup-word rewriting, tilde handling,
-and splitting; lookup-only counterpart to `rl_directory_rewrite_hook`. -
-`Hooks::rewrite_filename_display_directory` gets the dequoted display prefix after tilde/splitting; returned
+only.
+- `Hooks::rewrite_filename_directory` gets the directory after lookup-word rewriting, tilde handling,
+and splitting; lookup-only counterpart to `rl_directory_rewrite_hook`.
+- `Hooks::rewrite_filename_display_directory` gets the dequoted display prefix after tilde/splitting; returned
 prefix is verbatim (including separators) for replacement/export, keeping labels/kinds even for missing paths;
 stat-path sees that spelling and overrides classification only. Covers GNU `rl_directory_completion_hook`
-display role, not lookup. - `Hooks::rewrite_filename_prefix` gets the resulting basename prefix; narrow
-counterpart to `rl_completion_rewrite_hook`. - `Hooks::rewrite_filename_entry` gets raw basenames (including
+display role, not lookup.
+- `Hooks::rewrite_filename_prefix` gets the resulting basename prefix; narrow
+counterpart to `rl_completion_rewrite_hook`.
+- `Hooks::rewrite_filename_entry` gets raw basenames (including
 `.`/`..`) before hidden filtering/prefix matching; returned spelling drives comparison, display, export,
 insertion. Rewritten basenames classify from visible spelling by default for directory insertion, listing
 slashes, and `visible-stats`; unrewritten keep cached kind; `rewrite_filename_stat_path` overrides either.
@@ -776,8 +779,8 @@ exposes.
 
 - [Readline PTY oracle modules](readline/tests/oracle/) contain paired runtime comparisons for editing,
 inputrc, completion, history, and display. They are not standalone-library measurements; if the host's linked
-Readline release cannot be identified, its results are not evidence for a specific release. -
-[Readline tests](readline/tests/) and [History tests](history/tests/) include Rust-side regressions; History
+Readline release cannot be identified, its results are not evidence for a specific release.
+- [Readline tests](readline/tests/) and [History tests](history/tests/) include Rust-side regressions; History
 tests also check selected behavior against expected results measured directly from GNU.
 [Direct probe scripts and expectations](.github/scripts/) hold additional bounded upstream comparisons.
 Rust-only assertions establish Sushline behavior, not a GNU match.

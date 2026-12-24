@@ -1,8 +1,8 @@
 use readline::{
-    CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, Config, Editor,
-    History, HistoryBackend, HistoryExpansion, HistoryExpansionContext, HookAccess, HookEditor,
-    Hooks, Prompt, PromptEscapes, ReadlineResult, SigintPolicy, Terminal, TerminalIo,
-    expand_history_with_status_with_state,
+    CompletionCandidate, CompletionOptions, CompletionRequest, CompletionResponse, Config,
+    DisplayStream, Editor, History, HistoryBackend, HistoryExpansion, HistoryExpansionContext,
+    HookAccess, HookEditor, Hooks, Prompt, PromptEscapes, ReadlineResult, SigintPolicy, Terminal,
+    TerminalIo, expand_history_with_status_with_state,
 };
 use std::cell::LazyCell;
 use std::ffi::OsString;
@@ -508,6 +508,9 @@ fn main() -> ExitCode {
 
     let mut hooks = HarnessApplication;
     let mut terminal = Terminal::new();
+    if std::env::var("SUSHLINE_DISPLAY_STREAM").as_deref() == Ok("stderr") {
+        terminal.set_display_stream(DisplayStream::Stderr);
+    }
     if std::env::var("SUSHLINE_RERAISE_SIGINT_DEFAULT").as_deref() == Ok("false") {
         terminal.set_reraise_sigint_default(false);
     }

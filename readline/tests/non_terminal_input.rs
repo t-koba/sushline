@@ -66,4 +66,91 @@ mod unix {
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(String::from_utf8_lossy(&output.stdout), "SUSHLINE_EOF\n");
     }
+
+    #[test]
+    fn pty_input_can_display_on_stderr_without_polluting_stdout() {
+        use std::fs::File;
+        use std::io::{self, Read};
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::time::{Duration, Instant};
+
+        fn read_until(master: &mut File, expected: &[u8]) -> io::Result<Vec<u8>> {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut bytes = Vec::new();
+            while !bytes.windows(expected.len()).any(|part| part == expected) {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let millis = remaining.as_millis().min(i32::MAX as u128) as i32;
+                let mut descriptor = libc::pollfd {
+                    fd: master.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let ready = unsafe { libc::poll(&mut descriptor, 1, millis) };
+                if ready <= 0 {
+                    return Err(if ready == 0 {
+                        io::Error::new(io::ErrorKind::TimedOut, "prompt was not displayed")
+                    } else {
+                        io::Error::last_os_error()
+                    });
+                }
+                let mut chunk = [0; 1024];
+                let read = master.read(&mut chunk)?;
+                if read == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "PTY closed before the prompt was displayed",
+                    ));
+                }
+                bytes.extend_from_slice(&chunk[..read]);
+            }
+            Ok(bytes)
+        }
+
+        let mut master = -1;
+        let mut slave = -1;
+        let size = libc::winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        assert_eq!(
+            unsafe {
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    &size,
+                )
+            },
+            0,
+            "open PTY for split-stream display test"
+        );
+        let mut master = unsafe { File::from_raw_fd(master) };
+        let slave = unsafe { File::from_raw_fd(slave) };
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sushline-harness"))
+            .env("INPUTRC", "/nonexistent/inputrc")
+            .env("SUSHLINE_PROMPT", "prompt> ")
+            .env("SUSHLINE_READS", "1")
+            .env("SUSHLINE_DISPLAY_STREAM", "stderr")
+            .stdin(Stdio::from(slave.try_clone().expect("clone PTY slave")))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(slave))
+            .spawn()
+            .expect("run harness with split display stream");
+        let display = match read_until(&mut master, b"prompt> ") {
+            Ok(display) => display,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("built-in display did not reach stderr's PTY: {error}");
+            }
+        };
+        assert!(display.windows(8).any(|part| part == b"prompt> "));
+        master.write_all(b"answer\r").expect("send line to PTY");
+        let output = child.wait_with_output().expect("collect harness output");
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"SUSHLINE_ACCEPTED:answer\n");
+    }
 }

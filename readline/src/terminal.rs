@@ -7,11 +7,12 @@
 //!
 //! The built-in backend supports Unix terminals and modern Windows consoles
 //! with VT output. Windows uses native Unicode key records (Ctrl-C is input,
-//! not a POSIX signal), and requires console stdin/stdout rather than pipes.
-//! On Unix, a non-terminal standard input (a pipe or a regular file) is read
-//! without raw mode or signal handlers, and display output is discarded when
-//! neither standard input nor standard output is a terminal. Other targets
-//! return `Unsupported` for live terminal operations.
+//! not a POSIX signal), and requires console stdin plus the selected display
+//! stream rather than pipes. On Unix, a non-terminal standard input (a pipe or
+//! a regular file) is read without raw mode or signal handlers, and display
+//! output is discarded when neither standard input nor the selected display
+//! stream is a terminal. Other targets return `Unsupported` for live terminal
+//! operations.
 
 #[cfg(not(windows))]
 use std::io::IsTerminal;
@@ -45,6 +46,29 @@ pub struct TerminalSize {
     pub columns: u16,
     /// Number of character-cell rows reported by the backend.
     pub rows: u16,
+}
+
+/// Standard stream used for the built-in terminal's display output.
+///
+/// The display stream receives prompts, redisplay, and terminal control bytes.
+/// Diagnostic messages continue to use standard error. [`Terminal::new`]
+/// defaults to [`Self::Stdout`]; choose [`Self::Stderr`] to keep interactive
+/// display output separate from command data written to standard output.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayStream {
+    /// Write display output to standard output (the default).
+    #[default]
+    Stdout,
+    /// Write display output to standard error.
+    Stderr,
+}
+
+#[cfg(not(windows))]
+fn display_stream_is_terminal(stream: DisplayStream) -> bool {
+    match stream {
+        DisplayStream::Stdout => io::stdout().is_terminal(),
+        DisplayStream::Stderr => io::stderr().is_terminal(),
+    }
 }
 
 /// An input or terminal-state event reported by a [`TerminalIo`] backend.
@@ -236,9 +260,9 @@ pub trait TerminalIo {
     /// Writes bytes to the terminal.
     /// The built-in Windows console substitutes one U+FFFD cell per invalid
     /// UTF-8 byte instead of failing the write. The built-in Unix terminal
-    /// discards display bytes when neither standard input nor standard output
-    /// is a terminal, since there is no screen to render them on; diagnostics
-    /// keep their own sink.
+    /// discards display bytes when neither standard input nor the selected
+    /// display stream is a terminal, since there is no screen to render them
+    /// on; diagnostics keep their own sink.
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()>;
     /// Flushes pending terminal output.
     fn flush(&mut self) -> io::Result<()>;
@@ -301,15 +325,16 @@ pub trait TerminalIo {
     }
 }
 
-/// Built-in stdin/stdout terminal backend.
+/// Built-in stdin terminal backend with selectable display output.
 ///
 /// Only one built-in `Terminal` may hold raw mode at a time because console
 /// modes (and Unix signal dispositions) are shared; a second active entry returns
-/// `WouldBlock`. On Unix, whether standard input and output are terminals is
-/// sampled when the backend is created: a non-terminal input is read without
-/// raw mode, and display output is discarded only when neither stream is a
-/// terminal.
+/// `WouldBlock`. On Unix, input terminal state is sampled at construction and
+/// the selected display stream is sampled when created or changed: non-terminal
+/// input is read without raw mode, and display output is discarded only when
+/// neither input nor that stream is a terminal.
 pub struct Terminal {
+    display_stream: DisplayStream,
     #[cfg(not(windows))]
     stdout: Stdout,
     #[cfg(windows)]
@@ -321,8 +346,8 @@ pub struct Terminal {
     /// mode; its bytes are still processed by the editor.
     #[cfg(unix)]
     input_is_terminal: bool,
-    /// Whether display output has no terminal to appear on, sampled at
-    /// construction: neither standard input nor standard output is a terminal.
+    /// Whether display output has no terminal to appear on: neither standard
+    /// input nor the selected display stream is a terminal.
     #[cfg(not(windows))]
     suppress_display: bool,
     #[cfg(unix)]
@@ -353,9 +378,11 @@ pub struct Terminal {
 impl Terminal {
     /// On Unix, creates a built-in terminal with both signal-catching groups
     /// and fatal SIGINT redelivery to a saved `SIG_DFL` disposition enabled.
-    /// See [`Self::set_reraise_sigint_default`] for the nonfatal opt-out.
+    /// The display stream defaults to standard output. See
+    /// [`Self::set_reraise_sigint_default`] for the nonfatal opt-out.
     pub fn new() -> Self {
         Self {
+            display_stream: DisplayStream::Stdout,
             #[cfg(not(windows))]
             stdout: io::stdout(),
             #[cfg(windows)]
@@ -364,7 +391,8 @@ impl Terminal {
             #[cfg(unix)]
             input_is_terminal: io::stdin().is_terminal(),
             #[cfg(not(windows))]
-            suppress_display: !(io::stdin().is_terminal() || io::stdout().is_terminal()),
+            suppress_display: !(io::stdin().is_terminal()
+                || display_stream_is_terminal(DisplayStream::Stdout)),
             #[cfg(unix)]
             catch_signals: true,
             #[cfg(unix)]
@@ -383,6 +411,25 @@ impl Terminal {
             caught_sigint: false,
             #[cfg(unix)]
             caller_sigint_handler: false,
+        }
+    }
+
+    /// Selects the standard stream used for prompts and terminal display.
+    ///
+    /// The default is [`DisplayStream::Stdout`]. Choose
+    /// [`DisplayStream::Stderr`] when command output on standard output must
+    /// stay free of prompts and terminal-control bytes. Diagnostics continue
+    /// to use standard error. Configure this before raw-mode entry; on Windows
+    /// the selected stream must refer to a console.
+    pub fn set_display_stream(&mut self, stream: DisplayStream) {
+        self.display_stream = stream;
+        #[cfg(not(windows))]
+        {
+            #[cfg(unix)]
+            let input_is_terminal = self.input_is_terminal;
+            #[cfg(not(unix))]
+            let input_is_terminal = io::stdin().is_terminal();
+            self.suppress_display = !(input_is_terminal || display_stream_is_terminal(stream));
         }
     }
 
@@ -528,7 +575,7 @@ impl TerminalIo for Terminal {
     fn enter_raw_mode(&mut self) -> io::Result<()> {
         if self.raw {
             #[cfg(windows)]
-            return self.console.enter();
+            return self.console.enter(self.display_stream);
             #[cfg(not(windows))]
             return Ok(());
         }
@@ -569,7 +616,7 @@ impl TerminalIo for Terminal {
         }
         #[cfg(windows)]
         {
-            let result = self.console.enter();
+            let result = self.console.enter(self.display_stream);
             self.raw = self.console.active();
             result
         }
@@ -629,7 +676,7 @@ impl TerminalIo for Terminal {
             if !self.pending.is_empty() {
                 return Ok(TerminalEvent::Bytes(std::mem::take(&mut self.pending)));
             }
-            let event = read_raw_event(timeout, &mut self.pending)?;
+            let event = read_raw_event(timeout, &mut self.pending, self.display_stream)?;
             if event == TerminalEvent::Signal(libc::SIGINT) {
                 self.caught_sigint = true;
             }
@@ -638,7 +685,7 @@ impl TerminalIo for Terminal {
 
         #[cfg(windows)]
         {
-            self.console.read_event(timeout)
+            self.console.read_event(timeout, self.display_stream)
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -672,15 +719,19 @@ impl TerminalIo for Terminal {
 
     fn diagnostics_use_terminal(&self) -> bool {
         // The built-in terminal writes diagnostics to standard error, so
-        // they land on the terminal's screen only when standard error and
-        // standard output are the same device.
+        // they share its screen exactly when the selected display stream is
+        // the same device.
         #[cfg(unix)]
         {
-            same_device(libc::STDOUT_FILENO, libc::STDERR_FILENO)
+            let display_fd = match self.display_stream {
+                DisplayStream::Stdout => libc::STDOUT_FILENO,
+                DisplayStream::Stderr => libc::STDERR_FILENO,
+            };
+            same_device(display_fd, libc::STDERR_FILENO)
         }
         #[cfg(windows)]
         {
-            windows::diagnostics_use_terminal()
+            windows::diagnostics_use_terminal(self.display_stream)
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -691,18 +742,20 @@ impl TerminalIo for Terminal {
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         #[cfg(windows)]
         {
-            self.console.write(bytes)
+            self.console.write(self.display_stream, bytes)
         }
         #[cfg(not(windows))]
         {
-            // With no terminal on either side there is no screen for
-            // display output, so keep a piped byte stream clean. Diagnostics
-            // use their own sink, and a terminal on either side keeps
-            // GNU-compatible output.
+            // With no terminal on input or the selected display stream there
+            // is no screen for display output, so keep a piped byte stream
+            // clean. Diagnostics use their own sink.
             if self.suppress_display {
                 return Ok(());
             }
-            self.stdout.write_all(bytes)
+            match self.display_stream {
+                DisplayStream::Stdout => self.stdout.write_all(bytes),
+                DisplayStream::Stderr => io::stderr().lock().write_all(bytes),
+            }
         }
     }
 
@@ -710,19 +763,22 @@ impl TerminalIo for Terminal {
         #[cfg(windows)]
         {
             // WriteConsoleW is synchronous; validate the sink, with no buffer to drain.
-            self.console.write(&[])
+            self.console.write(self.display_stream, &[])
         }
         #[cfg(not(windows))]
-        self.stdout.flush()
+        match self.display_stream {
+            DisplayStream::Stdout => self.stdout.flush(),
+            DisplayStream::Stderr => io::stderr().flush(),
+        }
     }
 
     fn size(&self) -> io::Result<TerminalSize> {
         #[cfg(windows)]
         {
-            self.console.size()
+            self.console.size(self.display_stream)
         }
         #[cfg(not(windows))]
-        query_terminal_size()
+        query_terminal_size(self.display_stream)
     }
 
     fn clear_after_cursor(&mut self) -> io::Result<()> {
@@ -1238,7 +1294,11 @@ fn poll_for_input(
 /// GNU Readline, which reads one character at a time and sees the signal
 /// first. The data waits in `pending` for the next read.
 #[cfg(unix)]
-fn read_raw_event(timeout: Option<Duration>, pending: &mut Vec<u8>) -> io::Result<TerminalEvent> {
+fn read_raw_event(
+    timeout: Option<Duration>,
+    pending: &mut Vec<u8>,
+    display_stream: DisplayStream,
+) -> io::Result<TerminalEvent> {
     let started = Instant::now();
     // poll ignores negative descriptors when signal catching was never enabled.
     let mut fds = [
@@ -1265,7 +1325,7 @@ fn read_raw_event(timeout: Option<Duration>, pending: &mut Vec<u8>) -> io::Resul
         || {
             drain_signal_wake();
             if SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
-                return current_resize_event().map(Some);
+                return current_resize_event(display_stream).map(Some);
             }
             Ok(pending_signal_event())
         },
@@ -1278,7 +1338,7 @@ fn read_raw_event(timeout: Option<Duration>, pending: &mut Vec<u8>) -> io::Resul
             {
                 return Ok(event);
             }
-            return read_error_event(err);
+            return read_error_event(err, display_stream);
         }
     }
     let mut buf = Vec::new();
@@ -1301,7 +1361,7 @@ fn read_raw_event(timeout: Option<Duration>, pending: &mut Vec<u8>) -> io::Resul
                 return Ok(event);
             }
             if buf.is_empty() {
-                return read_error_event(err);
+                return read_error_event(err, display_stream);
             }
             // The interruption ended the batch; the data is delivered and
             // the next read reports the interruption.
@@ -1350,12 +1410,12 @@ fn stdin_holds_input() -> bool {
 }
 
 #[cfg(unix)]
-fn read_error_event(err: io::Error) -> io::Result<TerminalEvent> {
+fn read_error_event(err: io::Error, display_stream: DisplayStream) -> io::Result<TerminalEvent> {
     if err.kind() != io::ErrorKind::Interrupted {
         return Err(err);
     }
     if SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
-        return current_resize_event();
+        return current_resize_event(display_stream);
     }
     if let Some(event) = pending_signal_event() {
         return Ok(event);
@@ -1375,17 +1435,20 @@ fn pending_signal_event() -> Option<TerminalEvent> {
 }
 
 #[cfg(unix)]
-fn current_resize_event() -> io::Result<TerminalEvent> {
-    query_terminal_size().map(|size| TerminalEvent::SignalResize {
+fn current_resize_event(display_stream: DisplayStream) -> io::Result<TerminalEvent> {
+    query_terminal_size(display_stream).map(|size| TerminalEvent::SignalResize {
         signal: libc::SIGWINCH,
         size,
     })
 }
 
 #[cfg(unix)]
-fn query_terminal_size() -> io::Result<TerminalSize> {
-    let stdout = io::stdout();
-    if let Ok(size) = query_terminal_size_fd(stdout.as_raw_fd()) {
+fn query_terminal_size(display_stream: DisplayStream) -> io::Result<TerminalSize> {
+    let display_fd = match display_stream {
+        DisplayStream::Stdout => libc::STDOUT_FILENO,
+        DisplayStream::Stderr => libc::STDERR_FILENO,
+    };
+    if let Ok(size) = query_terminal_size_fd(display_fd) {
         return Ok(size);
     }
     let stdin = io::stdin();
@@ -1411,7 +1474,7 @@ fn query_terminal_size_fd(fd: std::os::fd::RawFd) -> io::Result<TerminalSize> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn query_terminal_size() -> io::Result<TerminalSize> {
+fn query_terminal_size(_display_stream: DisplayStream) -> io::Result<TerminalSize> {
     // Err.
     Err(unsupported_terminal_io())
 }
@@ -1437,8 +1500,8 @@ fn push_tty_binding(
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        SIGWINCH_RECEIVED, TerminalEvent, TerminalSize, poll_for_input, poll_timeout_millis,
-        prepare_readline_termios, read_error_event,
+        DisplayStream, SIGWINCH_RECEIVED, TerminalEvent, TerminalSize, poll_for_input,
+        poll_timeout_millis, prepare_readline_termios, read_error_event,
     };
     use std::time::Duration;
 
@@ -1498,7 +1561,11 @@ mod tests {
         }
         SIGWINCH_RECEIVED.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
-            read_error_event(std::io::Error::from_raw_os_error(libc::EINTR)).unwrap(),
+            read_error_event(
+                std::io::Error::from_raw_os_error(libc::EINTR),
+                DisplayStream::Stdout
+            )
+            .unwrap(),
             TerminalEvent::SignalResize {
                 signal: libc::SIGWINCH,
                 size: TerminalSize {
@@ -1508,7 +1575,11 @@ mod tests {
             }
         );
         assert_eq!(
-            read_error_event(std::io::Error::from_raw_os_error(libc::EINTR)).unwrap(),
+            read_error_event(
+                std::io::Error::from_raw_os_error(libc::EINTR),
+                DisplayStream::Stdout
+            )
+            .unwrap(),
             TerminalEvent::Wakeup,
             "the pending resize is consumed once"
         );
@@ -1566,13 +1637,20 @@ mod tests {
         // Without a pending caught event, syscall EINTR yields an early wake;
         // the isolated child probe above covers pending SIGWINCH.
         assert_eq!(
-            read_error_event(std::io::Error::from_raw_os_error(libc::EINTR)).unwrap(),
+            read_error_event(
+                std::io::Error::from_raw_os_error(libc::EINTR),
+                DisplayStream::Stdout
+            )
+            .unwrap(),
             TerminalEvent::Wakeup
         );
         assert_eq!(
-            read_error_event(std::io::Error::from_raw_os_error(libc::EIO))
-                .unwrap_err()
-                .raw_os_error(),
+            read_error_event(
+                std::io::Error::from_raw_os_error(libc::EIO),
+                DisplayStream::Stdout
+            )
+            .unwrap_err()
+            .raw_os_error(),
             Some(libc::EIO),
             "other I/O errors must not become timeouts"
         );

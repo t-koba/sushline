@@ -1,6 +1,6 @@
 //! Native console records in, UTF-16 console writes out; no code-page changes.
 //! The byte output boundary accepts UTF-8, rejecting invalid bytes explicitly.
-use super::{TerminalEvent, TerminalSize};
+use super::{DisplayStream, TerminalEvent, TerminalSize};
 use std::io;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +65,13 @@ pub(super) fn stderr() -> HANDLE {
     unsafe { GetStdHandle(STD_ERROR_HANDLE) }
 }
 
+fn output_handle(stream: DisplayStream) -> STD_HANDLE {
+    match stream {
+        DisplayStream::Stdout => STD_OUTPUT_HANDLE,
+        DisplayStream::Stderr => STD_ERROR_HANDLE,
+    }
+}
+
 pub(super) fn is_console(handle: HANDLE) -> bool {
     let mut mode = 0;
     // GetConsoleMode also rejects null, invalid and redirected handles.
@@ -98,7 +105,7 @@ impl Console {
         self.saved.is_some()
     }
 
-    pub(super) fn enter(&mut self) -> io::Result<()> {
+    pub(super) fn enter(&mut self, display_stream: DisplayStream) -> io::Result<()> {
         if self.active() {
             return if self.ready {
                 Ok(())
@@ -120,7 +127,7 @@ impl Console {
         }
         let capture = || {
             let (input, input_mode) = snapshot(STD_INPUT_HANDLE)?;
-            let (output, output_mode) = snapshot(STD_OUTPUT_HANDLE)?;
+            let (output, output_mode) = snapshot(output_handle(display_stream))?;
             Ok(Session {
                 input,
                 output,
@@ -180,20 +187,20 @@ impl Console {
         Ok(())
     }
 
-    fn output(&self) -> HANDLE {
+    fn output(&self, display_stream: DisplayStream) -> HANDLE {
         self.saved.as_ref().map_or_else(
-            || unsafe { GetStdHandle(STD_OUTPUT_HANDLE) },
+            || unsafe { GetStdHandle(output_handle(display_stream)) },
             |s| s.output.as_raw_handle(),
         )
     }
 
-    pub(super) fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        write(self.output(), bytes)
+    pub(super) fn write(&self, display_stream: DisplayStream, bytes: &[u8]) -> io::Result<()> {
+        write(self.output(display_stream), bytes)
     }
 
-    pub(super) fn size(&self) -> io::Result<TerminalSize> {
+    pub(super) fn size(&self, display_stream: DisplayStream) -> io::Result<TerminalSize> {
         let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
-        if unsafe { GetConsoleScreenBufferInfo(self.output(), &mut info) } == 0 {
+        if unsafe { GetConsoleScreenBufferInfo(self.output(display_stream), &mut info) } == 0 {
             return Err(unsupported());
         }
         // The viewport, not the scrollback buffer, is the editor's screen.
@@ -203,7 +210,11 @@ impl Console {
         })
     }
 
-    pub(super) fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent> {
+    pub(super) fn read_event(
+        &mut self,
+        timeout: Option<Duration>,
+        display_stream: DisplayStream,
+    ) -> io::Result<TerminalEvent> {
         if !self.ready {
             return Err(unsupported());
         }
@@ -235,7 +246,9 @@ impl Console {
                         return Ok(TerminalEvent::Bytes(bytes));
                     }
                 }
-                WINDOW_BUFFER_SIZE_EVENT_TYPE => return self.size().map(TerminalEvent::Resize),
+                WINDOW_BUFFER_SIZE_EVENT_TYPE => {
+                    return self.size(display_stream).map(TerminalEvent::Resize);
+                }
                 _ => {} // Key-up, mouse, menu and focus records are not editor input.
             }
             if timeout.is_some_and(|d| start.elapsed() >= d) {
@@ -380,8 +393,8 @@ pub(super) fn write(handle: HANDLE, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn diagnostics_use_terminal() -> bool {
-    let output = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+pub(super) fn diagnostics_use_terminal(display_stream: DisplayStream) -> bool {
+    let output = unsafe { GetStdHandle(output_handle(display_stream)) };
     let error = stderr();
     is_console(output)
         && is_console(error)

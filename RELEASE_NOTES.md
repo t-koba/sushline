@@ -8,6 +8,8 @@
   requested meta-key, keypad, and bracketed-paste modes.
 - `vi-unix-word-rubout` now removes the word and its separating boundary
   together.
+- The built-in terminal can send prompts and redisplay to stderr, keeping
+  redirected command output on stdout free of interactive display bytes.
 
 ## History
 

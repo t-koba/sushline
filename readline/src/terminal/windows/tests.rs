@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Terminal, TerminalIo};
+use crate::{DisplayStream, Terminal, TerminalIo};
 use std::fs::{File, OpenOptions};
 
 fn key(unit: u16, code: u16, flags: u32, repeat: u16) -> KEY_EVENT_RECORD {
@@ -236,6 +236,24 @@ fn viewport_size(window: SMALL_RECT) -> TerminalSize {
         columns: (window.Right - window.Left + 1) as u16,
         rows: (window.Bottom - window.Top + 1) as u16,
     }
+}
+
+#[test]
+fn stderr_display_does_not_require_stdout_console() {
+    let console = TestConsole::new();
+    assert_ne!(unsafe { SetStdHandle(STD_OUTPUT_HANDLE, 0 as HANDLE) }, 0);
+    let mut terminal = Terminal::new();
+    terminal.set_display_stream(DisplayStream::Stderr);
+    terminal.enter_raw_mode().unwrap();
+    assert_eq!(
+        terminal.size().unwrap(),
+        viewport_size(console.info().srWindow)
+    );
+    terminal.write("\x1b[Hx").unwrap();
+    terminal.flush().unwrap();
+    assert_eq!(console.cell(0, 0), u16::from(b'x'));
+    assert!(terminal.diagnostics_use_terminal());
+    terminal.restore_mode().unwrap();
 }
 
 #[test]

@@ -54,5 +54,7 @@ pub use keymap::{EditCommand, KeyBinding, KeyMapError, KeyMapName, KeySequence};
 pub use prompt::{Prompt, PromptEscapes, SavedPrompt};
 pub use redisplay::{RedisplayContext, RedisplayFrame, RedisplayIo};
 pub use state::{ReadLimit, ReadOptions, UndoRecord};
-pub use terminal::{SigintPolicy, Terminal, TerminalEvent, TerminalIo, TerminalSize};
+pub use terminal::{
+    DisplayStream, SigintPolicy, Terminal, TerminalEvent, TerminalIo, TerminalSize,
+};
 pub use variables::Variables;

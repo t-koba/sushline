@@ -40,6 +40,18 @@ let mut editor = Editor::new(
 let _ = editor.read_line(Prompt::new("> "), &mut ());
 ```
 
+The built-in display stream defaults to standard output. For an interactive
+shell that redirects command output, select standard error before creating the
+editor so prompts and terminal controls stay out of the command-data stream:
+
+```rust,no_run
+use sushline::readline::{Config, DisplayStream, Editor, History, Terminal};
+
+let mut terminal = Terminal::new();
+terminal.set_display_stream(DisplayStream::Stderr);
+let mut editor = Editor::new(Config::default(), terminal, History::new());
+```
+
 This example uses the facade crate. When depending on the individual crates,
 use `readline::` for `sushline-readline` and `history::` for
 `sushline-history`.

@@ -143,7 +143,7 @@ history indices and redraws before returning. See
 
 | GNU application need | Rust outcome | Public evidence | Callability during a read, scope and precedence |
 | --- | --- | --- | --- |
-| `readline`, `rl_instream`, `rl_outstream`, `rl_getc_function` | `Editor::read_line` uses per-editor `TerminalIo`; host sessions receive events; no global `FILE *`. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) | Blocking reads own stream I/O; hooks cannot touch streams or re-enter; hosts use `feed`/`poll`. |
+| `readline`, `rl_instream`, `rl_outstream`, `rl_getc_function` | `Editor::read_line` uses per-editor `TerminalIo`; `Terminal::set_display_stream` selects standard output or error for built-in display (stdout by default); host sessions receive events; no global `FILE *`. | [sessions](readline/tests/session.rs), [split-stream display](readline/tests/non_terminal_input.rs), [host-driven session](README.md#host-driven-line-sessions) | Configure the built-in stream before raw-mode entry; blocking reads own stream I/O; hooks cannot touch streams or re-enter; hosts use `feed`/`poll`. |
 | `rl_redisplay_function` | `Editor::set_redisplay_callback`/`clear_redisplay_callback` with `RedisplayContext`, `RedisplayIo`, `RedisplayFrame`; no global. GNU p6 probe observes line/point and accepts `abc`. | [display](readline/tests/display.rs) | Shared `HookAccess` setters; next redraw; hosts via `ReadLineSession::with_configuration`. |
 | `rl_readline_name` | `Config.application_name` selects application-conditioned inputrc stanzas; editor-owned. | [bind](readline/tests/bind.rs) | Shared `HookAccess::application_name`/`set_application_name`; affects later loads. |
 | `rl_startup_hook`, `rl_pre_input_hook` | Both receive `&mut StartupEditor` for input/edits, prompt, message, cutoff, bindings/variables, dispatch map. GNU probe pins prompt replacement; startup binds `x` to `rl_beg_of_line`, pre-input binds `01` (`Ctrl-A`) to a custom application command. | [hooks](readline/tests/hooks.rs) | `pre_prompt` before first render; `pre_input` after display before key dispatch; edits redisplay, prompt replacement alone waits. |
@@ -743,13 +743,14 @@ keys as literal text repeated by that count; Sushline composes them. GNU multipl
 on repeated `universal-argument` (`M-3 C-u C-u` counts twelve); Sushline leaves it unchanged.
 
 - **Embedding and terminal policy.** Outcomes and ownership boundaries are mapped in
-[Embedding API map](#embedding-api-map). On Unix the built-in terminal samples whether standard input/output
-are terminals when created. Non-terminal input skips raw mode/signal handlers; the editor still processes
-bytes as keys, preserving editing semantics. When neither stdin nor stdout is a terminal, display bytes are
-discarded rather than writing prompt/redraw/cursor sequences; diagnostics go to stderr. GNU writes prompt/echo
-through its terminal-limited display; Sushline keeps piped output clean. The
+[Embedding API map](#embedding-api-map). On Unix the built-in terminal samples whether standard input and
+its selected display stream are terminals when created or when the stream is changed. Non-terminal input
+skips raw mode/signal handlers; the editor still processes bytes as keys, preserving editing semantics. When
+neither stdin nor the selected display stream is a terminal, display bytes are discarded rather than writing
+prompt/redraw/cursor sequences; diagnostics go to stderr. The default display stream is stdout; selecting
+`DisplayStream::Stderr` keeps interactive display separate from command data written to stdout. The
 [non-terminal input test](readline/tests/non_terminal_input.rs) covers piped lines, editing keys, a final
-unterminated line, and EOF, not display bytes. On Unix a caught `SIGINT` is redelivered to the saved
+unterminated line, EOF, and split-stream PTY display. On Unix a caught `SIGINT` is redelivered to the saved
 disposition by default; an application can opt out for `SIG_DFL` as described in [README](README.md).
 
 - **Configuration and paths.** Recursive inputrc includes are bounded (default depth 32) with a diagnostic.

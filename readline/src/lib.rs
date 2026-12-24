@@ -36,9 +36,9 @@ pub use editor::{
 };
 pub use history::expansion::{
     HistoryChars, HistoryEvent, HistoryExpansion, HistoryExpansionError, HistoryExpansionPolicy,
-    HistoryExpansionState, expand_history, expand_history_with_state, expand_history_with_status,
-    expand_history_with_status_with_state, get_history_event, history_arg_extract,
-    history_tokenize,
+    HistoryExpansionState, HistoryWordIndex, expand_history, expand_history_with_state,
+    expand_history_with_status, expand_history_with_status_with_state, get_history_event,
+    history_arg_extract, history_tokenize,
 };
 pub use history::{
     History, HistoryBackend, HistoryCursorState, HistoryDirection, HistoryEntry, HistoryMultiline,

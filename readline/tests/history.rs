@@ -4,8 +4,8 @@ use common::MemoryTerminal;
 use readline::{
     Config, Editor, History, HistoryBackend, HistoryChars, HistoryCursorState, HistoryDirection,
     HistoryEntry, HistoryExpansion, HistoryExpansionContext, HistoryExpansionPolicy,
-    HistorySearchMatch, HistoryUndoEntry, HookEditor, Hooks, InputrcPath, Prompt, ReadlineResult,
-    TerminalEvent, get_history_event, history_arg_extract, history_tokenize,
+    HistorySearchMatch, HistoryUndoEntry, HistoryWordIndex, HookEditor, Hooks, InputrcPath, Prompt,
+    ReadlineResult, TerminalEvent, get_history_event, history_arg_extract, history_tokenize,
 };
 use std::task::Poll;
 
@@ -270,6 +270,15 @@ fn readline_reexports_history_helper_apis() {
     assert_eq!(
         history_arg_extract(1, 3, line, &policy),
         Some(b"one | sed".to_vec())
+    );
+    assert_eq!(
+        history_arg_extract(
+            HistoryWordIndex::Last,
+            HistoryWordIndex::Last,
+            line,
+            &policy
+        ),
+        Some(b"'s/o/O/'".to_vec())
     );
 
     let mut history = History::new();

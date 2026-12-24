@@ -1411,7 +1411,7 @@ fn history_tokenize_agrees_with_arg_extract_and_expansion() {
 }
 
 #[test]
-fn history_arg_extract_matches_gnu_ranges_and_last_sentinel() {
+fn history_arg_extract_keeps_numeric_indices_distinct_from_last() {
     let policy = HistoryExpansionPolicy::default();
     let line = b"echo alpha beta";
     assert_eq!(
@@ -1421,16 +1421,65 @@ fn history_arg_extract_matches_gnu_ranges_and_last_sentinel() {
     assert_eq!(history_arg_extract(1, 3, line, &policy), None);
     assert_eq!(history_arg_extract(2, 1, line, &policy), Some(Vec::new()));
     assert_eq!(
-        history_arg_extract(HISTORY_ARG_LAST, HISTORY_ARG_LAST, line, &policy),
+        history_arg_extract(
+            HistoryWordIndex::Last,
+            HistoryWordIndex::Last,
+            line,
+            &policy
+        ),
         Some(b"beta".to_vec())
     );
     assert_eq!(
-        history_arg_extract(1, HISTORY_ARG_LAST, line, &policy),
+        history_arg_extract(1, HistoryWordIndex::Last, line, &policy),
         Some(b"alpha beta".to_vec())
     );
 
     let mut history = History::new();
     history.push("echo alpha beta");
+    assert!(
+        expand_history(
+            b"!!:36",
+            &history,
+            HistoryChars::parse("!^#"),
+            &policy,
+            |_| false,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        expand_history(
+            b"!!:$",
+            &history,
+            HistoryChars::parse("!^#"),
+            &policy,
+            |_| false,
+        )
+        .unwrap(),
+        b"beta"
+    );
+
+    let long_line = format!(
+        "echo {}",
+        (1..=40)
+            .map(|index| format!("a{index}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    assert_eq!(
+        history_arg_extract(36, 36, long_line.as_bytes(), &policy),
+        Some(b"a36".to_vec())
+    );
+    assert_eq!(
+        history_arg_extract(
+            HistoryWordIndex::Last,
+            HistoryWordIndex::Last,
+            long_line.as_bytes(),
+            &policy
+        ),
+        Some(b"a40".to_vec())
+    );
+    history.clear();
+    history.push(&long_line);
     assert_eq!(
         expand_history(
             b"!!:36",
@@ -1440,7 +1489,18 @@ fn history_arg_extract_matches_gnu_ranges_and_last_sentinel() {
             |_| false,
         )
         .unwrap(),
-        b"beta"
+        b"a36"
+    );
+    assert_eq!(
+        expand_history(
+            b"!!:$",
+            &history,
+            HistoryChars::parse("!^#"),
+            &policy,
+            |_| false,
+        )
+        .unwrap(),
+        b"a40"
     );
 }
 
@@ -3001,6 +3061,17 @@ fn pinned_history_tokenize_and_arg_extract_match_measured_c_library() {
         assert!(arg_measured.contains_key(*label), "missing arg {label:?}");
     }
 
+    // GNU's C range API overloads 36 (`$`) as the last-word sentinel. Map
+    // that measured sentinel to the explicit Rust selector; numeric index 36
+    // is tested independently above because the C API cannot express it.
+    let rust_selector = |index| {
+        if index == b'$' as usize {
+            HistoryWordIndex::Last
+        } else {
+            HistoryWordIndex::Index(index)
+        }
+    };
+
     // The escaped extended-glob input stays byte-identical to the Rust
     // word-selection case: one literal backslash before `@`.
     assert_eq!(
@@ -3020,7 +3091,7 @@ fn pinned_history_tokenize_and_arg_extract_match_measured_c_library() {
         );
         if let Some((first, last, expected)) = arg_measured.get(*label) {
             assert_eq!(
-                history_arg_extract(*first, *last, input, &policy),
+                history_arg_extract(rust_selector(*first), rust_selector(*last), input, &policy,),
                 *expected,
                 "{label}: history_arg_extract({first}, {last}) differs from pinned measurement"
             );

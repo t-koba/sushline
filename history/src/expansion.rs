@@ -852,10 +852,7 @@ fn select_history_words(
                         String::from_utf8_lossy(spec).into_owned(),
                     )
                 })?;
-                // GNU also passes `$` through this numeric path as byte 36.
-                if idx == HISTORY_ARG_LAST {
-                    Ok(last)
-                } else if idx <= last {
+                if idx <= last {
                     Ok(idx)
                 } else {
                     Err(HistoryExpansionError::BadWordSpecifier(
@@ -1111,31 +1108,40 @@ pub fn history_tokenize(line: &[u8], policy: &HistoryExpansionPolicy) -> Vec<Vec
     command_words(line, policy)
 }
 
-/// The GNU History `$` word index used to select the final word.
-pub const HISTORY_ARG_LAST: usize = b'$' as usize;
+/// A numeric word position or an explicit selector for the final word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryWordIndex {
+    /// A zero-based numeric word index. Every integer, including 36, is numeric.
+    Index(usize),
+    /// The final word, selected separately from numeric indices.
+    Last,
+}
+
+impl From<usize> for HistoryWordIndex {
+    fn from(index: usize) -> Self {
+        Self::Index(index)
+    }
+}
 
 /// Extract an inclusive zero-based word range from a history line.
 ///
-/// The first word has index zero. [`HISTORY_ARG_LAST`] is a reserved sentinel
-/// for the final word, matching GNU History's `$` value (36), not an ordinary
-/// index. A reversed resolved range returns an empty vector; an out-of-range
-/// endpoint returns `None`.
+/// The first word has index zero. Use [`HistoryWordIndex::Last`] to select the
+/// final word; unlike GNU History's C API, numeric index 36 is not overloaded
+/// as a sentinel. A reversed resolved range returns an empty vector; an
+/// out-of-range endpoint returns `None`.
 pub fn history_arg_extract(
-    first: usize,
-    last: usize,
+    first: impl Into<HistoryWordIndex>,
+    last: impl Into<HistoryWordIndex>,
     line: &[u8],
     policy: &HistoryExpansionPolicy,
 ) -> Option<Vec<u8>> {
     let words = command_words(line, policy);
-    let resolve = |index| {
-        if index == HISTORY_ARG_LAST {
-            words.len().checked_sub(1)
-        } else {
-            (index < words.len()).then_some(index)
-        }
+    let resolve = |selector| match selector {
+        HistoryWordIndex::Index(index) => (index < words.len()).then_some(index),
+        HistoryWordIndex::Last => words.len().checked_sub(1),
     };
-    let first = resolve(first)?;
-    let last = resolve(last)?;
+    let first = resolve(first.into())?;
+    let last = resolve(last.into())?;
     if first > last {
         return Some(Vec::new());
     }

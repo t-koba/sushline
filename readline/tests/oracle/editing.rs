@@ -14709,9 +14709,12 @@ fn settled_failed_search_frame_ignores_a_post_enter_home_move() {
 fn bash_readline_and_sushline_keep_a_literal_tab_in_the_search_query() {
     require_oracle_host();
     let env = [("LC_ALL", "C.UTF-8")];
+    // This fixture measures search-query rendering and Enter bytes, not the
+    // terminal meta-key capability; keep that independent mode disabled.
+    let inputrc = "set enable-meta-key off\n";
     let fragment: &[u8] = b"failed reverse-i-search)`\t\x1b[C\x1b[C\x1b[C";
-    let (bash_output, bash_end) = run_bash_quoted_tab_search("", &env);
-    let (sushline_output, sushline_end) = run_sushline_quoted_tab_search("", &env);
+    let (bash_output, bash_end) = run_bash_quoted_tab_search(inputrc, &env);
+    let (sushline_output, sushline_end) = run_sushline_quoted_tab_search(inputrc, &env);
     for (editor, output, pre_enter_end, quote_column, cursor_column) in [
         ("Bash", bash_output, bash_end, 27, 35),
         ("Sushline", sushline_output, sushline_end, 35, 39),

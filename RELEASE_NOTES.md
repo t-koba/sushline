@@ -13,6 +13,8 @@
 
 ## History
 
+- `History::set_state` now returns no status flag: restoring its saved
+  cursor offset and stifling cap is infallible.
 - Stifling after entries exist resets GNU-style event numbering to the number
   of entries removed; additions under a zero-entry cap are discarded without
   advancing event numbers.

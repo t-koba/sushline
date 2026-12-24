@@ -966,7 +966,7 @@ fn supports_history_library_state_and_stifle_operations() {
     assert_eq!(h.len(), 2);
     assert_eq!(h.get(0).map(|entry| entry.line()), Some("two".into()));
     let state = h.state();
-    assert!(h.set_state(state.clone()));
+    h.set_state(state.clone());
     assert_eq!(h.state(), state);
     assert_eq!(h.unstifle(), Some(2));
     assert!(!h.is_stifled());
@@ -1257,7 +1257,7 @@ fn stifle_preserves_offsets_and_state_across_trimming_and_noop_caps() {
             );
             let state = h.state();
             assert!(h.set_pos(0));
-            assert!(h.set_state(state.clone()));
+            h.set_state(state.clone());
             assert_eq!(h.state(), state);
         }
     }
@@ -1374,7 +1374,7 @@ fn beyond_end_cursor_operations_are_safe_and_recoverable() {
         h.stifle(2);
         let mut state = h.state();
         state.offset = offset;
-        assert!(h.set_state(state.clone()));
+        h.set_state(state.clone());
         assert_eq!(h.current_index(), None);
         assert!(h.current_history().is_none());
         assert!(h.previous_history().is_none());
@@ -1413,7 +1413,7 @@ fn beyond_end_cursor_operations_are_safe_and_recoverable() {
         assert_eq!(h.where_history(), 0);
         assert_eq!(h.end_bytes(), Some(Vec::new()));
         assert_eq!(h.where_history(), h.len());
-        assert!(h.set_state(state));
+        h.set_state(state);
         assert_eq!(h.where_history(), offset);
         h.push("delta");
         assert_eq!(h.where_history(), offset);

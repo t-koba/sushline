@@ -722,11 +722,11 @@ impl History {
     ///
     /// The current entries and their allocation are kept; `state.length` and
     /// `state.size` do not replace or resize the list. A cap is restored only
-    /// when `state.stifled` is true and `state.max_entries` is `Some`.
-    pub fn set_state(&mut self, state: HistoryState) -> bool {
+    /// when `state.stifled` is true and `state.max_entries` is `Some`. This
+    /// operation is infallible and returns no status.
+    pub fn set_state(&mut self, state: HistoryState) {
         self.max_entries = state.max_entries.filter(|_| state.stifled);
         self.restore_offset(state.offset);
-        true
     }
 
     /// Remove an entry while preserving the numeric position.

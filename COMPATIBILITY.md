@@ -130,7 +130,7 @@ pre-input, idle/event, completion-adjacent, and command hooks. No callback recei
 and keyed listing on `CommandEditor`, keyless listing on `StartupEditor` (also `EventEditor`), and
 acceptance on `EventEditor`.
 
-The fourth column gives the callback or operation moment during an active read, not broader GNU claims beyond
+The fourth column gives callability during an active read — the callback or operation moment where one exists — together with the scope and precedence limits on that callability, not broader GNU claims beyond
 linked fixtures/tests. Startup hooks run before the first render (`pre_prompt`) and after it before macro
 replay/input (`pre_input`); command hooks run during dispatch, completion hooks only at candidate-pipeline
 stages, event hooks when due. Hosts reach the same synchronous `ActiveReadConfiguration` value through
@@ -140,7 +140,7 @@ through `bind_api`, redisplay replacement); queued operations keep their order. 
 history indices and redraws before returning. See
 [README startup and command hook contexts](README.md#startup-and-command-hook-contexts).
 
-| GNU application need | Rust outcome | Public evidence | Sushline callability during a read |
+| GNU application need | Rust outcome | Public evidence | Callability during a read, scope and precedence |
 | --- | --- | --- | --- |
 | `readline`, `rl_instream`, `rl_outstream`, `rl_getc_function` | `Editor::read_line` uses per-editor `TerminalIo`; host sessions receive events; no global `FILE *`. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) | Blocking reads own stream I/O; hooks cannot touch streams or re-enter; hosts use `feed`/`poll`. |
 | `rl_redisplay_function` | `Editor::set_redisplay_callback`/`clear_redisplay_callback` with `RedisplayContext`, `RedisplayIo`, `RedisplayFrame`; no global. GNU p6 probe observes line/point and accepts `abc`. | [display](readline/tests/display.rs) | Shared `HookAccess` setters; next redraw; hosts via `ReadLineSession::with_configuration`. |

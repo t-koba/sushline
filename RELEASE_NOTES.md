@@ -22,6 +22,8 @@
 
 ## Completion
 
+- Completion hooks can inspect GNU-compatible operation and invoking-key
+  metadata separately from provider mode and the actual triggering key.
 - The compatibility map distinguishes empty-key startup and idle completion
   listings from command-hook listings that use the invoking key; display and
   picker hooks receive the finalized candidates.

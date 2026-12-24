@@ -287,6 +287,7 @@ where
             quoted_ranges: Vec::new(),
             key: key.to_vec(),
             completion_type: CompletionType::DynamicHistory,
+            readline: self.readline_completion,
         };
         if self.run_completion_filter(state, &context, &mut matches, hooks)? {
             return Ok(());

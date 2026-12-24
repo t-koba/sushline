@@ -400,6 +400,7 @@ fn default_completion_leaves_application_context_to_hook() {
             quoted_ranges: Vec::new(),
             key: b"\t".to_vec(),
             completion_type: CompletionType::Complete,
+            readline: crate::completion::ReadlineCompletionMetadata::default(),
         },
     };
     let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());

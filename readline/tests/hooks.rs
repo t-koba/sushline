@@ -1364,6 +1364,7 @@ fn dynamic_history_completion_filters_candidates_without_calling_complete() {
                     quoted_ranges: Vec::new(),
                     key: b"\x0f".to_vec(),
                     completion_type: CompletionType::DynamicHistory,
+                    readline: readline::ReadlineCompletionMetadata::default(),
                 }
             );
             assert_eq!(

@@ -24,6 +24,7 @@ where
         key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
+        self.readline_completion.update(b'$' as i32, None);
         let Some(mut edit) = self.completion_edit(state, hooks)? else {
             return Ok(());
         };

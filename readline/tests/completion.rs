@@ -77,6 +77,160 @@ fn completion_context_exposes_editor_quote_metadata() {
     }
 }
 
+#[test]
+fn completion_context_reports_readline_operation_metadata() {
+    struct Capture(Vec<CompletionContext>);
+
+    impl Hooks for Capture {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.0.push(request.context);
+            Some(CompletionResponse::default())
+        }
+    }
+
+    let capture = |inputrc: &str, input: &[u8]| {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+        let mut hooks = Capture(Vec::new());
+        let _ = completion_line_with_inputrc_and_terminal(inputrc, terminal, &mut hooks);
+        hooks.0
+    };
+    let metadata = |context: &CompletionContext| {
+        (
+            context.readline.completion_type,
+            context.readline.invoking_key,
+        )
+    };
+
+    let complete = capture("\"\\C-o\": complete", b"echo x\x0f\r");
+    assert_eq!(complete.len(), 1);
+    assert_eq!(metadata(&complete[0]), (b'\t' as i32, 0x0f));
+    assert_eq!(complete[0].key, b"\x0f");
+    assert_eq!(complete[0].completion_type, CompletionType::Complete);
+
+    for (ambiguous, unmodified, expected) in [
+        (false, false, b'\t'),
+        (true, false, b'!'),
+        (false, true, b'@'),
+        (true, true, b'!'),
+    ] {
+        let inputrc = format!(
+            "set show-all-if-ambiguous {}\nset show-all-if-unmodified {}\n\"\\C-o\": complete",
+            if ambiguous { "on" } else { "off" },
+            if unmodified { "on" } else { "off" },
+        );
+        let contexts = capture(&inputrc, b"echo x\x0f\r");
+        assert_eq!(metadata(&contexts[0]), (expected as i32, 0x0f));
+    }
+
+    for (command, type_code, initial_key) in [
+        ("export-completions", b'$' as i32, 0),
+        ("menu-complete", b'%' as i32, 0),
+        ("menu-complete-backward", b'%' as i32, 0),
+        ("old-menu-complete", b'%' as i32, 0x0f),
+    ] {
+        let contexts = capture(&format!("\"\\C-o\": {command}"), b"echo x\x0f\r");
+        assert_eq!(
+            metadata(&contexts[0]),
+            (type_code, initial_key),
+            "{command}"
+        );
+        assert_eq!(contexts[0].key, b"\x0f", "{command}");
+    }
+
+    for command in [
+        "export-completions",
+        "menu-complete",
+        "menu-complete-backward",
+        "old-menu-complete",
+    ] {
+        let contexts = capture(&format!("\"\\C-o\": {command}"), b"echo x\t\x0f\r");
+        assert_eq!(contexts.len(), 2, "{command}");
+        assert_eq!(metadata(&contexts[0]), (b'\t' as i32, b'\t' as i32));
+        let expected_type = if command == "export-completions" {
+            b'$'
+        } else {
+            b'%'
+        };
+        let expected_key = if command == "old-menu-complete" {
+            0x0f
+        } else {
+            b'\t' as i32
+        };
+        assert_eq!(
+            metadata(&contexts[1]),
+            (expected_type as i32, expected_key),
+            "{command}"
+        );
+        assert_eq!(contexts[1].key, b"\x0f", "{command}");
+    }
+
+    let repeated = capture("\"\\C-o\": complete", b"echo x\x0f\x0f\r");
+    assert_eq!(repeated.len(), 2);
+    assert_eq!(metadata(&repeated[0]), (b'\t' as i32, 0x0f));
+    assert_eq!(metadata(&repeated[1]), (b'?' as i32, 0x0f));
+    assert_eq!(
+        repeated[1].completion_type,
+        CompletionType::PossibleCompletions
+    );
+}
+
+#[test]
+fn completion_invoking_key_persists_across_line_reads() {
+    struct Capture(Vec<CompletionContext>);
+
+    impl Hooks for Capture {
+        fn complete(
+            &mut self,
+            request: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            self.0.push(request.context);
+            Some(CompletionResponse::default())
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"first\t\rsecond\x0f\r".to_vec(),
+    )]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    editor
+        .load_inputrc_str("\"\\C-o\": export-completions")
+        .unwrap();
+    let mut hooks = Capture(Vec::new());
+
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"first".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"second".to_vec())
+    );
+    assert_eq!(hooks.0.len(), 2);
+    assert_eq!(
+        (
+            hooks.0[0].readline.completion_type,
+            hooks.0[0].readline.invoking_key,
+        ),
+        (b'\t' as i32, b'\t' as i32)
+    );
+    assert_eq!(
+        (
+            hooks.0[1].readline.completion_type,
+            hooks.0[1].readline.invoking_key,
+        ),
+        (b'$' as i32, b'\t' as i32)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn builtin_filename_completion_matches_ansi_c_prefix_with_ordinary_quotes() {
@@ -1008,6 +1162,10 @@ fn application_default_filename_fallback_uses_reopened_segment_scope() {
                 } else {
                     CompletionType::Filename
                 },
+                readline: readline::ReadlineCompletionMetadata {
+                    completion_type: b'\t' as i32,
+                    invoking_key: if command == "complete" { 0x0f } else { 0 },
+                },
             }],
             "{command} must receive the full-word completion context"
         );
@@ -1163,6 +1321,10 @@ fn completion_word_rewrite_only_changes_application_context_word() {
         quoted_ranges: Vec::new(),
         key: vec![0x0f],
         completion_type: CompletionType::Complete,
+        readline: readline::ReadlineCompletionMetadata {
+            completion_type: b'\t' as i32,
+            invoking_key: 0x0f,
+        },
     };
     for provider in [
         Provider::Programmable,

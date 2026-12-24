@@ -139,6 +139,32 @@ impl CompletionQuoteState {
     }
 }
 
+/// Snapshot of GNU Readline's completion globals at an application hook.
+///
+/// The values remain integers because GNU Readline uses byte-valued command
+/// codes for `rl_completion_type` and an integer key code for
+/// `rl_completion_invoking_key`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReadlineCompletionMetadata {
+    /// GNU Readline's current `rl_completion_type` value.
+    pub completion_type: i32,
+    /// GNU Readline's most recently recorded completion invoking key.
+    ///
+    /// This is zero before any completion command records a key. Sushline
+    /// retains it across line reads; when a command records a key sequence,
+    /// the final byte is used as the integer key code.
+    pub invoking_key: i32,
+}
+
+impl ReadlineCompletionMetadata {
+    pub(crate) fn update(&mut self, completion_type: i32, key: Option<&[u8]>) {
+        self.completion_type = completion_type;
+        if let Some(key) = key {
+            self.invoking_key = key.last().map_or(0, |byte| i32::from(*byte));
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// CompletionContext.
 pub struct CompletionContext {
@@ -176,6 +202,9 @@ pub struct CompletionContext {
     /// unique match. Explicit `possible-completions` lists it instead, unless
     /// a picker selects it.
     pub completion_type: CompletionType,
+    /// GNU Readline operation metadata, independent of provider mode and the
+    /// triggering key sequence above.
+    pub readline: ReadlineCompletionMetadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

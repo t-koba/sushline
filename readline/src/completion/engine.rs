@@ -93,6 +93,55 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
+    pub(super) fn record_readline_completion(
+        &mut self,
+        key: &[u8],
+        completion_type: CompletionType,
+        retry: bool,
+        old_menu_complete: bool,
+    ) {
+        let what_to_do = match completion_type {
+            CompletionType::Complete
+            | CompletionType::Command
+            | CompletionType::Filename
+            | CompletionType::Hostname
+            | CompletionType::Username
+            | CompletionType::Variable => {
+                if retry {
+                    b'?'
+                } else if self.variable_is_on("show-all-if-ambiguous") {
+                    b'!'
+                } else if self.variable_is_on("show-all-if-unmodified") {
+                    b'@'
+                } else {
+                    b'\t'
+                }
+            }
+            CompletionType::PossibleCompletions
+            | CompletionType::PossibleCommandCompletions
+            | CompletionType::PossibleFilenameCompletions
+            | CompletionType::PossibleHostnameCompletions
+            | CompletionType::PossibleUsernameCompletions
+            | CompletionType::PossibleVariableCompletions => b'?',
+            CompletionType::InsertCompletions => b'*',
+            CompletionType::MenuComplete | CompletionType::MenuCompleteBackward => b'%',
+            _ => return,
+        };
+        let update_key = match completion_type {
+            CompletionType::Complete
+            | CompletionType::PossibleCompletions
+            | CompletionType::InsertCompletions => true,
+            CompletionType::MenuComplete | CompletionType::MenuCompleteBackward => {
+                old_menu_complete
+            }
+            // Bash's type-specific wrappers call rl_complete_internal directly;
+            // they change the operation code but do not record an invoking key.
+            _ => false,
+        };
+        self.readline_completion
+            .update(i32::from(what_to_do), update_key.then_some(key));
+    }
+
     /// An explicit hook edit or a selection consumes the request.
     fn try_picker(
         &mut self,
@@ -193,6 +242,7 @@ where
             return Ok(());
         }
 
+        self.record_readline_completion(key, completion_type, retry, old_menu_complete);
         let Some(mut edit) = self.completion_edit(state, hooks)? else {
             return Ok(());
         };
@@ -333,6 +383,9 @@ where
             return Ok(());
         }
 
+        if let Some(key) = command_key {
+            self.readline_completion.update(b'?' as i32, Some(key));
+        }
         let Some(mut edit) = self.completion_edit(state, hooks)? else {
             return Ok(());
         };
@@ -417,6 +470,7 @@ where
                 quoted_ranges: edit.quoted_ranges.clone(),
                 key: key.to_vec(),
                 completion_type,
+                readline: self.readline_completion,
             },
         };
         // Preserve the editor's filename scope and spelling independently of

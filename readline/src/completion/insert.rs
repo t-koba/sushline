@@ -494,6 +494,9 @@ where
         key: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
+        // Bash brace completion calls rl_complete_internal(TAB) directly,
+        // leaving rl_completion_invoking_key unchanged.
+        self.readline_completion.update(b'\t' as i32, None);
         let Some(mut edit) = self.completion_edit(state, hooks)? else {
             return Ok(());
         };

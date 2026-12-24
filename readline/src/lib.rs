@@ -27,7 +27,7 @@ pub use completion::{
     CompletionAction, CompletionCandidate, CompletionContext, CompletionDisplayContext,
     CompletionFileKind, CompletionOptions, CompletionPickerContext, CompletionQuoteState,
     CompletionRequest, CompletionResponse, CompletionType, CompletionWordScope,
-    MenuCompletionEntryResult, SymlinkTargetKind,
+    MenuCompletionEntryResult, ReadlineCompletionMetadata, SymlinkTargetKind,
 };
 pub use config::{Config, EditingMode, InputrcPath};
 pub use editor::{

@@ -1,5 +1,6 @@
 use crate::bind::BindApi;
 use crate::buffer::LineBuffer;
+use crate::completion::ReadlineCompletionMetadata;
 use crate::config::{Config, InputrcPath};
 use crate::hooks::{
     ActiveReadConfiguration, HighlightSpan, HistoryExpansionContext, Hooks, LineHint,
@@ -166,6 +167,8 @@ where
     pub(crate) last_non_incremental_search_match_index: Option<usize>,
     pub(crate) last_char_search: Option<(CharSearchMode, char)>,
     pub(crate) last_vi_change: Option<Vec<u8>>,
+    /// Readline-compatible completion globals retained across line reads.
+    pub(crate) readline_completion: ReadlineCompletionMetadata,
     pub(crate) last_change_is_cancelled_operator: bool,
     pub(crate) last_change_is_initial_insert: bool,
     initial_inputrc_error: Option<String>,
@@ -252,6 +255,7 @@ where
             last_non_incremental_search_match_index: None,
             last_char_search: None,
             last_vi_change: None,
+            readline_completion: ReadlineCompletionMetadata::default(),
             last_change_is_cancelled_operator: false,
             last_change_is_initial_insert: false,
             initial_inputrc_error: None,

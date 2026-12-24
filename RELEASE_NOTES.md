@@ -15,6 +15,11 @@
   merging concurrent session changes; incremental appends coordinate only when
   all writers use Sushline's append/truncate operations.
 
+## Completion
+
+- The compatibility map distinguishes empty-key startup and idle completion
+  listings from command-hook listings that use the invoking key.
+
 ## Inputrc and hooks
 
 - Command hooks can reload the selected inputrc while a line is being read;

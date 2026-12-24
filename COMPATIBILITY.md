@@ -121,7 +121,7 @@ named-command invocation, synchronous configuration accessors (`bind_api`, `vari
 `apply_edit`, `insert_text`), and prompt, message/feedback, display, geometry, input, cutoff, and
 idle-interval operations (`set_prompt`/`save_prompt`/`restore_prompt`, `set_message`/`clear_message`/
 `message`, `clear_visible_line`/`on_new_line`/`force_display_update`/`crlf`, `screen_size`/
-`set_screen_size`, `queue_input`, `set_exact_byte_count_limit`/`set_exact_char_count_limit`,
+`set_screen_size`, `queue_input`, `set_limit(Option<ReadLimit>)`,
 `event_hook_interval`/`set_event_hook_interval`). Both `CommandEditor` and `HookEditor` (hence
 `StartupEditor`/`EventEditor`) implement it, so one helper bounded by `HookAccess` runs in startup,
 pre-input, idle/event, completion-adjacent, and command hooks. No callback receives `&mut BindApi`, and
@@ -148,7 +148,7 @@ history indices and redraws before returning. See
 | `rl_startup_hook`, `rl_pre_input_hook` | Both receive `&mut StartupEditor` for input/edits, prompt, message, cutoff, bindings/variables, dispatch map. GNU probe pins prompt replacement, `01` (`Ctrl-A`) binding to `rl_beg_of_line`. | [hooks](readline/tests/hooks.rs) | `pre_prompt` before first render; `pre_input` after display before key dispatch; edits redisplay, prompt replacement alone waits. |
 | `rl_possible_completions` | `StartupEditor::list_completions` (also `EventEditor`) requests `PossibleCompletions` with empty key, no picker insertion. | [hook listing](readline/tests/command_keys.rs) | Startup, pre-input, idle listing; threshold prompting, custom display without query. |
 | `rl_prompt`, `rl_set_prompt` | `Prompt` supplies prompt; `ReadLineSession::set_prompt` and `HookAccess::set_prompt` replace/redraw without editing state. GNU probe pins replacement; SGR `shared-prefix`/point-2 cases confirm visibility only. | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) | Active session `set_prompt`; `HookAccess::set_prompt` in `pre_prompt` or deferred in `pre_input`; in-read hooks redisplay on return, completion hooks defer, command hooks redraw. |
-| `rl_already_prompted` | Rust-only `Editor::read_line_already_prompted`, `Editor::start_read_line_already_prompted`, `SuspendedReadLine::start_nested_read_line_already_prompted`; host renders `Prompt` first; no global flag. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) | Read-start only; cannot change after initial render. |
+| `rl_already_prompted` | Rust-only `ReadOptions::already_prompted` with `Editor::read_line_with`, `Editor::start_read_line_with`, `SuspendedReadLine::start_nested_read_line_with`; host renders `Prompt` first; no global flag. | [sessions](readline/tests/session.rs), [host-driven session](README.md#host-driven-line-sessions) | Read-start only; cannot change after initial render. |
 | Unterminated output before the prompt | `Editor::set_initial_column` one-shot starting column (default zero, no cursor query); geometry uses it; below-line output starts at column zero. | [display](readline/tests/display.rs), [oracle initial and reprint](readline/tests/oracle/editing.rs) | Set before next read or host session; consumed by that read. |
 | `rl_line_buffer`, `rl_point`, `rl_end`, `rl_mark`, `rl_delete_text`, `rl_replace_line` | `ReadLineSnapshot` line bytes, byte point/mark; end is `line.len()`; `ReadLineSession::apply_edit` and command operations avoid mutable global buffer. | [hooks](readline/tests/hooks.rs), [sessions](readline/tests/session.rs) | Command dispatch gets `CommandContext`; edits queue via `CommandEditor`/`HookAccess::apply_edit`; `HookEditor::snapshot`; hosts `snapshot`/`apply_edit`. |
 | `rl_add_defun`, `rl_bind_key`, `rl_bind_keyseq` | `BindApi::bind_application_command` binds a key to an application command; `Hooks::on_command` handles it. Pinned Bash 5.3 / Readline 8.3-p6 `bind -x` rebinds for the edited line. | [bind](readline/tests/bind.rs), [application commands](readline/tests/command_keys.rs), [pinned active-bind oracle](readline/tests/oracle/inputrc.rs) | In-read and command hooks share `HookAccess::bind_api`/`bind_api_for_keymap`; `select_keymap` chooses dispatch. |
@@ -183,8 +183,8 @@ history indices and redraws before returning. See
 | `rl_stuff_char`, `rl_pending_input` | `queue_input` on `Editor` and shared `HookAccess::queue_input` in every hook. | [command keys](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) | Raw bytes follow buffered input; hosts receive events via `feed`. |
 | `rl_read_key` | `CommandEditor::request_key` suspends later operations until `Hooks::on_command_key` gets one raw byte or EOF; continuation, not synchronous read. | [application commands](readline/tests/command_keys.rs) | Command dispatch; `on_command_key` before continuation resumes; hosts via `feed`/`poll`. |
 | `rl_set_keyboard_input_timeout` | `HookAccess::set_event_hook_interval` changes current read interval, returns previous value. | [sessions](readline/tests/session.rs), [command keys](readline/tests/command_keys.rs) | `event_hook_interval()`; `None` disables, zero polls without sleeping; `keyseq-timeout` separate. |
-| `rl_set_timeout`, `rl_clear_timeout`, `rl_timeout_remaining` | Per-editor persistent timeout, per-read deadlines, `next_timeout`; not global C state. | [sessions](readline/tests/session.rs) | `Editor::set_read_timeout`/`clear_read_timeout`/`read_timeout`; `HookAccess` via `ActiveReadConfiguration`; hosts `ReadLineSession::with_configuration`; reads sample at start unless `read_line_with_timeout`; in-read changes affect later reads; `HookAccess::timeout_remaining`; only `ReadLineSession::set_deadline` changes active host deadline. |
-| `rl_num_chars_to_read` | No global: `HookAccess::set_exact_byte_count_limit`; `Editor::read_line_with_exact_byte_count`, `Editor::start_read_line_with_exact_byte_count`, `SuspendedReadLine::start_nested_read_line_with_exact_byte_count`; `ReadLineSession::set_exact_byte_count_limit`; `*_with_byte_count`; `read_line_with_char_count`/`start_read_line_with_char_count`/`set_exact_char_count_limit` (`Characterwise`). | [sessions](readline/tests/session.rs), [hooks](readline/tests/hooks.rs) | Startup/idle with host deferral; command/in-read in order; hosts active; char setters same moments. |
+| `rl_set_timeout`, `rl_clear_timeout`, `rl_timeout_remaining` | Per-editor persistent timeout, per-read deadlines, `next_timeout`; not global C state. | [sessions](readline/tests/session.rs) | `Editor::set_read_timeout`/`clear_read_timeout`/`read_timeout`; `HookAccess` via `ActiveReadConfiguration`; hosts `ReadLineSession::with_configuration`; reads sample at start unless `ReadOptions::timeout` is set; in-read changes affect later reads; `HookAccess::timeout_remaining`; only `ReadLineSession::set_deadline` changes active host deadline. |
+| `rl_num_chars_to_read` | No global: `ReadOptions::with_limit` with `Editor::read_line_with`, `Editor::start_read_line_with`, `SuspendedReadLine::start_nested_read_line_with`; `HookAccess::set_limit`; `ReadLineSession::set_limit`; `ReadLimit::AfterDispatch` (post-dispatch raw bytes), `ReadLimit::PerInputByte` (bytewise default self-inserts), and `ReadLimit::Characters` (line-buffer characters). | [sessions](readline/tests/session.rs), [hooks](readline/tests/hooks.rs) | Startup/idle with host deferral; command/in-read in order; hosts active; char setters same moments. |
 | `rl_executing_keyseq` | `ReadLineSnapshot::executing_key_sequence`; `CommandContext.key` includes `b"x"` from default `M-x`. | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) | Command dispatch `CommandContext::key`; hosts/`HookEditor::snapshot`. |
 | `rl_reparse_colors` | Reads `LS_COLORS` when building coloring; changes affect next listing; no cache. | [completion](readline/tests/completion.rs) | Environment/user policy via `std::env`, no editor API. |
 | `rl_numeric_arg`, `rl_explicit_arg` | `CommandContext.argument` optional value (`M-x <name>` `None`, `M-1 M-x <name>` `Some(1)`); app commands get `b"x"` key; programmatic/key callbacks get `None`/empty key; `ReadLineSnapshot::runtime_flags`; no GNU explicit flag. | [application commands](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) | Command dispatch; `ReadLineSnapshot` reports pending flag. |
@@ -216,9 +216,9 @@ batches changes on hook return rather than duplicating startup output. GNU p6 pr
 `TERM=dumb` and `LC_ALL=C`, `rl_redisplay` and redisplay primitives under `TERM=xterm`, and prompt
 save/replace stages; Sushline differences are in the crosswalk.
 
-`Editor::read_line_already_prompted`, `Editor::start_read_line_already_prompted`, and
-`SuspendedReadLine::start_nested_read_line_already_prompted` provide a Rust-only already-displayed-prompt
-mode. The caller prints the nonempty prompt's visible form (for example, `prompt.visible()`) before starting
+`ReadOptions::already_prompted` with `Editor::read_line_with`,
+`Editor::start_read_line_with`, and `SuspendedReadLine::start_nested_read_line_with` provides a Rust-only
+already-displayed-prompt mode. The caller prints the nonempty prompt's visible form (for example, `prompt.visible()`) before starting
 and supplies the same [`Prompt`](readline/src/prompt.rs); Sushline skips the initial prompt-only render and
 retains it for editor-owned redisplay and geometry. Default reads still print the prompt, hooks never write to
 the terminal, and `pre_prompt` remains distinct from `pre_input`. `ReadLineSession::set_prompt`
@@ -288,24 +288,26 @@ startup/pre-input/idle hooks: pre-input still sees an empty line, and queued byt
 Sushline dispatches queued bytes after both startup hooks or after the idle hook returns; completion dialogs
 may consume answers first, and idle acceptance takes precedence over remaining replay.
 
-`Bytewise` and `Characterwise` name cutoff units; `Terminal` is the built-in backend type with
+`ReadOptions` carries per-read options and `ReadLimit` names the cutoff models; `Terminal` is the built-in backend type with
 `TerminalIo::set_catch_signals`/`TerminalIo::set_catch_sigwinch` policy. Shared names include
 `HookAccess::set_redisplay_callback`, `HookAccess::screen_size`, `HookAccess::save_prompt`,
 `resize_terminal`, `input_available_hook`, `invoke_named_command`, `timeout_event_hook`,
-`signal_event_hook`, `Editor::read_line_with_char_count`, and `Editor::start_read_line_with_char_count`. No
-process-global `rl_num_chars_to_read` exists: `Editor::read_line_with_byte_count`,
-`Editor::start_read_line_with_byte_count`, and `SuspendedReadLine::start_nested_read_line_with_byte_count`
+`signal_event_hook`, and `ReadOptions::with_limit(ReadLimit::Characters(..))` with
+`Editor::read_line_with` and `Editor::start_read_line_with`. No
+process-global `rl_num_chars_to_read` exists: `Editor::read_line_with`,
+`Editor::start_read_line_with`, and `SuspendedReadLine::start_nested_read_line_with` with
+`ReadOptions::with_limit(ReadLimit::AfterDispatch(..))`
 use a one-shot threshold after complete key dispatch over raw line-buffer bytes (a multibyte self-insert or
-other command may pass); `*_with_exact_byte_count` checks default self-inserts at raw byte boundaries. GNU's
+other command may pass); `ReadLimit::PerInputByte` checks default self-inserts at raw byte boundaries. GNU's
 partial-scalar outcome is a recorded GNU fragility; at limit 2, GNU ignored non-inserting `C-a` and accepted
-`6162`. Mid-read cutoffs use ordered `HookAccess::set_exact_byte_count_limit` and host
-`ReadLineSession::set_exact_byte_count_limit`: a lowered limit is seen before new host input unless a
+`6162`. Mid-read cutoffs use ordered `HookAccess::set_limit` and host
+`ReadLineSession::set_limit`: a lowered limit is seen before new host input unless a
 continuation awaits a requested key or paged completion, when host updates defer acceptance until it and
 queued operations finish. The pinned cutoff-change probe ([C](.github/scripts/readline-num-chars-to-read-change.c),
 [driver](.github/scripts/readline-num-chars-to-read-change.py),
 [pinned build](.github/scripts/install-readline-oracle.sh)) changes cutoff 2→4 from a bound command and
-accepts `abcd`; post-cutoff bytes stay queued. Byte APIs count line-buffer bytes, not characters/columns, and
-claim no symbol-for-symbol C parity; `*_with_char_count` APIs and `set_exact_char_count_limit` follow GNU's
+accepts `abcd`; post-cutoff bytes stay queued. Byte limits count line-buffer bytes, not characters/columns, and
+claim no symbol-for-symbol C parity; `ReadLimit::Characters` and `set_limit(Some(ReadLimit::Characters(..)))` follow GNU's
 documented character unit (crosswalk details). The Bash 5.3.0 oracle ([driver](.github/scripts/bash-read-char-counts.py), [pinned build](.github/workflows/ci.yml), SHA-256
 `0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba`) under `LC_ALL=C.UTF-8`, `TERM=xterm`,
 `INPUTRC=/dev/null` makes `read -e -n 2`/`read -e -N 2` return `e381` (first scalar of `e38182`) from `あ`;
@@ -314,13 +316,14 @@ without `-e` (`-n 2`/`-N 2`) they wait for `い` and return `e38182e38184`; all 
 [oracle fixture](.github/scripts/readline-num-chars-to-read.py),
 [cutoff-change fixture](.github/scripts/readline-num-chars-to-read-change.py).
 
-`ReadLineSession::set_deadline` sets an absolute host deadline; `Editor::read_line_with_timeout` uses a
+`ReadLineSession::set_deadline` sets an absolute host deadline; `ReadOptions::timeout` (with
+`Editor::read_line_with`, `Editor::start_read_line_with`, or `SuspendedReadLine::start_nested_read_line_with`) uses a
 per-read relative duration starting before startup hooks and prompt rendering. `Editor::set_read_timeout`
 stores a persistent budget, `Editor::clear_read_timeout` clears it, and `Editor::read_timeout` reports it;
 `ActiveReadConfiguration`, `CommandEditor`, and `HookEditor` (hence `StartupEditor`/`EventEditor`) expose
 it, and `ReadLineSession::with_configuration` changes it without touching the active deadline. Blocking
 `Editor::read_line` and host `Editor::start_read_line` (including nested reads) sample at start; explicit
-`read_line_with_timeout` wins for its read without changing the setting; default none. GNU p6 matches: changes
+`ReadOptions::timeout` wins for its read without changing the setting; default none. GNU p6 matches: changes
 from bound commands or in-read hooks affect later reads only; nested reads sample fresh; suspended outer
 deadlines elapse; ready input fires `rl_timeout_event_hook`, returns NULL with empty draft and leaves input
 for the next read, while source input accepts without notification. The blocking

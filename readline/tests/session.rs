@@ -8,9 +8,9 @@ use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
     CompletionRequest, CompletionResponse, Config, Edit, EditingMode, Editor, EventEditor,
     HighlightSpan, History, HookAccess, HookEditor, Hooks, InputrcPath, KeyMapName, LineHint,
-    Prompt, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode, ReadLineSnapshot,
-    ReadlineError, ReadlineResult, SavedPrompt, SavedReadLineState, SigintPolicy, StartupEditor,
-    TerminalEvent, TimeoutEvent, UndoRecord,
+    Prompt, ReadLimit, ReadLineCompletionPrompt, ReadLineRuntimeFlags, ReadLineSearchMode,
+    ReadLineSnapshot, ReadOptions, ReadlineError, ReadlineResult, SavedPrompt, SavedReadLineState,
+    SigintPolicy, StartupEditor, TerminalEvent, TimeoutEvent, UndoRecord,
 };
 use std::cell::Cell;
 use std::io;
@@ -1181,9 +1181,10 @@ fn byte_count_session_accepts_at_raw_line_length_and_keeps_batch_tail() {
     let mut editor = editor(24);
     let mut hooks = ();
     let mut read = editor
-        .start_read_line_with_byte_count(
+        .start_read_line_with(
             Prompt::new("> "),
-            NonZeroUsize::new(3).unwrap(),
+            ReadOptions::default()
+                .with_limit(ReadLimit::AfterDispatch(NonZeroUsize::new(3).unwrap())),
             &mut hooks,
         )
         .unwrap();
@@ -1227,9 +1228,10 @@ fn bytewise_byte_count_session_accepts_partial_utf8_and_keeps_batch_tail() {
         .insert("convert-meta".to_string(), "off".to_string());
     let mut hooks = ();
     let mut read = editor
-        .start_read_line_with_exact_byte_count(
+        .start_read_line_with(
             Prompt::new("> "),
-            NonZeroUsize::new(2).unwrap(),
+            ReadOptions::default()
+                .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())),
             &mut hooks,
         )
         .unwrap();
@@ -1259,9 +1261,10 @@ fn nested_bytewise_byte_count_ignores_noninserting_keys_and_keeps_batch_tail() {
         .unwrap();
     let mut suspended = outer.suspend().unwrap();
     let mut nested = suspended
-        .start_nested_read_line_with_exact_byte_count(
+        .start_nested_read_line_with(
             Prompt::new("nested> "),
-            NonZeroUsize::new(2).unwrap(),
+            ReadOptions::default()
+                .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())),
             &mut hooks,
         )
         .unwrap();
@@ -1311,9 +1314,10 @@ fn nested_byte_count_read_keeps_tail_for_the_outer_session() {
         .unwrap();
     let mut suspended = outer.suspend().unwrap();
     let mut nested = suspended
-        .start_nested_read_line_with_byte_count(
+        .start_nested_read_line_with(
             Prompt::new("nested> "),
-            NonZeroUsize::new(2).unwrap(),
+            ReadOptions::default()
+                .with_limit(ReadLimit::AfterDispatch(NonZeroUsize::new(2).unwrap())),
             &mut hooks,
         )
         .unwrap();
@@ -1338,20 +1342,83 @@ fn nested_byte_count_read_keeps_tail_for_the_outer_session() {
 }
 
 #[test]
+fn nested_character_limit_accepts_at_char_count_with_multibyte_input() {
+    let mut editor = editor_with_utf8_byte_io(24);
+    let mut hooks = ();
+    let outer = editor
+        .start_read_line(Prompt::new("outer> "), &mut hooks)
+        .unwrap();
+    let mut suspended = outer.suspend().unwrap();
+    let mut nested = suspended
+        .start_nested_read_line_with(
+            Prompt::new("nested> "),
+            ReadOptions::default().with_limit(ReadLimit::Characters(NonZeroUsize::new(2).unwrap())),
+            &mut hooks,
+        )
+        .unwrap();
+
+    assert_eq!(
+        nested
+            .feed(bytes("あいtail\r".as_bytes()), &mut hooks)
+            .unwrap(),
+        Poll::Ready(ReadlineResult::Line("あい".as_bytes().to_vec()))
+    );
+    drop(nested);
+
+    let mut outer = suspended.resume().unwrap();
+    assert_eq!(
+        outer.poll(&mut hooks).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"tail".to_vec()))
+    );
+}
+
+#[test]
+fn blocking_read_combines_already_prompted_limit_and_timeout() {
+    let terminal = MemoryTerminal::with_events(vec![bytes(b"abcd\r")]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut editor = Editor::new(config, terminal, History::new());
+    let prompt = Prompt::new("host> ");
+    editor.terminal_mut().out.push_str(prompt.visible());
+
+    assert_eq!(
+        editor
+            .read_line_with(
+                prompt,
+                ReadOptions::default()
+                    .already_prompted()
+                    .with_limit(ReadLimit::AfterDispatch(NonZeroUsize::new(2).unwrap()))
+                    .with_timeout(Duration::from_secs(5)),
+                &mut (),
+            )
+            .unwrap(),
+        ReadlineResult::Line(b"ab".to_vec())
+    );
+    assert_eq!(
+        editor.read_line(Prompt::new("next> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"cd".to_vec())
+    );
+}
+
+#[test]
 fn count_session_accepts_prefilled_line_before_supplied_input() {
     for (name, chars) in [("bytes", false), ("chars", true)] {
         let mut editor = editor(24);
         let mut hooks = RawPrefill;
         let mut read = if chars {
-            editor.start_read_line_with_char_count(
+            editor.start_read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(1).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::Characters(NonZeroUsize::new(1).unwrap())),
                 &mut hooks,
             )
         } else {
-            editor.start_read_line_with_byte_count(
+            editor.start_read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(1).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::AfterDispatch(NonZeroUsize::new(1).unwrap())),
                 &mut hooks,
             )
         }
@@ -1535,9 +1602,10 @@ fn accepted_session_keeps_hook_input_between_the_batch_tail_and_later_queueing()
 
     let mut editor = editor(24);
     let mut read = editor
-        .start_read_line_with_exact_byte_count(
+        .start_read_line_with(
             Prompt::new(""),
-            NonZeroUsize::new(6).unwrap(),
+            ReadOptions::default()
+                .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(6).unwrap())),
             &mut Inject,
         )
         .unwrap();
@@ -1573,7 +1641,12 @@ fn blocking_byte_count_read_accepts_raw_bytes_and_keeps_batch_tail() {
 
     assert_eq!(
         editor
-            .read_line_with_byte_count(Prompt::new("> "), NonZeroUsize::new(1).unwrap(), &mut (),)
+            .read_line_with(
+                Prompt::new("> "),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::AfterDispatch(NonZeroUsize::new(1).unwrap())),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(vec![0xff])
     );
@@ -1595,7 +1668,12 @@ fn blocking_byte_count_keeps_complete_multibyte_dispatch_behavior() {
 
     assert_eq!(
         editor
-            .read_line_with_byte_count(Prompt::new("> "), NonZeroUsize::new(2).unwrap(), &mut (),)
+            .read_line_with(
+                Prompt::new("> "),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::AfterDispatch(NonZeroUsize::new(2).unwrap())),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(vec![0xe3, 0x81, 0x82])
     );
@@ -1617,10 +1695,11 @@ fn blocking_bytewise_byte_count_accepts_partial_utf8_and_keeps_batch_tail() {
 
     assert_eq!(
         editor
-            .read_line_with_exact_byte_count(
+            .read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(2).unwrap(),
-                &mut (),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())),
+                &mut ()
             )
             .unwrap(),
         ReadlineResult::Line(vec![0xe3, 0x81])
@@ -1637,7 +1716,7 @@ fn blocking_hook_raises_exact_cutoff_two_to_four_and_accepts_abcd() {
     impl Hooks for Raise {
         fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
             assert_eq!(ctx.command, "raise");
-            editor.set_exact_byte_count_limit(NonZeroUsize::new(4).unwrap());
+            editor.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())));
         }
     }
 
@@ -1654,10 +1733,11 @@ fn blocking_hook_raises_exact_cutoff_two_to_four_and_accepts_abcd() {
 
     assert_eq!(
         editor
-            .read_line_with_exact_byte_count(
+            .read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(2).unwrap(),
-                &mut Raise,
+                ReadOptions::default()
+                    .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())),
+                &mut Raise
             )
             .unwrap(),
         ReadlineResult::Line(b"abcd".to_vec())
@@ -1677,9 +1757,9 @@ fn blocking_hook_lowers_exact_cutoff_and_accepts_before_batch_tail() {
         fn on_command(&mut self, ctx: CommandContext<'_>, editor: &mut CommandEditor) {
             assert_eq!(ctx.command, "lower");
             if self.chars {
-                editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
+                editor.set_limit(Some(ReadLimit::Characters(NonZeroUsize::new(2).unwrap())));
             } else {
-                editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+                editor.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())));
             }
         }
     }
@@ -1698,15 +1778,17 @@ fn blocking_hook_lowers_exact_cutoff_and_accepts_before_batch_tail() {
         let mut hooks = Lower { chars };
 
         let result = if chars {
-            editor.read_line_with_char_count(
+            editor.read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::Characters(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         } else {
-            editor.read_line_with_exact_byte_count(
+            editor.read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         }
@@ -1725,15 +1807,16 @@ fn host_session_raises_exact_cutoff_two_to_four_and_accepts_abcd() {
     let mut editor = editor(24);
     let mut hooks = ();
     let mut read = editor
-        .start_read_line_with_exact_byte_count(
+        .start_read_line_with(
             Prompt::new("> "),
-            NonZeroUsize::new(2).unwrap(),
+            ReadOptions::default()
+                .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())),
             &mut hooks,
         )
         .unwrap();
 
     assert_eq!(read.feed(bytes(b"a"), &mut hooks).unwrap(), Poll::Pending);
-    read.set_exact_byte_count_limit(NonZeroUsize::new(4).unwrap())
+    read.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())))
         .unwrap();
     assert_eq!(
         read.feed(bytes(b"bcde"), &mut hooks).unwrap(),
@@ -1757,15 +1840,17 @@ fn host_session_lowered_exact_cutoff_accepts_before_new_input() {
         let mut editor = editor(24);
         let mut hooks = ();
         let mut read = if chars {
-            editor.start_read_line_with_char_count(
+            editor.start_read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::Characters(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         } else {
-            editor.start_read_line_with_exact_byte_count(
+            editor.start_read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         }
@@ -1777,9 +1862,9 @@ fn host_session_lowered_exact_cutoff_accepts_before_new_input() {
             "{name}"
         );
         if chars {
-            read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
+            read.set_limit(Some(ReadLimit::Characters(NonZeroUsize::new(2).unwrap())))
         } else {
-            read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+            read.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())))
         }
         .unwrap();
         assert_eq!(
@@ -1792,15 +1877,17 @@ fn host_session_lowered_exact_cutoff_accepts_before_new_input() {
         // A lowered limit observed before consuming host input keeps a supplied
         // event for the next read.
         let mut read = if chars {
-            editor.start_read_line_with_char_count(
+            editor.start_read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::Characters(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         } else {
-            editor.start_read_line_with_exact_byte_count(
+            editor.start_read_line_with(
                 Prompt::new("> "),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         }
@@ -1811,9 +1898,9 @@ fn host_session_lowered_exact_cutoff_accepts_before_new_input() {
             "{name}"
         );
         if chars {
-            read.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap())
+            read.set_limit(Some(ReadLimit::Characters(NonZeroUsize::new(2).unwrap())))
         } else {
-            read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+            read.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())))
         }
         .unwrap();
         assert_eq!(
@@ -1863,9 +1950,10 @@ fn host_session_lowered_cutoff_waits_for_requested_key_continuation() {
         .unwrap();
     let mut hooks = Ask { received_key: None };
     let mut read = editor
-        .start_read_line_with_exact_byte_count(
+        .start_read_line_with(
             Prompt::new("> "),
-            NonZeroUsize::new(4).unwrap(),
+            ReadOptions::default()
+                .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())),
             &mut hooks,
         )
         .unwrap();
@@ -1874,7 +1962,7 @@ fn host_session_lowered_cutoff_waits_for_requested_key_continuation() {
         read.feed(bytes(b"ab\x0f"), &mut hooks).unwrap(),
         Poll::Pending
     );
-    read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+    read.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())))
         .unwrap();
     // The lowered cutoff must not accept before the requested-key
     // continuation and its queued insert run.
@@ -1906,7 +1994,12 @@ fn blocking_byte_count_read_renders_the_accepted_line() {
 
     assert_eq!(
         editor
-            .read_line_with_byte_count(Prompt::new("> "), NonZeroUsize::new(2).unwrap(), &mut ())
+            .read_line_with(
+                Prompt::new("> "),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::AfterDispatch(NonZeroUsize::new(2).unwrap())),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(b"ab".to_vec())
     );
@@ -2433,7 +2526,11 @@ fn already_prompted_session_skips_initial_write_and_redraws_prompt() {
     editor.terminal_mut().out.push_str(&prompt_visible);
     let output = editor.terminal_mut().capture_output();
     let mut read = editor
-        .start_read_line_already_prompted(prompt.clone(), &mut ())
+        .start_read_line_with(
+            prompt.clone(),
+            ReadOptions::default().already_prompted(),
+            &mut (),
+        )
         .unwrap();
 
     assert_eq!(output.lock().unwrap().as_str(), prompt_visible.as_str());
@@ -2471,7 +2568,11 @@ fn already_prompted_read_uses_screen_size_override_for_wrapping() {
     editor.terminal_mut().trace_cursor_ops = true;
     editor.terminal_mut().out.push_str("> ");
     let mut read = editor
-        .start_read_line_already_prompted(Prompt::new("> "), &mut ())
+        .start_read_line_with(
+            Prompt::new("> "),
+            ReadOptions::default().already_prompted(),
+            &mut (),
+        )
         .unwrap();
 
     assert_eq!(read.feed(bytes(b"abc"), &mut ()).unwrap(), Poll::Pending);
@@ -2503,7 +2604,7 @@ fn already_prompted_prompt_geometry_keeps_the_cursor_row() {
         let prompt = Prompt::new(prompt);
         editor.terminal_mut().out.push_str(prompt.visible());
         let mut read = editor
-            .start_read_line_already_prompted(prompt, &mut ())
+            .start_read_line_with(prompt, ReadOptions::default().already_prompted(), &mut ())
             .unwrap();
 
         assert_eq!(read.feed(bytes(b"x"), &mut ()).unwrap(), Poll::Pending);
@@ -2610,7 +2711,11 @@ fn already_prompted_start_applies_pre_prompt_edits_before_pre_input() {
     let output = editor.terminal_mut().capture_output();
     let mut hooks = StartupHooks(Vec::new());
     let read = editor
-        .start_read_line_already_prompted(prompt, &mut hooks)
+        .start_read_line_with(
+            prompt,
+            ReadOptions::default().already_prompted(),
+            &mut hooks,
+        )
         .unwrap();
 
     assert_eq!(hooks.0, ["pre_prompt", "pre_input"]);
@@ -2632,7 +2737,11 @@ fn already_prompted_read_preserves_the_blocking_read_path() {
 
     assert_eq!(
         editor
-            .read_line_already_prompted(Prompt::new("host> "), &mut ())
+            .read_line_with(
+                Prompt::new("host> "),
+                ReadOptions::default().already_prompted(),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(b"x".to_vec())
     );
@@ -4058,7 +4167,11 @@ fn zero_duration_blocking_timeout_finalizes_the_prompt() {
     });
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut Deadline)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut Deadline
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -4118,7 +4231,11 @@ fn read_deadline_hook_refuses_completion_invocation() {
     let mut hooks = Deadline { complete_calls: 0 };
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut hooks
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -4176,7 +4293,11 @@ fn read_deadline_hook_preserves_noninteractive_completion() {
     let mut hooks = ExportDeadline { complete_calls: 0 };
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut hooks
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -4234,7 +4355,11 @@ fn read_deadline_hook_preserves_noninteractive_completion() {
     let mut hooks = SingleDeadline { complete_calls: 0 };
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut hooks
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -4279,7 +4404,11 @@ fn read_deadline_hook_preserves_noninteractive_invocation() {
     });
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut Deadline)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut Deadline
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -4368,7 +4497,11 @@ fn unrepresentable_blocking_timeout_reports_invalid_input_and_cleans_up() {
     let mut editor = Editor::new(config, terminal, History::new());
 
     let error = editor
-        .read_line_with_timeout(Prompt::new("timed> "), Duration::MAX, &mut ())
+        .read_line_with(
+            Prompt::new("timed> "),
+            ReadOptions::default().with_timeout(Duration::MAX),
+            &mut (),
+        )
         .unwrap_err();
     assert!(matches!(
         error,
@@ -4388,7 +4521,11 @@ fn blocking_timeout_accepts_input_before_expiration() {
 
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::from_secs(1), &mut ())
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::from_secs(1)),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(b"ready".to_vec())
     );
@@ -6878,7 +7015,11 @@ fn read_deadline_hook_runs_synchronous_completion_display_hook() {
     };
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut hooks
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -6903,7 +7044,11 @@ fn read_deadline_hook_renders_completion_listing_that_fits_without_paging() {
     };
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut hooks
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -6932,7 +7077,11 @@ fn read_deadline_hook_does_not_enter_completion_pager() {
     };
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut hooks
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -6963,7 +7112,11 @@ fn read_deadline_hook_suppressed_paging_leaves_no_blank_row() {
     };
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut hooks)
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut hooks
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -6994,7 +7147,12 @@ fn blocking_char_count_read_accepts_three_multibyte_chars_and_keeps_batch_tail()
 
     assert_eq!(
         editor
-            .read_line_with_char_count(Prompt::new("> "), NonZeroUsize::new(3).unwrap(), &mut (),)
+            .read_line_with(
+                Prompt::new("> "),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::Characters(NonZeroUsize::new(3).unwrap())),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(line)
     );
@@ -7016,7 +7174,12 @@ fn blocking_char_count_counts_invalid_bytes_as_single_characters() {
 
     assert_eq!(
         editor
-            .read_line_with_char_count(Prompt::new("> "), NonZeroUsize::new(2).unwrap(), &mut (),)
+            .read_line_with(
+                Prompt::new("> "),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::Characters(NonZeroUsize::new(2).unwrap())),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(vec![0xff, 0xfe])
     );
@@ -7134,7 +7297,11 @@ fn explicit_blocking_timeout_wins_over_persistent_setting() {
     // Explicit zero expires immediately even though the persistent budget is long.
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("timed> "), Duration::ZERO, &mut ())
+            .read_line_with(
+                Prompt::new("timed> "),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::TimedOut
     );
@@ -7146,7 +7313,11 @@ fn explicit_blocking_timeout_wins_over_persistent_setting() {
     editor.queue_input(b"ok\r");
     assert_eq!(
         editor
-            .read_line_with_timeout(Prompt::new("> "), Duration::from_secs(60), &mut ())
+            .read_line_with(
+                Prompt::new("> "),
+                ReadOptions::default().with_timeout(Duration::from_secs(60)),
+                &mut ()
+            )
             .unwrap(),
         ReadlineResult::Line(b"ok".to_vec())
     );

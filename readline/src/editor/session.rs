@@ -11,12 +11,11 @@ use crate::UndoRecord;
 use crate::completion::display::CompletionDisplay;
 use crate::hooks::{CompletionContinuation, HookFrame, HookStage};
 use crate::prompt::SavedPrompt;
-use crate::state::ByteCountLimit;
+use crate::state::{ReadLimit, ReadOptions};
 use crate::terminal::{TerminalEvent, TerminalIo, TerminalSize, is_sigint_signal};
 use history::{History, HistoryBackend, HistoryCursorState};
 use std::collections::VecDeque;
 use std::io;
-use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -31,7 +30,7 @@ struct HookBatch {
 /// An active line read driven by a host event loop.
 ///
 /// Create it with [`Editor::start_read_line`] or
-/// [`Editor::start_read_line_already_prompted`]. It borrows the editor and owns
+/// [`Editor::start_read_line_with`]. It borrows the editor and owns
 /// redisplay and terminal modes until it completes, fails, or is dropped.
 /// It never calls [`TerminalIo::read_event`]; the host produces the events.
 /// Terminal output and hooks still run synchronously. Dropping a pending session
@@ -45,7 +44,7 @@ pub struct ReadLineSession<'a, T: TerminalIo, H: HistoryBackend = History> {
 /// An outer event-loop read temporarily suspended for a nested prompt.
 ///
 /// Start a nested session with [`Self::start_nested_read_line`] or
-/// [`Self::start_nested_read_line_already_prompted`], drive it to
+/// [`Self::start_nested_read_line_with`], drive it to
 /// completion (or drop it to cancel), then call [`Self::resume`] to redraw and
 /// continue the outer read with its keymap and editing-mode setting restored.
 /// Dropping this value cancels the outer read and
@@ -227,118 +226,44 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         self.read_line_with_clock(prompt, hooks, Instant::now)
     }
 
-    /// Read a line when the caller has already displayed the nonempty prompt.
+    /// Read a line with per-read options, waiting for events from the terminal backend.
     ///
-    /// Display `prompt.visible_bytes()` (or `prompt.visible()` for UTF-8 prompts) before the call and pass that same prompt.
-    /// The editor skips its initial prompt-only render and retains the prompt
-    /// and its geometry for later redisplay; all subsequent terminal output
-    /// remains editor-owned.
-    pub fn read_line_already_prompted(
-        &mut self,
-        prompt: Prompt,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(prompt, hooks, None, None, true, Instant::now)
-    }
-
-    /// Read a line and automatically accept it when its raw buffer reaches
-    /// `byte_count` bytes. The limit is per read and counts raw bytes, not
-    /// Unicode characters; a command that inserts multiple bytes may exceed it.
-    /// A prefilled line already at the threshold is accepted before input is read.
-    pub fn read_line_with_byte_count(
-        &mut self,
-        prompt: Prompt,
-        byte_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(
-            prompt,
-            hooks,
-            Some(ByteCountLimit::Threshold(byte_count)),
-            None,
-            false,
-            Instant::now,
-        )
-    }
-
-    /// Read a line and automatically accept it when its line buffer reaches
-    /// `char_count` characters. The limit is per read and counts characters of
-    /// the line buffer, not raw bytes: each valid UTF-8 scalar counts as one,
-    /// each invalid byte counts as one, and an incomplete trailing sequence
-    /// counts as one character; a command that inserts multiple characters may
-    /// exceed it. A prefilled line already at the threshold is accepted before
-    /// input is read.
-    pub fn read_line_with_char_count(
-        &mut self,
-        prompt: Prompt,
-        char_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(
-            prompt,
-            hooks,
-            Some(ByteCountLimit::Characterwise(char_count)),
-            None,
-            false,
-            Instant::now,
-        )
-    }
-
-    /// Read a line and accept when its raw line buffer reaches `byte_count`
-    /// bytes, dispatching default multibyte self-inserts one byte at a time.
-    /// This can accept a partial UTF-8 scalar, matching the measured raw-byte
-    /// boundary of GNU Readline 8.3-p6. The count is line-buffer bytes: control
-    /// keys that do not insert text do not count, and commands that insert
-    /// multiple bytes may pass the threshold. A prefilled line already at the
-    /// threshold is accepted before input; input after the accepted byte remains
-    /// queued for the next read.
-    pub fn read_line_with_exact_byte_count(
-        &mut self,
-        prompt: Prompt,
-        byte_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(
-            prompt,
-            hooks,
-            Some(ByteCountLimit::Bytewise(byte_count)),
-            None,
-            false,
-            Instant::now,
-        )
-    }
-
-    /// Read a line until it is accepted or `timeout` expires.
-    ///
-    /// The relative timeout includes startup hooks and initial prompt
-    /// rendering. If already expired after startup, leading bytes queued by
-    /// [`Editor::queue_input`] or startup hooks can still accept the line.
-    /// This stops at older input, deferred terminal events or macro replay
-    /// and excludes input added while dispatching those bytes.
+    /// [`ReadOptions`] carries the prompt handoff, acceptance limit, and
+    /// relative timeout combinations for this read. With default options this
+    /// matches [`Editor::read_line`]. A timeout includes startup hooks and
+    /// initial prompt rendering. If already expired after startup, leading
+    /// bytes queued by [`Editor::queue_input`] or startup hooks can still
+    /// accept the line. This stops at older input, deferred terminal events or
+    /// macro replay and excludes input added while dispatching those bytes.
     /// Otherwise expiration returns [`ReadlineResult::TimedOut`] without
     /// accepting the line or adding it to history. The display is finalized
-    /// on a clean row before terminal modes are restored. The default
-    /// [`Editor::read_line`] remains unlimited. An
-    /// event returned by the backend after expiration is preserved for the next
-    /// read. Returns an `InvalidInput` I/O error if the platform clock cannot
-    /// represent the requested deadline.
-    pub fn read_line_with_timeout(
+    /// on a clean row before terminal modes are restored. An event returned by
+    /// the backend after expiration is preserved for the next read. Returns an
+    /// `InvalidInput` I/O error if the platform clock cannot represent the
+    /// requested deadline.
+    pub fn read_line_with(
         &mut self,
         prompt: Prompt,
-        timeout: Duration,
+        options: ReadOptions,
         hooks: &mut impl Hooks,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_timeout_and_clock(prompt, timeout, hooks, Instant::now)
+        self.read_line_with_clock_and_options(prompt, options, hooks, Instant::now)
     }
 
-    pub(super) fn read_line_with_timeout_and_clock(
+    #[cfg(test)]
+    pub(super) fn read_line_with_duration_and_clock(
         &mut self,
         prompt: Prompt,
         timeout: Duration,
         hooks: &mut impl Hooks,
         now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(prompt, hooks, None, Some(timeout), false, now)
+        self.read_line_with_clock_and_options(
+            prompt,
+            ReadOptions::default().with_timeout(timeout),
+            hooks,
+            now,
+        )
     }
 
     pub(super) fn read_line_with_clock(
@@ -347,26 +272,17 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         hooks: &mut impl Hooks,
         now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        self.read_line_with_clock_and_options(prompt, hooks, None, None, false, now)
+        self.read_line_with_clock_and_options(prompt, ReadOptions::default(), hooks, now)
     }
 
     fn read_line_with_clock_and_options(
         &mut self,
         prompt: Prompt,
+        options: ReadOptions,
         hooks: &mut impl Hooks,
-        byte_count: Option<ByteCountLimit>,
-        timeout: Option<Duration>,
-        already_prompted: bool,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ReadlineResult, ReadlineError> {
-        let mut read = self.begin_read(
-            prompt,
-            hooks,
-            byte_count,
-            already_prompted,
-            timeout,
-            &mut now,
-        )?;
+        let mut read = self.begin_read(prompt, hooks, options, &mut now)?;
         // Snapshot the budget before dispatch: hooks and commands can refill it.
         let editor = &*read.cleanup.editor;
         let batches =
@@ -450,8 +366,9 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
 
     /// Enter raw mode, run [`Hooks::pre_prompt`], draw the
     /// prompt, then run [`Hooks::pre_input`] once. Both receive a `StartupEditor`. Use
-    /// [`Editor::start_read_line_already_prompted`] when the caller has already
-    /// displayed the prompt.
+    /// [`Editor::start_read_line_with`] with
+    /// [`ReadOptions::already_prompted`] when the caller has already displayed
+    /// the prompt.
     ///
     /// Call [`ReadLineSession::poll`] before waiting for external input: a
     /// previous read may have left queued bytes or a macro that can finish
@@ -462,96 +379,25 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         prompt: Prompt,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(prompt, hooks, None, false)
+        self.start_read_line_with(prompt, ReadOptions::default(), hooks)
     }
 
-    /// Start a host-driven read when the caller has already displayed the prompt.
+    /// Start a host-driven read with per-read options.
     ///
-    /// Display `prompt.visible_bytes()` (or `prompt.visible()` for UTF-8 prompts) before the call and pass that same prompt.
-    /// The editor skips its initial prompt-only render and retains the prompt
-    /// for geometry and later redisplay, using any configured screen-size
-    /// override; a literal HT uses the backend's tab stop interval for the
-    /// host-prompt handoff. Subsequent terminal output
-    /// remains editor-owned, and startup hooks run in their usual order.
-    pub fn start_read_line_already_prompted(
+    /// [`ReadOptions`] selects an already-displayed prompt, an acceptance
+    /// limit, and a relative timeout. A timeout starts before startup hooks
+    /// and initial prompt rendering, matching [`Editor::read_line_with`]; the
+    /// session exposes the deadline through [`ReadLineSession::next_timeout`]
+    /// and [`ReadLineSession::set_deadline`]. Drop the session to cancel it
+    /// and restore the terminal.
+    pub fn start_read_line_with(
         &mut self,
         prompt: Prompt,
+        options: ReadOptions,
         hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(prompt, hooks, None, true)
-    }
-
-    /// Start an event-loop read that automatically accepts when the raw line
-    /// buffer reaches `byte_count` bytes. The count is per read and measured in
-    /// raw bytes, not Unicode characters; a command may insert more than the
-    /// count. A prefilled line already at the threshold is accepted before input.
-    pub fn start_read_line_with_byte_count(
-        &mut self,
-        prompt: Prompt,
-        byte_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(
-            prompt,
-            hooks,
-            Some(ByteCountLimit::Threshold(byte_count)),
-            false,
-        )
-    }
-
-    /// Start an event-loop read that automatically accepts when the line
-    /// buffer reaches `char_count` characters. The count is per read and
-    /// measured in characters of the line buffer, not raw bytes: each valid
-    /// UTF-8 scalar counts as one, each invalid byte counts as one, and an
-    /// incomplete trailing sequence counts as one character; a command may
-    /// insert more than the count. A prefilled line already at the threshold
-    /// is accepted before input.
-    pub fn start_read_line_with_char_count(
-        &mut self,
-        prompt: Prompt,
-        char_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(
-            prompt,
-            hooks,
-            Some(ByteCountLimit::Characterwise(char_count)),
-            false,
-        )
-    }
-
-    /// Start an event-loop read with the bytewise raw-buffer cutoff; see
-    /// [`Editor::read_line_with_exact_byte_count`] for its semantics.
-    pub fn start_read_line_with_exact_byte_count(
-        &mut self,
-        prompt: Prompt,
-        byte_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.start_read_line_with_byte_count_option(
-            prompt,
-            hooks,
-            Some(ByteCountLimit::Bytewise(byte_count)),
-            false,
-        )
-    }
-
-    fn start_read_line_with_byte_count_option(
-        &mut self,
-        prompt: Prompt,
-        hooks: &mut impl Hooks,
-        byte_count: Option<ByteCountLimit>,
-        already_prompted: bool,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         Ok(ReadLineSession {
-            active: Some(self.begin_read(
-                prompt,
-                hooks,
-                byte_count,
-                already_prompted,
-                None,
-                Instant::now,
-            )?),
+            active: Some(self.begin_read(prompt, hooks, options, Instant::now)?),
         })
     }
 
@@ -719,11 +565,8 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                     // message must move below the line again.
                     posted_message = posted_message && !Self::frame_redrawn_before_message(state);
                 }
-                StartupOperation::SetExactByteCountLimit(limit) => {
-                    state.set_exact_byte_count_limit(limit);
-                }
-                StartupOperation::SetExactCharCountLimit(limit) => {
-                    state.set_exact_char_count_limit(limit);
+                StartupOperation::SetLimit(limit) => {
+                    state.set_limit(limit);
                 }
                 StartupOperation::SetScreenSize(size) => {
                     // Hook-staged geometry never repaints at any stage:
@@ -776,11 +619,14 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         &mut self,
         prompt: Prompt,
         hooks: &mut impl Hooks,
-        byte_count: Option<ByteCountLimit>,
-        already_prompted: bool,
-        timeout: Option<Duration>,
+        options: ReadOptions,
         mut now: impl FnMut() -> Instant,
     ) -> Result<ActiveRead<'_, T, H>, ReadlineError> {
+        let ReadOptions {
+            already_prompted,
+            limit,
+            timeout,
+        } = options;
         let persistent = self.read_timeout;
         self.bind_tty_special_chars();
         let cleanup = ReadCleanup {
@@ -814,7 +660,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
             .transpose()?;
         let mut state = EditorState::new(prompt, editor.pending_initial_line.take());
         state.read_deadline = deadline;
-        state.byte_count_limit = byte_count;
+        state.limit = limit;
         state.display.initial_column = editor.pending_initial_column.take().unwrap_or(0);
         editor.restore_persistent_state(&mut state);
         let diagnostics_on_terminal = if already_prompted {
@@ -1361,8 +1207,8 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     /// with that call are kept for the next read.
     /// Use [`Self::next_timeout`] to schedule the poll. This is separate from
     /// the partial-key timeout and applies to host-driven sessions. For a
-    /// blocking read, use [`Editor::read_line_with_timeout`] with a relative
-    /// timeout. Passing `None` clears this session's deadline.
+    /// blocking read, use [`Editor::read_line_with`] with
+    /// [`ReadOptions::with_timeout`] and a relative timeout. Passing `None` clears this session's deadline.
     pub fn set_deadline(&mut self, deadline: Option<Instant>) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
         read.state.read_deadline = deadline;
@@ -1370,56 +1216,26 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         Ok(())
     }
 
-    /// Set or replace the active per-read raw-byte cutoff with bytewise semantics.
+    /// Set or replace the active per-read acceptance limit.
     ///
-    /// This is the host-session counterpart to
-    /// [`crate::HookAccess::set_exact_byte_count_limit`]: it sets the same
-    /// `Bytewise` limit used by `start_read_line_with_exact_byte_count`, so
-    /// default multibyte self-inserts dispatch one byte at a time and the count
-    /// can stop inside a character. If no application-command operations are
-    /// suspended, a lowered limit already reached by the current line is
-    /// checked before new host input: the next `poll` or `feed` checks the
-    /// cutoff before dispatching queued or supplied events, keeping a supplied
-    /// event for the next read. If a command is suspended on a requested key or
-    /// paged completion, a host update defers automatic acceptance until that
-    /// continuation and its queued operations finish; the new cutoff is checked
-    /// afterward. This does not change
-    /// `*_with_byte_count` threshold semantics for reads that never update the
-    /// limit.
-    pub fn set_exact_byte_count_limit(
-        &mut self,
-        byte_count: NonZeroUsize,
-    ) -> Result<(), ReadlineError> {
+    /// Pass `None` to clear the limit. This is the host-session counterpart to
+    /// [`crate::HookAccess::set_limit`] and applies the same [`ReadLimit`]
+    /// models as [`ReadOptions`]. An [`ReadLimit::PerInputByte`] limit lets
+    /// default multibyte self-inserts dispatch one byte at a time so the count
+    /// can stop inside a character; [`ReadLimit::Characters`] counts
+    /// line-buffer characters (each valid UTF-8 scalar counts as one, each
+    /// invalid byte counts as one, and an incomplete trailing sequence counts
+    /// as one character). If no application-command operations are suspended,
+    /// a lowered limit already reached by the current line is checked before
+    /// new host input: the next `poll` or `feed` checks the cutoff before
+    /// dispatching queued or supplied events, keeping a supplied event for
+    /// the next read. If a command is suspended on a requested key or paged
+    /// completion, a host update defers automatic acceptance until that
+    /// continuation and its queued operations finish; the new cutoff is
+    /// checked afterward.
+    pub fn set_limit(&mut self, limit: Option<ReadLimit>) -> Result<(), ReadlineError> {
         let mut read = self.take_active()?;
-        read.state.set_exact_byte_count_limit(byte_count);
-        self.active = Some(read);
-        Ok(())
-    }
-
-    /// Set or replace the active per-read character cutoff with whole-character semantics.
-    ///
-    /// This is the host-session counterpart to
-    /// [`crate::HookAccess::set_exact_char_count_limit`]: it sets the same
-    /// `Characterwise` limit used by `start_read_line_with_char_count`, so
-    /// default multibyte self-inserts dispatch as whole characters. The
-    /// counting unit is characters of the line buffer: each valid UTF-8 scalar
-    /// counts as one, each invalid byte counts as one, and an incomplete
-    /// trailing sequence counts as one character. If no application-command
-    /// operations are suspended, a lowered limit already reached by the current
-    /// line is checked before new host input: the next `poll` or `feed` checks
-    /// the cutoff before dispatching queued or supplied events, keeping a supplied
-    /// event for the next read. If a command is suspended on a requested key or
-    /// paged completion, a host update defers automatic acceptance until that
-    /// continuation and its queued operations finish; the new cutoff is checked
-    /// afterward. This does not change
-    /// `*_with_byte_count` threshold semantics for reads that never update the
-    /// limit.
-    pub fn set_exact_char_count_limit(
-        &mut self,
-        char_count: NonZeroUsize,
-    ) -> Result<(), ReadlineError> {
-        let mut read = self.take_active()?;
-        read.state.set_exact_char_count_limit(char_count);
+        read.state.set_limit(limit);
         self.active = Some(read);
         Ok(())
     }
@@ -1506,46 +1322,21 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
         self.active()?.cleanup.editor.start_read_line(prompt, hooks)
     }
 
-    /// Start a nested read when the caller has already displayed the prompt.
-    /// Display `prompt.visible_bytes()` (or `prompt.visible()` for UTF-8 prompts) before the call and pass that same prompt.
-    /// The nested editor retains it for later redraw and owns subsequent output.
-    pub fn start_nested_read_line_already_prompted(
+    /// Start a nested host-driven read with per-read options.
+    ///
+    /// Accepts the same [`ReadOptions`] as [`Editor::start_read_line_with`],
+    /// including an acceptance limit or timeout. Drop or complete the
+    /// returned session before resuming the outer read.
+    pub fn start_nested_read_line_with(
         &mut self,
         prompt: Prompt,
+        options: ReadOptions,
         hooks: &mut impl Hooks,
     ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
         self.active()?
             .cleanup
             .editor
-            .start_read_line_already_prompted(prompt, hooks)
-    }
-
-    /// Start a nested event-loop read with the same per-read raw-byte count
-    /// accepted by [`Editor::start_read_line_with_byte_count`].
-    pub fn start_nested_read_line_with_byte_count(
-        &mut self,
-        prompt: Prompt,
-        byte_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.active()?
-            .cleanup
-            .editor
-            .start_read_line_with_byte_count(prompt, byte_count, hooks)
-    }
-
-    /// Start a nested read with the bytewise raw-buffer cutoff; see
-    /// [`Editor::read_line_with_exact_byte_count`] for its semantics.
-    pub fn start_nested_read_line_with_exact_byte_count(
-        &mut self,
-        prompt: Prompt,
-        byte_count: NonZeroUsize,
-        hooks: &mut impl Hooks,
-    ) -> Result<ReadLineSession<'_, T, H>, ReadlineError> {
-        self.active()?
-            .cleanup
-            .editor
-            .start_read_line_with_exact_byte_count(prompt, byte_count, hooks)
+            .start_read_line_with(prompt, options, hooks)
     }
 
     /// Resume and redraw the outer read after the host-side action and any
@@ -2092,7 +1883,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             editor.save_persistent_state(&self.state);
             return Ok(Poll::Ready(ReadlineResult::Interrupted));
         }
-        if self.state.byte_count_reached()
+        if self.state.limit_reached()
             && matches!(&outcome, EditorOutcome::Accepted(_))
             && (self.state.display.pending_text || self.state.input.changed_display)
         {

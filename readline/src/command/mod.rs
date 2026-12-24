@@ -446,12 +446,8 @@ where
                     self.render(state)?;
                     posted_message = posted_message && !Self::frame_redrawn_before_message(state);
                 }
-                CommandOperation::SetExactByteCountLimit(limit) => {
-                    state.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
-                    defer_byte_count_auto_accept = true;
-                }
-                CommandOperation::SetExactCharCountLimit(limit) => {
-                    state.set_exact_char_count_limit(limit);
+                CommandOperation::SetLimit(limit) => {
+                    state.set_limit(limit);
                     defer_byte_count_auto_accept = true;
                 }
                 CommandOperation::SetScreenSize(size) => {

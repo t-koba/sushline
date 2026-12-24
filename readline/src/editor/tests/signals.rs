@@ -304,7 +304,9 @@ fn check_signals_replay_meeting_byte_cutoff_accepts_without_new_input() {
                 return None;
             }
             self.pending = false;
-            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(1).unwrap());
+            editor.set_limit(Some(ReadLimit::PerInputByte(
+                std::num::NonZeroUsize::new(1).unwrap(),
+            )));
             editor.insert_text(b"x");
             None
         }
@@ -328,7 +330,7 @@ fn blocking_timeout_preserves_an_event_returned_after_expiration() {
     let mut line = Editor::new(Config::default(), terminal, History::new());
 
     assert_eq!(
-        line.read_line_with_timeout_and_clock(
+        line.read_line_with_duration_and_clock(
             Prompt::new("timed> "),
             Duration::from_millis(10),
             &mut (),
@@ -360,7 +362,7 @@ fn queued_input_follows_an_event_buffered_after_timeout_expiration() {
     let mut line = Editor::new(Config::default(), terminal, History::new());
 
     assert_eq!(
-        line.read_line_with_timeout_and_clock(
+        line.read_line_with_duration_and_clock(
             Prompt::new("timed> "),
             Duration::from_millis(10),
             &mut (),
@@ -372,8 +374,12 @@ fn queued_input_follows_an_event_buffered_after_timeout_expiration() {
     assert!(line.terminal.out.ends_with("\r\n"));
     line.queue_input(b"queued\r");
     assert_eq!(
-        line.read_line_with_timeout(Prompt::new(""), Duration::ZERO, &mut ())
-            .unwrap(),
+        line.read_line_with(
+            Prompt::new(""),
+            ReadOptions::default().with_timeout(Duration::ZERO),
+            &mut (),
+        )
+        .unwrap(),
         ReadlineResult::TimedOut
     );
     assert_eq!(
@@ -447,7 +453,7 @@ fn blocking_timeout_includes_startup_but_allows_one_stuffed_batch() {
             .unwrap();
         line.queue_input(before);
         let result = line
-            .read_line_with_timeout_and_clock(
+            .read_line_with_duration_and_clock(
                 Prompt::new("timed> "),
                 Duration::from_millis(50),
                 &mut hooks,
@@ -505,7 +511,7 @@ fn unconsumed_stuffed_input_keeps_startup_grace_for_next_read() {
     // order instead of timing out.
     for expected in [b"x".as_slice(), b"y".as_slice()] {
         assert_eq!(
-            line.read_line_with_timeout_and_clock(
+            line.read_line_with_duration_and_clock(
                 Prompt::new(""),
                 Duration::ZERO,
                 &mut hooks,
@@ -554,8 +560,12 @@ fn blocking_grace_preserves_nested_tail_and_host_deadline_order() {
         ReadlineResult::TimedOut,
     ] {
         assert_eq!(
-            line.read_line_with_timeout(Prompt::new(""), Duration::ZERO, &mut ())
-                .unwrap(),
+            line.read_line_with(
+                Prompt::new(""),
+                ReadOptions::default().with_timeout(Duration::ZERO),
+                &mut (),
+            )
+            .unwrap(),
             expected
         );
     }

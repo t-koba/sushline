@@ -204,19 +204,22 @@ A read deadline replays operations before ending the display, retaining
 `TimedOut` and leaving queued input for a later read. The Rust key-sequence
 extension replays before taking the pending prefix for fallback dispatch.
 
-The per-read raw-byte cutoff starts with `*_with_byte_count` (complete-dispatch
-threshold) or `*_with_exact_byte_count` (bytewise default self-inserts, so the
-count can stop inside a character). The active cutoff can be set or replaced
-mid-read with the same bytewise semantics: a blocking hook queues the narrow
-`CommandEditor::set_exact_byte_count_limit` or `HookEditor::set_exact_byte_count_limit` operation in order with other hook
-operations, and the editor checks the new limit after the queued operations
-finish, including operations suspended for a requested key or paged completion;
-an active host session calls `ReadLineSession::set_exact_byte_count_limit`
-directly, and a lowered limit already reached is observed before new host input
-is consumed, keeping a supplied event for the next read when no command
-operations are suspended; a host change while a requested key or paged
-completion is suspended defers acceptance until that continuation and its
-queued operations finish. A lowered limit accepts
+The per-read cutoff is a `ReadLimit` in `ReadOptions`: `AfterDispatch`
+(complete-dispatch threshold), `PerInputByte` (bytewise default self-inserts,
+so the count can stop inside a character), or `Characters` (line-buffer
+characters). `Editor::read_line_with`, `Editor::start_read_line_with`, and
+`SuspendedReadLine::start_nested_read_line_with` take `ReadOptions` for the
+limit, timeout, and already-prompted handoff. The active cutoff can be set,
+replaced, or cleared mid-read with `set_limit(Option<ReadLimit>)`: a blocking
+hook queues the narrow `CommandEditor::set_limit` or `HookEditor::set_limit`
+operation in order with other hook operations, and the editor checks the new
+limit after the queued operations finish, including operations suspended for a
+requested key or paged completion; an active host session calls
+`ReadLineSession::set_limit` directly, and a lowered limit already reached is
+observed before new host input is consumed, keeping a supplied event for the
+next read when no command operations are suspended; a host change while a
+requested key or paged completion is suspended defers acceptance until that
+continuation and its queued operations finish. A lowered limit accepts
 the current line with the batch tail left for the next read, while a raised
 limit lets the read continue; threshold reads that never update the limit keep
 their existing behavior. The only measured mid-read cutoff behavior is the

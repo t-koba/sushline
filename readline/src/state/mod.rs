@@ -2,6 +2,7 @@ use crate::buffer::LineBuffer;
 use crate::prompt::Prompt;
 use history::HistoryUndoEntry;
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 mod completion;
 mod display;
@@ -27,20 +28,79 @@ pub use undo::UndoRecord;
 use undo::{PendingInsert, UndoState};
 pub(crate) use vi::*;
 
-/// Per-read line-buffer byte or character threshold and input-boundary behavior.
+/// Per-read automatic-acceptance limit.
+///
+/// A limit is one-shot for the read that starts with it or sets it mid-read;
+/// reaching it accepts the line and leaves any unconsumed input for the next
+/// read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ByteCountLimit {
-    /// Check the byte count after a complete key dispatch.
-    Threshold(NonZeroUsize),
-    /// Dispatch default multibyte self-inserts bytewise before checking the count.
-    Bytewise(NonZeroUsize),
-    /// Check the character count after a complete key dispatch.
-    Characterwise(NonZeroUsize),
+pub enum ReadLimit {
+    /// Accept once the raw line buffer holds at least this many bytes.
+    ///
+    /// Checked after a completed key dispatch or command operation. A
+    /// multibyte self-insert or other command may overshoot the count, but
+    /// never splits a multibyte character or key dispatch.
+    AfterDispatch(NonZeroUsize),
+    /// Accept once the raw line buffer holds at least this many bytes,
+    /// checking default self-inserts one input byte at a time.
+    ///
+    /// A default multibyte self-insert dispatches bytewise before acceptance
+    /// is checked, so the limit can stop inside a UTF-8 scalar and leave the
+    /// rest of the character queued for the next read.
+    PerInputByte(NonZeroUsize),
+    /// Accept once the line buffer holds at least this many characters.
+    ///
+    /// Each valid UTF-8 scalar counts as one, each invalid byte counts as
+    /// one, and an incomplete trailing sequence counts as one character. A
+    /// command may insert more than the count.
+    Characters(NonZeroUsize),
 }
 
-impl ByteCountLimit {
-    fn is_bytewise(self) -> bool {
-        matches!(self, Self::Bytewise(_))
+impl ReadLimit {
+    fn is_per_input_byte(self) -> bool {
+        matches!(self, Self::PerInputByte(_))
+    }
+}
+
+/// Options for one read.
+///
+/// Pass these to [`crate::Editor::read_line_with`],
+/// [`crate::Editor::start_read_line_with`], or
+/// [`crate::SuspendedReadLine::start_nested_read_line_with`]. Defaults read
+/// normally, with no limit and no per-read timeout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReadOptions {
+    /// The caller has already displayed the nonempty prompt.
+    ///
+    /// Display `prompt.visible_bytes()` (or `prompt.visible()` for UTF-8
+    /// prompts) before starting the read and pass the same prompt. The
+    /// editor skips its initial prompt-only render and retains the prompt
+    /// and its geometry for later redisplay; all subsequent terminal output
+    /// remains editor-owned.
+    pub already_prompted: bool,
+    /// Automatic-acceptance limit for this read.
+    pub limit: Option<ReadLimit>,
+    /// Relative timeout for this read, overriding any persistent timeout.
+    pub timeout: Option<Duration>,
+}
+
+impl ReadOptions {
+    /// Set the automatic-acceptance limit for this read.
+    pub fn with_limit(mut self, limit: ReadLimit) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Set the relative timeout for this read.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Mark that the caller has already displayed the read's prompt.
+    pub fn already_prompted(mut self) -> Self {
+        self.already_prompted = true;
+        self
     }
 }
 
@@ -88,7 +148,7 @@ pub(crate) struct EditorState {
     /// The pending count is an implicit universal-argument multiplier.
     pub(crate) numeric_arg_universal: bool,
     /// Automatically accept once the raw line buffer reaches this byte or character count.
-    pub(crate) byte_count_limit: Option<ByteCountLimit>,
+    pub(crate) limit: Option<ReadLimit>,
     /// The current line was accepted through the normal `accept-line` command.
     pub(crate) accepted_by_newline: bool,
     pub(crate) mark: Option<usize>,
@@ -146,7 +206,7 @@ impl EditorState {
             numeric_arg_universal: false,
             event_interval: None,
             read_deadline: None,
-            byte_count_limit: None,
+            limit: None,
             accepted_by_newline: false,
             mark: None,
             overwrite_mode: false,
@@ -159,13 +219,8 @@ impl EditorState {
         }
     }
 
-    pub(crate) fn set_exact_byte_count_limit(&mut self, limit: NonZeroUsize) {
-        self.byte_count_limit = Some(ByteCountLimit::Bytewise(limit));
-        self.defer_cutoff_during_continuation();
-    }
-
-    pub(crate) fn set_exact_char_count_limit(&mut self, limit: NonZeroUsize) {
-        self.byte_count_limit = Some(ByteCountLimit::Characterwise(limit));
+    pub(crate) fn set_limit(&mut self, limit: Option<ReadLimit>) {
+        self.limit = limit;
         self.defer_cutoff_during_continuation();
     }
 
@@ -177,13 +232,13 @@ impl EditorState {
         }
     }
 
-    pub(crate) fn byte_count_reached(&self) -> bool {
-        match self.byte_count_limit {
+    pub(crate) fn limit_reached(&self) -> bool {
+        match self.limit {
             None => false,
-            Some(ByteCountLimit::Threshold(count) | ByteCountLimit::Bytewise(count)) => {
+            Some(ReadLimit::AfterDispatch(count) | ReadLimit::PerInputByte(count)) => {
                 self.buffer.as_bytes().len() >= count.get()
             }
-            Some(ByteCountLimit::Characterwise(count)) => self.buffer.len_chars() >= count.get(),
+            Some(ReadLimit::Characters(count)) => self.buffer.len_chars() >= count.get(),
         }
     }
 
@@ -193,12 +248,11 @@ impl EditorState {
                 && self.input.completion_continuation.is_none()
                 && self.input.command_key.is_none();
         }
-        self.byte_count_reached() && !self.input.defer_byte_count_auto_accept
+        self.limit_reached() && !self.input.defer_byte_count_auto_accept
     }
 
-    pub(crate) fn byte_count_is_bytewise(&self) -> bool {
-        self.byte_count_limit
-            .is_some_and(ByteCountLimit::is_bytewise)
+    pub(crate) fn limit_is_per_input_byte(&self) -> bool {
+        self.limit.is_some_and(ReadLimit::is_per_input_byte)
     }
 
     /// Translate every entry index held by an active read after a front trim.

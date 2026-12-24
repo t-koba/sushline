@@ -6,8 +6,9 @@ use common::MemoryTerminal;
 use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionDisplayContext,
     CompletionOptions, CompletionRequest, CompletionResponse, CompletionType, Config, Edit, Editor,
-    History, HookAccess, HookEditor, Hooks, InputrcPath, KeyMapName, Prompt, ReadlineResult,
-    SavedPrompt, SigintPolicy, TerminalEvent, TerminalSize, UndoRecord,
+    History, HookAccess, HookEditor, Hooks, InputrcPath, KeyMapName, Prompt, ReadLimit,
+    ReadOptions, ReadlineResult, SavedPrompt, SigintPolicy, TerminalEvent, TerminalSize,
+    UndoRecord,
 };
 use std::num::NonZeroUsize;
 use std::task::Poll;
@@ -367,9 +368,9 @@ fn blocking_cutoff_update_waits_for_requested_key_continuation() {
         fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor) {
             assert_eq!(context.line, b"ab");
             if self.chars {
-                editor.set_exact_char_count_limit(NonZeroUsize::new(2).unwrap());
+                editor.set_limit(Some(ReadLimit::Characters(NonZeroUsize::new(2).unwrap())));
             } else {
-                editor.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap());
+                editor.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())));
             }
             editor.request_key();
             editor.insert_text(b"z");
@@ -393,15 +394,17 @@ fn blocking_cutoff_update_waits_for_requested_key_continuation() {
             received_key: None,
         };
         let result = if chars {
-            editor.read_line_with_char_count(
+            editor.read_line_with(
                 Prompt::new(""),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::Characters(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         } else {
-            editor.read_line_with_exact_byte_count(
+            editor.read_line_with(
                 Prompt::new(""),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
         }
@@ -961,7 +964,7 @@ impl Hooks for ListCompletions {
         assert_eq!(context.point, 1);
         assert_eq!(context.key, b"\x0f");
         if let Some(cutoff) = self.cutoff {
-            editor.set_exact_byte_count_limit(cutoff);
+            editor.set_limit(Some(ReadLimit::PerInputByte(cutoff)));
         }
         editor.list_completions();
         editor.insert_text(b"!");
@@ -1081,9 +1084,10 @@ fn lowered_cutoff_waits_for_paged_completion_operations() {
             display_calls: 0,
         };
         let mut read = editor
-            .start_read_line_with_exact_byte_count(
+            .start_read_line_with(
                 Prompt::new(""),
-                NonZeroUsize::new(4).unwrap(),
+                ReadOptions::default()
+                    .with_limit(ReadLimit::PerInputByte(NonZeroUsize::new(4).unwrap())),
                 &mut hooks,
             )
             .unwrap();
@@ -1095,7 +1099,7 @@ fn lowered_cutoff_waits_for_paged_completion_operations() {
         );
         assert_eq!(read.snapshot().unwrap().line, b"a", "{name}");
         if host_lowers {
-            read.set_exact_byte_count_limit(NonZeroUsize::new(1).unwrap())
+            read.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(1).unwrap())))
                 .unwrap();
             // The host lowered the cutoff while paged completion suspends the
             // command; acceptance must wait for the pager and the queued insert.
@@ -1813,7 +1817,7 @@ fn hook_completion_listing_resumes_before_trailing_input() {
             if matches!(self, Self::Startup | Self::Custom) {
                 Self::list(editor);
                 if matches!(self, Self::Startup) {
-                    editor.set_exact_byte_count_limit(NonZeroUsize::new(8).unwrap());
+                    editor.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(8).unwrap())));
                     editor.queue_input(b"ytail\r");
                 }
             }
@@ -2010,7 +2014,7 @@ fn canceling_pre_prompt_listing_keeps_pre_input_due() {
                 Poll::Ready(ReadlineResult::Line(b"ab!?x".to_vec()))
             );
         } else {
-            read.set_exact_byte_count_limit(NonZeroUsize::new(2).unwrap())
+            read.set_limit(Some(ReadLimit::PerInputByte(NonZeroUsize::new(2).unwrap())))
                 .unwrap();
             assert_eq!(
                 read.feed(bytes(b"ntail\r"), &mut hook).unwrap(),

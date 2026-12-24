@@ -9,7 +9,7 @@ use crate::inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
 use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
 use crate::prompt::{Prompt, SavedPrompt};
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
-use crate::state::{UndoRecord, shifted_history_index};
+use crate::state::{ReadLimit, UndoRecord, shifted_history_index};
 use crate::terminal::TerminalSize;
 use crate::variables::Variables;
 use history::HistoryBackend;
@@ -17,7 +17,6 @@ use history::expansion::{
     HistoryChars, HistoryExpansion, HistoryExpansionPolicy, HistoryExpansionState,
     expand_history_with_status_with_state,
 };
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Mutex;
 use std::{io, time::Duration};
@@ -198,8 +197,7 @@ pub(crate) enum CommandOperation {
     Display(DisplayOperation),
     Shared(HookOperation),
     SetPrompt(Prompt),
-    SetExactByteCountLimit(NonZeroUsize),
-    SetExactCharCountLimit(NonZeroUsize),
+    SetLimit(Option<ReadLimit>),
     SetScreenSize(TerminalSize),
     InvokeApplicationCommand(String),
 }
@@ -431,8 +429,7 @@ impl ActiveReadConfiguration<'_> {
 /// [`HookAccess::clear_visible_line`], [`HookAccess::on_new_line`],
 /// [`HookAccess::force_display_update`], [`HookAccess::crlf`],
 /// [`HookAccess::screen_size`], [`HookAccess::set_screen_size`],
-/// [`HookAccess::queue_input`], [`HookAccess::set_exact_byte_count_limit`],
-/// [`HookAccess::set_exact_char_count_limit`],
+/// [`HookAccess::queue_input`], [`HookAccess::set_limit`],
 /// [`HookAccess::event_hook_interval`], and
 /// [`HookAccess::set_event_hook_interval`].
 /// Each editor replays them through its existing staged queues and
@@ -817,36 +814,21 @@ pub trait HookAccess<'a>: sealed::Sealed {
         self.set_prompt(prompt.into_prompt());
     }
 
-    /// Set or replace the active per-read raw-byte cutoff with bytewise semantics.
+    /// Set or replace the active per-read acceptance limit.
     ///
-    /// The editor applies this in operation order with the existing `Bytewise`
-    /// behavior: default multibyte self-inserts dispatch one byte at a time so
-    /// the count can stop inside a character, matching the
-    /// `*_with_exact_byte_count` start-of-read APIs. The new limit is checked
-    /// after the queued operations finish, including requested-key or paged
-    /// completion continuations; a lowered limit already reached by
-    /// the current line is observed before new host input is consumed.
-    fn set_exact_byte_count_limit(&mut self, byte_count: NonZeroUsize) {
-        sealed::Sealed::push_byte_limit(self, byte_count);
-    }
-
-    /// Set or replace the active per-read character cutoff with whole-character semantics.
-    ///
-    /// The editor applies this in operation order with the existing
-    /// `Characterwise` behavior: default multibyte self-inserts dispatch as
-    /// whole characters, matching the `*_with_char_count` start-of-read APIs.
-    /// The counting unit is characters of the line buffer: each valid UTF-8
-    /// scalar counts as one, each invalid byte counts as one, and an
-    /// incomplete trailing sequence counts as one character. The new limit is
-    /// checked after the queued operations finish, including requested-key or
-    /// paged completion continuations; a lowered limit already reached by
-    /// the current line is observed before new host input is consumed.
-    fn set_exact_char_count_limit(&mut self, char_count: NonZeroUsize) {
-        sealed::Sealed::push_char_limit(self, char_count);
+    /// Pass `None` to remove the limit. The editor applies this in operation
+    /// order after the queued operations finish, including requested-key or
+    /// paged completion continuations; a lowered limit already reached by the
+    /// current line is observed before new host input is consumed. The limit
+    /// uses the same [`ReadLimit`] models as the read-start options.
+    fn set_limit(&mut self, limit: Option<ReadLimit>) {
+        sealed::Sealed::push_limit(self, limit);
     }
 }
 
 mod sealed {
+    use crate::ReadLimit;
+
     /// Staged queue behind [`super::HookAccess`].
     ///
     /// Routing the shared queued operations through this crate-private trait
@@ -915,8 +897,7 @@ mod sealed {
 
         fn push_prompt(&mut self, prompt: crate::prompt::Prompt);
         fn push_screen_size(&mut self, size: crate::terminal::TerminalSize);
-        fn push_byte_limit(&mut self, limit: std::num::NonZeroUsize);
-        fn push_char_limit(&mut self, limit: std::num::NonZeroUsize);
+        fn push_limit(&mut self, limit: Option<ReadLimit>);
         fn event_interval_value(&self) -> Option<Option<std::time::Duration>>;
         fn set_event_interval_value(
             &mut self,
@@ -961,14 +942,8 @@ impl sealed::Sealed for CommandEditor<'_> {
         self.operations.push(CommandOperation::SetScreenSize(size));
     }
 
-    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
-        self.operations
-            .push(CommandOperation::SetExactByteCountLimit(limit));
-    }
-
-    fn push_char_limit(&mut self, limit: NonZeroUsize) {
-        self.operations
-            .push(CommandOperation::SetExactCharCountLimit(limit));
+    fn push_limit(&mut self, limit: Option<ReadLimit>) {
+        self.operations.push(CommandOperation::SetLimit(limit));
     }
 
     fn event_interval_value(&self) -> Option<Option<Duration>> {
@@ -1078,14 +1053,8 @@ impl sealed::Sealed for HookEditor<'_> {
         self.operations.push(StartupOperation::SetScreenSize(size));
     }
 
-    fn push_byte_limit(&mut self, limit: NonZeroUsize) {
-        self.operations
-            .push(StartupOperation::SetExactByteCountLimit(limit));
-    }
-
-    fn push_char_limit(&mut self, limit: NonZeroUsize) {
-        self.operations
-            .push(StartupOperation::SetExactCharCountLimit(limit));
+    fn push_limit(&mut self, limit: Option<ReadLimit>) {
+        self.operations.push(StartupOperation::SetLimit(limit));
     }
 
     fn event_interval_value(&self) -> Option<Option<Duration>> {
@@ -1142,12 +1111,8 @@ macro_rules! forward_sealed {
                 self.$field.push_screen_size(size);
             }
 
-            fn push_byte_limit(&mut self, limit: NonZeroUsize) {
-                self.$field.push_byte_limit(limit);
-            }
-
-            fn push_char_limit(&mut self, limit: NonZeroUsize) {
-                self.$field.push_char_limit(limit);
+            fn push_limit(&mut self, limit: Option<ReadLimit>) {
+                self.$field.push_limit(limit);
             }
 
             fn event_interval_value(&self) -> Option<Option<Duration>> {
@@ -1251,8 +1216,7 @@ pub(crate) enum StartupOperation {
     Shared(HookOperation),
     Prompt(Prompt),
     Message(Option<Prompt>),
-    SetExactByteCountLimit(NonZeroUsize),
-    SetExactCharCountLimit(NonZeroUsize),
+    SetLimit(Option<ReadLimit>),
     SetScreenSize(TerminalSize),
 }
 

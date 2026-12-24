@@ -77,7 +77,7 @@ fn already_prompted_read_renders_prompt_after_screen_diagnostics() {
     line.terminal.out.push_str(prompt.visible());
 
     let read = line
-        .start_read_line_already_prompted(prompt, &mut ())
+        .start_read_line_with(prompt, ReadOptions::default().already_prompted(), &mut ())
         .unwrap();
     assert_eq!(read.snapshot().unwrap().line, b"");
     drop(read);
@@ -104,7 +104,7 @@ fn already_prompted_exact_width_prompt_does_not_assume_wrap() {
     line.terminal.out.push_str(prompt.visible());
 
     let mut read = line
-        .start_read_line_already_prompted(prompt, &mut ())
+        .start_read_line_with(prompt, ReadOptions::default().already_prompted(), &mut ())
         .unwrap();
     assert_eq!(
         read.feed(TerminalEvent::Bytes(b"x".to_vec()), &mut ())

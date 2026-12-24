@@ -7,8 +7,9 @@ use readline::{
     CommandContext, CommandEditor, CompletionCandidate, CompletionContext, CompletionOptions,
     CompletionQuoteState, CompletionRequest, CompletionResponse, CompletionType, Config, Edit,
     Editor, EventEditor, History, HistoryExpansion, HistoryExpansionContext, HookAccess,
-    HookEditor, Hooks, KeyMapName, LineExpansionContext, Prompt, QuoteContext, ReadlineResult,
-    SpellCorrectionContext, StartupEditor, TerminalEvent, TerminalSize,
+    HookEditor, Hooks, KeyMapName, LineExpansionContext, Prompt, QuoteContext, ReadLimit,
+    ReadOptions, ReadlineResult, SpellCorrectionContext, StartupEditor, TerminalEvent,
+    TerminalSize,
 };
 use std::cell::Cell;
 
@@ -453,7 +454,9 @@ fn pre_input_exact_byte_cutoffs_apply_before_input() {
                     mark: None,
                 });
             }
-            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+            editor.set_limit(Some(ReadLimit::PerInputByte(
+                std::num::NonZeroUsize::new(2).unwrap(),
+            )));
         }
     }
 
@@ -594,7 +597,9 @@ fn hook_editor_runtime_configuration_matches_command_editor() {
                     io.write_bytes(ctx.line)?;
                     Ok(readline::RedisplayFrame::single_line())
                 });
-                editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+                editor.set_limit(Some(ReadLimit::PerInputByte(
+                    std::num::NonZeroUsize::new(2).unwrap(),
+                )));
             }
             self.observed.push((
                 editor.variables().get("parity-probe").cloned(),
@@ -653,7 +658,9 @@ fn completion_hook_exact_cutoff_applies_in_queue_order() {
             editor: &mut HookEditor<'_>,
         ) -> Option<CompletionResponse> {
             self.calls += 1;
-            editor.set_exact_byte_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+            editor.set_limit(Some(ReadLimit::PerInputByte(
+                std::num::NonZeroUsize::new(2).unwrap(),
+            )));
             None
         }
     }
@@ -2458,7 +2465,9 @@ fn pre_input_exact_char_cutoffs_apply_before_input() {
                     mark: None,
                 });
             }
-            editor.set_exact_char_count_limit(std::num::NonZeroUsize::new(2).unwrap());
+            editor.set_limit(Some(ReadLimit::Characters(
+                std::num::NonZeroUsize::new(2).unwrap(),
+            )));
         }
     }
 
@@ -2489,7 +2498,11 @@ fn pre_input_exact_char_cutoffs_apply_before_input() {
         };
         let result = match char_budget {
             Some(budget) => editor
-                .read_line_with_char_count(Prompt::new("> "), budget, &mut hooks)
+                .read_line_with(
+                    Prompt::new("> "),
+                    ReadOptions::default().with_limit(ReadLimit::Characters(budget)),
+                    &mut hooks,
+                )
                 .unwrap(),
             None => editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
         };
@@ -2774,8 +2787,12 @@ fn shared_surface_edits<'a, E: HookAccess<'a>>(editor: &mut E, tag: &[u8]) {
     editor.on_new_line();
     editor.force_display_update();
     editor.crlf();
-    editor.set_exact_byte_count_limit(NonZeroUsize::new(1000).unwrap());
-    editor.set_exact_char_count_limit(NonZeroUsize::new(1000).unwrap());
+    editor.set_limit(Some(ReadLimit::PerInputByte(
+        NonZeroUsize::new(1000).unwrap(),
+    )));
+    editor.set_limit(Some(ReadLimit::Characters(
+        NonZeroUsize::new(1000).unwrap(),
+    )));
     let saved = editor.save_prompt();
     editor.set_prompt(Prompt::new("other> "));
     editor.restore_prompt(saved);

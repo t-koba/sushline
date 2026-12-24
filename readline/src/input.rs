@@ -899,7 +899,7 @@ where
                 self.keymap.lookup(self.keymap.current(), &pending[..1]),
                 Some(KeyBinding::Command(EditCommand::SelfInsert))
             )
-            && (!state.byte_count_is_bytewise()
+            && (!state.limit_is_per_input_byte()
                 || self.keymap.has_prefix(self.keymap.current(), pending))
         {
             state.input.pending_key = std::mem::take(buffered);
@@ -948,7 +948,7 @@ where
                 && pending[0] >= 0x80
             {
                 let char_len = split_first_unit(pending).0.len();
-                if !state.byte_count_is_bytewise()
+                if !state.limit_is_per_input_byte()
                     && char_len > 1
                     && std::str::from_utf8(&pending[..char_len]).is_ok()
                 {

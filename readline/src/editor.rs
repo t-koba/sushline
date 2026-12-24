@@ -52,7 +52,7 @@ pub enum ReadlineResult {
     ///
     /// Returned by [`ReadLineSession::poll`] or [`ReadLineSession::feed`] when
     /// the host sets a deadline with [`ReadLineSession::set_deadline`], or by
-    /// [`Editor::read_line_with_timeout`] when its relative timeout expires.
+    /// [`Editor::read_line_with`] when its [`ReadOptions::timeout`] expires.
     /// The line is not accepted or added to history.
     TimedOut,
     /// End-of-file was reached before a line was accepted.
@@ -410,8 +410,9 @@ where
     /// active read keeps the deadline sampled when it started, matching the
     /// measured GNU Readline 8.3-p6 behavior where `rl_set_timeout` and
     /// `rl_clear_timeout` from a bound command leave the active `readline`
-    /// live. An explicit [`Editor::read_line_with_timeout`] deadline wins for
-    /// that read without changing this setting. Use
+    /// live. An explicit timeout in [`Editor::read_line_with`] or
+    /// [`Editor::start_read_line_with`] wins for that read without changing
+    /// this setting. Use
     /// [`ReadLineSession::set_deadline`] to change the active host-driven
     /// deadline.
     pub fn read_timeout(&self) -> Option<Duration> {

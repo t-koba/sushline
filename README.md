@@ -170,6 +170,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 This avoids dependence on the user's inputrc while retaining Readline-style
 editing-mode and key-binding configuration.
 
+### Read limits and options
+
+`Editor::read_line` takes a prompt and hooks. Use `ReadOptions` with
+`Editor::read_line_with`, `Editor::start_read_line_with`, or
+`SuspendedReadLine::start_nested_read_line_with` to combine per-read options:
+`with_limit(ReadLimit)` sets automatic acceptance, `with_timeout(Duration)`
+sets a relative deadline, and `already_prompted` records that your code already
+displayed the nonempty prompt. Options chain from `ReadOptions::default()`, for
+example `ReadOptions::default().already_prompted().with_limit(limit).with_timeout(timeout)`.
+A limit is one-shot for its read and leaves input past the accepted line for
+the next read:
+
+- `ReadLimit::AfterDispatch(n)` accepts once the raw line buffer holds at
+  least `n` bytes, checked after a completed key dispatch or command. A
+  multibyte self-insert or other command can overshoot, but dispatch never
+  splits a character.
+- `ReadLimit::PerInputByte(n)` accepts at `n` raw line-buffer bytes while
+  dispatching default self-inserts one input byte at a time, so it can stop
+  inside a UTF-8 scalar and leave the remaining bytes queued.
+- `ReadLimit::Characters(n)` accepts once the line holds `n` characters: each
+  valid UTF-8 scalar counts as one, each invalid byte counts as one, and an
+  incomplete trailing sequence counts as one; a command can overshoot.
+
+Hooks and hosts can replace the active limit mid-read with
+`set_limit(Some(limit))` or clear it with `set_limit(None)`.
+
 ### Host-driven line sessions
 
 Use `ReadLineSession` when your application already owns an event loop. A
@@ -321,14 +347,15 @@ editor handles queued input, signals, and expired deadlines before running an
 idle callback. No callbacks run while the read is suspended, and a late wakeup
 runs at most one tick, starting the next interval when the callback returns.
 
-For a one-read blocking deadline, use `Editor::read_line_with_timeout`; a
-`ReadLineSession` can set or change its active deadline with `set_deadline`.
-To persist a relative timeout across reads, use `Editor::set_read_timeout` and
-`Editor::clear_read_timeout`. `CommandEditor`, `HookEditor` (including startup
+For a one-read blocking deadline, use `Editor::read_line_with` with
+`ReadOptions::with_timeout`; a `ReadLineSession` can set or change its active
+deadline with `set_deadline`, or start with `ReadOptions::with_timeout` through
+`Editor::start_read_line_with`. To persist a relative timeout across reads,
+use `Editor::set_read_timeout` and `Editor::clear_read_timeout`. `CommandEditor`, `HookEditor` (including startup
 and event editors), and `ReadLineSession::with_configuration` expose the same
 persistent setting while a read is active; changes affect subsequent reads,
-not the active read. An explicit `read_line_with_timeout` duration overrides
-the persistent setting for that call without changing it. The blocking timeout
+not the active read. An explicit `ReadOptions::timeout` overrides
+the persistent setting for that read without changing it. The blocking timeout
 includes startup hooks and initial redisplay. Expiration does not interrupt a
 running hook. `pre_input` runs once `pre_prompt` operations finish, even after a
 slow startup. If a completion listing still needs an answer, the read can
@@ -354,7 +381,7 @@ or idle deadline, or zero for pending macro replay, input, or events.
 `&mut HookEditor<'_>`. Use `snapshot()` to inspect the entry draft and
 `insert_text`, edits, undo, prompt, message, bell and display operations to
 update it on return. Bindings and keymaps can be configured too. It cannot
-list completions or request acceptance. It can queue an exact byte or character cutoff with `set_exact_byte_count_limit` or `set_exact_char_count_limit`.
+list completions or request acceptance. It can set or clear the per-read acceptance limit with `set_limit(Some(limit))` or `set_limit(None)`.
 
 For `ReadDeadline`, edits redraw before display cleanup but the result is
 still `ReadlineResult::TimedOut`; `queue_input` supplies a later read.
@@ -469,9 +496,10 @@ as it was at hook entry. For example, save it in `pre_prompt`, set a temporary
 prompt, then call `editor.restore_prompt(saved)` on an idle tick. Restoration
 has the same redraw timing as `set_prompt` and leaves the draft untouched.
 
-Either hook can set an exact per-read raw-byte cutoff with
-`set_exact_byte_count_limit`, or an exact per-read character cutoff with
-`set_exact_char_count_limit` (characters of the line buffer: each valid UTF-8 scalar
+Either hook can set or clear the per-read acceptance limit with
+`set_limit(Some(limit))` or `set_limit(None)` (the
+[`ReadLimit` models](#read-limits-and-options) cover post-dispatch bytes,
+per-input-byte raw bytes, and line-buffer characters, where each valid UTF-8 scalar
 counts as one, each invalid byte counts as one, and an incomplete trailing
 sequence counts as one character), and configure bindings, keymap targets and inputrc
 variables with `bind_api`. Targeting a map for binding does not change dispatch:

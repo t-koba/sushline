@@ -944,7 +944,7 @@ CI runs the following checks by event:
 | --- | --- |
 | Push to a non-`mizu` branch or tag, or a pull request | `ci / check`, `ci / msrv`, `ci / oracle`, and `ci / windows-terminal`. Upstream-only measurements and the replica job are skipped. |
 | Manual dispatch with `refresh_upstream_measurements: false` (default) | The same four jobs as a push/PR. |
-| Manual dispatch with `refresh_upstream_measurements: true` | `ci / check`, `ci / msrv`, `ci / oracle` (including upstream primary measurements), `ci / windows-terminal`, and `ci / oracle-measurements-replica`; required comparison, primary measurement, and replica report artifacts, plus primary/replica agreement checks. |
+| Manual dispatch with `refresh_upstream_measurements: true` | `ci / check`, `ci / msrv`, `ci / oracle` (including optional upstream primary measurements), `ci / windows-terminal`, and `ci / oracle-measurements-replica`; one primary measurement bundle and one replica measurement bundle with provenance manifests, plus primary/replica agreement checks. |
 
 For every workflow event, `ci / check` runs formatting, Clippy, and the
 non-oracle workspace tests, while `ci / msrv` repeats those tests and
@@ -966,20 +966,28 @@ The dependency-free workflow guard in `ci / check` validates action pins and
 these event routes, with positive and mutation-based negative self-tests. Run
 `python3 .github/scripts/check-action-pins.py --self-test` locally; it reads the
 workflow without running oracle probes. It supports the workflow's plain block
-mapping layout, counts measurement steps without a parallel measurement
-inventory, and checks each required replica-agreement identity and its
+mapping layout, checks ordinary/refresh routing, required probes and report
+bundle collection, and each required replica-agreement identity and its
 comparison command.
 
 The regular oracle check does not run all upstream measurements. Request the
-manual refresh to run the 55 upstream-only primary measurement/report steps
-and the raw full-file GNU probes, then the 35 fresh-runner replica measurement
-steps and existing agreement checks. The refresh requires every listed primary
-report in `pinned-readline-8.3-measurements` (excluding the three mixed comparison
-files) and the replica report artifacts. Missing required reports or failed
-assertions fail the refresh. Both runners check out `github.sha`; the replica
-needs the primary oracle job, restores only its exact digest/configuration-pinned
-Readline cache (a miss fails), and downloads the primary artifact from the same
-workflow run. A skipped replica check is not evidence of a measurement refresh.
+manual refresh to run the optional upstream primary measurements through one
+refresh-only runner, `.github/scripts/run-oracle-primary-measurements.sh`, which
+orchestrates the existing probe scripts and the probes extracted from the
+workflow, while the mixed full-file step keeps its raw GNU probes opt-in. The
+shared collector, `.github/scripts/collect-oracle-measurements.py`, then stages
+every required primary report into one `pinned-readline-8.3-measurements`
+bundle with a manifest recording each report's origin and role, and fails if
+any required report is missing. The fresh-runner replica runs its independent
+measurements, stages every required report the same way into one
+`pinned-readline-8.3-measurements-replica` bundle, and downloads the primary
+bundle for the existing agreement checks. Collection and upload still run after
+a measurement failure so partial reports and the manifest remain available for
+diagnosis. Missing required reports or failed assertions fail the refresh. Both
+runners check out `github.sha`; the replica needs the primary oracle job,
+restores only its exact digest/configuration-pinned Readline cache (a miss
+fails), and downloads the primary bundle from the same workflow run. A skipped
+replica check is not evidence of a measurement refresh.
 
 ## License
 

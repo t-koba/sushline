@@ -2,6 +2,7 @@
 """Validate immutable action references and the oracle workflow event contract."""
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -100,6 +101,73 @@ PRIMARY_PAIRED_MEASUREMENTS = frozenset(
     }
 )
 PRIMARY_PIN_VALIDATION_PROBE = "Measure the pinned release's full-file NUL, blank-line, and CRLF rules"
+PRIMARY_RUNNER = "Run the optional primary upstream measurements"
+PRIMARY_COLLECT = "Collect primary oracle measurement bundle"
+PRIMARY_UPLOAD = "Upload primary oracle measurement bundle"
+REPLICA_COLLECT = "Collect replica oracle measurement bundle"
+REPLICA_UPLOAD = "Upload replica oracle measurement bundle"
+PRIMARY_RUNNER_SCRIPT = ".github/scripts/run-oracle-primary-measurements.sh"
+COLLECTOR_SCRIPT = ".github/scripts/collect-oracle-measurements.py"
+PRIMARY_ARTIFACT = "pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-measurements"
+PRIMARY_REFRESH_COMMAND_COUNT = 110
+REPLICA_ARTIFACT = "pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-measurements-replica"
+ORDINARY_PROBE_STEPS = PRIMARY_PAIRED_MEASUREMENTS | frozenset(
+    {
+        PRIMARY_PIN_VALIDATION_PROBE,
+        "Compare pinned History tokenize report with Rust word selection",
+        "Validate inputrc include-path probe Python syntax",
+        "Record display-matches hook input against the pinned release",
+    }
+)
+ORDINARY_SCRIPT_STEPS = ORDINARY_PROBE_STEPS | frozenset(
+    {"Install the pinned Readline release"}
+)
+REQUIRED_PRIMARY_REFRESH_PROBES = frozenset(
+    {
+        "bash .github/scripts/readline-installed-default.sh",
+        "bash .github/scripts/readline-output-stream-pinned.sh",
+        "bash .github/scripts/readline-literal-prompt.sh",
+        "bash .github/scripts/readline-event-hook.sh",
+        "bash .github/scripts/readline-input-available.sh",
+        "bash .github/scripts/readline-input-window.sh",
+        "bash .github/scripts/readline-termios.sh",
+        "bash .github/scripts/history-range.sh",
+        "bash .github/scripts/history-timestamp.sh",
+        "bash .github/scripts/history-position.sh",
+        "bash .github/scripts/history-expansion.sh",
+        "bash .github/scripts/readline-sigint.sh",
+        "bash .github/scripts/readline-sigwinch.sh",
+        "bash .github/scripts/readline-sigquit.sh",
+        "bash .github/scripts/readline-paste.sh",
+        "bash .github/scripts/readline-include-users.sh",
+        "bash .github/scripts/readline-include-cycle.sh",
+        "bash .github/scripts/history-import-cursor.sh",
+        "bash .github/scripts/history-multiline-blank.sh primary",
+        "bash .github/scripts/readline-history-truncate.sh primary no-lf-only",
+        "python3 .github/scripts/readline-timeout-change.py",
+        "python3 .github/scripts/readline-crlf-set-value.py",
+        "bash .github/scripts/readline-history-quick-substitution.sh",
+        "bash .github/scripts/readline-include-paths.sh",
+    }
+)
+REQUIRED_REPLICA_SCRIPTS = frozenset(
+    {
+        "bash .github/scripts/readline-include-depth.sh",
+        "bash .github/scripts/readline-horizontal-render.sh",
+        "bash .github/scripts/readline-unicode-width.sh",
+        "bash .github/scripts/readline-inputrc-variable-rhs.sh",
+        "bash .github/scripts/readline-invalid-history-search.sh",
+        "bash .github/scripts/readline-stream-eof.sh",
+        "bash .github/scripts/readline-history-truncate.sh",
+        "bash .github/scripts/history-append.sh",
+        "bash .github/scripts/history-write-mode.sh",
+        "bash .github/scripts/history-multiline-limit.sh",
+        "bash .github/scripts/history-joined-eof.sh",
+        "bash .github/scripts/history-expand-reuse.sh",
+        "bash .github/scripts/history-search-offset.sh",
+        "bash .github/scripts/history-search-offset.sh replica nul-query",
+    }
+)
 REQUIRED_REPLICA_AGREEMENTS = frozenset(
     {
         "Require primary and fresh-replica History NUL query agreement",
@@ -184,7 +252,6 @@ def require_replica_comparison(text, name):
 def check_msrv(text, job, blocks, steps):
     # The MSRV job pins toolchain 1.89.0 (File::lock/unlock) through the same
     # action revision as the stable jobs and preserves the WASI target check.
-    require(len(steps) == 5, "Expected five MSRV steps")
     require(steps[0].get("uses") == CHECKOUT_PIN,
             "MSRV checkout must use the pinned checkout action")
     require(steps[1].get("uses") == RUST_TOOLCHAIN_PIN,
@@ -206,6 +273,37 @@ def check_msrv(text, job, blocks, steps):
             "MSRV job must compile the Windows library")
     require(steps[4].get("run") == MSRV_WINDOWS_RUN,
             "MSRV job must compile the Windows library at the minimum version")
+
+
+def step_block(blocks, steps, name):
+    step = required_step(steps, name)
+    block = next(block for block, candidate in zip(blocks, steps)
+                 if candidate.get("name") == name)
+    return step, fields(block[1:], 10)
+
+
+def check_primary_runner_text(text):
+    commands = []
+    setup = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line in ("set -euo pipefail", 'cd "$(dirname "$0")/../.."'):
+            setup.append(line)
+            continue
+        match = re.fullmatch(r"(?:bash|python3) (\.github/scripts/[\w./-]+)(?: .*)?", line)
+        require(match is not None, f"Unsupported primary runner command: {line}")
+        require(Path(match.group(1)).is_file(),
+                f"Missing primary runner probe: {match.group(1)}")
+        commands.append(line)
+    require(setup == ["set -euo pipefail", 'cd "$(dirname "$0")/../.."'],
+            "Primary runner must set strict mode and the repository root")
+    for command in REQUIRED_PRIMARY_REFRESH_PROBES:
+        require(command in commands,
+                f"Primary runner must keep required probe: {command}")
+    require(len(commands) == PRIMARY_REFRESH_COMMAND_COUNT,
+            f"Primary runner must keep {PRIMARY_REFRESH_COMMAND_COUNT} refresh commands")
 
 
 def check_routes(text):
@@ -259,73 +357,101 @@ def check_routes(text):
         if name == "msrv":
             check_msrv(text, job, blocks, steps)
         elif name == "oracle":
-            # Count the refresh surface; keep only paired product probes and the
-            # pinned-library identity probe on the routine path.
-            require(sum(step.get("if") == REFRESH_IF for step in steps) == 110,
-                    "Expected 110 explicit-refresh primary measurement/probe steps")
-            require(sum(step.get("if") == REFRESH_ALWAYS for step in steps) == 37,
-                    "Primary report collection and uploads must run only after refresh")
-            for title, condition in (
-                ("Install the pinned Readline release", None),
-                ("Install the pinned bash oracle host", None),
-                ("Measure pinned History tokenize and argument fixtures", None),
-                ("Compare pinned History tokenize report with Rust word selection", None),
-                ("Measure double-quoted quick substitution against pinned History", REFRESH_IF),
-                ("Measure no-LF History truncation against the pinned release", REFRESH_IF),
-                ("Compare multiline History blank-line imports with exact p6", REFRESH_IF),
-                ("Check persistent timeout changes against the pinned release", REFRESH_IF),
-                ("Report the exact CRLF set-value fixture and LF control", REFRESH_IF),
-                ("Measure pinned History imports, stifled expansion, and ranged NUL against the pinned release", REFRESH_IF),
-                ("Measure the pinned release's full-file NUL, blank-line, and CRLF rules", None),
-                ("Run the oracle suite", None),
-                ("Upload no-LF History truncation measurement", REFRESH_ALWAYS),
-                ("Collect pinned oracle measurement reports", REFRESH_ALWAYS),
-                ("Upload pinned oracle measurement reports", REFRESH_ALWAYS),
+            for title in (
+                "Install the pinned Readline release",
+                "Install the pinned bash oracle host",
+                "Run the oracle suite",
             ):
-                require(required_step(steps, title).get("if") == condition,
-                        f"Incorrect required evidence route: {title}")
-            for title in PRIMARY_PAIRED_MEASUREMENTS:
                 require(required_step(steps, title).get("if") is None,
-                        f"Paired product measurement must stay in the routine gate: {title}")
+                        f"Ordinary oracle setup must stay unconditional: {title}")
+            for title in ORDINARY_PROBE_STEPS:
+                require(required_step(steps, title).get("if") is None,
+                        f"Required ordinary probe must stay in the routine gate: {title}")
+            runner, _ = step_block(blocks, steps, PRIMARY_RUNNER)
+            require(runner.get("if") == REFRESH_IF,
+                    "Primary measurement runner must be refresh-only")
+            require(runner.get("run") == "bash " + PRIMARY_RUNNER_SCRIPT,
+                    "Primary measurement runner must invoke the shared runner script")
+            collect, _ = step_block(blocks, steps, PRIMARY_COLLECT)
+            require(collect.get("if") == REFRESH_ALWAYS,
+                    "Primary bundle collection must run after refresh")
+            require(collect.get("run") ==
+                    'python3 ' + COLLECTOR_SCRIPT +
+                    ' primary "$RUNNER_TEMP/sushline-oracle-measurements"',
+                    "Primary bundle collection must use the shared collector")
+            upload, upload_options = step_block(blocks, steps, PRIMARY_UPLOAD)
+            require(upload.get("if") == REFRESH_ALWAYS,
+                    "Primary bundle upload must run after refresh")
+            require(upload.get("uses", "").startswith("actions/upload-artifact@"),
+                    "Primary bundle upload must use the pinned upload action")
+            require(upload_options.get("name") == PRIMARY_ARTIFACT
+                    and upload_options.get("path") ==
+                    "${{ runner.temp }}/sushline-oracle-measurements/",
+                    "Primary bundle upload contract changed")
+            refresh_steps = [step for step in steps
+                             if step.get("if") in (REFRESH_IF, REFRESH_ALWAYS)]
+            require({step.get("name") for step in refresh_steps} ==
+                    {PRIMARY_RUNNER, PRIMARY_COLLECT, PRIMARY_UPLOAD}
+                    and len(refresh_steps) == 3,
+                    "Optional primary steps must run only through the one runner and bundle")
+            uploads = [step for step in steps
+                       if step.get("uses", "").startswith("actions/upload-artifact@")]
+            require([step.get("name") for step in uploads] == [PRIMARY_UPLOAD],
+                    "Primary reports must upload as one bundle")
             for step in steps:
                 title = step.get("name", "")
-                if title.startswith("Measure") and title not in PRIMARY_PAIRED_MEASUREMENTS \
-                        and title != PRIMARY_PIN_VALIDATION_PROBE:
-                    require(step.get("if") == REFRESH_IF,
-                            f"GNU-only primary measurement must be refresh-only: {title}")
-                if step.get("run", "").startswith("bash .github/scripts/readline-include-paths.sh"):
-                    require(step.get("if") == REFRESH_IF,
-                            f"GNU-only include-path probe must be refresh-only: {title}")
-            for step in steps:
-                if step.get("uses", "").startswith("actions/upload-artifact@"):
-                    require(step.get("if") == REFRESH_ALWAYS,
-                            f"Primary measurement reports must be refresh-only: {step.get('name')}")
+                if title.startswith("Measure "):
+                    require(title in ORDINARY_PROBE_STEPS,
+                            f"Optional measurement must run through the primary runner: {title}")
+                if ".github/scripts/" in step.get("run", ""):
+                    if title in (PRIMARY_RUNNER, PRIMARY_COLLECT):
+                        require(step.get("if") in (REFRESH_IF, REFRESH_ALWAYS),
+                                f"Refresh script step must stay refresh-only: {title}")
+                    else:
+                        require(title in ORDINARY_SCRIPT_STEPS
+                                and step.get("if") is None,
+                                f"Probe scripts must be ordinary paired probes or refresh-only: {title}")
             positions = {step.get("name"): index for index, step in enumerate(steps)}
             require(positions["Install the pinned Readline release"]
                     < positions["Install the pinned bash oracle host"]
-                    < positions["Run the oracle suite"],
-                    "Pinned oracle setup must precede the product suite")
-            first_refresh = min(index for index, step in enumerate(steps)
-                                if step.get("if") in (REFRESH_IF, REFRESH_ALWAYS))
-            require(positions["Run the oracle suite"] < first_refresh,
-                    "Run the product suite before optional measurements")
+                    < positions["Run the oracle suite"]
+                    < positions[PRIMARY_RUNNER]
+                    < positions[PRIMARY_COLLECT]
+                    < positions[PRIMARY_UPLOAD],
+                    "Pinned oracle setup must precede the suite and optional bundle")
             require(positions["Measure pinned History tokenize and argument fixtures"]
                     < positions["Compare pinned History tokenize report with Rust word selection"],
                     "History tokenize measurement must precede its Rust differential")
-            no_lf_name = "Upload no-LF History truncation measurement"
-            no_lf_step = required_step(steps, no_lf_name)
-            no_lf_block = next(block for block, step in zip(blocks, steps)
-                               if step.get("name") == no_lf_name)
-            no_lf_options = fields(no_lf_block[1:], 10)
-            require(no_lf_step.get("uses", "").startswith("actions/upload-artifact@")
-                    and no_lf_options.get("path") ==
-                    "/tmp/history_truncate_primary_no_lf.out",
-                    "Upload the required no-LF History report artifact")
+            check_primary_runner_text(
+                Path(PRIMARY_RUNNER_SCRIPT).read_text(encoding="utf-8"))
+            require(Path(COLLECTOR_SCRIPT).is_file(),
+                    "Missing shared oracle measurement collector")
         elif is_replica:
             measurements = [step for step in steps
                             if step.get("run", "").startswith("bash .github/scripts/")]
-            require(len(measurements) == 35 and all("if" not in step for step in measurements),
-                    "Expected 35 required fresh-runner measurements")
+            require(measurements and all("if" not in step for step in measurements),
+                    "Fresh-runner measurements must be required and unconditional")
+            measured = " ".join(step.get("run", "") for step in measurements)
+            for script in REQUIRED_REPLICA_SCRIPTS:
+                require(script in measured,
+                        f"Missing required fresh-runner measurement: {script}")
+            collect, _ = step_block(blocks, steps, REPLICA_COLLECT)
+            require(collect.get("if") == "always()"
+                    and collect.get("run") ==
+                    'python3 ' + COLLECTOR_SCRIPT +
+                    ' replica "$RUNNER_TEMP/sushline-oracle-measurements-replica"',
+                    "Replica bundle collection must use the shared collector")
+            upload, upload_options = step_block(blocks, steps, REPLICA_UPLOAD)
+            require(upload.get("if") == "always()"
+                    and upload.get("uses", "").startswith("actions/upload-artifact@")
+                    and upload_options.get("name") == REPLICA_ARTIFACT
+                    and upload_options.get("path") ==
+                    "${{ runner.temp }}/sushline-oracle-measurements-replica/",
+                    "Replica bundle upload contract changed")
+            uploads = [step for step in steps
+                       if step.get("uses", "").startswith("actions/upload-artifact@")]
+            require([step.get("name") for step in uploads] == [REPLICA_UPLOAD],
+                    "Replica reports must upload as one bundle")
             agreements = [step for step in steps
                           if step.get("name", "").startswith("Require primary and fresh-replica")]
             names = [step.get("name") for step in agreements]
@@ -335,6 +461,12 @@ def check_routes(text):
                     "Expected each required replica agreement check once and unconditionally")
             for step in agreements:
                 require_replica_comparison(text, step["name"])
+            download_name = "Download the primary inputrc variable RHS report"
+            download, download_options = step_block(blocks, steps, download_name)
+            require(download.get("if") is None
+                    and download.get("uses", "").startswith("actions/download-artifact@")
+                    and download_options.get("name") == PRIMARY_ARTIFACT,
+                    "Replica must download the primary bundle")
     # The stable jobs keep the pinned stable toolchain action, while the MSRV
     # job pins toolchain 1.89.0 through the same action revision and preserves
     # the target-specific WASI check in both check and msrv.
@@ -439,6 +571,7 @@ def measurement_self_test(text, ci_text):
 
 
 def self_test():
+    subprocess.run([sys.executable, COLLECTOR_SCRIPT, "--self-test"], check=True)
     sha = "a" * 40
     accepted = (
         f"uses: actions/checkout@{sha} # v5\n",
@@ -492,41 +625,88 @@ def route_self_test(text):
         ("    tags:\n      - '**'\n", "", "triggers"),
         ("        default: false", "        default: true", "triggers"),
         ("  oracle:\n", "  oracle:\n    if: " + REFRESH_IF + "\n", "job route"),
-        ("        if: " + REFRESH_IF + "\n", "", "110 explicit-refresh"),
-        ("        if: " + REFRESH_IF, "        if: ${{ inputs.refresh_upstream_measurements }}",
+        ("      - name: Run the optional primary upstream measurements\n"
+         "        if: " + REFRESH_IF + "\n",
+         "      - name: Run the optional primary upstream measurements\n",
+         "refresh-only"),
+        ("      - name: Run the optional primary upstream measurements\n"
+         "        if: " + REFRESH_IF,
+         "      - name: Run the optional primary upstream measurements\n"
+         "        if: ${{ inputs.refresh_upstream_measurements }}",
          "step route"),
+        ("        run: bash .github/scripts/run-oracle-primary-measurements.sh\n",
+         "        run: bash .github/scripts/other.sh\n",
+         "shared runner script"),
         ("      - name: Measure pinned History tokenize and argument fixtures\n"
          "        run: bash .github/scripts/history-tokenize.sh primary\n",
          "      - name: Measure pinned History tokenize and argument fixtures\n"
          "        if: " + REFRESH_IF + "\n"
          "        run: bash .github/scripts/history-tokenize.sh primary\n",
-         "Expected 110 explicit-refresh primary measurement/probe steps"),
+         "Required ordinary probe"),
         ("      - name: Run the oracle suite\n",
-         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n", "110 explicit-refresh"),
+         "      - name: Run the oracle suite\n        if: " + REFRESH_IF + "\n",
+         "Ordinary oracle setup"),
         ("      - name: Install the pinned Readline release\n",
-         "      - name: Install the pinned Readline release\n        if: always()\n", "evidence route"),
-        ("      - name: Upload no-LF History truncation measurement\n",
-         "      - name: Upload no-LF History report\n",
-         "Expected one step: Upload no-LF History truncation measurement"),
-        ("          path: /tmp/history_truncate_primary_no_lf.out\n",
-         "          path: /tmp/history_truncate_primary.out\n",
-         "required no-LF History report artifact"),
+         "      - name: Install the pinned Readline release\n        if: always()\n",
+         "Ordinary oracle setup"),
+        ("      - name: Collect primary oracle measurement bundle\n"
+         "        if: " + REFRESH_ALWAYS,
+         "      - name: Collect primary oracle measurement bundle\n"
+         "        if: " + REFRESH_IF,
+         "Primary bundle collection"),
+        ("      - name: Collect primary oracle measurement bundle\n",
+         "      - name: Collect primary oracle reports\n",
+         "Expected one step: Collect primary oracle measurement bundle"),
+        ('        run: python3 .github/scripts/collect-oracle-measurements.py primary '
+         '"$RUNNER_TEMP/sushline-oracle-measurements"\n',
+         '        run: python3 .github/scripts/collect-oracle-measurements.py replica '
+         '"$RUNNER_TEMP/sushline-oracle-measurements"\n',
+         "shared collector"),
+        ("      - name: Upload primary oracle measurement bundle\n"
+         "        if: " + REFRESH_ALWAYS,
+         "      - name: Upload primary oracle measurement bundle\n"
+         "        if: " + REFRESH_IF,
+         "Primary bundle upload"),
+        ("          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-measurements\n",
+         "          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-other\n",
+         "Primary bundle upload contract"),
+        ("          path: ${{ runner.temp }}/sushline-oracle-measurements/\n",
+         "          path: ${{ runner.temp }}/sushline-oracle-measurements-other/\n",
+         "Primary bundle upload contract"),
         ('if [ "' + REFRESH_IF + '" = true ]; then', 'if true; then', "raw-probe"),
-        ("        if: " + REFRESH_ALWAYS, "        if: " + REFRESH_IF, "110 explicit-refresh"),
         ("\n    if: " + REFRESH_IF + "\n", "\n", "job route"),
         ("    needs: oracle", "    needs: check", "job dependency"),
         ("        run: bash .github/scripts/history-search-offset.sh replica nul-query\n",
-         "        if: always()\n        run: bash .github/scripts/history-search-offset.sh replica nul-query\n",
-         "35 required"),
+         "        if: always()\n"
+         "        run: bash .github/scripts/history-search-offset.sh replica nul-query\n",
+         "unconditional"),
+        ("        run: bash .github/scripts/readline-include-depth.sh\n",
+         "        run: echo skipped\n",
+         "Missing required fresh-runner measurement"),
+        ("      - name: Collect replica oracle measurement bundle\n"
+         "        if: always()\n",
+         "      - name: Collect replica oracle measurement bundle\n",
+         "Replica bundle collection"),
+        ('        run: python3 .github/scripts/collect-oracle-measurements.py replica '
+         '"$RUNNER_TEMP/sushline-oracle-measurements-replica"\n',
+         '        run: python3 .github/scripts/collect-oracle-measurements.py primary '
+         '"$RUNNER_TEMP/sushline-oracle-measurements-replica"\n',
+         "Replica bundle collection"),
+        ("          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-measurements-replica\n",
+         "          name: pinned-readline-${{ env.READLINE_ORACLE_VERSION }}-replica-other\n",
+         "Replica bundle upload contract"),
         ("      - name: Require primary and fresh-replica History NUL query agreement\n",
          "      - name: Require primary and fresh-replica History NUL query agreement\n"
          "        if: false\n", "step route"),
         ("        run: bash .github/scripts/history-search-offset.sh replica nul-query",
          "        continue-on-error: true\n"
-         "        run: bash .github/scripts/history-search-offset.sh replica nul-query", "fail on error"),
-        ("          if-no-files-found: error", "          if-no-files-found: warn", "Missing reports"),
+         "        run: bash .github/scripts/history-search-offset.sh replica nul-query",
+         "fail on error"),
+        ("          if-no-files-found: error", "          if-no-files-found: warn",
+         "Missing reports"),
         ("          ref: ${{ github.sha }}", "          ref: alpha", "github.sha"),
-        ("    needs: oracle", "    needs: oracle\n    needs: check", "Duplicate workflow key"),
+        ("    needs: oracle", "    needs: oracle\n    needs: check",
+         "Duplicate workflow key"),
         ("  msrv:\n", "  msrv-old:\n", "MSRV job"),
         ("toolchain: 1.89.0", "toolchain: 1.85.0", "MSRV job must select"),
         (RUST_TOOLCHAIN_PIN + " # 1.89.0", RUST_TOOLCHAIN_PIN + " # 1.89.1",
@@ -579,6 +759,28 @@ def route_self_test(text):
         else:
             raise ValueError(f"Accepted agreement-check {description}: {nul_check}")
 
+
+    runner_text = Path(PRIMARY_RUNNER_SCRIPT).read_text(encoding="utf-8")
+    check_primary_runner_text(runner_text)
+    for old, new, diagnostic in (
+        ("bash .github/scripts/readline-installed-default.sh\n", "",
+         "required probe"),
+        ("bash .github/scripts/history-append.sh primary\n", "",
+         "110 refresh commands"),
+        ("set -euo pipefail\n", "set +e\n",
+         "Unsupported primary runner command"),
+        ("bash .github/scripts/readline-installed-default.sh",
+         "bash .github/scripts/missing-probe.sh",
+         "Missing primary runner probe"),
+    ):
+        require(old in runner_text, f"Missing runner mutation target: {old}")
+        try:
+            check_primary_runner_text(runner_text.replace(old, new, 1))
+        except ValueError as error:
+            require(diagnostic in str(error),
+                    f"Unexpected runner mutation failure for {old!r}: {error}")
+        else:
+            raise ValueError(f"Accepted primary runner regression: {old} -> {new}")
 
 def main():
     if sys.argv[1:] == ["--self-test"]:

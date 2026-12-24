@@ -27,12 +27,19 @@ fn meta_key_sequence(
     if !capabilities.has_meta_key || currently_enabled == enabled {
         return None;
     }
-    let cap = if enabled { "smm" } else { "rmm" };
-    capabilities
-        .strings
-        .get(cap)
-        .filter(|sequence| !sequence.is_empty())
-        .cloned()
+    let mode_sequence = |capability| {
+        capabilities
+            .strings
+            .get(capability)
+            .filter(|sequence| !sequence.is_empty())
+    };
+    let enable = mode_sequence("smm")?;
+    let disable = mode_sequence("rmm")?;
+    Some(if enabled {
+        enable.clone()
+    } else {
+        disable.clone()
+    })
 }
 
 #[cfg(unix)]
@@ -526,10 +533,12 @@ mod tests {
         let mut no_meta_on = parsed.clone();
         no_meta_on.strings.remove("smm");
         assert_eq!(meta_key_sequence(&no_meta_on, false, true), None);
-        assert_eq!(
-            meta_key_sequence(&no_meta_on, true, false).as_deref(),
-            Some(b"META_OFF".as_slice())
-        );
+        assert_eq!(meta_key_sequence(&no_meta_on, true, false), None);
+
+        let mut no_meta_off = parsed;
+        no_meta_off.strings.remove("rmm");
+        assert_eq!(meta_key_sequence(&no_meta_off, false, true), None);
+        assert_eq!(meta_key_sequence(&no_meta_off, true, false), None);
     }
 
     #[test]

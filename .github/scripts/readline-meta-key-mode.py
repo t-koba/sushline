@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guarded meta-key-mode measurement against Readline 8.3-p6 plus Sushline.
+"""Measure meta-key mode against Readline 8.3-p6 and Sushline.
 
 The fixture runs only against the pinned Readline 8.3 patch-level-6 oracle
 build. It compiles a temporary terminfo entry that inherits
@@ -10,18 +10,16 @@ with ``infocmp``. Each of the default, explicit-on, and explicit-off
 line ``probe`` after the ``META> `` prompt is ready, first with a C probe
 linked against the pinned headers/library and then with the local
 ``sushline-harness`` under the same ``TERM``/``TERMINFO``/``INPUTRC``
-settings. Keypad and bracketed paste stay off in every inputrc to isolate
-this behavior.
+settings. Keypad and bracketed paste stay off in every inputrc to isolate this
+behavior.
 
-The pinned runtime/library/source identity, exact accepted-line bytes
-(``probe`` / ``70726f6265`` / length 5), and exact GNU terminal transcript
-(``META> probe\r\n`` / ``4d4554413e2070726f62650d0a``) are asserted for default,
-explicit-on, and explicit-off. For Sushline, the fixture asserts only that the
-validated entry's exact ``smm=\\E[?1034h`` and ``rmm=\\E[?1034l`` bytes are
-absent; unrelated redraw bytes are not compared. This is a bounded runtime
-observation on the validated entry (``km``, ``smm``, ``rmm``), not source-level
-proof and covers no other terminal or setting. Raw output/accepted bytes are
-still printed as evidence.
+The fixture asserts the pinned runtime/library identity and accepted-line
+bytes (``probe`` / ``70726f6265`` / length 5). The measured GNU transcript is
+exactly ``META> probe\r\n`` (``4d4554413e2070726f62650d0a``) for all three
+settings, while Sushline must emit one ``smm``/``rmm`` pair for default and
+explicit-on and none for explicit-off. This records the intentional difference
+on this validated ``km``/``smm``/``rmm`` entry without claiming behavior for
+other terminals or settings. Raw output/accepted bytes are printed as evidence.
 """
 
 import errno
@@ -119,12 +117,15 @@ def check_gnu_terminal(terminal, case):
 
 
 def check_sushline_terminal(terminal, case):
-    """Reject the exact advertised meta-mode sequences from Sushline output."""
+    """Check capability-driven meta-mode transitions without pinning redraw bytes."""
     terminal = bytes(terminal)
+    expected_count = 0 if case == "explicit-off" else 1
     for sequence in META_MODE_SEQUENCES:
+        count = terminal.count(sequence)
         require(
-            sequence not in terminal,
-            f"Unexpected Sushline meta-mode sequence [{case}]: {sequence!r} in {terminal!r}",
+            count == expected_count,
+            f"Unexpected Sushline meta-mode sequence count [{case}]: "
+            f"{sequence!r} count={count} expected={expected_count} in {terminal!r}",
         )
     return terminal
 
@@ -155,14 +156,22 @@ def self_test_parsers():
     )
     for case in CASES:
         check_gnu_terminal(EXPECTED_TERMINAL, case)
-        check_sushline_terminal(b"META> probe\r\n", case)
-    for sequence in META_MODE_SEQUENCES:
+        sushline_terminal = (
+            b"\x1b[?1034hMETA> probe\r\n\x1b[?1034l"
+            if case != "explicit-off"
+            else b"META> probe\r\n"
+        )
+        check_sushline_terminal(sushline_terminal, case)
+    for bad_terminal, case in (
+        (b"META> probe\r\n", "default"),
+        (b"\x1b[?1034hMETA> probe\r\n\x1b[?1034l", "explicit-off"),
+    ):
         try:
-            check_sushline_terminal(b"META> probe\r\n" + sequence, "self-test")
+            check_sushline_terminal(bad_terminal, case)
         except SystemExit:
             pass
         else:
-            raise SystemExit(f"Sushline terminal check accepted forbidden sequence: {sequence!r}")
+            raise SystemExit(f"Sushline terminal check accepted wrong mode transitions: {bad_terminal!r}")
     for case, setting in (("default", None), ("explicit-on", "on"), ("explicit-off", "off")):
         text = inputrc_text(case)
         require("set enable-bracketed-paste off\n" in text, f"Missing bracketed-paste isolation: {case}")
@@ -384,7 +393,7 @@ def run(harness):
             print(f"Sushline [{case}]: accepted_hex={harness_accepted.hex()} accepted_length={len(harness_accepted)}")
             print(f"Sushline [{case}]: terminal_bytes={harness_terminal.hex()}")
             print(f"Sushline [{case}]: report={harness_report!r}")
-    print("Readline 8.3-p6: pinned linkage verified; meta-key-mode accepted bytes recorded for default/on/off")
+    print("Readline 8.3-p6: pinned linkage verified; GNU no-op and Sushline capability-driven meta-mode transitions recorded for default/on/off")
 
 
 if __name__ == "__main__":

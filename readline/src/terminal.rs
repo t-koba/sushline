@@ -30,8 +30,10 @@ pub(crate) mod escape;
 mod terminfo;
 #[cfg(windows)]
 mod windows;
+#[cfg(unix)]
+use terminfo::terminfo_meta_key_sequence;
 pub(crate) use terminfo::{DefaultCapabilities, default_capabilities};
-use terminfo::{terminfo_keypad_sequence, terminfo_meta_key_sequence, terminfo_sequence};
+use terminfo::{terminfo_keypad_sequence, terminfo_sequence};
 
 /// A terminal's raw dimensions, measured in character cells.
 ///
@@ -275,8 +277,8 @@ pub trait TerminalIo {
     }
     /// Notifies the backend that Readline meta-key handling is enabled or disabled.
     ///
-    /// The built-in Unix [`Terminal`] uses the active terminfo entry's `km` flag
-    /// and the requested `smm`/`rmm` string; a missing capability is a no-op.
+    /// The built-in Unix [`Terminal`] requires the active terminfo entry's `km` flag
+    /// and both `smm`/`rmm` strings; an incomplete capability set is a no-op.
     /// Custom backends may implement their own terminal policy.
     fn set_meta_key_enabled(&mut self, _enabled: bool) -> io::Result<()> {
         Ok(())

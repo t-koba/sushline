@@ -140,6 +140,8 @@ where
     /// Whether this read requested terminal meta mode, retained for cleanup
     /// even if an in-read hook changes the mutable `enable-meta-key` value.
     meta_key_mode_requested: bool,
+    keypad_mode_requested: bool,
+    bracketed_paste_mode_requested: bool,
     pub(crate) screen_size_override: Option<TerminalSize>,
     pub(crate) history: H,
     pub(crate) keymap: KeyMap,
@@ -225,6 +227,8 @@ where
             sigint_policy: terminal.sigint_policy(),
             auto_wrap: terminal.auto_wrap(),
             meta_key_mode_requested: false,
+            keypad_mode_requested: false,
+            bracketed_paste_mode_requested: false,
             screen_size_override: None,
             terminal,
             history,
@@ -655,23 +659,64 @@ where
 
     /// Cleanup after signal.
     pub fn cleanup_after_signal(&mut self) -> Result<(), ReadlineError> {
-        if self.flag(BoolVariable::EnableBracketedPaste) {
-            let _ = self.terminal.write(escape::BRACKETED_PASTE_OFF);
-            let _ = self.terminal.flush();
-        }
+        let _ = self.set_bracketed_paste_mode_requested(false);
         if self.meta_key_mode_requested {
             // Hooks can change the live variable after setup; cleanup follows
             // the mode request made for this read rather than that new value.
-            if self.terminal.set_meta_key_enabled(false).is_ok() {
-                self.meta_key_mode_requested = false;
-            }
+            let _ = self.set_meta_key_mode_requested(false);
             let _ = self.terminal.flush();
         }
-        if self.flag(BoolVariable::EnableKeypad) {
-            let _ = self.terminal.set_application_keypad_enabled(false);
+        if self.keypad_mode_requested {
+            let _ = self.set_keypad_mode_requested(false);
             let _ = self.terminal.flush();
         }
         self.terminal.restore_mode().map_err(ReadlineError::Io)
+    }
+
+    fn set_meta_key_mode_requested(&mut self, enabled: bool) -> io::Result<()> {
+        if enabled {
+            // Record first so cleanup is attempted even if a backend reports
+            // an error after partially applying the terminal mode.
+            self.meta_key_mode_requested = true;
+        }
+        self.terminal.set_meta_key_enabled(enabled)?;
+        if !enabled {
+            self.meta_key_mode_requested = false;
+        }
+        Ok(())
+    }
+
+    fn set_keypad_mode_requested(&mut self, enabled: bool) -> io::Result<()> {
+        if !enabled && !self.keypad_mode_requested {
+            return Ok(());
+        }
+        if enabled {
+            self.keypad_mode_requested = true;
+        }
+        self.terminal.set_application_keypad_enabled(enabled)?;
+        if !enabled {
+            self.keypad_mode_requested = false;
+        }
+        Ok(())
+    }
+
+    fn set_bracketed_paste_mode_requested(&mut self, enabled: bool) -> io::Result<()> {
+        if !enabled && !self.bracketed_paste_mode_requested {
+            return Ok(());
+        }
+        if enabled {
+            self.bracketed_paste_mode_requested = true;
+        }
+        self.terminal.write(if enabled {
+            escape::BRACKETED_PASTE_ON
+        } else {
+            escape::BRACKETED_PASTE_OFF
+        })?;
+        self.terminal.flush()?;
+        if !enabled {
+            self.bracketed_paste_mode_requested = false;
+        }
+        Ok(())
     }
 
     /// Reset after signal.
@@ -679,23 +724,9 @@ where
         self.terminal
             .set_input_meta_enabled(self.flag(BoolVariable::InputMeta))?;
         self.terminal.enter_raw_mode()?;
-        let enable_meta_key = self.flag(BoolVariable::EnableMetaKey);
-        if enable_meta_key {
-            // Record first so cleanup is attempted even if a backend reports
-            // an error after partially applying the terminal mode.
-            self.meta_key_mode_requested = true;
-        }
-        self.terminal.set_meta_key_enabled(enable_meta_key)?;
-        if !enable_meta_key {
-            self.meta_key_mode_requested = false;
-        }
-        if self.flag(BoolVariable::EnableKeypad) {
-            self.terminal.set_application_keypad_enabled(true)?;
-        }
-        if self.flag(BoolVariable::EnableBracketedPaste) {
-            self.terminal.write(escape::BRACKETED_PASTE_ON)?;
-            self.terminal.flush()?;
-        }
+        self.set_meta_key_mode_requested(self.flag(BoolVariable::EnableMetaKey))?;
+        self.set_keypad_mode_requested(self.flag(BoolVariable::EnableKeypad))?;
+        self.set_bracketed_paste_mode_requested(self.flag(BoolVariable::EnableBracketedPaste))?;
         Ok(())
     }
 

@@ -1572,7 +1572,7 @@ fn bash_readline_and_sushline_print_same_last_keyboard_macro() {
 }
 
 #[test]
-fn bash_readline_and_sushline_terminal_mode_sequences_follow_runtime_boundary() {
+fn bash_readline_and_sushline_keypad_sequences_follow_runtime_boundary() {
     let keys = b"\r";
     let inputrc = "set enable-keypad on\n";
     let terms = [
@@ -1665,36 +1665,6 @@ fn bash_readline_and_sushline_terminal_mode_sequences_follow_runtime_boundary() 
                 );
             }
         }
-
-        for (meta_inputrc, setting) in [
-            ("", "default"),
-            ("set enable-meta-key on\n", "explicit on"),
-            ("set enable-meta-key off\n", "explicit off"),
-        ] {
-            let bash = run_bash_readline_with_term(keys, meta_inputrc, term);
-            let sushline = run_sushline_harness_with_term(keys, meta_inputrc, term);
-            assert_eq!(
-                accepted_line(&bash),
-                Some(String::new()),
-                "{setting} enable-meta-key, TERM={term:?}: {bash:?}"
-            );
-            assert_eq!(
-                accepted_line(&sushline),
-                Some(String::new()),
-                "{setting} enable-meta-key, TERM={term:?}: bash={bash:?} sushline={sushline:?}"
-            );
-            assert_meta_key_sequences_match(&bash, &sushline, term, setting);
-        }
-    }
-}
-
-fn assert_meta_key_sequences_match(bash: &str, sushline: &str, term: Option<&str>, setting: &str) {
-    for sequence in ["\x1b[?1034h", "\x1b[?1034l"] {
-        assert_eq!(
-            bash.matches(sequence).count(),
-            sushline.matches(sequence).count(),
-            "enable-meta-key {setting}, TERM={term:?}: Bash={bash:?}; Sushline={sushline:?}"
-        );
     }
 }
 

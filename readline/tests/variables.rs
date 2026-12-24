@@ -115,6 +115,36 @@ fn meta_key_mode_cleanup_uses_the_read_setup_when_a_hook_disables_it() {
 }
 
 #[test]
+fn keypad_and_bracketed_paste_cleanup_uses_the_read_setup_after_hook_changes() {
+    struct DisableTerminalModes;
+
+    impl Hooks for DisableTerminalModes {
+        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
+            let variables = editor.variables_mut();
+            variables.insert("enable-keypad".to_owned(), "off".to_owned());
+            variables.insert("enable-bracketed-paste".to_owned(), "off".to_owned());
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.load_inputrc_str("set enable-keypad on\nset enable-bracketed-paste on")
+        .unwrap();
+    let result = line
+        .read_line(Prompt::new("> "), &mut DisableTerminalModes)
+        .unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(Vec::new()));
+    assert_eq!(line.terminal().keypad_enabled, [true, false]);
+    assert!(line.terminal().out.contains("\x1b[?2004h"));
+    assert!(line.terminal().out.contains("\x1b[?2004l"));
+}
+
+#[test]
 fn enable_keypad_controls_terminal_mode_calls() {
     for (inputrc, expected) in [
         ("", Vec::<bool>::new()),

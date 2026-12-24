@@ -422,19 +422,20 @@ VT output. It requires console standard input and output with VT output support;
 Ctrl-C is console input, not a POSIX signal, so the Windows default SIGINT
 policy is `Interrupted`. On targets that are neither Unix nor Windows, the
 built-in backend remains available for compilation but returns `Unsupported`
-for live terminal operations. `enable-meta-key` defaults on, but the built-in
-backend emits no meta-mode sequences. The guarded Readline 8.3-p6 fixture
-([driver](.github/scripts/readline-meta-key-mode.py)) records one bounded
-runtime observation on the validated `km`/`smm=\E[?1034h`/`rmm=\E[?1034l`
-entry: default, explicit-on, and explicit-off `enable-meta-key` each emit
-exactly `b'META> probe\r\n'` (`4d4554413e2070726f62650d0a`) and accept
-`probe` (`70726f6265`/5); this is not source-level proof and covers no other
-terminal or setting. The editor still
-notifies `TerminalIo::set_meta_key_enabled` during setup, cleanup, and signal
-recovery; custom `TerminalIo` implementations own whether and how to act on
-that notification. Tests and embedders can provide their own `TerminalIo`
-implementation, including an in-memory terminal for editor behavior tests
-without a real TTY.
+for live terminal operations. `enable-meta-key` defaults on; the built-in
+Unix backend enables and disables meta mode only when terminfo advertises `km`
+and both `smm` and `rmm` sequences. A pinned Readline 8.3-p6 runtime
+probe emits no meta-mode bytes for the same validated `km`/`smm=\E[?1034h`/
+`rmm=\E[?1034l` entry, even when `enable-meta-key` is explicitly on; Sushline
+follows the advertised capabilities instead. The guarded fixture
+([driver](.github/scripts/readline-meta-key-mode.py)) checks the exact GNU
+transcript and the Sushline default/on/off transition counts, but this is a
+bounded runtime observation on one entry, not source-level proof or a claim
+about every terminal. The editor notifies `TerminalIo::set_meta_key_enabled`
+during setup, cleanup, and signal recovery; custom `TerminalIo` implementations
+own whether and how to act on that notification. Tests and embedders can provide
+their own `TerminalIo` implementation, including an in-memory terminal for
+editor behavior tests without a real TTY.
 
 The built-in terminal reads the input the terminal holds as one batch, like
 GNU Readline, which processes the input that is available character by
@@ -513,11 +514,11 @@ resize dimensions precede propagation of a replay error. Idle callbacks run only
 deadlines. Hooks do not own the terminal.
 
 Terminal escape bytes that are not terminfo-backed live in
-`terminal::escape`. Terminfo remains responsible for existing capabilities such
-as clear, flash, keypad, and active-region sequences; the built-in terminal
-does not use terminfo `smm`/`rmm` or fallback sequences for meta-key mode. Fixed
-ANSI helpers own cursor movement, clear-to-end strings, bracketed paste toggles,
-cursor save/restore, and fallback visible bell bytes.
+`terminal::escape`. Terminfo supplies clear, flash, keypad, active-region, and
+Unix meta-key mode sequences; the built-in terminal does not invent fallback
+meta-mode bytes when `km`, `smm`, or `rmm` is missing. Fixed ANSI helpers own
+cursor movement, clear-to-end strings, bracketed paste toggles, cursor
+save/restore, and fallback visible bell bytes.
 
 ## Display Ownership
 

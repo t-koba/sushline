@@ -27,6 +27,6 @@
   disabled inputrc remains a no-op, and selected-file errors are reported.
 - When default inputrc discovery finds no file, the editor keeps its built-in
   configuration. Explicit inputrc paths still report load errors.
-- The compatibility map names current and keymap-targeted GNU binding and
-  unbinding entry points, and explains how Sushline targets another map without
-  changing active dispatch.
+- The compatibility map names GNU binding and unbinding entry points,
+  explains keymap targeting and per-command numeric arguments, and keeps each
+  known difference beside the behavior it describes.

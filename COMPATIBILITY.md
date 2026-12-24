@@ -25,9 +25,8 @@ editor command, not a standalone GNU Readline command. Sushline is not a Bash im
 
 ## Implemented surfaces
 
-Sushline implements selected GNU Readline 8.3-p6 and GNU History behavior through Rust APIs. Focused tests
-establish the exact behavior they cover, not blanket parity for every terminal, locale, or filesystem. The
-[embedding API map](#embedding-api-map) maps GNU application needs to Rust interfaces.
+The surfaces below describe Sushline's GNU Readline 8.3-p6 and GNU History behavior through Rust APIs.
+The [embedding API map](#embedding-api-map) connects GNU application needs to Rust interfaces.
 
 ### Editing, keymaps, and inputrc
 
@@ -187,7 +186,7 @@ history indices and redraws before returning. See
 | `rl_num_chars_to_read` | No global: `ReadOptions::with_limit` with `Editor::read_line_with`, `Editor::start_read_line_with`, `SuspendedReadLine::start_nested_read_line_with`; `HookAccess::set_limit`; `ReadLineSession::set_limit`; `ReadLimit::AfterDispatch` (post-dispatch raw bytes), `ReadLimit::PerInputByte` (bytewise default self-inserts), and `ReadLimit::Characters` (line-buffer characters). | [sessions](readline/tests/session.rs), [hooks](readline/tests/hooks.rs) | Startup/idle with host deferral; command/in-read in order; hosts active; char setters same moments. |
 | `rl_executing_keyseq` | `ReadLineSnapshot::executing_key_sequence`; `CommandContext.key` includes `b"x"` from default `M-x`. | [sessions](readline/tests/session.rs), [application commands](readline/tests/command_keys.rs) | Command dispatch `CommandContext::key`; hosts/`HookEditor::snapshot`. |
 | `rl_reparse_colors` | Reads `LS_COLORS` when building coloring; changes affect next listing; no cache. | [completion](readline/tests/completion.rs) | Environment/user policy via `std::env`, no editor API. |
-| `rl_numeric_arg`, `rl_explicit_arg` | `CommandContext.argument` optional value (`M-x <name>` `None`, `M-1 M-x <name>` `Some(1)`); app commands get `b"x"` key; programmatic/key callbacks get `None`/empty key; `ReadLineSnapshot::runtime_flags`; no GNU explicit flag. | [application commands](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) | Command dispatch; `ReadLineSnapshot` reports pending flag. |
+| `rl_numeric_arg`, `rl_explicit_arg` | Per-command `CommandContext.argument`: `None` without a prefix and `Some(n)` for an explicit numeric argument (for example, `M-x <name>` versus `M-1 M-x <name>`); programmatic/key callbacks get `None`; `ReadLineSnapshot::runtime_flags` reports pending state. | [application commands](readline/tests/command_keys.rs), [sessions](readline/tests/session.rs) | Command dispatch; `ReadLineSnapshot` reports pending flag. |
 | `rl_input_available_hook`, `rl_event_hook`, `rl_timeout_event_hook`, `rl_signal_event_hook` | `Hooks` explicit event/deadline callbacks. | [hooks](readline/tests/hooks.rs), [sessions](readline/tests/session.rs), [signals](readline/tests/signals.rs) | Input before each nonempty batch; event on due idle; timeout before fallback/`TimedOut`; signal before handling except `SIGINT`; `EventEditor` acceptance, `HookEditor` non-suspending; no readiness query/veto. |
 | `rl_save_state`, `rl_restore_state` | Single-use `SavedReadLineState`; `SuspendedReadLine` owns nested queues/terminal state. | [sessions](readline/tests/session.rs) | Active host sessions; blocking command hooks get no whole-read tokens. |
 | `rl_readline_state` | `ReadLineSnapshot::runtime_flags` + active mode/keymap/pending-key views. | [sessions](readline/tests/session.rs) | Hosts: `ReadLineRuntimeFlags`; in-read: `HookEditor::snapshot`; command: `CommandContext`. |

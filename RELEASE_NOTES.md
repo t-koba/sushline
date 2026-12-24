@@ -1,0 +1,17 @@
+## Editing and terminal behavior
+
+- Read limits share `ReadLimit` and `ReadOptions` across blocking, suspended,
+  and host-driven reads. Embedders can choose post-dispatch byte, per-input-byte,
+  or character-count limits and update the limit during a read.
+- On Unix terminals whose terminfo advertises a meta-key mode, `enable-meta-key`
+  now uses it. Read cleanup tracks changes made during a read and restores the
+  requested meta-key, keypad, and bracketed-paste modes.
+- `vi-unix-word-rubout` now removes the word and its separating boundary
+  together.
+
+## Inputrc and hooks
+
+- Command hooks can reload the selected inputrc while a line is being read;
+  disabled inputrc remains a no-op, and selected-file errors are reported.
+- When default inputrc discovery finds no file, the editor keeps its built-in
+  configuration. Explicit inputrc paths still report load errors.

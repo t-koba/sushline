@@ -12,11 +12,12 @@ pub enum EditingMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// InputrcPath.
 pub enum InputrcPath {
-    /// Discover.
+    /// Discover ambient inputrc files; if no file is selected, keep the
+    /// built-in configuration.
     Discover,
-    /// Disabled.
+    /// Do not load an inputrc file.
     Disabled,
-    /// Path.
+    /// Load this inputrc path and report errors if it cannot be read.
     Path(PathBuf),
 }
 

@@ -1095,7 +1095,8 @@ fn explicit_inputrc_path_preserves_non_utf8_bytes() {
     use std::os::unix::ffi::OsStrExt;
 
     let path = std::ffi::OsStr::from_bytes(b"/tmp/inputrc-\xff");
-    let selected = discover_inputrc_path_from_env(Some(path), None, None);
+    let selected =
+        discover_inputrc_path_from_env(Some(path), None, None, Path::new("/etc/inputrc")).unwrap();
     assert_eq!(selected.as_os_str().as_bytes(), path.as_bytes());
 }
 
@@ -1108,21 +1109,29 @@ fn inputrc_discovery_prefers_inputrc_then_home_then_xdg_then_etc() {
     fs::create_dir_all(xdg.join("readline")).unwrap();
     let home_inputrc = home.join(".inputrc");
     let xdg_inputrc = xdg.join("readline").join("inputrc");
+    let system_inputrc = dir.path().join("etc").join("inputrc");
+    fs::create_dir_all(system_inputrc.parent().unwrap()).unwrap();
+    fs::write(&system_inputrc, "").unwrap();
     let discover = |inputrc: Option<&OsStr>| {
-        discover_inputrc_path_from_env(inputrc, Some(home.as_os_str()), Some(xdg.as_os_str()))
+        discover_inputrc_path_from_env(
+            inputrc,
+            Some(home.as_os_str()),
+            Some(xdg.as_os_str()),
+            &system_inputrc,
+        )
     };
 
-    assert_eq!(discover(None), PathBuf::from("/etc/inputrc"));
+    assert_eq!(discover(None), Some(system_inputrc.clone()));
 
     fs::write(&xdg_inputrc, "").unwrap();
-    assert_eq!(discover(None), xdg_inputrc);
+    assert_eq!(discover(None), Some(xdg_inputrc));
 
     fs::write(&home_inputrc, "").unwrap();
-    assert_eq!(discover(None), home_inputrc);
+    assert_eq!(discover(None), Some(home_inputrc));
 
     assert_eq!(
         discover(Some(OsStr::new("/tmp/explicit-inputrc"))),
-        PathBuf::from("/tmp/explicit-inputrc")
+        Some(PathBuf::from("/tmp/explicit-inputrc"))
     );
 }
 
@@ -1134,9 +1143,10 @@ fn inputrc_discovery_uses_home_config_for_unset_empty_or_relative_xdg() {
         let default_xdg_inputrc = home.join(".config").join("readline").join("inputrc");
         fs::create_dir_all(default_xdg_inputrc.parent().unwrap()).unwrap();
         fs::write(&default_xdg_inputrc, "").unwrap();
+        let system_inputrc = dir.path().join("etc").join("inputrc");
         assert_eq!(
-            discover_inputrc_path_from_env(None, Some(home.as_os_str()), xdg),
-            default_xdg_inputrc,
+            discover_inputrc_path_from_env(None, Some(home.as_os_str()), xdg, &system_inputrc,),
+            Some(default_xdg_inputrc),
             "xdg={xdg:?}"
         );
     }
@@ -1151,9 +1161,44 @@ fn inputrc_discovery_falls_through_a_home_inputrc_that_is_not_a_readable_file() 
     let xdg_inputrc = xdg.join("readline").join("inputrc");
     fs::create_dir_all(xdg_inputrc.parent().unwrap()).unwrap();
     fs::write(&xdg_inputrc, "").unwrap();
+    let system_inputrc = dir.path().join("etc").join("inputrc");
     assert_eq!(
-        discover_inputrc_path_from_env(None, Some(home.as_os_str()), Some(xdg.as_os_str())),
-        xdg_inputrc
+        discover_inputrc_path_from_env(
+            None,
+            Some(home.as_os_str()),
+            Some(xdg.as_os_str()),
+            &system_inputrc,
+        ),
+        Some(xdg_inputrc)
+    );
+}
+
+#[test]
+fn inputrc_discovery_returns_none_without_a_readable_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let xdg = dir.path().join("xdg");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&xdg).unwrap();
+    let system_inputrc = dir.path().join("etc").join("inputrc");
+
+    assert_eq!(
+        discover_inputrc_path_from_env(
+            None,
+            Some(home.as_os_str()),
+            Some(xdg.as_os_str()),
+            &system_inputrc,
+        ),
+        None
+    );
+    assert_eq!(
+        discover_inputrc_path_from_env(
+            Some(OsStr::new("/tmp/missing-explicit-inputrc")),
+            Some(home.as_os_str()),
+            Some(xdg.as_os_str()),
+            &system_inputrc,
+        ),
+        Some(PathBuf::from("/tmp/missing-explicit-inputrc"))
     );
 }
 

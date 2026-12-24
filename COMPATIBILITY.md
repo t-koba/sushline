@@ -756,8 +756,10 @@ The [direct self-include fixture](readline/tests/oracle/inputrc.rs) shows pinned
 limited to that fixture. Home/tilde lookup uses platform sources; named vi registers and `prefix-meta` are
 opt-in extensions. Default init-file order: `INPUTRC` when non-empty, readable `~/.inputrc`,
 `$XDG_CONFIG_HOME/readline/inputrc` (or `~/.config/readline/inputrc` when `XDG_CONFIG_HOME` is unset, empty,
-or relative), then `/etc/inputrc`. XDG comes from GNU devel, not pinned 8.3-p6; an application can choose an
-exact path through `InputrcPath`.
+or relative), then `/etc/inputrc`. With `INPUTRC` unset and no readable user or XDG file, an absent system
+fallback leaves the built-in configuration in effect; explicit `InputrcPath` and non-empty `INPUTRC` paths still
+report load errors. XDG comes from GNU devel, not pinned 8.3-p6; an application can choose an exact path through
+`InputrcPath`.
 
 - **History persistence.** Full writes/truncation use atomic replacement, Unix mode `0600` by default (safe
 replacement over GNU's update mechanism). On Unix/Windows, concurrent Sushline appends/truncations of one path

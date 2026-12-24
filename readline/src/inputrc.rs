@@ -1367,7 +1367,7 @@ const READLINE_BOOLEAN_VARIABLES: &[&str] = &[
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn discover_inputrc_path() -> PathBuf {
+pub(crate) fn discover_inputrc_path() -> Option<PathBuf> {
     let inputrc = std::env::var_os("INPUTRC");
     let home = crate::home::env_home();
     let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME");
@@ -1375,6 +1375,7 @@ pub(crate) fn discover_inputrc_path() -> PathBuf {
         inputrc.as_deref(),
         home.as_deref(),
         xdg_config_home.as_deref(),
+        Path::new("/etc/inputrc"),
     )
 }
 
@@ -1382,7 +1383,7 @@ pub(crate) fn inputrc_path_for_reload(inputrc_path: &InputrcPath) -> Option<Path
     match inputrc_path {
         InputrcPath::Disabled => None,
         InputrcPath::Path(path) => Some(path.clone()),
-        InputrcPath::Discover => Some(discover_inputrc_path()),
+        InputrcPath::Discover => discover_inputrc_path(),
     }
 }
 
@@ -1398,7 +1399,9 @@ fn readable_file(path: &Path) -> bool {
 }
 
 /// GNU's init-file lookup order: `INPUTRC` when non-empty, then a readable
-/// `~/.inputrc`, then the XDG location, then `/etc/inputrc`.
+/// `~/.inputrc`, the XDG location, and `/etc/inputrc`. When discovery selects
+/// no file, built-in defaults remain in effect; explicitly selected paths are
+/// still loaded and report errors normally.
 ///
 /// The XDG step is `$XDG_CONFIG_HOME/readline/inputrc`; an unset, empty or
 /// relative `XDG_CONFIG_HOME` selects `~/.config/readline/inputrc`, as the XDG
@@ -1408,16 +1411,17 @@ fn discover_inputrc_path_from_env(
     inputrc: Option<&OsStr>,
     home: Option<&OsStr>,
     xdg_config_home: Option<&OsStr>,
-) -> PathBuf {
+    system_inputrc: &Path,
+) -> Option<PathBuf> {
     if let Some(path) = inputrc.filter(|path| !path.is_empty()) {
-        return PathBuf::from(path);
+        return Some(PathBuf::from(path));
     }
     let home_dir = home
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     let user_inputrc = home_dir.join(".inputrc");
     if readable_file(&user_inputrc) {
-        return user_inputrc;
+        return Some(user_inputrc);
     }
     let xdg_dir =
         match xdg_config_home.filter(|path| !path.is_empty() && Path::new(*path).is_absolute()) {
@@ -1426,7 +1430,10 @@ fn discover_inputrc_path_from_env(
         };
     let xdg_inputrc = xdg_dir.join("readline").join("inputrc");
     if readable_file(&xdg_inputrc) {
-        return xdg_inputrc;
+        return Some(xdg_inputrc);
     }
-    PathBuf::from("/etc/inputrc")
+    match fs::metadata(system_inputrc) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        _ => Some(system_inputrc.to_path_buf()),
+    }
 }

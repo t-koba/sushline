@@ -143,12 +143,14 @@ selected entry until the next read begins.
 
 ### Key bindings and inputrc
 
-`Config::default()` selects inputrc discovery, which `Editor::new` attempts to
-load. Set `inputrc_path` to
-`InputrcPath::Disabled` to ignore ambient inputrc files, or to
-`InputrcPath::Path(path)` to select one explicitly. `Editor::new` records an
-initial load error in `initial_inputrc_error()`; use `Editor::try_new` to
-propagate that error. Non-fatal inputrc diagnostics are available through
+`Config::default()` selects inputrc discovery: a non-empty `INPUTRC`, a
+readable `~/.inputrc`, a readable XDG path, then `/etc/inputrc`. If discovery
+selects no file, the editor keeps its built-in configuration. Set `inputrc_path`
+to `InputrcPath::Disabled` to ignore ambient
+inputrc files, or to `InputrcPath::Path(path)` to select one explicitly.
+`Editor::new` records an error when a selected file cannot be loaded in
+`initial_inputrc_error()`; use `Editor::try_new` to propagate it. Non-fatal
+inputrc diagnostics are available through
 `Editor::inputrc_diagnostics()` and are printed before the next prompt. An
 application can instead load its own inputrc string after creating the editor:
 

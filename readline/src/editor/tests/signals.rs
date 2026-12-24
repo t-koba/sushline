@@ -136,6 +136,29 @@ fn signal_origin_resize_invokes_signal_event_hook_once() {
     );
 }
 
+#[test]
+fn prompt_wrap_is_recomputed_after_terminal_widens() {
+    // The 45-column prompt wraps at 40 columns, then fits on one row at 80.
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Resize(TerminalSize {
+            columns: 40,
+            rows: 10,
+        }),
+        TerminalEvent::Resize(TerminalSize {
+            columns: 80,
+            rows: 10,
+        }),
+        TerminalEvent::Bytes(b"hi\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    let result = line
+        .read_line(Prompt::new("x".repeat(45)), &mut ())
+        .unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(b"hi".to_vec()));
+    assert_eq!(line.terminal.moved_up, vec![1]);
+}
+
 #[cfg(unix)]
 #[test]
 fn ordinary_resize_does_not_invoke_signal_event_hook() {

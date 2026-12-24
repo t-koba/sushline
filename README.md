@@ -593,7 +593,8 @@ A blocking-read command hook can synchronously change the editor's runtime
 configuration without receiving `&mut Editor` or terminal access. Use
 `HookAccess::bind_api` or `bind_api_for_keymap` for bindings and validated
 inputrc-style settings, `load_inputrc_str`/`load_inputrc_file` to apply inputrc,
-`variables`/`variables_mut` for direct per-editor values,
+`HookAccess::reload_inputrc` to reread the currently selected file, `variables`/`variables_mut`
+for direct per-editor values,
 `set_application_name` for later inputrc conditions, `select_keymap` for the
 active dispatch map (the `rl_set_keymap` outcome; it stays current for later
 reads in Emacs mode, while vi mode starts each read in the insertion map;

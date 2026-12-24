@@ -4,7 +4,7 @@ use crate::config::{Config, InputrcPath};
 use crate::hooks::{
     ActiveReadConfiguration, HighlightSpan, HistoryExpansionContext, Hooks, LineHint,
 };
-use crate::inputrc::{InputrcDiagnostic, InputrcParser, discover_inputrc_path};
+use crate::inputrc::{InputrcDiagnostic, InputrcParser, inputrc_path_for_reload};
 use crate::keymap::{EditCommand, KeyBinding, KeyMap, KeyMapError, KeyMapName, KeySequence};
 use crate::prompt::Prompt;
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
@@ -645,10 +645,8 @@ where
         &mut self,
         state: Option<&mut EditorState>,
     ) -> Result<(), ReadlineError> {
-        let path = match &self.config.inputrc_path {
-            InputrcPath::Disabled => return Ok(()),
-            InputrcPath::Path(path) => path.clone(),
-            InputrcPath::Discover => discover_inputrc_path(),
+        let Some(path) = inputrc_path_for_reload(&self.config.inputrc_path) else {
+            return Ok(());
         };
         match self.load_inputrc_file_with_state(&path, state) {
             Ok(()) => Ok(()),

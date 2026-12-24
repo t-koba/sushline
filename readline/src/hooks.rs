@@ -5,7 +5,7 @@ use crate::completion::{
     CompletionWordScope, MenuCompletionEntryResult,
 };
 use crate::config::{Config, EditingMode, InputrcPath};
-use crate::inputrc::{InputrcDiagnostic, InputrcError, InputrcParser};
+use crate::inputrc::{InputrcDiagnostic, InputrcError, InputrcParser, inputrc_path_for_reload};
 use crate::keymap::{KeyMap, KeyMapError, KeyMapName};
 use crate::prompt::{Prompt, SavedPrompt};
 use crate::redisplay::{RedisplayCallback, RedisplayContext, RedisplayFrame, RedisplayIo};
@@ -316,6 +316,17 @@ impl ActiveReadConfiguration<'_> {
         Ok(())
     }
 
+    /// Reload the inputrc file currently selected by the editor configuration.
+    ///
+    /// A disabled inputrc is a no-op. Parsing and I/O errors from the selected
+    /// file are returned, matching [`crate::Editor::reload_inputrc`].
+    pub fn reload_inputrc(&mut self) -> Result<(), crate::editor::ReadlineError> {
+        let Some(path) = inputrc_path_for_reload(&self.config.inputrc_path) else {
+            return Ok(());
+        };
+        self.load_inputrc_file(&path)
+    }
+
     /// Publish one parse outcome: map a parse error, then record the
     /// diagnostics and reconcile the history limit.
     fn accept_inputrc(
@@ -601,6 +612,14 @@ pub trait HookAccess<'a>: sealed::Sealed {
     /// Load an inputrc file into the active read's keymap and variables.
     fn load_inputrc_file(&mut self, path: &Path) -> Result<(), crate::editor::ReadlineError> {
         self.configuration_mut().load_inputrc_file(path)
+    }
+
+    /// Reload the inputrc file currently selected by the editor configuration.
+    ///
+    /// A disabled inputrc is a no-op. Parsing and I/O errors from the selected
+    /// file are returned, matching [`crate::Editor::reload_inputrc`].
+    fn reload_inputrc(&mut self) -> Result<(), crate::editor::ReadlineError> {
+        self.configuration_mut().reload_inputrc()
     }
 
     /// Select the active keymap for dispatch.

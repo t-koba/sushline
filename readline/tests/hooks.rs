@@ -115,6 +115,99 @@ fn on_command_reads_resident_history_through_command_editor() {
 }
 
 #[test]
+fn command_hook_reloads_the_configured_inputrc_during_the_active_read() {
+    struct ReloadInputrc;
+
+    impl Hooks for ReloadInputrc {
+        fn on_command(&mut self, context: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            assert_eq!(context.command, "reload-inputrc");
+            editor.reload_inputrc().unwrap();
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let inputrc = directory.path().join("inputrc");
+    std::fs::write(&inputrc, r#""\C-a": beginning-of-line"#).unwrap();
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"ab\x0f\x01X\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Path(inputrc.clone()),
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "reload-inputrc")
+        .unwrap();
+    std::fs::write(&inputrc, r#""\C-a": end-of-line"#).unwrap();
+
+    let result = line
+        .read_line(Prompt::new("> "), &mut ReloadInputrc)
+        .unwrap();
+
+    assert_eq!(result, ReadlineResult::Line(b"abX".to_vec()));
+}
+
+#[test]
+fn command_hook_reload_is_a_no_op_when_inputrc_is_disabled() {
+    struct ReloadInputrc;
+
+    impl Hooks for ReloadInputrc {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            editor.reload_inputrc().unwrap();
+        }
+    }
+
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0fX\r".to_vec())]);
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Disabled,
+        ..Config::default()
+    };
+    let mut line = Editor::new(config, terminal, History::new());
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "reload-inputrc")
+        .unwrap();
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ReloadInputrc)
+            .unwrap(),
+        ReadlineResult::Line(b"X".to_vec())
+    );
+}
+
+#[test]
+fn command_hook_reload_reports_the_same_missing_file_error_as_editor() {
+    struct ReloadInputrc {
+        error: Option<String>,
+    }
+
+    impl Hooks for ReloadInputrc {
+        fn on_command(&mut self, _: CommandContext<'_>, editor: &mut CommandEditor<'_>) {
+            self.error = Some(editor.reload_inputrc().unwrap_err().to_string());
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let inputrc = directory.path().join("missing-inputrc");
+    let config = Config {
+        inputrc_path: readline::InputrcPath::Path(inputrc),
+        ..Config::default()
+    };
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0fX\r".to_vec())]);
+    let mut line = Editor::new(config, terminal, History::new());
+    let expected = line.reload_inputrc().unwrap_err().to_string();
+    line.bind_api()
+        .bind_application_command(r#""\C-o""#, "reload-inputrc")
+        .unwrap();
+    let mut hooks = ReloadInputrc { error: None };
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut hooks).unwrap(),
+        ReadlineResult::Line(b"X".to_vec())
+    );
+    assert_eq!(hooks.error.as_deref(), Some(expected.as_str()));
+}
+
+#[test]
 fn print_last_keyboard_macro_uses_application_display_hook() {
     struct MacroDisplayHook {
         seen: Option<Vec<u8>>,

@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, InputrcPath};
 use crate::keymap::{
     EditCommand, KeyBinding, KeyMap, KeyMapName, KeySequence, canonical_bind_function_name,
     is_bindable_function_name_with_registers,
@@ -1376,6 +1376,14 @@ pub(crate) fn discover_inputrc_path() -> PathBuf {
         home.as_deref(),
         xdg_config_home.as_deref(),
     )
+}
+
+pub(crate) fn inputrc_path_for_reload(inputrc_path: &InputrcPath) -> Option<PathBuf> {
+    match inputrc_path {
+        InputrcPath::Disabled => None,
+        InputrcPath::Path(path) => Some(path.clone()),
+        InputrcPath::Discover => Some(discover_inputrc_path()),
+    }
 }
 
 /// Whether `path` is a regular file that can be opened for reading.

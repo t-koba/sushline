@@ -648,11 +648,7 @@ where
         let Some(path) = inputrc_path_for_reload(&self.config.inputrc_path) else {
             return Ok(());
         };
-        match self.load_inputrc_file_with_state(&path, state) {
-            Ok(()) => Ok(()),
-            Err(ReadlineError::Io(err)) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(err),
-        }
+        self.load_inputrc_file_with_state(&path, state)
     }
 
     /// Cleanup after signal.

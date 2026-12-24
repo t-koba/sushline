@@ -487,8 +487,8 @@ pub struct History {
     search_masks: VecDeque<u64>,
     cursor: Option<usize>,
     current_edit: Vec<u8>,
-    // Absolute event numbers skipped by capped appends; explicit stifling
-    // keeps the surviving entries' existing numbers.
+    // Offset for GNU-style event numbers. Capped appends advance it for each
+    // eviction; stifling resets the base to the number removed by that call.
     event_base_offset: usize,
     max_entries: Option<usize>,
     file_loaded_len: usize,
@@ -618,10 +618,18 @@ impl History {
     }
 
     /// Stifle.
+    ///
+    /// When entries are removed, the GNU-style event base becomes the number
+    /// removed by this call. A zero cap discards later pushes without
+    /// advancing the base.
     pub fn stifle(&mut self, max_entries: usize) {
         let position = self.where_history();
+        let removed = self.entries.len().saturating_sub(max_entries);
         self.max_entries = Some(max_entries);
         self.enforce_max_len(Some(max_entries));
+        if removed > 0 {
+            self.event_base_offset = removed.saturating_sub(1);
+        }
         self.restore_offset(position);
     }
 
@@ -952,7 +960,7 @@ impl History {
                 modified: false,
                 undo_list: Vec::new(),
             });
-            if let Some(max_entries) = self.max_entries {
+            if let Some(max_entries) = self.max_entries.filter(|&max_entries| max_entries > 0) {
                 let evicted = self.entries.len().saturating_sub(max_entries);
                 self.event_base_offset = self.event_base_offset.saturating_add(evicted);
             }
@@ -1400,7 +1408,9 @@ impl History {
     ///
     /// The first resident entry, when present, uses this number; resident
     /// ordinals can be added with checked arithmetic. The base also identifies
-    /// the next event number when the history is empty. Returns `None` only if
+    /// the next event number when the history is empty. When stifling removes
+    /// entries, it follows GNU History's reset to the number removed by that
+    /// call; pushes under a zero cap do not advance it. Returns `None` only if
     /// that number cannot be represented by `usize`.
     pub fn event_base(&self) -> Option<usize> {
         self.event_base_offset.checked_add(1)

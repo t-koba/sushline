@@ -11,6 +11,9 @@
 
 ## History
 
+- Stifling after entries exist resets GNU-style event numbering to the number
+  of entries removed; additions under a zero-entry cap are discarded without
+  advancing event numbers.
 - History-file API docs clarify that full writes replace the file rather than
   merging concurrent session changes; incremental appends coordinate only when
   all writers use Sushline's append/truncate operations.

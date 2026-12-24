@@ -100,6 +100,91 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
 }
 
 #[test]
+fn stifle_resets_absolute_event_base_to_the_number_removed() {
+    let policy = HistoryExpansionPolicy::default();
+    let expand = |history: &History, line: &[u8]| {
+        expand_history(line, history, HistoryChars::parse("!^#"), &policy, |_| {
+            false
+        })
+    };
+    let add_five = |history: &mut History| {
+        for line in ["A", "B", "C", "D", "E"] {
+            history.push(line);
+        }
+    };
+
+    let mut after_add = History::new();
+    add_five(&mut after_add);
+    after_add.stifle(3);
+    assert_eq!(after_add.event_base(), Some(2));
+    assert_eq!(expand(&after_add, b"!2").unwrap(), b"C");
+    assert_eq!(expand(&after_add, b"!3").unwrap(), b"D");
+    assert_eq!(expand(&after_add, b"!4").unwrap(), b"E");
+    assert!(expand(&after_add, b"!5").is_err());
+
+    let mut smaller_after_add = History::new();
+    add_five(&mut smaller_after_add);
+    smaller_after_add.stifle(2);
+    assert_eq!(smaller_after_add.event_base(), Some(3));
+    assert_eq!(expand(&smaller_after_add, b"!3").unwrap(), b"D");
+    assert_eq!(expand(&smaller_after_add, b"!4").unwrap(), b"E");
+    assert!(expand(&smaller_after_add, b"!5").is_err());
+
+    let mut reduced_after_capped_appends = History::new();
+    reduced_after_capped_appends.stifle(3);
+    add_five(&mut reduced_after_capped_appends);
+    assert_eq!(reduced_after_capped_appends.event_base(), Some(3));
+    reduced_after_capped_appends.stifle(2);
+    assert_eq!(reduced_after_capped_appends.event_base(), Some(1));
+    assert_eq!(expand(&reduced_after_capped_appends, b"!1").unwrap(), b"D");
+    assert_eq!(expand(&reduced_after_capped_appends, b"!2").unwrap(), b"E");
+    assert!(expand(&reduced_after_capped_appends, b"!3").is_err());
+}
+
+#[test]
+fn zero_cap_discards_pushes_and_file_imports_without_advancing_event_base() {
+    let policy = HistoryExpansionPolicy::default();
+    let expand = |history: &History, line: &[u8]| {
+        expand_history(line, history, HistoryChars::parse("!^#"), &policy, |_| {
+            false
+        })
+    };
+
+    let mut capped_before_add = History::new();
+    capped_before_add.stifle(0);
+    for line in ["A", "B", "C", "D", "E"] {
+        capped_before_add.push(line);
+    }
+    assert!(capped_before_add.is_empty());
+    assert_eq!(capped_before_add.event_base(), Some(1));
+    assert_eq!(capped_before_add.unstifle(), Some(0));
+    capped_before_add.push("after");
+    assert_eq!(expand(&capped_before_add, b"!1").unwrap(), b"after");
+
+    let mut capped_after_add = History::new();
+    for line in ["A", "B", "C", "D", "E"] {
+        capped_after_add.push(line);
+    }
+    capped_after_add.stifle(0);
+    assert!(capped_after_add.is_empty());
+    assert_eq!(capped_after_add.event_base(), Some(5));
+    capped_after_add.push("discarded");
+    assert_eq!(capped_after_add.event_base(), Some(5));
+    assert_eq!(capped_after_add.unstifle(), Some(0));
+    capped_after_add.push("after");
+    assert_eq!(expand(&capped_after_add, b"!5").unwrap(), b"after");
+
+    let (dir, path) = tmp_history_path();
+    fs::write(&path, b"A\nB\nC\nD\nE\n").unwrap();
+    let mut capped_load = History::new();
+    capped_load.stifle(0);
+    capped_load.load_file(&path, None).unwrap();
+    assert!(capped_load.is_empty());
+    assert_eq!(capped_load.event_base(), Some(1));
+    drop(dir);
+}
+
+#[test]
 fn history_expansion_supports_line_so_far_status_and_policy() {
     let mut history = History::new();
     history.push("echo alpha beta");

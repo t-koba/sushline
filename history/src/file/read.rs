@@ -8,20 +8,20 @@ fn import_trim_counts(
     stifle_cap: Option<usize>,
     import_cap: Option<usize>,
 ) -> (usize, usize) {
-    let (event_evictions, resident_len) = if imported == 0 {
-        (0, initial_len)
-    } else {
-        let appended_len = initial_len.saturating_add(imported);
-        match stifle_cap {
-            Some(cap) => (appended_len.saturating_sub(cap), appended_len.min(cap)),
-            None => (0, appended_len),
+    if imported == 0 {
+        return (0, initial_len);
+    }
+    let appended_len = initial_len.saturating_add(imported);
+    let (event_evictions, stifle_trims, resident_len) = match stifle_cap {
+        Some(0) => (0, appended_len, 0),
+        Some(cap) => {
+            let evicted = appended_len.saturating_sub(cap);
+            (evicted, evicted, appended_len.min(cap))
         }
+        None => (0, 0, appended_len),
     };
     let import_trims = import_cap.map_or(0, |cap| resident_len.saturating_sub(cap));
-    (
-        event_evictions,
-        event_evictions.saturating_add(import_trims),
-    )
+    (event_evictions, stifle_trims.saturating_add(import_trims))
 }
 
 /// Effective retained limit for streaming dispatch: the import-side

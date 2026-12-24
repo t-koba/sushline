@@ -9,6 +9,12 @@
 - `vi-unix-word-rubout` now removes the word and its separating boundary
   together.
 
+## History
+
+- History-file API docs clarify that full writes replace the file rather than
+  merging concurrent session changes; incremental appends coordinate only when
+  all writers use Sushline's append/truncate operations.
+
 ## Inputrc and hooks
 
 - Command hooks can reload the selected inputrc while a line is being read;

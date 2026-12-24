@@ -369,6 +369,13 @@ impl Default for HistoryAppendOptions {
 ///
 /// Regular files are replaced using an exclusively created temporary file.
 /// This provides atomic replacement, not fsync or crash-durability guarantees.
+/// Full writes replace the destination from the in-memory history rather than
+/// merging it, and do not take the lock used by Sushline append and truncation
+/// calls. Concurrent full writes or external writers can replace another
+/// session's changes. On Unix and Windows, append/truncate locking coordinates
+/// only those Sushline operations; use [`History::append_file_with_options`]
+/// for incremental multi-session saves only when every writer uses the
+/// cooperating Sushline append/truncate APIs.
 ///
 /// This struct is non-exhaustive: start from [`Default::default`] and assign
 /// the fields your host needs instead of using a struct literal.

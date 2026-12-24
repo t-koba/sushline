@@ -26,7 +26,9 @@ impl History {
     /// symlink(s) in place.
     ///
     /// Timestamp inclusion follows [`Self::write_timestamps`]; explicit
-    /// [`HistoryWriteOptions::write_timestamps`] overrides it.
+    /// [`HistoryWriteOptions::write_timestamps`] overrides it. This is a full
+    /// replacement, not a merge; see [`HistoryWriteOptions`] for concurrency
+    /// semantics.
     pub fn write_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
         self.write_file_with_options(path, HistoryWriteOptions::default())
     }
@@ -40,6 +42,8 @@ impl History {
     /// timestamp bytes including any NUL suffix are re-emitted verbatim and
     /// unstamped entries stay bare; stored stamps re-emit verbatim regardless
     /// of [`Self::comment_char`], while a resolved `false` strips all stamps.
+    /// This is a full replacement, not a merge; see [`HistoryWriteOptions`] for
+    /// concurrency semantics.
     /// Entries gain their timestamps at [`Self::push`] creation time, never at
     /// write time.
     pub fn write_file_with_options(

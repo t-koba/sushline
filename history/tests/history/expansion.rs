@@ -1411,6 +1411,40 @@ fn history_tokenize_agrees_with_arg_extract_and_expansion() {
 }
 
 #[test]
+fn history_arg_extract_matches_gnu_ranges_and_last_sentinel() {
+    let policy = HistoryExpansionPolicy::default();
+    let line = b"echo alpha beta";
+    assert_eq!(
+        history_arg_extract(1, 2, line, &policy),
+        Some(b"alpha beta".to_vec())
+    );
+    assert_eq!(history_arg_extract(1, 3, line, &policy), None);
+    assert_eq!(history_arg_extract(2, 1, line, &policy), Some(Vec::new()));
+    assert_eq!(
+        history_arg_extract(HISTORY_ARG_LAST, HISTORY_ARG_LAST, line, &policy),
+        Some(b"beta".to_vec())
+    );
+    assert_eq!(
+        history_arg_extract(1, HISTORY_ARG_LAST, line, &policy),
+        Some(b"alpha beta".to_vec())
+    );
+
+    let mut history = History::new();
+    history.push("echo alpha beta");
+    assert_eq!(
+        expand_history(
+            b"!!:36",
+            &history,
+            HistoryChars::parse("!^#"),
+            &policy,
+            |_| false,
+        )
+        .unwrap(),
+        b"beta"
+    );
+}
+
+#[test]
 fn history_extended_glob_word_selection_matches_pinned_history_83() {
     // Pinned GNU History 8.3 keeps these unquoted, balanced forms together.
     // Quoted, escaped, command/process substitution, and arithmetic cases are
@@ -1500,7 +1534,7 @@ fn history_expansion_exposes_helper_functions() {
         history_arg_extract(2, 5, line, &policy),
         Some(b"( one two )".to_vec())
     );
-    assert_eq!(history_arg_extract(4, 2, line, &policy), None);
+    assert_eq!(history_arg_extract(4, 2, line, &policy), Some(Vec::new()));
 
     let mut history = History::new();
     history.push("printf alpha beta");
@@ -2715,8 +2749,8 @@ fn pinned_history_tokenize_and_arg_extract_match_measured_c_library() {
     // produced by `.github/scripts/history-tokenize.sh`. The report drives the
     // comparisons: its `case=` inputs are decoded and fed to the Rust APIs,
     // whose byte vectors are compared with the measured `*_tokenize:` and
-    // `*_arg.._hex=` payloads. Only the label sets are pinned here, so no GNU
-    // output bytes are hardcoded. This checks History word handling, not shell
+    // `*_arg<first>_<last>_hex=` payloads. Only the label sets are pinned
+    // here, so no GNU output bytes are hardcoded. This checks History word handling, not shell
     // parsing or glob expansion.
     // The report path is CI-supplied, so a local run without the oracle cache
     // skips instead of failing.
@@ -2783,6 +2817,10 @@ fn pinned_history_tokenize_and_arg_extract_match_measured_c_library() {
         "ws_tab",
         "ws_lf",
         "ws_event",
+        "arg_end_oob",
+        "arg_reversed",
+        "arg_last_word",
+        "arg_to_last",
         "comment_basic",
         "comment_lead",
         "comment_embedded",
@@ -2804,10 +2842,14 @@ fn pinned_history_tokenize_and_arg_extract_match_measured_c_library() {
         "extglob_process",
         "extglob_arith",
     ];
-    // Cases whose report lines also carry a single-word `history_arg_extract`
+    // Cases whose report lines also carry an indexed `history_arg_extract`
     // measurement for the same input.
     const ARG_LABELS: &[&str] = &[
         "ws_event",
+        "arg_end_oob",
+        "arg_reversed",
+        "arg_last_word",
+        "arg_to_last",
         "comment_basic",
         "nested_backtick_dquote",
         "extglob_at",
@@ -2908,12 +2950,22 @@ fn pinned_history_tokenize_and_arg_extract_match_measured_c_library() {
                 .unwrap_or_else(|| panic!("malformed arg line {line:?}"));
             assert!(CASE_LABELS.contains(&label), "unknown arg label {label:?}");
             assert!(!arg_measured.contains_key(label), "duplicate arg {label:?}");
+            let (first_text, last_text) = indices
+                .split_once('_')
+                .unwrap_or_else(|| panic!("{label}: malformed arg indices {line:?}"));
             assert!(
-                indices.len() == 2 && indices.bytes().all(|byte| byte.is_ascii_digit()),
+                !first_text.is_empty()
+                    && !last_text.is_empty()
+                    && first_text.bytes().all(|byte| byte.is_ascii_digit())
+                    && last_text.bytes().all(|byte| byte.is_ascii_digit()),
                 "{label}: malformed arg indices {line:?}"
             );
-            let first = usize::from(indices.as_bytes()[0] - b'0');
-            let last = usize::from(indices.as_bytes()[1] - b'0');
+            let first = first_text
+                .parse()
+                .unwrap_or_else(|_| panic!("{label}: invalid first arg index {line:?}"));
+            let last = last_text
+                .parse()
+                .unwrap_or_else(|_| panic!("{label}: invalid last arg index {line:?}"));
             let measured = if value == "(null)" {
                 None
             } else {

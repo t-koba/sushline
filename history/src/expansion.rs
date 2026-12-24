@@ -852,7 +852,10 @@ fn select_history_words(
                         String::from_utf8_lossy(spec).into_owned(),
                     )
                 })?;
-                if idx <= last {
+                // GNU also passes `$` through this numeric path as byte 36.
+                if idx == HISTORY_ARG_LAST {
+                    Ok(last)
+                } else if idx <= last {
                     Ok(idx)
                 } else {
                     Err(HistoryExpansionError::BadWordSpecifier(
@@ -1108,7 +1111,15 @@ pub fn history_tokenize(line: &[u8], policy: &HistoryExpansionPolicy) -> Vec<Vec
     command_words(line, policy)
 }
 
-/// History arg extract.
+/// The GNU History `$` word index used to select the final word.
+pub const HISTORY_ARG_LAST: usize = b'$' as usize;
+
+/// Extract an inclusive zero-based word range from a history line.
+///
+/// The first word has index zero. [`HISTORY_ARG_LAST`] is a reserved sentinel
+/// for the final word, matching GNU History's `$` value (36), not an ordinary
+/// index. A reversed resolved range returns an empty vector; an out-of-range
+/// endpoint returns `None`.
 pub fn history_arg_extract(
     first: usize,
     last: usize,
@@ -1116,10 +1127,19 @@ pub fn history_arg_extract(
     policy: &HistoryExpansionPolicy,
 ) -> Option<Vec<u8>> {
     let words = command_words(line, policy);
-    if first > last || first >= words.len() {
-        return None;
+    let resolve = |index| {
+        if index == HISTORY_ARG_LAST {
+            words.len().checked_sub(1)
+        } else {
+            (index < words.len()).then_some(index)
+        }
+    };
+    let first = resolve(first)?;
+    let last = resolve(last)?;
+    if first > last {
+        return Some(Vec::new());
     }
-    Some(join_words(&words[first..=last.min(words.len() - 1)]))
+    Some(join_words(&words[first..=last]))
 }
 
 fn command_word_spans(line: &[u8], policy: &HistoryExpansionPolicy) -> Vec<(usize, usize)> {

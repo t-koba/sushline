@@ -65,7 +65,7 @@ static void run_case(const char *label, const char *input, int first, int last) 
     fflush(stdout);
     if (first >= 0) {
         char *word = history_arg_extract(first, last, input);
-        printf("%s_arg%d%d_hex=", label, first, last);
+        printf("%s_arg%d_%d_hex=", label, first, last);
         if (word != NULL) {
             print_hex(word);
             printf("\n");
@@ -91,6 +91,11 @@ int main(void) {
     run_case("ws_tab", "echo a\tb", -1, -1);
     run_case("ws_lf", "echo a\nb", -1, -1);
     run_case("ws_event", "echo a\x0c" "b other", 1, 1);
+    /* Range boundaries and the GNU '$' (ASCII 36) last-word sentinel. */
+    run_case("arg_end_oob", "echo alpha beta", 1, 3);
+    run_case("arg_reversed", "echo alpha beta", 2, 1);
+    run_case("arg_last_word", "echo alpha beta", '$', '$');
+    run_case("arg_to_last", "echo alpha beta", 1, '$');
     /* Comment-looking words stay words for History word selection. */
     run_case("comment_basic", "echo #comment trailing", 1, 2);
     run_case("comment_lead", "#comment trailing", -1, -1);
@@ -139,10 +144,10 @@ grep -qx 'readline_release=8.3 source_sha256=fe5383204467828cd495ee8d1d3c037a7eb
 grep -qx 'readline_patchlevel=6' "$out"
 grep -qx 'pinned_library_paths=validated' "$out"
 grep -qx 'header_version=0x0803 runtime_version=0x0803' "$out"
-for label in ws_formfeed ws_cr ws_vt ws_space ws_tab ws_lf ws_event comment_basic comment_lead comment_embedded nested_dquote_paren nested_backtick_dquote nested_dquote nested_paren nested_process nested_backtick extglob_at extglob_bang extglob_ques extglob_plus extglob_star extglob_nested extglob_quoted extglob_escaped extglob_dollar_paren extglob_process extglob_arith; do
+for label in ws_formfeed ws_cr ws_vt ws_space ws_tab ws_lf ws_event arg_end_oob arg_reversed arg_last_word arg_to_last comment_basic comment_lead comment_embedded nested_dquote_paren nested_backtick_dquote nested_dquote nested_paren nested_process nested_backtick extglob_at extglob_bang extglob_ques extglob_plus extglob_star extglob_nested extglob_quoted extglob_escaped extglob_dollar_paren extglob_process extglob_arith; do
   grep -q "^case=$label input_hex=" "$out"
   grep -q "^${label}_tokenize:" "$out"
 done
-for label in ws_event comment_basic nested_backtick_dquote extglob_at extglob_bang extglob_ques extglob_plus extglob_star extglob_nested extglob_quoted extglob_escaped extglob_dollar_paren extglob_process extglob_arith; do
-  grep -q "^${label}_arg[0-9][0-9]_hex=" "$out"
+for label in ws_event arg_end_oob arg_reversed arg_last_word arg_to_last comment_basic nested_backtick_dquote extglob_at extglob_bang extglob_ques extglob_plus extglob_star extglob_nested extglob_quoted extglob_escaped extglob_dollar_paren extglob_process extglob_arith; do
+  grep -Eq "^${label}_arg[0-9]+_[0-9]+_hex=" "$out"
 done

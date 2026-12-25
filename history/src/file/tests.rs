@@ -260,7 +260,7 @@ fn assert_same_history(actual: &History, expected: &History) {
     assert_eq!(actual.event_base(), expected.event_base());
     assert_eq!(actual.cursor_state(), expected.cursor_state());
     assert_eq!(actual.max_entries, expected.max_entries);
-    assert_eq!(actual.file_loaded_len, expected.file_loaded_len);
+    assert_eq!(actual.file_pending, expected.file_pending);
 }
 
 fn seeded_history(stifle: Option<usize>, position: usize) -> History {
@@ -275,7 +275,8 @@ fn seeded_history(stifle: Option<usize>, position: usize) -> History {
     }
     history.restore_offset(position);
     history.current_edit = b"current\0\xffedit".to_vec();
-    history.file_loaded_len = history.entries.len().saturating_sub(1);
+    history.file_pending =
+        (history.entries.len().saturating_sub(1)..history.entries.len()).collect();
     history
 }
 
@@ -686,7 +687,6 @@ fn capped_load_matches_unbounded_streaming_import() {
                 } else {
                     expected.import_records(full.clone(), Some(cap));
                 }
-                expected.file_loaded_len = expected.entries.len();
 
                 let mut actual = initial.clone();
                 actual
@@ -723,7 +723,6 @@ fn per_line_streaming_read_matches_collected_import() {
     .unwrap();
     let mut expected = History::new();
     expected.import_records(collected, None);
-    expected.file_loaded_len = expected.entries.len();
 
     assert_eq!(direct.len(), expected.len(), "entry count");
     assert_eq!(direct.len(), 5, "fixture entry count");
@@ -769,8 +768,8 @@ fn per_line_streaming_read_matches_collected_import() {
     assert_eq!(direct.where_history(), 0);
     assert_eq!(direct.where_history(), expected.where_history());
     assert_eq!(direct.cursor_state(), expected.cursor_state());
-    assert_eq!(direct.file_loaded_len, expected.file_loaded_len);
-    assert_eq!(direct.file_loaded_len, direct.len());
+    assert_eq!(direct.file_pending, expected.file_pending);
+    assert!(direct.file_pending.is_empty());
 
     // A mid-scan failure still propagates before a History is returned.
     FAIL_READ_AFTER_LINES.with(|fail| fail.set(Some(2)));
@@ -1306,19 +1305,19 @@ fn coordinated_truncate_orders_waiting_append_new_on_replacement() {
         result.unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), expected, "{case}");
-        assert_eq!(history.file_loaded_len, 3, "{case}");
+        assert!(history.file_pending.is_empty(), "{case}");
     }
 }
 
 #[test]
-fn append_close_failure_does_not_advance_loaded_watermark() {
+fn append_close_failure_keeps_pending_file_state() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
     fs::write(&path, b"loaded\n").unwrap();
     let mut history = History::read_file(&path).unwrap();
     history.push("new");
     history.add_time("#123");
-    let loaded = history.file_loaded_len;
+    let file_state = history.file_pending.clone();
     with_close_error(|| {
         history.append_new_to_file_with_options(
             &path,
@@ -1328,7 +1327,7 @@ fn append_close_failure_does_not_advance_loaded_watermark() {
             },
         )
     });
-    assert_eq!(history.file_loaded_len, loaded);
+    assert_eq!(history.file_pending, file_state);
     // Append is not transactional: bytes may already have been written.
     assert_eq!(fs::read(&path).unwrap(), b"loaded\n#123\nnew\n");
     history
@@ -1340,7 +1339,7 @@ fn append_close_failure_does_not_advance_loaded_watermark() {
             },
         )
         .unwrap();
-    assert_eq!(history.file_loaded_len, history.entries.len());
+    assert!(history.file_pending.is_empty());
     assert_eq!(fs::read(&path).unwrap(), b"loaded\n#123\nnew\n#123\nnew\n");
 }
 

@@ -116,6 +116,15 @@ impl History {
         from: usize,
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
+        self.append_selected_file_with_options(path, from..self.entries.len(), options)
+    }
+
+    fn append_selected_file_with_options(
+        &self,
+        path: impl AsRef<Path>,
+        entries: impl Iterator<Item = usize>,
+        options: HistoryAppendOptions,
+    ) -> io::Result<()> {
         let path = path.as_ref();
         let write_timestamps = options.write_timestamps.unwrap_or(self.write_timestamps);
         #[cfg(any(unix, windows))]
@@ -160,7 +169,7 @@ impl History {
             let _ = existed;
             #[cfg(windows)]
             guard.file_mut().seek(io::SeekFrom::End(0))?;
-            self.write_entries(guard.file_mut(), from, write_timestamps)?;
+            self.write_entries_at_indices(guard.file_mut(), entries, write_timestamps)?;
             if options.sync_data {
                 sync_append_file_data(guard.file_mut())?;
             }
@@ -174,7 +183,7 @@ impl History {
             append_opts.create(options.create_missing);
             append_opts.append(true);
             let mut file = append_opts.open(path)?;
-            self.write_entries(&mut file, from, write_timestamps)?;
+            self.write_entries_at_indices(&mut file, entries, write_timestamps)?;
             if options.sync_data {
                 sync_append_file_data(&file)?;
             }
@@ -224,15 +233,23 @@ impl History {
 
     /// Append new entries with explicit missing-destination policy.
     ///
-    /// The loaded-entry boundary advances only after a successful append,
-    /// including close. File semantics follow [`Self::append_file_with_options`].
+    /// Entries pending from local pushes are written in resident order;
+    /// imported entries are excluded. Pending selections are cleared only
+    /// after a successful append, including close. File semantics follow
+    /// [`Self::append_file_with_options`].
     pub fn append_new_to_file_with_options(
         &mut self,
         path: impl AsRef<Path>,
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
-        self.append_file_with_options(path, self.file_loaded_len, options)?;
-        self.file_loaded_len = self.entries.len();
+        {
+            self.append_selected_file_with_options(
+                path,
+                self.file_pending.iter().copied(),
+                options,
+            )?;
+        }
+        self.file_pending.clear();
         Ok(())
     }
 
@@ -316,8 +333,21 @@ impl History {
         from: usize,
         write_timestamps: bool,
     ) -> io::Result<()> {
+        self.write_entries_at_indices(file, from..self.entries.len(), write_timestamps)
+    }
+
+    fn write_entries_at_indices(
+        &self,
+        file: &mut fs::File,
+        indices: impl Iterator<Item = usize>,
+        write_timestamps: bool,
+    ) -> io::Result<()> {
         let mut writer = io::BufWriter::new(file);
-        for entry in self.entries.iter().skip(from) {
+        for index in indices {
+            let entry = self
+                .entries
+                .get(index)
+                .expect("append selection stays within resident entries");
             write_entry(&mut writer, entry, write_timestamps)?;
         }
         writer.flush()

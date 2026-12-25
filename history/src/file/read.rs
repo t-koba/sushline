@@ -188,7 +188,6 @@ impl History {
             history.import_records(records, None);
         };
         history.multiline_entries = ml_after;
-        history.file_loaded_len = history.entries.len();
         Ok(history)
     }
 
@@ -266,7 +265,6 @@ impl History {
         let (records, _) = read_history_range_records(file, from, to, options)?;
         history.import_records(records, None);
         history.multiline_entries = ml_after;
-        history.file_loaded_len = history.entries.len();
         Ok(history)
     }
 
@@ -396,7 +394,6 @@ impl History {
             self.account_omitted_import(initial_len, total_records, records.len(), max_entries);
             self.import_records(records, max_entries);
             self.multiline_entries = ml_after;
-            self.file_loaded_len = self.entries.len();
             return Ok(());
         }
         if let Some(limit) = effective_retained_limit(max_entries, self.max_entries) {
@@ -421,7 +418,6 @@ impl History {
             read_history_joined(file, None, options.nul_policy, options.timestamp_marker)?;
         self.import_joined_records(records, leading_unmarked, max_entries);
         self.multiline_entries = ml_after;
-        self.file_loaded_len = self.entries.len();
         Ok(())
     }
 
@@ -521,7 +517,6 @@ impl History {
                 self.account_omitted_import(initial_len, total, retained.len(), max_entries);
                 self.import_records(retained, max_entries);
                 self.multiline_entries = ml_after;
-                self.file_loaded_len = self.entries.len();
                 return Ok(());
             }
             let (records, _, _) = read_history_range_per_line_stream(
@@ -536,7 +531,6 @@ impl History {
             )?;
             self.import_records(records, max_entries);
             self.multiline_entries = ml_after;
-            self.file_loaded_len = self.entries.len();
             return Ok(());
         }
         if let Some(effective) = effective_retained_limit(max_entries, self.max_entries) {
@@ -552,7 +546,6 @@ impl History {
             )?;
             self.import_joined_suffix(retained, total, first_unmarked, effective, max_entries);
             self.multiline_entries = ml_after;
-            self.file_loaded_len = self.entries.len();
             return Ok(());
         }
         let (records, _, _, leading_unmarked) = read_history_range_joined_stream(
@@ -567,7 +560,6 @@ impl History {
         )?;
         self.import_joined_records(records, leading_unmarked, max_entries);
         self.multiline_entries = ml_after;
-        self.file_loaded_len = self.entries.len();
         Ok(())
     }
 }
@@ -580,7 +572,7 @@ impl History {
     ) {
         let position = self.where_history();
         for (line, timestamp) in records {
-            self.push_entry(line, timestamp, false);
+            self.push_file_entry(line, timestamp, false);
         }
         self.enforce_max_len(max_entries);
         self.restore_offset(position);
@@ -660,10 +652,10 @@ impl History {
                     *mask = crate::byte_bigram_mask(&last.line_bytes);
                 }
             } else {
-                self.push_entry(first_line, first_timestamp, false);
+                self.push_file_entry(first_line, first_timestamp, false);
             }
             for (line, timestamp) in records {
-                self.push_entry(line, timestamp, false);
+                self.push_file_entry(line, timestamp, false);
             }
         }
         self.enforce_max_len(max_entries);
@@ -682,7 +674,7 @@ impl History {
         let saw_timestamped =
             scan_per_line_records(file, nul_policy, timestamp_marker, |line, mut timestamp| {
                 fill_missing_timestamp_value(&mut timestamp, &mut generated, marker);
-                self.push_entry(line, timestamp, false);
+                self.push_file_entry(line, timestamp, false);
             })?;
         self.restore_offset(position);
         Ok(saw_timestamped)
@@ -709,7 +701,6 @@ impl History {
         let (records, total, _, first_full_unmarked) =
             read_history_joined(file, Some(limit), nul_policy, timestamp_marker)?;
         self.import_joined_suffix(records, total, first_full_unmarked, limit, max_entries);
-        self.file_loaded_len = self.entries.len();
         Ok(())
     }
 
@@ -746,7 +737,6 @@ impl History {
         self.account_omitted_import(initial_len, total_records, records.len(), max_entries);
         self.import_records(records, max_entries);
         self.multiline_entries = ml_after;
-        self.file_loaded_len = self.entries.len();
         Ok(())
     }
 
@@ -769,12 +759,10 @@ impl History {
                 read_history_joined(file, None, HistoryNulPolicy::Preserve, marker)?;
             self.import_joined_records(records, first_full_unmarked, max_entries);
             self.multiline_entries = ml_after;
-            self.file_loaded_len = self.entries.len();
             return Ok(());
         }
         let _ = self.import_per_line_file(file, HistoryNulPolicy::Preserve, marker)?;
         self.multiline_entries = ml_after;
-        self.file_loaded_len = self.entries.len();
         Ok(())
     }
 
@@ -819,7 +807,6 @@ impl History {
                 )?;
                 self.import_joined_suffix(retained, total, first_unmarked, effective, max_entries);
                 self.multiline_entries = ml_after;
-                self.file_loaded_len = self.entries.len();
                 return Ok(());
             }
             let (retained, total, _) = read_history_range_per_line_stream(
@@ -836,7 +823,6 @@ impl History {
             self.account_omitted_import(initial_len, total, retained.len(), max_entries);
             self.import_records(retained, max_entries);
             self.multiline_entries = ml_after;
-            self.file_loaded_len = self.entries.len();
             return Ok(());
         }
         if multiline == HistoryMultiline::Joined {
@@ -865,7 +851,6 @@ impl History {
             self.import_records(records, max_entries);
         }
         self.multiline_entries = ml_after;
-        self.file_loaded_len = self.entries.len();
         Ok(())
     }
 }

@@ -38,6 +38,41 @@ fn reads_writes_appends_and_truncates_history_files() {
     assert_eq!(fs::read_to_string(appended_last).unwrap(), "two\nthree\n");
 }
 
+#[test]
+fn append_new_keeps_pending_entries_after_range_import() {
+    let (_dir, path) = tmp_history_path();
+    fs::write(&path, "initial\n").unwrap();
+
+    let mut local = History::read_file(&path).unwrap();
+    local.push("local");
+
+    let mut peer = History::new();
+    peer.push("peer");
+    peer.append_file(&path, 0).unwrap();
+    local.load_file_range(&path, 1, None, None).unwrap();
+    local.push("after-import");
+
+    assert_eq!(
+        local
+            .entries()
+            .iter()
+            .map(|entry| entry.line())
+            .collect::<Vec<_>>(),
+        vec!["initial", "local", "peer", "after-import"]
+    );
+    local.append_new_to_file(&path).unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "initial\npeer\nlocal\nafter-import\n"
+    );
+
+    local.append_new_to_file(&path).unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "initial\npeer\nlocal\nafter-import\n"
+    );
+}
+
 #[cfg(any(unix, windows))]
 #[test]
 fn concurrent_history_appends_keep_whole_batches_intact() {
@@ -457,7 +492,7 @@ fn append_file_sync_data_option_defaults_off_and_writes_through() {
 }
 
 #[test]
-fn append_new_missing_path_failure_preserves_boundary_and_timestamp_selection() {
+fn append_new_missing_path_failure_preserves_pending_entries_and_timestamp_selection() {
     let (dir, path) = tmp_history_path();
     let options = HistoryAppendOptions {
         create_missing: false,
@@ -620,7 +655,7 @@ fn history_file_writes_use_owner_only_mode() {
 }
 
 #[test]
-fn load_file_limits_entries_and_append_new_tracks_loaded_boundary() {
+fn load_file_limits_entries_and_append_new_skips_imported_entries() {
     let (dir, path) = tmp_history_path();
 
     let mut initial = History::new();

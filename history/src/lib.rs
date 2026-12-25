@@ -494,7 +494,8 @@ pub struct History {
     // it for each removed resident entry; pushes discarded by a zero cap do not.
     event_base_offset: usize,
     max_entries: Option<usize>,
-    file_loaded_len: usize,
+    // Sorted resident indexes of entries not yet appended to a history file.
+    file_pending: Vec<usize>,
     // A cap reduction during active navigation leaves the position unset but
     // keeps the saved edit for the first later forward move back to it, even
     // across intervening backward moves.
@@ -515,7 +516,7 @@ impl Default for History {
             current_edit: Vec::new(),
             event_base_offset: 0,
             max_entries: None,
-            file_loaded_len: 0,
+            file_pending: Vec::new(),
             pending_edit_restore: false,
             front_trims: 0,
             clear_generation: 0,
@@ -616,7 +617,10 @@ impl History {
                     .pop_front()
                     .expect("search masks stay aligned with history entries");
             }
-            self.file_loaded_len = self.file_loaded_len.saturating_sub(remove);
+            self.file_pending.retain(|index| *index >= remove);
+            for index in &mut self.file_pending {
+                *index -= remove;
+            }
         }
         remove
     }
@@ -664,7 +668,7 @@ impl History {
         self.clear_generation = self.clear_generation.saturating_add(1);
         self.entries.clear();
         self.search_masks.clear();
-        self.file_loaded_len = 0;
+        self.file_pending.clear();
         self.event_base_offset = 0;
         self.reset_cursor();
     }
@@ -740,8 +744,11 @@ impl History {
         self.search_masks
             .remove(index)
             .expect("search masks stay aligned with history entries");
-        if index < self.file_loaded_len {
-            self.file_loaded_len = self.file_loaded_len.saturating_sub(1);
+        self.file_pending.retain(|pending| *pending != index);
+        for pending in &mut self.file_pending {
+            if *pending > index {
+                *pending -= 1;
+            }
         }
         self.reset_cursor();
         self.restore_offset(position);
@@ -943,15 +950,34 @@ impl History {
             .sum()
     }
 
-    fn push_entry(
+    fn push_file_entry(
         &mut self,
         line: Vec<u8>,
         timestamp: Option<Vec<u8>>,
         suppress_adjacent_duplicate: bool,
     ) {
+        self.push_entry_with_file_state(line, timestamp, suppress_adjacent_duplicate, false);
+    }
+
+    fn push_entry(
+        &mut self,
+        line: Vec<u8>,
+        timestamp: Option<Vec<u8>>,
+        suppress_adjacent_duplicate: bool,
+    ) -> bool {
+        self.push_entry_with_file_state(line, timestamp, suppress_adjacent_duplicate, true)
+    }
+
+    fn push_entry_with_file_state(
+        &mut self,
+        line: Vec<u8>,
+        timestamp: Option<Vec<u8>>,
+        suppress_adjacent_duplicate: bool,
+        pending_file_append: bool,
+    ) -> bool {
         if self.max_entries == Some(0) {
             self.reset_cursor();
-            return;
+            return false;
         }
         let added = !suppress_adjacent_duplicate
             || self.entries.back().map(|entry| entry.line_bytes.as_slice())
@@ -966,7 +992,11 @@ impl History {
             });
         }
         self.enforce_max_len(self.max_entries);
+        if added && pending_file_append {
+            self.file_pending.push(self.entries.len() - 1);
+        }
         self.reset_cursor();
+        added
     }
 
     /// Reset cursor.

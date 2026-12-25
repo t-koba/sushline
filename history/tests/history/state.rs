@@ -1197,7 +1197,7 @@ fn replace_preserves_cursor_and_invalid_remove_is_noop() {
 }
 
 #[test]
-fn remove_adjusts_append_new_boundary_for_loaded_entries() {
+fn remove_keeps_append_new_pending_entries_aligned() {
     let (dir, path) = tmp_history_path();
     std::fs::write(&path, "old1\nold2\n").unwrap();
 

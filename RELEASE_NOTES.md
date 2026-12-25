@@ -13,6 +13,8 @@
 
 ## History
 
+- Interleaved history-range imports preserve pending local commands for
+  `append_new_to_file` without appending the imported entries a second time.
 - `History::set_state` now returns no status flag: restoring its saved
   cursor offset and stifling cap is infallible.
 - History event numbers stay stable for surviving entries across stifling,

@@ -180,9 +180,10 @@ fn editor_uses_a_custom_backend_through_nested_reads() {
     let mut nested = suspended
         .start_nested_read_line(Prompt::new("nested> "), &mut hooks)
         .unwrap();
-    // Expansion borrows the same backend; the accepted line trims "older".
+    // Trimming event 1 leaves event 3 as the newest absolute event. Expansion
+    // borrows the same backend; accepting the nested line trims "older".
     assert_eq!(
-        nested.feed(bytes(b"!2\x0f\r"), &mut hooks).unwrap(),
+        nested.feed(bytes(b"!3\x0f\r"), &mut hooks).unwrap(),
         Poll::Ready(ReadlineResult::Line(b"echo \xff!".to_vec()))
     );
     drop(nested);

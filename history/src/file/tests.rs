@@ -676,7 +676,12 @@ fn capped_load_matches_unbounded_streaming_import() {
         for &cap in fixture.caps {
             for initial in &initial_histories {
                 let mut expected = initial.clone();
-                if fixture.options.multiline == HistoryMultiline::Joined {
+                if cap == 0 {
+                    // A zero import cap skips new records rather than assigning
+                    // event numbers before dropping them; existing entries are
+                    // still trimmed to the requested limit.
+                    expected.import_records(Vec::new(), Some(0));
+                } else if fixture.options.multiline == HistoryMultiline::Joined {
                     expected.import_joined_records(full.clone(), leading_full, Some(cap));
                 } else {
                     expected.import_records(full.clone(), Some(cap));
@@ -796,7 +801,7 @@ fn range_nul_truncation_counts_blank_physical_lines_in_bounds() {
 }
 
 #[test]
-fn stifled_full_and_range_imports_match_pinned_read_history_event_bases() {
+fn stifled_full_and_range_imports_preserve_absolute_event_numbers() {
     fn assert_event_expansion(history: &History, event: usize, line: &str) {
         let expression = format!("!{event}");
         let expanded = expand_history(
@@ -841,12 +846,24 @@ fn stifled_full_and_range_imports_match_pinned_read_history_event_bases() {
     let path = dir.path().join("history");
     fs::write(&path, b"file-alpha\nfile-beta\nfile-gamma\nfile-delta\n").unwrap();
 
-    // Match the pinned oracle's active cap, not the separate per-load cap.
+    // Active-cap imports keep the absolute event numbers of retained lines.
     let mut full_empty = History::new();
     full_empty.stifle(2);
     full_empty.load_file(&path, None).unwrap();
     assert_import_result(
         &full_empty,
+        3,
+        &["file-gamma", "file-delta"],
+        0,
+        Some("file-gamma"),
+        "file-gamma",
+        "file-delta",
+    );
+
+    let mut per_load_capped = History::new();
+    per_load_capped.load_file(&path, Some(2)).unwrap();
+    assert_import_result(
+        &per_load_capped,
         3,
         &["file-gamma", "file-delta"],
         0,
@@ -879,7 +896,7 @@ fn stifled_full_and_range_imports_match_pinned_read_history_event_bases() {
     full_existing.load_file(&path, None).unwrap();
     assert_import_result(
         &full_existing,
-        5,
+        6,
         &["file-gamma", "file-delta"],
         3,
         None,
@@ -898,7 +915,7 @@ fn stifled_full_and_range_imports_match_pinned_read_history_event_bases() {
         .unwrap();
     assert_import_result(
         &range_existing,
-        4,
+        5,
         &["file-beta", "file-gamma"],
         3,
         None,

@@ -15,9 +15,9 @@
 
 - `History::set_state` now returns no status flag: restoring its saved
   cursor offset and stifling cap is infallible.
-- Stifling after entries exist resets GNU-style event numbering to the number
-  of entries removed; additions under a zero-entry cap are discarded without
-  advancing event numbers.
+- History event numbers stay stable for surviving entries across stifling,
+  capped imports, and `history-size` reductions; lookups for trimmed entries
+  fail. Pushes discarded under a zero-entry cap consume no event number.
 - History word extraction uses inclusive numeric ranges and an explicit
   `HistoryWordIndex::Last` selector; numeric index 36 remains an ordinary index.
 - History-file API docs clarify that full writes replace the file rather than

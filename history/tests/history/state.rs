@@ -344,7 +344,7 @@ fn stifled_raw_appends_preserve_numeric_positions() {
 }
 
 #[test]
-fn event_base_survives_non_append_trims_and_resets_after_clear() {
+fn event_base_advances_on_cap_trims_and_resets_after_clear() {
     let mut history = History::new();
     for line in ["alpha", "bravo", "charlie"] {
         history.push(line);
@@ -352,15 +352,13 @@ fn event_base_survives_non_append_trims_and_resets_after_clear() {
     assert_eq!(history.event_base(), Some(1));
 
     history.enforce_max_len_preserving_position(Some(2));
-    assert_eq!(history.event_base(), Some(1));
-    history.remove(0).unwrap();
-    assert_eq!(history.event_base(), Some(1));
+    assert_eq!(history.event_base(), Some(2));
 
     history.push("delta");
     history.stifle(1);
-    assert_eq!(history.event_base(), Some(1));
+    assert_eq!(history.event_base(), Some(4));
     history.push("echo");
-    assert_eq!(history.event_base(), Some(2));
+    assert_eq!(history.event_base(), Some(5));
 
     history.clear();
     assert_eq!(history.event_base(), Some(1));

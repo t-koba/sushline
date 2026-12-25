@@ -491,6 +491,30 @@ fn history_expansion_hook_can_replace_core_expander() {
 }
 
 #[test]
+fn history_size_trim_preserves_absolute_event_numbers() {
+    let mut history = History::new();
+    for line in ["A", "B", "C", "D", "E"] {
+        history.push(line);
+    }
+    let mut line = Editor::new(
+        Config {
+            inputrc_path: InputrcPath::Disabled,
+            ..Config::default()
+        },
+        MemoryTerminal::with_events(Vec::new()),
+        history,
+    );
+
+    line.bind_api().apply_line("set history-size 3").unwrap();
+    assert_eq!(line.history().event_base(), Some(3));
+    assert!(line.history().get_event_entry(1).is_none());
+    assert!(line.history().get_event_entry(2).is_none());
+    assert_eq!(line.history().get_event_entry(3).unwrap().line_bytes, b"C");
+    assert_eq!(line.history().get_event_entry(4).unwrap().line_bytes, b"D");
+    assert_eq!(line.history().get_event_entry(5).unwrap().line_bytes, b"E");
+}
+
+#[test]
 fn history_size_variable_limits_accepted_history() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"new".to_vec()),

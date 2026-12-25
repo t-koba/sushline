@@ -1,27 +1,28 @@
 use super::*;
 
-/// Event evictions and front trims an import would perform with the full set
-/// of parsed records, without considering the payloads themselves.
+/// Event-number advances and front trims an import would perform with the
+/// full set of records, without considering their payloads. A zero cap skips
+/// new records instead of assigning and then evicting their event numbers.
 fn import_trim_counts(
     initial_len: usize,
     imported: usize,
     stifle_cap: Option<usize>,
     import_cap: Option<usize>,
 ) -> (usize, usize) {
-    if imported == 0 {
+    if imported == 0 || stifle_cap == Some(0) || import_cap == Some(0) {
         return (0, initial_len);
     }
     let appended_len = initial_len.saturating_add(imported);
-    let (event_evictions, stifle_trims, resident_len) = match stifle_cap {
-        Some(0) => (0, appended_len, 0),
+    let (stifle_trims, resident_len) = match stifle_cap {
         Some(cap) => {
-            let evicted = appended_len.saturating_sub(cap);
-            (evicted, evicted, appended_len.min(cap))
+            let trims = appended_len.saturating_sub(cap);
+            (trims, appended_len.min(cap))
         }
-        None => (0, 0, appended_len),
+        None => (0, appended_len),
     };
     let import_trims = import_cap.map_or(0, |cap| resident_len.saturating_sub(cap));
-    (event_evictions, stifle_trims.saturating_add(import_trims))
+    let trims = stifle_trims.saturating_add(import_trims);
+    (trims, trims)
 }
 
 /// Effective retained limit for streaming dispatch: the import-side

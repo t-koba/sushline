@@ -490,8 +490,8 @@ pub struct History {
     search_masks: VecDeque<u64>,
     cursor: Option<usize>,
     current_edit: Vec<u8>,
-    // Offset for GNU-style event numbers. Capped appends advance it for each
-    // eviction; stifling resets the base to the number removed by that call.
+    // Offset for absolute event numbers. Every cap-driven front trim advances
+    // it for each removed resident entry; pushes discarded by a zero cap do not.
     event_base_offset: usize,
     max_entries: Option<usize>,
     file_loaded_len: usize,
@@ -606,6 +606,7 @@ impl History {
     fn remove_oldest_above(&mut self, max_len: usize) -> usize {
         let remove = self.entries.len().saturating_sub(max_len);
         if remove > 0 {
+            self.event_base_offset = self.event_base_offset.saturating_add(remove);
             self.front_trims = self.front_trims.saturating_add(remove);
             for _ in 0..remove {
                 self.entries
@@ -622,17 +623,13 @@ impl History {
 
     /// Stifle.
     ///
-    /// When entries are removed, the GNU-style event base becomes the number
-    /// removed by this call. A zero cap discards later pushes without
-    /// advancing the base.
+    /// Retain at most `max_entries` entries. Removing old entries preserves
+    /// the absolute event numbers of survivors and makes each evicted number
+    /// unavailable. Later pushes discarded by a zero cap consume no number.
     pub fn stifle(&mut self, max_entries: usize) {
         let position = self.where_history();
-        let removed = self.entries.len().saturating_sub(max_entries);
         self.max_entries = Some(max_entries);
         self.enforce_max_len(Some(max_entries));
-        if removed > 0 {
-            self.event_base_offset = removed.saturating_sub(1);
-        }
         self.restore_offset(position);
     }
 
@@ -952,6 +949,10 @@ impl History {
         timestamp: Option<Vec<u8>>,
         suppress_adjacent_duplicate: bool,
     ) {
+        if self.max_entries == Some(0) {
+            self.reset_cursor();
+            return;
+        }
         let added = !suppress_adjacent_duplicate
             || self.entries.back().map(|entry| entry.line_bytes.as_slice())
                 != Some(line.as_slice());
@@ -963,10 +964,6 @@ impl History {
                 modified: false,
                 undo_list: Vec::new(),
             });
-            if let Some(max_entries) = self.max_entries.filter(|&max_entries| max_entries > 0) {
-                let evicted = self.entries.len().saturating_sub(max_entries);
-                self.event_base_offset = self.event_base_offset.saturating_add(evicted);
-            }
         }
         self.enforce_max_len(self.max_entries);
         self.reset_cursor();
@@ -1407,14 +1404,15 @@ impl History {
         })
     }
 
-    /// Return the current base for GNU-style absolute event numbers.
+    /// Return the current base for absolute event numbers.
     ///
     /// The first resident entry, when present, uses this number; resident
     /// ordinals can be added with checked arithmetic. The base also identifies
-    /// the next event number when the history is empty. When stifling removes
-    /// entries, it follows GNU History's reset to the number removed by that
-    /// call; pushes under a zero cap do not advance it. Returns `None` only if
-    /// that number cannot be represented by `usize`.
+    /// the next event number when the history is empty. Every cap-driven front
+    /// trim advances the base by the number of removed entries so survivors
+    /// keep their event numbers; pushes discarded by a zero cap do not advance it.
+    /// `clear` starts a new numbering sequence. Returns `None` only if the
+    /// number cannot be represented by `usize`.
     pub fn event_base(&self) -> Option<usize> {
         self.event_base_offset.checked_add(1)
     }

@@ -2,9 +2,8 @@ use super::*;
 
 #[test]
 fn history_expansion_absolute_numbers_follow_stifled_append_base() {
-    // Pinned GNU History 8.3's `stifle-after-add` and `stifle-before-add`
-    // fixtures distinguish resident ordinals from absolute event numbers once
-    // appending while capped advances history_base.
+    // Capped append and later reductions preserve absolute event numbers,
+    // rather than renumbering the surviving suffix from its resident ordinal.
     let policy = HistoryExpansionPolicy::default();
     let expand = |history: &History, line: &[u8]| {
         expand_history(line, history, HistoryChars::parse("!^#"), &policy, |_| {
@@ -18,16 +17,18 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
     }
     assert_eq!(stifled_after_add.event_base(), Some(1));
     stifled_after_add.stifle(2);
-    assert_eq!(stifled_after_add.event_base(), Some(1));
-    assert_eq!(expand(&stifled_after_add, b"!1").unwrap(), b"echo bravo");
-    assert_eq!(expand(&stifled_after_add, b"!2").unwrap(), b"echo charlie");
-    assert!(expand(&stifled_after_add, b"!3").is_err());
-    stifled_after_add.push("echo delta");
     assert_eq!(stifled_after_add.event_base(), Some(2));
     assert!(expand(&stifled_after_add, b"!1").is_err());
-    assert_eq!(expand(&stifled_after_add, b"!2").unwrap(), b"echo charlie");
-    assert_eq!(expand(&stifled_after_add, b"!3").unwrap(), b"echo delta");
+    assert_eq!(expand(&stifled_after_add, b"!2").unwrap(), b"echo bravo");
+    assert_eq!(expand(&stifled_after_add, b"!3").unwrap(), b"echo charlie");
     assert!(expand(&stifled_after_add, b"!4").is_err());
+    stifled_after_add.push("echo delta");
+    assert_eq!(stifled_after_add.event_base(), Some(3));
+    assert!(expand(&stifled_after_add, b"!1").is_err());
+    assert!(expand(&stifled_after_add, b"!2").is_err());
+    assert_eq!(expand(&stifled_after_add, b"!3").unwrap(), b"echo charlie");
+    assert_eq!(expand(&stifled_after_add, b"!4").unwrap(), b"echo delta");
+    assert!(expand(&stifled_after_add, b"!5").is_err());
     assert_eq!(expand(&stifled_after_add, b"!-1").unwrap(), b"echo delta");
     assert_eq!(expand(&stifled_after_add, b"!-2").unwrap(), b"echo charlie");
     assert_eq!(
@@ -66,7 +67,7 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
     stifled_before_add.push("echo fresh");
     assert_eq!(expand(&stifled_before_add, b"!1").unwrap(), b"echo fresh");
 
-    // The pinned stifle-clear-reseed sequence resets the absolute event base.
+    // Clear begins a new event-number sequence even with a cap still active.
     let mut stifled_clear_reseed = History::new();
     stifled_clear_reseed.stifle(2);
     for line in ["echo alpha", "echo bravo", "echo charlie"] {
@@ -100,7 +101,7 @@ fn history_expansion_absolute_numbers_follow_stifled_append_base() {
 }
 
 #[test]
-fn stifle_resets_absolute_event_base_to_the_number_removed() {
+fn retention_trims_preserve_survivor_event_numbers_and_reject_evicted_numbers() {
     let policy = HistoryExpansionPolicy::default();
     let expand = |history: &History, line: &[u8]| {
         expand_history(line, history, HistoryChars::parse("!^#"), &policy, |_| {
@@ -115,30 +116,33 @@ fn stifle_resets_absolute_event_base_to_the_number_removed() {
 
     let mut after_add = History::new();
     add_five(&mut after_add);
+    assert_eq!(expand(&after_add, b"!3").unwrap(), b"C");
     after_add.stifle(3);
-    assert_eq!(after_add.event_base(), Some(2));
-    assert_eq!(expand(&after_add, b"!2").unwrap(), b"C");
-    assert_eq!(expand(&after_add, b"!3").unwrap(), b"D");
-    assert_eq!(expand(&after_add, b"!4").unwrap(), b"E");
-    assert!(expand(&after_add, b"!5").is_err());
+    assert_eq!(after_add.event_base(), Some(3));
+    assert!(expand(&after_add, b"!1").is_err());
+    assert!(expand(&after_add, b"!2").is_err());
+    assert_eq!(expand(&after_add, b"!3").unwrap(), b"C");
+    assert_eq!(expand(&after_add, b"!4").unwrap(), b"D");
+    assert_eq!(expand(&after_add, b"!5").unwrap(), b"E");
+    assert!(expand(&after_add, b"!6").is_err());
 
-    let mut smaller_after_add = History::new();
-    add_five(&mut smaller_after_add);
-    smaller_after_add.stifle(2);
-    assert_eq!(smaller_after_add.event_base(), Some(3));
-    assert_eq!(expand(&smaller_after_add, b"!3").unwrap(), b"D");
-    assert_eq!(expand(&smaller_after_add, b"!4").unwrap(), b"E");
-    assert!(expand(&smaller_after_add, b"!5").is_err());
+    after_add.stifle(2);
+    assert_eq!(after_add.event_base(), Some(4));
+    assert!(expand(&after_add, b"!3").is_err());
+    assert_eq!(expand(&after_add, b"!4").unwrap(), b"D");
+    assert_eq!(expand(&after_add, b"!5").unwrap(), b"E");
+    assert!(expand(&after_add, b"!6").is_err());
 
     let mut reduced_after_capped_appends = History::new();
     reduced_after_capped_appends.stifle(3);
     add_five(&mut reduced_after_capped_appends);
     assert_eq!(reduced_after_capped_appends.event_base(), Some(3));
+    assert_eq!(expand(&reduced_after_capped_appends, b"!3").unwrap(), b"C");
     reduced_after_capped_appends.stifle(2);
-    assert_eq!(reduced_after_capped_appends.event_base(), Some(1));
-    assert_eq!(expand(&reduced_after_capped_appends, b"!1").unwrap(), b"D");
-    assert_eq!(expand(&reduced_after_capped_appends, b"!2").unwrap(), b"E");
+    assert_eq!(reduced_after_capped_appends.event_base(), Some(4));
     assert!(expand(&reduced_after_capped_appends, b"!3").is_err());
+    assert_eq!(expand(&reduced_after_capped_appends, b"!4").unwrap(), b"D");
+    assert_eq!(expand(&reduced_after_capped_appends, b"!5").unwrap(), b"E");
 }
 
 #[test]
@@ -167,12 +171,14 @@ fn zero_cap_discards_pushes_and_file_imports_without_advancing_event_base() {
     }
     capped_after_add.stifle(0);
     assert!(capped_after_add.is_empty());
-    assert_eq!(capped_after_add.event_base(), Some(5));
+    assert_eq!(capped_after_add.event_base(), Some(6));
+    assert!(expand(&capped_after_add, b"!5").is_err());
     capped_after_add.push("discarded");
-    assert_eq!(capped_after_add.event_base(), Some(5));
+    assert_eq!(capped_after_add.event_base(), Some(6));
     assert_eq!(capped_after_add.unstifle(), Some(0));
     capped_after_add.push("after");
-    assert_eq!(expand(&capped_after_add, b"!5").unwrap(), b"after");
+    assert!(expand(&capped_after_add, b"!5").is_err());
+    assert_eq!(expand(&capped_after_add, b"!6").unwrap(), b"after");
 
     let (dir, path) = tmp_history_path();
     fs::write(&path, b"A\nB\nC\nD\nE\n").unwrap();
@@ -181,6 +187,17 @@ fn zero_cap_discards_pushes_and_file_imports_without_advancing_event_base() {
     capped_load.load_file(&path, None).unwrap();
     assert!(capped_load.is_empty());
     assert_eq!(capped_load.event_base(), Some(1));
+
+    let mut per_load_zero = History::new();
+    per_load_zero.push("old-a");
+    per_load_zero.push("old-b");
+    per_load_zero.load_file(&path, Some(0)).unwrap();
+    assert!(per_load_zero.is_empty());
+    assert_eq!(per_load_zero.event_base(), Some(3));
+    per_load_zero.push("after");
+    assert!(expand(&per_load_zero, b"!1").is_err());
+    assert!(expand(&per_load_zero, b"!2").is_err());
+    assert_eq!(expand(&per_load_zero, b"!3").unwrap(), b"after");
     drop(dir);
 }
 

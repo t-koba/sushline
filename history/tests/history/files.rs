@@ -39,6 +39,15 @@ fn reads_writes_appends_and_truncates_history_files() {
 }
 
 #[test]
+fn append_new_without_pending_entries_does_not_create_a_file() {
+    let (_dir, path) = tmp_history_path();
+
+    History::new().append_new_to_file(&path).unwrap();
+
+    assert!(!path.exists());
+}
+
+#[test]
 fn append_new_keeps_pending_entries_after_range_import() {
     let (_dir, path) = tmp_history_path();
     fs::write(&path, "initial\n").unwrap();
@@ -71,6 +80,91 @@ fn append_new_keeps_pending_entries_after_range_import() {
         fs::read_to_string(&path).unwrap(),
         "initial\npeer\nlocal\nafter-import\n"
     );
+}
+
+#[test]
+fn append_new_does_not_repeat_joined_import_merged_after_local_push() {
+    let (_dir, path) = tmp_history_path();
+    fs::write(&path, "initial\n").unwrap();
+
+    let mut local = History::new();
+    local
+        .load_file_with_multiline(&path, None, HistoryMultiline::Joined)
+        .unwrap();
+    local.push("local");
+
+    let mut peer = History::new();
+    peer.push("peer");
+    peer.append_file(&path, 0).unwrap();
+    local
+        .load_file_range_with_multiline(&path, 1, None, None, HistoryMultiline::Joined)
+        .unwrap();
+
+    assert_eq!(
+        local
+            .entries()
+            .iter()
+            .map(|entry| entry.line())
+            .collect::<Vec<_>>(),
+        vec!["initial", "local\npeer"]
+    );
+    local.append_new_to_file(&path).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "initial\npeer\nlocal\n");
+}
+
+#[test]
+fn append_new_after_editing_joined_import_does_not_repeat_its_suffix() {
+    let (_dir, path) = tmp_history_path();
+    fs::write(&path, "initial\n").unwrap();
+
+    let mut local = History::new();
+    local
+        .load_file_with_multiline(&path, None, HistoryMultiline::Joined)
+        .unwrap();
+    local.push("local");
+
+    let mut peer = History::new();
+    peer.push("peer");
+    peer.append_file(&path, 0).unwrap();
+    local
+        .load_file_range_with_multiline(&path, 1, None, None, HistoryMultiline::Joined)
+        .unwrap();
+    assert!(local.set_line_bytes(1, b"local edited\npeer".to_vec()));
+
+    local.append_new_to_file(&path).unwrap();
+
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "initial\npeer\nlocal edited\n"
+    );
+}
+
+#[test]
+fn append_new_after_stifling_writes_only_retained_local_entries() {
+    let (_dir, path) = tmp_history_path();
+    fs::write(&path, "initial\n").unwrap();
+
+    let mut history = History::read_file(&path).unwrap();
+    history.stifle(2);
+    history.push("evicted");
+    history.push("kept");
+    history.push("last");
+    history.append_new_to_file(&path).unwrap();
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), "initial\nkept\nlast\n");
+}
+
+#[test]
+fn append_new_writes_current_bytes_for_an_edited_pending_entry() {
+    let (_dir, path) = tmp_history_path();
+    fs::write(&path, "initial\n").unwrap();
+
+    let mut history = History::read_file(&path).unwrap();
+    history.push("local");
+    assert!(history.set_line_bytes(1, b"edited".to_vec()));
+    history.append_new_to_file(&path).unwrap();
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), "initial\nedited\n");
 }
 
 #[cfg(any(unix, windows))]

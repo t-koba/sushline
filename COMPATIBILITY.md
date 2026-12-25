@@ -683,10 +683,10 @@ History file details: `History::load_file`/`load_file_range` restore numeric cur
 may keep offset 3 at length 2 with no current entry. Capped imports preserve the absolute event numbers of
 retained lines, including when the cap trims existing entries; the pinned GNU outputs remain in the
 [import oracle](.github/scripts/history-import-cursor.expected). `append_new_to_file` preserves pending
-local entries across interleaved range imports and does not append imported entries again. Appends/truncation
-coordinate across processes/threads only; full/external writes do not. `sync_data` is explicit; full
-writes/truncation use
-atomic replacement; Unix writes follow symlinks and replace regular targets with mode
+local entries across range imports and does not append imported records or their unchanged joined
+continuations a second time. Appends/truncation coordinate across processes/threads only;
+full/external writes do not. `sync_data` is explicit; full writes/truncation use atomic
+replacement; Unix writes follow symlinks and replace regular targets with mode
 `0600`, while `preserve_symlink_target_mode=true` keeps a symlink target mode (pinned GNU `0644`).
 Truncation counts physical LF lines including blank/timestamp records; nonzero limits retain an unterminated
 tail; no-LF empties at limit zero and preserves at one. Forward `FROM < TO` ranges count physical command

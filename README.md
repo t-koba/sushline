@@ -119,7 +119,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 For a longer-running application, call `append_new_to_file` after each
 accepted line or at shutdown according to the application's persistence policy.
 If the application imports shared-history ranges during the session, pending
-local lines are still appended without writing the imported entries again.
+local lines are still appended without writing imported records or unchanged
+joined continuations again.
 
 ### Custom history backends
 

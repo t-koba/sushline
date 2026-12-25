@@ -116,13 +116,17 @@ impl History {
         from: usize,
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
-        self.append_selected_file_with_options(path, from..self.entries.len(), options)
+        self.append_selected_file_with_options(
+            path,
+            (from..self.entries.len()).map(|index| (index, None)),
+            options,
+        )
     }
 
     fn append_selected_file_with_options(
         &self,
         path: impl AsRef<Path>,
-        entries: impl Iterator<Item = usize>,
+        entries: impl Iterator<Item = (usize, Option<usize>)>,
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
         let path = path.as_ref();
@@ -233,8 +237,9 @@ impl History {
 
     /// Append new entries with explicit missing-destination policy.
     ///
-    /// Entries pending from local pushes are written in resident order;
-    /// imported entries are excluded. Pending selections are cleared only
+    /// Entries pending from local pushes are written in resident order, using
+    /// their local bytes even when a joined import extends a resident entry.
+    /// Imported bytes are not re-emitted. Pending selections are cleared only
     /// after a successful append, including close. File semantics follow
     /// [`Self::append_file_with_options`].
     pub fn append_new_to_file_with_options(
@@ -242,14 +247,22 @@ impl History {
         path: impl AsRef<Path>,
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
-        {
+        if !self.file_pending.is_empty() {
             self.append_selected_file_with_options(
                 path,
-                self.file_pending.iter().copied(),
+                self.file_pending.iter().map(|(position, line_len)| {
+                    (
+                        position
+                            .checked_sub(self.file_entry_base)
+                            .expect("pending file entry remains resident"),
+                        Some(*line_len),
+                    )
+                }),
                 options,
             )?;
         }
         self.file_pending.clear();
+        self.file_entry_base = 0;
         Ok(())
     }
 
@@ -333,22 +346,26 @@ impl History {
         from: usize,
         write_timestamps: bool,
     ) -> io::Result<()> {
-        self.write_entries_at_indices(file, from..self.entries.len(), write_timestamps)
+        self.write_entries_at_indices(
+            file,
+            (from..self.entries.len()).map(|index| (index, None)),
+            write_timestamps,
+        )
     }
 
     fn write_entries_at_indices(
         &self,
         file: &mut fs::File,
-        indices: impl Iterator<Item = usize>,
+        indices: impl Iterator<Item = (usize, Option<usize>)>,
         write_timestamps: bool,
     ) -> io::Result<()> {
         let mut writer = io::BufWriter::new(file);
-        for index in indices {
+        for (index, line_len) in indices {
             let entry = self
                 .entries
                 .get(index)
                 .expect("append selection stays within resident entries");
-            write_entry(&mut writer, entry, write_timestamps)?;
+            write_entry(&mut writer, entry, write_timestamps, line_len)?;
         }
         writer.flush()
     }
@@ -660,12 +677,14 @@ fn write_entry(
     file: &mut impl Write,
     entry: &HistoryEntry,
     write_timestamps: bool,
+    line_len: Option<usize>,
 ) -> io::Result<()> {
     if write_timestamps && let Some(timestamp) = &entry.timestamp {
         file.write_all(timestamp)?;
         file.write_all(b"\n")?;
     }
-    file.write_all(&entry.line_bytes)?;
+    let line = line_len.map_or(entry.line_bytes.as_slice(), |len| &entry.line_bytes[..len]);
+    file.write_all(line)?;
     file.write_all(b"\n")
 }
 

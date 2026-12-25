@@ -226,6 +226,23 @@ fn inputrc_and_quoted_insert_cases() {
 }
 
 #[test]
+fn inputrc_can_make_ctrl_v_harmless_before_bracketed_paste() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(vec![0x16]),
+        TerminalEvent::Bytes(b"\x1b[200~pasted text\x1b[201~".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-v\": \"\"")
+        .expect("disable Ctrl-V quoted-insert");
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"pasted text".to_vec())
+    );
+}
+
+#[test]
 fn inputrc_macro_body_replays_key_sequences_with_meta_variables() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"abc".to_vec()),

@@ -35,6 +35,8 @@
 
 ## Inputrc and hooks
 
+- Users can optionally bind `Ctrl-V` to an empty macro to avoid accidental
+  quoted-insert before terminal paste; the default Emacs bindings remain intact.
 - Command hooks can reload the selected inputrc while a line is being read;
   disabled inputrc remains a no-op, and selected-file errors are reported.
 - When default inputrc discovery finds no file, the editor keeps its built-in

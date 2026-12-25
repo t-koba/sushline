@@ -1374,6 +1374,39 @@ fn bash_and_sushline_match_wrapped_prompt_after_successive_resizes() {
     }
 }
 
+#[test]
+fn sushline_multibyte_colored_prompt_redraw_preserves_nonzero_start_column() {
+    if !c_utf8_locale_available() {
+        return;
+    }
+
+    let line = format!("echo \"{}\"", "x".repeat(90));
+    let keys = [line.as_bytes(), b"\x01\x05\x0c\r"].concat();
+    let mut command = sushline_harness_command();
+    command.env("LC_ALL", "C.UTF-8");
+    command.env("SUSHLINE_PROMPT", r"⨯ \[\e[32m\]green\[\e[0m\] $ ");
+    command.env("SUSHLINE_PROMPT_SHELL_ESCAPES", "1");
+    // Model command output that leaves the cursor at column 3 without a newline.
+    command.env("SUSHLINE_PRELUDE", "abc");
+    command.env("SUSHLINE_INITIAL_COLUMN", "3");
+    command.env("SUSHLINE_HISTORY", "");
+
+    let output = run_pty_steps_until(command, &[("$ ", keys.as_slice())], "SUSHLINE_ACCEPTED:");
+    assert_eq!(
+        accepted_line(&output).as_deref(),
+        Some(line.as_str()),
+        "{output}"
+    );
+
+    let mut screen = super::screen::Screen::new(24, 80);
+    screen.feed(output.as_bytes());
+    let rows = screen.rows_text();
+    assert!(
+        rows.iter().any(|row| row.starts_with("   ⨯ green $ echo")),
+        "redraw must keep the multibyte colored prompt after the initial column: {rows:?}\n{output}"
+    );
+}
+
 /// The local Sushline regression for the reported multiline SGR prompt: the
 /// automatic-widening full redraw sets green for the tail and resets before
 /// the typed buffer.

@@ -223,6 +223,49 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
 }
 
 #[test]
+fn sushline_utf8_colored_prompt_recalls_wrapped_history() {
+    if !c_utf8_locale_available() {
+        return;
+    }
+
+    let short_entry = "true 1";
+    let short_command = format!("{short_entry}\r");
+    let long_entry = format!("echo \"{}\"", "x".repeat(90));
+    let long_command = format!("{long_entry}\r");
+    // Keep the same wrapped colored-prompt workflow as the C-locale oracle
+    // above, but exercise Sushline's UTF-8 input path without invoking GNU.
+    assert!(long_entry.len() + 14 > 80);
+    let prompt = r"White \[\e[01;32m\]green\[\e[00m\] $ ";
+
+    let mut sushline = sushline_harness_command();
+    sushline.env("LC_ALL", "C.UTF-8");
+    sushline.env("SUSHLINE_PROMPT", prompt);
+    sushline.env("SUSHLINE_PROMPT_SHELL_ESCAPES", "1");
+    sushline.env("SUSHLINE_HISTORY", "");
+    sushline.env("SUSHLINE_READS", "3");
+    sushline.env("SUSHLINE_AUTO_ADD_HISTORY", "1");
+    let steps = [
+        ("$ ", short_command.as_bytes()),
+        ("$ ", long_command.as_bytes()),
+        ("$ ", b"\x1b[A\x1b[A".as_slice()),
+    ];
+    let output = run_pty_steps_until_cursor_row(
+        sushline,
+        &steps,
+        "White green $ true 1",
+        b"\r",
+        &[],
+        "SUSHLINE_ACCEPTED_3:",
+    );
+    assert!(output.contains("SUSHLINE_ACCEPTED_1:true 1"), "{output}");
+    assert!(
+        output.contains(&format!("SUSHLINE_ACCEPTED_2:{long_entry}")),
+        "{output}"
+    );
+    assert!(output.contains("SUSHLINE_ACCEPTED_3:true 1"), "{output}");
+}
+
+#[test]
 fn bash_readline_and_sushline_numeric_accept_and_revert_parity() {
     let inputrc = r#""\er": revert-line"#;
     let cwd = tempfile::tempdir().expect("history batch cwd");

@@ -842,7 +842,8 @@ where
                 // Explicit History insertions allow empty entries; automatic
                 // editor history keeps its separate empty-line suppression.
                 if self.config.auto_add_history {
-                    if !bytes.is_empty() {
+                    // Do not assign an event number to an entry a zero cap discards.
+                    if !bytes.is_empty() && self.variables.history_size_limit() != Some(0) {
                         self.history.push_bytes(bytes.clone());
                     }
                     self.history.reset_cursor();

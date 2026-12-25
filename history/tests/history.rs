@@ -11,8 +11,8 @@ use history::expansion::{
     history_arg_extract, history_tokenize,
 };
 use history::{
-    History, HistoryAppendOptions, HistoryDirection, HistoryEntry, HistoryMultiline,
-    HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryUndoEntry,
+    History, HistoryAppendOptions, HistoryBackend, HistoryDirection, HistoryEntry,
+    HistoryMultiline, HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryUndoEntry,
 };
 
 #[path = "history/expansion.rs"]

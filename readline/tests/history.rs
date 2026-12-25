@@ -543,6 +543,47 @@ fn history_size_variable_limits_accepted_history() {
 }
 
 #[test]
+fn zero_history_size_skips_automatic_push_and_preserves_next_event_number() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"discarded".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+        TerminalEvent::Bytes(b"retained".to_vec()),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        auto_add_history: true,
+        ..Default::default()
+    };
+    let history = CustomHistory {
+        inner: History::new(),
+        accepted: 0,
+    };
+    let mut line: Editor<_, CustomHistory> = Editor::new(config, terminal, history);
+
+    line.bind_api().apply_line("set history-size 0").unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"discarded".to_vec())
+    );
+    assert_eq!(line.history().accepted, 0);
+    assert!(line.history().is_empty());
+    assert_eq!(line.history().event_base(), Some(1));
+
+    line.bind_api().apply_line("set history-size 2").unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"retained".to_vec())
+    );
+    assert_eq!(line.history().accepted, 1);
+    assert_eq!(line.history().event_base(), Some(1));
+    assert_eq!(
+        line.history().get_event_entry(1).unwrap().line_bytes,
+        b"retained"
+    );
+}
+
+#[test]
 fn history_expansion_retains_substring_search_across_editor_expansions() {
     // Editor owns GNU most-recent-search memory across expansions and reads:
     // `!??` reuses the previous `!?` needle and `!:%` reuses its matched word.

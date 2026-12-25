@@ -17,7 +17,8 @@
   cursor offset and stifling cap is infallible.
 - History event numbers stay stable for surviving entries across stifling,
   capped imports, and `history-size` reductions; lookups for trimmed entries
-  fail. Pushes discarded under a zero-entry cap consume no event number.
+  fail. A zero-entry cap discards pushes and automatic additions without
+  consuming an event number; custom backends advance the base on front trims.
 - History word extraction uses inclusive numeric ranges and an explicit
   `HistoryWordIndex::Last` selector; numeric index 36 remains an ordinary index.
 - History-file API docs clarify that full writes replace the file rather than

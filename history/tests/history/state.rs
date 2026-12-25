@@ -975,6 +975,12 @@ fn supports_history_library_state_and_stifle_operations() {
     let removed = h.remove(0).unwrap();
     assert_eq!(removed.line(), "two");
     assert_eq!(h.get(0).map(|entry| entry.line()), Some("THREE".into()));
+    // Explicit removal does not advance the base like a retention trim.
+    assert_eq!(h.event_base(), Some(2));
+    assert_eq!(
+        HistoryBackend::get_event_entry(&h, 2).unwrap().line(),
+        "THREE"
+    );
     h.clear();
     assert!(h.is_empty());
 }

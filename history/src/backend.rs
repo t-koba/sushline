@@ -33,9 +33,11 @@ pub trait HistoryBackend {
 
     /// Borrow an entry by absolute event number (as in `!42`), or `None` if
     /// absent. For Sushline-compatible expansion, numbering starts at 1; a
-    /// capped append that evicts entries advances the event base, while a
-    /// length-limit trim or explicit removal does not. Clearing starts again
-    /// at 1. [`History`] is the reference behavior.
+    /// capped append that evicts entries or a front trim from
+    /// [`Self::enforce_max_len_preserving_position`] advances the event base,
+    /// preserving the numbers of surviving entries. An explicit removal, if
+    /// exposed by an implementation, does not advance the base. Clearing
+    /// starts again at 1. [`History`] is the reference behavior.
     fn get_event_entry(&self, event: usize) -> Option<&HistoryEntry>;
 
     /// Current base for absolute event numbers, or `None` if it cannot be
@@ -48,9 +50,11 @@ pub trait HistoryBackend {
     /// oldest entry.
     fn push_bytes(&mut self, line: Vec<u8>);
 
-    /// Drop oldest entries above the limit; `None` is a no-op. Leave the
-    /// position and draft untouched if no entries are removed. If trimmed
-    /// during navigation, leave the cursor at the end but preserve the draft:
+    /// Drop oldest entries above the limit; `None` is a no-op. Advance the
+    /// absolute event base by the number dropped so surviving event numbers
+    /// remain stable. Leave the position and draft untouched if no entries are
+    /// removed. If trimmed during navigation, leave the cursor at the end but
+    /// preserve the draft:
     /// a backward step selects the newest survivor without overwriting it and
     /// the first forward step reaching the end restores it.
     fn enforce_max_len_preserving_position(&mut self, max_len: Option<usize>);

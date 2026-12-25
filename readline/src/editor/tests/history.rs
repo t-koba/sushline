@@ -816,6 +816,8 @@ fn history_size_trim_shifts_persistent_search_match_index() {
 
     editor.load_inputrc_str("set history-size 0").unwrap();
     assert_eq!(editor.last_non_incremental_search_match_index, None);
+    assert!(editor.history.is_empty());
+    assert_eq!(editor.history.event_base(), Some(5));
 }
 
 #[test]

@@ -35,8 +35,8 @@
   joined range import no longer makes `append_new_to_file` duplicate a
   continuation. Unix appends respect the umask for new files and preserve
   existing permissions.
-- After `fetch-history`, moving past the newest entry restores your draft
-  and its undo history.
+- After `fetch-history` or a non-incremental search, moving past the newest
+  entry restores your draft and its undo history.
 - With a negative count, `history-search-backward` now skips an unrelated
   saved draft just like `history-search-forward`.
 - Repeating Meta-. past a missing numbered argument preserves the draft and

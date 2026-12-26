@@ -2271,12 +2271,18 @@ fn bash_readline_and_sushline_keep_incremental_and_nonincremental_search_memory_
 }
 
 #[test]
-fn bash_readline_and_sushline_nonincremental_search_again_steps_past_matches() {
+fn bash_readline_and_sushline_navigate_after_nonincremental_search() {
     let history = ["foo old", "bar old", "foo new", "bar new"];
     // Repeating a completed non-incremental search steps past the match it
     // just found; the forward case starts mid-history so it must pass
     // `bar old` and find `bar new`.
     for (inputrc, keys, expected) in [
+        // Returning from the newest match restores the unsaved edit and undo.
+        (
+            "\"\\C-o\": non-incremental-reverse-search-history",
+            b"draft\x01X\x0fbar\r\x0e\x1f\r".as_slice(),
+            "draft",
+        ),
         (
             "\"\\C-o\": non-incremental-reverse-search-history\n\"\\C-]\": non-incremental-reverse-search-history-again",
             b"\x10\x0ffoo\r\x1d\r".as_slice(),

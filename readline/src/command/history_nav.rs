@@ -295,12 +295,7 @@ where
                     .get(index)
                     .map(|entry| entry.line_bytes.clone())
                 {
-                    if state.history_entry_index.is_none() {
-                        self.leave_history_draft(index, state.buffer.as_bytes().to_vec());
-                    } else {
-                        self.history.set_pos(index);
-                    }
-                    self.replace_from_history(state, line);
+                    self.recall_history_entry(state, index, line);
                 }
                 if out_of_range {
                     self.ding()?;
@@ -396,10 +391,8 @@ where
                     };
                     let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
                     // GNU `history_search` includes the positioned entry. Step
-                    // exclusively past the last nonincremental match, which is
-                    // distinct from the preserved history cursor for emacs
-                    // searches begun on an existing entry. Restore the actual
-                    // cursor if this repeat fails.
+                    // past the last match even if navigation moved the cursor
+                    // since then. Restore the actual cursor on failure.
                     let len = self.history.len();
                     let saved_pos = self.history.where_history().min(len);
                     let match_pos = state
@@ -434,7 +427,7 @@ where
                     if let Some(found) = found {
                         state.search.last_non_incremental_search_match_index =
                             Some(found.entry_index);
-                        self.replace_from_history(state, found.line_bytes);
+                        self.recall_history_entry(state, found.entry_index, found.line_bytes);
                     } else {
                         self.ding()?;
                     }

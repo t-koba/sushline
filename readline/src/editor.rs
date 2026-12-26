@@ -1240,6 +1240,23 @@ where
         }
     }
 
+    /// A direct recall bypasses navigation, so save the live draft before
+    /// switching entries. Search may already have moved the backend cursor;
+    /// the displayed entry determines whether we are leaving the draft.
+    pub(crate) fn recall_history_entry(
+        &mut self,
+        state: &mut EditorState,
+        index: usize,
+        line: Vec<u8>,
+    ) {
+        if state.history_entry_index.is_none() {
+            self.leave_history_draft(index, state.buffer.as_bytes().to_vec());
+        } else {
+            self.history.set_pos(index);
+        }
+        self.replace_from_history(state, line);
+    }
+
     /// Jump from the draft to a stored entry without stepping through history.
     /// The caller saves the corresponding undo state from the live edit or
     /// the search origin, depending on whether a preview is active.

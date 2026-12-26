@@ -1065,8 +1065,7 @@ where
                 if let Some((index, line)) = found {
                     // GNU leaves the history cursor on the accepted match, so
                     // the next navigation starts from there.
-                    self.history.set_pos(index);
-                    self.replace_from_history_at(state, Some(index), line);
+                    self.recall_history_entry(state, index, line);
                 } else {
                     self.history.set_pos(search.original_history_pos);
                     self.ding()?;

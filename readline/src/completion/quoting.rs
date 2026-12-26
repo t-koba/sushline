@@ -100,7 +100,10 @@ impl CompletionEdit {
             return None;
         }
         let raw = self.line.get(self.body_start..self.end)?;
-        let (_, quote, opening, _) = dequote_completion_word_with_opening(raw, false);
+        if !matches!(raw.first(), Some(b'\'' | b'"')) {
+            return None;
+        }
+        let (quote, opening, _) = scan_completion_word(raw, false, |_| {});
         let opening = opening.filter(|opening| *opening > 0)?;
         if !matches!(quote, Some('\'' | '"')) || opening + 1 == raw.len() {
             return None;
@@ -152,21 +155,24 @@ pub(super) fn dequote_completion_prefix(
     end: usize,
     native_separators: bool,
 ) -> (Vec<u8>, Option<char>, bool) {
-    let (mut word, quote, _, found_quote) =
-        dequote_completion_word_with_opening(&line[prefix.end..end], native_separators);
+    let mut word = Vec::with_capacity(end - prefix.start);
     if !prefix.is_empty() {
-        word.insert(0, line[prefix.start]);
+        word.push(line[prefix.start]);
     }
+    let (quote, _, found_quote) =
+        scan_completion_word(&line[prefix.end..end], native_separators, |byte| {
+            word.push(byte)
+        });
     (word, quote, found_quote)
 }
 
-pub(super) fn dequote_completion_word_bytes(raw: &[u8]) -> (Vec<u8>, Option<char>) {
-    let (word, quote, _, _) = dequote_completion_word_with_opening(raw, false);
+fn dequote_completion_word_bytes(raw: &[u8]) -> (Vec<u8>, Option<char>) {
+    let (word, quote, _) = dequote_completion_prefix(raw, 0..0, raw.len(), false);
     (word, quote)
 }
 
 pub(crate) fn completion_quote_state(raw: &[u8]) -> (Option<char>, bool) {
-    let (_, quote, _, found_quote) = dequote_completion_word_with_opening(raw, false);
+    let (quote, _, found_quote) = scan_completion_word(raw, false, |_| {});
     (quote, found_quote)
 }
 
@@ -202,41 +208,24 @@ pub(super) fn native_filename_escape(next: u8) -> bool {
     next.is_ascii_whitespace() || b"\"'`$!&|;<>()[]{}*?~#".contains(&next)
 }
 
-fn dequote_completion_word_with_opening(
+fn scan_completion_word(
     raw: &[u8],
     native_separators: bool,
-) -> (Vec<u8>, Option<char>, Option<usize>, bool) {
-    let ansi_c_quote = raw.starts_with(b"$'");
-    let mut found_quote = ansi_c_quote;
-    let mut idx = if ansi_c_quote { 2 } else { 0 };
-    // A plain single- or double-quoted word can continue through unquoted escaped bytes
-    // and reopened quotes. Its quote at point, not its first delimiter, governs
-    // both filename requoting and decoding the right-hand suffix.
-    let track_quote_transitions = matches!(raw.first().copied(), Some(b'\'' | b'"'));
-    let mut quote = if ansi_c_quote {
-        Some('\'')
-    } else {
-        match raw.first().copied() {
-            Some(b'\'') => {
-                idx = 1;
-                found_quote = true;
-                Some('\'')
-            }
-            Some(b'"') => {
-                idx = 1;
-                found_quote = true;
-                Some('"')
-            }
-            _ => None,
-        }
+    mut emit: impl FnMut(u8),
+) -> (Option<char>, Option<usize>, bool) {
+    // Only an ordinary leading quote permits closing and reopening segments.
+    let (mut quote, mut idx, track_quote_transitions) = match raw {
+        [b'$', b'\'', ..] => (Some('\''), 2, false),
+        [first @ (b'\'' | b'"'), ..] => (Some(*first as char), 1, true),
+        _ => (None, 0, false),
     };
+    let mut found_quote = quote.is_some();
     let mut opening = quote.map(|_| 0);
-    let mut out = Vec::with_capacity(raw.len().saturating_sub(idx));
     let mut escaped = false;
     while let Some(byte) = raw.get(idx).copied() {
         idx += 1;
         if escaped {
-            out.push(byte);
+            emit(byte);
             escaped = false;
             continue;
         }
@@ -245,7 +234,7 @@ fn dequote_completion_word_with_opening(
                 match raw.get(idx).copied() {
                     Some(b'$' | b'`' | b'"' | b'\\') => escaped = true,
                     Some(b'\n') => idx += 1,
-                    Some(_) | None => out.push(b'\\'),
+                    Some(_) | None => emit(b'\\'),
                 }
             } else if native_separators
                 && raw
@@ -255,7 +244,7 @@ fn dequote_completion_word_with_opening(
                 // Ordinary component bytes and consecutive separators (UNC
                 // included) are literal; shell whitespace/metacharacters
                 // still accept an intentional backslash escape.
-                out.push(b'\\');
+                emit(b'\\');
             } else {
                 escaped = true;
             }
@@ -274,19 +263,20 @@ fn dequote_completion_word_with_opening(
             found_quote = true;
             continue;
         }
-        if !ansi_c_quote && quote.is_none() && matches!(byte, b'\'' | b'"') {
+        if quote.is_none() && matches!(byte, b'\'' | b'"') {
             found_quote = true;
         }
-        out.push(byte);
+        emit(byte);
     }
     // A pending unquoted escape after a quoted segment has no filename
     // byte yet. In particular, point between the backslash and apostrophe must
     // still match candidates for the decoded prefix, not a literal backslash.
     if escaped && !track_quote_transitions {
-        out.push(b'\\');
+        emit(b'\\');
     }
-    (out, quote, opening, found_quote)
+    (quote, opening, found_quote)
 }
+
 pub(super) fn quote_filename_bytes(
     bytes: &[u8],
     escape_leading_tilde: bool,
@@ -407,25 +397,12 @@ pub(super) fn quote_single_quoted_bytes(value: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(super) fn quote_double_quoted_bytes(value: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(value.len() + 2);
-    out.push(b'"');
-    for byte in value {
-        if matches!(*byte, b'"' | b'\\' | b'$' | b'`') {
-            out.push(b'\\');
-        }
-        out.push(*byte);
-    }
-    out.push(b'"');
-    out
-}
-
 // Bash filename completion leaves `$` and backtick bytes raw in double quotes.
-pub(super) fn quote_double_quoted_filename_bytes(value: &[u8]) -> Vec<u8> {
+pub(super) fn quote_double_quoted_bytes(value: &[u8], filename: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len() + 2);
     out.push(b'"');
     for byte in value {
-        if matches!(*byte, b'"' | b'\\') {
+        if matches!(*byte, b'"' | b'\\') || (!filename && matches!(*byte, b'$' | b'`')) {
             out.push(b'\\');
         }
         out.push(*byte);
@@ -436,9 +413,7 @@ pub(super) fn quote_double_quoted_filename_bytes(value: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        dequote_completion_word_bytes, quote_double_quoted_filename_bytes, quote_filename_bytes,
-    };
+    use super::{dequote_completion_word_bytes, quote_double_quoted_bytes, quote_filename_bytes};
 
     use crate::buffer::CompletionWordStartScan;
 
@@ -518,7 +493,7 @@ mod tests {
                 "fixture must split under generic bounds"
             );
             assert_eq!(
-                super::dequote_completion_word_with_opening(&raw[4..], true).0,
+                super::dequote_completion_prefix(raw, 4..4, raw.len(), true).0,
                 expected
             );
         }
@@ -534,7 +509,7 @@ mod tests {
             (br"C:\temp\", br"C:\temp\"),
         ] {
             assert_eq!(
-                super::dequote_completion_word_with_opening(raw, true).0,
+                super::dequote_completion_prefix(raw, 0..0, raw.len(), true).0,
                 expected
             );
         }
@@ -546,7 +521,7 @@ mod tests {
         // Quoted shell escape rules are unchanged even for native lookup.
         for raw in [br#""C:\temp\\rep""#.as_slice(), br"'C:\temp\rep'"] {
             assert_eq!(
-                super::dequote_completion_word_with_opening(raw, true).0,
+                super::dequote_completion_prefix(raw, 0..0, raw.len(), true).0,
                 dequote_completion_word_bytes(raw).0,
             );
         }
@@ -570,7 +545,7 @@ mod tests {
                 let quoted =
                     super::quote_filename_bytes_with_separators(&word, true, true, true, true, b"");
                 assert_eq!(quoted, expected);
-                word = super::dequote_completion_word_with_opening(&quoted, true).0;
+                word = super::dequote_completion_prefix(&quoted, 0..0, quoted.len(), true).0;
                 assert_eq!(word, value);
             }
         }
@@ -612,7 +587,7 @@ mod tests {
     #[test]
     fn double_quoted_filename_quoting_leaves_dollar_and_backtick_unescaped() {
         assert_eq!(
-            quote_double_quoted_filename_bytes(b"$`\"\\"),
+            quote_double_quoted_bytes(b"$`\"\\", true),
             b"\"$`\\\"\\\\\""
         );
     }

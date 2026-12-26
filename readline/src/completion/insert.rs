@@ -745,10 +745,12 @@ where
         let replacement = match edit.quote {
             Some('\'') => Self::quote_with_slash_after(value, options, quote_single_quoted_bytes),
             Some('"') if options.filename_candidates => {
-                Self::quote_with_slash_after(value, options, quote_double_quoted_filename_bytes)
+                Self::quote_with_slash_after(value, options, |bytes| {
+                    quote_double_quoted_bytes(bytes, true)
+                })
             }
             Some('"') => {
-                let mut quoted = quote_double_quoted_bytes(value);
+                let mut quoted = quote_double_quoted_bytes(value, false);
                 if !options.close_quote {
                     quoted.pop();
                 }

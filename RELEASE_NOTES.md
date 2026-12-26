@@ -15,6 +15,8 @@
   the line during replay. Repeating `R` replaces the recorded number of
   characters, not the number of bytes in the replacement text. After a
   rubout or kill in vi insert mode, `.` repeats only the new insertion.
+  After the first Escape it uses the last insertion group, without keeping
+  a separate copy of everything typed.
 - Accepting a line now returns the edit buffer directly, avoiding an extra
   copy even for large pastes. Reading multiple queued lines no longer
   copies all remaining input after each line.

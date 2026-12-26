@@ -104,6 +104,15 @@ impl EditorState {
         self.undo = UndoState::default();
     }
 
+    /// First vi command entry discards undo but can reuse its last insertion
+    /// for dot. A deletion (empty insertion) differs from no edits this read.
+    pub(crate) fn take_initial_vi_insert(&mut self) -> Option<Vec<u8>> {
+        self.commit_pending_undo();
+        let last = self.undo.undo_stack.pop();
+        self.clear_undo();
+        last.map(|entry| entry.inserted)
+    }
+
     pub(crate) fn record_undo(&mut self) {
         // A non-insert edit closes the pending insert run, so each command
         // gets its own undo entry. Without this, an insert immediately undone

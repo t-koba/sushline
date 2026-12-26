@@ -222,19 +222,11 @@ where
                 // GNU frees the undo list on the first entry to command mode:
                 // text typed before that point cannot be undone with `u`.
                 if !state.vi.command_mode_entered {
-                    state.clear_undo();
+                    let initial = state.take_initial_vi_insert();
                     state.vi.command_mode_entered = true;
-                    let mut initial = std::mem::take(&mut state.vi.initial_insert_bytes);
-                    // The redo synthesis is separate from the undo reset: a
-                    // cancelled operator persists across reads and must keep
-                    // its redo, but GNU still frees the undo list each read.
+                    // A persisted operator (including cancellation) takes
+                    // precedence over this read's initial insertion.
                     if !state.vi.last_change_is_cancelled_operator {
-                        // GNU keeps an uninterrupted initial insertion as the
-                        // default vi redo change. It is not started by `i`, so
-                        // synthesize the same key sequence from the line as typed,
-                        // without making the initial text undoable. A persisted
-                        // non-insert command (`x`, `cw`, ...) remains the redo
-                        // command across reads.
                         let prior_is_insert = state
                             .vi
                             .last_vi_change
@@ -247,22 +239,16 @@ where
                                     .find(|byte| !byte.is_ascii_digit())
                             })
                             .is_none_or(|byte| matches!(byte, b'i' | b'I' | b'a' | b'A'));
-                        if prior_is_insert {
-                            if state.vi.vi_insert_change.is_none()
-                                && !initial.is_empty()
-                                && initial == state.buffer.as_bytes()
-                            {
-                                initial.drain(..vi_initial_redo_start(&initial));
+                        if prior_is_insert
+                            && (initial.is_some() || !state.vi.last_change_is_initial_insert)
+                        {
+                            if let Some(text) = initial.filter(|text| !text.is_empty()) {
                                 state.set_initial_insert_vi_redo(ViChange {
                                     keys: vec![b'i'],
-                                    text: initial,
+                                    text,
                                     ..ViChange::default()
                                 });
-                            } else if !initial.is_empty() || !state.vi.last_change_is_initial_insert
-                            {
-                                // Editing the initial text before this read's
-                                // first ESC, or carrying an explicit insert redo
-                                // into an empty read, drops GNU's redo change.
+                            } else {
                                 state.vi.last_vi_change = None;
                                 state.vi.last_change_is_cancelled_operator = false;
                                 state.vi.last_change_is_initial_insert = false;
@@ -950,20 +936,6 @@ where
             _ => unreachable!("named vi mode command mismatch"),
         }
         Ok(EditorOutcome::Continue)
-    }
-}
-
-// GNU's recorded initial insert starts at the last multibyte character of
-// the typed line; ASCII lines are recorded in full.
-fn vi_initial_redo_start(bytes: &[u8]) -> usize {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text
-            .char_indices()
-            .filter(|(_, ch)| !ch.is_ascii())
-            .map(|(index, _)| index)
-            .next_back()
-            .unwrap_or(0),
-        Err(_) => 0,
     }
 }
 

@@ -2270,6 +2270,13 @@ fn bash_and_sushline_vi_redo_initial_insert() {
             "ab\u{e9}c\u{e9}cdd",
             0,
         ),
+        ("corrected_initial", "XY\x7fZ\x1b.\r", "XZZ", 0),
+        (
+            "last_insert_group",
+            "12345678901234567890ABC\x1b0.\r",
+            "ABC12345678901234567890ABC",
+            0,
+        ),
         ("backspace_breaks_initial", "abcd\x08\x1b.\r", "abc", 0),
         ("word_kill_breaks_initial", "abc def\x17\x1b.\r", "abc ", 0),
     ] {

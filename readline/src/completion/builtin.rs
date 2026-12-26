@@ -85,17 +85,24 @@ pub(super) fn complete_users(
     editor: &mut HookEditor,
 ) -> CompletionResponse {
     let prefix = word.strip_prefix(b"~").unwrap_or(word);
-    let mut names = Vec::new();
+    let mut candidates = Vec::new();
     if let Ok(passwd) = fs::read("/etc/passwd") {
         for line in passwd.split(|byte| *byte == b'\n') {
             if let Some(name) = passwd_user_name_bytes(line) {
-                names.push(name.to_vec());
+                push_prefixed_candidate(&mut candidates, name, prefix, join_user_completion);
             }
         }
     }
-    names.extend(system_user_names_bytes());
-    names.extend(hooks.user_names(editor));
-    let candidates = prefixed_byte_candidates(names, prefix, |name| join_user_completion(&name));
+    if let Some(lines) = getent_lines_bytes("passwd") {
+        for line in getent_line_refs(&lines) {
+            if let Some(name) = passwd_user_name_bytes(line) {
+                push_prefixed_candidate(&mut candidates, name, prefix, join_user_completion);
+            }
+        }
+    }
+    for name in hooks.user_names(editor) {
+        push_prefixed_candidate(&mut candidates, &name, prefix, join_user_completion);
+    }
     CompletionResponse {
         common_prefix: None,
         candidates,
@@ -113,21 +120,42 @@ pub(super) fn complete_hosts(
     editor: &mut HookEditor,
 ) -> CompletionResponse {
     let prefix = word.strip_prefix(b"@").unwrap_or(word);
-    let mut hosts = Vec::new();
+    let mut candidates = Vec::new();
+    let mut push_host = |name: &[u8]| {
+        push_prefixed_candidate(&mut candidates, name, prefix, <[u8]>::to_vec);
+    };
     if let Ok(hosts_source) = fs::read("/etc/hosts") {
         for line in hosts_source.split(|byte| *byte == b'\n') {
             if trim_ascii(line).first() == Some(&b'#') {
                 continue;
             }
             for host in host_names_in_line_bytes(line) {
-                hosts.push(host.to_vec());
+                push_host(host);
             }
         }
     }
-    hosts.extend(system_host_names_bytes());
-    hosts.extend(known_host_names_bytes());
-    hosts.extend(hooks.host_names(editor));
-    let candidates = prefixed_byte_candidates(hosts, prefix, |name| name);
+    if let Some(lines) = getent_lines_bytes("hosts") {
+        for line in getent_line_refs(&lines) {
+            for host in host_names_in_line_bytes(line) {
+                push_host(host);
+            }
+        }
+    }
+    if let Some(home) = crate::home::env_home().map(PathBuf::from) {
+        let path = home.join(".ssh").join("known_hosts");
+        if let Ok(source) = fs::read(path) {
+            for line in source.split(|byte| *byte == b'\n') {
+                for host in known_host_names_in_line_bytes(line) {
+                    push_host(host);
+                }
+            }
+        }
+    }
+    for name in hooks.host_names(editor) {
+        if name.starts_with(prefix) {
+            candidates.push(CompletionCandidate::plain(name));
+        }
+    }
     CompletionResponse {
         common_prefix: None,
         candidates,
@@ -143,16 +171,15 @@ fn join_user_completion(name: &[u8]) -> Vec<u8> {
     replacement
 }
 
-fn prefixed_byte_candidates(
-    names: Vec<Vec<u8>>,
+fn push_prefixed_candidate(
+    candidates: &mut Vec<CompletionCandidate>,
+    name: &[u8],
     prefix: &[u8],
-    replacement: impl Fn(Vec<u8>) -> Vec<u8>,
-) -> Vec<CompletionCandidate> {
-    names
-        .into_iter()
-        .filter(|name| name.starts_with(prefix))
-        .map(|name| CompletionCandidate::plain(replacement(name)))
-        .collect()
+    replacement: impl Fn(&[u8]) -> Vec<u8>,
+) {
+    if name.starts_with(prefix) {
+        candidates.push(CompletionCandidate::plain(replacement(name)));
+    }
 }
 
 fn trim_ascii(line: &[u8]) -> &[u8] {
@@ -184,39 +211,15 @@ fn host_names_in_line_bytes(line: &[u8]) -> impl Iterator<Item = &[u8]> {
         .skip(1)
 }
 
-fn getent_lines_bytes(table: &str) -> Vec<Vec<u8>> {
-    let Ok(output) = Command::new("getent").arg(table).output() else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    output
-        .stdout
+fn getent_lines_bytes(table: &str) -> Option<Vec<u8>> {
+    let output = Command::new("getent").arg(table).output().ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+fn getent_line_refs(lines: &[u8]) -> impl Iterator<Item = &[u8]> {
+    lines
         .split(|byte| *byte == b'\n')
-        .map(|line| {
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            line.to_vec()
-        })
-        .collect()
-}
-
-pub(super) fn system_user_names_bytes() -> Vec<Vec<u8>> {
-    getent_lines_bytes("passwd")
-        .iter()
-        .filter_map(|line| passwd_user_name_bytes(line).map(|name| name.to_vec()))
-        .collect()
-}
-
-pub(super) fn system_host_names_bytes() -> Vec<Vec<u8>> {
-    getent_lines_bytes("hosts")
-        .iter()
-        .flat_map(|line| {
-            host_names_in_line_bytes(line)
-                .map(|host| host.to_vec())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
 }
 
 fn known_host_names_in_line_bytes(line: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -238,23 +241,6 @@ fn known_host_names_in_line_bytes(line: &[u8]) -> impl Iterator<Item = &[u8]> {
         .split(|byte| *byte == b',')
         .map(trim_ascii)
         .filter(|host| !host.is_empty() && !host.starts_with(b"[") && !host.starts_with(b"|"))
-}
-
-pub(super) fn known_host_names_bytes() -> Vec<Vec<u8>> {
-    let Some(home) = crate::home::env_home().map(PathBuf::from) else {
-        return Vec::new();
-    };
-    let path = home.join(".ssh").join("known_hosts");
-    let Ok(source) = fs::read(path) else {
-        return Vec::new();
-    };
-    let mut hosts = Vec::new();
-    for line in source.split(|byte| *byte == b'\n') {
-        for host in known_host_names_in_line_bytes(line) {
-            hosts.push(host.to_vec());
-        }
-    }
-    hosts
 }
 
 /// Run only the `glob_expand` hook. A `None` return means the hook

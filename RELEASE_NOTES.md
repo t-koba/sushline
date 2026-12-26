@@ -49,7 +49,7 @@ Redisplay and horizontal scrolling use less temporary memory. Large pastes,
 counted edits, word motions, transpositions and bracket searches avoid repeated
 work. History search, expansion and argument extraction handle long commands
 more efficiently. Completion handles long shared prefixes faster and uses less
-memory when matching filenames and glob patterns, completing quoted words,
+memory when matching filenames, users, hosts and glob patterns, completing quoted words,
 editing mid-word, removing duplicates, listing or exporting matches and
 cycling through menu choices. The pager formats rows only as you reach them.
 Filename completion skips redundant directory checks, and command completion

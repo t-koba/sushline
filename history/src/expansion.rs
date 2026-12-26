@@ -1,4 +1,5 @@
 use memchr::memmem;
+use std::borrow::Cow;
 
 use super::{HistoryBackend, HistoryEntry};
 
@@ -406,7 +407,7 @@ pub fn expand_history_with_status_with_state(
         // other events; without a suffix it re-emits the prefix unchanged.
         let (mut event, mut next, matched_word) = if line.get(idx + 1) == Some(&b'#') {
             state.word_specifier_consumed = false;
-            (out.clone(), idx + 2, None)
+            (Cow::Borrowed(out.as_slice()), idx + 2, None)
         } else {
             let Some(parsed_event) =
                 parse_history_event(line, idx + 1, history, histchars, policy, state, quote)?
@@ -440,16 +441,17 @@ pub fn expand_history_with_status_with_state(
         };
         if start < end {
             let spec = &line[start..end];
-            event = if spec == b"%" {
+            event = Cow::Owned(if spec == b"%" {
                 matched_word
                     .or_else(|| state.last_matched_word.clone())
                     .unwrap_or_default()
             } else {
                 select_history_words(&event, spec, policy)?
-            };
+            });
             next = end;
         }
-        let event = modifier_status.finish_event(event, &mut next, line, state, policy)?;
+        let event =
+            modifier_status.finish_event(event.into_owned(), &mut next, line, state, policy)?;
         at_word_start = event
             .last()
             .is_none_or(|byte| byte.is_ascii_whitespace() || policy.word_delimiters.contains(byte));
@@ -529,6 +531,13 @@ pub fn get_history_event(
         &mut scratch,
         policy.quote_state,
     )
+    .map(|parsed| {
+        parsed.map(|event| HistoryEvent {
+            line: event.line.into_owned(),
+            next_index: event.next_index,
+            matched_word: event.matched_word,
+        })
+    })
 }
 
 fn newest_entry(history: &dyn HistoryBackend) -> Option<&HistoryEntry> {
@@ -554,24 +563,31 @@ fn event_not_found(designator: impl std::fmt::Display) -> HistoryExpansionError 
     HistoryExpansionError::EventNotFound(format!("!{designator}"))
 }
 
+/// Borrow stored lines until any word designator has narrowed the selection.
+struct ParsedEvent<'a> {
+    line: Cow<'a, [u8]>,
+    next_index: usize,
+    matched_word: Option<Vec<u8>>,
+}
+
 /// An expanded event with no matched word, ending at `next_index`.
-fn expanded_event(line: Vec<u8>, next_index: usize) -> HistoryEvent {
-    HistoryEvent {
-        line,
+fn expanded_event<'a>(line: impl Into<Cow<'a, [u8]>>, next_index: usize) -> ParsedEvent<'a> {
+    ParsedEvent {
+        line: line.into(),
         next_index,
         matched_word: None,
     }
 }
 
-fn parse_history_event(
+fn parse_history_event<'a>(
     line: &[u8],
     mut idx: usize,
-    history: &dyn HistoryBackend,
+    history: &'a dyn HistoryBackend,
     histchars: HistoryChars,
     policy: &HistoryExpansionPolicy,
     state: &mut HistoryExpansionState,
     active_quote: Option<u8>,
-) -> Result<Option<HistoryEvent>, HistoryExpansionError> {
+) -> Result<Option<ParsedEvent<'a>>, HistoryExpansionError> {
     state.word_specifier_consumed = false;
     let expansion = ascii_marker(histchars.expansion);
     let Some(first) = line.get(idx).copied() else {
@@ -585,7 +601,7 @@ fn parse_history_event(
                 idx += 1;
             }
             let entry = newest_entry(history).ok_or_else(|| event_not_found('!'))?;
-            Ok(Some(expanded_event(entry.line_bytes.clone(), idx)))
+            Ok(Some(expanded_event(entry.line_bytes.as_slice(), idx)))
         }
         b'%' => {
             state.word_specifier_consumed = true;
@@ -593,8 +609,8 @@ fn parse_history_event(
                 return Err(event_not_found('%'));
             }
             let matched_word = state.last_matched_word.clone().unwrap_or_default();
-            Ok(Some(HistoryEvent {
-                line: matched_word.clone(),
+            Ok(Some(ParsedEvent {
+                line: Cow::Owned(matched_word.clone()),
                 next_index: idx + 1,
                 matched_word: Some(matched_word),
             }))
@@ -624,7 +640,7 @@ fn parse_history_event(
                 }
             });
             let event = entry
-                .map(|entry| entry.line_bytes.clone())
+                .map(|entry| entry.line_bytes.as_slice())
                 .ok_or_else(|| event_not_found(spec_text.as_ref()))?;
             Ok(Some(expanded_event(event, idx)))
         }
@@ -661,8 +677,8 @@ fn parse_history_event(
                 .map(|(start, end)| entry.line_bytes[start..end].to_vec());
             state.last_search = Some(needle);
             state.last_matched_word = matched_word.clone();
-            Ok(Some(HistoryEvent {
-                line: entry.line_bytes.clone(),
+            Ok(Some(ParsedEvent {
+                line: Cow::Borrowed(&entry.line_bytes),
                 next_index: idx,
                 matched_word,
             }))
@@ -684,7 +700,7 @@ fn parse_history_event(
             let entry = newest_first(history)
                 .find(|entry| entry.line_bytes.starts_with(prefix))
                 .ok_or_else(|| event_not_found(String::from_utf8_lossy(prefix)))?;
-            Ok(Some(expanded_event(entry.line_bytes.clone(), idx)))
+            Ok(Some(expanded_event(entry.line_bytes.as_slice(), idx)))
         }
     }
 }
@@ -704,10 +720,7 @@ fn newest_event_words(
     let entry = newest_entry(history).ok_or_else(|| event_not_found(kind as char))?;
     match kind {
         b'*' => {
-            let arguments = command_words(&entry.line_bytes, policy)
-                .skip(1)
-                .collect::<Vec<_>>()
-                .join(&b' ');
+            let arguments = join_words(command_words(&entry.line_bytes, policy).skip(1));
             Ok((arguments, start + 1))
         }
         b'$' => {
@@ -832,33 +845,45 @@ fn select_history_words(
             .map(HistoryWordIndex::Index)
             .map_err(|_| bad_spec()),
     };
-    if !spec.contains(&b'-') && !spec.ends_with(b"*") {
-        let index = selector(spec)?;
-        return history_arg_extract(index, index, line, policy).ok_or_else(bad_spec);
-    }
-    let words: Vec<_> = command_words(line, policy).collect();
-    let last = words.len().checked_sub(1).ok_or_else(bad_spec)?;
-    let resolve = |token: &[u8]| selector(token)?.resolve(words.len()).ok_or_else(bad_spec);
+    let mut words = command_words(line, policy);
     if spec == b"*" {
-        return Ok(words[1..].join(&b' '));
+        words.next().ok_or_else(bad_spec)?;
+        return Ok(join_words(words));
     }
-    if let Some(start) = spec.strip_suffix(b"*") {
-        return Ok(words[resolve(start)?..].join(&b' '));
+    let (first, last) = if let Some(start) = spec.strip_suffix(b"*") {
+        (selector(start)?, HistoryWordIndex::Last)
+    } else if let Some(dash) = spec.iter().position(|&byte| byte == b'-') {
+        let first = selector(&spec[..dash])?;
+        if dash + 1 == spec.len() {
+            // `x-` requires x to exist but omits the final word.
+            let HistoryWordIndex::Index(index) = first else {
+                return Err(bad_spec());
+            };
+            let mut pending = words.nth(index).ok_or_else(bad_spec)?;
+            return Ok(join_words(
+                words.map(|next| std::mem::replace(&mut pending, next)),
+            ));
+        }
+        (first, selector(&spec[dash + 1..])?)
+    } else {
+        let index = selector(spec)?;
+        (index, index)
+    };
+    // Unlike the public extraction API, expansion rejects reversed ranges.
+    history_arg_extract(first, last, line, policy)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(bad_spec)
+}
+
+fn join_words<'a>(words: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut result = Vec::new();
+    for word in words {
+        if !result.is_empty() {
+            result.push(b' ');
+        }
+        result.extend_from_slice(word);
     }
-    let dash = spec
-        .iter()
-        .position(|&byte| byte == b'-')
-        .ok_or_else(bad_spec)?;
-    let start = resolve(&spec[..dash])?;
-    // Open-ended `x-` omits the last word, even for a single-word event.
-    if dash + 1 == spec.len() {
-        return Ok(words[start..last].join(&b' '));
-    }
-    let end = resolve(&spec[dash + 1..])?;
-    if start > end {
-        return Err(bad_spec());
-    }
-    Ok(words[start..=end].join(&b' '))
+    result
 }
 
 /// Read an optional `-` and the ASCII digits that follow, returning the end
@@ -1041,15 +1066,6 @@ impl From<usize> for HistoryWordIndex {
     }
 }
 
-impl HistoryWordIndex {
-    fn resolve(self, len: usize) -> Option<usize> {
-        match self {
-            Self::Index(index) => (index < len).then_some(index),
-            Self::Last => len.checked_sub(1),
-        }
-    }
-}
-
 /// Extract an inclusive zero-based word range from a history line.
 ///
 /// The first word has index zero. Use [`HistoryWordIndex::Last`] to select the
@@ -1062,22 +1078,35 @@ pub fn history_arg_extract(
     line: &[u8],
     policy: &HistoryExpansionPolicy,
 ) -> Option<Vec<u8>> {
-    let (first, last) = (first.into(), last.into());
+    use HistoryWordIndex::{Index, Last};
     let mut words = command_words(line, policy);
-    if first == last {
-        return match first {
-            HistoryWordIndex::Index(index) => words.nth(index),
-            HistoryWordIndex::Last => words.last(),
+    match (first.into(), last.into()) {
+        (Last, Last) => Some(words.last()?.to_vec()),
+        (Last, Index(end)) => {
+            let word = words.nth(end)?;
+            Some(if words.next().is_none() {
+                word.to_vec()
+            } else {
+                Vec::new()
+            })
         }
-        .map(<[u8]>::to_vec);
+        (Index(start), Last) => {
+            let first = words.nth(start)?;
+            Some(join_words(std::iter::once(first).chain(words)))
+        }
+        (Index(start), Index(end)) => {
+            let first = words.nth(start)?;
+            if end < start {
+                return Some(Vec::new());
+            }
+            let mut result = first.to_vec();
+            for _ in start..end {
+                result.push(b' ');
+                result.extend_from_slice(words.next()?);
+            }
+            Some(result)
+        }
     }
-    let words: Vec<_> = words.collect();
-    let first = first.resolve(words.len())?;
-    let last = last.resolve(words.len())?;
-    if first > last {
-        return Some(Vec::new());
-    }
-    Some(words[first..=last].join(&b' '))
 }
 
 fn command_word_spans(

@@ -98,8 +98,9 @@
 
 Redisplay and horizontal scrolling use less temporary memory. Large pastes,
 counted edits, word motions, transpositions and bracket searches avoid repeated
-work. History recall, search, expansion and argument extraction handle long
-commands more efficiently. Ending a search no longer copies the saved undo stack,
+work. History expansion and argument extraction no longer build a table of
+all words to select a range. Numeric ranges stop at the requested endpoint.
+Ending a search no longer copies the saved undo stack,
 and new reads reuse previous queries without copying their text.
 Repeated case-insensitive history searches avoid redundant scans.
 Completion handles long shared prefixes faster and uses less

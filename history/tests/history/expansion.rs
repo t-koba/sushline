@@ -1437,6 +1437,16 @@ fn history_arg_extract_keeps_numeric_indices_distinct_from_last() {
     );
     assert_eq!(history_arg_extract(1, 3, line, &policy), None);
     assert_eq!(history_arg_extract(2, 1, line, &policy), Some(Vec::new()));
+    for (end, expected) in [
+        (1, Some(Vec::new())),
+        (2, Some(b"beta".to_vec())),
+        (3, None),
+    ] {
+        assert_eq!(
+            history_arg_extract(HistoryWordIndex::Last, end, line, &policy),
+            expected
+        );
+    }
     assert_eq!(
         history_arg_extract(
             HistoryWordIndex::Last,

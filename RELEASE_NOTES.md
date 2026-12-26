@@ -16,12 +16,11 @@
 
 - Counted inserts, character deletions, word kills and Unix rubouts shift
   the rest of the draft just once, even with a large numeric argument.
-  In vi mode, `3.` after `P` now inserts three intact copies, even for
-  multi-character text. Undoing a put restores the cursor at the insertion
-  site even when identical text follows it. Undoing a character deletion
-  likewise returns the cursor to the end of the restored text in both modes.
   Shell word commands no longer copy the draft for each step or keep
   calling `shell_word_spans` when a motion or kill cannot advance.
+- Undo restores the cursor at the original edit even when identical text
+  follows a character deletion, word kill, yank or vi put. In vi mode,
+  `3.` after `P` inserts three intact copies, even for multi-character text.
 - Repeating Meta-. past a missing numbered argument preserves the rest of
   the line and continues to the next history entry. A negative repeat
   reverses direction until you reverse it again.

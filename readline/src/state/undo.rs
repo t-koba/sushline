@@ -239,12 +239,21 @@ impl EditorState {
         });
     }
 
+    pub(super) fn record_insertion(&mut self, start: usize) {
+        let inserted = self.buffer.range_bytes(start, self.buffer.point());
+        self.record_change(start, Vec::new(), inserted);
+    }
+
     pub(super) fn record_deletion(&mut self, deleted: Vec<u8>) {
-        if !deleted.is_empty() {
+        self.record_change(self.buffer.point(), deleted, Vec::new());
+    }
+
+    fn record_change(&mut self, start: usize, deleted: Vec<u8>, inserted: Vec<u8>) {
+        if !deleted.is_empty() || !inserted.is_empty() {
             self.undo.undo_stack.push(UndoRecord {
-                start: self.buffer.point(),
+                start,
                 deleted,
-                inserted: Vec::new(),
+                inserted,
                 undo_point: None,
             });
         }
@@ -427,12 +436,7 @@ impl EditorState {
             return false;
         }
         self.commit_pending_undo();
-        self.undo.undo_stack.push(UndoRecord {
-            start,
-            deleted: restored.to_vec(),
-            inserted: removed.to_vec(),
-            undo_point: None,
-        });
+        self.record_change(start, restored.to_vec(), removed.to_vec());
         true
     }
 }

@@ -36,6 +36,18 @@ pub(crate) enum KillDirection {
 pub(crate) const MAX_KILLS: usize = 10;
 
 impl EditorState {
+    /// Standalone kills leave point at the start of the deleted range.
+    /// Copies and compound edits manage undo separately.
+    pub(crate) fn push_deleted_kill(
+        &mut self,
+        text: Vec<u8>,
+        direction: KillDirection,
+        allow_append: bool,
+    ) {
+        self.record_deletion(text.clone());
+        self.push_kill(text, direction, allow_append);
+    }
+
     pub(crate) fn push_kill(
         &mut self,
         text: impl Into<Vec<u8>>,
@@ -73,6 +85,7 @@ impl EditorState {
     }
 
     pub(crate) fn yank(&mut self) -> bool {
+        self.commit_pending_undo();
         self.kill.last_was_kill = false;
         self.kill.last_was_vi_put = false;
         let Some(index) = self.kill.kill_ring.len().checked_sub(1) else {
@@ -81,6 +94,7 @@ impl EditorState {
         };
         let start = self.buffer.point();
         self.buffer.insert_bytes(&self.kill.kill_ring[index]);
+        self.record_insertion(start);
         self.kill.last_yank = Some(YankState {
             start,
             end: self.buffer.point(),

@@ -3151,6 +3151,8 @@ fn bash_readline_and_sushline_accept_same_numeric_kill_word() {
 #[test]
 fn bash_and_sushline_restore_point_after_undo_with_identical_trailing_text() {
     let cases = [
+        (b"foo foo Z\x01\x1bf\x1bd\x1fX\r".as_slice(), "foo fooX Z"),
+        (b"aaaZ\x01\x1b1\x04\x19\x1fX\r".as_slice(), "XaaZ"),
         (b"aaaaZ\x01\x04\x1fX\r".as_slice(), "aXaaaZ"),
         (b"aaaaZ\x01\x06\x06\x1b2\x7f\x1fX\r".as_slice(), "aaXaaZ"),
         (b"aaa\x01a\x1fX\r".as_slice(), "Xaaa"),

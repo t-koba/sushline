@@ -91,7 +91,8 @@ fn push_genuine_char(out: &mut String, ch: char) {
 /// With `output-meta` the byte is written as it is, marked so that it
 /// survives the round trip through rendered text; otherwise it is written
 /// as octal notation.
-pub(super) fn display_raw_byte(byte: u8, output_meta: bool) -> String {
+#[cfg(test)]
+fn display_raw_byte(byte: u8, output_meta: bool) -> String {
     let mut out = String::new();
     push_display_raw_byte(&mut out, byte, output_meta);
     out
@@ -109,7 +110,8 @@ pub(super) fn push_display_raw_byte(out: &mut String, byte: u8, output_meta: boo
     push_raw_byte_text(out, byte);
 }
 
-pub(crate) fn display_char(
+#[cfg(test)]
+fn display_char(
     ch: char,
     output_meta: bool,
     byte_oriented: bool,
@@ -415,7 +417,35 @@ struct RenderUnit<'a> {
     kind: RenderUnitKind<'a>,
 }
 
+fn push_decoded(out: &mut String, decoded: DecodedUnit, options: &RenderOptions<'_>, col: usize) {
+    match decoded {
+        DecodedUnit::Char(ch) => push_display_char(
+            out,
+            ch,
+            options.output_meta,
+            options.byte_oriented,
+            options.utf8_locale,
+            col,
+        ),
+        DecodedUnit::Raw(byte) => push_display_raw_byte(out, byte, options.output_meta),
+    }
+}
+
 impl RenderUnit<'_> {
+    fn render(&self, out: &mut String, options: &RenderOptions<'_>, col: usize) -> usize {
+        match &self.kind {
+            RenderUnitKind::Cluster { text, width, .. } => {
+                push_escaped_raw_marker(out, text);
+                *width
+            }
+            RenderUnitKind::Decoded(decoded) => {
+                let start = out.len();
+                push_decoded(out, *decoded, options, col);
+                out[start..].chars().map(char_width).sum()
+            }
+        }
+    }
+
     fn point_offset(&self, point: usize, options: &RenderOptions<'_>) -> usize {
         match &self.kind {
             RenderUnitKind::Cluster {
@@ -591,19 +621,7 @@ impl DisplayBuffer<'_> {
                 }
                 RenderUnitKind::Decoded(decoded) => {
                     display.clear();
-                    match decoded {
-                        DecodedUnit::Char(ch) => push_display_char(
-                            &mut display,
-                            *ch,
-                            options.output_meta,
-                            options.byte_oriented,
-                            options.utf8_locale,
-                            abs_col,
-                        ),
-                        DecodedUnit::Raw(byte) => {
-                            push_display_raw_byte(&mut display, *byte, options.output_meta)
-                        }
-                    }
+                    push_decoded(&mut display, *decoded, options, abs_col);
                     for rendered in display.chars() {
                         if rendered == '\n' {
                             row += 1;
@@ -671,9 +689,29 @@ impl DisplayBuffer<'_> {
         highlights: &[HighlightSpan],
     ) -> crate::display::horizontal::DisplayLine {
         let mut line = crate::display::horizontal::DisplayLine::default();
+        self.append_horizontal(&mut line, mark, options, base_col, highlights);
+        line
+    }
+
+    pub(crate) fn append_horizontal(
+        &self,
+        line: &mut crate::display::horizontal::DisplayLine,
+        mark: Option<usize>,
+        options: RenderOptions<'_>,
+        base_col: usize,
+        highlights: &[HighlightSpan],
+    ) {
+        let mut prompt_width = line.width;
         self.walk_styled(mark, &options, highlights, |part| {
             let unit = match part {
-                DisplayPart::Hidden(bytes) => return line.push_hidden(bytes_lossless(bytes)),
+                DisplayPart::Hidden(bytes) => {
+                    line.push_hidden(&bytes_lossless(bytes));
+                    // Hidden newlines finish the prompt row and restart layout.
+                    if bytes.contains(&b'\n') {
+                        prompt_width = 0;
+                    }
+                    return;
+                }
                 DisplayPart::Unit(unit) => unit,
             };
             let idx = unit.start;
@@ -683,33 +721,21 @@ impl DisplayBuffer<'_> {
             } else if self.point > idx && self.point < next {
                 line.point = line.width + unit.point_offset(self.point, &options);
             }
-            // Keep horizontal mode on one row even for quoted newlines.
-            let (display, width) = match &unit.kind {
-                RenderUnitKind::Cluster { text, width, .. } => (escape_raw_marker(text), *width),
-                RenderUnitKind::Decoded(decoded) => {
-                    let display = match decoded {
-                        DecodedUnit::Char('\n') => "^J".to_string(),
-                        DecodedUnit::Char(ch) => display_char(
-                            *ch,
-                            options.output_meta,
-                            options.byte_oriented,
-                            options.utf8_locale,
-                            base_col + line.width,
-                        ),
-                        DecodedUnit::Raw(byte) => display_raw_byte(*byte, options.output_meta),
-                    };
-                    let width = display.chars().map(char_width).sum();
-                    (display, width)
+            let col = base_col + (line.width - prompt_width);
+            line.push_buffer_cell(next - idx, |out| {
+                // Keep horizontal mode on one row even for quoted newlines.
+                if matches!(unit.kind, RenderUnitKind::Decoded(DecodedUnit::Char('\n'))) {
+                    out.push_str("^J");
+                    2
+                } else {
+                    unit.render(out, &options, col)
                 }
-            };
-            let bytes = next - idx;
-            line.push_buffer_cell(display, width, bytes);
+            });
         });
         if self.point == self.len() {
             line.point = line.width;
         }
         line.point_bytes = self.point;
-        line
     }
 
     pub(crate) fn render_text(
@@ -737,36 +763,12 @@ impl DisplayBuffer<'_> {
             } else if self.point > idx && self.point < next {
                 point_width = width + unit.point_offset(self.point, &options);
             }
-            match &unit.kind {
-                RenderUnitKind::Cluster { text, width: w, .. } => {
-                    let w = *w;
-                    width += w;
-                    tab_col += w;
-                    push_escaped_raw_marker(&mut out, text);
-                }
-                RenderUnitKind::Decoded(decoded) => {
-                    let start = out.len();
-                    match decoded {
-                        DecodedUnit::Char(ch) => push_display_char(
-                            &mut out,
-                            *ch,
-                            options.output_meta,
-                            options.byte_oriented,
-                            options.utf8_locale,
-                            tab_col,
-                        ),
-                        DecodedUnit::Raw(byte) => {
-                            push_display_raw_byte(&mut out, *byte, options.output_meta)
-                        }
-                    }
-                    if matches!(decoded, DecodedUnit::Char('\n')) {
-                        tab_col = 0;
-                        return;
-                    }
-                    let w = out[start..].chars().map(char_width).sum::<usize>();
-                    width += w;
-                    tab_col += w;
-                }
+            let w = unit.render(&mut out, &options, tab_col);
+            width += w;
+            if matches!(unit.kind, RenderUnitKind::Decoded(DecodedUnit::Char('\n'))) {
+                tab_col = 0;
+            } else {
+                tab_col += w;
             }
         });
         if self.point == self.len() {

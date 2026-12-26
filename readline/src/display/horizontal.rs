@@ -22,6 +22,7 @@ pub(crate) struct HorizontalViewport {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DisplayLine {
     units: Vec<Unit>,
+    text: String,
     prefix: String,
     pub(crate) width: usize,
     pub(crate) point: usize,
@@ -35,7 +36,8 @@ pub(crate) struct DisplayLine {
 
 #[derive(Debug, Clone)]
 struct Unit {
-    text: String,
+    /// Length in the contiguous rendered text, not the original buffer.
+    len: usize,
     width: usize,
     /// The buffer bytes the unit covers; zero for prompt and hidden text.
     bytes: usize,
@@ -43,58 +45,55 @@ struct Unit {
 }
 
 impl DisplayLine {
-    /// An indivisible rendered grapheme (including a control/meta expansion).
-    pub(crate) fn push_cell(&mut self, text: String, width: usize) {
-        // Count terminal bytes, not rendered-text bytes: a raw byte is a
-        // marker plus placeholder in rendered text but one byte on the wire.
-        self.prompt_bytes += rendered_string_to_bytes(&text).len();
-        // Keep zero-width scalars distinct from hidden bytes. Their clipping
-        // follows the preceding base, even across intervening hidden units;
-        // merging into an escape would replay a mark without its clipped base.
-        self.units.push(Unit {
-            text,
-            width,
-            bytes: 0,
-            hidden: false,
-        });
-        self.width += width;
+    fn cells(&self) -> impl Iterator<Item = (&Unit, &str)> {
+        let mut text = self.text.as_str();
+        self.units.iter().map(move |unit| {
+            let (cell, rest) = text.split_at(unit.len);
+            text = rest;
+            (unit, cell)
+        })
     }
 
-    /// Add logical cells that affect cursor geometry without emitting bytes.
-    pub(crate) fn push_geometry_width(&mut self, width: usize) {
-        for _ in 0..width {
-            self.units.push(Unit {
-                text: String::new(),
-                width: 1,
-                bytes: 0,
-                hidden: false,
-            });
-        }
-        self.width += width;
-    }
-
-    /// A buffer character: it scrolls with the window, so it carries the
-    /// bytes it covers.
-    pub(crate) fn push_buffer_cell(&mut self, text: String, width: usize, bytes: usize) {
+    fn push_unit(&mut self, len: usize, width: usize, bytes: usize, hidden: bool) {
         self.units.push(Unit {
-            text,
+            len,
             width,
             bytes,
-            hidden: false,
+            hidden,
         });
         self.width += width;
     }
 
-    pub(crate) fn push_hidden(&mut self, text: String) {
+    /// Count terminal bytes, not rendered-text bytes: a marked raw byte
+    /// takes one byte on the wire. Zero-width marks remain visible units.
+    pub(crate) fn push_cell(&mut self, text: &str, width: usize) {
+        self.prompt_bytes += rendered_string_to_bytes(text).len();
+        self.text.push_str(text);
+        self.push_unit(text.len(), width, 0, false);
+    }
+
+    pub(crate) fn push_geometry_width(&mut self, width: usize) {
+        for _ in 0..width {
+            self.push_unit(0, 1, 0, false);
+        }
+    }
+
+    pub(crate) fn push_buffer_cell(
+        &mut self,
+        bytes: usize,
+        render: impl FnOnce(&mut String) -> usize,
+    ) {
+        let start = self.text.len();
+        let width = render(&mut self.text);
+        self.push_unit(self.text.len() - start, width, bytes, false);
+    }
+
+    pub(crate) fn push_hidden(&mut self, text: &str) {
         if text.contains('\n') {
-            self.finish_prompt_line(&text);
+            self.finish_prompt_line(text);
         } else {
-            self.units.push(Unit {
-                text,
-                width: 0,
-                bytes: 0,
-                hidden: true,
-            });
+            self.text.push_str(text);
+            self.push_unit(text.len(), 0, 0, true);
         }
     }
 
@@ -134,26 +133,22 @@ impl DisplayLine {
                     _ => {}
                 }
                 let end = chars.peek().map_or(text.len(), |(idx, _)| *idx);
-                self.push_prompt_escape(text[start..end].to_string());
+                self.push_prompt_escape(&text[start..end]);
             } else if ch == RAW_BYTE_MARKER {
                 self.push_text_run(&mut run);
-                match chars.peek().map(|(_, next)| *next) {
+                let width = match chars.peek().map(|(_, next)| *next) {
                     Some(RAW_BYTE_MARKER) => {
                         chars.next();
-                        let mut pair = String::with_capacity(6);
-                        pair.push(RAW_BYTE_MARKER);
-                        pair.push(RAW_BYTE_MARKER);
-                        self.push_cell(pair, 0);
+                        0
                     }
                     Some(next) if (0xe000..=0xe0ff).contains(&(next as u32)) => {
                         chars.next();
-                        let mut pair = String::with_capacity(6);
-                        pair.push(RAW_BYTE_MARKER);
-                        pair.push(next);
-                        self.push_cell(pair, 1);
+                        1
                     }
-                    _ => self.push_cell(ch.to_string(), 0),
-                }
+                    _ => 0,
+                };
+                let end = chars.peek().map_or(text.len(), |(idx, _)| *idx);
+                self.push_cell(&text[start..end], width);
             } else {
                 // Controls are single-scalar grapheme clusters, so the run
                 // measures them at their scalar width like any other cell.
@@ -168,7 +163,7 @@ impl DisplayLine {
             return;
         }
         for cluster in UnicodeSegmentation::graphemes(run.as_str(), true) {
-            self.push_cell(cluster.to_string(), cluster_width(cluster));
+            self.push_cell(cluster, cluster_width(cluster));
         }
         run.clear();
     }
@@ -176,29 +171,24 @@ impl DisplayLine {
     /// Unmarked prompt escape: logical columns count like `Prompt::width`
     /// (ESC counts as one, other bytes by cell width) while the complete
     /// sequence replays verbatim. Never split the sequence when clipping.
-    fn push_prompt_escape(&mut self, text: String) {
-        self.prompt_bytes += rendered_string_to_bytes(&text).len();
+    fn push_prompt_escape(&mut self, text: &str) {
+        self.prompt_bytes += rendered_string_to_bytes(text).len();
         if text.contains('\n') {
-            self.finish_prompt_line(&text);
+            self.finish_prompt_line(text);
             return;
         }
         let width: usize = text
             .chars()
             .map(|ch| if ch == '\x1b' { 1 } else { char_width(ch) })
             .sum();
-        self.units.push(Unit {
-            text,
-            width,
-            bytes: 0,
-            hidden: true,
-        });
-        self.width += width;
+        self.text.push_str(text);
+        self.push_unit(text.len(), width, 0, true);
     }
 
     fn finish_prompt_line(&mut self, suffix: &str) {
-        for unit in self.units.drain(..) {
-            self.prefix.push_str(&unit.text);
-        }
+        self.prefix.push_str(&self.text);
+        self.text.clear();
+        self.units.clear();
         self.prefix.push_str(suffix);
         self.width = 0;
         // The scroll edge belongs to the final physical prompt row, so the
@@ -209,28 +199,34 @@ impl DisplayLine {
     /// Treat a composed prompt as the scrollable text itself, as GNU does
     /// for the prompt-only named-command line in horizontal mode.
     pub(crate) fn scroll_all_as_buffer(&mut self) {
+        self.point_bytes = 0;
+        let mut text = self.text.as_str();
         for unit in &mut self.units {
-            if !unit.hidden && unit.width > 0 {
-                unit.bytes = rendered_string_to_bytes(&unit.text).len();
+            let (cell, rest) = text.split_at(unit.len);
+            text = rest;
+            if !unit.hidden {
+                let bytes = rendered_string_to_bytes(cell).len();
+                self.point_bytes += bytes;
+                if unit.width > 0 {
+                    unit.bytes = bytes;
+                }
             }
         }
         self.point = self.width;
-        self.point_bytes = self
-            .units
-            .iter()
-            .filter(|unit| !unit.hidden)
-            .map(|unit| rendered_string_to_bytes(&unit.text).len())
-            .sum();
         self.prompt_bytes = 0;
     }
 
     /// Replace the visible prompt cells on the final row while retaining its
     /// hidden terminal controls, then append another prompt line.
     pub(crate) fn replace_prompt_text(&mut self, replacement: Self) {
-        self.units.retain(|unit| unit.hidden);
-        for unit in &mut self.units {
-            unit.width = 0;
-            unit.bytes = 0;
+        self.text = self
+            .cells()
+            .filter(|(unit, _)| unit.hidden)
+            .map(|(_, text)| text)
+            .collect();
+        self.units.clear();
+        if !self.text.is_empty() {
+            self.push_unit(self.text.len(), 0, 0, true);
         }
         self.width = 0;
         self.point = 0;
@@ -262,8 +258,8 @@ impl DisplayLine {
             0
         };
         let mut pending_wrap = false;
-        for unit in &self.units {
-            if unit.text.contains(['\r', '\n']) {
+        for (unit, text) in self.cells() {
+            if text.contains(['\r', '\n']) {
                 row = 0;
                 col = 0;
                 pending_wrap = false;
@@ -271,7 +267,7 @@ impl DisplayLine {
             }
             // A prompt TAB moves to the next stop without wrapping; realize
             // a deferred wide wrap first, like terminal output measurement.
-            if !unit.hidden && unit.text == "\t" {
+            if !unit.hidden && text == "\t" {
                 if pending_wrap {
                     row = row.saturating_sub(1);
                     col = columns - 1;
@@ -285,7 +281,7 @@ impl DisplayLine {
                 // Unmarked ANSI sequences are one clipping unit but their
                 // logical columns are separate cells. A whole sequence must
                 // not wrap atomically like a wide glyph.
-                for ch in unit.text.chars() {
+                for ch in text.chars() {
                     let width = if ch == '\x1b' { 1 } else { char_width(ch) };
                     let (added, next) = advance_cell(col, width, columns);
                     row += added;
@@ -309,9 +305,7 @@ impl DisplayLine {
     /// The prompt bytes represented by this display line.
     pub(crate) fn rendered_text(&self) -> String {
         let mut text = self.prefix.clone();
-        for unit in &self.units {
-            text.push_str(&unit.text);
-        }
+        text.push_str(&self.text);
         text
     }
 
@@ -323,6 +317,7 @@ impl DisplayLine {
         self.point_bytes = other.point_bytes;
         self.prompt_bytes += other.prompt_bytes;
         self.width += other.width;
+        self.text.push_str(&other.text);
         self.units.extend(other.units);
     }
 }
@@ -412,7 +407,7 @@ impl HorizontalViewport {
         let mut col = 0;
         let mut base_visible = false;
         let mut bytes = 0;
-        for unit in &line.units {
+        for (unit, text) in line.cells() {
             let next = col + unit.width;
             let split = self.offset.saturating_sub(bytes);
             bytes += unit.bytes;
@@ -421,23 +416,23 @@ impl HorizontalViewport {
                 // resets after clipped text. Logical-width prompt escapes
                 // advance the column but never clip or split; they keep the
                 // preceding base visibility for combining marks.
-                out.push_str(&unit.text);
+                out.push_str(text);
             } else if unit.width == 0 {
                 // Zero-width buffer marks follow the preceding base, even
                 // across intervening hidden units.
                 if base_visible {
-                    out.push_str(&unit.text);
+                    out.push_str(text);
                 }
             } else if split > 0
                 && split < unit.bytes
-                && unit.text.len() == unit.bytes
-                && unit.text.chars().count() == 1
+                && text.len() == unit.bytes
+                && text.chars().count() == 1
             {
                 // A byte offset inside a rendered multibyte scalar retains
                 // its continuation bytes. Use the existing raw-byte encoding,
                 // not a sliced str or replacement text. The pinned wide-edge
                 // fixture replays each remaining byte as one terminal cell.
-                let suffix = &unit.text.as_bytes()[split..];
+                let suffix = &text.as_bytes()[split..];
                 // These cells precede `start`, so reserve their space before
                 // rendering complete units. They can also require a right
                 // marker even when the logical cell window alone would fit.
@@ -450,7 +445,7 @@ impl HorizontalViewport {
                 out.push_str(&bytes_lossless(&suffix[..self.split_columns]));
                 base_visible = false;
             } else if col >= start && next <= end {
-                out.push_str(&unit.text);
+                out.push_str(text);
                 base_visible = true;
             } else {
                 base_visible = false;
@@ -749,7 +744,7 @@ mod tests {
             }
             let mut viewport = HorizontalViewport::default();
             let mut layout = line(prompt, &"x".repeat(20), 0);
-            layout.push_hidden("\x1b[0m".into());
+            layout.push_hidden("\x1b[0m");
             if marked {
                 assert_eq!(
                     viewport.layout(&layout, 8),

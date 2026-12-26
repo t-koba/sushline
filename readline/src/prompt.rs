@@ -243,7 +243,7 @@ impl Prompt {
                 escape_raw_marker(&text)
             };
             if hidden {
-                line.push_hidden(text);
+                line.push_hidden(&text);
             } else {
                 line.push_prompt_text(&text);
             }
@@ -259,9 +259,9 @@ impl Prompt {
                     flush(&mut line, &mut span, was_hidden);
                     let text = bytes_lossless(&[byte]);
                     if was_hidden {
-                        line.push_hidden(text);
+                        line.push_hidden(&text);
                     } else {
-                        line.push_cell(text, 1);
+                        line.push_cell(&text, 1);
                     }
                 }
             }

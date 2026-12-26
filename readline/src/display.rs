@@ -758,8 +758,7 @@ where
         let origin = self.origin_column(state);
         if self.flag(BoolVariable::HorizontalScrollMode) {
             let mut line = self.horizontal_prompt(state);
-            let buffer = display_buffer.horizontal_line(state.mark, options, base, highlights);
-            line.append(buffer);
+            display_buffer.append_horizontal(&mut line, state.mark, options, base, highlights);
             let available = columns.saturating_sub(origin).max(1);
             let (output, column) = state.display.horizontal.layout(&line, available);
             self.terminal
@@ -1094,7 +1093,7 @@ fn horizontal_search_prompt_line(prompt: &str) -> horizontal::DisplayLine {
         let after = &rest[position + 1..];
         if let Some(tail) = after.strip_prefix(SEARCH_TAB_CORRECTION) {
             let width = tab_expansion(column).len() + SEARCH_TAB_CORRECTIONS;
-            line.push_cell(format!("\t{SEARCH_TAB_CORRECTION}"), width);
+            line.push_cell(&format!("\t{SEARCH_TAB_CORRECTION}"), width);
             column += width;
             rest = tail;
         } else {

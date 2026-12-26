@@ -127,7 +127,7 @@ impl<'a> ReadLineSnapshot<'a> {
                 },
                 completion_prompt: match state.completion.display.as_ref() {
                     Some(CompletionDisplay::Confirm(_)) => ReadLineCompletionPrompt::Confirmation,
-                    Some(CompletionDisplay::More { .. }) => ReadLineCompletionPrompt::Pager,
+                    Some(CompletionDisplay::More(_)) => ReadLineCompletionPrompt::Pager,
                     None => ReadLineCompletionPrompt::None,
                 },
             },

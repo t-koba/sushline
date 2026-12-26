@@ -50,4 +50,4 @@ counted edits, word motions, transpositions and bracket searches avoid repeated
 work. History search, expansion and argument extraction handle long commands
 more efficiently. Completion handles long shared prefixes faster and uses less
 memory when removing duplicates, listing colored matches and cycling through
-menu choices.
+menu choices. The pager formats rows only as you reach them.

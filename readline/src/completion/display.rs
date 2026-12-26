@@ -181,14 +181,15 @@ fn completion_columns(item_count: usize, display_width: usize, item_width: usize
         .min(item_count.max(1))
 }
 
-pub(crate) struct CompletionDisplayItems<'a> {
-    items: &'a [String],
+#[derive(Debug, Clone)]
+pub(crate) struct CompletionDisplayItems {
+    items: Vec<String>,
     widths: Vec<usize>,
     longest_match_width: usize,
 }
 
-impl<'a> CompletionDisplayItems<'a> {
-    pub(crate) fn new(items: &'a [String]) -> Self {
+impl CompletionDisplayItems {
+    fn new(items: Vec<String>) -> Self {
         let widths: Vec<_> = items.iter().map(|item| visible_width(item)).collect();
         let longest_match_width = widths.iter().copied().max().unwrap_or(0);
         Self {
@@ -197,34 +198,62 @@ impl<'a> CompletionDisplayItems<'a> {
             longest_match_width,
         }
     }
+}
 
-    pub(crate) fn format(&self, display_width: usize, horizontally: bool) -> Vec<String> {
-        let items = self.items;
-        let item_width = self.longest_match_width + 2;
-        let columns = completion_columns(items.len(), display_width, item_width);
-        let rows = items.len().div_ceil(columns);
-        let mut lines = Vec::with_capacity(rows);
-        for row in 0..rows {
-            let mut line = String::new();
-            let mut padding = 0;
-            for col in 0..columns {
-                let idx = if horizontally {
-                    row * columns + col
-                } else {
-                    col * rows + row
-                };
-                let Some(item) = items.get(idx) else {
-                    break;
-                };
-                // Only separate actual columns. Whitespace in the final
-                // label belongs to the candidate, not to the layout.
-                line.extend(std::iter::repeat_n(' ', padding));
-                line.push_str(item);
-                padding = item_width.saturating_sub(self.widths[idx]);
-            }
-            lines.push(line);
+// Freeze column order and stride when the listing starts. A resize may
+// change the next page height, but must not skip or repeat candidates.
+#[derive(Debug, Clone)]
+pub(crate) struct CompletionPage {
+    listing: CompletionDisplayItems,
+    columns: usize,
+    rows: usize,
+    horizontal: bool,
+    visible: std::ops::Range<usize>,
+}
+
+impl CompletionPage {
+    fn new(listing: CompletionDisplayItems, width: usize, horizontal: bool) -> Self {
+        let count = listing.items.len();
+        let columns = completion_columns(count, width, listing.longest_match_width + 2);
+        Self {
+            listing,
+            columns,
+            rows: count.div_ceil(columns),
+            horizontal,
+            visible: 0..0,
         }
-        lines
+    }
+
+    fn indices(&self, row: usize) -> impl Iterator<Item = usize> + use<> {
+        let (start, stride) = if self.horizontal {
+            (row * self.columns, 1)
+        } else {
+            (row, self.rows)
+        };
+        (start..self.listing.items.len())
+            .step_by(stride)
+            .take(self.columns)
+    }
+
+    fn advance(&mut self, height: usize) {
+        for row in self.visible.clone() {
+            for index in self.indices(row) {
+                self.listing.items[index] = String::new();
+            }
+        }
+        let start = self.visible.end;
+        self.visible = start..start.saturating_add(height).min(self.rows);
+    }
+
+    fn append_row(&self, row: usize, bytes: &mut Vec<u8>) {
+        let mut padding = 0;
+        for index in self.indices(row) {
+            // Only separate actual columns. Whitespace in the final
+            // label belongs to the candidate, not to the layout.
+            bytes.extend(std::iter::repeat_n(b' ', padding));
+            crate::buffer::append_rendered_bytes(bytes, &self.listing.items[index]);
+            padding = self.listing.longest_match_width + 2 - self.listing.widths[index];
+        }
     }
 }
 
@@ -312,7 +341,7 @@ const MORE_PROMPT: &str = "--More--";
 
 #[derive(Debug, Clone)]
 pub(crate) enum PendingListing {
-    Items(Vec<String>),
+    Items(CompletionDisplayItems),
     // Filename decorations are refreshed after confirmation. A menu cycle
     // may still need the same candidates for the next selection.
     Filenames {
@@ -324,7 +353,7 @@ pub(crate) enum PendingListing {
 impl PendingListing {
     fn prompt(&self) -> String {
         let count = match self {
-            Self::Items(items) => items.len(),
+            Self::Items(listing) => listing.items.len(),
             Self::Filenames { response, .. } => response.candidates.len(),
         };
         format!("Display all {count} possibilities? (y or n)")
@@ -334,10 +363,7 @@ impl PendingListing {
 #[derive(Debug, Clone)]
 pub(crate) enum CompletionDisplay {
     Confirm(PendingListing),
-    More {
-        page: Vec<String>,
-        remaining: std::vec::IntoIter<String>,
-    },
+    More(CompletionPage),
 }
 
 impl<T, H: HistoryBackend> Editor<T, H>
@@ -356,7 +382,7 @@ where
                 let (_, pending_wrap) = measured_rows_for_output(&prompt, columns);
                 cursor_row.saturating_sub(u16::from(pending_wrap))
             }
-            Some(CompletionDisplay::More { .. }) => {
+            Some(CompletionDisplay::More(_)) => {
                 let (rows, pending_wrap) = measured_rows_for_output(MORE_PROMPT, columns);
                 cursor_row.saturating_add(rows.saturating_sub(u16::from(pending_wrap)))
             }
@@ -403,11 +429,11 @@ where
         if items_edited {
             return Ok(true);
         }
-        let display_items = CompletionDisplayItems::new(&items);
+        let items = CompletionDisplayItems::new(items);
         let terminal_width = self.completion_display_width(state);
         let context = CompletionDisplayContext {
             candidates: &response.candidates,
-            longest_match_width: display_items.longest_match_width,
+            longest_match_width: items.longest_match_width,
             terminal_width,
         };
         let (text, edited) = self.completion_hook(state, hooks, |hooks, editor| {
@@ -449,7 +475,7 @@ where
             state.completion.display = Some(CompletionDisplay::Confirm(listing));
             self.show_completion_display(state)?;
         } else {
-            self.show_completion_items(state, display_items, terminal_width, true)?;
+            self.show_completion_items(state, items, terminal_width, true)?;
         }
         Ok(edited)
     }
@@ -474,7 +500,7 @@ where
                     CompletionDisplay::Confirm(_) => {
                         self.write_tracked_newline(state).map_err(Into::into)
                     }
-                    CompletionDisplay::More { .. } => {
+                    CompletionDisplay::More(_) => {
                         self.dismiss_completion_prompt(state).map_err(Into::into)
                     }
                 };
@@ -493,13 +519,13 @@ where
                             if edited {
                                 return Ok(());
                             }
-                            items
+                            CompletionDisplayItems::new(items)
                         }
                     };
                     self.write_tracked_newline(state)?;
                     self.show_completion_items(
                         state,
-                        CompletionDisplayItems::new(&items),
+                        items,
                         self.completion_display_width(state),
                         false,
                     )
@@ -510,7 +536,7 @@ where
                     Ok(())
                 }
             },
-            CompletionDisplay::More { page, remaining } => {
+            CompletionDisplay::More(page) => {
                 let rows = match byte {
                     b'q' | b'Q' | b'n' | b'N' => {
                         return self.dismiss_completion_prompt(state).map_err(Into::into);
@@ -519,13 +545,12 @@ where
                     b' ' | b'y' | b'Y' => self.completion_page_rows(state),
                     _ => {
                         self.ding()?;
-                        state.completion.display =
-                            Some(CompletionDisplay::More { page, remaining });
+                        state.completion.display = Some(CompletionDisplay::More(page));
                         return Ok(());
                     }
                 };
                 self.clear_more_prompt(state)?;
-                self.show_completion_page(state, remaining, rows, false)
+                self.show_completion_page(state, page, rows, false)
             }
         }
     }
@@ -537,7 +562,7 @@ where
     ) -> std::io::Result<()> {
         match state.completion.display.take() {
             Some(CompletionDisplay::Confirm(_)) => self.write_tracked_newline(state),
-            Some(CompletionDisplay::More { .. }) => self.dismiss_completion_prompt(state),
+            Some(CompletionDisplay::More(_)) => self.dismiss_completion_prompt(state),
             None => Ok(()),
         }
     }
@@ -562,17 +587,21 @@ where
     fn show_completion_items(
         &mut self,
         state: &mut EditorState,
-        items: CompletionDisplayItems<'_>,
+        items: CompletionDisplayItems,
         width: usize,
         move_below: bool,
     ) -> Result<(), ReadlineError> {
-        let lines = items.format(width, self.variable_is_on("print-completions-horizontally"));
+        let page = CompletionPage::new(
+            items,
+            width,
+            self.variable_is_on("print-completions-horizontally"),
+        );
         let rows = if self.flag(BoolVariable::PageCompletions) {
             self.completion_page_rows(state)
         } else {
-            lines.len()
+            page.rows
         };
-        self.show_completion_page(state, lines.into_iter(), rows, move_below)
+        self.show_completion_page(state, page, rows, move_below)
     }
 
     fn completion_page_rows(&self, state: &EditorState) -> usize {
@@ -582,31 +611,24 @@ where
     fn show_completion_page(
         &mut self,
         state: &mut EditorState,
-        mut lines: std::vec::IntoIter<String>,
+        mut page: CompletionPage,
         rows: usize,
         move_below: bool,
     ) -> Result<(), ReadlineError> {
-        if lines.len() > rows {
-            // A pager requires another byte from the terminal. At the read
-            // deadline there is no session to answer it, so don't enter the
-            // More continuation. Fitting listings still render normally.
-            if state.input.read_deadline_hook {
-                return Ok(());
-            }
-            if move_below {
-                self.move_below_rendered_line(state)?;
-            }
-            let page = lines.by_ref().take(rows).collect();
-            state.completion.display = Some(CompletionDisplay::More {
-                page,
-                remaining: lines,
-            });
+        page.advance(rows);
+        let more = page.visible.end < page.rows;
+        // At the read deadline there is no session to answer a pager.
+        if more && state.input.read_deadline_hook {
+            return Ok(());
+        }
+        if move_below {
+            self.move_below_rendered_line(state)?;
+        }
+        if more {
+            state.completion.display = Some(CompletionDisplay::More(page));
             self.show_completion_display(state)?;
         } else {
-            if move_below {
-                self.move_below_rendered_line(state)?;
-            }
-            self.write_completion_rows(state, lines.as_slice())?;
+            self.write_completion_rows(state, &page)?;
             // The final candidate ended with a newline; redraw from there.
             Self::reset_display_frame(state);
         }
@@ -616,12 +638,12 @@ where
     fn write_completion_rows(
         &mut self,
         state: &mut EditorState,
-        rows: &[String],
+        page: &CompletionPage,
     ) -> std::io::Result<()> {
         let mut bytes = Vec::new();
-        for row in rows {
+        for row in page.visible.clone() {
             bytes.clear();
-            crate::buffer::append_rendered_bytes(&mut bytes, row);
+            page.append_row(row, &mut bytes);
             // Measure the newline with its row: CR cancels any deferred wrap.
             bytes.extend_from_slice(b"\r\n");
             self.write_tracked_bytes(state, &bytes)?;
@@ -639,7 +661,7 @@ where
         let result = match &display {
             CompletionDisplay::Confirm(listing) => self.write_tracked(state, &listing.prompt()),
             // Track the prompt's origin so the pager can replace it in place.
-            CompletionDisplay::More { page, .. } => self
+            CompletionDisplay::More(page) => self
                 .write_completion_rows(state, page)
                 .and_then(|()| self.terminal.write(MORE_PROMPT)),
         };

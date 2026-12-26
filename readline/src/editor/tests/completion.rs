@@ -705,35 +705,34 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
 }
 
 #[test]
-fn completion_display_honors_layout_variables() {
-    let labels = ["alpha", "beta", "gamma", "end  ", "z"].map(String::from);
-    let items = CompletionDisplayItems::new(&labels);
-    assert_eq!(
-        items.format(16, false),
-        ["alpha  end  ", "beta   z", "gamma"]
-    );
-    assert_eq!(items.format(16, true), ["alpha  beta", "gamma  end  ", "z"]);
-}
-
-#[test]
-fn completion_display_reserves_final_column_at_width_boundary() {
-    let items = (1..=12)
-        .map(|index| format!("alpha-{index:02}"))
-        .collect::<Vec<_>>();
-
-    let display = CompletionDisplayItems::new(&items);
-    assert_eq!(display.format(20, true), items);
-    assert_eq!(
-        display.format(21, true),
-        vec![
-            "alpha-01  alpha-02",
-            "alpha-03  alpha-04",
-            "alpha-05  alpha-06",
-            "alpha-07  alpha-08",
-            "alpha-09  alpha-10",
-            "alpha-11  alpha-12",
-        ]
-    );
+fn completion_columns_preserve_labels_and_reserve_the_right_margin() {
+    let response = CompletionResponse {
+        candidates: ["alpha", "beta", "gamma", "end  ", "z"]
+            .map(|label| crate::completion::CompletionCandidate::plain(label.as_bytes().to_vec()))
+            .into(),
+        options: crate::completion::CompletionOptions {
+            nosort: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for (width, horizontal, expected) in [
+        (15, "off", "alpha  end  \r\nbeta   z\r\ngamma\r\n"),
+        (15, "on", "alpha  beta\r\ngamma  end  \r\nz\r\n"),
+        (14, "on", "alpha\r\nbeta\r\ngamma\r\nend  \r\nz\r\n"),
+    ] {
+        let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+        line.load_inputrc_str(&format!(
+            "set completion-display-width {width}\nset print-completions-horizontally {horizontal}"
+        ))
+        .unwrap();
+        list_completions(&mut line, &response, || None);
+        assert!(
+            line.terminal.out.contains(expected),
+            "{:?}",
+            line.terminal.out
+        );
+    }
 }
 
 #[test]

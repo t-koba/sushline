@@ -272,8 +272,8 @@ impl EditorState {
             edit.index = index;
             true
         });
-        self.search.last_non_incremental_search_match_index =
-            shifted_history_index(self.search.last_non_incremental_search_match_index, removed);
+        self.search.memory.match_index =
+            shifted_history_index(self.search.memory.match_index, removed);
         if let Some(search) = &mut self.search.reverse_search {
             if let Some(SearchLocation::History(index)) = search.selection.location {
                 search.selection.location =
@@ -560,7 +560,7 @@ mod tests {
                 modified: false,
             })
             .collect();
-        state.search.last_non_incremental_search_match_index = Some(1);
+        state.search.memory.match_index = Some(1);
         state.search.reverse_search = Some(ReverseSearchState {
             origin: SearchOrigin {
                 history_pos: 3,
@@ -594,10 +594,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1, b"entry 2".as_slice()), (2, b"entry 3".as_slice())]
         );
-        assert_eq!(
-            state.search.last_non_incremental_search_match_index,
-            Some(0)
-        );
+        assert_eq!(state.search.memory.match_index, Some(0));
         let reverse = state.search.reverse_search.as_ref().unwrap();
         assert_eq!(reverse.origin.history_pos, 2);
         assert_eq!(reverse.selection.history_index(), Some(2));

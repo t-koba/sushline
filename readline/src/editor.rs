@@ -160,11 +160,7 @@ where
     pub(crate) last_keyboard_macro: Option<std::sync::Arc<MacroInput>>,
     pub(crate) keyboard_macro_recording: Option<MacroInput>,
     pub(crate) pending_macro_replay: MacroInput,
-    pub(crate) last_incremental_search: Option<Vec<u8>>,
-    pub(crate) last_incremental_search_direction: Option<SearchDirection>,
-    pub(crate) last_non_incremental_search: Option<Vec<u8>>,
-    pub(crate) last_non_incremental_search_direction: Option<SearchDirection>,
-    pub(crate) last_non_incremental_search_match_index: Option<usize>,
+    pub(crate) search_memory: SearchMemory,
     pub(crate) last_char_search: Option<(CharSearchMode, char)>,
     pub(crate) last_vi_change: Option<std::sync::Arc<Vec<u8>>>,
     /// Readline-compatible completion globals retained across line reads.
@@ -248,11 +244,7 @@ where
             last_keyboard_macro: None,
             keyboard_macro_recording: None,
             pending_macro_replay: MacroInput::default(),
-            last_incremental_search: None,
-            last_incremental_search_direction: None,
-            last_non_incremental_search: None,
-            last_non_incremental_search_direction: None,
-            last_non_incremental_search_match_index: None,
+            search_memory: SearchMemory::default(),
             last_char_search: None,
             last_vi_change: None,
             readline_completion: ReadlineCompletionMetadata::default(),
@@ -492,7 +484,7 @@ where
             &mut self.variables,
             &self.config,
             &mut self.history,
-            &mut self.last_non_incremental_search_match_index,
+            &mut self.search_memory.match_index,
         )
     }
 
@@ -768,13 +760,7 @@ where
         state.kill.kill_ring = self.kill_ring.clone();
         state.macro_state.last_keyboard_macro = self.last_keyboard_macro.clone();
         state.macro_state.keyboard_macro = self.keyboard_macro_recording.clone();
-        state.search.last_incremental_search = self.last_incremental_search.clone();
-        state.search.last_incremental_search_direction = self.last_incremental_search_direction;
-        state.search.last_non_incremental_search = self.last_non_incremental_search.clone();
-        state.search.last_non_incremental_search_direction =
-            self.last_non_incremental_search_direction;
-        state.search.last_non_incremental_search_match_index =
-            self.last_non_incremental_search_match_index;
+        state.search.memory = self.search_memory.clone();
         state.vi.last_char_search = self.last_char_search;
         state.vi.last_vi_change = self.last_vi_change.clone();
         state.vi.last_change_is_cancelled_operator = self.last_change_is_cancelled_operator;
@@ -785,13 +771,7 @@ where
         self.kill_ring = state.kill.kill_ring.clone();
         self.last_keyboard_macro = state.macro_state.last_keyboard_macro.clone();
         self.keyboard_macro_recording = state.macro_state.keyboard_macro.clone();
-        self.last_incremental_search = state.search.last_incremental_search.clone();
-        self.last_incremental_search_direction = state.search.last_incremental_search_direction;
-        self.last_non_incremental_search = state.search.last_non_incremental_search.clone();
-        self.last_non_incremental_search_direction =
-            state.search.last_non_incremental_search_direction;
-        self.last_non_incremental_search_match_index =
-            state.search.last_non_incremental_search_match_index;
+        self.search_memory = state.search.memory.clone();
         self.last_char_search = state.vi.last_char_search;
         self.last_vi_change = state.vi.last_vi_change.clone();
         self.last_change_is_cancelled_operator = state.vi.last_change_is_cancelled_operator;
@@ -1170,7 +1150,7 @@ where
             keymap: &mut self.keymap,
             variables: &mut self.variables,
             history: &mut self.history,
-            persistent_match_index: &mut self.last_non_incremental_search_match_index,
+            persistent_match_index: &mut self.search_memory.match_index,
             config: &mut self.config,
             redisplay: &mut self.redisplay_callback,
             diagnostics: &mut self.inputrc_diagnostics,
@@ -1190,8 +1170,8 @@ where
         if removed == 0 {
             return;
         }
-        self.last_non_incremental_search_match_index =
-            shifted_history_index(self.last_non_incremental_search_match_index, removed);
+        self.search_memory.match_index =
+            shifted_history_index(self.search_memory.match_index, removed);
         if let Some(state) = state {
             state.shift_history_indices(removed);
         }

@@ -218,9 +218,8 @@ where
             state.history_entry_index = search.origin.history_entry_index;
             state.undo = std::mem::take(&mut search.origin.undo);
         }
-        state.search.last_incremental_search =
-            (!search.query.is_empty()).then(|| std::mem::take(&mut search.query));
-        state.search.last_incremental_search_direction = Some(search.direction);
+        state.search.memory.incremental =
+            (!search.query.is_empty()).then(|| std::mem::take(&mut search.query).into());
         state.after_non_kill_command();
     }
 
@@ -918,9 +917,9 @@ where
         search.direction = direction;
         // An empty query recalls the previous completed incremental search.
         if search.query.is_empty()
-            && let Some(previous) = state.search.last_incremental_search.clone()
+            && let Some(previous) = &state.search.memory.incremental
         {
-            search.query = previous;
+            search.query.extend_from_slice(previous);
         }
         if switched && !stale_draft && (search.selection.is_draft() || has_live_match) {
             search.selection.survived_switch = true;
@@ -1022,11 +1021,12 @@ where
                 let query = if search.query.is_empty() {
                     state
                         .search
-                        .last_non_incremental_search
+                        .memory
+                        .non_incremental
                         .clone()
                         .unwrap_or_default()
                 } else {
-                    search.query
+                    search.query.into()
                 };
                 // GNU bells once on empty or failed execute (patch 0 Bash
                 // 5.3 PTY oracle: `:`, `/`, `?` with `zzz` or empty all
@@ -1068,9 +1068,9 @@ where
                     self.history.set_pos(search.original_history_pos);
                     self.ding()?;
                 }
-                state.search.last_non_incremental_search = Some(query);
-                state.search.last_non_incremental_search_direction = Some(search.direction);
-                state.search.last_non_incremental_search_match_index = found_index;
+                state.search.memory.non_incremental = Some(query);
+                state.search.memory.non_incremental_direction = search.direction;
+                state.search.memory.match_index = found_index;
                 state.after_non_kill_command();
                 return Ok(EditorOutcome::Continue);
             }

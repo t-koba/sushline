@@ -10,12 +10,17 @@ pub(crate) struct SearchState {
     pub(crate) history_navigation_needle: Option<Vec<u8>>,
     pub(crate) reverse_search: Option<ReverseSearchState>,
     pub(crate) non_incremental_search: Option<NonIncrementalSearchState>,
-    pub(crate) last_incremental_search: Option<Vec<u8>>,
-    pub(crate) last_incremental_search_direction: Option<SearchDirection>,
-    pub(crate) last_non_incremental_search: Option<Vec<u8>>,
-    pub(crate) last_non_incremental_search_direction: Option<SearchDirection>,
-    pub(crate) last_non_incremental_search_match_index: Option<usize>,
+    pub(crate) memory: SearchMemory,
     pub(crate) quoted_pending: bool,
+}
+
+/// Completed queries are immutable and shared across reads and snapshots.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SearchMemory {
+    pub(crate) incremental: Option<std::sync::Arc<[u8]>>,
+    pub(crate) non_incremental: Option<std::sync::Arc<[u8]>>,
+    pub(crate) non_incremental_direction: SearchDirection,
+    pub(crate) match_index: Option<usize>,
 }
 
 impl SearchState {

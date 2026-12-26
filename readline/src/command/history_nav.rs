@@ -384,7 +384,7 @@ where
                 } else {
                     SearchDirection::Backward
                 };
-                if let Some(query) = state.search.last_non_incremental_search.clone() {
+                if let Some(query) = state.search.memory.non_incremental.clone() {
                     let history_direction = match direction {
                         SearchDirection::Backward => HistoryDirection::Previous,
                         SearchDirection::Forward => HistoryDirection::Next,
@@ -397,7 +397,8 @@ where
                     let saved_pos = self.history.where_history().min(len);
                     let match_pos = state
                         .search
-                        .last_non_incremental_search_match_index
+                        .memory
+                        .match_index
                         .unwrap_or(saved_pos)
                         .min(len);
                     let stepped = match direction {
@@ -425,13 +426,12 @@ where
                         self.history.set_pos(saved_pos);
                     }
                     if let Some(found) = found {
-                        state.search.last_non_incremental_search_match_index =
-                            Some(found.entry_index);
+                        state.search.memory.match_index = Some(found.entry_index);
                         self.recall_history_entry(state, found.entry_index, found.line_bytes);
                     } else {
                         self.ding()?;
                     }
-                    state.search.last_non_incremental_search_direction = Some(direction);
+                    state.search.memory.non_incremental_direction = direction;
                 } else {
                     self.ding()?;
                 }

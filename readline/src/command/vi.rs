@@ -879,15 +879,12 @@ where
                 state.kill.last_yank = None;
             }
             "vi-search-again" => {
-                let Some(query) = state.search.last_non_incremental_search.clone() else {
+                let Some(query) = state.search.memory.non_incremental.clone() else {
                     self.ding()?;
                     state.after_non_kill_command();
                     return Ok(EditorOutcome::Continue);
                 };
-                let mut search_direction = state
-                    .search
-                    .last_non_incremental_search_direction
-                    .unwrap_or_default();
+                let mut search_direction = state.search.memory.non_incremental_direction;
                 if key == b"N" {
                     search_direction = match search_direction {
                         SearchDirection::Backward => SearchDirection::Forward,
@@ -901,7 +898,7 @@ where
                 let pos = self.history.where_history();
                 let found = vi_history_match(&self.history, &query, search_direction, pos);
                 if let Some((index, line)) = found {
-                    state.search.last_non_incremental_search_match_index = Some(index);
+                    state.search.memory.match_index = Some(index);
                     self.recall_history_entry(state, index, line);
                 } else {
                     self.ding()?;

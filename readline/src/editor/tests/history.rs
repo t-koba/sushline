@@ -806,16 +806,16 @@ fn history_size_trim_shifts_persistent_search_match_index() {
     history.reset_cursor();
     let terminal = MemoryTerminal::with_events(vec![]);
     let mut editor = Editor::new_without_inputrc(Config::default(), terminal, history);
-    editor.last_non_incremental_search_match_index = Some(3);
+    editor.search_memory.match_index = Some(3);
 
     editor.bind_api().apply_line("set history-size 3").unwrap();
-    assert_eq!(editor.last_non_incremental_search_match_index, Some(2));
+    assert_eq!(editor.search_memory.match_index, Some(2));
 
     editor.load_inputrc_str("set history-size 2").unwrap();
-    assert_eq!(editor.last_non_incremental_search_match_index, Some(1));
+    assert_eq!(editor.search_memory.match_index, Some(1));
 
     editor.load_inputrc_str("set history-size 0").unwrap();
-    assert_eq!(editor.last_non_incremental_search_match_index, None);
+    assert_eq!(editor.search_memory.match_index, None);
     assert!(editor.history.is_empty());
     assert_eq!(editor.history.event_base(), Some(5));
 }

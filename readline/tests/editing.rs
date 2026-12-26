@@ -1863,25 +1863,23 @@ fn keyboard_macros_replay_literal_input_and_query_exit_keys_once() {
 
 #[test]
 fn last_keyboard_macro_persists_across_reads_for_replay() {
-    // GNU retains the last recorded macro across prompts: recording `ab`
-    // (which stores `a` due to consecutive self-insert grouping) then
-    // replaying with C-x e yields `a`.
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x18, b'(']),
-        TerminalEvent::Bytes(b"ab".to_vec()),
-        TerminalEvent::Bytes(vec![0x18, b')']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    let first = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(first, ReadlineResult::Line(b"ab".to_vec()));
-
-    *line.terminal_mut() = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x18, b'e']),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let second = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(second, ReadlineResult::Line(b"a".to_vec()));
+    for (chunk, replay) in [(1, "abc"), (3, "a")] {
+        let mut events = vec![TerminalEvent::Bytes(b"\x18(".to_vec())];
+        events.extend(
+            b"abc"
+                .chunks(chunk)
+                .map(|bytes| TerminalEvent::Bytes(bytes.to_vec())),
+        );
+        events.push(TerminalEvent::Bytes(b"\x18)\r\x18e\r".to_vec()));
+        let terminal = MemoryTerminal::with_events(events);
+        let mut editor = Editor::new(isolated_config(), terminal, History::new());
+        for expected in ["abc", replay] {
+            assert_eq!(
+                editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+                ReadlineResult::Line(expected.as_bytes().to_vec())
+            );
+        }
+    }
 }
 
 #[test]

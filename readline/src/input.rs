@@ -225,6 +225,8 @@ where
         bytes: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<(EditorOutcome, Vec<u8>, bool), ReadlineError> {
+        // Only self-inserts already waiting in this batch are typeahead.
+        state.macro_state.last_recorded_self_insert = false;
         let mut rest = bytes;
         let mut drawn = false;
         while !rest.is_empty() {

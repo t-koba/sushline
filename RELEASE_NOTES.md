@@ -10,9 +10,8 @@
 
 ## Editing and completion
 
-- Keyboard macros now record and replay history searches and bracketed
-  pastes, including literal control characters. Inputrc macros
-  can also type a query and accept the match.
+- Keyboard macros retain separately typed letters, history searches and
+  bracketed pastes. Inputrc macros can also search and accept a match.
 - Ctrl-V now quotes a Ctrl-C input byte in history searches and the named
   command prompt. SIGINT still follows the configured interrupt policy.
 - Bracketed paste now preserves high bytes even with `convert-meta` on,

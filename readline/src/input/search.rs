@@ -569,10 +569,9 @@ where
             b"\r" | b"\n" => {
                 state.search.quoted_pending = false;
                 let keep_match = keep_search_match(&search, true);
-                let accepted = accept_search_line(state, &mut search, keep_match);
-                state.buffer = LineBuffer::from_bytes(accepted.clone());
+                accept_search_line(state, &mut search, keep_match);
                 self.finish_isearch(state, &mut search, keep_match);
-                EditorOutcome::Accepted(accepted)
+                EditorOutcome::Accepted
             }
             &[0x07] => {
                 state.search.quoted_pending = false;
@@ -812,8 +811,7 @@ where
                 // On stored entries an ordinary command, unlike a
                 // terminator, does not accept a retained failed query.
                 let keep_match = keep_search_match(&search, false);
-                let accepted = accept_search_line(state, &mut search, keep_match);
-                state.buffer = LineBuffer::from_bytes(accepted);
+                accept_search_line(state, &mut search, keep_match);
                 if let Some(line) = &search.selection.displayed_line {
                     let point = search
                         .selection
@@ -1135,18 +1133,14 @@ fn keep_search_match(search: &ReverseSearchState, keep_failed_query: bool) -> bo
         || (keep_failed_query && search.feedback.retain_failed_query_line)
 }
 
-fn accept_search_line(
-    state: &EditorState,
-    search: &mut ReverseSearchState,
-    keep_match: bool,
-) -> Vec<u8> {
+fn accept_search_line(state: &mut EditorState, search: &mut ReverseSearchState, keep_match: bool) {
     if keep_match {
         // A match on the buffer's own entry preserves its live edit, which
         // may be newer than the line stored in the search result. A failed
         // query extension likewise keeps the displayed line on accept;
         // Ctrl-G still restores the original line.
-        state.buffer.as_bytes().to_vec()
+        state.buffer.move_end();
     } else {
-        std::mem::take(&mut search.origin.line)
+        state.buffer = LineBuffer::from_bytes(std::mem::take(&mut search.origin.line));
     }
 }

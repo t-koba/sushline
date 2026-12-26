@@ -409,7 +409,7 @@ where
                 } else {
                     state.buffer.insert_comment(comment);
                 }
-                return Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()));
+                return Ok(EditorOutcome::Accepted);
             }
             "overwrite-mode" => {
                 if let Some(arg) = state.take_numeric_arg() {

@@ -231,11 +231,7 @@ where
         let mut drawn = false;
         while !rest.is_empty() {
             if state.auto_accept_ready() {
-                return Ok((
-                    EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()),
-                    rest.to_vec(),
-                    drawn,
-                ));
+                return Ok((EditorOutcome::Accepted, rest.to_vec(), drawn));
             }
             let (byte, tail) = rest.split_at(1);
             rest = tail;
@@ -323,7 +319,7 @@ where
             }
         }
         let outcome = if state.auto_accept_ready() {
-            EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+            EditorOutcome::Accepted
         } else {
             EditorOutcome::Continue
         };
@@ -394,7 +390,7 @@ where
             }
         }
         if matches!(outcome, EditorOutcome::Continue) && state.auto_accept_ready() {
-            outcome = EditorOutcome::Accepted(state.buffer.as_bytes().to_vec());
+            outcome = EditorOutcome::Accepted;
         }
         if (state.input.interrupted || !matches!(outcome, EditorOutcome::Continue))
             && !matches!(
@@ -1017,7 +1013,7 @@ where
                     self.handle_key_bytes(state, suffix, hooks)
                 }
             }
-            EditorOutcome::Accepted(_) | EditorOutcome::Eof => {
+            EditorOutcome::Accepted | EditorOutcome::Eof => {
                 state
                     .input
                     .key_dispatch_remainder

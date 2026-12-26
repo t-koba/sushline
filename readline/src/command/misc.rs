@@ -30,7 +30,7 @@ where
             }
             EditCommand::AcceptLine => {
                 state.accepted_by_newline = true;
-                Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
+                Ok(EditorOutcome::Accepted)
             }
             EditCommand::CallLastKbdMacro => {
                 if state.macro_state.keyboard_macro.is_some() {

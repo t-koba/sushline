@@ -455,7 +455,7 @@ where
                         .and_then(|index| self.history.get(index + 1))
                         .map(|entry| entry.line_bytes.clone()),
                 };
-                return Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()));
+                return Ok(EditorOutcome::Accepted);
             }
             _ => unreachable!("named command group mismatch"),
         }

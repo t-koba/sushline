@@ -841,11 +841,11 @@ where
             | EditorOutcome::MacroAborted => {
                 unreachable!("continue outcomes are handled in the read loop")
             }
-            EditorOutcome::Accepted(bytes) => {
+            EditorOutcome::Accepted => {
                 // Completion output is already below the edit line.
                 if state.completion.display.is_some() {
                     self.dismiss_pending_completion(state)?;
-                } else if bytes.is_empty()
+                } else if state.buffer.is_empty()
                     && state.accepted_by_newline
                     && self.flag(BoolVariable::EraseEmptyLine)
                 {
@@ -868,6 +868,7 @@ where
                     }
                     self.history.reset_cursor();
                 }
+                let bytes = std::mem::take(&mut state.buffer).into_bytes();
                 // Explicit History insertions allow empty entries; automatic
                 // editor history keeps its separate empty-line suppression.
                 if self.config.auto_add_history {
@@ -1396,8 +1397,8 @@ where
 pub(crate) enum EditorOutcome {
     /// Continue.
     Continue,
-    /// Accepted.
-    Accepted(Vec<u8>),
+    /// Finish with the live buffer after final redisplay.
+    Accepted,
     /// Eof.
     Eof,
     /// Inputrc macro nesting limit reached; unwinds active macro suffixes.

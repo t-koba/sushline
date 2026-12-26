@@ -933,7 +933,7 @@ where
                 }
                 if let Some(edited) = edited_line {
                     state.buffer = LineBuffer::from_bytes(edited);
-                    return Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()));
+                    return Ok(EditorOutcome::Accepted);
                 }
                 self.ding()?;
                 state.after_non_kill_command();

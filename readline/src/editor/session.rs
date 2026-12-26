@@ -1835,7 +1835,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 let outcome = if state.buffer.as_bytes().is_empty() {
                     EditorOutcome::Eof
                 } else {
-                    EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+                    EditorOutcome::Accepted
                 };
                 return self.finish_if_done(outcome);
             }
@@ -1879,7 +1879,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             return Ok(Poll::Ready(ReadlineResult::Interrupted));
         }
         if self.state.limit_reached()
-            && matches!(&outcome, EditorOutcome::Accepted(_))
+            && matches!(&outcome, EditorOutcome::Accepted)
             && (self.state.display.pending_text || self.state.input.changed_display)
         {
             editor.render(&mut self.state)?;
@@ -1908,7 +1908,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
     }
 
     fn accept_line(&mut self) -> Result<ReadlineResult, ReadlineError> {
-        let outcome = EditorOutcome::Accepted(self.state.buffer.as_bytes().to_vec());
+        let outcome = EditorOutcome::Accepted;
         let Poll::Ready(result) = self.finish_if_done(outcome)? else {
             unreachable!("an accepted outcome always finishes the read");
         };

@@ -392,7 +392,7 @@ where
             None => {}
         }
         Ok(Some(if state.auto_accept_ready() {
-            EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
+            EditorOutcome::Accepted
         } else {
             EditorOutcome::Continue
         }))
@@ -512,13 +512,13 @@ where
         if accept {
             // Accepted input skips the normal post-command redisplay.
             self.render(state)?;
-            Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
+            Ok(EditorOutcome::Accepted)
         } else if state.auto_accept_ready() {
             // A hook update to the per-read cutoff is checked after its queued
             // operations finish, including any suspended key or completion
             // continuation, so a lowered limit accepts here with the batch
             // tail left for the next read.
-            Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
+            Ok(EditorOutcome::Accepted)
         } else {
             Ok(EditorOutcome::Continue)
         }

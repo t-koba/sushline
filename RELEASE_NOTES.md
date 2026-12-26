@@ -16,6 +16,8 @@
   Inputrc macros can also search and accept a match.
 - New prompts reuse the kill ring, completed keyboard macro and vi repeat
   text without copying their contents.
+- Incremental history search locates the matching occurrence without
+  scanning the selected entry twice.
 - Ctrl-V now quotes a Ctrl-C input byte in history searches and the named
   command prompt. SIGINT still follows the configured interrupt policy.
 - Bracketed paste now preserves high bytes even with `convert-meta` on,

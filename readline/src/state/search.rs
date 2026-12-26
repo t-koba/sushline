@@ -223,7 +223,7 @@ pub(crate) fn update_reverse_search_match(
     // precedes fallback to an occurrence behind the initial point.
     let saved_draft = || {
         saved_draft_match(search, history, on_draft, ignore_case, locale_lowercase)
-            .map(|(line, offset)| (None, line, Some(offset)))
+            .map(|(line, offset)| (None, line, offset))
     };
     // An unsaved line is a virtual entry: backward sees it ahead of history
     // with the last occurrence at or before the point; forward sees its first
@@ -284,195 +284,151 @@ pub(crate) fn update_reverse_search_match(
         search.scan.failed_line = None;
         return true;
     }
-    let found: Option<SearchMatch> = match current {
-        Some(current) => Some(current),
-        None => match (search.direction, repeat, search.selection.history_index()) {
-            (SearchDirection::Backward, _, _)
-                if on_draft || (repeat && search.selection.is_draft()) =>
+    if let Some(offset) = current {
+        search.selection.last_offset = Some(offset);
+        search.scan.failed_line = None;
+        search.origin.edited_entry_at_start = false;
+        return true;
+    }
+    let scan = |bound, exempt| {
+        find_history_match(
+            history,
+            &search.query,
+            search.direction,
+            bound,
+            exempt,
+            ignore_case,
+            locale_lowercase,
+        )
+        .map(|(index, line, offset)| (Some(index), line, offset))
+    };
+    let found = match (search.direction, repeat, search.selection.history_index()) {
+        (SearchDirection::Backward, _, _)
+            if on_draft || (repeat && search.selection.is_draft()) =>
+        {
+            scan(history.len(), None)
+        }
+        (SearchDirection::Backward, true, Some(idx)) => scan(idx, None),
+        // Once on the draft, extending or shortening the query must
+        // not restart the scan on the recalled entry. Repeats have
+        // already tried the remaining occurrences above.
+        (SearchDirection::Forward, _, _) if on_draft => {
+            if repeat || stale_line.is_some() {
+                None
+            } else {
+                saved_draft()
+            }
+        }
+        (SearchDirection::Forward, true, Some(idx)) => {
+            scan(idx.saturating_add(1), None).or_else(saved_draft)
+        }
+        (SearchDirection::Backward, _, _) => {
+            let selected = search.selection.history_index();
+            // A failed edit leaves GNU's `sline` on the exhausted oldest
+            // line with `sline_index` clamped to 0. The next edit first
+            // checks the query at that line's offset 0; a hit there is
+            // found at the retained `last_found_line`, so the displayed
+            // and accepted line stays the retained match and no bell
+            // rings. Only when this check fails does GNU step below the
+            // retained index and eventually ding.
+            if !repeat
+                && !search.query.is_empty()
+                && let (Some(stale), Some(idx)) = (stale_line, selected)
+                && search_bytes_offset(stale, &search.query, ignore_case, locale_lowercase, false)
+                    == Some(0)
+                && let Some(line) = history.get(idx)
             {
-                // No earlier in-line occurrence remains; a bounded `None`
-                // steps from the newest history entry without leaving the
-                // history range.
-                search_history_backward(history, &search.query, None, ignore_case, locale_lowercase)
-                    .map(history_match)
+                // GNU finds the query on the stale line but then redisplays
+                // `lines[history_pos]`, the retained last-found line, and
+                // keeps that index. Restore the retained line and offset so
+                // accept and the retained-line Ctrl-Y bell still see a match.
+                search
+                    .selection
+                    .set_match(Some(idx), line.line_bytes.clone(), 0);
+                search.scan.failed_line = None;
+                return true;
             }
-            (SearchDirection::Backward, true, Some(idx)) => search_history_backward(
-                history,
-                &search.query,
-                Some(idx),
-                ignore_case,
-                locale_lowercase,
-            )
-            .map(history_match),
-            // Once on the draft, extending or shortening the query must
-            // not restart the scan on the recalled entry. Repeats have
-            // already tried the remaining occurrences above.
-            (SearchDirection::Forward, _, _) if on_draft => {
-                if repeat || stale_line.is_some() {
-                    None
-                } else {
-                    saved_draft()
-                }
-            }
-            (SearchDirection::Forward, true, Some(idx)) => search_history_forward(
-                history,
-                &search.query,
-                Some(idx),
-                ignore_case,
-                locale_lowercase,
-            )
-            .map(history_match)
-            .or_else(saved_draft),
-            (SearchDirection::Backward, _, _) => {
-                let selected = search.selection.history_index();
-                // A failed edit leaves GNU's `sline` on the exhausted oldest
-                // line with `sline_index` clamped to 0. The next edit first
-                // checks the query at that line's offset 0; a hit there is
-                // found at the retained `last_found_line`, so the displayed
-                // and accepted line stays the retained match and no bell
-                // rings. Only when this check fails does GNU step below the
-                // retained index and eventually ding.
-                if !repeat
-                    && !search.query.is_empty()
-                    && let (Some(stale), Some(idx)) = (stale_line, selected)
-                    && search_bytes_offset(
-                        stale,
-                        &search.query,
-                        ignore_case,
-                        locale_lowercase,
-                        false,
-                    ) == Some(0)
-                    && let Some(line) = history.get(idx)
-                {
-                    // GNU finds the query on the stale line but then redisplays
-                    // `lines[history_pos]`, the retained last-found line, and
-                    // keeps that index. Restore the retained line and offset so
-                    // accept and the retained-line Ctrl-Y bell still see a match.
-                    search
-                        .selection
-                        .set_match(Some(idx), line.line_bytes.clone(), 0);
-                    search.scan.failed_line = None;
-                    return true;
-                }
-                // An ordinary query edit continues from the displayed match
-                // instead of restarting at the cursor: after a repeat reached
-                // an older entry, a longer query must not jump to a newer one.
-                // Only a fresh search without a prior match uses the
-                // cursor-based bound; query edits, including deletion after
-                // a match, continue from the reached index.
-                let end = if edited_start {
-                    // No occurrence at or before the point in the displayed
-                    // entry: continue below it instead of re-finding a later
-                    // occurrence in the same entry.
-                    search.origin.history_pos.min(history.len())
-                } else {
-                    // After a failed edit GNU re-searches strictly below the
-                    // retained last-found index, not from the retained match
-                    // itself. The stale line's offset 0 was already checked
-                    // above; GNU never re-scans the retained entry at other
-                    // offsets, so the bound may drop to zero. `None`, not
-                    // `Some(0)`, is the full-range case in the search helper.
-                    let end = match selected {
-                        Some(idx) if stale_line.is_some() => idx,
-                        _ => selected
-                            .unwrap_or(search.origin.history_pos)
-                            .saturating_add(1),
-                    };
-                    end.min(history.len())
-                };
-                // GNU skips a short line only when moving to another entry.
-                // Exempt the entry the search actually starts on: a displayed
-                // match from a query edit, or a selected history entry. From
-                // the unsaved line the newest history entry is moved-to, so
-                // it stays subject to the skip.
-                let history_len = history.len();
-                let start_exempt = selected
-                    .or_else(|| {
-                        (search.origin.history_pos < history_len)
-                            .then_some(search.origin.history_pos)
-                    })
-                    .filter(|idx| *idx < history_len);
-                search_history_backward_with_start(
-                    history,
-                    &search.query,
-                    Some(end),
-                    ignore_case,
-                    locale_lowercase,
-                    start_exempt,
-                )
-                .map(history_match)
-            }
-            (SearchDirection::Forward, _, _) => {
-                let selected = search.selection.history_index();
-                let start = match selected {
-                    // After a failed forward extension GNU re-searches
-                    // strictly above the retained last-found index. Unlike a
-                    // backward scan, forward exhaustion leaves the stale line
-                    // at the newest entry, so its offset 0 is not the
-                    // synthetic index-0 line the backward branch re-probes.
-                    Some(idx) if stale_line.is_some() => idx.saturating_add(1).min(history.len()),
+            // An ordinary query edit continues from the displayed match
+            // instead of restarting at the cursor: after a repeat reached
+            // an older entry, a longer query must not jump to a newer one.
+            // Only a fresh search without a prior match uses the
+            // cursor-based bound; query edits, including deletion after
+            // a match, continue from the reached index.
+            let end = if edited_start {
+                // No occurrence at or before the point in the displayed
+                // entry: continue below it instead of re-finding a later
+                // occurrence in the same entry.
+                search.origin.history_pos.min(history.len())
+            } else {
+                // After a failed edit GNU re-searches strictly below the
+                // retained last-found index, not from the retained match
+                // itself. The stale line's offset 0 was already checked
+                // above; GNU never re-scans the retained entry at other
+                // offsets, so the bound may drop to zero.
+                let end = match selected {
+                    Some(idx) if stale_line.is_some() => idx,
                     _ => selected
                         .unwrap_or(search.origin.history_pos)
-                        .min(history.len()),
+                        .saturating_add(1),
                 };
-                let mut first = start;
-                // The start-point skip belongs to the entry the search began
-                // in; a query edit already resolved to a newer entry keeps
-                // that entry as its first candidate.
-                if !repeat && start == search.origin.history_pos {
-                    // Readline 8.3's first forward search ignores occurrences
-                    // behind the start point in the cursor entry. With none at
-                    // or after that point it takes the first newer matching
-                    // entry, falling back to the cursor entry only when no
-                    // newer entry matches. Repeats keep their current start.
-                    let point = search.origin.point.min(search.origin.line.len());
-                    if search.origin.line.get(point..).is_some_and(|line| {
-                        search_bytes_offset(
-                            line,
-                            &search.query,
-                            ignore_case,
-                            locale_lowercase,
-                            false,
-                        )
+                end.min(history.len())
+            };
+            // GNU skips a short line only when moving to another entry.
+            // Exempt the entry the search actually starts on: a displayed
+            // match from a query edit, or a selected history entry. From
+            // the unsaved line the newest history entry is moved-to, so
+            // it stays subject to the skip.
+            let history_len = history.len();
+            let start_exempt = selected
+                .or_else(|| {
+                    (search.origin.history_pos < history_len).then_some(search.origin.history_pos)
+                })
+                .filter(|idx| *idx < history_len);
+            scan(end, start_exempt)
+        }
+        (SearchDirection::Forward, _, _) => {
+            let selected = search.selection.history_index();
+            let start = match selected {
+                // After a failed forward extension GNU re-searches
+                // strictly above the retained last-found index. Unlike a
+                // backward scan, forward exhaustion leaves the stale line
+                // at the newest entry, so its offset 0 is not the
+                // synthetic index-0 line the backward branch re-probes.
+                Some(idx) if stale_line.is_some() => idx.saturating_add(1).min(history.len()),
+                _ => selected
+                    .unwrap_or(search.origin.history_pos)
+                    .min(history.len()),
+            };
+            let mut first = start;
+            // The start-point skip belongs to the entry the search began
+            // in; a query edit already resolved to a newer entry keeps
+            // that entry as its first candidate.
+            if !repeat && start == search.origin.history_pos {
+                // Readline 8.3's first forward search ignores occurrences
+                // behind the start point in the cursor entry. With none at
+                // or after that point it takes the first newer matching
+                // entry, falling back to the cursor entry only when no
+                // newer entry matches. Repeats keep their current start.
+                let point = search.origin.point.min(search.origin.line.len());
+                if search.origin.line.get(point..).is_some_and(|line| {
+                    search_bytes_offset(line, &search.query, ignore_case, locale_lowercase, false)
                         .is_none()
-                    }) {
-                        first = start.saturating_add(1);
-                    }
-                }
-                // GNU skips a short line only when moving to another entry:
-                // the starting/cursor entry stays reachable in both the
-                // point-skipped and fallback scans.
-                let scan = |from: usize| {
-                    search_history_forward_from_with_start(
-                        history,
-                        &search.query,
-                        from,
-                        ignore_case,
-                        locale_lowercase,
-                        Some(start),
-                    )
-                    .map(history_match)
-                };
-                let found = scan(first).or_else(saved_draft);
-                if found.is_none() && first != start {
-                    scan(start)
-                } else {
-                    found
+                }) {
+                    first = start.saturating_add(1);
                 }
             }
-        },
+            // GNU skips a short line only when moving to another entry:
+            // the starting/cursor entry stays reachable in both the
+            // point-skipped and fallback scans.
+            let found = scan(first, Some(start)).or_else(saved_draft);
+            if found.is_none() && first != start {
+                scan(start, Some(start))
+            } else {
+                found
+            }
+        }
     };
-    if let Some((idx, line, in_line)) = found {
-        let offset = in_line.unwrap_or_else(|| {
-            search_bytes_offset(
-                &line,
-                &search.query,
-                ignore_case,
-                locale_lowercase,
-                from_end,
-            )
-            .unwrap_or(0)
-        });
+    if let Some((idx, line, offset)) = found {
         // A repeat that stays inside a draft keeps a virtual location rather
         // than assigning an out-of-range history index.
         search.selection.set_match(idx, line, offset);
@@ -517,15 +473,6 @@ pub(crate) fn update_reverse_search_match(
     false
 }
 
-/// A matched line: its history index (None for the draft), the line, and the
-/// in-line offset when the match was found inside it rather than by scanning.
-type SearchMatch = (Option<usize>, Vec<u8>, Option<usize>);
-
-/// Wrap a history entry match as a selected line with no in-line offset yet.
-fn history_match((index, line): (usize, Vec<u8>)) -> SearchMatch {
-    (Some(index), line, None)
-}
-
 /// Match `query` in `line` anchored at `point`: backward takes the last
 /// occurrence at or before the point, forward the first at or after it.
 fn line_match_offset(
@@ -556,12 +503,12 @@ fn current_entry_match(
     repeat: bool,
     ignore_case: bool,
     locale_lowercase: Option<&LocaleLowercase>,
-) -> Option<SearchMatch> {
+) -> Option<usize> {
     if on_draft && search.scan.failed_line.is_some() {
         return None;
     }
-    let offset = if repeat && had_match {
-        repeated_match_offset(search, ignore_case, locale_lowercase)?
+    if repeat && had_match {
+        repeated_match_offset(search, ignore_case, locale_lowercase)
     } else if matches!(search.direction, SearchDirection::Backward) && on_draft {
         unsaved_initial_match_offset(
             search.selection.displayed_line.as_deref()?,
@@ -569,15 +516,10 @@ fn current_entry_match(
             search.selection.last_offset?,
             ignore_case,
             locale_lowercase,
-        )?
+        )
     } else {
-        return None;
-    };
-    Some((
-        search.selection.history_index(),
-        search.selection.displayed_line.clone()?,
-        Some(offset),
-    ))
+        None
+    }
 }
 
 /// The saved edit line when it is reachable after the stored entries. From a
@@ -835,104 +777,53 @@ fn indexed_entries(
     indexes.filter_map(|index| Some((index, history.get(index)?)))
 }
 
-/// Find the first entry in `entries` whose line matches `needle`, returning
-/// its index and line. An empty query matches nothing, and the entry the
-/// search starts on is exempt from the reachability skip.
-fn find_history_match<'a>(
-    mut entries: impl Iterator<Item = (usize, &'a HistoryEntry)>,
+/// Scan before `bound` backwards or from `bound` forwards. Select the
+/// occurrence in the same direction, without rescanning the matched line.
+fn find_history_match(
+    history: &impl HistoryBackend,
     needle: &[u8],
+    direction: SearchDirection,
+    bound: usize,
+    start_index: Option<usize>,
     ignore_case: bool,
     locale_lowercase: Option<&LocaleLowercase>,
-    start_index: Option<usize>,
-) -> Option<(usize, Vec<u8>)> {
+) -> Option<(usize, Vec<u8>, usize)> {
     if needle.is_empty() {
         return None;
     }
-    entries
-        .find(|(index, entry)| {
-            let line = &entry.line_bytes;
-            (Some(*index) == start_index
-                || incremental_history_line_reachable(line, needle, ignore_case, locale_lowercase))
-                && search_bytes_offset(line, needle, ignore_case, locale_lowercase, false).is_some()
-        })
-        .map(|(index, entry)| (index, entry.line_bytes.clone()))
+    let from_end = matches!(direction, SearchDirection::Backward);
+    let check = |(index, entry): (usize, &HistoryEntry)| {
+        let line = &entry.line_bytes;
+        if Some(index) != start_index
+            && !incremental_history_line_reachable(line, needle, ignore_case, locale_lowercase)
+        {
+            return None;
+        }
+        let offset = search_bytes_offset(line, needle, ignore_case, locale_lowercase, from_end)?;
+        Some((index, line.clone(), offset))
+    };
+    if from_end {
+        indexed_entries(history, 0..bound.min(history.len()))
+            .rev()
+            .find_map(check)
+    } else {
+        indexed_entries(history, bound..history.len()).find_map(check)
+    }
 }
 
-pub(crate) fn search_history_backward(
+/// Vi searches and repeats skip the cursor entry and are case-sensitive.
+pub(crate) fn vi_history_match(
     history: &impl HistoryBackend,
     needle: &[u8],
-    before: Option<usize>,
-    ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
+    direction: SearchDirection,
+    cursor: usize,
 ) -> Option<(usize, Vec<u8>)> {
-    search_history_backward_with_start(history, needle, before, ignore_case, locale_lowercase, None)
-}
-
-pub(crate) fn search_history_backward_with_start(
-    history: &impl HistoryBackend,
-    needle: &[u8],
-    before: Option<usize>,
-    ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-    start_index: Option<usize>,
-) -> Option<(usize, Vec<u8>)> {
-    let end = before.unwrap_or(history.len()).min(history.len());
-    find_history_match(
-        indexed_entries(history, 0..end).rev(),
-        needle,
-        ignore_case,
-        locale_lowercase,
-        start_index,
-    )
-}
-
-pub(crate) fn search_history_forward(
-    history: &impl HistoryBackend,
-    needle: &[u8],
-    after: Option<usize>,
-    ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> Option<(usize, Vec<u8>)> {
-    let start = after
-        .map(|idx| idx.saturating_add(1))
-        .unwrap_or(0)
-        .min(history.len());
-    search_history_forward_from(history, needle, start, ignore_case, locale_lowercase)
-}
-
-pub(crate) fn search_history_forward_from(
-    history: &impl HistoryBackend,
-    needle: &[u8],
-    start: usize,
-    ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> Option<(usize, Vec<u8>)> {
-    search_history_forward_from_with_start(
-        history,
-        needle,
-        start,
-        ignore_case,
-        locale_lowercase,
-        None,
-    )
-}
-
-pub(crate) fn search_history_forward_from_with_start(
-    history: &impl HistoryBackend,
-    needle: &[u8],
-    start: usize,
-    ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-    start_index: Option<usize>,
-) -> Option<(usize, Vec<u8>)> {
-    let start = start.min(history.len());
-    find_history_match(
-        indexed_entries(history, start..history.len()),
-        needle,
-        ignore_case,
-        locale_lowercase,
-        start_index,
-    )
+    let bound = match direction {
+        SearchDirection::Backward => cursor,
+        SearchDirection::Forward => cursor.saturating_add(1),
+    };
+    find_history_match(history, needle, direction, bound, None, false, None)
+        .map(|(index, line, _)| (index, line))
 }
 
 /// Match starts in `haystack`, last occurrence first. Each step searches a

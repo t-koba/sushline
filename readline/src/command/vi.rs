@@ -1004,17 +1004,7 @@ where
                 // it; a repeat with no further match rings the bell and keeps
                 // the line (patch 0 Bash 5.3 PTY oracle).
                 let pos = self.history.where_history();
-                // GNU vi `n`/`N` repeats are case-sensitive even when
-                // `search-ignore-case` is on (Bash 5.3 PTY oracle).
-                let ignore_case = false;
-                let found = match search_direction {
-                    SearchDirection::Backward => {
-                        search_history_backward(&self.history, &query, Some(pos), ignore_case, None)
-                    }
-                    SearchDirection::Forward => {
-                        search_history_forward(&self.history, &query, Some(pos), ignore_case, None)
-                    }
-                };
+                let found = vi_history_match(&self.history, &query, search_direction, pos);
                 if let Some((index, line)) = found {
                     state.search.last_non_incremental_search_match_index = Some(index);
                     self.history.set_pos(index);

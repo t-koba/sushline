@@ -971,13 +971,13 @@ where
         Ok(EditorOutcome::Continue)
     }
 
-    fn apply_search_match(&mut self, state: &mut EditorState, search: &ReverseSearchState) -> bool {
+    fn apply_search_match(&mut self, state: &mut EditorState, search: &ReverseSearchState) {
         if let Some(line) = &search.selection.displayed_line {
             if search.selection.is_draft()
                 && state.history_entry_index.is_none()
                 && state.buffer.as_bytes() == line
             {
-                return true;
+                return;
             }
             self.replace_from_history_at(state, search.selection.history_index(), line);
             if search.selection.is_draft() {
@@ -987,9 +987,6 @@ where
                     state.draft_undo.as_deref().cloned().unwrap_or_default()
                 };
             }
-            true
-        } else {
-            false
         }
     }
 
@@ -1037,42 +1034,15 @@ where
                     state.after_non_kill_command();
                     return Ok(EditorOutcome::Continue);
                 }
-                // GNU vi `/` and `?` searches remain case-sensitive even
-                // when `search-ignore-case` is on (Bash 5.3 PTY oracle).
-                let ignore_case = !search.vi && self.flag(BoolVariable::SearchIgnoreCase);
-                // Vi skips the history cursor like the incremental
-                // cursor-skip oracle: backward covers
-                // entries[..original_pos] and forward covers
-                // entries[original_pos + 1..], so a matching cursor finds
-                // its neighbor. Emacs stays inclusive via the shared
-                // history search in both directions.
                 let found = if search.vi {
-                    match search.direction {
-                        SearchDirection::Backward => {
-                            let end = search.original_history_pos.min(self.history.len());
-                            search_history_backward(
-                                &self.history,
-                                &query,
-                                Some(end),
-                                ignore_case,
-                                None,
-                            )
-                        }
-                        SearchDirection::Forward => {
-                            let start = search
-                                .original_history_pos
-                                .saturating_add(1)
-                                .min(self.history.len());
-                            search_history_forward_from(
-                                &self.history,
-                                &query,
-                                start,
-                                ignore_case,
-                                None,
-                            )
-                        }
-                    }
+                    vi_history_match(
+                        &self.history,
+                        &query,
+                        search.direction,
+                        search.original_history_pos,
+                    )
                 } else {
+                    let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
                     let direction = match search.direction {
                         SearchDirection::Backward => HistoryDirection::Previous,
                         SearchDirection::Forward => HistoryDirection::Next,

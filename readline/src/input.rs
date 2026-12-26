@@ -1034,10 +1034,10 @@ where
     pub(super) fn replay_vi_change(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        original_change: std::sync::Arc<Vec<u8>>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        let original_change = bytes.to_vec();
+        let bytes = original_change.as_slice();
         let omit_escape = Self::vi_change_replay_omits_escape(bytes);
         if omit_escape {
             state.vi.zero_width_redo_replays += 1;

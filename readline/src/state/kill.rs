@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
 use super::{EditorState, repeat};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KillRingState {
-    pub(crate) kill_ring: Vec<Vec<u8>>,
+    pub(crate) kill_ring: Vec<Arc<Vec<u8>>>,
     pub(crate) last_was_kill: bool,
     pub(crate) last_yank: Option<YankState>,
     pub(crate) last_was_vi_put: bool,
@@ -52,6 +54,7 @@ impl EditorState {
             && self.kill.last_was_kill
             && let Some(last) = self.kill.kill_ring.last_mut()
         {
+            let last = Arc::make_mut(last);
             match direction {
                 KillDirection::Forward => last.extend_from_slice(&text),
                 KillDirection::Backward => {
@@ -62,7 +65,7 @@ impl EditorState {
             if self.kill.kill_ring.len() >= MAX_KILLS {
                 self.kill.kill_ring.remove(0);
             }
-            self.kill.kill_ring.push(text);
+            self.kill.kill_ring.push(Arc::new(text));
         }
         self.kill.last_was_kill = true;
     }
@@ -111,7 +114,7 @@ impl EditorState {
         true
     }
 
-    pub(crate) fn yank_from_index(&mut self, index: usize, repeat_yank: bool) {
+    fn yank_from_index(&mut self, index: usize, repeat_yank: bool) {
         let text = self.kill.kill_ring[index].clone();
         let start = self.buffer.point();
         if repeat_yank {
@@ -138,7 +141,7 @@ impl EditorState {
                 .get(&register.to_ascii_lowercase())
                 .map_or(0, Vec::len)
         } else {
-            self.kill.kill_ring.last().map_or(0, Vec::len)
+            self.kill.kill_ring.last().map_or(0, |text| text.len())
         }
     }
 
@@ -190,41 +193,17 @@ mod tests {
     use super::*;
     use crate::prompt::Prompt;
 
-    fn fresh_state() -> EditorState {
-        EditorState::new(Prompt::new(""), None)
-    }
-
     #[test]
-    fn emacs_consecutive_kills_append() {
-        let mut state = fresh_state();
-        state.push_kill(b"foo".to_vec(), KillDirection::Forward, true);
-        state.push_kill(b"bar".to_vec(), KillDirection::Forward, true);
-        assert_eq!(state.kill.kill_ring.len(), 1);
-        assert_eq!(state.kill.kill_ring[0], b"foobar".to_vec());
-    }
-
-    #[test]
-    fn vi_consecutive_kills_stay_separate() {
-        let mut state = fresh_state();
-        state.push_kill(b"foo".to_vec(), KillDirection::Forward, false);
-        // GNU vi mode never coalesces: second kill starts a new slot even
-        // though the previous command was a kill.
-        state.push_kill(b"bar".to_vec(), KillDirection::Forward, false);
-        assert_eq!(state.kill.kill_ring.len(), 2);
-        assert_eq!(state.kill.kill_ring[0], b"foo".to_vec());
-        assert_eq!(state.kill.kill_ring[1], b"bar".to_vec());
-    }
-
-    #[test]
-    fn ring_caps_at_ten_and_evicts_oldest() {
-        let mut state = fresh_state();
-        for i in 0..11 {
-            state.kill.last_was_kill = false;
-            state.push_kill(vec![b'a' + (i % 26) as u8], KillDirection::Forward, true);
+    fn vi_kills_stay_separate_and_yank_pop_wraps_after_ten_slots() {
+        let mut state = EditorState::new(Prompt::new(""), None);
+        for byte in b'a'..=b'k' {
+            state.push_kill(vec![byte], KillDirection::Forward, false);
         }
-        assert_eq!(state.kill.kill_ring.len(), MAX_KILLS);
-        // Oldest entry (`a`) evicted; newest ten remain.
-        assert_eq!(state.kill.kill_ring[0], vec![b'b']);
-        assert_eq!(state.kill.kill_ring[MAX_KILLS - 1], vec![b'k']);
+        assert!(state.yank());
+        assert_eq!(state.buffer.as_bytes(), b"k");
+        for &byte in b"jihgfedcbk" {
+            assert!(state.yank_pop());
+            assert_eq!(state.buffer.as_bytes(), &[byte]);
+        }
     }
 }

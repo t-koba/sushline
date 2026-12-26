@@ -161,12 +161,12 @@ fn vi_put_redo(change: &[u8]) -> Option<(u8, i32)> {
 /// A saved vi insertion is replayed by stuffing its text at the current point
 /// and backing up over the last inserted character. A count typed before
 /// `i`/`I`/`a`/`A` does not multiply the insertion, so its saved repeat is one.
-struct ViInsertRedo {
+struct ViInsertRedo<'a> {
     command: u8,
-    text: Vec<u8>,
+    text: &'a [u8],
 }
 
-fn vi_insert_redo(change: &[u8]) -> Option<ViInsertRedo> {
+fn vi_insert_redo(change: &[u8]) -> Option<ViInsertRedo<'_>> {
     let digit_len = change
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
@@ -186,7 +186,7 @@ fn vi_insert_redo(change: &[u8]) -> Option<ViInsertRedo> {
     }
     Some(ViInsertRedo {
         command,
-        text: rest[1..end].to_vec(),
+        text: &rest[1..end],
     })
 }
 
@@ -823,11 +823,10 @@ where
                     return Ok(EditorOutcome::Continue);
                 }
                 if let Some(original) = state.vi.last_vi_change.clone() {
-                    let bytes = original.clone();
                     let explicit = state.take_numeric_arg().filter(|count| *count != 0);
                     let bytes = match explicit {
-                        Some(count) => EditorState::vi_change_with_count(&bytes, count),
-                        None => bytes,
+                        Some(count) => EditorState::vi_change_with_count(&original, count).into(),
+                        None => original.clone(),
                     };
                     if let Some((command, saved_count)) = vi_put_redo(&bytes) {
                         let yank_len = state.vi_put_yank_len();
@@ -872,7 +871,7 @@ where
                         }
                         let count = explicit.unwrap_or(1).max(1) as usize;
                         for _ in 0..count {
-                            state.buffer.insert_bytes(&insert.text);
+                            state.buffer.insert_bytes(insert.text);
                         }
                         if state.buffer.point() > 0 {
                             state.move_backward_unit(bytewise);
@@ -881,7 +880,7 @@ where
                         state.after_non_kill_command();
                         return Ok(EditorOutcome::Continue);
                     }
-                    return self.replay_vi_change(state, &bytes, hooks);
+                    return self.replay_vi_change(state, bytes, hooks);
                 }
                 state.after_non_kill_command();
             }

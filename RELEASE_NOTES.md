@@ -13,8 +13,9 @@
 - Keyboard macros retain separately typed letters, multibyte characters,
   quoted input, history searches and bracketed pastes. A standalone Esc still
   ends a search on replay without turning the next key into a Meta command.
-  Large recordings no longer get copied at every prompt. Inputrc macros
-  can also search and accept a match.
+  Inputrc macros can also search and accept a match.
+- New prompts reuse the kill ring, completed keyboard macro and vi repeat
+  text without copying their contents.
 - Ctrl-V now quotes a Ctrl-C input byte in history searches and the named
   command prompt. SIGINT still follows the configured interrupt policy.
 - Bracketed paste now preserves high bytes even with `convert-meta` on,

@@ -156,7 +156,7 @@ where
     /// Host-supplied starting column for the next read (one-shot, default 0).
     pub(crate) pending_initial_column: Option<usize>,
     pub(crate) history_expansion_state: HistoryExpansionState,
-    pub(crate) kill_ring: Vec<Vec<u8>>,
+    pub(crate) kill_ring: Vec<std::sync::Arc<Vec<u8>>>,
     pub(crate) last_keyboard_macro: Option<std::sync::Arc<MacroInput>>,
     pub(crate) keyboard_macro_recording: Option<MacroInput>,
     pub(crate) pending_macro_replay: MacroInput,
@@ -166,7 +166,7 @@ where
     pub(crate) last_non_incremental_search_direction: Option<SearchDirection>,
     pub(crate) last_non_incremental_search_match_index: Option<usize>,
     pub(crate) last_char_search: Option<(CharSearchMode, char)>,
-    pub(crate) last_vi_change: Option<Vec<u8>>,
+    pub(crate) last_vi_change: Option<std::sync::Arc<Vec<u8>>>,
     /// Readline-compatible completion globals retained across line reads.
     pub(crate) readline_completion: ReadlineCompletionMetadata,
     pub(crate) last_change_is_cancelled_operator: bool,

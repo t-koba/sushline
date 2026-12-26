@@ -145,7 +145,6 @@ enum HistoryQuoteMode {
 #[derive(Default)]
 struct HistoryModifierStatus {
     print_only: bool,
-    quote_mode: Option<HistoryQuoteMode>,
     // GNU keeps two independent per-event substitution flags: `g`/`a` is
     // consumed by one global substitution, while `G` stays set for every
     // later substitution in the same event. When both are set, the global
@@ -155,11 +154,6 @@ struct HistoryModifierStatus {
 }
 
 impl HistoryModifierStatus {
-    fn reset_substitutions(&mut self) {
-        self.global_substitution = false;
-        self.each_word_substitution = false;
-    }
-
     /// Quick substitution, `s` and `&` use the same match and output rules.
     fn substitute(
         &mut self,
@@ -196,31 +190,105 @@ impl HistoryModifierStatus {
         Ok(output)
     }
 
-    /// Apply the colon modifier chain at `next` to `event`, then the final
-    /// quote mode, advancing `next` past everything consumed.
+    /// Append one event and report whether the next byte starts a word.
+    /// Path modifiers only narrow the selected slice; only a substitution
+    /// needs a new source. A missing source denotes the `!#` output prefix.
     fn finish_event(
         &mut self,
-        mut event: Vec<u8>,
+        mut source: Option<Cow<'_, [u8]>>,
         next: &mut usize,
-        line: &[u8],
+        input: &[u8],
         state: &mut HistoryExpansionState,
         policy: &HistoryExpansionPolicy,
-    ) -> Result<Vec<u8>, HistoryExpansionError> {
-        while line.get(*next) == Some(&b':') {
-            *next += 1;
-            let (modified, next_after_modifier) = apply_history_modifier(
-                event,
-                line,
-                *next,
-                &mut state.last_substitution,
-                state.last_search.as_deref(),
-                policy,
-                self,
-            )?;
-            event = modified;
-            *next = next_after_modifier;
+        out: &mut Vec<u8>,
+    ) -> Result<bool, HistoryExpansionError> {
+        self.global_substitution = false;
+        self.each_word_substitution = false;
+        let mut quote = None;
+        let mut span = 0..source.as_deref().unwrap_or(out).len();
+        while input.get(*next) == Some(&b':') {
+            let mut idx = *next + 1;
+            // GNU accepts a `g`, `G` or `a` prefix before every modifier that acts
+            // on the selected text, including `s` and `&`. The prefix records a
+            // substitution mode; it has no other visible effect on non-substitution
+            // modifiers. Only `u` and unknown modifiers stay invalid.
+            if let (Some(prefix @ (b'g' | b'G' | b'a')), Some(next)) =
+                (input.get(idx).copied(), input.get(idx + 1).copied())
+                && matches!(
+                    next,
+                    b'h' | b't' | b'r' | b'e' | b'x' | b'q' | b'p' | b's' | b'&'
+                )
+            {
+                if prefix == b'G' {
+                    self.each_word_substitution = true;
+                } else {
+                    self.global_substitution = true;
+                }
+                idx += 1;
+            }
+            let Some(&kind) = input.get(idx) else {
+                *next = idx;
+                break;
+            };
+            *next = idx + 1;
+            let value = &source.as_deref().unwrap_or(out)[span.clone()];
+            match kind {
+                b'h' | b't' | b'r' | b'e' => {
+                    let separator = if matches!(kind, b'h' | b't') {
+                        b'/'
+                    } else {
+                        b'.'
+                    };
+                    if let Some(pos) = memchr::memrchr(separator, value) {
+                        match kind {
+                            b'h' | b'r' => span.end = span.start + pos,
+                            b't' => span.start += pos + 1,
+                            _ => span.start += pos,
+                        }
+                    }
+                }
+                b'q' => quote = Some(HistoryQuoteMode::Whole),
+                b'x' => quote = Some(HistoryQuoteMode::EachWord),
+                b'p' => self.print_only = true,
+                b's' | b'&' => {
+                    if kind == b's' {
+                        let (pair, end) = read_substitution(
+                            input,
+                            *next,
+                            state.last_substitution.as_ref(),
+                            state.last_search.as_deref(),
+                        );
+                        // Remember even a pair that fails to match, for `&` and empty-old.
+                        state.last_substitution = Some(pair);
+                        *next = end;
+                    }
+                    let pair = state
+                        .last_substitution
+                        .as_ref()
+                        .ok_or(HistoryExpansionError::SubstitutionFailed)?;
+                    let modified = self.substitute(value, pair, policy)?;
+                    span = 0..modified.len();
+                    source = Some(Cow::Owned(modified));
+                }
+                ch => {
+                    return Err(HistoryExpansionError::UnrecognizedHistoryModifier(
+                        String::from_utf8_lossy(&[ch]).into_owned(),
+                    ));
+                }
+            }
         }
-        Ok(apply_history_quote_mode(event, self.quote_mode.take()))
+        let start = out.len();
+        if let Some(mode) = quote {
+            let value = &source.as_deref().unwrap_or(out)[span];
+            out.extend_from_slice(&quote_history(value, mode));
+        } else if let Some(value) = source {
+            out.extend_from_slice(&value[span]);
+        } else {
+            out.extend_from_within(span);
+        }
+        Ok(out[start..]
+            .last()
+            .is_none_or(|byte| byte.is_ascii_whitespace() || policy.word_delimiters.contains(byte)))
     }
 }
 
@@ -367,11 +435,14 @@ pub fn expand_history_with_status_with_state(
         let substituted = modifier_status.substitute(&last.line_bytes, pair, policy)?;
         did_expand = true;
         let mut next = next_after_fields;
-        let event = modifier_status.finish_event(substituted, &mut next, line, state, policy)?;
-        at_word_start = event
-            .last()
-            .is_none_or(|byte| byte.is_ascii_whitespace() || policy.word_delimiters.contains(byte));
-        out.extend_from_slice(&event);
+        at_word_start = modifier_status.finish_event(
+            Some(Cow::Owned(substituted)),
+            &mut next,
+            line,
+            state,
+            policy,
+            &mut out,
+        )?;
         idx = next;
     }
     while idx < line.len() {
@@ -407,7 +478,7 @@ pub fn expand_history_with_status_with_state(
         // other events; without a suffix it re-emits the prefix unchanged.
         let (mut event, mut next, matched_word) = if line.get(idx + 1) == Some(&b'#') {
             state.word_specifier_consumed = false;
-            (Cow::Borrowed(out.as_slice()), idx + 2, None)
+            (None, idx + 2, None)
         } else {
             let Some(parsed_event) =
                 parse_history_event(line, idx + 1, history, histchars, policy, state, quote)?
@@ -417,15 +488,13 @@ pub fn expand_history_with_status_with_state(
                 continue;
             };
             (
-                parsed_event.line,
+                Some(parsed_event.line),
                 parsed_event.next_index,
                 parsed_event.matched_word,
             )
         };
         let word_specifier_consumed = state.word_specifier_consumed;
         did_expand = true;
-        modifier_status.quote_mode = None;
-        modifier_status.reset_substitutions();
         // An empty colon designator leaves the colon for the modifier chain.
         let (start, end) = if line.get(next) == Some(&b':') {
             (next + 1, word_designator_end(line, next + 1))
@@ -441,21 +510,17 @@ pub fn expand_history_with_status_with_state(
         };
         if start < end {
             let spec = &line[start..end];
-            event = Cow::Owned(if spec == b"%" {
+            event = Some(Cow::Owned(if spec == b"%" {
                 matched_word
                     .or_else(|| state.last_matched_word.clone())
                     .unwrap_or_default()
             } else {
-                select_history_words(&event, spec, policy)?
-            });
+                select_history_words(event.as_deref().unwrap_or(&out), spec, policy)?
+            }));
             next = end;
         }
-        let event =
-            modifier_status.finish_event(event.into_owned(), &mut next, line, state, policy)?;
-        at_word_start = event
-            .last()
-            .is_none_or(|byte| byte.is_ascii_whitespace() || policy.word_delimiters.contains(byte));
-        out.extend_from_slice(&event);
+        at_word_start =
+            modifier_status.finish_event(event, &mut next, line, state, policy, &mut out)?;
         idx = next;
     }
     let status = if modifier_status.print_only {
@@ -898,73 +963,6 @@ fn read_number_end(input: &[u8], mut idx: usize) -> usize {
     idx
 }
 
-fn apply_history_modifier(
-    line: Vec<u8>,
-    input: &[u8],
-    mut idx: usize,
-    last_substitution: &mut Option<HistorySubstitution>,
-    last_event_search: Option<&[u8]>,
-    policy: &HistoryExpansionPolicy,
-    status: &mut HistoryModifierStatus,
-) -> Result<(Vec<u8>, usize), HistoryExpansionError> {
-    // GNU accepts a `g`, `G` or `a` prefix before every modifier that acts
-    // on the selected text, including `s` and `&`. The prefix records a
-    // substitution mode; it has no other visible effect on non-substitution
-    // modifiers. Only `u` and unknown modifiers stay invalid.
-    if let (Some(prefix @ (b'g' | b'G' | b'a')), Some(next)) =
-        (input.get(idx).copied(), input.get(idx + 1).copied())
-        && matches!(
-            next,
-            b'h' | b't' | b'r' | b'e' | b'x' | b'q' | b'p' | b's' | b'&'
-        )
-    {
-        if prefix == b'G' {
-            status.each_word_substitution = true;
-        } else {
-            status.global_substitution = true;
-        }
-        idx += 1;
-    }
-    Ok(match input.get(idx).copied() {
-        Some(b'h') => (history_head(&line), idx + 1),
-        Some(b't') => (history_tail(&line), idx + 1),
-        Some(b'r') => (history_root(&line), idx + 1),
-        Some(b'e') => (history_extension(&line), idx + 1),
-        Some(b'q') => {
-            status.quote_mode = Some(HistoryQuoteMode::Whole);
-            (line, idx + 1)
-        }
-        Some(b'x') => {
-            status.quote_mode = Some(HistoryQuoteMode::EachWord);
-            (line, idx + 1)
-        }
-        Some(b'p') => {
-            status.print_only = true;
-            (line, idx + 1)
-        }
-        Some(kind @ (b's' | b'&')) => {
-            idx += 1;
-            if kind == b's' {
-                let (pair, next) =
-                    read_substitution(input, idx, last_substitution.as_ref(), last_event_search);
-                idx = next;
-                // Remember even a pair that fails to match, for `&` and empty-old.
-                *last_substitution = Some(pair);
-            }
-            let pair = last_substitution
-                .as_ref()
-                .ok_or(HistoryExpansionError::SubstitutionFailed)?;
-            (status.substitute(&line, pair, policy)?, idx)
-        }
-        Some(ch) => {
-            return Err(HistoryExpansionError::UnrecognizedHistoryModifier(
-                String::from_utf8_lossy(&[ch]).into_owned(),
-            ));
-        }
-        None => (line, idx),
-    })
-}
-
 fn read_substitution(
     input: &[u8],
     mut idx: usize,
@@ -1349,70 +1347,16 @@ fn backtick_group_end(line: &[u8], idx: usize) -> usize {
     cursor
 }
 
-fn quote_history_fields_preserving_separators(line: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(line.len());
-    let mut field_start = 0;
-    for (idx, byte) in line.iter().copied().enumerate() {
-        if matches!(byte, b' ' | b'\t' | b'\n') {
-            out.extend_from_slice(&quote_history_word(&line[field_start..idx]));
-            out.push(byte);
-            field_start = idx + 1;
-        }
-    }
-    out.extend_from_slice(&quote_history_word(&line[field_start..]));
-    out
-}
-
-fn history_head(value: &[u8]) -> Vec<u8> {
-    value
-        .iter()
-        .rposition(|byte| *byte == b'/')
-        .map(|idx| value[..idx].to_vec())
-        .unwrap_or_else(|| value.to_vec())
-}
-
-fn history_tail(value: &[u8]) -> Vec<u8> {
-    value
-        .iter()
-        .rposition(|byte| *byte == b'/')
-        .map(|idx| value[idx + 1..].to_vec())
-        .unwrap_or_else(|| value.to_vec())
-}
-
-fn history_root(value: &[u8]) -> Vec<u8> {
-    value
-        .iter()
-        .rposition(|byte| *byte == b'.')
-        .map(|idx| value[..idx].to_vec())
-        .unwrap_or_else(|| value.to_vec())
-}
-
-fn history_extension(value: &[u8]) -> Vec<u8> {
-    value
-        .iter()
-        .rposition(|byte| *byte == b'.')
-        .map(|idx| value[idx..].to_vec())
-        .unwrap_or_else(|| value.to_vec())
-}
-
-fn apply_history_quote_mode(line: Vec<u8>, mode: Option<HistoryQuoteMode>) -> Vec<u8> {
-    match mode {
-        Some(HistoryQuoteMode::Whole) => quote_history_word(&line),
-        Some(HistoryQuoteMode::EachWord) => quote_history_fields_preserving_separators(&line),
-        None => line,
-    }
-}
-
-fn quote_history_word(value: &[u8]) -> Vec<u8> {
-    if value.is_empty() {
-        return b"''".to_vec();
-    }
-    let mut out = Vec::from(&b"'"[..]);
-    for byte in value {
-        if *byte == b'\'' {
-            out.extend_from_slice(b"'\\''");
-        } else {
-            out.push(*byte);
+fn quote_history(value: &[u8], mode: HistoryQuoteMode) -> Vec<u8> {
+    let mut out = Vec::with_capacity(value.len() + 2);
+    out.push(b'\'');
+    for &byte in value {
+        match byte {
+            b'\'' => out.extend_from_slice(b"'\\''"),
+            b' ' | b'\t' | b'\n' if matches!(mode, HistoryQuoteMode::EachWord) => {
+                out.extend_from_slice(&[b'\'', byte, b'\'']);
+            }
+            _ => out.push(byte),
         }
     }
     out.push(b'\'');

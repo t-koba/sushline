@@ -100,6 +100,7 @@ Redisplay and horizontal scrolling use less temporary memory. Large pastes,
 counted edits, word motions, transpositions and bracket searches avoid repeated
 work. History expansion and argument extraction no longer build a table of
 all words to select a range. Numeric ranges stop at the requested endpoint.
+Chained path modifiers and field quoting avoid per-step and per-word copies.
 Ending a search no longer copies the saved undo stack,
 and new reads reuse previous queries without copying their text.
 Repeated case-insensitive history searches avoid redundant scans.

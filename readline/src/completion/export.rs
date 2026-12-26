@@ -37,27 +37,44 @@ where
             return Ok(());
         };
         // Readline computes the prefix from generation order, including duplicates.
+        // The second result reports whether that prefix ends inside a UTF-8
+        // scalar, the only case where trimming depends on candidate order.
         let export_prefix = |response: &crate::completion::CompletionResponse, utf8_locale| {
-            (response.candidates.len() > 1).then(|| {
-                exported_common_prefix_bytes(
+            if response.candidates.len() <= 1 {
+                return (None, false);
+            }
+            let raw = response_common_prefix_bytes(response).unwrap_or_default();
+            let splits_scalar =
+                response.options.filenames && utf8_locale && split_scalar(raw).is_some();
+            (
+                Some(exported_common_prefix_bytes(
                     &response.candidates,
-                    response_common_prefix_bytes(response)
-                        .unwrap_or_default()
-                        .to_vec(),
+                    raw.to_vec(),
                     response.options.filenames,
                     utf8_locale,
-                )
-            })
+                )),
+                splits_scalar,
+            )
         };
-        let mut prefix = export_prefix(&response, self.variables.utf8_locale());
+        let utf8_locale = self.variables.utf8_locale();
+        let (mut prefix, prefix_splits_scalar) = export_prefix(&response, utf8_locale);
         // Owned metadata moves with each row through sorting and
         // deduplication; compute the prefix before that reordering.
         order_completion_response(&mut response);
-        let before_prune: Vec<Vec<u8>> = response
-            .candidates
-            .iter()
-            .map(|candidate| candidate.replacement_bytes().to_vec())
-            .collect();
+        // Sorting and deduplication cannot change the exported prefix
+        // unless it splits a scalar (or deduplication leaves one row), so
+        // only then snapshot the spellings to tell a pruning change from
+        // the ordering a recomputation would see.
+        let order_sensitive = (prefix_splits_scalar
+            && export_prefix(&response, utf8_locale).0 != prefix)
+            || (response.candidates.len() <= 1 && prefix.is_some());
+        let before_prune = order_sensitive.then(|| {
+            response
+                .candidates
+                .iter()
+                .map(|candidate| candidate.replacement_bytes().to_vec())
+                .collect::<Vec<_>>()
+        });
         let ((), edited) = self.completion_hook(state, hooks, |hooks, editor| {
             hooks.prune_completion_candidates(&context, &mut response.candidates, editor)
         })?;
@@ -65,16 +82,18 @@ where
             return Ok(());
         }
         // Pruning changes the finalized set, so the exported prefix row must
-        // describe the pruned candidates, not the generation-order set.
-        if before_prune.iter().map(Vec::as_slice).ne(response
-            .candidates
-            .iter()
-            .map(CompletionCandidate::replacement_bytes))
+        // describe the pruned candidates, not the generation-order set. When
+        // ordering could not change the prefix, recomputing gives that row
+        // whether or not pruning changed the candidates, so no snapshot of
+        // every spelling is needed to decide.
+        if !order_sensitive
+            || before_prune.iter().map(Vec::as_slice).ne(response
+                .candidates
+                .iter()
+                .map(CompletionCandidate::replacement_bytes))
         {
-            prefix = export_prefix(&response, self.variables.utf8_locale());
+            prefix = export_prefix(&response, utf8_locale).0;
         }
-
-        drop(before_prune);
         let filename_options = FilenameOptions::from_variables(&self.variables);
         let visible_stats = self.variable_is_on("visible-stats");
         let filenames = response.options.filenames;
@@ -192,32 +211,33 @@ fn exported_common_prefix_bytes(
         return prefix;
     }
 
-    // An incomplete UTF-8 scalar spans at most three trailing bytes. Inspect
-    // only that tail so earlier malformed bytes don't hide a split scalar.
-    let tail_start = prefix.len().saturating_sub(3);
-    let Some(offset) = prefix[tail_start..]
-        .iter()
-        .rposition(|byte| byte & 0xc0 != 0x80)
-    else {
-        return prefix;
-    };
-    let start = tail_start + offset;
-    let width = prefix[start].leading_ones() as usize;
-    let scalar_at_split = |candidate: &CompletionCandidate| {
-        let bytes = candidate.replacement_bytes().get(start..start + width)?;
-        std::str::from_utf8(bytes).ok()?.chars().next()
-    };
-    // A malformed candidate breaks adjacency; two valid but equal scalars don't trim.
-    if width > prefix.len() - start
-        && width <= 4
-        && candidates.windows(2).any(|pair| {
+    if let Some((start, width)) = split_scalar(&prefix) {
+        let scalar_at_split = |candidate: &CompletionCandidate| {
+            let bytes = candidate.replacement_bytes().get(start..start + width)?;
+            std::str::from_utf8(bytes).ok()?.chars().next()
+        };
+        // A malformed candidate breaks adjacency; two valid but equal scalars don't trim.
+        if candidates.windows(2).any(|pair| {
             matches!((scalar_at_split(&pair[0]), scalar_at_split(&pair[1])),
                 (Some(a), Some(b)) if a != b)
-        })
-    {
-        prefix.truncate(start);
+        }) {
+            prefix.truncate(start);
+        }
     }
     prefix
+}
+
+/// The start and width of a UTF-8 scalar cut off by the end of `prefix`.
+/// An incomplete scalar spans at most three trailing bytes, so inspect only
+/// that tail; earlier malformed bytes do not hide a split scalar.
+fn split_scalar(prefix: &[u8]) -> Option<(usize, usize)> {
+    let tail_start = prefix.len().saturating_sub(3);
+    let offset = prefix[tail_start..]
+        .iter()
+        .rposition(|byte| byte & 0xc0 != 0x80)?;
+    let start = tail_start + offset;
+    let width = prefix[start].leading_ones() as usize;
+    (width > prefix.len() - start && width <= 4).then_some((start, width))
 }
 
 /// Detached/test-only row classification without a live read: there is no

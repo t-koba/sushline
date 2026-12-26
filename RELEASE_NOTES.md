@@ -16,7 +16,9 @@
 
 - Counted inserts, character deletions, word kills and Unix rubouts shift
   the rest of the draft just once, even with a large numeric argument.
-  Large vi puts also prepare undo without shifting the draft for each copy.
+  In vi mode, `3.` after `P` now inserts three intact copies, even for
+  multi-character text. Large puts also prepare undo without shifting the
+  draft for each copy.
   Shell word commands no longer copy the draft for each step or keep
   calling `shell_word_spans` when a motion or kill cannot advance.
 - Repeating Meta-. past a missing numbered argument preserves the rest of

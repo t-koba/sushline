@@ -751,20 +751,11 @@ where
             }
             "vi-put" => {
                 let bytewise = self.char_motion_is_bytewise();
-                let put = state.begin_vi_put_undo();
-                let yanked = if key == b"P" {
-                    state.vi_put(bytewise)
-                } else {
-                    state.move_forward_unit(bytewise);
-                    state.vi_put(bytewise)
-                };
-                if yanked {
+                let count = repeat_count(state.take_numeric_arg());
+                if state.vi_put(key != b"P", count, bytewise) {
                     let change = state.vi_key_sequence_for_change(key);
                     state.set_vi_redo(change);
-                    state.after_non_kill_command();
                     state.kill.last_was_vi_put = true;
-                    state.finish_vi_put_undo(put, key == b"p");
-                    return Ok(EditorOutcome::Continue);
                 } else {
                     // GNU leaves the previous redo command intact when the
                     // unnamed register is empty.
@@ -786,25 +777,13 @@ where
                         Some(count) => EditorState::vi_change_with_count(&original, count).into(),
                         None => original.clone(),
                     };
-                    if let Some((command, saved_count)) = vi_put_redo(&bytes) {
-                        let put = state.begin_vi_put_undo();
-                        let count = explicit.unwrap_or(saved_count).max(1) as usize;
-                        for _ in 0..count {
-                            let yanked = if command == b'P' {
-                                state.vi_put(bytewise)
-                            } else {
-                                state.move_forward_unit(bytewise);
-                                state.vi_put(bytewise)
-                            };
-                            if !yanked {
-                                break;
-                            }
+                    if let Some((command, count)) = vi_put_redo(&bytes) {
+                        if !state.vi_put(command == b'p', count.max(1) as u32, bytewise) {
+                            state.after_non_kill_command();
                         }
                         // GNU remembers a count typed for this put: a later
                         // plain dot repeats that count, not the older one.
                         state.set_vi_redo(bytes);
-                        state.after_non_kill_command();
-                        state.finish_vi_put_undo(put, command == b'p');
                         return Ok(EditorOutcome::Continue);
                     }
                     if let Some(insert) = vi_insert_redo(&bytes) {

@@ -243,17 +243,12 @@ impl EditorState {
         self.undo.vi_put_undo = None;
     }
 
-    pub(crate) fn begin_vi_put_undo(&mut self) -> (usize, Option<LineBuffer>) {
-        let yank_len = self.vi_put_yank_len();
-        self.record_undo();
-        (yank_len, (yank_len == 1).then(|| self.buffer.clone()))
-    }
-
     /// Lowercase puts and dot replays can extend the preceding one-byte
     /// group if neither the cursor nor the undo history has diverged.
-    pub(crate) fn finish_vi_put_undo(
+    pub(super) fn finish_vi_put_undo(
         &mut self,
-        (yank_len, mut before): (usize, Option<LineBuffer>),
+        yank_len: usize,
+        mut before: Option<LineBuffer>,
         append: bool,
     ) {
         let stack = &mut self.undo.undo_stack;
@@ -273,8 +268,6 @@ impl EditorState {
         }
 
         // GNU caps one-byte runs but gives each wider yank its own undo.
-        // Empty named registers may fall back to a kill-ring insertion;
-        // leave that entry intact when there is no known repeat unit.
         let size = if yank_len == 1 {
             MAX_INSERT_UNDO_BYTES
         } else {

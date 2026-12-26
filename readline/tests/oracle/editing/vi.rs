@@ -3169,6 +3169,7 @@ fn bash_and_sushline_vi_dot_replay_count() {
         ("insert_count_then_plain", "abc\x1biZ\x1b2..\r", "abZZZZc"),
         ("put_plain", "abc\x1b0xp2.\r", "baaac"),
         ("put_counted", "abc\x1b0x3p2.\r", "baaaaac"),
+        ("put_before_word", "abcd\x1b02xP3.iX\r", "aababaXbbcd"),
         ("put_before", "abc\x1b0xP2.\r", "aaabc"),
         ("put_count_then_plain_dot", "abc\x1b0xp2..\r", "baaaaac"),
         (

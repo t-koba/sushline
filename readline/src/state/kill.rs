@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{EditorState, repeat_count};
+use super::EditorState;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KillRingState {
@@ -80,7 +80,13 @@ impl EditorState {
             return false;
         };
         let start = self.buffer.point();
-        self.yank_from_index(index, false);
+        self.buffer.insert_bytes(&self.kill.kill_ring[index]);
+        self.kill.last_yank = Some(YankState {
+            start,
+            end: self.buffer.point(),
+            kill_index: index,
+        });
+        self.note_history_edit();
         // GNU's Emacs yank leaves the mark at the start of the inserted text,
         // so exchange-point-and-mark returns there. Vi put uses a separate
         // path and keeps its own point/mark behavior.
@@ -116,74 +122,38 @@ impl EditorState {
         true
     }
 
-    fn yank_from_index(&mut self, index: usize, repeat_yank: bool) {
-        let start = self.buffer.point();
-        let count = if repeat_yank {
-            repeat_count(self.take_numeric_arg())
-        } else {
-            1
-        };
-        self.buffer
-            .insert_repeated_bytes(&self.kill.kill_ring[index], count);
-        self.kill.last_yank = Some(YankState {
-            start,
-            end: self.buffer.point(),
-            kill_index: index,
-        });
-        self.note_history_edit();
-    }
-
-    /// Length of the text the next vi put will yank, used to decide whether
-    /// GNU keeps a put and its dot replay in one undo entry.
-    pub(crate) fn vi_put_yank_len(&self) -> usize {
-        if let Some(register) = self.vi.active_vi_register {
-            self.vi
-                .vi_registers
-                .get(&register.to_ascii_lowercase())
-                .map_or(0, Vec::len)
-        } else {
-            self.kill.kill_ring.last().map_or(0, |text| text.len())
+    /// Both a direct put and dot insert all copies at one position. In
+    /// particular, repeating P must not insert inside the preceding copy.
+    pub(crate) fn vi_put(&mut self, after: bool, count: u32, bytewise: bool) -> bool {
+        self.record_undo();
+        self.kill.last_was_kill = false;
+        self.kill.last_yank = None;
+        let point = self.buffer.point();
+        if after {
+            self.move_forward_unit(bytewise);
         }
-    }
-
-    /// GNU vi puts leave point on the last inserted character, like the
-    /// position after typing the inserted text in insert mode.
-    fn leave_point_on_put(&mut self, start: usize, bytewise: bool) {
+        let Some(text) = self
+            .vi
+            .active_vi_register
+            .take()
+            .and_then(|register| self.vi.vi_registers.get(&register.to_ascii_lowercase()))
+            .or_else(|| self.kill.kill_ring.last().map(Arc::as_ref))
+        else {
+            return false;
+        };
+        let yank_len = text.len();
+        let before = (yank_len == 1).then(|| {
+            let mut line = self.buffer.clone();
+            line.set_point(point);
+            line
+        });
+        let start = self.buffer.point();
+        self.buffer.insert_repeated_bytes(text, count);
         if self.buffer.point() > start {
             self.move_backward_unit(bytewise);
         }
-    }
-
-    pub(crate) fn vi_put(&mut self, bytewise: bool) -> bool {
-        self.kill.last_was_kill = false;
-        let start = self.buffer.point();
-        if let Some(register) = self.vi.active_vi_register.take()
-            && let Some(text) = self
-                .vi
-                .vi_registers
-                .get(&register.to_ascii_lowercase())
-                .cloned()
-        {
-            let count = repeat_count(self.take_numeric_arg());
-            self.buffer.insert_repeated_bytes(&text, count);
-            self.kill.last_yank = None;
-            self.leave_point_on_put(start, bytewise);
-            self.note_history_edit();
-            return true;
-        }
-        let yanked = self.put_from_kill_ring();
-        if yanked {
-            self.leave_point_on_put(start, bytewise);
-        }
-        yanked
-    }
-
-    fn put_from_kill_ring(&mut self) -> bool {
-        let Some(index) = self.kill.kill_ring.len().checked_sub(1) else {
-            self.kill.last_yank = None;
-            return false;
-        };
-        self.yank_from_index(index, true);
+        self.after_non_kill_command();
+        self.finish_vi_put_undo(yank_len, before, after);
         true
     }
 }

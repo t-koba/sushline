@@ -260,7 +260,7 @@ where
         }
         let policy = HistoryExpansionPolicy::default();
         let mut matches = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen: HashSet<u64> = HashSet::new();
         // Deduplicate by hash alone: a miss cannot be a duplicate (the hash
         // is deterministic), and a hit verifies against the accepted words,
         // so collisions stay exact while each accepted word is copied once.

@@ -70,9 +70,11 @@ pub(crate) fn order_completion_response(response: &mut CompletionResponse) {
         return;
     }
     let options = &response.options;
+    // Filename displays may include markers; sort the matched paths.
+    let by_replacement =
+        !options.nosort && (options.filenames || rows.iter().all(|row| row.display.is_none()));
     if !options.nosort {
-        // Filename displays may include markers; sort the matched paths.
-        let key: fn(&CompletionCandidate) -> &[u8] = if options.filenames {
+        let key: fn(&CompletionCandidate) -> &[u8] = if by_replacement {
             CompletionCandidate::replacement_bytes
         } else {
             completion_sort_key
@@ -100,11 +102,20 @@ pub(crate) fn order_completion_response(response: &mut CompletionResponse) {
     if options.preserve_duplicates {
         return;
     }
-    if options.filenames && !options.nosort {
+    if by_replacement {
         rows.dedup_by(|a, b| a.replacement_bytes() == b.replacement_bytes());
     } else {
+        // Display order can separate equal replacements. Borrow the keys
+        // before compacting so the first row wins without copying paths.
         let mut seen = HashSet::new();
-        rows.retain(|candidate| seen.insert(candidate.replacement_bytes().to_vec()));
+        let keep: Vec<_> = rows
+            .iter()
+            .map(|row| seen.insert(row.replacement_bytes()))
+            .collect();
+        if seen.len() != rows.len() {
+            let mut keep = keep.into_iter();
+            rows.retain(|_| keep.next().unwrap());
+        }
     }
 }
 

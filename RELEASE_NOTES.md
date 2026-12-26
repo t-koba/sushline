@@ -47,4 +47,5 @@
 Redisplay and horizontal scrolling use less temporary memory. Large pastes,
 counted edits, word motions, transpositions and bracket searches avoid repeated
 work. History search, expansion and argument extraction handle long commands
-more efficiently, as does completion with many matches or long shared prefixes.
+more efficiently. Completion uses less memory to remove duplicate matches
+and handles long shared prefixes faster.

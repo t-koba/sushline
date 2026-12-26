@@ -1290,6 +1290,13 @@ fn coordinated_truncate_orders_waiting_append_new_on_replacement() {
 
         let (truncate_locked, truncate_locked_wait) = sync_channel(0);
         let (truncate_resume, truncate_resume_wait) = sync_channel(0);
+        #[cfg(unix)]
+        let truncate_path = {
+            let link = path.with_extension("link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            link
+        };
+        #[cfg(not(unix))]
         let truncate_path = path.clone();
         let truncator = thread::spawn(move || {
             TRUNCATE_AFTER_LOCK.with(|slot| {
@@ -1315,6 +1322,17 @@ fn coordinated_truncate_orders_waiting_append_new_on_replacement() {
             .recv_timeout(PAUSE_TIMEOUT)
             .expect("append opens the pre-replacement file");
 
+        // Switching the link after lock acquisition must not redirect the
+        // rewrite (or the retained history bytes) to a different file.
+        #[cfg(unix)]
+        let other = {
+            let link = path.with_extension("link");
+            let other = path.with_extension("other");
+            fs::write(&other, b"unrelated\n").unwrap();
+            fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&other, link).unwrap();
+            other
+        };
         // Let truncate finish while the append still waits on the old inode.
         truncate_resume.send(()).unwrap();
         truncator.join().unwrap().unwrap();
@@ -1322,6 +1340,8 @@ fn coordinated_truncate_orders_waiting_append_new_on_replacement() {
         let (history, result) = appender.join().unwrap();
         result.unwrap();
 
+        #[cfg(unix)]
+        assert_eq!(fs::read(other).unwrap(), b"unrelated\n");
         assert_eq!(fs::read(&path).unwrap(), expected, "{case}");
         assert!(history.file_pending.is_empty(), "{case}");
     }

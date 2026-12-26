@@ -274,14 +274,15 @@ impl History {
     /// same file lock as [`Self::append_file_with_options`], serializing
     /// cooperating Sushline appends and truncations across threads and
     /// processes. Full writes and external writers that do not take that lock
-    /// do not participate.
+    /// do not participate. Truncation resolves a final symlink chain once;
+    /// redirecting the link after locking does not redirect the rewrite.
     pub fn truncate_file_with_options(
         path: impl AsRef<Path>,
         max_len: usize,
         options: HistoryWriteOptions,
     ) -> io::Result<()> {
         let path = path.as_ref();
-        let dest = effective_write_path(path, options.maximum_symlink_hops.get())?;
+        let (dest, via_symlink) = effective_write_path(path, options.maximum_symlink_hops.get())?;
         #[cfg(any(unix, windows))]
         let mut source = loop {
             if dest_is_non_regular(&dest) {
@@ -310,7 +311,7 @@ impl History {
             if source.metadata()?.len() == 0 {
                 return Ok(());
             }
-            return write_atomic(path, options, |_| Ok(()));
+            return replace_regular_file(&dest, via_symlink, options, |_| Ok(()));
         }
         let Some(needed_lf) = max_len.checked_add(1) else {
             return Ok(());
@@ -319,7 +320,7 @@ impl History {
             return Ok(());
         };
         source.seek(SeekFrom::Start(start))?;
-        write_atomic(path, options, |file| {
+        replace_regular_file(&dest, via_symlink, options, |file| {
             io::copy(&mut source, file).map(|_| ())
         })
     }
@@ -452,16 +453,23 @@ pub(super) fn write_atomic(
     options: HistoryWriteOptions,
     write_tmp: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
-    let dest = effective_write_path(path, options.maximum_symlink_hops.get())?;
+    let (dest, via_symlink) = effective_write_path(path, options.maximum_symlink_hops.get())?;
+    if dest_is_non_regular(&dest) {
+        return write_in_place(&dest, write_tmp);
+    }
+    replace_regular_file(&dest, via_symlink, options, write_tmp)
+}
+
+fn replace_regular_file(
+    dest: &Path,
+    _via_symlink: bool,
+    options: HistoryWriteOptions,
+    write_tmp: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     #[cfg(unix)]
-    let preserved_permissions = if options.preserve_symlink_target_mode {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_symlink() => match fs::metadata(&dest) {
-                Ok(target) if target.is_file() => Some(target.permissions()),
-                Ok(_) => None,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error),
-            },
+    let preserved_permissions = if options.preserve_symlink_target_mode && _via_symlink {
+        match fs::symlink_metadata(dest) {
+            Ok(target) if target.is_file() => Some(target.permissions()),
             Ok(_) => None,
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
@@ -469,10 +477,7 @@ pub(super) fn write_atomic(
     } else {
         None
     };
-    if dest_is_non_regular(&dest) {
-        return write_in_place(path, write_tmp);
-    }
-    let base = history_tmp_path(&dest);
+    let base = history_tmp_path(dest);
     for _ in 0..options.temporary_file_attempts.get() {
         let nonce = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         #[cfg(test)]
@@ -514,7 +519,7 @@ pub(super) fn write_atomic(
                 handle.set_permissions(mode)?;
                 close_file(handle)?;
             }
-            fs::rename(&tmp, &dest)
+            fs::rename(&tmp, dest)
         })();
         if result.is_err() {
             let _ = fs::remove_file(&tmp);
@@ -601,17 +606,19 @@ fn close_file_os(file: fs::File) -> io::Result<()> {
     Ok(())
 }
 
-fn effective_write_path(path: &Path, maximum_hops: usize) -> io::Result<PathBuf> {
+fn effective_write_path(path: &Path, maximum_hops: usize) -> io::Result<(PathBuf, bool)> {
     let mut current = path.to_path_buf();
     let mut hops = 0;
     loop {
         let metadata = match fs::symlink_metadata(&current) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(current),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok((current, hops != 0));
+            }
             Err(error) => return Err(error),
         };
         if !metadata.file_type().is_symlink() {
-            return Ok(current);
+            return Ok((current, hops != 0));
         }
         if hops == maximum_hops {
             return Err(io::Error::new(

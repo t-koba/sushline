@@ -48,6 +48,9 @@
 
 ## History and completion
 
+- Truncating history through a symlink keeps the original target path if
+  the link changes during truncation, protecting the new target from overwrite.
+
 - Failed `load_file` reads leave history intact. Reverting an edit after a
   joined range import no longer makes `append_new_to_file` duplicate a
   continuation. Unix appends respect the umask for new files and preserve

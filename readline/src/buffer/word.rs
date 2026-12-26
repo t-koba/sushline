@@ -1332,7 +1332,7 @@ impl LineBuffer {
             // A joiner follows the base before it when one exists; only a
             // leading joiner run takes its class from the character it joins.
             let mut back = idx;
-            while let Some((prev, previous)) = self.decoded_prev_char(back) {
+            while let Some((prev, previous)) = self.prev_char(back) {
                 if !is_vi_word_extension(previous) {
                     return Some(previous);
                 }
@@ -1348,7 +1348,7 @@ impl LineBuffer {
         }
         let mut at = idx;
         while is_vi_word_extension(ch) {
-            match self.decoded_prev_char(at) {
+            match self.prev_char(at) {
                 Some((prev, previous)) => {
                     at = prev;
                     ch = previous;

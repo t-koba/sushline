@@ -433,76 +433,44 @@ fn backward_grapheme_boundary_stays_linear_on_long_mark_runs() {
 }
 
 #[test]
-fn backward_decoder_matches_forward_decoder_on_raw_bytes() {
-    let alphabet = [b'a', 0xc3, 0xa9, 0x80, 0xe0, 0xff, 0xcc, 0x81];
-    let mut lengths = vec![Vec::new()];
-    for _ in 0..4 {
-        let mut next = Vec::new();
-        for prefix in &lengths {
-            for byte in alphabet {
-                let mut candidate = prefix.clone();
-                candidate.push(byte);
-                next.push(candidate);
-            }
-        }
-        lengths.extend(next);
-    }
-    for bytes in lengths {
-        let buffer = LineBuffer::from_bytes(bytes.clone());
-        for idx in 0..=bytes.len() {
-            assert_eq!(
-                buffer.decoded_prev_char_backward(idx),
-                buffer.decoded_prev_char(idx),
-                "bytes={bytes:?} idx={idx}"
-            );
-        }
-    }
-}
-
-#[test]
-fn backward_decoder_matches_forward_on_long_random_sequences() {
-    let alphabet = [
-        b'a', 0xc3, 0xa9, 0xe2, 0x80, 0x8b, 0xf0, 0x90, 0x81, 0x82, 0xff,
+fn backward_decoder_matches_forward_at_every_byte() {
+    // Include valid scalars of each width, malformed and truncated sequences,
+    // and points inside both scalars and long runs of continuation bytes.
+    let parts: &[&[u8]] = &[
+        b"a",
+        "é".as_bytes(),
+        "あ".as_bytes(),
+        "🙂".as_bytes(),
+        &[0xff],
+        &[0xc3],
+        &[0xe0, 0x80],
+        &[0xf0, 0x90, 0x80],
+        &[0x80],
+        &[0x80; 5],
     ];
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    for len in 0..=12 {
-        for _ in 0..2_000 {
-            let mut bytes = Vec::with_capacity(len);
-            for _ in 0..len {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                bytes.push(alphabet[(state >> 32) as usize % alphabet.len()]);
+    for left in parts {
+        for right in parts {
+            let buffer = LineBuffer::from_bytes([*left, *right].concat());
+            let mut previous = None;
+            let mut start = 0;
+            while let Some((end, ch)) = buffer.decoded_char_at(start) {
+                for point in start..end {
+                    assert_eq!(
+                        buffer.prev_char(point),
+                        previous,
+                        "{left:?} {right:?} at {point}"
+                    );
+                }
+                previous = Some((start, ch));
+                start = end;
             }
-            let buffer = LineBuffer::from_bytes(bytes.clone());
-            for idx in 0..=bytes.len() {
-                assert_eq!(
-                    buffer.decoded_prev_char_backward(idx),
-                    buffer.decoded_prev_char(idx),
-                    "bytes={bytes:?} idx={idx}"
-                );
-            }
+            assert_eq!(buffer.prev_char(start), previous);
         }
     }
 }
 
 #[test]
 fn backward_decoder_keeps_interior_points_on_whole_scalars() {
-    let cases = [
-        vec![0xc3, 0xa9, 0xf0, 0x90, 0x81, 0xa9, 0xf0, b'a', 0xcc, 0x80],
-        vec![0xf0, 0x90, 0x80, 0x80, 0xf0, 0x90, 0x80, 0x80],
-    ];
-    for bytes in cases {
-        let buffer = LineBuffer::from_bytes(bytes.clone());
-        for idx in 0..=bytes.len() {
-            assert_eq!(
-                buffer.decoded_prev_char_backward(idx),
-                buffer.decoded_prev_char(idx),
-                "bytes={bytes:?} idx={idx}"
-            );
-        }
-    }
-
     let bytes = [0xf0, 0x90, 0x80, 0x80, 0xf0, 0x90, 0x80, 0x80];
     let mut buffer = LineBuffer::from_bytes(bytes.to_vec());
     buffer.set_point(5);

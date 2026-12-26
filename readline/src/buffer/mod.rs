@@ -412,8 +412,7 @@ impl LineBuffer {
     }
 
     /// Previous decoded scalar, stepping backward over its UTF-8 bytes.
-    /// Unlike `decoded_prev_char`, this does not rescan the whole prefix.
-    fn decoded_prev_char_backward(&self, idx: usize) -> Option<(usize, char)> {
+    fn prev_char(&self, idx: usize) -> Option<(usize, char)> {
         let target = idx.min(self.bytes.len());
         if target == 0 {
             return None;
@@ -438,29 +437,12 @@ impl LineBuffer {
         if end > target {
             // The target lies inside a sequence; step back to the last
             // complete unit before its leader.
-            return self.decoded_prev_char_backward(leader);
+            return self.prev_char(leader);
         }
         // Raw bytes follow a complete unit: the previous unit is the last of
         // those bytes, not the earlier leader.
         let (raw_end, raw_ch) = self.decoded_char_at(target - 1)?;
         (raw_end == target).then_some((target - 1, raw_ch))
-    }
-
-    fn decoded_prev_char(&self, idx: usize) -> Option<(usize, char)> {
-        let target = idx.min(self.bytes.len());
-        let mut current = 0;
-        let mut previous = None;
-        while current < target {
-            let Some((next, ch)) = self.decoded_char_at(current) else {
-                break;
-            };
-            if next > target {
-                break;
-            }
-            previous = Some((current, ch));
-            current = next;
-        }
-        previous
     }
 
     fn decoded_char_indices(&self) -> Vec<(usize, char)> {
@@ -749,10 +731,6 @@ impl LineBuffer {
         self.decoded_char_at(idx).map(|(_, ch)| ch)
     }
 
-    fn prev_char(&self, idx: usize) -> Option<(usize, char)> {
-        self.decoded_prev_char(idx)
-    }
-
     fn next_char(&self, idx: usize) -> Option<(usize, char)> {
         let idx = self.next_char_boundary(idx);
         self.decoded_char_at(idx).map(|(_, ch)| (idx, ch))
@@ -814,7 +792,7 @@ impl LineBuffer {
         let mut total = 0_usize;
         let mut at_run_start = false;
         while total < Self::GRAPHEME_CHUNK_BYTES {
-            let Some((start, _)) = self.decoded_prev_char_backward(pos) else {
+            let Some((start, _)) = self.prev_char(pos) else {
                 at_run_start = true;
                 break;
             };
@@ -929,7 +907,7 @@ impl LineBuffer {
         }
         // Byte commands can leave point inside a scalar. Step from the last
         // complete decoded unit in that case.
-        let (previous, _) = self.decoded_prev_char_backward(idx)?;
+        let (previous, _) = self.prev_char(idx)?;
         match decode_unit_at(&self.bytes, previous) {
             Some((end, DecodedUnit::Char(ch))) if !ch.is_control() => {
                 Some(self.prev_non_control_grapheme_boundary(end))

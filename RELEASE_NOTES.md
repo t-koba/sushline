@@ -46,8 +46,10 @@
 - Start a non-incremental query with `^` to match line starts, including
   vi `/`, `?` and repeats. Ctrl-W removes a word, Ctrl-U clears the query,
   and Backspace removes a character or exits an empty query. Esc can end a
-  search without making the next key a Meta command. Ctrl-V quotes Ctrl-C
-  bytes in searches and named commands without changing SIGINT handling.
+  search without making the next key a Meta command. A Meta command that
+  ends a search no longer leaves partial UTF-8 input for the next search.
+  Ctrl-V quotes Ctrl-C bytes in searches and named commands without
+  changing SIGINT handling.
 - Move past the newest entry after `fetch-history` or non-incremental search
   to recover your draft and undo history. Negative `history-search-backward`
   skips unrelated drafts. Meta-. skips missing arguments on further repeats

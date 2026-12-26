@@ -1974,58 +1974,31 @@ fn invalid_utf8_search_prefix_preserves_query_editing_commands() {
 
 #[test]
 fn invalid_utf8_search_prefix_ends_on_configured_escape_terminator() {
-    // An empty prior query ends the search without adding the stale byte.
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
-    line.variables.use_utf8_io_defaults();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-
-    for chunk in [&b"\x12"[..], &b"\xc3"[..], &b"\x1b"[..]] {
-        let (outcome, remainder, _) = line
-            .dispatch_input_bytes(&mut state, chunk, &mut ())
-            .unwrap();
-        assert!(matches!(outcome, EditorOutcome::Continue));
-        assert!(remainder.is_empty());
+    // Standalone ESC and an ESC starting a Meta command both discard the
+    // incomplete query character without losing a successful match.
+    for (query, exit, expected) in [
+        (b"".as_slice(), b"\x1b".as_slice(), b"".as_slice()),
+        (b"a", b"\x1b", b"alphabet"),
+        (b"a", b"\x1bf", b"alphabet"),
+    ] {
+        let mut history = History::new();
+        history.push("alphabet");
+        history.reset_cursor();
+        let mut line = Editor::new(Config::default(), MemoryTerminal::default(), history);
+        line.variables.use_utf8_io_defaults();
+        let mut state = EditorState::new(Prompt::new("> "), None);
+        for chunk in [b"\x12".as_slice(), query, b"\xc3", exit] {
+            let (outcome, remainder, _) = line
+                .dispatch_input_bytes(&mut state, chunk, &mut ())
+                .unwrap();
+            assert!(matches!(outcome, EditorOutcome::Continue));
+            assert!(remainder.is_empty());
+        }
+        assert!(state.search.reverse_search.is_none());
+        assert_eq!(state.buffer.as_bytes(), expected);
+        assert!(state.input.pending_key_sequence().is_empty(), "{exit:?}");
+        assert_eq!(bell_count(&line), 0);
     }
-
-    assert!(state.search.reverse_search.is_none());
-    assert!(state.buffer.as_bytes().is_empty());
-    assert!(state.input.pending_char_bytes.is_empty());
-    assert_eq!(
-        bell_count(&line),
-        0,
-        "stale-byte ESC must not add a bell, got {:?}",
-        line.terminal.out
-    );
-    // A prior successful match is preserved without the stale byte.
-    let mut history = History::new();
-    history.push("alpha");
-    history.push("alphabet");
-    history.reset_cursor();
-    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), history);
-    line.variables.use_utf8_io_defaults();
-    let mut state = EditorState::new(Prompt::new("> "), None);
-
-    for chunk in [&b"\x12"[..], &b"a"[..], &b"\xc3"[..], &b"\x1b"[..]] {
-        let (outcome, remainder, _) = line
-            .dispatch_input_bytes(&mut state, chunk, &mut ())
-            .unwrap();
-        assert!(matches!(outcome, EditorOutcome::Continue));
-        assert!(remainder.is_empty());
-    }
-
-    assert!(state.search.reverse_search.is_none());
-    assert_eq!(
-        state.buffer.as_bytes(),
-        b"alphabet",
-        "ESC after a stale prefix must keep the matched line"
-    );
-    assert!(state.input.pending_char_bytes.is_empty());
-    assert_eq!(
-        bell_count(&line),
-        0,
-        "stale-byte ESC on a match must not add a bell, got {:?}",
-        line.terminal.out
-    );
 }
 
 /// Terminating a search must keep the occurrence the user selected, not the

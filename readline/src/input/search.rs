@@ -212,6 +212,12 @@ where
         search: &mut ReverseSearchState,
         commit_selection: bool,
     ) {
+        // A batched Meta key can finish the search before its UTF-8
+        // decoder sees ESC. The unfinished bytes belong to this query.
+        if !state.input.pending_char_bytes.is_empty() {
+            let prefix = std::mem::take(&mut state.input.pending_char_bytes);
+            state.record_macro_raw_keys(&prefix);
+        }
         if commit_selection {
             self.commit_isearch_cursor(state, search);
         } else {

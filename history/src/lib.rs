@@ -371,6 +371,7 @@ impl Default for HistoryAppendOptions {
 /// Policy for full history-file writes and truncation, not appends.
 ///
 /// Regular files are replaced using an exclusively created temporary file.
+/// Use a trusted directory: the final rename and cleanup operate on names.
 /// This provides atomic replacement, not fsync or crash-durability guarantees.
 /// Full writes replace the destination from the in-memory history rather than
 /// merging it, and do not take the lock used by Sushline append and truncation
@@ -402,7 +403,7 @@ pub struct HistoryWriteOptions {
     /// On Unix, preserve the existing regular target's permission mode when
     /// rewriting through a symlink (default: `false`). Direct paths and missing
     /// targets still use mode `0o600`, as do all rewrites with this option off.
-    /// Temporary files remain owner-only until writing and closing succeed;
+    /// Temporary files remain owner-only until the writer closes successfully;
     /// target metadata and permission-setting errors propagate.
     ///
     /// This opt-in matches only the pinned GNU Readline 8.3 `write_history`

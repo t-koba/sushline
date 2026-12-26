@@ -498,15 +498,21 @@ pub(super) fn write_atomic(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
             }
             let mut file = file;
             write_tmp(&mut file)?;
-            // Publish only after a successful close; no fsync is requested.
+            // Keep a handle only when restoring a mode after closing the writer.
+            // Never resolve the temporary name again to change permissions.
+            #[cfg(unix)]
+            let restore = preserved_permissions
+                .map(|mode| file.try_clone().map(|handle| (handle, mode)))
+                .transpose()?;
             close_file(file)?;
             #[cfg(unix)]
-            if let Some(permissions) = preserved_permissions {
-                fs::set_permissions(&tmp, permissions)?;
+            if let Some((handle, mode)) = restore {
+                handle.set_permissions(mode)?;
+                close_file(handle)?;
             }
             fs::rename(&tmp, &dest)
         })();

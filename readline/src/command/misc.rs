@@ -144,7 +144,7 @@ where
             }
             EditCommand::PrintLastKbdMacro => {
                 if let Some(macro_bytes) = &state.macro_state.last_keyboard_macro {
-                    let macro_bytes = macro_bytes.clone();
+                    let macro_bytes = macro_bytes.bytes.clone();
                     let (display, edited) =
                         self.completion_hook(state, hooks, |hooks, editor| {
                             hooks.display_keyboard_macro(&macro_bytes, editor)
@@ -185,7 +185,12 @@ where
                 if let Some(macro_bytes) = previous_macro {
                     // The replayed bytes belong to the new definition, so
                     // this dispatch keeps recording them like GNU Readline.
-                    let outcome = self.dispatch_macro_bytes(state, &macro_bytes, hooks)?;
+                    let outcome = self.dispatch_macro_bytes(
+                        state,
+                        &macro_bytes.bytes,
+                        &macro_bytes.ends,
+                        hooks,
+                    )?;
                     state.macro_state.last_recorded_self_insert = false;
                     Ok(outcome)
                 } else {

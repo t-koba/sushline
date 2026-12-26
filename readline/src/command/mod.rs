@@ -232,7 +232,7 @@ where
                 // expansion). Only keyboard-macro replay suppresses
                 // recording; inputrc depth only bypasses that coalescing.
                 state.macro_state.inputrc_macro_depth += 1;
-                let result = self.dispatch_macro_bytes(state, &text, hooks);
+                let result = self.dispatch_macro_bytes(state, &text, &[], hooks);
                 state.macro_state.inputrc_macro_depth -= 1;
                 if !state.macro_state.replaying_macro {
                     state.macro_state.last_recorded_self_insert = false;

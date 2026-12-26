@@ -1838,12 +1838,16 @@ fn operate_and_get_next_prefills_next_readline() {
 fn keyboard_macros_replay_literal_input_and_query_exit_keys_once() {
     for (body, expected) in [
         (b"\x12needle\n".as_slice(), "find !needle"),
+        (b"\x12needle\x1b", "find !needle"),
         (b"\x12needle\x06", "find n!eedle"),
         (b"\x1bpneedle\r", "find needle!"),
         (b"\x1b[200~hi\x01yo\r\x1b[201~", "hi\x01yo\n!"),
     ] {
-        let keys = [b"\x18(".as_slice(), body, b"!\x18)\r\x18e\r"].concat();
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+        let keys = [b"\x18(".as_slice(), body].concat();
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(keys),
+            TerminalEvent::Bytes(b"!\x18)\r\x18e\r".to_vec()),
+        ]);
         let mut history = History::new();
         history.push("find needle");
         history.push("other");

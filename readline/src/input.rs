@@ -367,55 +367,52 @@ where
         &mut self,
         state: &mut EditorState,
         bytes: &[u8],
+        mut ends: &[usize],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let mut rest = bytes;
-        while !rest.is_empty() {
-            if state.auto_accept_ready() {
-                self.pending_macro_replay
-                    .append(&mut state.input.key_dispatch_remainder);
-                self.pending_macro_replay.extend_from_slice(rest);
-                return Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()));
-            }
+        let mut outcome = EditorOutcome::Continue;
+        while !rest.is_empty() && !state.auto_accept_ready() {
             let (byte, tail) = rest.split_at(1);
             rest = tail;
-            let outcome = self.dispatch_stream_byte(state, byte, !rest.is_empty(), hooks)?;
-            let outcome = if matches!(outcome, EditorOutcome::Continue) && state.auto_accept_ready()
-            {
-                EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())
-            } else {
-                outcome
-            };
+            let boundary = ends.first() == Some(&(bytes.len() - rest.len()));
+            if boundary {
+                ends = &ends[1..];
+            }
+            outcome =
+                self.dispatch_stream_byte(state, byte, !boundary && !rest.is_empty(), hooks)?;
             if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
-                // An aborted/overflowed expansion discards its active suffix.
-                if !matches!(
-                    outcome,
-                    EditorOutcome::MacroAborted | EditorOutcome::MacroOverflow
-                ) {
-                    self.pending_macro_replay
-                        .append(&mut state.input.key_dispatch_remainder);
-                    self.pending_macro_replay.extend_from_slice(rest);
-                }
-                return Ok(outcome);
+                break;
             }
         }
-        if state.auto_accept_ready() {
-            Ok(EditorOutcome::Accepted(state.buffer.as_bytes().to_vec()))
-        } else {
-            Ok(EditorOutcome::Continue)
+        if matches!(outcome, EditorOutcome::Continue) && state.auto_accept_ready() {
+            outcome = EditorOutcome::Accepted(state.buffer.as_bytes().to_vec());
         }
+        if (state.input.interrupted || !matches!(outcome, EditorOutcome::Continue))
+            && !matches!(
+                outcome,
+                EditorOutcome::MacroAborted | EditorOutcome::MacroOverflow
+            )
+        {
+            self.pending_macro_replay
+                .bytes
+                .append(&mut state.input.key_dispatch_remainder);
+            self.pending_macro_replay
+                .append_suffix(rest, ends, bytes.len() - rest.len());
+        }
+        Ok(outcome)
     }
 
     /// Replay keyboard-macro bytes without recording them again.
     pub(super) fn replay_macro_bytes(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        input: &MacroInput,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let previous_replaying = state.macro_state.replaying_macro;
         state.macro_state.replaying_macro = true;
-        let result = self.dispatch_macro_bytes(state, bytes, hooks);
+        let result = self.dispatch_macro_bytes(state, &input.bytes, &input.ends, hooks);
         state.macro_state.replaying_macro = previous_replaying;
         result
     }

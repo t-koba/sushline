@@ -743,6 +743,12 @@ where
         // A key handed back to ordinary binding lookup is recorded there.
         // Only keys consumed by the search itself reach this point.
         state.record_macro_raw_keys(input.raw());
+        if input.raw() == b"\x1b"
+            && !state.macro_state.replaying_macro
+            && let Some(recording) = &mut state.macro_state.keyboard_macro
+        {
+            recording.ends.push(recording.bytes.len());
+        }
         Ok(outcome)
     }
 

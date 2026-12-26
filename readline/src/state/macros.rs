@@ -9,10 +9,27 @@ use super::EditorState;
 /// while the 18th entry fails.
 pub(crate) const MAX_INPUTRC_MACRO_DEPTH: usize = 17;
 
+/// Raw keys for display and replay, with batch boundaries that distinguish
+/// standalone search exits from Meta prefixes.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MacroInput {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) ends: Vec<usize>,
+}
+
+impl MacroInput {
+    pub(crate) fn append_suffix(&mut self, rest: &[u8], ends: &[usize], consumed: usize) {
+        let base = self.bytes.len();
+        self.ends
+            .extend(ends.iter().map(|end| base + (end - consumed)));
+        self.bytes.extend_from_slice(rest);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MacroState {
-    pub(crate) keyboard_macro: Option<Vec<u8>>,
-    pub(crate) last_keyboard_macro: Option<Vec<u8>>,
+    pub(crate) keyboard_macro: Option<MacroInput>,
+    pub(crate) last_keyboard_macro: Option<MacroInput>,
     pub(crate) replaying_macro: bool,
     pub(crate) last_recorded_self_insert: bool,
     pub(crate) inputrc_macro_depth: usize,
@@ -37,7 +54,7 @@ impl EditorState {
     /// The caller handles the active-recording case via
     /// [`Self::abort_keyboard_macro_definition`]; this helper only resets to
     /// a fresh (or appended) definition when not already recording.
-    pub(crate) fn start_keyboard_macro(&mut self, append_previous: bool) -> Option<Vec<u8>> {
+    pub(crate) fn start_keyboard_macro(&mut self, append_previous: bool) -> Option<MacroInput> {
         let previous_macro = append_previous
             .then(|| self.macro_state.last_keyboard_macro.clone())
             .flatten();
@@ -53,7 +70,8 @@ impl EditorState {
         {
             // The numeric prefix belongs to end-kbd-macro's argument, not
             // to the definition being recorded.
-            macro_bytes.truncate(start);
+            macro_bytes.bytes.truncate(start);
+            macro_bytes.ends.retain(|&end| end <= start);
         }
         if let Some(macro_bytes) = self.macro_state.keyboard_macro.take() {
             self.macro_state.last_keyboard_macro = Some(macro_bytes);
@@ -82,8 +100,11 @@ impl EditorState {
         ) && self.numeric_arg.is_none()
             && self.macro_state.numeric_arg_recording_start.is_none()
         {
-            self.macro_state.numeric_arg_recording_start =
-                self.macro_state.keyboard_macro.as_ref().map(Vec::len);
+            self.macro_state.numeric_arg_recording_start = self
+                .macro_state
+                .keyboard_macro
+                .as_ref()
+                .map(|m| m.bytes.len());
         }
 
         let is_self_insert = matches!(binding, KeyBinding::Command(EditCommand::SelfInsert));
@@ -99,7 +120,7 @@ impl EditorState {
             return;
         }
         if let Some(macro_bytes) = self.macro_state.keyboard_macro.as_mut() {
-            macro_bytes.extend_from_slice(key);
+            macro_bytes.bytes.extend_from_slice(key);
         }
         self.macro_state.last_recorded_self_insert = is_self_insert;
     }
@@ -108,7 +129,7 @@ impl EditorState {
         if !self.macro_state.replaying_macro
             && let Some(macro_bytes) = self.macro_state.keyboard_macro.as_mut()
         {
-            macro_bytes.extend_from_slice(bytes);
+            macro_bytes.bytes.extend_from_slice(bytes);
             self.macro_state.last_recorded_self_insert = false;
         }
     }
@@ -121,7 +142,7 @@ impl EditorState {
             return;
         }
         if let Some(macro_bytes) = self.macro_state.keyboard_macro.as_mut() {
-            macro_bytes.extend_from_slice(bytes);
+            macro_bytes.bytes.extend_from_slice(bytes);
         }
         self.macro_state.last_recorded_self_insert = true;
     }

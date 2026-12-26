@@ -56,7 +56,7 @@ pub struct SuspendedReadLine<'a, T: TerminalIo, H: HistoryBackend = History> {
     editing_mode: Option<String>,
     pending_input: Option<PendingInput>,
     pending_events: Option<VecDeque<PendingEvent>>,
-    pending_macro_replay: Option<Vec<u8>>,
+    pending_macro_replay: Option<crate::state::MacroInput>,
     pending_initial_line: Option<Vec<u8>>,
     history_cursor: Option<HistoryCursorState>,
 }
@@ -290,7 +290,7 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         if batches != 0 && read.deadline_due(&mut now) {
             for _ in 0..batches {
                 let editor = &mut *read.cleanup.editor;
-                if !editor.pending_macro_replay.is_empty() {
+                if !editor.pending_macro_replay.bytes.is_empty() {
                     break;
                 }
                 let (bytes, tail) = if editor.pending_input.stuffed_prefix != 0 {
@@ -1179,7 +1179,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
         let read = self.active.as_ref()?;
         let editor = &read.cleanup.editor;
         if read.pre_input_due
-            || !editor.pending_macro_replay.is_empty()
+            || !editor.pending_macro_replay.bytes.is_empty()
             || !editor.pending_input.bytes.is_empty()
             || !editor.pending_events.is_empty()
         {
@@ -1384,7 +1384,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
         active: &mut ActiveRead<'a, T, H>,
         pending_input: &mut Option<PendingInput>,
         pending_events: &mut Option<VecDeque<PendingEvent>>,
-        pending_macro_replay: &mut Option<Vec<u8>>,
+        pending_macro_replay: &mut Option<crate::state::MacroInput>,
         pending_initial_line: &mut Option<Vec<u8>>,
     ) {
         let editor = &mut *active.cleanup.editor;
@@ -1406,7 +1406,8 @@ impl<'a, T: TerminalIo, H: HistoryBackend> SuspendedReadLine<'a, T, H> {
             editor.pending_events = saved;
         }
         if let Some(mut saved) = pending_macro_replay.take() {
-            saved.extend(std::mem::take(&mut editor.pending_macro_replay));
+            let pending = &editor.pending_macro_replay;
+            saved.append_suffix(&pending.bytes, &pending.ends, 0);
             editor.pending_macro_replay = saved;
         }
         if let Some(saved) = pending_initial_line.take() {
@@ -1613,7 +1614,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
             return Ok(ControlFlow::Break(result));
         }
         let editor = &mut *self.cleanup.editor;
-        if !editor.pending_macro_replay.is_empty() {
+        if !editor.pending_macro_replay.bytes.is_empty() {
             let remaining = std::mem::take(&mut editor.pending_macro_replay);
             let outcome = editor.replay_macro_bytes(&mut self.state, &remaining, hooks)?;
             if let Poll::Ready(result) = self.finish_pending_outcome(outcome, now)? {

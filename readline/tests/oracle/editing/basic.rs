@@ -3972,6 +3972,7 @@ fn bash_readline_and_sushline_accept_same_vi_search_from_cursor() {
     let mut cases = Vec::new();
     for (keys, expected) in [
         (b"\x1b/alpha\r\r".as_slice(), "alpha two"),
+        (b"\x1b/^alpha\rn\r".as_slice(), "alpha one"),
         (b"\x1b?alpha\r\r".as_slice(), ""),
         (b"\x1bkk/alpha\r\r".as_slice(), "alpha one"),
         (b"\x1bkk?alpha\r\r".as_slice(), "alpha two"),

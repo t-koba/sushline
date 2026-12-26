@@ -64,7 +64,8 @@ export cases; they do not establish behavior for every filesystem or color map.
 ### History expansion and storage
 
 The editor supports history navigation, prefix and substring search, incremental and non-incremental search,
-and history expansion. Search preserves the saved draft and its undo state across navigation; the history API
+and history expansion. A leading `^` anchors non-incremental queries (including vi `/` and `?`)
+to the start of a line. Incremental search treats `^` literally. Search preserves the saved draft and its undo state across navigation; the history API
 also provides event and word designators, modifiers, quick substitution, and print-only expansion.
 `HistoryBackend` is a synchronous, byte-oriented embedding contract; persistence remains the host's
 responsibility when using a custom backend.

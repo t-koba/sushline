@@ -296,11 +296,11 @@ pub(crate) fn update_reverse_search_match(
             &search.query,
             search.direction,
             bound,
-            exempt,
+            HistoryQuery::Incremental(exempt),
             ignore_case,
             locale_lowercase,
         )
-        .map(|(index, line, offset)| (Some(index), line, offset))
+        .map(|found| (Some(found.entry_index), found.line_bytes, found.byte_offset))
     };
     let found = match (search.direction, repeat, search.selection.history_index()) {
         (SearchDirection::Backward, _, _)
@@ -763,30 +763,50 @@ fn indexed_entries(
     indexes.filter_map(|index| Some((index, history.get(index)?)))
 }
 
+enum HistoryQuery {
+    /// The starting entry is exempt from incremental reachability checks.
+    Incremental(Option<usize>),
+    NonIncremental,
+}
+
 /// Scan before `bound` backwards or from `bound` forwards. Select the
 /// occurrence in the same direction, without rescanning the matched line.
 fn find_history_match(
     history: &impl HistoryBackend,
-    needle: &[u8],
+    query: &[u8],
     direction: SearchDirection,
     bound: usize,
-    start_index: Option<usize>,
+    kind: HistoryQuery,
     ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> Option<(usize, Vec<u8>, usize)> {
+    locale: Option<&LocaleLowercase>,
+) -> Option<HistorySearchMatch> {
+    let prefix = match kind {
+        HistoryQuery::Incremental(_) => None,
+        HistoryQuery::NonIncremental => query.strip_prefix(b"^"),
+    };
+    let needle = prefix.unwrap_or(query);
     if needle.is_empty() {
         return None;
     }
     let from_end = matches!(direction, SearchDirection::Backward);
-    let check = |(index, entry): (usize, &HistoryEntry)| {
+    let check = |(entry_index, entry): (usize, &HistoryEntry)| {
         let line = &entry.line_bytes;
-        if Some(index) != start_index
-            && !incremental_history_line_reachable(line, needle, ignore_case, locale_lowercase)
+        if let HistoryQuery::Incremental(start_index) = kind
+            && Some(entry_index) != start_index
+            && !incremental_history_line_reachable(line, needle, ignore_case, locale)
         {
             return None;
         }
-        let offset = search_bytes_offset(line, needle, ignore_case, locale_lowercase, from_end)?;
-        Some((index, line.clone(), offset))
+        let byte_offset = if prefix.is_some() {
+            search_prefix_matches(line, needle, ignore_case, locale).then_some(0)?
+        } else {
+            search_bytes_offset(line, needle, ignore_case, locale, from_end)?
+        };
+        Some(HistorySearchMatch {
+            entry_index,
+            byte_offset,
+            line_bytes: line.clone(),
+        })
     };
     if from_end {
         indexed_entries(history, 0..bound.min(history.len()))
@@ -808,8 +828,16 @@ pub(crate) fn vi_history_match(
         SearchDirection::Backward => cursor,
         SearchDirection::Forward => cursor.saturating_add(1),
     };
-    find_history_match(history, needle, direction, bound, None, false, None)
-        .map(|(index, line, _)| (index, line))
+    find_history_match(
+        history,
+        needle,
+        direction,
+        bound,
+        HistoryQuery::NonIncremental,
+        false,
+        None,
+    )
+    .map(|found| (found.entry_index, found.line_bytes))
 }
 
 /// Walk overlapping occurrences backwards. A shorter prefix can become valid
@@ -932,36 +960,25 @@ pub(crate) fn history_search_with_locale(
     ignore_case: bool,
     locale_lowercase: Option<&LocaleLowercase>,
 ) -> Option<HistorySearchMatch> {
-    if !ignore_case || locale_lowercase.is_none() {
+    if !needle.starts_with(b"^") && (!ignore_case || locale_lowercase.is_none()) {
         return history.history_search_bytes_with_case(needle, direction, ignore_case);
     }
-    if needle.is_empty() || history.is_empty() {
-        return None;
-    }
-    let position = history.where_history().min(history.len());
-    let found = match direction {
-        HistoryDirection::Previous => {
-            let end = position.min(history.len().saturating_sub(1));
-            indexed_entries(history, 0..=end)
-                .rev()
-                .find_map(|(index, entry)| {
-                    search_bytes_offset(&entry.line_bytes, needle, true, locale_lowercase, true)
-                        .map(|offset| (index, offset, entry.line_bytes.clone()))
-                })
-        }
-        HistoryDirection::Next => {
-            indexed_entries(history, position..history.len()).find_map(|(index, entry)| {
-                search_bytes_offset(&entry.line_bytes, needle, true, locale_lowercase, false)
-                    .map(|byte_offset| (index, byte_offset, entry.line_bytes.clone()))
-            })
-        }
-    }?;
-    history.set_pos(found.0);
-    Some(HistorySearchMatch {
-        entry_index: found.0,
-        byte_offset: found.1,
-        line_bytes: found.2,
-    })
+    let position = history.where_history();
+    let (direction, bound) = match direction {
+        HistoryDirection::Previous => (SearchDirection::Backward, position.saturating_add(1)),
+        HistoryDirection::Next => (SearchDirection::Forward, position),
+    };
+    let found = find_history_match(
+        history,
+        needle,
+        direction,
+        bound,
+        HistoryQuery::NonIncremental,
+        ignore_case,
+        locale_lowercase,
+    )?;
+    history.set_pos(found.entry_index);
+    Some(found)
 }
 
 pub(crate) fn history_prefix_backward_with_locale(

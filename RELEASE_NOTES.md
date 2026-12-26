@@ -35,6 +35,8 @@
   joined range import no longer makes `append_new_to_file` duplicate a
   continuation. Unix appends respect the umask for new files and preserve
   existing permissions.
+- Start a non-incremental history search with `^` to match only the start
+  of a line, including in vi `/` and `?` searches and their repeats.
 - After `fetch-history` or a non-incremental search, moving past the newest
   entry restores your draft and its undo history.
 - With a negative count, `history-search-backward` now skips an unrelated

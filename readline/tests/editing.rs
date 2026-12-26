@@ -2035,6 +2035,8 @@ fn transpose_chars_uses_counted_target_and_endpoint_rules() {
     // MemoryTerminal cases complement the paired PTY fixtures by exercising
     // the editor's numeric target and cursor movement locally.
     let cases: &[(&str, &[u8], &[u8], &str)] = &[
+        ("abcd", b"\x01\x06", b"\x1b3\x0f\x1fX\r", "aXbcd"),
+        ("aaa", b"", b"\x0f\x1fX\r", "aaXa"),
         (
             "one two three four",
             b"\x01\x06\x06\x06",
@@ -2081,6 +2083,7 @@ fn transpose_chars_uses_counted_target_and_endpoint_rules() {
 #[test]
 fn transpose_words_uses_counted_targets_and_signed_arguments() {
     let cases: &[(&str, Option<usize>, &[u8], &str)] = &[
+        ("one one", None, b"\x0f\x1fX\r", "one oneX"),
         (
             "one two three four",
             Some(3),

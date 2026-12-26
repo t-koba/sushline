@@ -1,4 +1,4 @@
-use crate::buffer::LineBuffer;
+use crate::buffer::{LineBuffer, Transposition};
 use crate::hooks::{HookEditor, Hooks, validate_token_spans};
 
 pub(super) fn hook_token_spans(
@@ -30,23 +30,23 @@ pub(super) fn move_shell_word(
 }
 
 pub(super) fn transpose_shell_words_by_count(
-    buffer: &mut LineBuffer,
+    buffer: &LineBuffer,
     spans: Option<Vec<(usize, usize)>>,
     count: i32,
-) -> bool {
+) -> Option<Transposition> {
     if count != 1 {
         let spans = spans.unwrap_or_else(|| buffer.command_word_spans());
         return transpose_word_spans_by_count(buffer, &spans, count);
     }
     let Some(spans) = spans else {
-        return buffer.transpose_command_words();
+        return buffer.command_word_transposition();
     };
     // Swap the word before point with its successor, or the last two
     // when point is in or beyond the final word.
     let before = spans.partition_point(|&(start, _)| start < buffer.point());
     let right = before.min(spans.len().saturating_sub(1));
     if right == 0 {
-        return false;
+        return None;
     }
     let (left_start, left_end) = spans[right - 1];
     let (right_start, right_end) = spans[right];
@@ -54,10 +54,10 @@ pub(super) fn transpose_shell_words_by_count(
 }
 
 fn transpose_word_spans_by_count(
-    buffer: &mut LineBuffer,
+    buffer: &LineBuffer,
     spans: &[(usize, usize)],
     count: i32,
-) -> bool {
+) -> Option<Transposition> {
     let mut point = buffer.point();
     move_word_spans_by_count(&mut point, spans, count, true);
     let right_end = point;
@@ -68,9 +68,6 @@ fn transpose_word_spans_by_count(
     move_word_spans_by_count(&mut point, spans, 1, true);
     let left_end = point;
 
-    if left_start == right_start || right_start < left_end {
-        return false;
-    }
     buffer.transpose_word_ranges(left_start, left_end, right_start, right_end)
 }
 

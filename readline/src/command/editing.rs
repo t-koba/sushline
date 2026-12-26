@@ -231,13 +231,14 @@ where
             EditCommand::TransposeChars => {
                 let count = state.take_numeric_arg().unwrap_or(1);
                 if count != 0 {
-                    state.record_undo();
                     let transposed = if self.char_motion_is_bytewise() {
-                        state.buffer.transpose_bytes_by_count(count)
+                        state.buffer.byte_transposition(count)
                     } else {
-                        state.buffer.transpose_chars_by_count(count)
+                        state.buffer.character_transposition(count)
                     };
-                    if count > 0 && !transposed {
+                    if let Some(edit) = transposed {
+                        state.transpose(edit);
+                    } else if count > 0 {
                         self.ding()?;
                     }
                 }
@@ -245,7 +246,6 @@ where
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::TransposeWords => {
-                state.record_undo();
                 let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
                     return Ok(EditorOutcome::Continue);
                 };
@@ -256,8 +256,10 @@ where
                 let transposed =
                     state
                         .buffer
-                        .transpose_words_by_count(count, word_breaks.as_deref(), unicode);
-                if count != 0 && !transposed {
+                        .word_transposition(count, word_breaks.as_deref(), unicode);
+                if let Some(edit) = transposed {
+                    state.transpose(edit);
+                } else if count != 0 {
                     self.ding()?;
                 }
                 state.after_non_kill_command();
@@ -414,7 +416,6 @@ where
                 }
             }
             "shell-transpose-words" => {
-                state.record_undo();
                 let count = state.take_numeric_arg().unwrap_or(1);
                 if count != 0 {
                     let (spans, edited) =
@@ -422,7 +423,11 @@ where
                     if edited {
                         return Ok(EditorOutcome::Continue);
                     }
-                    shell_words::transpose_shell_words_by_count(&mut state.buffer, spans, count);
+                    if let Some(edit) =
+                        shell_words::transpose_shell_words_by_count(&state.buffer, spans, count)
+                    {
+                        state.transpose(edit);
+                    }
                 }
                 state.after_non_kill_command();
             }

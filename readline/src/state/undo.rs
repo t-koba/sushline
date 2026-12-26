@@ -259,6 +259,18 @@ impl EditorState {
         self.record_change(self.buffer.point(), deleted, Vec::new());
     }
 
+    pub(crate) fn transpose(&mut self, edit: crate::buffer::Transposition) {
+        self.commit_pending_undo();
+        let deleted = self.buffer.range_bytes(edit.start, edit.end);
+        edit.apply(&mut self.buffer);
+        self.undo.undo_stack.push(UndoRecord {
+            start: edit.start,
+            deleted,
+            inserted: self.buffer.range_bytes(edit.start, edit.end),
+            undo_point: Some(edit.undo_point),
+        });
+    }
+
     /// Keep the whole command span, including unchanged bytes: undo
     /// restores point at its end even for an already-capitalized word.
     pub(crate) fn replace_span(&mut self, span: std::ops::Range<usize>, inserted: Vec<u8>) {

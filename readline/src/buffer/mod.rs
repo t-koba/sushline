@@ -189,6 +189,38 @@ impl PartialEq for LineBuffer {
 
 impl Eq for LineBuffer {}
 
+/// Two non-overlapping units with an optional separator between them.
+pub(crate) struct Transposition {
+    pub(crate) start: usize,
+    left_end: usize,
+    right_start: usize,
+    pub(crate) end: usize,
+    pub(crate) undo_point: usize,
+}
+
+impl Transposition {
+    fn characters(start: usize, middle: usize, end: usize) -> Self {
+        Self {
+            start,
+            left_end: middle,
+            right_start: middle,
+            end,
+            undo_point: middle,
+        }
+    }
+
+    pub(crate) fn apply(&self, buffer: &mut LineBuffer) {
+        // Left, gap, right -> gap, left, right -> right, gap, left.
+        // Raw byte rotation can change UTF-8 decoding at either boundary.
+        buffer.invalidate_len_chars();
+        if self.left_end != self.right_start {
+            buffer.bytes[self.start..self.right_start].rotate_left(self.left_end - self.start);
+        }
+        buffer.bytes[self.start..self.end].rotate_left(self.right_start - self.start);
+        buffer.point = self.end;
+    }
+}
+
 impl LineBuffer {
     /// New.
     pub fn new() -> Self {
@@ -605,38 +637,25 @@ impl LineBuffer {
         true
     }
 
-    /// Apply counted character transposition at point.
-    pub(crate) fn transpose_chars_by_count(&mut self, count: i32) -> bool {
+    /// Plan counted character transposition at point.
+    pub(crate) fn character_transposition(&self, count: i32) -> Option<Transposition> {
         let at_end = self.point == self.bytes.len();
         if count == 0 || (count < 0 && !at_end) {
-            return false;
+            return None;
         }
         // Point may be inside a scalar or a cluster. Find the end of the
         // containing grapheme first, then step back over it and its neighbor.
         // At EOL the last two graphemes swap regardless of nonzero count.
         let mut right_end = self.next_grapheme_boundary(self.point);
-        let Some(left_end) = self.prev_grapheme_boundary_checked(right_end) else {
-            return false;
-        };
-        let Some(left_start) = self.prev_grapheme_boundary_checked(left_end) else {
-            return false;
-        };
+        let left_end = self.prev_grapheme_boundary_checked(right_end)?;
+        let left_start = self.prev_grapheme_boundary_checked(left_end)?;
         for _ in 1..count {
             let Some(next) = self.next_boundary(right_end) else {
                 break;
             };
             right_end = next;
         }
-        self.rotate_to_end(left_start, left_end, right_end);
-        true
-    }
-
-    /// Move start..middle past middle..end. Reordering raw bytes can
-    /// change UTF-8 decoding at either boundary.
-    fn rotate_to_end(&mut self, start: usize, middle: usize, end: usize) {
-        self.invalidate_len_chars();
-        self.bytes[start..end].rotate_left(middle - start);
-        self.point = end;
+        Some(Transposition::characters(left_start, left_end, right_end))
     }
 
     /// Transpose in byte-oriented mode. GNU takes the left unit one raw byte
@@ -644,16 +663,16 @@ impl LineBuffer {
     /// skips zero-width scalars, so combining marks do not satisfy the count
     /// while control scalars (wcwidth -1 in GNU) do.
     /// A point inside a scalar ends at that scalar's next byte boundary.
-    pub(crate) fn transpose_bytes_by_count(&mut self, count: i32) -> bool {
+    pub(crate) fn byte_transposition(&self, count: i32) -> Option<Transposition> {
         if count <= 0 || self.bytes.is_empty() {
-            return false;
+            return None;
         }
         let mut point = self.point;
         if point == self.bytes.len() {
             point -= 1;
         }
         if point == 0 {
-            return false;
+            return None;
         }
         let left_start = point - 1;
         let mut right_end = point;
@@ -667,8 +686,7 @@ impl LineBuffer {
             }
             right_end = next;
         }
-        self.rotate_to_end(left_start, point, right_end);
-        true
+        Some(Transposition::characters(left_start, point, right_end))
     }
 
     fn normalized_range(&self, start: usize, end: usize) -> (usize, usize) {

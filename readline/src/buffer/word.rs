@@ -1,4 +1,4 @@
-use super::{DecodedUnit, LineBuffer, decoded_unit_containing, decoded_units};
+use super::{DecodedUnit, LineBuffer, Transposition, decoded_unit_containing, decoded_units};
 
 /// GNU Readline's `whitespace` predicate for vi motions: raw space or tab.
 fn is_vi_whitespace(byte: u8) -> bool {
@@ -952,17 +952,21 @@ impl LineBuffer {
 
     /// Transpose words.
     pub fn transpose_words(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
-        self.transpose_words_by_count(1, break_chars, unicode)
+        let Some(edit) = self.word_transposition(1, break_chars, unicode) else {
+            return false;
+        };
+        edit.apply(self);
+        true
     }
 
-    pub(crate) fn transpose_words_by_count(
+    pub(crate) fn word_transposition(
         &mut self,
         count: i32,
         break_chars: Option<&str>,
         unicode: bool,
-    ) -> bool {
+    ) -> Option<Transposition> {
         if count == 0 {
-            return false;
+            return None;
         }
         let is_word = word_matcher(break_chars, unicode);
 
@@ -1012,42 +1016,48 @@ impl LineBuffer {
     }
 
     pub(crate) fn transpose_word_ranges(
-        &mut self,
+        &self,
         left_start: usize,
         left_end: usize,
         right_start: usize,
         right_end: usize,
-    ) -> bool {
+    ) -> Option<Transposition> {
         if left_start >= left_end
             || left_end > right_start
             || right_start >= right_end
             || right_end > self.bytes.len()
         {
-            return false;
+            return None;
         }
-        // Left, gap, right -> gap, left, right -> right, gap, left.
-        self.rotate_to_end(left_start, left_end, right_start);
-        self.rotate_to_end(left_start, right_start, right_end);
-        true
+        Some(Transposition {
+            start: left_start,
+            left_end,
+            right_start,
+            end: right_end,
+            undo_point: right_end,
+        })
     }
 
     /// Transpose command words.
     pub fn transpose_command_words(&mut self) -> bool {
-        let Some((left_start, left_end)) = self.previous_command_word_bounds(self.point) else {
+        let Some(edit) = self.command_word_transposition() else {
             return false;
         };
-        let (left_start, left_end, right_start, right_end) =
-            if let Some((right_start, right_end)) = self.next_command_word_bounds_from(left_end) {
-                (left_start, left_end, right_start, right_end)
-            } else {
-                let Some((previous_start, previous_end)) =
-                    self.previous_command_word_bounds(left_start)
-                else {
-                    return false;
-                };
-                (previous_start, previous_end, left_start, left_end)
-            };
-        self.transpose_word_ranges(left_start, left_end, right_start, right_end)
+        edit.apply(self);
+        true
+    }
+
+    pub(crate) fn command_word_transposition(&self) -> Option<Transposition> {
+        let (left_start, left_end) = self.previous_command_word_bounds(self.point)?;
+        let (left, right) = if let Some(next) = self.next_command_word_bounds_from(left_end) {
+            ((left_start, left_end), next)
+        } else {
+            (
+                self.previous_command_word_bounds(left_start)?,
+                (left_start, left_end),
+            )
+        };
+        self.transpose_word_ranges(left.0, left.1, right.0, right.1)
     }
 
     /// Toggle case at point, returning whether GNU would ring for it.

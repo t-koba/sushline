@@ -153,14 +153,14 @@ fn transpose_words_inside_word_uses_whole_word_boundaries() {
     for point in 1..=4 {
         let mut b = LineBuffer::from("alpha three");
         b.set_point(point);
-        assert!(!b.transpose_words_by_count(1, None, true));
+        assert!(!b.transpose_words(None, true));
         assert_eq!(b.as_string(), "alpha three");
         assert_eq!(b.point(), point);
     }
     for point in 7..=10 {
         let mut b = LineBuffer::from("alpha three");
         b.set_point(point);
-        assert!(b.transpose_words_by_count(1, None, true));
+        assert!(b.transpose_words(None, true));
         assert_eq!(b.as_string(), "three alpha");
         assert_eq!(b.point(), 11);
     }

@@ -15,6 +15,8 @@
 - `yank-pop` selects the text for subsequent yanks, even at the next prompt,
   until another kill. Undo once to remove the new yank and again to restore
   the previous one.
+- Undo keeps character and word transpositions separate from earlier edits,
+  even when the two characters or words are identical.
 - Undo after changing word case returns the cursor to the end of the word,
   even if some or all letters already had the requested case.
 - In Emacs overwrite mode, undo reverses the last key and restores the

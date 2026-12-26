@@ -108,8 +108,8 @@ impl ReadOptions {
 pub(crate) struct OverwriteStep {
     pub(crate) start: usize,
     pub(crate) replaced: Vec<u8>,
-    pub(crate) inserted: Vec<u8>,
-    pub(crate) control: bool,
+    inserted_len: usize,
+    units: usize,
 }
 
 /// Original state of a history entry whose edit was committed during traversal.
@@ -299,6 +299,11 @@ impl EditorState {
 
     /// Leave vi replace mode; a later backspace keeps its insert-mode behavior.
     pub(crate) fn end_vi_overwrite(&mut self) {
+        if self.overwrite_tracking
+            && let Some(change) = &mut self.vi.vi_insert_change
+        {
+            change.overwrite_units = self.overwrite_steps.iter().map(|step| step.units).sum();
+        }
         self.overwrite_tracking = false;
         self.overwrite_steps.clear();
         self.overwrite_mode = false;
@@ -315,8 +320,8 @@ impl EditorState {
             self.overwrite_steps.push(OverwriteStep {
                 start,
                 replaced,
-                inserted: inserted.to_vec(),
-                control: false,
+                inserted_len: inserted.len(),
+                units: 1,
             });
         }
     }
@@ -331,50 +336,30 @@ impl EditorState {
         if !self.overwrite_tracking || self.overwrite_steps.is_empty() {
             return;
         }
-        if let Some(last) = self.overwrite_steps.last_mut()
-            && last.control
-            && last.start + last.inserted.len() == start
+        let steps = &mut self.overwrite_steps;
+        if let Some(last) = steps.last_mut()
+            && last.units == 0
+            && last.start + last.inserted_len == start
         {
-            last.inserted.extend_from_slice(inserted);
+            last.inserted_len += inserted.len();
             return;
         }
-        let steps = std::mem::take(&mut self.overwrite_steps);
-        let mut merged = Vec::with_capacity(steps.len() + 1);
-        let mut iter = steps.into_iter();
-        if let Some(first) = iter.next() {
-            if let Some(second) = iter.next() {
-                if !first.control && !second.control {
-                    let mut replaced = first.replaced;
-                    replaced.extend(second.replaced);
-                    let mut bytes = first.inserted;
-                    bytes.extend(second.inserted);
-                    merged.push(OverwriteStep {
-                        start: first.start,
-                        replaced,
-                        inserted: bytes,
-                        control: false,
-                    });
-                } else {
-                    merged.push(first);
-                    merged.push(second);
-                }
-            } else {
-                let mut first = first;
-                first.inserted.extend_from_slice(inserted);
-                first.control = false;
-                merged.push(first);
-                self.overwrite_steps = merged;
-                return;
-            }
+        if steps.len() == 1 {
+            steps[0].inserted_len += inserted.len();
+            return;
         }
-        merged.extend(iter);
-        merged.push(OverwriteStep {
+        if steps[0].units != 0 && steps[1].units != 0 {
+            let second = steps.remove(1);
+            steps[0].replaced.extend(second.replaced);
+            steps[0].inserted_len += second.inserted_len;
+            steps[0].units += second.units;
+        }
+        steps.push(OverwriteStep {
             start,
             replaced: Vec::new(),
-            inserted: inserted.to_vec(),
-            control: true,
+            inserted_len: inserted.len(),
+            units: 0,
         });
-        self.overwrite_steps = merged;
     }
 
     /// Undo the last typed unit in vi replace mode.
@@ -382,11 +367,13 @@ impl EditorState {
         let Some(step) = self.overwrite_steps.pop() else {
             return false;
         };
-        self.buffer.replace_range_bytes(
-            step.start,
-            step.start + step.inserted.len(),
-            &step.replaced,
-        );
+        if let Some(change) = &mut self.vi.vi_insert_change {
+            change
+                .text
+                .truncate(change.text.len().saturating_sub(step.inserted_len));
+        }
+        self.buffer
+            .replace_range_bytes(step.start, step.start + step.inserted_len, &step.replaced);
         self.buffer.set_point(step.start);
         true
     }

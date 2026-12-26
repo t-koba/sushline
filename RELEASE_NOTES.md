@@ -12,7 +12,8 @@
 - Bracketed paste inserts once, even with a numeric prefix or in overwrite
   mode. The next typed character still overwrites as usual. Vi `.` repeats
   pasted or quoted text literally, so a newline in a change cannot accept
-  the line during replay.
+  the line during replay. Repeating `R` replaces the recorded number of
+  characters, not the number of bytes in the replacement text.
 - Accepting a line now returns the edit buffer directly, avoiding an extra
   copy even for large pastes. Reading multiple queued lines no longer
   copies all remaining input after each line.

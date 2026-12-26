@@ -81,20 +81,34 @@ fn vi_invalid_motion_cancels_pending_operator() {
 }
 
 #[test]
-fn vi_overstrike_enters_replace_insert_mode() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(b"\x1b".to_vec()),
-        TerminalEvent::Bytes(b"0".to_vec()),
-        TerminalEvent::Bytes(b"R".to_vec()),
-        TerminalEvent::Bytes(b"X".to_vec()),
-        TerminalEvent::Bytes(b"\x1b".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("set editing-mode vi").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line("Xbc".as_bytes().to_vec()));
+fn vi_overstrike_repeats_replacements_but_inserts_literal_text() {
+    for (bytewise, input, expected) in [
+        (false, "é", "éécdef"),
+        (false, "XY\x7f", "XXcdef"),
+        (true, "X", "XXcdef"),
+        (false, "\x16Z", "ZZabcdef"),
+        (false, "X\x1b[200~YZ\x1b[201~", "XYZXYZcdef"),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(b"abcdef\x1b0R".to_vec()),
+            TerminalEvent::Bytes(input.as_bytes().to_vec()),
+            TerminalEvent::Bytes(b"\x1b".to_vec()),
+            TerminalEvent::Bytes(b"l.\r".to_vec()),
+        ])
+        .with_utf8_byte_io();
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("set editing-mode vi\nset convert-meta off")
+            .unwrap();
+        if bytewise {
+            line.load_inputrc_str("set byte-oriented on").unwrap();
+        }
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "{input:?}"
+        );
+    }
 }
 
 #[test]

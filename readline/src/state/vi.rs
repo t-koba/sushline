@@ -9,6 +9,8 @@ pub(crate) struct ViChange {
     pub(crate) keys: Vec<u8>,
     pub(crate) text: Vec<u8>,
     pub(crate) exit: Vec<u8>,
+    /// Printable replace steps, excluding quoted insertions and paste.
+    pub(crate) overwrite_units: usize,
 }
 
 impl From<Vec<u8>> for ViChange {

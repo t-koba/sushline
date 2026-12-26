@@ -603,6 +603,7 @@ where
         if !pending.is_empty() {
             self.begin_literal_insert(state, pending.len() == 1, false);
             state.record_vi_insert_bytes(&pending);
+            state.record_inserted_overwrite_bytes(start, &pending);
             if state.buffer.is_empty() {
                 state.buffer = LineBuffer::from_bytes(pending);
             } else {
@@ -1072,7 +1073,23 @@ where
             if !original_change.text.is_empty()
                 && self.keymap.current_builtin() == KeyMapName::ViInsert
             {
-                self.insert_literal_with_count(state, &original_change.text, 1);
+                // R can mix replacement and insertion. Replace the recorded
+                // span once; the byte length of the text says nothing about it.
+                let start = state.buffer.point();
+                let units = original_change.overwrite_units;
+                self.begin_literal_insert(state, original_change.text.len() == 1, units != 0);
+                let bytewise = self.char_motion_is_bytewise();
+                for _ in 0..units {
+                    if !state.move_forward_unit(bytewise) {
+                        break;
+                    }
+                }
+                state.buffer.replace_range_bytes(
+                    start,
+                    state.buffer.point(),
+                    &original_change.text,
+                );
+                state.after_self_insert();
             }
             if omit_escape {
                 state.finish_vi_insert_change(&[]);

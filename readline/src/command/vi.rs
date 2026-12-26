@@ -256,7 +256,7 @@ where
                                 state.set_initial_insert_vi_redo(ViChange {
                                     keys: vec![b'i'],
                                     text: initial,
-                                    exit: vec![0x1b],
+                                    ..ViChange::default()
                                 });
                             } else if !initial.is_empty() || !state.vi.last_change_is_initial_insert
                             {

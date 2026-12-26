@@ -505,40 +505,6 @@ pub(crate) fn completion_word_start(
     scan.start()
 }
 
-/// Resumable backward scan for the word before point. Unlike the forward
-/// completion scan this tracks no quote or escape state: every ASCII break
-/// byte is a candidate and the caller decides each probe, so hook-driven
-/// callers can run each probe in its own hook batch.
-pub(crate) struct WordBeforePointScan<'a> {
-    line: &'a [u8],
-    break_chars: &'a [u8],
-    idx: usize,
-}
-
-impl<'a> WordBeforePointScan<'a> {
-    pub(crate) fn new(line: &'a [u8], point: usize, break_chars: &'a [u8]) -> Self {
-        Self {
-            line,
-            break_chars,
-            idx: point.min(line.len()),
-        }
-    }
-
-    /// Next candidate break byte index scanning backward, or `None` when no
-    /// earlier break remains. Non-ASCII bytes never count as breaks.
-    pub(crate) fn next_break(&mut self) -> Option<usize> {
-        while self.idx > 0 {
-            self.idx -= 1;
-            let byte = self.line[self.idx];
-            if !byte.is_ascii() || !self.break_chars.contains(&byte) {
-                continue;
-            }
-            return Some(self.idx);
-        }
-        None
-    }
-}
-
 pub(super) fn command_word_end(bytes: &[u8], mut idx: usize) -> usize {
     let mut quote = None;
     while idx < bytes.len() {

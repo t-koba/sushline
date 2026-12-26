@@ -10,7 +10,7 @@ pub(crate) use render::{
 };
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 use word::*;
-pub(crate) use word::{CompletionWordStartScan, WordBeforePointScan, WordCase};
+pub(crate) use word::{CompletionWordStartScan, WordCase};
 
 /// GNU's forward boundary counts control scalars; render width deliberately
 /// reports them as zero, so that helper must not decide this command.

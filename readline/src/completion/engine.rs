@@ -1,5 +1,5 @@
 use super::insert::RequoteOptions;
-use crate::buffer::{CompletionWordStartScan, WordBeforePointScan};
+use crate::buffer::CompletionWordStartScan;
 use crate::completion::builtin::*;
 use crate::completion::display::*;
 use crate::completion::filename::FilenameOptions;
@@ -713,24 +713,33 @@ where
         hooks: &mut impl Hooks,
         word_breaks: &[u8],
     ) -> Result<Option<Vec<u8>>, ReadlineError> {
-        let line = state.buffer.as_bytes().to_vec();
-        let point = state.buffer.byte_point().min(line.len());
+        let point = state.buffer.byte_point().min(state.buffer.as_bytes().len());
         // Scan backwards for the nearest unquoted break; quoted breaks are
-        // skipped. No unquoted break leaves the word starting at zero.
-        let mut scan = WordBeforePointScan::new(&line, point, word_breaks);
+        // skipped. No unquoted break leaves the word starting at zero. The
+        // scan reborrows the buffer per byte and each probe reads the draft
+        // from its hook editor, which borrows the buffer as of hook entry:
+        // queued edits stay invisible until replay, and an edited batch
+        // discards the scan, so no whole-line snapshot is needed.
+        let mut idx = point;
         let mut word_start = 0usize;
-        while let Some(probe_index) = scan.next_break() {
-            let Some(quoted) =
-                self.probe_completion_break_quoted(state, hooks, &line, None, probe_index)?
-            else {
+        while idx > 0 {
+            idx -= 1;
+            let byte = state.buffer.as_bytes()[idx];
+            if !byte.is_ascii() || !word_breaks.contains(&byte) {
+                continue;
+            }
+            let (quoted, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.completion_word_break_is_quoted(editor.state.buffer.as_bytes(), idx, editor)
+            })?;
+            if edited {
                 return Ok(None);
-            };
+            }
             if !quoted {
-                word_start = probe_index + 1;
+                word_start = idx + 1;
                 break;
             }
         }
-        Ok(Some(line[word_start..point].to_vec()))
+        Ok(Some(state.buffer.as_bytes()[word_start..point].to_vec()))
     }
 
     /// Resolve one quoted-break probe: a valid quote state answers directly,

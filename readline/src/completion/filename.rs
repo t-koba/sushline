@@ -96,30 +96,18 @@ impl CompletionCandidate {
         }
     }
 
-    /// Built-in filename row with owned metadata whose display already
-    /// carries rendered listing text from `filename_display_name` (plus an
-    /// optional `/` suffix): listing must not escape the raw-byte markers
-    /// again.
+    /// Built-in labels already contain escaped raw-byte markers.
     fn rendered_filename_candidate(
         replacement: Vec<u8>,
         display: Option<String>,
-        metadata: FilenameMetadata,
+        metadata: Option<FilenameMetadata>,
     ) -> Self {
-        Self {
-            display_rendered: true,
-            ..Self::filename_candidate(replacement, display, metadata)
-        }
-    }
-
-    /// Built-in filename row without owned metadata whose display already
-    /// carries rendered listing text from `filename_display_name` (plus an
-    /// optional `/` suffix): listing must not escape the raw-byte markers
-    /// again.
-    fn rendered_plain_filename_candidate(replacement: Vec<u8>, display: Option<String>) -> Self {
-        Self {
-            display_rendered: true,
-            ..Self::new(replacement, display)
-        }
+        let mut row = match metadata {
+            Some(metadata) => Self::filename_candidate(replacement, display, metadata),
+            None => Self::new(replacement, display),
+        };
+        row.display_rendered = true;
+        row
     }
 
     /// Filename metadata owned by this row, if the hook left the
@@ -403,10 +391,10 @@ where
         {
             // Keep only the current basename while each hook runs instead of
             // retaining every directory entry until matching is complete.
-            for os_name in entries
+            for (os_name, entry) in entries
                 .flatten()
-                .map(|entry| entry.file_name())
-                .chain([".", ".."].map(std::ffi::OsString::from))
+                .map(|entry| (entry.file_name(), Some(entry)))
+                .chain([".", ".."].map(|name| (name.into(), None)))
             {
                 let (row, entry_edited) = self.completion_hook(state, hooks, |hooks, editor| {
                     let original = os_bytes(&os_name)?;
@@ -425,27 +413,41 @@ where
                     {
                         return None;
                     }
-                    let path = dir.join(&os_name);
-                    let kind = CompletionFileKind::read(&path);
-                    if directories_only && !kind.is_directory() {
+                    let alias = name != original;
+                    let (mut is_directory, metadata) = if preserve_metadata || alias {
+                        let path = dir.join(&os_name);
+                        let kind = CompletionFileKind::read(&path);
+                        (
+                            kind.is_directory(),
+                            Some(FilenameMetadata::Filesystem { path, kind, alias }),
+                        )
+                    } else {
+                        // Plain rows retain no kind. Enumeration normally gives
+                        // us the directory bit without another filesystem call.
+                        let directory = match entry.and_then(|entry| entry.file_type().ok()) {
+                            Some(ty) if !ty.is_symlink() => ty.is_dir(),
+                            _ => dir.join(&os_name).is_dir(),
+                        };
+                        (directory, None)
+                    };
+                    if directories_only && !is_directory {
                         return None;
                     }
                     let replacement = join_display_dir(output_dir, name);
-                    let alias = name != original;
-                    let metadata = FilenameMetadata::Filesystem { path, kind, alias };
-                    let classified_kind = if opts.mark_directories || alias {
-                        filename_kind(
-                            display_word.as_ref(),
+                    // The replacement already carries the output directory.
+                    // Only aliases need a fresh lookup absent a stat override.
+                    if (opts.mark_directories || alias)
+                        && let Some(kind) = filename_stat_kind(
+                            &[],
                             &replacement,
-                            Some(&metadata),
+                            metadata.as_ref(),
                             hooks,
                             editor,
+                            |path| path.filter(|_| alias).map(CompletionFileKind::read),
                         )
-                        .unwrap_or(kind)
-                    } else {
-                        kind
-                    };
-                    let is_directory = classified_kind.is_directory();
+                    {
+                        is_directory = kind.is_directory();
+                    }
                     let display = (is_directory || has_display_dir).then(|| {
                         let mut label = filename_display_name(name);
                         if is_directory && opts.mark_directories {
@@ -453,15 +455,11 @@ where
                         }
                         label
                     });
-                    let candidate = if preserve_metadata || alias {
-                        CompletionCandidate::rendered_filename_candidate(
-                            replacement,
-                            display,
-                            metadata,
-                        )
-                    } else {
-                        CompletionCandidate::rendered_plain_filename_candidate(replacement, display)
-                    };
+                    let candidate = CompletionCandidate::rendered_filename_candidate(
+                        replacement,
+                        display,
+                        metadata,
+                    );
                     Some((candidate, is_directory))
                 })?;
                 if entry_edited {

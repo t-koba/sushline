@@ -77,6 +77,8 @@
   `visible-stats` no longer widens columns for nonfilename matches.
 - Completion handles long shared prefixes with less work, checks only matching
   `PATH` names for executability and formats rows as you page through them.
+  Filename matching uses directory entry types when available to avoid
+  extra filesystem calls for ordinary matches.
 - Long lines, large pastes and queued reads need fewer scans and copies, from
   character counting and redisplay through acceptance. Character searches
   and vi `r` read their target without copying a complete input batch.

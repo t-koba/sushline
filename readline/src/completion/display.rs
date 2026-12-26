@@ -8,17 +8,19 @@ use std::collections::HashSet;
 
 pub(crate) fn longest_common_bytes_prefix<'a>(
     mut items: impl Iterator<Item = &'a [u8]>,
-) -> Option<Vec<u8>> {
-    let mut prefix = items.next()?.to_vec();
+) -> Option<&'a [u8]> {
+    let mut prefix = items.next()?;
     for bytes in items {
-        while !bytes.starts_with(&prefix) {
-            prefix.pop()?;
+        let shared = prefix.iter().zip(bytes).take_while(|(a, b)| a == b).count();
+        if shared == 0 {
+            return None;
         }
+        prefix = &prefix[..shared];
     }
     (!prefix.is_empty()).then_some(prefix)
 }
 
-pub(crate) fn common_prefix_bytes(candidates: &[CompletionCandidate]) -> Option<Vec<u8>> {
+pub(crate) fn common_prefix_bytes(candidates: &[CompletionCandidate]) -> Option<&[u8]> {
     longest_common_bytes_prefix(
         candidates
             .iter()
@@ -26,7 +28,7 @@ pub(crate) fn common_prefix_bytes(candidates: &[CompletionCandidate]) -> Option<
     )
 }
 
-pub(crate) fn response_common_prefix_bytes(response: &CompletionResponse) -> Option<Vec<u8>> {
+pub(crate) fn response_common_prefix_bytes(response: &CompletionResponse) -> Option<&[u8]> {
     if let Some(prefix) = response.common_prefix.as_deref()
         && !response.candidates.is_empty()
         && response
@@ -34,7 +36,7 @@ pub(crate) fn response_common_prefix_bytes(response: &CompletionResponse) -> Opt
             .iter()
             .all(|candidate| candidate.replacement_bytes().starts_with(prefix))
     {
-        return Some(prefix.to_vec());
+        return Some(prefix);
     }
 
     common_prefix_bytes(&response.candidates)
@@ -862,7 +864,7 @@ where
                 self.render_completion_bytes(bytes)
             }
         };
-        let common_prefix = common_bytes.as_deref().map(item_text);
+        let common_prefix = common_bytes.map(item_text);
         let prefix_limit = self
             .variables
             .get("completion-prefix-display-length")
@@ -972,25 +974,28 @@ mod tests {
     fn common_prefix_override_is_validated_as_raw_bytes() {
         assert_eq!(
             response_common_prefix_bytes(&response(None)),
-            Some(b"alpha".to_vec())
+            Some(b"alpha".as_slice())
         );
         assert_eq!(
             response_common_prefix_bytes(&response(Some(b"al"))),
-            Some(b"al".to_vec())
+            Some(b"al".as_slice())
         );
         assert_eq!(
             response_common_prefix_bytes(&response(Some(b""))),
-            Some(Vec::new())
+            Some(b"".as_slice())
         );
         assert_eq!(
             response_common_prefix_bytes(&response(Some(b"\xff"))),
-            Some(b"alpha".to_vec())
+            Some(b"alpha".as_slice())
         );
 
         let mut raw = response(Some(b"a\xff"));
         raw.candidates[0].set_replacement(b"a\xff-one".to_vec());
         raw.candidates[1].set_replacement(b"a\xff-two".to_vec());
-        assert_eq!(response_common_prefix_bytes(&raw), Some(b"a\xff".to_vec()));
+        assert_eq!(
+            response_common_prefix_bytes(&raw),
+            Some(b"a\xff".as_slice())
+        );
     }
 
     #[test]

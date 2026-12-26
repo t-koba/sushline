@@ -756,7 +756,7 @@ fn colored_completion_prefix_marks_common_prefix() {
         .map(|item| crate::completion::CompletionCandidate::plain(item.clone().into_bytes()))
         .collect::<Vec<_>>();
     let prefix_bytes = common_prefix_bytes(&candidates).unwrap();
-    let prefix = std::str::from_utf8(&prefix_bytes).unwrap();
+    let prefix = std::str::from_utf8(prefix_bytes).unwrap();
     let replacement = std::str::from_utf8(&candidates[0].replacement).unwrap();
     assert_eq!(
         color_completion_prefix(&items[0], replacement, prefix),

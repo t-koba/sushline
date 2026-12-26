@@ -265,7 +265,7 @@ where
             && common.len() > prefix.len()
             && let Some(pending) = state.input.named_command.as_mut()
         {
-            pending.query = String::from_utf8_lossy(&common).into_owned();
+            pending.query = String::from_utf8_lossy(common).into_owned();
         } else if candidates.len() > 1 {
             // An ambiguous query that cannot extend must reveal the names it
             // matches, just as ordinary completion lists its candidates.

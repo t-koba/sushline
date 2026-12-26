@@ -10,5 +10,6 @@
 
 ## Completion
 
-- Sorting large match lists reuses temporary storage. If a hook supplies a
-  sort key containing a NUL byte, the whole list now uses byte order.
+- Completion handles large match lists and long shared prefixes faster.
+  If a hook supplies a sort key containing a NUL byte, the whole list
+  now uses byte order.

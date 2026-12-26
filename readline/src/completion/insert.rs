@@ -419,7 +419,7 @@ where
                 if skip_completed_text {
                     if response.options.filenames {
                         consumed = skipped_filename_prefix_overlap(
-                            &common_prefix,
+                            common_prefix,
                             edit.matching_word(),
                             &suffix,
                             raw_suffix,
@@ -456,7 +456,7 @@ where
                         completion_type,
                         &suffix,
                         consumed,
-                        &common_prefix,
+                        common_prefix,
                         &mut replacement_bytes,
                     );
                 }
@@ -532,13 +532,13 @@ where
             let (mut joined, braced_edited) =
                 self.completion_hook(state, hooks, |hooks, editor| {
                     let mut braced = Vec::with_capacity(prefix.len() + 2);
-                    braced.extend_from_slice(&prefix);
+                    braced.extend_from_slice(prefix);
                     braced.push(b'{');
                     for (idx, candidate) in response.candidates.iter().enumerate() {
                         if idx > 0 {
                             braced.push(b',');
                         }
-                        braced.extend_from_slice(candidate_suffix(candidate, &prefix));
+                        braced.extend_from_slice(candidate_suffix(candidate, prefix));
                     }
                     braced.push(b'}');
                     Self::requote_completion_bytes(
@@ -566,7 +566,7 @@ where
         // empty undo list) replays as unedited and keeps the remaining pieces.
         let (mut joined, prefix_edited) = self.completion_hook(state, hooks, |hooks, editor| {
             Self::requote_completion_bytes(
-                &prefix,
+                prefix,
                 &edit,
                 CompletionType::Complete,
                 quote_options,
@@ -582,7 +582,7 @@ where
         for (idx, candidate) in response.candidates.iter().enumerate() {
             let (suffix, suffix_edited) = self.completion_hook(state, hooks, |hooks, editor| {
                 Self::requote_completion_bytes(
-                    candidate_suffix(candidate, &prefix),
+                    candidate_suffix(candidate, prefix),
                     &edit,
                     CompletionType::Complete,
                     candidate_quote_options,
@@ -808,20 +808,20 @@ where
         .map(|(_, replacement)| replacement)
     }
 
-    fn requote_common_prefix_with_prefix(
-        response: &CompletionResponse,
+    fn requote_common_prefix_with_prefix<'a>(
+        response: &'a CompletionResponse,
         edit: &CompletionEdit,
         completion_type: CompletionType,
         hooks: &mut impl Hooks,
         editor: &mut HookEditor,
         expand_tilde: bool,
-    ) -> Option<(Vec<u8>, Vec<u8>)> {
+    ) -> Option<(&'a [u8], Vec<u8>)> {
         let prefix = response_common_prefix_bytes(response)?;
         if prefix.is_empty() {
             return None;
         }
         let replacement = Self::requote_completion_bytes(
-            &prefix,
+            prefix,
             edit,
             completion_type,
             RequoteOptions {

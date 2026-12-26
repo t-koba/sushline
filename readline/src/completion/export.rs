@@ -37,14 +37,19 @@ where
             return Ok(());
         };
         // Readline computes the prefix from generation order, including duplicates.
-        let mut prefix = (response.candidates.len() > 1).then(|| {
-            exported_common_prefix_bytes(
-                &response.candidates,
-                response_common_prefix_bytes(&response).unwrap_or_default(),
-                response.options.filenames,
-                self.variables.utf8_locale(),
-            )
-        });
+        let export_prefix = |response: &crate::completion::CompletionResponse, utf8_locale| {
+            (response.candidates.len() > 1).then(|| {
+                exported_common_prefix_bytes(
+                    &response.candidates,
+                    response_common_prefix_bytes(response)
+                        .unwrap_or_default()
+                        .to_vec(),
+                    response.options.filenames,
+                    utf8_locale,
+                )
+            })
+        };
+        let mut prefix = export_prefix(&response, self.variables.utf8_locale());
         // Owned metadata moves with each row through sorting and
         // deduplication; compute the prefix before that reordering.
         order_completion_response(&mut response);
@@ -61,20 +66,12 @@ where
         }
         // Pruning changes the finalized set, so the exported prefix row must
         // describe the pruned candidates, not the generation-order set.
-        let after_prune: Vec<&[u8]> = response
+        if before_prune.iter().map(Vec::as_slice).ne(response
             .candidates
             .iter()
-            .map(|candidate| candidate.replacement_bytes())
-            .collect();
-        if before_prune.iter().map(Vec::as_slice).collect::<Vec<_>>() != after_prune {
-            prefix = (response.candidates.len() > 1).then(|| {
-                exported_common_prefix_bytes(
-                    &response.candidates,
-                    response_common_prefix_bytes(&response).unwrap_or_default(),
-                    response.options.filenames,
-                    self.variables.utf8_locale(),
-                )
-            });
+            .map(CompletionCandidate::replacement_bytes))
+        {
+            prefix = export_prefix(&response, self.variables.utf8_locale());
         }
 
         let filename_options = FilenameOptions::from_variables(&self.variables);

@@ -14,6 +14,8 @@
 
 ## Editing and completion
 
+- `forward-byte` and `backward-byte` reverse direction for negative counts
+  and ring once if the requested movement goes past either end.
 - Changing word case keeps the cursor in the right place when a letter
   changes UTF-8 length, and preserves non-UTF-8 bytes in the word.
 - Counted inserts, character deletions, word kills and Unix rubouts shift

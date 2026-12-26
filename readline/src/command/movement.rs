@@ -200,16 +200,20 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         match command {
-            "backward-byte" => {
-                repeat(state, |state| {
-                    state.buffer.move_backward_byte();
+            "backward-byte" | "forward-byte" => {
+                let arg = state.take_numeric_arg().unwrap_or(1);
+                let forward = (command == "forward-byte") != arg.is_negative();
+                let count = arg.unsigned_abs() as usize;
+                let point = state.buffer.point();
+                state.buffer.set_point(if forward {
+                    point.saturating_add(count)
+                } else {
+                    point.saturating_sub(count)
                 });
-                state.after_cursor_motion();
-            }
-            "forward-byte" => {
-                repeat(state, |state| {
-                    state.buffer.move_forward_byte();
-                });
+                // Unlike forward-char, forward-byte also rings on a partial step.
+                if state.buffer.point().abs_diff(point) < count {
+                    self.ding()?;
+                }
                 state.after_cursor_motion();
             }
             "next-screen-line" => {

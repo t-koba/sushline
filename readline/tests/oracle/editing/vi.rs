@@ -4451,6 +4451,18 @@ fn bash_and_sushline_bytewise_insertion_inside_utf8_keeps_raw_bytes() {
     let inputrc = "\"\\C-xf\": forward-byte\n\"\\C-xb\": backward-byte\n";
     let batched = [
         BatchedEditingCase {
+            context: "negative_forward_byte",
+            keys: b"abcd\x1b-3\x18fX\r".to_vec(),
+            expected: b"aXbcd",
+            expected_bells: Some(0),
+        },
+        BatchedEditingCase {
+            context: "negative_backward_byte_overshoot",
+            keys: b"abcd\x02\x02\x1b-3\x18bX\r".to_vec(),
+            expected: b"abcdX",
+            expected_bells: Some(1),
+        },
+        BatchedEditingCase {
             context: "insert_ascii_inside_utf8",
             keys: b"\xc3\xa4b\x01\x18f\x18b\x18fZ\r".to_vec(),
             expected: &[0xc3, 0x5a, 0xa4, 0x62],

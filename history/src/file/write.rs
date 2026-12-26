@@ -128,57 +128,39 @@ impl History {
     ) -> io::Result<()> {
         let path = path.as_ref();
         let write_timestamps = options.write_timestamps.unwrap_or(self.write_timestamps);
-        #[cfg(any(unix, windows))]
+        let mut opts = OpenOptions::new();
+        opts.create(options.create_missing);
+        #[cfg(not(windows))]
+        opts.append(true);
+        #[cfg(unix)]
         {
-            let mut guard = loop {
-                let mut append_opts = OpenOptions::new();
-                append_opts.create(options.create_missing);
-                #[cfg(unix)]
-                append_opts.append(true);
-                #[cfg(windows)]
-                {
-                    // LockFileEx requires GENERIC_READ or GENERIC_WRITE; an
-                    // append-only handle (FILE_APPEND_DATA) fails with
-                    // ERROR_ACCESS_DENIED, and `write(true)` is a no-op when
-                    // `append(true)` is set. Open for write and seek under the
-                    // lock.
-                    append_opts.write(true);
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    append_opts.mode(0o600);
-                }
-                let file = append_opts.open(path)?;
-                #[cfg(test)]
-                tests::pause_append_after_open();
-                let mut guard = AppendGuard::acquire(file)?;
-                if same_locked_file(guard.file_mut(), path)? {
-                    break guard;
-                }
-            };
-            #[cfg(windows)]
-            guard.file_mut().seek(io::SeekFrom::End(0))?;
-            write_entries(guard.file_mut(), entries, write_timestamps)?;
-            if options.sync_data {
-                sync_append_file_data(guard.file_mut())?;
-            }
-            // Report close errors; file synchronization is only requested when
-            // `options.sync_data` is set.
-            guard.close()
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
         }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let mut append_opts = OpenOptions::new();
-            append_opts.create(options.create_missing);
-            append_opts.append(true);
-            let mut file = append_opts.open(path)?;
+        // LockFileEx requires data access, not just FILE_APPEND_DATA.
+        #[cfg(windows)]
+        opts.write(true);
+
+        let mut file = open_current(path, |path| {
+            let file = opts.open(path)?;
+            #[cfg(test)]
+            tests::pause_append_after_open();
+            Ok(file)
+        })?;
+        let result = (|| -> io::Result<()> {
+            #[cfg(windows)]
+            file.seek(SeekFrom::End(0))?;
             write_entries(&mut file, entries, write_timestamps)?;
             if options.sync_data {
                 sync_append_file_data(&file)?;
             }
-            close_file(file)
-        }
+            Ok(())
+        })();
+        // Release explicitly even on sync failure; report close errors only
+        // when the write and optional sync succeeded.
+        #[cfg(any(unix, windows))]
+        let _ = file.unlock();
+        result.and(close_file(file))
     }
 
     /// Append the last `nelements` entries, creating the file if missing.
@@ -283,29 +265,17 @@ impl History {
     ) -> io::Result<()> {
         let path = path.as_ref();
         let (dest, via_symlink) = effective_write_path(path, options.maximum_symlink_hops.get())?;
-        #[cfg(any(unix, windows))]
-        let mut source = loop {
-            if dest_is_non_regular(&dest) {
+        let mut source = open_current(&dest, |path| {
+            if dest_is_non_regular(path) {
                 return Err(truncate_requires_regular_file());
             }
-            let file = fs::File::open(&dest)?;
-            file.lock()?;
-            if same_locked_file(&file, &dest)? {
-                if !file.metadata()?.file_type().is_file() {
-                    return Err(truncate_requires_regular_file());
-                }
-                #[cfg(test)]
-                tests::pause_truncate_after_lock();
-                break file;
-            }
-        };
-        #[cfg(not(any(unix, windows)))]
-        let mut source = {
-            if dest_is_non_regular(&dest) {
-                return Err(truncate_requires_regular_file());
-            }
-            fs::File::open(&dest)?
-        };
+            fs::File::open(path)
+        })?;
+        if !source.metadata()?.is_file() {
+            return Err(truncate_requires_regular_file());
+        }
+        #[cfg(test)]
+        tests::pause_truncate_after_lock();
         let max_len = max_len as u64;
         if max_len == 0 {
             if source.metadata()?.len() == 0 {
@@ -333,34 +303,16 @@ impl History {
     }
 }
 
-#[cfg(any(unix, windows))]
-struct AppendGuard {
-    file: Option<fs::File>,
-}
+fn open_current(path: &Path, open: impl Fn(&Path) -> io::Result<fs::File>) -> io::Result<fs::File> {
+    #[cfg(not(any(unix, windows)))]
+    return open(path);
 
-#[cfg(any(unix, windows))]
-impl AppendGuard {
-    fn acquire(file: fs::File) -> io::Result<Self> {
+    #[cfg(any(unix, windows))]
+    loop {
+        let file = open(path)?;
         file.lock()?;
-        Ok(Self { file: Some(file) })
-    }
-
-    fn file_mut(&mut self) -> &mut fs::File {
-        self.file.as_mut().expect("append guard holds a file")
-    }
-
-    fn close(mut self) -> io::Result<()> {
-        let file = self.file.take().expect("append guard holds a file");
-        let _ = file.unlock();
-        close_file(file)
-    }
-}
-
-#[cfg(any(unix, windows))]
-impl Drop for AppendGuard {
-    fn drop(&mut self) {
-        if let Some(file) = self.file.as_ref() {
-            let _ = file.unlock();
+        if same_locked_file(&file, path)? {
+            return Ok(file);
         }
     }
 }

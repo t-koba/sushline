@@ -60,6 +60,8 @@ impl PendingUndo {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UndoState {
     pub(crate) undo_stack: Vec<UndoRecord>,
+    /// Bottom entries supplied by the history backend, not this live edit.
+    history_depth: usize,
     pending_undo: Option<PendingUndo>,
     /// The pending insert run has written bytes identical to those it replaced.
     pub(crate) pending_noop_undo: bool,
@@ -303,9 +305,14 @@ impl EditorState {
         self.commit_pending_undo();
         let entry = self.undo.undo_stack.pop()?;
         self.undo.vi_put_undo = None;
-        if !self.matches_undo_span(entry.start, &entry.inserted) {
-            self.undo.undo_stack.clear();
-            return None;
+        // Live undo is range-based: a registered inverse may intentionally
+        // change the bytes covered by an older edit.
+        if self.undo.undo_stack.len() < self.undo.history_depth {
+            self.undo.history_depth = self.undo.undo_stack.len();
+            if !self.matches_undo_span(entry.start, &entry.inserted) {
+                self.clear_undo();
+                return None;
+            }
         }
         Some(entry)
     }
@@ -366,6 +373,7 @@ impl EditorState {
 
     pub(crate) fn restore_undo_snapshot_lines(&mut self, lines: &[HistoryUndoEntry]) {
         self.undo.vi_put_undo = None;
+        self.undo.history_depth = lines.len();
         self.undo.undo_stack = lines
             .iter()
             .map(|entry| UndoRecord {

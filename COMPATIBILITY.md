@@ -461,8 +461,9 @@ raw-record mutation. Sushline keeps undo editor-owned; commands produce undoable
 `CommandEditor`/`StartupEditor`/`EventEditor` or validated immediately on `ReadLineSession`) adds one
 undo boundary without changing line or point at registration or exposing the stack. Undo uses effective mode
 and configured bell policy. Grouped edits on recalled history retain their undo boundary when recalled again,
-with normal vi point clamping. If an undo span falls outside the current line or no longer matches the
-bytes it would remove, the editor rejects that undo and discards the remaining chain. See [application-command](readline/tests/command_keys.rs),
+with normal vi point clamping. Live edits undo by range, even when an application inverse changed
+bytes inside an earlier edit. For records loaded from a history backend, if the span is out of bounds
+or no longer matches the bytes it would remove, the editor rejects that undo and discards the remaining chain. See [application-command](readline/tests/command_keys.rs),
 [session](readline/tests/session.rs) tests.
 
 `Hooks::display_completion_matches` can replace built-in match-list confirmation, layout, and pagination (`None` keeps defaults). `HookAccess::message` and `ReadLineSession::write_message` post UTF-8 text below the

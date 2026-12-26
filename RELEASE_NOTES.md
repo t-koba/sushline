@@ -22,7 +22,8 @@
   extra copies for `revert-all-at-newline`. Fetching the displayed entry
   again keeps its live undo history separate from the stored command.
 - Undo stops if a recalled history edit would remove bytes that no longer
-  match, leaving the current command intact.
+  match, leaving the current command intact. Live application edits still
+  undo by range.
 - Accepting a line now returns the edit buffer directly, avoiding an extra
   copy even for large pastes. Reading multiple queued lines no longer
   copies all remaining input after each line.

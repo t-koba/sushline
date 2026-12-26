@@ -641,15 +641,20 @@ impl History {
         let mut records = records.into_iter();
         if let Some((first_line, first_timestamp)) = records.next() {
             if leading_unmarked && !self.entries.is_empty() {
-                let _ = first_timestamp;
-                if let Some(last) = self.entries.back_mut() {
-                    last.line_bytes.push(b'\n');
-                    last.line_bytes.extend_from_slice(&first_line);
-                }
-                if let (Some(last), Some(mask)) =
-                    (self.entries.back(), self.search_masks.back_mut())
+                let index = self.entries.len() - 1;
+                let line = &mut self.entries[index].line_bytes;
+                let start = line.len();
+                line.push(b'\n');
+                line.extend_from_slice(&first_line);
+                self.search_masks[index] = crate::byte_bigram_mask(line);
+                if let Some((ordinal, suffix)) = self.file_pending.back_mut()
+                    && *ordinal == self.file_entry_base + index
                 {
-                    *mask = crate::byte_bigram_mask(&last.line_bytes);
+                    // A changed continuation is part of the local replacement.
+                    if !line[..start].ends_with(suffix) {
+                        suffix.clear();
+                    }
+                    suffix.extend_from_slice(&line[start..]);
                 }
             } else {
                 self.push_file_entry(first_line, first_timestamp, false);

@@ -83,60 +83,33 @@ fn append_new_keeps_pending_entries_after_range_import() {
 }
 
 #[test]
-fn append_new_does_not_repeat_joined_import_merged_after_local_push() {
+fn append_new_excludes_joined_imports_across_edits_and_reverts() {
     let (_dir, path) = tmp_history_path();
-    fs::write(&path, "initial\n").unwrap();
-
-    let mut local = History::new();
-    local
-        .load_file_with_multiline(&path, None, HistoryMultiline::Joined)
-        .unwrap();
-    local.push("local");
-
-    let mut peer = History::new();
-    peer.push("peer");
-    peer.append_file(&path, 0).unwrap();
-    local
-        .load_file_range_with_multiline(&path, 1, None, None, HistoryMultiline::Joined)
-        .unwrap();
-
-    assert_eq!(
+    for (edit, revert, expected) in [
+        (None, false, "local"),
+        (Some("edited\npeer"), false, "edited"),
+        (Some("local\npeer EDIT"), true, "local"),
+    ] {
+        fs::write(&path, "initial\npeer\n").unwrap();
+        let mut local = History::new();
+        local.push("local");
         local
-            .entries()
-            .iter()
-            .map(|entry| entry.line())
-            .collect::<Vec<_>>(),
-        vec!["initial", "local\npeer"]
-    );
-    local.append_new_to_file(&path).unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), "initial\npeer\nlocal\n");
-}
-
-#[test]
-fn append_new_after_editing_joined_import_does_not_repeat_its_suffix() {
-    let (_dir, path) = tmp_history_path();
-    fs::write(&path, "initial\n").unwrap();
-
-    let mut local = History::new();
-    local
-        .load_file_with_multiline(&path, None, HistoryMultiline::Joined)
-        .unwrap();
-    local.push("local");
-
-    let mut peer = History::new();
-    peer.push("peer");
-    peer.append_file(&path, 0).unwrap();
-    local
-        .load_file_range_with_multiline(&path, 1, None, None, HistoryMultiline::Joined)
-        .unwrap();
-    assert!(local.set_line_bytes(1, b"local edited\npeer".to_vec()));
-
-    local.append_new_to_file(&path).unwrap();
-
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "initial\npeer\nlocal edited\n"
-    );
+            .load_file_range_with_multiline(&path, 1, None, None, HistoryMultiline::Joined)
+            .unwrap();
+        let original = local.get(0).unwrap().line_bytes.clone();
+        assert_eq!(original, b"local\npeer");
+        if let Some(line) = edit {
+            assert!(local.set_line_bytes(0, line.as_bytes().to_vec()));
+            if revert {
+                assert!(local.restore_line_and_undo(0, original, vec![], false));
+            }
+        }
+        local.append_new_to_file(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("initial\npeer\n{expected}\n")
+        );
+    }
 }
 
 #[test]
@@ -704,7 +677,16 @@ fn history_file_writes_use_owner_only_mode() {
     let mut a = History::new();
     a.push("appended secret");
     a.append_file(&append_only, 0).unwrap();
-    assert_eq!(mode(&append_only), 0o600);
+    // Compare against the same creation mode under the caller's umask.
+    use std::os::unix::fs::OpenOptionsExt;
+    let control = dir.path().join("control");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&control)
+        .unwrap();
+    assert_eq!(mode(&append_only), mode(&control));
     assert!(
         fs::read_dir(dir.path())
             .unwrap()

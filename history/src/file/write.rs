@@ -53,7 +53,7 @@ impl History {
     ) -> io::Result<()> {
         let write_timestamps = options.write_timestamps.unwrap_or(self.write_timestamps);
         write_atomic(path.as_ref(), options, |file| {
-            self.write_entries(file, 0, write_timestamps)
+            write_entries(file, self.file_records(0), write_timestamps)
         })
     }
 
@@ -85,7 +85,8 @@ impl History {
     /// Append a file with explicit missing-destination policy.
     ///
     /// Selection starts at the zero-based `from` entry. Existing files retain
-    /// their mode; symlinks are followed. New files use mode `0o600` on Unix.
+    /// their mode; symlinks are followed. Unix requests `0o600` for new files,
+    /// subject to the process umask.
     /// On Unix and Windows, concurrent Sushline appends and truncations of the
     /// same history path are serialized across threads and processes: each
     /// holds an OS lock on the current file and verifies after locking that
@@ -116,28 +117,20 @@ impl History {
         from: usize,
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
-        self.append_selected_file_with_options(
-            path,
-            (from..self.entries.len()).map(|index| (index, None)),
-            options,
-        )
+        self.append_selected_file_with_options(path, self.file_records(from), options)
     }
 
-    fn append_selected_file_with_options(
+    fn append_selected_file_with_options<'a>(
         &self,
         path: impl AsRef<Path>,
-        entries: impl Iterator<Item = (usize, Option<usize>)>,
+        entries: impl Iterator<Item = (&'a HistoryEntry, &'a [u8])>,
         options: HistoryAppendOptions,
     ) -> io::Result<()> {
         let path = path.as_ref();
         let write_timestamps = options.write_timestamps.unwrap_or(self.write_timestamps);
         #[cfg(any(unix, windows))]
         {
-            let (mut guard, existed) = loop {
-                #[cfg(unix)]
-                let existed = fs::metadata(path).is_ok();
-                #[cfg(not(unix))]
-                let existed = false;
+            let mut guard = loop {
                 let mut append_opts = OpenOptions::new();
                 append_opts.create(options.create_missing);
                 #[cfg(unix)]
@@ -161,19 +154,12 @@ impl History {
                 tests::pause_append_after_open();
                 let mut guard = AppendGuard::acquire(file)?;
                 if same_locked_file(guard.file_mut(), path)? {
-                    break (guard, existed);
+                    break guard;
                 }
             };
-            #[cfg(unix)]
-            if options.create_missing && !existed {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-            }
-            #[cfg(not(unix))]
-            let _ = existed;
             #[cfg(windows)]
             guard.file_mut().seek(io::SeekFrom::End(0))?;
-            self.write_entries_at_indices(guard.file_mut(), entries, write_timestamps)?;
+            write_entries(guard.file_mut(), entries, write_timestamps)?;
             if options.sync_data {
                 sync_append_file_data(guard.file_mut())?;
             }
@@ -187,7 +173,7 @@ impl History {
             append_opts.create(options.create_missing);
             append_opts.append(true);
             let mut file = append_opts.open(path)?;
-            self.write_entries_at_indices(&mut file, entries, write_timestamps)?;
+            write_entries(&mut file, entries, write_timestamps)?;
             if options.sync_data {
                 sync_append_file_data(&file)?;
             }
@@ -239,7 +225,8 @@ impl History {
     ///
     /// Entries pending from local pushes are written in resident order, using
     /// their local bytes even when a joined import extends a resident entry.
-    /// Imported bytes are not re-emitted. Pending selections are cleared only
+    /// An intact imported suffix is omitted, including after undo. If the suffix
+    /// is changed, the replacement line is local. Pending selections clear only
     /// after a successful append, including close. File semantics follow
     /// [`Self::append_file_with_options`].
     pub fn append_new_to_file_with_options(
@@ -250,13 +237,10 @@ impl History {
         if !self.file_pending.is_empty() {
             self.append_selected_file_with_options(
                 path,
-                self.file_pending.iter().map(|(position, line_len)| {
-                    (
-                        position
-                            .checked_sub(self.file_entry_base)
-                            .expect("pending file entry remains resident"),
-                        Some(*line_len),
-                    )
+                self.file_pending.iter().map(|(ordinal, suffix)| {
+                    let entry = &self.entries[ordinal - self.file_entry_base];
+                    let line = entry.line_bytes.as_slice();
+                    (entry, line.strip_suffix(suffix.as_slice()).unwrap_or(line))
                 }),
                 options,
             )?;
@@ -340,34 +324,11 @@ impl History {
         })
     }
 
-    fn write_entries(
-        &self,
-        file: &mut fs::File,
-        from: usize,
-        write_timestamps: bool,
-    ) -> io::Result<()> {
-        self.write_entries_at_indices(
-            file,
-            (from..self.entries.len()).map(|index| (index, None)),
-            write_timestamps,
-        )
-    }
-
-    fn write_entries_at_indices(
-        &self,
-        file: &mut fs::File,
-        indices: impl Iterator<Item = (usize, Option<usize>)>,
-        write_timestamps: bool,
-    ) -> io::Result<()> {
-        let mut writer = io::BufWriter::new(file);
-        for (index, line_len) in indices {
-            let entry = self
-                .entries
-                .get(index)
-                .expect("append selection stays within resident entries");
-            write_entry(&mut writer, entry, write_timestamps, line_len)?;
-        }
-        writer.flush()
+    fn file_records(&self, from: usize) -> impl Iterator<Item = (&HistoryEntry, &[u8])> {
+        self.entries
+            .iter()
+            .skip(from)
+            .map(|entry| (entry, entry.line_bytes.as_slice()))
     }
 }
 
@@ -673,19 +634,21 @@ pub(super) fn unique_tmp_path(base: &Path, nonce: u64) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn write_entry(
-    file: &mut impl Write,
-    entry: &HistoryEntry,
+fn write_entries<'a>(
+    file: &mut fs::File,
+    entries: impl Iterator<Item = (&'a HistoryEntry, &'a [u8])>,
     write_timestamps: bool,
-    line_len: Option<usize>,
 ) -> io::Result<()> {
-    if write_timestamps && let Some(timestamp) = &entry.timestamp {
-        file.write_all(timestamp)?;
-        file.write_all(b"\n")?;
+    let mut writer = io::BufWriter::new(file);
+    for (entry, line) in entries {
+        if write_timestamps && let Some(timestamp) = &entry.timestamp {
+            writer.write_all(timestamp)?;
+            writer.write_all(b"\n")?;
+        }
+        writer.write_all(line)?;
+        writer.write_all(b"\n")?;
     }
-    let line = line_len.map_or(entry.line_bytes.as_slice(), |len| &entry.line_bytes[..len]);
-    file.write_all(line)?;
-    file.write_all(b"\n")
+    writer.flush()
 }
 
 pub(super) fn history_tmp_path(path: &Path) -> std::path::PathBuf {

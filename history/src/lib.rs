@@ -496,8 +496,9 @@ pub struct History {
     max_entries: Option<usize>,
     // Base ordinal for pending positions; front trims advance it while pending.
     file_entry_base: usize,
-    // Pending local (entry ordinal, line-prefix length) pairs in resident order.
-    file_pending: VecDeque<(usize, usize)>,
+    // Pending local entries in resident order. Keep the imported suffix independent
+    // of editable line bytes so undo also restores the append selection.
+    file_pending: VecDeque<(usize, Vec<u8>)>,
     // A cap reduction during active navigation leaves the position unset but
     // keeps the saved edit for the first later forward move back to it, even
     // across intervening backward moves.
@@ -783,19 +784,7 @@ impl History {
     /// replacement is marked modified. Use this when a history line is not
     /// valid UTF-8; [`Self::replace`] is the text convenience form.
     pub fn replace_bytes(&mut self, index: usize, line: Vec<u8>) -> Option<HistoryEntry> {
-        if index >= self.entries.len() {
-            return None;
-        }
-        let pending = self
-            .pending_file_slot(self.file_entry_base + index)
-            .map(|slot| (slot, self.file_pending[slot].1));
-        let entry = &mut self.entries[index];
-        let pending_line_len = pending.map(|(slot, prefix_len)| {
-            (
-                slot,
-                pending_prefix_after_edit(&entry.line_bytes, prefix_len, &line),
-            )
-        });
+        let entry = self.entries.get_mut(index)?;
         let timestamp = entry.timestamp.clone();
         let undo_list = entry.undo_list.clone();
         let previous = std::mem::replace(
@@ -808,9 +797,6 @@ impl History {
             },
         );
         self.search_masks[index] = byte_bigram_mask(&entry.line_bytes);
-        if let Some((slot, line_len)) = pending_line_len {
-            self.file_pending[slot].1 = line_len;
-        }
         // Replacing content keeps the positioned cursor (and any stashed
         // current edit), matching the pinned GNU behavior.
         Some(previous)
@@ -859,26 +845,13 @@ impl History {
     /// The entry is marked modified only when the bytes actually change, so
     /// traversing history without editing does not dirty entries.
     pub fn set_line_bytes(&mut self, index: usize, line: Vec<u8>) -> bool {
-        if index >= self.entries.len() {
+        let Some(entry) = self.entries.get_mut(index) else {
             return false;
-        }
-        let pending = self
-            .pending_file_slot(self.file_entry_base + index)
-            .map(|slot| (slot, self.file_pending[slot].1));
-        let entry = &mut self.entries[index];
+        };
         if entry.line_bytes != line {
-            let pending_line_len = pending.map(|(slot, prefix_len)| {
-                (
-                    slot,
-                    pending_prefix_after_edit(&entry.line_bytes, prefix_len, &line),
-                )
-            });
             self.search_masks[index] = byte_bigram_mask(&line);
             entry.line_bytes = line;
             entry.modified = true;
-            if let Some((slot, line_len)) = pending_line_len {
-                self.file_pending[slot].1 = line_len;
-            }
         }
         true
     }
@@ -895,25 +868,12 @@ impl History {
         undo_list: Vec<HistoryUndoEntry>,
         modified: bool,
     ) -> bool {
-        if index >= self.entries.len() {
+        let Some(entry) = self.entries.get_mut(index) else {
             return false;
-        }
-        let pending = self
-            .pending_file_slot(self.file_entry_base + index)
-            .map(|slot| (slot, self.file_pending[slot].1));
-        let entry = &mut self.entries[index];
+        };
         if entry.line_bytes != line {
-            let pending_line_len = pending.map(|(slot, prefix_len)| {
-                (
-                    slot,
-                    pending_prefix_after_edit(&entry.line_bytes, prefix_len, &line),
-                )
-            });
             self.search_masks[index] = byte_bigram_mask(&line);
             entry.line_bytes = line;
-            if let Some((slot, line_len)) = pending_line_len {
-                self.file_pending[slot].1 = line_len;
-            }
         }
         entry.undo_list = undo_list;
         entry.modified = modified;
@@ -1007,20 +967,6 @@ impl History {
             .sum()
     }
 
-    fn pending_file_slot(&self, position: usize) -> Option<usize> {
-        let mut low = 0;
-        let mut high = self.file_pending.len();
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if self.file_pending[middle].0 < position {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        (low < self.file_pending.len() && self.file_pending[low].0 == position).then_some(low)
-    }
-
     fn push_file_entry(
         &mut self,
         line: Vec<u8>,
@@ -1055,20 +1001,16 @@ impl History {
                 != Some(line.as_slice());
         if added {
             self.search_masks.push_back(byte_bigram_mask(&line));
-            if self.file_pending.is_empty() {
-                self.file_entry_base = 0;
+            if pending_file_append {
+                self.file_pending
+                    .push_back((self.file_entry_base + self.entries.len(), Vec::new()));
             }
-            let position = self.file_entry_base + self.entries.len();
-            let pending_line_len = line.len();
             self.entries.push_back(HistoryEntry {
                 line_bytes: line,
                 timestamp,
                 modified: false,
                 undo_list: Vec::new(),
             });
-            if pending_file_append {
-                self.file_pending.push_back((position, pending_line_len));
-            }
         }
         self.enforce_max_len(self.max_entries);
         self.reset_cursor();
@@ -1784,16 +1726,6 @@ fn bytes_equal(left: &[u8], right: &[u8], ignore_case: bool) -> bool {
             .iter()
             .zip(right)
             .all(|(a, b)| a.eq_ignore_ascii_case(b))
-}
-
-// Keep a joined import's unchanged suffix out of the pending local prefix.
-fn pending_prefix_after_edit(current: &[u8], prefix_len: usize, replacement: &[u8]) -> usize {
-    let imported_suffix = current
-        .get(prefix_len..)
-        .expect("pending local prefix stays within its resident entry");
-    replacement
-        .strip_suffix(imported_suffix)
-        .map_or(replacement.len(), |local_prefix| local_prefix.len())
 }
 
 // A substring contains all of its needle's ASCII-folded byte pairs. These are

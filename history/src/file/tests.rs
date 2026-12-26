@@ -264,7 +264,7 @@ fn assert_same_history(actual: &History, expected: &History) {
         history
             .file_pending
             .iter()
-            .map(|(position, line_len)| (position - history.file_entry_base, *line_len))
+            .map(|(position, suffix)| (position - history.file_entry_base, suffix.clone()))
             .collect::<Vec<_>>()
     };
     assert_eq!(pending_entries(actual), pending_entries(expected));
@@ -282,13 +282,9 @@ fn seeded_history(stifle: Option<usize>, position: usize) -> History {
     }
     history.restore_offset(position);
     history.current_edit = b"current\0\xffedit".to_vec();
-    history.file_pending.clear();
-    if let Some(entry) = history.entries.back() {
-        let position = history.file_entry_base + history.entries.len() - 1;
-        history
-            .file_pending
-            .push_back((position, entry.line_bytes.len()));
-    }
+    history
+        .file_pending
+        .drain(..history.file_pending.len().saturating_sub(1));
     history
 }
 

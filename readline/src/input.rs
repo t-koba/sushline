@@ -588,6 +588,10 @@ where
             .unwrap_or_else(|| state.buffer.point());
         let pending = std::mem::take(&mut state.paste.bracketed_paste_pending);
         state.paste.bracketed_paste = false;
+        // The binding recorded the opener. Close the frame even when EOF
+        // finished it, so replay cannot swallow the following keystrokes.
+        state.record_macro_raw_keys(&pending);
+        state.record_macro_raw_keys(BRACKETED_PASTE_END_SEQUENCE);
         if !pending.is_empty() {
             self.insert_literal(state, &pending, false);
         }

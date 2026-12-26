@@ -80,7 +80,6 @@ where
             }
             EditCommand::CapitalizeWord | EditCommand::DowncaseWord | EditCommand::UpcaseWord => {
                 use crate::buffer::WordCase;
-                state.record_undo();
                 let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
                     return Ok(EditorOutcome::Continue);
                 };
@@ -91,15 +90,18 @@ where
                     _ => WordCase::Capitalize,
                 };
                 let count = state.take_numeric_arg().unwrap_or(1);
-                state
-                    .buffer
-                    .case_words(case, count, word_breaks.as_deref(), unicode);
+                if let Some((span, replacement)) =
+                    state
+                        .buffer
+                        .word_case_edit(case, count, word_breaks.as_deref(), unicode)
+                {
+                    state.replace_span(span, replacement);
+                }
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::DeleteHorizontalSpace => {
-                state.record_undo();
-                state.buffer.delete_horizontal_space();
+                state.replace_span(state.buffer.horizontal_space(), Vec::new());
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }

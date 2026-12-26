@@ -863,33 +863,46 @@ impl LineBuffer {
 
     /// Delete horizontal space.
     pub fn delete_horizontal_space(&mut self) {
+        let span = self.horizontal_space();
+        self.replace_range_bytes(span.start, span.end, &[]);
+    }
+
+    pub(crate) fn horizontal_space(&self) -> std::ops::Range<usize> {
         let start = self.skip_chars_back(self.point, is_horizontal_space);
         let end = self.skip_chars(self.point, is_horizontal_space);
-        let _ = self.delete_range_bytes(start, end);
+        start..end
     }
 
     /// Upcase word.
     pub fn upcase_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
-        self.case_words(WordCase::Upper, 1, break_chars, unicode)
+        self.case_word(WordCase::Upper, break_chars, unicode)
     }
 
     /// Downcase word.
     pub fn downcase_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
-        self.case_words(WordCase::Lower, 1, break_chars, unicode)
+        self.case_word(WordCase::Lower, break_chars, unicode)
     }
 
     /// Capitalize word.
     pub fn capitalize_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
-        self.case_words(WordCase::Capitalize, 1, break_chars, unicode)
+        self.case_word(WordCase::Capitalize, break_chars, unicode)
     }
 
-    pub(crate) fn case_words(
-        &mut self,
+    fn case_word(&mut self, case: WordCase, breaks: Option<&str>, unicode: bool) -> bool {
+        let Some((span, replacement)) = self.word_case_edit(case, 1, breaks, unicode) else {
+            return false;
+        };
+        self.replace_range_bytes(span.start, span.end, &replacement);
+        true
+    }
+
+    pub(crate) fn word_case_edit(
+        &self,
         case: WordCase,
         count: i32,
         breaks: Option<&str>,
         unicode: bool,
-    ) -> bool {
+    ) -> Option<(std::ops::Range<usize>, Vec<u8>)> {
         let is_word = word_matcher(breaks, unicode);
         // Replace the entire span once. For a negative count it ends at
         // the original point, even when separators follow the last word.
@@ -911,7 +924,7 @@ impl LineBuffer {
             }
         }
         if start == end {
-            return false;
+            return None;
         }
         let mut replacement = Vec::with_capacity(end - start);
         let mut in_word = false;
@@ -934,8 +947,7 @@ impl LineBuffer {
                 }
             }
         }
-        self.replace_range_bytes(start, end, &replacement);
-        true
+        Some((start..end, replacement))
     }
 
     /// Transpose words.

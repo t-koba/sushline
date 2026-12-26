@@ -83,7 +83,6 @@ impl EditorState {
         bytewise: bool,
         append: bool,
     ) -> bool {
-        self.commit_pending_undo();
         let end = self.buffer.point();
         let count = argument.unwrap_or(1);
         let mut units = 0;
@@ -91,14 +90,15 @@ impl EditorState {
             units += 1;
         }
         let start = self.buffer.point();
-        let deleted = self.buffer.range_bytes(start, end);
-        let spaces = vec![b' '; units as usize];
-        self.buffer.replace_range_bytes(start, end, &spaces);
-        self.buffer.set_point(start);
         if argument.is_some() {
-            self.push_kill(deleted.clone(), super::KillDirection::Backward, append);
+            self.push_kill(
+                self.buffer.range_bytes(start, end),
+                super::KillDirection::Backward,
+                append,
+            );
         }
-        self.record_change(start, deleted, spaces);
+        self.replace_span(start..end, vec![b' '; units as usize]);
+        self.buffer.set_point(start);
         units == count
     }
 

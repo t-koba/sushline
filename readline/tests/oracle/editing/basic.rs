@@ -3242,6 +3242,16 @@ fn bash_and_sushline_match_overwrite_undo_and_paste() {
     let inputrc = "\"\\C-p\": overwrite-mode\n";
     let cases = [
         (
+            "undo_capitalize_keeps_unchanged_suffix",
+            b"abcd x\x01\x1bc\x1f!\r".as_slice(),
+            "abcd! x",
+        ),
+        (
+            "undo_already_uppercase_word",
+            b"ABCD x\x01\x1bu\x1f!\r".as_slice(),
+            "ABCD! x",
+        ),
+        (
             "quoted_key_extends_insert_run",
             b"ab\x16XY\x1f\r".as_slice(),
             "",

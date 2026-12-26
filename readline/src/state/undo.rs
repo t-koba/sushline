@@ -259,7 +259,17 @@ impl EditorState {
         self.record_change(self.buffer.point(), deleted, Vec::new());
     }
 
-    pub(super) fn record_change(&mut self, start: usize, deleted: Vec<u8>, inserted: Vec<u8>) {
+    /// Keep the whole command span, including unchanged bytes: undo
+    /// restores point at its end even for an already-capitalized word.
+    pub(crate) fn replace_span(&mut self, span: std::ops::Range<usize>, inserted: Vec<u8>) {
+        self.commit_pending_undo();
+        let deleted = self.buffer.range_bytes(span.start, span.end);
+        self.buffer
+            .replace_range_bytes(span.start, span.end, &inserted);
+        self.record_change(span.start, deleted, inserted);
+    }
+
+    fn record_change(&mut self, start: usize, deleted: Vec<u8>, inserted: Vec<u8>) {
         if !deleted.is_empty() || !inserted.is_empty() {
             self.undo.undo_stack.push(UndoRecord {
                 start,

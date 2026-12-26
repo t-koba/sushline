@@ -3242,6 +3242,11 @@ fn bash_and_sushline_match_overwrite_undo_and_paste() {
     let inputrc = "\"\\C-p\": overwrite-mode\n";
     let cases = [
         (
+            "overwrite_undo_restores_point_before_last_key",
+            b"abcdef\x01\x10XY\x1fZ\r".as_slice(),
+            "XZcdef",
+        ),
+        (
             "overwrite_then_undo_keeps_first_replacement",
             b"abcdef\x01\x06\x06\x06\x10X\x02\x06Y\x1f\r".as_slice(),
             "abcXef",

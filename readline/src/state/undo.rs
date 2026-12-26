@@ -24,32 +24,40 @@ struct ViPutUndo {
 /// The line state before the pending undo group.
 #[derive(Debug, Clone)]
 enum PendingUndo {
-    /// A contiguous insertion at `start`; undo removes the net growth there.
-    Insert { start: usize, base_len: usize },
+    /// A contiguous write. `base_len` excludes the bytes it replaced.
+    Write {
+        start: usize,
+        base_len: usize,
+        deleted: Vec<u8>,
+    },
     /// Any other run, which may have replaced bytes: the whole pre-run line.
     Snapshot(LineBuffer),
 }
 
 impl PendingUndo {
-    /// Whether the pending run has left the line bytes unchanged.
+    /// Whether committing the pending run would omit an unchanged edit.
     fn matches_buffer(&self, buffer: &LineBuffer) -> bool {
         match self {
-            // An append changes the length with every byte it writes.
-            Self::Insert { base_len, .. } => buffer.as_bytes().len() == *base_len,
+            // A write already records its exact inverse, even for identical bytes.
+            Self::Write { base_len, .. } => buffer.as_bytes().len() == *base_len,
             Self::Snapshot(before) => before.as_bytes() == buffer.as_bytes(),
         }
     }
 
-    /// The pre-run line, rebuilding it from an insertion span when needed.
+    /// The pre-run line, rebuilding it from a write span when needed.
     fn into_snapshot(self, buffer: &LineBuffer) -> LineBuffer {
         match self {
             Self::Snapshot(before) => before,
-            Self::Insert { start, base_len } => {
+            Self::Write {
+                start,
+                base_len,
+                deleted,
+            } => {
                 let mut before = buffer.clone();
                 let inserted = buffer.as_bytes().len().saturating_sub(base_len);
                 let end = start.saturating_add(inserted).min(before.as_bytes().len());
                 if start <= end {
-                    before.replace_range_bytes(start, end, &[]);
+                    before.replace_range_bytes(start, end, &deleted);
                 }
                 before
             }
@@ -136,16 +144,16 @@ impl EditorState {
         let vi_insert_run =
             vi_insert_keymap && self.vi.command_mode_entered && self.vi.vi_insert_change.is_some();
         if !resumes || (!vi_insert_run && (!single_byte || self.insert_run_capped())) {
-            if overwrites {
+            if overwrites && self.overwrite_tracking {
                 self.record_undo();
             } else {
-                // A pure insertion is described by its start and base length;
-                // copying the whole line per 20-byte group would make a long
-                // run quadratic in the line length.
+                // Ordinary insertion and Emacs overwrite advance contiguously.
+                // Only vi replace can back up and restore earlier steps.
                 self.commit_pending_undo();
-                self.undo.pending_undo = Some(PendingUndo::Insert {
+                self.undo.pending_undo = Some(PendingUndo::Write {
                     start: self.buffer.point(),
                     base_len: self.buffer.as_bytes().len(),
+                    deleted: Vec::new(),
                 });
             }
             self.undo.pending_insert_undo_point = Some(self.buffer.point());
@@ -155,9 +163,20 @@ impl EditorState {
         }
     }
 
+    pub(super) fn remember_overwritten_bytes(&mut self, end: usize) {
+        if let Some(PendingUndo::Write {
+            base_len, deleted, ..
+        }) = &mut self.undo.pending_undo
+        {
+            let replaced = &self.buffer.as_bytes()[self.buffer.point()..end];
+            deleted.extend_from_slice(replaced);
+            *base_len -= replaced.len();
+        }
+    }
+
     fn insert_run_capped(&self) -> bool {
         match &self.undo.pending_undo {
-            Some(PendingUndo::Insert { base_len, .. }) => {
+            Some(PendingUndo::Write { base_len, .. }) => {
                 self.buffer.len_bytes().saturating_sub(*base_len) >= MAX_INSERT_UNDO_BYTES
             }
             Some(PendingUndo::Snapshot(before)) => UndoRecord::from_buffers(before, &self.buffer)
@@ -395,13 +414,17 @@ impl EditorState {
         let undo_point = self.undo.pending_replace_undo_point.take();
         let insert_point = self.undo.pending_insert_undo_point.take();
         let entry = match before {
-            PendingUndo::Insert { start, base_len } => {
+            PendingUndo::Write {
+                start,
+                base_len,
+                deleted,
+            } => {
                 let len = self.buffer.len_bytes().saturating_sub(base_len);
                 (len > 0).then(|| UndoRecord {
                     start,
-                    deleted: Vec::new(),
+                    deleted,
                     inserted: self.buffer.range_bytes(start, start + len),
-                    undo_point: None,
+                    undo_point: Some(start),
                 })
             }
             PendingUndo::Snapshot(before) => UndoRecord::from_buffers(&before, &self.buffer),

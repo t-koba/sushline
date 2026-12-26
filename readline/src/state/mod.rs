@@ -322,7 +322,7 @@ impl EditorState {
         self.overwrite_step(end, bytes);
     }
 
-    /// Apply one typed unit. Only vi replace needs the old bytes for Backspace.
+    /// Save the replaced range for vi Backspace or ordinary overwrite undo.
     pub(crate) fn overwrite_step(&mut self, end: usize, inserted: &[u8]) {
         let start = self.buffer.point();
         if self.overwrite_tracking {
@@ -332,6 +332,8 @@ impl EditorState {
                 inserted_len: inserted.len(),
                 units: 1,
             });
+        } else {
+            self.remember_overwritten_bytes(end);
         }
         if start == end {
             self.buffer.insert_bytes(inserted);
@@ -480,7 +482,13 @@ impl EditorState {
         // Coalesced typed input can bypass command dispatch.
         self.after_buffer_edit();
         self.search.reverse_search = None;
-        self.undo.pending_insert = Some(PendingInsert::Active(self.buffer.point()));
+        if self.overwrite_mode && !self.overwrite_tracking {
+            // GNU groups each Emacs overwrite command separately, even when
+            // typing past the line end. A numeric repeat is still one command.
+            self.commit_pending_undo();
+        } else {
+            self.undo.pending_insert = Some(PendingInsert::Active(self.buffer.point()));
+        }
     }
 
     fn after_buffer_edit(&mut self) {

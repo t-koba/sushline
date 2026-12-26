@@ -357,6 +357,12 @@ fn negative_arguments_match_readline_line_kill_case_and_transpose_rules() {
 #[test]
 fn overwrite_mode_argument_and_backspace_matches_gnu_boundaries() {
     for (name, keys, expected) in [
+        ("undo past end", b"a\x01\x0fXYZ\x1f\r".as_slice(), "XY"),
+        (
+            "undo counted replacement",
+            b"abcd\x01\x0fX\x1b3Y\x1fZ\r".as_slice(),
+            "XZcd",
+        ),
         ("at end", b"ab\x0f\x7f\x1b0\x0fc\r".as_slice(), "ac"),
         (
             "interior",
@@ -2806,17 +2812,6 @@ fn undo_point_and_grouping_cases() {
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(expected.to_vec()), "{name}");
     }
-}
-
-#[test]
-fn undo_counts_replaced_bytes_when_overwrite_runs_past_end() {
-    // One replacement and 19 appended bytes fill the group, despite net growth of 19.
-    let input = format!("a\x01\x10{}Y\x1f\r", "x".repeat(20));
-    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.into_bytes())]);
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-p\": overwrite-mode").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(vec![b'x'; 20]));
 }
 
 #[test]

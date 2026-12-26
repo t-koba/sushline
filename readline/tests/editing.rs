@@ -243,6 +243,29 @@ fn inputrc_can_make_ctrl_v_harmless_before_bracketed_paste() {
 }
 
 #[test]
+fn inputrc_macros_feed_history_queries_and_resume_editing() {
+    for body in [r"\C-rneedle\C-m", r"\epneedle\C-m\C-m"] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x0f!\r".to_vec())]);
+        let mut history = History::new();
+        history.push("find needle");
+        history.push("other");
+        let mut editor = Editor::new(isolated_config(), terminal, history);
+        editor
+            .load_inputrc_str(&format!(
+                "\"\\ep\": non-incremental-reverse-search-history\n\"\\C-o\": \"{body}next\""
+            ))
+            .unwrap();
+        for expected in ["find needle", "next!"] {
+            assert_eq!(
+                editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+                ReadlineResult::Line(expected.as_bytes().to_vec()),
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
 fn inputrc_macro_body_replays_key_sequences_with_meta_variables() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(b"abc".to_vec()),

@@ -10,9 +10,9 @@
 
 ## Editing and completion
 
+- Macros can now enter a history search, type a query and accept the match.
 - Ctrl-V now quotes a Ctrl-C input byte in history searches and the named
   command prompt. SIGINT still follows the configured interrupt policy.
-
 - Bracketed paste now preserves high bytes even with `convert-meta` on,
   preventing pasted text from ending the paste prematurely. Large pastes
   also avoid repeated scans of the buffered text.

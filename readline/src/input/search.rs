@@ -656,7 +656,6 @@ where
                         Some(KeyBinding::Macro(_))
                     ) =>
             {
-                state.search.reverse_search = Some(search.clone());
                 return self.update_search_with_input(state, search, input, hooks);
             }
             // GNU's Ctrl-Y extends the query with the rest of the displayed
@@ -766,8 +765,7 @@ where
         // terminate and execute. Bypass the keymap for chunks without
         // ASCII controls.
         if !raw_meta && !bytes.is_empty() && !bytes.iter().any(|byte| byte.is_ascii_control()) {
-            let input = bytes.to_vec();
-            search.query.extend(input);
+            search.query.extend_from_slice(bytes);
             if self.refresh_reverse_search_match(state, &mut search, false) {
                 self.ding()?;
             }

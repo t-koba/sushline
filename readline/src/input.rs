@@ -294,29 +294,7 @@ where
             }
             state.input.applied_command = false;
             state.input.changed_display = false;
-            // An ESC that shares an input batch with following bytes starts
-            // a key sequence in GNU Readline, so it ends the search as a
-            // meta prefix rather than as an isearch terminator. Establish
-            // the selected line at the match point and let the ESC continue
-            // through ordinary dispatch with the rest of the batch. A lone
-            // ESC, including one at the end of a batch, still terminates.
-            if !state.search.quoted_pending
-                && !rest.is_empty()
-                && byte == b"\x1b"
-                && self.is_isearch_terminator(byte)
-                && let Some(mut search) = state.search.reverse_search.take()
-            {
-                state.input.changed_display = true;
-                state.search.quoted_pending = false;
-                self.restore_isearch_line_for_editing(state, &mut search, false);
-            }
-            let outcome = if state.search.non_incremental_search.is_some() {
-                self.handle_non_incremental_search(state, byte)?
-            } else if state.search.reverse_search.is_some() {
-                self.handle_reverse_search(state, byte[0], hooks)?
-            } else {
-                self.handle_bytes(state, byte, hooks)?
-            };
+            let outcome = self.dispatch_stream_byte(state, byte, !rest.is_empty(), hooks)?;
             if state.input.interrupted {
                 return Ok((outcome, rest.to_vec(), drawn));
             }
@@ -347,6 +325,39 @@ where
         Ok((outcome, Vec::new(), drawn))
     }
 
+    // Query ownership is independent of whether the byte came from the
+    // terminal or a macro. Redisplay and queued suffixes belong to the caller.
+    fn dispatch_stream_byte(
+        &mut self,
+        state: &mut EditorState,
+        byte: &[u8],
+        has_more: bool,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        // An ESC that shares an input batch with following bytes starts
+        // a key sequence in GNU Readline, so it ends the search as a
+        // meta prefix rather than as an isearch terminator. Establish
+        // the selected line at the match point and let the ESC continue
+        // through ordinary dispatch with the rest of the batch. A lone
+        // ESC, including one at the end of a batch, still terminates.
+        if !state.search.quoted_pending
+            && has_more
+            && byte == b"\x1b"
+            && self.is_isearch_terminator(byte)
+            && let Some(mut search) = state.search.reverse_search.take()
+        {
+            state.input.changed_display = true;
+            self.restore_isearch_line_for_editing(state, &mut search, false);
+        }
+        if state.search.non_incremental_search.is_some() {
+            self.handle_non_incremental_search(state, byte)
+        } else if state.search.reverse_search.is_some() {
+            self.handle_reverse_search(state, byte[0], hooks)
+        } else {
+            self.handle_bytes(state, byte, hooks)
+        }
+    }
+
     /// Dispatch a macro expansion one byte at a time, sharing the input stream
     /// with key requests. If a macro ends the read, resume its suffix in the
     /// next prompt, before the remaining terminal bytes.
@@ -366,7 +377,7 @@ where
             }
             let (byte, tail) = rest.split_at(1);
             rest = tail;
-            let outcome = self.handle_bytes(state, byte, hooks)?;
+            let outcome = self.dispatch_stream_byte(state, byte, !rest.is_empty(), hooks)?;
             let outcome = if matches!(outcome, EditorOutcome::Continue) && state.auto_accept_ready()
             {
                 EditorOutcome::Accepted(state.buffer.as_bytes().to_vec())

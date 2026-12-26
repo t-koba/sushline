@@ -751,9 +751,7 @@ where
             }
             "vi-put" => {
                 let bytewise = self.char_motion_is_bytewise();
-                let yank_len = state.vi_put_yank_len();
-                let before_edit = state.buffer.clone();
-                state.record_undo();
+                let put = state.begin_vi_put_undo();
                 let yanked = if key == b"P" {
                     state.vi_put(bytewise)
                 } else {
@@ -765,13 +763,7 @@ where
                     state.set_vi_redo(change);
                     state.after_non_kill_command();
                     state.kill.last_was_vi_put = true;
-                    // GNU keeps a lowercase put and its dot-replays in one
-                    // undo entry; an uppercase put starts a separate group.
-                    if !(key == b"p"
-                        && state.extend_vi_put_undo(&before_edit, state.buffer.point(), yank_len))
-                    {
-                        state.start_vi_put_undo(&before_edit, state.buffer.point(), yank_len);
-                    }
+                    state.finish_vi_put_undo(put, key == b"p");
                     return Ok(EditorOutcome::Continue);
                 } else {
                     // GNU leaves the previous redo command intact when the
@@ -795,9 +787,7 @@ where
                         None => original.clone(),
                     };
                     if let Some((command, saved_count)) = vi_put_redo(&bytes) {
-                        let yank_len = state.vi_put_yank_len();
-                        let before_edit = state.buffer.clone();
-                        state.record_undo();
+                        let put = state.begin_vi_put_undo();
                         let count = explicit.unwrap_or(saved_count).max(1) as usize;
                         for _ in 0..count {
                             let yanked = if command == b'P' {
@@ -814,15 +804,7 @@ where
                         // plain dot repeats that count, not the older one.
                         state.set_vi_redo(bytes);
                         state.after_non_kill_command();
-                        if command != b'p'
-                            || !state.extend_vi_put_undo(
-                                &before_edit,
-                                state.buffer.point(),
-                                yank_len,
-                            )
-                        {
-                            state.start_vi_put_undo(&before_edit, state.buffer.point(), yank_len);
-                        }
+                        state.finish_vi_put_undo(put, command == b'p');
                         return Ok(EditorOutcome::Continue);
                     }
                     if let Some(insert) = vi_insert_redo(&bytes) {

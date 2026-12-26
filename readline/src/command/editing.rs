@@ -97,15 +97,7 @@ where
             }
 
             EditCommand::QuotedInsert => {
-                // GNU reads |count| consecutive raw bytes for a negative
-                // quoted-insert count, inserting each one once. Positive
-                // counts repeat a single quoted byte.
-                if let Some(arg) = state.numeric_arg.filter(|arg| *arg < 0) {
-                    state.input.quoted_insert_remaining = arg.unsigned_abs();
-                    state.take_numeric_arg();
-                }
-                state.input.quoted_insert = true;
-                state.after_non_kill_command();
+                state.begin_quoted_insert();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::RevertLine => {
@@ -155,7 +147,6 @@ where
                 let control = key.iter().any(u8::is_ascii_control);
                 let text = std::str::from_utf8(key).ok();
                 let overwrites = state.overwrite_mode
-                    && state.buffer.point() < state.buffer.len_bytes()
                     && !control
                     && (text.is_some() || self.char_motion_is_bytewise());
                 state.record_insert_undo(
@@ -224,7 +215,7 @@ where
                 {
                     self.blink_matching_paren(state)?;
                 }
-                state.after_self_insert();
+                state.after_typed_insert(overwrites);
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::TransposeChars => {

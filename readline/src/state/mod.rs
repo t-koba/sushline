@@ -478,16 +478,33 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn begin_quoted_insert(&mut self) {
+        // GNU reads |count| consecutive raw bytes for a negative
+        // quoted-insert count, inserting each one once. Positive
+        // counts repeat a single quoted byte.
+        if let Some(arg) = self.numeric_arg.filter(|arg| *arg < 0) {
+            self.input.quoted_insert_remaining = arg.unsigned_abs();
+            self.take_numeric_arg();
+        }
+        // The prefix is not an edit. The literal byte decides whether
+        // to extend the pending insertion, just as for a paste.
+        self.input.quoted_insert = true;
+        self.finish_non_kill_command(false);
+    }
+
     pub(crate) fn after_self_insert(&mut self) {
         // Coalesced typed input can bypass command dispatch.
         self.after_buffer_edit();
         self.search.reverse_search = None;
-        if self.overwrite_mode && !self.overwrite_tracking {
+        self.undo.pending_insert = Some(PendingInsert::Active(self.buffer.point()));
+    }
+
+    pub(crate) fn after_typed_insert(&mut self, overwrites: bool) {
+        self.after_self_insert();
+        if overwrites && !self.overwrite_tracking {
             // GNU groups each Emacs overwrite command separately, even when
             // typing past the line end. A numeric repeat is still one command.
             self.commit_pending_undo();
-        } else {
-            self.undo.pending_insert = Some(PendingInsert::Active(self.buffer.point()));
         }
     }
 

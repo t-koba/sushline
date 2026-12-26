@@ -786,9 +786,7 @@ where
         bytes: &[u8],
         count: u32,
     ) -> std::io::Result<()> {
-        let overwrites = state.overwrite_mode
-            && state.buffer.point() < state.buffer.len_bytes()
-            && !state.input.quoted_single_byte;
+        let overwrites = state.overwrite_mode && !state.input.quoted_single_byte;
         self.begin_literal_insert(state, count == 1 && bytes.len() == 1, overwrites);
         if !state.overwrite_mode {
             state.buffer.insert_repeated_bytes(bytes, count)?;
@@ -825,7 +823,7 @@ where
             }
         }
         state.record_vi_insert_bytes(bytes);
-        state.after_self_insert();
+        state.after_typed_insert(overwrites);
         Ok(())
     }
 

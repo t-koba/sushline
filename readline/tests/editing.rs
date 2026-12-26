@@ -2906,19 +2906,19 @@ fn tab_insert_honors_numeric_argument() {
 }
 
 #[test]
-fn undo_tab_insert_extends_single_byte_entry() {
-    // `tab-insert` records a single-byte insert, so `ab` + tab stays in one
-    // entry and a single undo clears all three columns.
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"ab".to_vec()),
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(vec![0x1f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": tab-insert").unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"".to_vec()));
+fn explicit_inserts_group_together_but_not_with_overwrites() {
+    for (keys, expected) in [
+        (b"ab\t\x16X\x1f\r".as_slice(), ""),
+        (b"ab\x01\x10X\t\x16Y\x1f\r", "Xb"),
+        (b"ab\x01\x10\t\x16YX\x1f\r", "\tYab"),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
+        line.load_inputrc_str("\"\\C-i\": tab-insert\n\"\\C-p\": overwrite-mode")
+            .unwrap();
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
+    }
 }
 
 #[test]

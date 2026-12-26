@@ -11,7 +11,8 @@
 
 - In Emacs overwrite mode, undo reverses the last key and restores the
   starting cursor position, even past the end of the line. A counted replacement
-  undoes as one command.
+  undoes as one command. Quoted bytes and inserted tabs still group with
+  adjacent insertions.
 - Character-limited reads no longer recount the entire line after every
   character typed at the end.
 - Bracketed paste inserts once, even with a numeric prefix or in overwrite

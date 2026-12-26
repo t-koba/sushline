@@ -143,8 +143,11 @@ impl EditorState {
         // of length or byte width, unlike the initial vi buffer.
         let vi_insert_run =
             vi_insert_keymap && self.vi.command_mode_entered && self.vi.vi_insert_change.is_some();
-        if !resumes || (!vi_insert_run && (!single_byte || self.insert_run_capped())) {
-            if overwrites && self.overwrite_tracking {
+        let standalone = overwrites && !self.overwrite_tracking;
+        let replaces_text = overwrites && self.buffer.point() < self.buffer.len_bytes();
+        if standalone || !resumes || (!vi_insert_run && (!single_byte || self.insert_run_capped()))
+        {
+            if replaces_text && self.overwrite_tracking {
                 self.record_undo();
             } else {
                 // Ordinary insertion and Emacs overwrite advance contiguously.
@@ -157,7 +160,7 @@ impl EditorState {
                 });
             }
             self.undo.pending_insert_undo_point = Some(self.buffer.point());
-        } else if overwrites && let Some(before) = self.undo.pending_undo.take() {
+        } else if replaces_text && let Some(before) = self.undo.pending_undo.take() {
             self.undo.pending_undo =
                 Some(PendingUndo::Snapshot(before.into_snapshot(&self.buffer)));
         }

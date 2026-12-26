@@ -291,31 +291,20 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
                 if !editor.pending_macro_replay.bytes.is_empty() {
                     break;
                 }
-                let (bytes, tail) = if editor.pending_input.stuffed_prefix != 0 {
-                    let mut pending = std::mem::take(&mut editor.pending_input);
-                    let tail = pending.bytes.split_off(pending.stuffed_prefix);
-                    (pending.bytes, tail)
+                let batch = if editor.pending_input.stuffed_prefix != 0 {
+                    std::mem::take(&mut editor.pending_input)
                 } else if editor.pending_input.bytes.is_empty() {
                     let Some(PendingEvent::Stuffed(bytes)) = editor.pending_events.front_mut()
                     else {
                         break;
                     };
-                    let bytes = std::mem::take(bytes);
+                    let batch = PendingInput::stuffed(std::mem::take(bytes));
                     editor.pending_events.pop_front();
-                    (bytes, Vec::new())
+                    batch
                 } else {
                     break;
                 };
-                let result = read.process(Ok(TerminalEvent::Bytes(bytes)), hooks, &mut now);
-                {
-                    // The whole batch was stuffed and hook/command refills land
-                    // in `pending_events`, so every unconsumed byte left in
-                    // `pending_input` is still stuffed. The terminal tail keeps
-                    // its place after that remainder in FIFO order.
-                    let pending = &mut read.cleanup.editor.pending_input;
-                    pending.stuffed_prefix = pending.bytes.len();
-                    pending.bytes.extend(tail);
-                }
+                let result = read.process_bytes(batch, true, hooks, &mut now);
                 if let Poll::Ready(result) = result? {
                     return read.finish(result, hooks);
                 }
@@ -1683,41 +1672,90 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 continue;
             }
             let taken = std::mem::take(&mut self.cleanup.editor.pending_input);
-            if !taken.bytes.is_empty() {
-                // The unconsumed bytes keep the stuffed origin of the leading
-                // part of this batch that dispatch did not consume.
-                let stuffed = taken.stuffed_prefix.min(taken.bytes.len());
-                let batch = taken.bytes.len();
-                let outcome = self.process(Ok(TerminalEvent::Bytes(taken.bytes)), hooks, now)?;
-                let pending = &mut self.cleanup.editor.pending_input;
-                let unconsumed = pending.bytes.len();
-                pending.stuffed_prefix = stuffed.saturating_sub(batch.saturating_sub(unconsumed));
-                if let Poll::Ready(result) = outcome {
-                    return Ok(ControlFlow::Break(result));
+            let outcome = if !taken.bytes.is_empty() {
+                self.process_bytes(taken, false, hooks, now)?
+            } else if let Some(event) = self.cleanup.editor.pending_events.pop_front() {
+                match event {
+                    PendingEvent::Stuffed(bytes) => {
+                        self.process_bytes(PendingInput::stuffed(bytes), false, hooks, now)?
+                    }
+                    PendingEvent::Deferred(event) => self.process(Ok(event), hooks, now)?,
                 }
-                continue;
+            } else {
+                self.schedule_event(now);
+                return Ok(ControlFlow::Continue(timeout));
+            };
+            if let Poll::Ready(result) = outcome {
+                return Ok(ControlFlow::Break(result));
             }
-            if let Some(event) = self.cleanup.editor.pending_events.pop_front() {
-                let (event, stuffed) = match event {
-                    PendingEvent::Stuffed(bytes) => (TerminalEvent::Bytes(bytes), true),
-                    PendingEvent::Deferred(event) => (event, false),
-                };
-                let outcome = self.process(Ok(event), hooks, now)?;
-                if stuffed {
-                    // The whole batch was stuffed and hook/command refills land
-                    // in `pending_events`, so every unconsumed byte left in
-                    // the drained `pending_input` is still stuffed.
-                    let pending = &mut self.cleanup.editor.pending_input;
-                    pending.stuffed_prefix = pending.bytes.len();
-                }
-                if let Poll::Ready(result) = outcome {
-                    return Ok(ControlFlow::Break(result));
-                }
-                continue;
-            }
-            self.schedule_event(now);
-            return Ok(ControlFlow::Continue(timeout));
         }
+    }
+
+    fn process_bytes(
+        &mut self,
+        mut batch: PendingInput,
+        stuffed_only: bool,
+        hooks: &mut impl Hooks,
+        now: &mut impl FnMut() -> Instant,
+    ) -> Result<Poll<ReadlineResult>, ReadlineError> {
+        let len = if stuffed_only {
+            batch.stuffed_prefix
+        } else {
+            batch.bytes.len()
+        };
+        if len == 0 {
+            return Ok(Poll::Pending);
+        }
+        let editor = &mut *self.cleanup.editor;
+        let state = &mut self.state;
+        let dispatch = editor
+            .run_editor_hook(state, HookStage::Active, hooks, |h, e| {
+                h.input_available_hook(e)
+            })
+            .and_then(|_| {
+                editor.dispatch_input_bytes(state, &batch.bytes.make_contiguous()[..len], hooks)
+            });
+        let (outcome, remainder, drawn) = match dispatch {
+            Ok(result) => result,
+            Err(error) => {
+                // A terminal tail outside startup grace was never dispatched.
+                if len < batch.bytes.len() {
+                    batch.bytes.drain(..len);
+                    batch.stuffed_prefix = 0;
+                    editor.pending_input = batch;
+                }
+                return Err(error);
+            }
+        };
+        // Advance the head, not the entire tail, for each accepted line.
+        // Startup grace dispatches only the stuffed prefix; the terminal
+        // tail stays in place. Replayed key bytes precede both remainders.
+        let remaining = remainder.len();
+        let consumed = len - remaining;
+        batch.bytes.drain(..consumed);
+        let replay = &mut state.input.key_dispatch_remainder;
+        batch.stuffed_prefix = if batch.stuffed_prefix == len {
+            remaining + replay.len()
+        } else {
+            batch
+                .stuffed_prefix
+                .saturating_sub(consumed.saturating_sub(replay.len()))
+        };
+        for byte in replay.drain(..).rev() {
+            batch.bytes.push_front(byte);
+        }
+        // Hook refills go to pending_events, after this batch.
+        if !batch.bytes.is_empty() {
+            editor.pending_input = batch;
+        }
+        if let Poll::Ready(result) = self.finish_if_done(outcome)? {
+            return Ok(Poll::Ready(result));
+        }
+        self.reset_key_timeout(now);
+        if !drawn || self.state.display.pending_text {
+            self.cleanup.editor.render(&mut self.state)?;
+        }
+        Ok(Poll::Pending)
     }
 
     fn process(
@@ -1793,31 +1831,12 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
                 }
                 editor.render(state)?;
             }
-            TerminalEvent::Bytes(bytes) if bytes.is_empty() => {}
             TerminalEvent::Bytes(bytes) => {
-                editor.run_editor_hook(state, HookStage::Active, hooks, |h, e| {
-                    h.input_available_hook(e)
-                })?;
-                let (outcome, remainder, drawn) =
-                    editor.dispatch_input_bytes(state, &bytes, hooks)?;
-                // The dispatching context (startup grace or `prepare`) restores
-                // the stuffed origin of these bytes from the dispatched batch's
-                // leading stuffed portion; hook/command refills during dispatch
-                // land in `pending_events`. The key remainder precedes the batch
-                // tail, matching batch order.
-                editor
-                    .pending_input
-                    .bytes
-                    .append(&mut state.input.key_dispatch_remainder);
-                editor.pending_input.bytes.extend(remainder);
-                if let Poll::Ready(result) = self.finish_if_done(outcome)? {
-                    return Ok(Poll::Ready(result));
-                }
-                self.reset_key_timeout(now);
-                // Unless a key already drew the batch, draw its text now.
-                if !drawn || self.state.display.pending_text {
-                    self.cleanup.editor.render(&mut self.state)?;
-                }
+                let batch = PendingInput {
+                    bytes: bytes.into(),
+                    stuffed_prefix: 0,
+                };
+                return self.process_bytes(batch, false, hooks, now);
             }
             TerminalEvent::Eof if state.input.command_key.is_some() => {
                 let outcome = editor.resume_application_command(state, None, hooks)?;
@@ -1865,7 +1884,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         editor
             .pending_input
             .bytes
-            .append(&mut self.state.input.key_dispatch_remainder);
+            .extend(self.state.input.key_dispatch_remainder.drain(..));
         self.finish_pending_outcome(outcome, now)
     }
 

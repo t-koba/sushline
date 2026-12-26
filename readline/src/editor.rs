@@ -114,9 +114,18 @@ pub(crate) type LineHinter<H> = dyn FnMut(&[u8], usize, &H) -> Option<LineHint> 
 
 #[derive(Default)]
 struct PendingInput {
-    bytes: Vec<u8>,
+    bytes: VecDeque<u8>,
     // A nested read can leave a terminal tail after the outer stuffed bytes.
     stuffed_prefix: usize,
+}
+
+impl PendingInput {
+    fn stuffed(bytes: Vec<u8>) -> Self {
+        Self {
+            stuffed_prefix: bytes.len(),
+            bytes: bytes.into(),
+        }
+    }
 }
 
 enum PendingEvent {
@@ -559,7 +568,7 @@ where
             if pending.stuffed_prefix == pending.bytes.len() {
                 pending.stuffed_prefix += bytes.len();
             }
-            pending.bytes.extend_from_slice(bytes);
+            pending.bytes.extend(bytes);
         } else {
             self.queue_input_after_buffered(bytes.to_vec());
         }

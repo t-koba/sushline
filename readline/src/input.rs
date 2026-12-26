@@ -219,26 +219,26 @@ where
     ///
     /// The result carries the outcome of the dispatch, the bytes that
     /// follow an accepted line, and whether the batch was drawn.
-    pub(super) fn dispatch_input_bytes(
+    pub(super) fn dispatch_input_bytes<'a>(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        bytes: &'a [u8],
         hooks: &mut impl Hooks,
-    ) -> Result<(EditorOutcome, Vec<u8>, bool), ReadlineError> {
+    ) -> Result<(EditorOutcome, &'a [u8], bool), ReadlineError> {
         // Only self-inserts already waiting in this batch are typeahead.
         state.macro_state.last_recorded_self_insert = false;
         let mut rest = bytes;
         let mut drawn = false;
         while !rest.is_empty() {
             if state.auto_accept_ready() {
-                return Ok((EditorOutcome::Accepted, rest.to_vec(), drawn));
+                return Ok((EditorOutcome::Accepted, rest, drawn));
             }
             let (byte, tail) = rest.split_at(1);
             rest = tail;
             if state.input.command_key.is_some() {
                 let outcome = self.handle_bytes(state, byte, hooks)?;
                 if !matches!(outcome, EditorOutcome::Continue) {
-                    return Ok((outcome, rest.to_vec(), drawn));
+                    return Ok((outcome, rest, drawn));
                 }
                 self.render(state)?;
                 drawn = true;
@@ -247,10 +247,10 @@ where
             if state.completion.display.is_some() {
                 let outcome = self.handle_bytes(state, byte, hooks)?;
                 if !matches!(outcome, EditorOutcome::Continue) {
-                    return Ok((outcome, rest.to_vec(), drawn));
+                    return Ok((outcome, rest, drawn));
                 }
                 if state.input.interrupted {
-                    return Ok((EditorOutcome::Continue, rest.to_vec(), drawn));
+                    return Ok((EditorOutcome::Continue, rest, drawn));
                 }
                 if state.completion.display.is_none() {
                     self.render(state)?;
@@ -272,7 +272,7 @@ where
             {
                 self.handle_input_interrupt(state)?;
                 if state.input.interrupted {
-                    return Ok((EditorOutcome::Continue, rest.to_vec(), drawn));
+                    return Ok((EditorOutcome::Continue, rest, drawn));
                 }
                 self.render(state)?;
                 drawn = true;
@@ -297,7 +297,7 @@ where
             state.input.typeahead = false;
             let outcome = outcome?;
             if state.input.interrupted {
-                return Ok((outcome, rest.to_vec(), drawn));
+                return Ok((outcome, rest, drawn));
             }
             // GNU Readline defers the redisplay of typed text until the
             // input batch ends and redraws after every other key, so a
@@ -315,7 +315,7 @@ where
                 drawn = true;
             }
             if !matches!(outcome, EditorOutcome::Continue) {
-                return Ok((outcome, rest.to_vec(), drawn));
+                return Ok((outcome, rest, drawn));
             }
         }
         let outcome = if state.auto_accept_ready() {
@@ -323,7 +323,7 @@ where
         } else {
             EditorOutcome::Continue
         };
-        Ok((outcome, Vec::new(), drawn))
+        Ok((outcome, rest, drawn))
     }
 
     // Query ownership is independent of whether the byte came from the

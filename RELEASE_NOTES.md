@@ -10,7 +10,8 @@
 ## Editing and replay
 
 - Accepting a line now returns the edit buffer directly, avoiding an extra
-  copy even for large pastes.
+  copy even for large pastes. Reading multiple queued lines no longer
+  copies all remaining input after each line.
 - Undo restores the cursor at the original deletion, word kill, yank or vi
   put even when identical text follows. In vi mode, `3.` after `P` inserts
   three intact copies of the text.

@@ -445,102 +445,50 @@ impl LineBuffer {
         (raw_end == target).then_some((target - 1, raw_ch))
     }
 
-    fn decoded_char_indices(&self) -> Vec<(usize, char)> {
-        self.decoded_char_indices_in_range(0, self.bytes.len())
-    }
-
-    fn decoded_char_indices_in_range(&self, start: usize, end: usize) -> Vec<(usize, char)> {
-        let mut out = Vec::new();
-        let mut idx = self.clamp_boundary(start);
-        let end = end.min(self.bytes.len());
-        while idx < end {
-            let Some((next, ch)) = self.decoded_char_at(idx) else {
-                break;
-            };
-            out.push((idx, ch));
-            idx = next;
-        }
-        out
-    }
-
-    fn decoded_chars_in_range(&self, start: usize, end: usize) -> Vec<char> {
-        self.decoded_char_indices_in_range(start, end)
-            .into_iter()
-            .map(|(_, ch)| ch)
-            .collect()
+    fn chars_from(&self, mut start: usize) -> impl Iterator<Item = (usize, char)> + '_ {
+        std::iter::from_fn(move || {
+            let (end, ch) = self.decoded_char_at(start)?;
+            let idx = start;
+            start = end;
+            Some((idx, ch))
+        })
     }
 
     pub(crate) fn matching_open_paren_before_point(&self) -> Option<usize> {
-        if self.point == 0 || self.char_before_point() != Some(')') {
+        let (idx, ')') = self.prev_char(self.point)? else {
             return None;
-        }
-        let mut depth = 0_usize;
-        for (idx, ch) in self
-            .decoded_char_indices_in_range(0, self.point)
-            .into_iter()
-            .rev()
-        {
-            match ch {
-                ')' => depth += 1,
-                '(' => {
-                    depth = depth.saturating_sub(1);
+        };
+        self.matching_bracket(idx)
+    }
+
+    // ASCII brackets cannot occur inside a multibyte scalar.
+    pub(crate) fn matching_bracket(&self, pos: usize) -> Option<usize> {
+        fn scan(
+            indices: impl Iterator<Item = usize>,
+            bytes: &[u8],
+            from: u8,
+            to: u8,
+        ) -> Option<usize> {
+            let mut depth = 0usize;
+            for idx in indices {
+                if bytes[idx] == from {
+                    depth += 1;
+                } else if bytes[idx] == to {
                     if depth == 0 {
                         return Some(idx);
                     }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
-
-    /// First bracket at or after `start`, in byte order, like GNU's vi `%`
-    /// scan from point to the next bracket.
-    pub(crate) fn first_bracket_from(&self, start: usize) -> Option<(usize, char)> {
-        self.decoded_char_indices_in_range(start, self.bytes.len())
-            .into_iter()
-            .find(|(_, ch)| matches!(ch, '(' | ')' | '[' | ']' | '{' | '}'))
-    }
-
-    pub(crate) fn find_matching_bracket_forward(
-        &self,
-        start: usize,
-        open: char,
-        close: char,
-    ) -> Option<usize> {
-        let mut depth = 0usize;
-        for (idx, ch) in self.decoded_char_indices_in_range(start, self.bytes.len()) {
-            if ch == open {
-                depth += 1;
-            } else if ch == close {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(idx);
+                    depth -= 1;
                 }
             }
+            None
         }
-        None
-    }
-
-    pub(crate) fn find_matching_bracket_backward(
-        &self,
-        start: usize,
-        open: char,
-        close: char,
-    ) -> Option<usize> {
-        let mut depth = 0usize;
-        for (idx, ch) in self
-            .decoded_char_indices_in_range(0, start.saturating_add(1))
-            .into_iter()
-            .rev()
-        {
-            if ch == close {
-                depth += 1;
-            } else if ch == open {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(idx);
-                }
+        let from = self.bytes[pos];
+        for (open, close) in [(b'(', b')'), (b'[', b']'), (b'{', b'}')] {
+            if from == open {
+                return scan(pos + 1..self.bytes.len(), &self.bytes, open, close);
+            }
+            if from == close {
+                return scan((0..pos).rev(), &self.bytes, close, open);
             }
         }
         None
@@ -935,9 +883,9 @@ impl LineBuffer {
         F: FnMut(usize, char) -> String,
     {
         let mut replacement = String::new();
-        for (idx, ch) in self
-            .decoded_chars_in_range(start, end)
-            .into_iter()
+        for (idx, (_, ch)) in self
+            .chars_from(start)
+            .take_while(|(pos, _)| *pos < end)
             .enumerate()
         {
             replacement.push_str(&f(idx, ch));

@@ -694,43 +694,19 @@ fn is_vi_word_mark(ch: char) -> bool {
 
 pub(super) const DEFAULT_COMPLETION_BREAK_CHARS: &[u8] = b" \t\n'\"`$|&;<>(){}";
 
-/// Repeat `find` from an advancing index. A short count still reports the last
-/// match reached.
-fn find_nth_forward(
+/// Report the last match even when fewer than `count` are available.
+fn find_nth<T: PartialEq>(
+    items: impl Iterator<Item = (usize, T)>,
+    target: T,
     count: usize,
-    mut from: usize,
-    mut find: impl FnMut(usize) -> Option<usize>,
-    mut next: impl FnMut(usize) -> usize,
 ) -> (Option<usize>, bool) {
+    let mut matches = items.filter(|(_, item)| *item == target);
     let mut found = None;
     for _ in 0..count {
-        let Some(idx) = find(from) else {
+        let Some((idx, _)) = matches.next() else {
             return (found, false);
         };
         found = Some(idx);
-        from = next(idx);
-    }
-    (found, true)
-}
-
-/// Repeat `find` from a retreating limit. `before` returns the next limit, or
-/// `None` at index 0, which completes the search only when the count is reached.
-fn find_nth_backward(
-    count: usize,
-    mut limit: usize,
-    mut find: impl FnMut(usize) -> Option<usize>,
-    before: impl Fn(usize) -> Option<usize>,
-) -> (Option<usize>, bool) {
-    let mut found = None;
-    for taken in 1..=count {
-        let Some(idx) = find(limit) else {
-            return (found, false);
-        };
-        found = Some(idx);
-        match before(idx) {
-            Some(next) => limit = next,
-            None => return (found, taken == count),
-        }
     }
     (found, true)
 }
@@ -1703,14 +1679,7 @@ impl LineBuffer {
 
     /// Find forward from.
     pub fn find_forward_from(&self, target: char, start: usize) -> Option<usize> {
-        let mut idx = self.clamp_boundary(start);
-        while let Some((next, ch)) = self.decoded_char_at(idx) {
-            if ch == target {
-                return Some(idx);
-            }
-            idx = next;
-        }
-        None
+        self.find_nth_forward_from(target, 1, start).0
     }
 
     /// Find the nth raw byte at or after `start`, advancing one byte past
@@ -1721,16 +1690,10 @@ impl LineBuffer {
         count: usize,
         start: usize,
     ) -> (Option<usize>, bool) {
-        find_nth_forward(
+        find_nth(
+            self.bytes.iter().copied().enumerate().skip(start),
+            target,
             count,
-            start.min(self.bytes.len()),
-            |from| {
-                self.bytes[from..]
-                    .iter()
-                    .position(|byte| *byte == target)
-                    .map(|offset| from + offset)
-            },
-            |idx| idx + 1,
         )
     }
 
@@ -1742,11 +1705,15 @@ impl LineBuffer {
         count: usize,
         end: usize,
     ) -> (Option<usize>, bool) {
-        find_nth_backward(
+        find_nth(
+            self.bytes
+                .iter()
+                .copied()
+                .enumerate()
+                .take(end.saturating_add(1))
+                .rev(),
+            target,
             count,
-            end.saturating_add(1).min(self.bytes.len()),
-            |limit| self.bytes[..limit].iter().rposition(|byte| *byte == target),
-            |idx| (idx > 0).then_some(idx),
         )
     }
 
@@ -1770,12 +1737,7 @@ impl LineBuffer {
         count: usize,
         start: usize,
     ) -> (Option<usize>, bool) {
-        find_nth_forward(
-            count,
-            start,
-            |from| self.find_forward_from(target, from),
-            |idx| self.next_char_boundary(idx),
-        )
+        find_nth(self.chars_from(start), target, count)
     }
 
     /// Find the nth target at or before `end`, stepping before each match.
@@ -1786,19 +1748,16 @@ impl LineBuffer {
         count: usize,
         end: usize,
     ) -> (Option<usize>, bool) {
-        find_nth_backward(
-            count,
-            self.clamp_boundary(end),
-            |limit| {
-                self.decoded_char_indices()
-                    .into_iter()
-                    .take_while(|(idx, _)| *idx <= limit)
-                    .filter(|(_, ch)| *ch == target)
-                    .last()
-                    .map(|(idx, _)| idx)
-            },
-            |idx| idx.checked_sub(1),
-        )
+        // An inclusive byte limit also admits the scalar spanning that byte.
+        let mut limit = self
+            .decoded_unit_containing(end)
+            .map_or(self.bytes.len(), |(_, end, _)| end);
+        let chars = std::iter::from_fn(|| {
+            let (idx, ch) = self.prev_char(limit)?;
+            limit = idx;
+            Some((idx, ch))
+        });
+        find_nth(chars, target, count)
     }
 
     /// Find the nth target strictly before point, as vi `F`/`T` require.

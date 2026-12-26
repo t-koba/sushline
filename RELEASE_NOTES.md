@@ -17,7 +17,8 @@
 - Counted inserts, character deletions, word kills and Unix rubouts shift
   the rest of the draft just once, even with a large numeric argument.
   Ctrl-T and backward word motions no longer scan the whole line to find
-  a neighboring character.
+  a neighboring character. Character searches and bracket matching now stop
+  at the requested match without building a character list for the line.
   Shell word commands no longer copy the draft for each step or keep
   calling `shell_word_spans` when a motion or kill cannot advance.
 - Undo restores the cursor at the original edit even when identical text

@@ -1029,9 +1029,15 @@ where
         &mut self,
         state: &mut EditorState,
     ) -> Result<bool, ReadlineError> {
-        let pairs = [('(', ')'), ('[', ']'), ('{', '}')];
         let original = state.buffer.point();
-        let Some((pos, ch)) = state.buffer.first_bracket_from(original) else {
+        let Some((pos, &ch)) = state
+            .buffer
+            .as_bytes()
+            .iter()
+            .enumerate()
+            .skip(original)
+            .find(|(_, byte)| b"()[]{}".contains(byte))
+        else {
             // GNU's multibyte scan tries one forward character past the end
             // and rings before rl_vi_match rings again. In the byte-oriented
             // or single-byte locale scan, only rl_vi_match rings.
@@ -1042,7 +1048,7 @@ where
             return Ok(false);
         };
         let scanned_from_original = pos != original;
-        if scanned_from_original && pairs.iter().any(|(_, close)| ch == *close) {
+        if scanned_from_original && b")]}".contains(&ch) {
             // A scan that lands on a closing bracket fails before any search
             // and GNU restores the point it started from.
             self.ding()?;
@@ -1050,25 +1056,12 @@ where
         }
         // GNU's scan advances point to the first bracket it finds.
         state.buffer.set_point(pos);
-        for (open, close) in pairs {
-            let matched = if ch == open {
-                state.buffer.find_matching_bracket_forward(pos, open, close)
-            } else if ch == close {
-                state
-                    .buffer
-                    .find_matching_bracket_backward(pos, open, close)
-            } else {
-                continue;
-            };
-            if let Some(match_pos) = matched {
-                state.buffer.set_point(match_pos);
-                return Ok(true);
-            }
-            // GNU leaves point on the scanned bracket when the pair is
-            // missing; only the no-bracket path restores the original point.
-            self.ding()?;
-            return Ok(false);
+        if let Some(match_pos) = state.buffer.matching_bracket(pos) {
+            state.buffer.set_point(match_pos);
+            return Ok(true);
         }
+        // Leave point on the scanned bracket if its pair is missing.
+        self.ding()?;
         Ok(false)
     }
 

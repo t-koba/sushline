@@ -1,3 +1,5 @@
+use memchr::memmem;
+
 use super::{HistoryBackend, HistoryEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,15 +141,6 @@ enum HistoryQuoteMode {
     EachWord,
 }
 
-// The `s` modifier's replacement scope: one occurrence, every occurrence,
-// or one occurrence in each command word.
-#[derive(Clone, Copy)]
-enum HistorySubstitutionMode {
-    First,
-    All,
-    EachWord,
-}
-
 #[derive(Default)]
 struct HistoryModifierStatus {
     print_only: bool,
@@ -166,6 +159,42 @@ impl HistoryModifierStatus {
         self.each_word_substitution = false;
     }
 
+    /// Quick substitution, `s` and `&` use the same match and output rules.
+    fn substitute(
+        &mut self,
+        line: &[u8],
+        (old, new): &HistorySubstitution,
+        policy: &HistoryExpansionPolicy,
+    ) -> Result<Vec<u8>, HistoryExpansionError> {
+        if old.is_empty() {
+            return Err(HistoryExpansionError::SubstitutionFailed);
+        }
+        let mut output = Vec::new();
+        let mut cursor = 0;
+        let mut replace = |pos: usize| {
+            output.extend_from_slice(&line[cursor..pos]);
+            output.extend_from_slice(new);
+            cursor = pos + old.len();
+        };
+        if std::mem::take(&mut self.global_substitution) {
+            memmem::find_iter(line, old).for_each(replace);
+        } else if self.each_word_substitution {
+            let finder = memmem::Finder::new(old);
+            for (start, end) in command_word_spans(line, policy) {
+                if let Some(pos) = finder.find(&line[start..end]) {
+                    replace(start + pos);
+                }
+            }
+        } else if let Some(pos) = memmem::find(line, old) {
+            replace(pos);
+        }
+        if cursor == 0 {
+            return Err(HistoryExpansionError::SubstitutionFailed);
+        }
+        output.extend_from_slice(&line[cursor..]);
+        Ok(output)
+    }
+
     /// Apply the colon modifier chain at `next` to `event`, then the final
     /// quote mode, advancing `next` past everything consumed.
     fn finish_event(
@@ -179,7 +208,7 @@ impl HistoryModifierStatus {
         while line.get(*next) == Some(&b':') {
             *next += 1;
             let (modified, next_after_modifier) = apply_history_modifier(
-                &event,
+                event,
                 line,
                 *next,
                 &mut state.last_substitution,
@@ -333,9 +362,8 @@ pub fn expand_history_with_status_with_state(
     {
         // GNU records the parsed pair before attempting replacement, so a
         // no-match failure replaces stale memory for later `&`/empty-old.
-        state.last_substitution = Some((old.clone(), new.clone()));
-        let substituted = replace_once_checked(&last.line_bytes, &old, &new)
-            .ok_or(HistoryExpansionError::SubstitutionFailed)?;
+        let pair = state.last_substitution.insert((old, new));
+        let substituted = modifier_status.substitute(&last.line_bytes, pair, policy)?;
         did_expand = true;
         let mut next = next_after_fields;
         let event = modifier_status.finish_event(substituted, &mut next, line, state, policy)?;
@@ -507,15 +535,10 @@ fn newest_entry(history: &dyn HistoryBackend) -> Option<&HistoryEntry> {
     history.get(history.len().checked_sub(1)?)
 }
 
-/// The newest entry whose line satisfies `matches`.
-fn find_newest_entry(
-    history: &dyn HistoryBackend,
-    matches: impl Fn(&HistoryEntry) -> bool,
-) -> Option<&HistoryEntry> {
+fn newest_first(history: &dyn HistoryBackend) -> impl Iterator<Item = &HistoryEntry> {
     (0..history.len())
         .rev()
         .filter_map(|index| history.get(index))
-        .find(|entry| matches(entry))
 }
 
 /// Advance `idx` while `stop` is false.
@@ -625,11 +648,17 @@ fn parse_history_event(
             if needle.is_empty() {
                 return Err(event_not_found("??"));
             }
-            let entry = find_newest_entry(history, |entry| {
-                find_bytes_local(&entry.line_bytes, &needle).is_some()
-            })
-            .ok_or_else(|| event_not_found(format!("?{}?", String::from_utf8_lossy(&needle))))?;
-            let matched_word = word_containing_last_match(&entry.line_bytes, &needle, policy);
+            // `%` selects the word containing the start of the last occurrence,
+            // including when the search spans several words.
+            let finder = memmem::FinderRev::new(&needle);
+            let (entry, offset) = newest_first(history)
+                .find_map(|entry| Some((entry, finder.rfind(&entry.line_bytes)?)))
+                .ok_or_else(|| {
+                    event_not_found(format!("?{}?", String::from_utf8_lossy(&needle)))
+                })?;
+            let matched_word = command_word_spans(&entry.line_bytes, policy)
+                .find(|&(start, end)| start <= offset && offset < end)
+                .map(|(start, end)| entry.line_bytes[start..end].to_vec());
             state.last_search = Some(needle);
             state.last_matched_word = matched_word.clone();
             Ok(Some(HistoryEvent {
@@ -652,7 +681,8 @@ fn parse_history_event(
                 return Ok(None);
             }
             let prefix = &line[start..idx];
-            let entry = find_newest_entry(history, |entry| entry.line_bytes.starts_with(prefix))
+            let entry = newest_first(history)
+                .find(|entry| entry.line_bytes.starts_with(prefix))
                 .ok_or_else(|| event_not_found(String::from_utf8_lossy(prefix)))?;
             Ok(Some(expanded_event(entry.line_bytes.clone(), idx)))
         }
@@ -844,7 +874,7 @@ fn read_number_end(input: &[u8], mut idx: usize) -> usize {
 }
 
 fn apply_history_modifier(
-    line: &[u8],
+    line: Vec<u8>,
     input: &[u8],
     mut idx: usize,
     last_substitution: &mut Option<HistorySubstitution>,
@@ -871,76 +901,51 @@ fn apply_history_modifier(
         idx += 1;
     }
     Ok(match input.get(idx).copied() {
-        Some(b'h') => (history_head(line), idx + 1),
-        Some(b't') => (history_tail(line), idx + 1),
-        Some(b'r') => (history_root(line), idx + 1),
-        Some(b'e') => (history_extension(line), idx + 1),
+        Some(b'h') => (history_head(&line), idx + 1),
+        Some(b't') => (history_tail(&line), idx + 1),
+        Some(b'r') => (history_root(&line), idx + 1),
+        Some(b'e') => (history_extension(&line), idx + 1),
         Some(b'q') => {
             status.quote_mode = Some(HistoryQuoteMode::Whole);
-            (line.to_vec(), idx + 1)
+            (line, idx + 1)
         }
         Some(b'x') => {
             status.quote_mode = Some(HistoryQuoteMode::EachWord);
-            (line.to_vec(), idx + 1)
+            (line, idx + 1)
         }
         Some(b'p') => {
             status.print_only = true;
-            (line.to_vec(), idx + 1)
+            (line, idx + 1)
         }
-        Some(b's') => {
-            let mode = if status.global_substitution {
-                HistorySubstitutionMode::All
-            } else if status.each_word_substitution {
-                HistorySubstitutionMode::EachWord
-            } else {
-                HistorySubstitutionMode::First
-            };
-            status.global_substitution = false;
-            apply_substitution_modifier(
-                line,
-                input,
-                idx + 1,
-                mode,
-                last_substitution,
-                last_event_search,
-                policy,
-            )?
-        }
-        Some(b'&') => {
-            let global = status.global_substitution;
-            status.global_substitution = false;
-            if let Some((old, new)) = last_substitution.as_ref() {
-                let replaced = if global {
-                    replace_all_checked(line, old, new)
-                } else if status.each_word_substitution {
-                    replace_each_word_once_checked(line, old, new, policy)
-                } else {
-                    replace_once_checked(line, old, new)
-                }
-                .ok_or(HistoryExpansionError::SubstitutionFailed)?;
-                (replaced, idx + 1)
-            } else {
-                return Err(HistoryExpansionError::SubstitutionFailed);
+        Some(kind @ (b's' | b'&')) => {
+            idx += 1;
+            if kind == b's' {
+                let (pair, next) =
+                    read_substitution(input, idx, last_substitution.as_ref(), last_event_search);
+                idx = next;
+                // Remember even a pair that fails to match, for `&` and empty-old.
+                *last_substitution = Some(pair);
             }
+            let pair = last_substitution
+                .as_ref()
+                .ok_or(HistoryExpansionError::SubstitutionFailed)?;
+            (status.substitute(&line, pair, policy)?, idx)
         }
         Some(ch) => {
             return Err(HistoryExpansionError::UnrecognizedHistoryModifier(
                 String::from_utf8_lossy(&[ch]).into_owned(),
             ));
         }
-        None => (line.to_vec(), idx),
+        None => (line, idx),
     })
 }
 
-fn apply_substitution_modifier(
-    line: &[u8],
+fn read_substitution(
     input: &[u8],
     mut idx: usize,
-    mode: HistorySubstitutionMode,
-    last_substitution: &mut Option<HistorySubstitution>,
+    last_substitution: Option<&HistorySubstitution>,
     last_event_search: Option<&[u8]>,
-    policy: &HistoryExpansionPolicy,
-) -> Result<(Vec<u8>, usize), HistoryExpansionError> {
+) -> (HistorySubstitution, usize) {
     let delimiter = input.get(idx).copied().unwrap_or(b'/');
     if input.get(idx).is_some() {
         idx += 1;
@@ -948,7 +953,7 @@ fn apply_substitution_modifier(
     let (mut old, next_idx) = read_history_substitution_part(input, idx, delimiter, None);
     idx = next_idx;
     if old.is_empty()
-        && let Some((previous_old, _)) = last_substitution.as_ref()
+        && let Some((previous_old, _)) = last_substitution
     {
         old = previous_old.clone();
     }
@@ -957,20 +962,8 @@ fn apply_substitution_modifier(
     {
         old = search.to_vec();
     }
-    let (new, next_idx) = read_history_substitution_part(input, idx, delimiter, Some(&old));
-    idx = next_idx;
-    // GNU records the parsed pair before attempting replacement, so a
-    // no-match failure replaces stale memory for later `&`/empty-old.
-    *last_substitution = Some((old.clone(), new.clone()));
-    let replaced = match mode {
-        HistorySubstitutionMode::First => replace_once_checked(line, &old, &new),
-        HistorySubstitutionMode::All => replace_all_checked(line, &old, &new),
-        HistorySubstitutionMode::EachWord => {
-            replace_each_word_once_checked(line, &old, &new, policy)
-        }
-    }
-    .ok_or(HistoryExpansionError::SubstitutionFailed)?;
-    Ok((replaced, idx))
+    let (new, next) = read_history_substitution_part(input, idx, delimiter, Some(&old));
+    ((old, new), next)
 }
 
 fn read_history_substitution_part(
@@ -1342,97 +1335,6 @@ fn quote_history_fields_preserving_separators(line: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(&quote_history_word(&line[field_start..]));
     out
-}
-
-fn replace_once_checked(line: &[u8], old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
-    if old.is_empty() {
-        return None;
-    }
-    let pos = find_bytes_local(line, old)?;
-    let mut out = Vec::with_capacity(line.len() - old.len() + new.len());
-    out.extend_from_slice(&line[..pos]);
-    out.extend_from_slice(new);
-    out.extend_from_slice(&line[pos + old.len()..]);
-    Some(out)
-}
-
-fn find_bytes_local(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
-/// Word containing the last occurrence of `needle` in `line`.
-///
-/// GNU passes the history-search match offset to word selection, so a needle
-/// spanning word boundaries still yields the word holding the match start.
-/// The backwards-search occurrence choice is retained: the last occurrence
-/// in the line wins, keeping single-word results like before. An offset
-/// outside any word span (whitespace-start matches and similar unmeasured
-/// cases) yields no word rather than extrapolating GNU behavior.
-fn word_containing_last_match(
-    line: &[u8],
-    needle: &[u8],
-    policy: &HistoryExpansionPolicy,
-) -> Option<Vec<u8>> {
-    if needle.is_empty() {
-        return None;
-    }
-    let start = line
-        .windows(needle.len())
-        .rposition(|window| window == needle)?;
-    command_word_spans(line, policy)
-        .find(|(span_start, span_end)| *span_start <= start && start < *span_end)
-        .map(|(span_start, span_end)| line[span_start..span_end].to_vec())
-}
-
-fn replace_all_checked(line: &[u8], old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
-    if old.is_empty() {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut rest = line;
-    let mut replaced = false;
-    while let Some(pos) = find_bytes_local(rest, old) {
-        replaced = true;
-        out.extend_from_slice(&rest[..pos]);
-        out.extend_from_slice(new);
-        rest = &rest[pos + old.len()..];
-    }
-    if !replaced {
-        return None;
-    }
-    out.extend_from_slice(rest);
-    Some(out)
-}
-
-fn replace_each_word_once_checked(
-    line: &[u8],
-    old: &[u8],
-    new: &[u8],
-    policy: &HistoryExpansionPolicy,
-) -> Option<Vec<u8>> {
-    if old.is_empty() {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut cursor = 0;
-    for (start, end) in command_word_spans(line, policy) {
-        if let Some(pos) = find_bytes_local(&line[start..end], old) {
-            let offset = start + pos;
-            out.extend_from_slice(&line[cursor..offset]);
-            out.extend_from_slice(new);
-            cursor = offset + old.len();
-        }
-    }
-    if cursor == 0 {
-        return None;
-    }
-    out.extend_from_slice(&line[cursor..]);
-    Some(out)
 }
 
 fn history_head(value: &[u8]) -> Vec<u8> {

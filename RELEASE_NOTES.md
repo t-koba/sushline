@@ -1,7 +1,8 @@
 ## History
 
 - Extracting a history argument or expanding `!$` no longer copies every
-  word of the command.
+  word of the command. Substring searches (`!?text?`) and substitutions
+  are faster on long, repetitive commands.
 - If a history file read fails partway through, `load_file` leaves your
   existing history unchanged, even without an entry limit.
 - Reverting an edit after a joined history range import no longer causes

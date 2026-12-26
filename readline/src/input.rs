@@ -704,8 +704,7 @@ where
         };
         let count = repeat_count(state.take_numeric_arg());
         state.input.pending_replace = false;
-        let replacement = replacement_unit(first);
-        if replacement.is_empty() && first == [0x1b] {
+        if first == [0x1b] {
             // An ESC used as the replacement is ignored, but GNU still lets
             // it introduce the next key sequence, so a following arrow moves
             // the cursor. Decide on the next input event: an ESC there starts
@@ -718,69 +717,13 @@ where
             // only records how the next key should be interpreted.
             state.input.pending_key.clear();
             state.input.pending_key.extend(escape);
-        }
-        if !replacement.is_empty() {
+        } else if !std::str::from_utf8(first).is_ok_and(|unit| unit.chars().all(char::is_control)) {
+            // A replacement is one non-control scalar or a raw high byte.
             // Vi command-mode `$` leaves the byte point just past the last
             // character; GNU replaces the last character under the cursor.
             state.back_off_final_unit(bytewise);
-            state.record_undo();
-            let mut first_undo_point = None;
-            let mut last_replaced = None;
-            let mut last_displaced = None;
-            for _ in 0..count {
-                let start = state.buffer.point();
-                if first_undo_point.is_none() {
-                    first_undo_point = Some(if bytewise {
-                        start + 1
-                    } else {
-                        state.buffer.next_boundary(start).unwrap_or(start + 1)
-                    });
-                }
-                // In bytewise mode `r` overwrites one destination byte, not
-                // the whole byte sequence that happens to contain point.
-                let replaced = if bytewise {
-                    if start < state.buffer.len_bytes() {
-                        last_displaced = Some(state.buffer.range_bytes(start, start + 1));
-                        state
-                            .buffer
-                            .replace_range_bytes(start, start + 1, &replacement);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    let displaced = state
-                        .buffer
-                        .range_bytes(start, state.buffer.next_boundary(start).unwrap_or(start));
-                    if state.buffer.replace_char_at_point_bytes(&replacement) {
-                        last_displaced = Some(displaced);
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if !replaced {
-                    break;
-                }
-                last_replaced = Some(start);
-            }
-            state.undo.pending_replace_undo_point = first_undo_point;
-            // GNU keeps an undo entry for an identical replacement, so the
-            // next `u` consumes it silently instead of undoing an older edit.
-            match last_replaced {
-                Some(start) => {
-                    state.buffer.set_point(start);
-                    state.finish_noop_replace_undo();
-                }
-                None => {
-                    state.record_noop_undo();
-                    self.ding()?;
-                }
-            }
-            // GNU keeps only the last displaced unit in the vi register;
-            // a counted replace therefore makes that final unit pasteable.
-            if let Some(displaced) = last_displaced {
-                state.push_kill(displaced, KillDirection::Forward, false);
+            if !state.vi_replace_units(count, first, bytewise) {
+                self.ding()?;
             }
             if let Some(mut change) = state.vi.vi_insert_change.take() {
                 change.keys.extend_from_slice(first);
@@ -1583,25 +1526,6 @@ fn take_pending_character(
 
 fn first_unit_len(bytes: &[u8]) -> usize {
     decode_unit_at(bytes, 0).map_or(0, |(end, _)| end)
-}
-
-fn replacement_unit(bytes: &[u8]) -> Vec<u8> {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        text.chars()
-            .find(|ch| !ch.is_control())
-            .map(|ch| {
-                let mut buf = [0; 4];
-                ch.encode_utf8(&mut buf).as_bytes().to_vec()
-            })
-            .unwrap_or_default()
-    } else {
-        bytes
-            .iter()
-            .copied()
-            .filter(|byte| *byte >= 0x80)
-            .take(1)
-            .collect()
-    }
 }
 
 fn char_search_key(bytes: &[u8]) -> Option<char> {

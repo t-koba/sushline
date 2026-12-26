@@ -77,9 +77,6 @@ pub(crate) struct UndoState {
     /// The vi put/dot group being merged, if any. GNU groups consecutive puts
     /// and dot replays, but a motion between puts splits the group.
     vi_put_undo: Option<ViPutUndo>,
-    /// Where undoing a counted vi replace restores point: after its first
-    /// replaced unit, not after the last one.
-    pub(crate) pending_replace_undo_point: Option<usize>,
     /// Point before a pending self-insert run. A pure insertion undoes back
     /// to where it began, even when the minimal diff places the inserted
     /// bytes after identical trailing text.
@@ -202,38 +199,11 @@ impl EditorState {
         }
     }
 
-    /// A vi replace that writes the same byte still gets an undo entry, but
-    /// GNU restores the point after the replaced character rather than on it.
-    pub(crate) fn finish_noop_replace_undo(&mut self) {
-        if self
-            .undo
-            .pending_undo
-            .as_ref()
-            .is_some_and(|before| before.matches_buffer(&self.buffer))
-        {
-            self.undo.pending_undo = None;
-            self.undo.pending_noop_undo = false;
-            let point = self.buffer.point();
-            let start = self
-                .undo
-                .pending_replace_undo_point
-                .take()
-                .unwrap_or_else(|| self.buffer.next_boundary(point).unwrap_or(point + 1));
-            self.undo.undo_stack.push(UndoRecord {
-                start,
-                deleted: Vec::new(),
-                inserted: Vec::new(),
-                undo_point: None,
-            });
-        }
-    }
-
     /// GNU pushes an undo entry even when a command such as a failed vi
     /// replace leaves the buffer unchanged, so the next undo consumes it
     /// silently instead of ringing on an empty list.
     pub(crate) fn record_noop_undo(&mut self) {
         self.commit_pending_undo();
-        self.undo.pending_replace_undo_point = None;
         self.undo.undo_stack.push(UndoRecord {
             start: self.buffer.point(),
             deleted: Vec::new(),
@@ -244,7 +214,7 @@ impl EditorState {
 
     pub(crate) fn record_insertion(&mut self, start: usize) {
         let inserted = self.buffer.range_bytes(start, self.buffer.point());
-        self.record_change(start, Vec::new(), inserted);
+        self.record_change(start, Vec::new(), inserted, None);
     }
 
     pub(super) fn record_deletion(&mut self, deleted: Vec<u8>) {
@@ -256,7 +226,7 @@ impl EditorState {
         {
             change.text.clear();
         }
-        self.record_change(self.buffer.point(), deleted, Vec::new());
+        self.record_change(self.buffer.point(), deleted, Vec::new(), None);
     }
 
     pub(crate) fn transpose(&mut self, edit: crate::buffer::Transposition) {
@@ -274,11 +244,20 @@ impl EditorState {
     /// Keep the whole command span, including unchanged bytes: undo
     /// restores point at its end even for an already-capitalized word.
     pub(crate) fn replace_span(&mut self, span: std::ops::Range<usize>, inserted: Vec<u8>) {
+        self.replace_span_at(span, inserted, None);
+    }
+
+    pub(super) fn replace_span_at(
+        &mut self,
+        span: std::ops::Range<usize>,
+        inserted: Vec<u8>,
+        undo_point: Option<usize>,
+    ) {
         self.commit_pending_undo();
         let deleted = self.buffer.range_bytes(span.start, span.end);
         self.buffer
             .replace_range_bytes(span.start, span.end, &inserted);
-        self.record_change(span.start, deleted, inserted);
+        self.record_change(span.start, deleted, inserted, undo_point);
     }
 
     /// Each cased character in a counted vi `~` has its own inverse,
@@ -296,13 +275,19 @@ impl EditorState {
             })
     }
 
-    fn record_change(&mut self, start: usize, deleted: Vec<u8>, inserted: Vec<u8>) {
+    fn record_change(
+        &mut self,
+        start: usize,
+        deleted: Vec<u8>,
+        inserted: Vec<u8>,
+        undo_point: Option<usize>,
+    ) {
         if !deleted.is_empty() || !inserted.is_empty() {
             self.undo.undo_stack.push(UndoRecord {
                 start,
                 deleted,
                 inserted,
-                undo_point: None,
+                undo_point,
             });
         }
     }
@@ -451,7 +436,6 @@ impl EditorState {
             return;
         };
         let noop = std::mem::take(&mut self.undo.pending_noop_undo);
-        let undo_point = self.undo.pending_replace_undo_point.take();
         let insert_point = self.undo.pending_insert_undo_point.take();
         let entry = match before {
             PendingUndo::Write {
@@ -470,15 +454,13 @@ impl EditorState {
             PendingUndo::Snapshot(before) => UndoRecord::from_buffers(&before, &self.buffer),
         };
         if let Some(mut entry) = entry {
-            if undo_point.is_some() {
-                entry.undo_point = undo_point;
-            } else if entry.deleted.is_empty() {
+            if entry.deleted.is_empty() {
                 entry.undo_point = insert_point;
             }
             self.undo.undo_stack.push(entry);
         } else if noop {
             self.undo.undo_stack.push(UndoRecord {
-                start: undo_point.unwrap_or_else(|| self.buffer.point()),
+                start: self.buffer.point(),
                 deleted: Vec::new(),
                 inserted: Vec::new(),
                 undo_point: None,
@@ -500,7 +482,7 @@ impl EditorState {
             return false;
         }
         self.commit_pending_undo();
-        self.record_change(start, restored.to_vec(), removed.to_vec());
+        self.record_change(start, restored.to_vec(), removed.to_vec(), None);
         true
     }
 }

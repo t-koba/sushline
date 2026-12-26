@@ -75,6 +75,41 @@ impl EditorState {
         (deleted, complete)
     }
 
+    /// Vi `r` edits one span. Undo lands after its first original unit,
+    /// but the register keeps only the last displaced unit.
+    pub(crate) fn vi_replace_units(
+        &mut self,
+        count: u32,
+        replacement: &[u8],
+        bytewise: bool,
+    ) -> bool {
+        let start = self.buffer.point();
+        let mut last = start;
+        let mut undo_point = None;
+        let mut units = 0;
+        while units < count {
+            let previous = self.buffer.point();
+            if !self.move_forward_unit(bytewise) {
+                break;
+            }
+            last = previous;
+            undo_point.get_or_insert(self.buffer.point());
+            units += 1;
+        }
+        let end = self.buffer.point();
+        self.buffer.set_point(start);
+        if units == 0 {
+            self.record_noop_undo();
+            return false;
+        }
+        let displaced = self.buffer.range_bytes(last, end);
+        self.replace_span_at(start..end, replacement.repeat(units as usize), undo_point);
+        self.buffer
+            .set_point(self.buffer.point() - replacement.len());
+        self.push_kill(displaced, super::KillDirection::Forward, false);
+        true
+    }
+
     /// Interior overwrite Backspace leaves blanks. An explicit count also
     /// kills the original text. Only blank units that actually exist.
     pub(crate) fn blank_previous_units(

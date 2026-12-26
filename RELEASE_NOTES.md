@@ -31,7 +31,8 @@
   After the first Escape or an insert-mode rubout or kill, it repeats the
   last insertion group. `R` repeats by character, not byte. After `P`, `3.`
   puts three intact copies. Undo returns to the start of a repeated insertion
-  and steps through a counted `~` one letter at a time.
+  and steps through a counted `~` one letter at a time. Counted `r` replaces
+  the selected text in one pass without copying the rest of the line.
 - Keyboard macros replay typing, quoted input, pastes and history searches.
   Counts carry across prompts. Recursive rebinding stops playback without
   losing your next key. Inputrc macros can search and accept a match.

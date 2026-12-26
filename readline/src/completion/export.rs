@@ -5,12 +5,12 @@ use crate::completion::filename::{
 };
 use crate::completion::{CompletionCandidate, CompletionType};
 use crate::editor::{Editor, ReadlineError};
-#[cfg(test)]
 use crate::hooks::HookEditor;
 use crate::hooks::Hooks;
 use crate::state::EditorState;
 use crate::terminal::TerminalIo;
 use history::HistoryBackend;
+use std::borrow::Cow;
 
 impl<T, H: HistoryBackend> Editor<T, H>
 where
@@ -74,6 +74,7 @@ where
             prefix = export_prefix(&response, self.variables.utf8_locale());
         }
 
+        drop(before_prune);
         let filename_options = FilenameOptions::from_variables(&self.variables);
         let visible_stats = self.variable_is_on("visible-stats");
         let filenames = response.options.filenames;
@@ -81,8 +82,8 @@ where
         // judged by its replay outcome: only a batch that actually edits the
         // draft stops the export. A queued no-op (such as an undo with an
         // empty undo list) replays as unedited and keeps the remaining rows.
-        let mut matches = Vec::new();
-        if let Some(prefix_bytes) = prefix.filter(|_| response.candidates.len() > 1) {
+        let mut matches = Vec::with_capacity(response.candidates.len() + 1);
+        if let Some(prefix_bytes) = prefix.as_deref().filter(|_| response.candidates.len() > 1) {
             // An exact match uses the first sorted row, not another alias
             // with the same spelling. A synthetic prefix has no row metadata.
             let prefix_metadata = response
@@ -93,7 +94,7 @@ where
             let Some(prefix_match) = self.export_candidate_batched(
                 state,
                 &edit.word_bytes,
-                &prefix_bytes,
+                prefix_bytes,
                 filenames,
                 &filename_options,
                 visible_stats,
@@ -149,19 +150,19 @@ where
     /// marker from the suffix also preserves the pinned stop: a real edit in
     /// the marker batch cancels before the suffix probe runs.
     #[allow(clippy::too_many_arguments)]
-    fn export_candidate_batched(
+    fn export_candidate_batched<'a>(
         &mut self,
         state: &mut EditorState,
         word: &[u8],
-        candidate: &[u8],
+        candidate: &'a [u8],
         filenames: bool,
         options: &FilenameOptions,
         visible_stats: bool,
         metadata: Option<&FilenameMetadata>,
         hooks: &mut impl Hooks,
-    ) -> Result<Option<Vec<u8>>, ReadlineError> {
+    ) -> Result<Option<Cow<'a, [u8]>>, ReadlineError> {
         if !filenames {
-            return Ok(Some(candidate.to_vec()));
+            return Ok(Some(Cow::Borrowed(candidate)));
         }
         let (marker, marker_edited) = self.completion_hook(state, hooks, |hooks, editor| {
             visible_stats
@@ -172,21 +173,7 @@ where
             return Ok(None);
         }
         let (row, row_edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            let mut exported = candidate.to_vec();
-            match marker {
-                Some('/') => append_exported_slash(&mut exported),
-                Some(marker) => exported.push(marker as u8),
-                None if options.mark_directories
-                    && filename_directory_completion(
-                        word, candidate, options, metadata, hooks, None, editor,
-                    )
-                    .is_some() =>
-                {
-                    append_exported_slash(&mut exported);
-                }
-                None => {}
-            }
-            escape_filename_control_bytes(&exported)
+            export_filename_row(word, candidate, options, marker, metadata, hooks, editor)
         })?;
         if row_edited {
             return Ok(None);
@@ -248,39 +235,51 @@ fn exported_candidate_bytes(
     hooks: &mut impl Hooks,
     editor: &mut HookEditor,
 ) -> Vec<u8> {
-    let mut exported = candidate.to_vec();
     if !filenames {
-        return exported;
+        return candidate.to_vec();
     }
-    // Detached/test-only path without a replay: the pre-replay predicate keeps
-    // its historical role here. Live reads use `export_candidate_batched`,
-    // which decides from the replay outcome instead.
     let marker = visible_stats
         .then(|| filename_visible_stats_marker(word, candidate, metadata, hooks, editor))
         .flatten();
     if editor.has_queued_explicit_edit() {
-        return escape_filename_control_bytes(&exported);
+        return filename_record(candidate, None).into_owned();
     }
-    match marker {
-        Some('/') => append_exported_slash(&mut exported),
-        Some(marker) => exported.push(marker as u8),
-        None if options.mark_directories
+    export_filename_row(word, candidate, options, marker, metadata, hooks, editor).into_owned()
+}
+
+fn export_filename_row<'a>(
+    word: &[u8],
+    candidate: &'a [u8],
+    options: &FilenameOptions,
+    marker: Option<char>,
+    metadata: Option<&FilenameMetadata>,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
+) -> Cow<'a, [u8]> {
+    let suffix = marker.or_else(|| {
+        (options.mark_directories
             && filename_directory_completion(
                 word, candidate, options, metadata, hooks, None, editor,
             )
-            .is_some() =>
-        {
-            append_exported_slash(&mut exported);
-        }
-        None => {}
-    }
-    escape_filename_control_bytes(&exported)
+            .is_some())
+        .then_some('/')
+    });
+    filename_record(
+        candidate,
+        suffix.filter(|&ch| ch != '/' || !candidate.ends_with(b"/")),
+    )
 }
 
-fn append_exported_slash(candidate: &mut Vec<u8>) {
-    if !candidate.ends_with(b"/") {
-        candidate.push(b'/');
+fn filename_record(candidate: &[u8], suffix: Option<char>) -> Cow<'_, [u8]> {
+    if suffix.is_none() && !candidate.iter().any(u8::is_ascii_control) {
+        return Cow::Borrowed(candidate);
     }
+    let mut row = Vec::with_capacity(candidate.len() + 1);
+    escape_filename_control_bytes(candidate, |chunk| row.extend_from_slice(chunk));
+    if let Some(marker) = suffix {
+        row.push(marker as u8);
+    }
+    Cow::Owned(row)
 }
 
 #[cfg(all(test, unix))]

@@ -691,18 +691,13 @@ pub(crate) fn filename_visible_stats_marker(
     .visible_stats_marker()
 }
 
-pub(super) fn escape_filename_control_bytes(bytes: &[u8]) -> Vec<u8> {
-    let mut escaped = Vec::with_capacity(bytes.len());
-    for byte in bytes {
-        if *byte < 0x20 {
-            escaped.extend_from_slice(&[b'^', *byte + 0x40]);
-        } else if *byte == 0x7f {
-            escaped.extend_from_slice(b"^?");
-        } else {
-            escaped.push(*byte);
-        }
+pub(super) fn escape_filename_control_bytes(mut bytes: &[u8], mut emit: impl FnMut(&[u8])) {
+    while let Some(i) = bytes.iter().position(u8::is_ascii_control) {
+        emit(&bytes[..i]);
+        emit(&[b'^', bytes[i] ^ 0x40]);
+        bytes = &bytes[i + 1..];
     }
-    escaped
+    emit(bytes);
 }
 
 pub(super) fn filename_display_name(replacement: &[u8]) -> String {
@@ -719,8 +714,10 @@ pub(super) fn filename_display_name(replacement: &[u8]) -> String {
     // GNU `fnprint` lists control bytes as caret notation (`^[` for ESC,
     // `^?` for DEL) so the listing stays inert text. Use the same byte
     // escaping for export records while leaving replacement bytes untouched.
-    let mut out = String::new();
-    crate::buffer::append_bytes_lossless(&mut out, &escape_filename_control_bytes(name));
+    let mut out = String::with_capacity(name.len());
+    escape_filename_control_bytes(name, |chunk| {
+        crate::buffer::append_bytes_lossless(&mut out, chunk)
+    });
     out
 }
 

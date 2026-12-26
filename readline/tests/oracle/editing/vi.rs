@@ -3972,6 +3972,12 @@ fn bash_and_sushline_vi_insert_redo_chains_and_counts() {
             "ahellohellobc",
             0,
         ),
+        (
+            "undo_dot_before_equal_bytes",
+            "aaa\x1b0ia\x1b.uiX\r",
+            "Xaaaa",
+            0,
+        ),
         ("append_then_append_dot_undo", "a1\x1ba2\x1b.u\r", "a12", 0),
         (
             "append_after_rubout",

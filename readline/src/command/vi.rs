@@ -718,7 +718,7 @@ where
                         original.keys.iter().copied().find(|b| !b.is_ascii_digit())
                         && !original.text.is_empty()
                     {
-                        state.record_undo();
+                        state.commit_pending_undo();
                         match command {
                             b'I' => state.buffer.move_beginning(),
                             b'a' => {
@@ -728,7 +728,9 @@ where
                             _ => {}
                         }
                         let count = explicit.unwrap_or(1).max(1) as u32;
+                        let start = state.buffer.point();
                         state.buffer.insert_repeated_bytes(&original.text, count);
+                        state.record_insertion(start);
                         if state.buffer.point() > 0 {
                             state.move_backward_unit(bytewise);
                         }

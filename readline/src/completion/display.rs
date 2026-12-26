@@ -43,20 +43,6 @@ pub(crate) fn response_common_prefix_bytes(response: &CompletionResponse) -> Opt
     common_prefix_bytes(&response.candidates)
 }
 
-pub(crate) fn abbreviate_completion_prefix(items: &mut [String], prefix: &str) {
-    if prefix.is_empty() {
-        return;
-    }
-    let marker = "...";
-    let visible = prefix.chars().count();
-    for item in items {
-        let (split, _) = split_ansi_visible_prefix(item, visible);
-        if strip_sgr_sequences(&item[..split]) == prefix {
-            *item = format!("{marker}{}", &item[split..]);
-        }
-    }
-}
-
 fn completion_sort_key(candidate: &CompletionCandidate) -> &[u8] {
     candidate
         .display
@@ -255,31 +241,14 @@ impl<'a> CompletionDisplayItems<'a> {
     }
 }
 
-pub(crate) fn color_completion_prefix_with_ls_colors(
-    item: &str,
-    replacement: &str,
-    prefix: &str,
-    ls_colors: &str,
-) -> String {
-    if prefix.is_empty() || !replacement.starts_with(prefix) {
-        return item.to_string();
-    }
-    let color = ls_color_named_code_in("readline-colored-completion-prefix", ls_colors)
-        .unwrap_or_else(|| "01;35".to_string());
-    let (split, suffix_sgr_history) = split_ansi_visible_prefix(item, prefix.chars().count());
-    let highlighted_prefix = strip_sgr_sequences(&item[..split]);
-    let suffix_sgr_history = suffix_sgr_history.unwrap_or_default();
+fn color_completion_prefix(item: &str, visible: usize, color: &str) -> String {
+    let (split, history) = split_ansi_visible_prefix(item, visible);
+    let prefix = strip_sgr_sequences(&item[..split]);
     format!(
-        "\x1b[{color}m{highlighted_prefix}\x1b[0m{suffix_sgr_history}{}",
+        "\x1b[{color}m{prefix}\x1b[0m{}{}",
+        history.unwrap_or_default(),
         &item[split..]
     )
-}
-
-// Env-reading shim for tests; the display path uses the explicit variant.
-#[cfg(test)]
-pub(crate) fn color_completion_prefix(item: &str, replacement: &str, prefix: &str) -> String {
-    let ls_colors = std::env::var("LS_COLORS").unwrap_or_default();
-    color_completion_prefix_with_ls_colors(item, replacement, prefix, &ls_colors)
 }
 
 // Return a UTF-8 boundary after `visible_chars` while ignoring CSI sequences,
@@ -867,19 +836,6 @@ where
             }
             items.push(item);
         }
-        let common_bytes = response_common_prefix_bytes(response);
-        // Items live in one text domain: filename items are basenames
-        // (`filename_display_name`), while other items are rendered. Prefixes
-        // and replacements compared against them must use that same domain,
-        // or they never match and over-count what they share.
-        let item_text = |bytes: &[u8]| {
-            if response.options.filenames {
-                filename_display_name(bytes)
-            } else {
-                self.render_completion_bytes(bytes)
-            }
-        };
-        let common_prefix = common_bytes.map(item_text);
         let prefix_limit = self
             .variables
             .get("completion-prefix-display-length")
@@ -887,26 +843,41 @@ where
             .filter(|value| *value > 0)
             .map(|value| value as usize)
             .unwrap_or(0);
-        if prefix_limit > 0
-            && let Some(prefix) = common_prefix.as_deref()
-            && prefix.chars().count() > prefix_limit
+        // A positive abbreviation limit takes precedence over coloring,
+        // even when the shared prefix is too short to abbreviate.
+        if (prefix_limit > 0 || self.variable_is_on("colored-completion-prefix"))
+            && let Some(bytes) = response_common_prefix_bytes(response)
         {
-            abbreviate_completion_prefix(&mut items, prefix);
-        }
-        // Readline 8.3 makes these two display options mutually exclusive:
-        // any positive prefix-display-length takes precedence over coloring.
-        if prefix_limit == 0
-            && self.variable_is_on("colored-completion-prefix")
-            && let Some(prefix) = common_prefix.as_deref()
-        {
-            let replacements: Vec<String> = response
-                .candidates
-                .iter()
-                .map(|candidate| item_text(candidate.replacement_bytes()))
-                .collect();
-            for (item, replacement) in items.iter_mut().zip(replacements.iter()) {
-                *item =
-                    color_completion_prefix_with_ls_colors(item, replacement, prefix, ls_colors);
+            // Items live in one text domain: filename items are basenames
+            // (`filename_display_name`), while other items are rendered. Prefixes
+            // and replacements compared against them must use that same domain,
+            // or they never match and over-count what they share.
+            let item_text = |bytes: &[u8]| {
+                if response.options.filenames {
+                    filename_display_name(bytes)
+                } else {
+                    self.render_completion_bytes(bytes)
+                }
+            };
+            let prefix = item_text(bytes);
+            let visible = prefix.chars().count();
+            if prefix_limit > 0 {
+                if visible > prefix_limit {
+                    for item in &mut items {
+                        let (split, _) = split_ansi_visible_prefix(item, visible);
+                        if strip_sgr_sequences(&item[..split]) == prefix {
+                            item.replace_range(..split, "...");
+                        }
+                    }
+                }
+            } else if visible > 0 {
+                let color = ls_color_named_code_in("readline-colored-completion-prefix", ls_colors)
+                    .unwrap_or_else(|| "01;35".to_string());
+                for (item, candidate) in items.iter_mut().zip(&response.candidates) {
+                    if item_text(candidate.replacement_bytes()).starts_with(&prefix) {
+                        *item = color_completion_prefix(item, visible, &color);
+                    }
+                }
             }
         }
         if self.variable_is_on("visible-stats") && !response.options.filenames {

@@ -749,33 +749,27 @@ fn completion_display_reserves_final_column_at_width_boundary() {
 }
 
 #[test]
-fn colored_completion_prefix_marks_common_prefix() {
-    let items = ["alpha".to_string(), "alpine".to_string()];
-    let candidates = items
-        .iter()
-        .map(|item| crate::completion::CompletionCandidate::plain(item.clone().into_bytes()))
-        .collect::<Vec<_>>();
-    let prefix_bytes = common_prefix_bytes(&candidates).unwrap();
-    let prefix = std::str::from_utf8(prefix_bytes).unwrap();
-    let replacement = std::str::from_utf8(&candidates[0].replacement).unwrap();
-    assert_eq!(
-        color_completion_prefix(&items[0], replacement, prefix),
-        "\x1b[01;35malp\x1b[0mha"
-    );
-}
-
-#[test]
-fn colored_completion_prefix_preserves_sgr_state_after_selective_reset() {
-    let item = "\x1b[1;31malpha-\x1b[39mrest-one\x1b[0m";
-    let output = color_completion_prefix(item, "alpha-rest-one", "alpha-rest-");
-
+fn colored_completion_prefix_restores_selective_sgr_resets_on_the_suffix() {
+    use crate::completion::CompletionCandidate;
+    let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
+    line.load_inputrc_str("set colored-completion-prefix on")
+        .unwrap();
+    let response = CompletionResponse {
+        candidates: vec![
+            CompletionCandidate::new(
+                b"alpha-rest-one".to_vec(),
+                Some("\x1b[1;31malpha-\x1b[39mrest-one\x1b[0m".into()),
+            ),
+            CompletionCandidate::plain(b"alpha-rest-two".to_vec()),
+        ],
+        ..Default::default()
+    };
+    list_completions(&mut line, &response, || None);
+    let output = &line.terminal.out;
+    assert!(output.contains("alpha-rest-\x1b[0mtwo"), "{output:?}");
     assert!(
-        output.contains("alpha-rest-\x1b[0m"),
-        "full visible prefix should be highlighted: {output:?}"
-    );
-    assert!(
-        output.contains("\x1b[1;31m\x1b[39mone\x1b[0m"),
-        "selective foreground reset must preserve bold on the suffix: {output:?}"
+        output.contains("alpha-rest-\x1b[0m\x1b[1;31m\x1b[39mone\x1b[0m"),
+        "{output:?}"
     );
 }
 

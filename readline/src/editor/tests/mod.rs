@@ -1,8 +1,6 @@
 use super::*;
 use crate::completion::builtin::complete_commands_with_hooks_bytes;
-use crate::completion::display::{
-    CompletionDisplayItems, color_completion_prefix, common_prefix_bytes,
-};
+use crate::completion::display::CompletionDisplayItems;
 #[cfg(target_os = "linux")]
 use crate::completion::filename::filename_visible_stats_marker;
 use crate::completion::filename::{

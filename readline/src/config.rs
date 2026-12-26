@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// EditingMode.
@@ -37,6 +38,11 @@ pub struct Config {
     pub inputrc_max_include_depth: usize,
     /// Keyseq timeout ms.
     pub keyseq_timeout_ms: u64,
+    /// Synchronous pause for `blink-matching-paren` (default 500 ms).
+    /// Use `Duration::ZERO` to emit the cursor moves without waiting, for
+    /// example when driving the editor from a host event loop. The variable
+    /// itself defaults to off.
+    pub paren_blink_timeout: Duration,
     /// Auto add history.
     pub auto_add_history: bool,
 }
@@ -49,6 +55,7 @@ impl Default for Config {
             inputrc_path: InputrcPath::Discover,
             inputrc_max_include_depth: 32,
             keyseq_timeout_ms: 500,
+            paren_blink_timeout: Duration::from_millis(500),
             auto_add_history: false,
         }
     }

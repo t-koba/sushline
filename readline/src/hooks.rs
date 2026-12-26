@@ -372,6 +372,12 @@ impl ActiveReadConfiguration<'_> {
         *self.redisplay = None;
     }
 
+    /// Change the pause for the next and subsequent delimiter blinks,
+    /// returning the previous value. See [`crate::Editor::set_paren_blink_timeout`].
+    pub fn set_paren_blink_timeout(&mut self, timeout: Duration) -> Duration {
+        std::mem::replace(&mut self.config.paren_blink_timeout, timeout)
+    }
+
     /// Persistent relative read timeout used by later reads, if any.
     pub fn read_timeout(&self) -> Option<Duration> {
         *self.persistent_timeout

@@ -1177,7 +1177,7 @@ where
                 let preview = self.render(state);
                 state.buffer.set_point(point);
                 preview?;
-                std::thread::sleep(std::time::Duration::from_millis(500));
+                self.pause_for_blink(state);
                 self.render(state)?;
                 return Ok(());
             };
@@ -1185,7 +1185,7 @@ where
             self.terminal
                 .move_to_column(origin.saturating_add(column) as u16)?;
             self.terminal.flush()?;
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            self.pause_for_blink(state);
             self.terminal.write(escape::RESTORE_CURSOR)?;
             return Ok(());
         }
@@ -1233,7 +1233,7 @@ where
                 self.terminal.flush()
             })();
             preview_result?;
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            self.pause_for_blink(state);
             self.terminal.move_up(match_row as u16)?;
             self.terminal.move_to_column(origin as u16)?;
             self.terminal.clear_to_screen_end()?;
@@ -1247,7 +1247,7 @@ where
         }
         self.terminal.move_to_column(match_col as u16)?;
         self.terminal.flush()?;
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        self.pause_for_blink(state);
         self.terminal.write(escape::RESTORE_CURSOR)?;
         Ok(())
     }

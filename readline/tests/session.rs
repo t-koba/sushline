@@ -7494,10 +7494,20 @@ fn host_session_clear_keeps_active_deadline_but_frees_next_read() {
 #[test]
 fn host_with_configuration_timeout_change_keeps_active_deadline() {
     let mut editor = editor(24);
+    assert_eq!(
+        editor.set_paren_blink_timeout(Duration::from_millis(20)),
+        Duration::from_millis(500)
+    );
     let mut read = editor.start_read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(read.next_timeout(), None);
-    read.with_configuration(|config| config.set_read_timeout(Duration::from_secs(60)))
-        .unwrap();
+    read.with_configuration(|config| {
+        assert_eq!(
+            config.set_paren_blink_timeout(Duration::ZERO),
+            Duration::from_millis(20)
+        );
+        config.set_read_timeout(Duration::from_secs(60));
+    })
+    .unwrap();
     assert_eq!(
         read.with_configuration(|config| config.read_timeout())
             .unwrap(),

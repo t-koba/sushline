@@ -396,6 +396,25 @@ where
         self.redisplay_callback.is_some()
     }
 
+    /// Set the pause for `blink-matching-paren` and return its previous value.
+    ///
+    /// Built-in redisplay waits synchronously, even in a host-driven session,
+    /// but never requests a pause longer than the remaining read budget.
+    /// `Duration::ZERO` skips the wait, not the cursor moves.
+    pub fn set_paren_blink_timeout(&mut self, timeout: Duration) -> Duration {
+        std::mem::replace(&mut self.config.paren_blink_timeout, timeout)
+    }
+
+    pub(crate) fn pause_for_blink(&self, state: &EditorState) {
+        let mut pause = self.config.paren_blink_timeout;
+        if let Some(deadline) = state.read_deadline {
+            pause = pause.min(deadline.saturating_duration_since(std::time::Instant::now()));
+        }
+        if !pause.is_zero() {
+            std::thread::sleep(pause);
+        }
+    }
+
     /// Returns the current SIGINT and unquoted Ctrl-C policy.
     pub fn sigint_policy(&self) -> SigintPolicy {
         self.sigint_policy

@@ -212,6 +212,7 @@ fn less_common_variables_have_observable_side_effects() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_paren_blink_timeout(std::time::Duration::ZERO);
     line.load_inputrc_str("set blink-matching-paren on")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -273,6 +274,7 @@ fn blink_matching_paren_uses_rendered_control_char_width() {
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_paren_blink_timeout(std::time::Duration::ZERO);
     line.load_inputrc_str("set blink-matching-paren on")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
@@ -297,6 +299,7 @@ fn blink_matching_paren_moves_up_on_wrapped_lines() {
     );
     terminal.columns = 10;
     let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.set_paren_blink_timeout(std::time::Duration::ZERO);
     line.load_inputrc_str("set blink-matching-paren on")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();

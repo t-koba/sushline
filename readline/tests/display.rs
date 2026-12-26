@@ -294,6 +294,7 @@ fn horizontal_scroll_blink_maps_a_visible_opener_after_scrolling() {
         );
         let initial_column = if length == 0 { 2 } else { 0 };
         line.set_initial_column(initial_column);
+        line.set_paren_blink_timeout(std::time::Duration::ZERO);
         line.load_inputrc_str("set horizontal-scroll-mode on\nset blink-matching-paren on")
             .unwrap();
         let result = line.read_line(Prompt::new("P>"), &mut ()).unwrap();
@@ -333,6 +334,7 @@ fn horizontal_scroll_blink_does_not_move_to_a_clipped_opener() {
         ]);
         terminal.columns = columns;
         let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.set_paren_blink_timeout(std::time::Duration::ZERO);
         line.load_inputrc_str("set horizontal-scroll-mode on\nset blink-matching-paren on")
             .unwrap();
         assert_eq!(

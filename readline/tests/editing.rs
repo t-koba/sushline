@@ -1841,6 +1841,17 @@ fn rebound_keyboard_macro_aborts_recursion_and_keeps_physical_input() {
 }
 
 #[test]
+fn counted_macro_resumes_each_pass_before_terminal_input() {
+    let keys = b"\x18(A\rB\x18)\x1b3\x18eEND\r";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+    let mut editor = Editor::new(isolated_config(), terminal, History::new());
+    for expected in ["A", "BA", "BA", "BA", "BEND"] {
+        let result = editor.read_line(Prompt::new(""), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
+    }
+}
+
+#[test]
 fn last_keyboard_macro_persists_across_reads_for_replay() {
     for (chunk, replay) in [(1, "abc"), (3, "a")] {
         let mut events = vec![TerminalEvent::Bytes(b"\x18(".to_vec())];

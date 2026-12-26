@@ -19,12 +19,55 @@ pub(crate) struct MacroInput {
     pub(crate) ends: Vec<usize>,
 }
 
-impl MacroInput {
-    pub(crate) fn append_suffix(&mut self, rest: &[u8], ends: &[usize], consumed: usize) {
-        let base = self.bytes.len();
-        self.ends
-            .extend(ends.iter().map(|end| base + (end - consumed)));
-        self.bytes.extend_from_slice(rest);
+/// A suspended expansion shares its definition, even for counted calls.
+#[derive(Debug)]
+pub(crate) struct MacroReplay {
+    input: Arc<MacroInput>,
+    offset: usize,
+    boundary: usize,
+    remaining: u32,
+}
+
+impl MacroReplay {
+    pub(crate) fn new(input: Arc<MacroInput>, count: u32) -> Self {
+        Self {
+            input,
+            offset: 0,
+            boundary: 0,
+            remaining: count,
+        }
+    }
+
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self::new(
+            Arc::new(MacroInput {
+                bytes,
+                ends: Vec::new(),
+            }),
+            1,
+        )
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.remaining == 0 || self.input.bytes.is_empty()
+    }
+
+    pub(crate) fn next_byte(&mut self) -> Option<(u8, bool)> {
+        if self.is_empty() {
+            return None;
+        }
+        let byte = self.input.bytes[self.offset];
+        self.offset += 1;
+        let boundary = self.input.ends.get(self.boundary) == Some(&self.offset);
+        if boundary {
+            self.boundary += 1;
+        }
+        if self.offset == self.input.bytes.len() {
+            self.remaining -= 1;
+            self.offset = 0;
+            self.boundary = 0;
+        }
+        Some((byte, !boundary && self.offset != 0))
     }
 }
 

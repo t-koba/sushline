@@ -373,36 +373,32 @@ where
 
     /// Replay uses current bindings, so a recorded key can itself call the
     /// last keyboard macro. Count both kinds of expansion on the same stack.
-    pub(super) fn dispatch_macro_bytes(
+    pub(super) fn dispatch_macro(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
-        ends: &[usize],
-        count: u32,
+        mut frame: MacroReplay,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        if state.macro_state.macro_depth >= MAX_MACRO_DEPTH {
-            return Ok(EditorOutcome::MacroOverflow);
-        }
+        let base = self.pending_macro_replay.len();
         state.macro_state.macro_depth += 1;
-        let mut result = Ok(EditorOutcome::Continue);
-        for _ in 0..count {
-            result = self.dispatch_macro_pass(state, bytes, ends, hooks);
-            if state.input.interrupted || !matches!(result, Ok(EditorOutcome::Continue)) {
-                break;
-            }
-        }
+        let result = if state.macro_state.macro_depth + base > MAX_MACRO_DEPTH {
+            Ok(EditorOutcome::MacroOverflow)
+        } else {
+            self.run_macro(state, &mut frame, hooks)
+        };
         state.macro_state.macro_depth -= 1;
         if !state.macro_state.replaying_macro {
             state.macro_state.last_recorded_self_insert = false;
         }
         let outcome = result?;
-        if state.macro_state.macro_depth == 0
-            && matches!(
-                outcome,
-                EditorOutcome::MacroOverflow | EditorOutcome::MacroAborted
-            )
-        {
+        if matches!(
+            outcome,
+            EditorOutcome::MacroOverflow | EditorOutcome::MacroAborted
+        ) {
+            if state.macro_state.macro_depth != 0 {
+                return Ok(outcome);
+            }
+            self.pending_macro_replay.clear();
             // Discard macro suffixes but keep physical input. Abort has
             // already rung; only overflow needs a diagnostic and bell.
             state.input.pending_key.clear();
@@ -416,69 +412,53 @@ where
             }
             return Ok(EditorOutcome::Continue);
         }
+        // Unwind inside out. A nested continuation must run before this
+        // frame, and a partially dispatched key before the next byte.
+        if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
+            if !state.input.key_dispatch_remainder.is_empty() {
+                let bytes = std::mem::take(&mut state.input.key_dispatch_remainder);
+                self.pending_macro_replay
+                    .insert(base, MacroReplay::from_bytes(bytes));
+            }
+            if !frame.is_empty() {
+                self.pending_macro_replay.insert(base, frame);
+            }
+        }
         Ok(outcome)
     }
 
-    /// Dispatch a macro expansion one byte at a time, sharing the input stream
-    /// with key requests. If a macro ends the read, resume its suffix in the
-    /// next prompt, before the remaining terminal bytes.
-    fn dispatch_macro_pass(
+    fn run_macro(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
-        mut ends: &[usize],
+        frame: &mut MacroReplay,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        let mut rest = bytes;
-        let mut outcome = EditorOutcome::Continue;
-        while !rest.is_empty() && !state.auto_accept_ready() {
-            let (byte, tail) = rest.split_at(1);
-            rest = tail;
-            let boundary = ends.first() == Some(&(bytes.len() - rest.len()));
-            if boundary {
-                ends = &ends[1..];
-            }
+        while !state.auto_accept_ready() {
+            let Some((byte, more)) = frame.next_byte() else {
+                return Ok(EditorOutcome::Continue);
+            };
             // Recorded key boundaries matter for ESC, but even the last key
             // in a macro is replayed input and should not delay the next key.
             let outer = std::mem::replace(&mut state.input.typeahead, true);
-            let result =
-                self.dispatch_stream_byte(state, byte, !boundary && !rest.is_empty(), hooks);
+            let result = self.dispatch_stream_byte(state, &[byte], more, hooks);
             state.input.typeahead = outer;
-            outcome = result?;
+            let outcome = result?;
             if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
-                break;
+                return Ok(outcome);
             }
         }
-        if matches!(outcome, EditorOutcome::Continue) && state.auto_accept_ready() {
-            outcome = EditorOutcome::Accepted;
-        }
-        if (state.input.interrupted || !matches!(outcome, EditorOutcome::Continue))
-            && !matches!(
-                outcome,
-                EditorOutcome::MacroAborted | EditorOutcome::MacroOverflow
-            )
-        {
-            self.pending_macro_replay
-                .bytes
-                .append(&mut state.input.key_dispatch_remainder);
-            self.pending_macro_replay
-                .append_suffix(rest, ends, bytes.len() - rest.len());
-        }
-        Ok(outcome)
+        Ok(EditorOutcome::Accepted)
     }
 
-    /// Replay keyboard-macro bytes without recording them again.
-    pub(super) fn replay_macro_bytes(
+    pub(super) fn replay_macro(
         &mut self,
         state: &mut EditorState,
-        input: &MacroInput,
-        count: u32,
+        frame: MacroReplay,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        let previous_replaying = state.macro_state.replaying_macro;
-        state.macro_state.replaying_macro = true;
-        let result = self.dispatch_macro_bytes(state, &input.bytes, &input.ends, count, hooks);
-        state.macro_state.replaying_macro = previous_replaying;
+        let previous = std::mem::replace(&mut state.macro_state.replaying_macro, true);
+        let result = self.dispatch_macro(state, frame, hooks);
+        state.macro_state.replaying_macro = previous;
         result
     }
 

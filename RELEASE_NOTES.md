@@ -9,7 +9,8 @@
 
 ## Editing and replay
 
-- If a changed binding makes a keyboard macro call itself, the editor now
+- Counted keyboard macros now finish all repetitions across prompts before
+  returning to typed input. If rebinding makes a macro call itself, the editor
   stops the recursion and continues with your next key.
 - `yank-pop` selects the text for subsequent yanks, even at the next prompt,
   until another kill. Undo once to remove the new yank and again to restore

@@ -56,7 +56,7 @@ where
                         }
                         return Ok(EditorOutcome::Continue);
                     }
-                    self.replay_macro_bytes(state, &macro_bytes, count as u32, hooks)
+                    self.replay_macro(state, MacroReplay::new(macro_bytes, count as u32), hooks)
                 } else {
                     self.ding()?;
                     state.after_non_kill_command();
@@ -171,13 +171,7 @@ where
                 if let Some(macro_bytes) = previous_macro {
                     // The replayed bytes belong to the new definition, so
                     // this dispatch keeps recording them like GNU Readline.
-                    self.dispatch_macro_bytes(
-                        state,
-                        &macro_bytes.bytes,
-                        &macro_bytes.ends,
-                        1,
-                        hooks,
-                    )
+                    self.dispatch_macro(state, MacroReplay::new(macro_bytes, 1), hooks)
                 } else {
                     Ok(EditorOutcome::Continue)
                 }

@@ -217,7 +217,7 @@ where
                 // prefix before any command in the expansion can consume it.
                 state.take_numeric_arg();
                 state.completion.menu_completion = None;
-                self.dispatch_macro_bytes(state, &text, &[], 1, hooks)
+                self.dispatch_macro(state, MacroReplay::from_bytes(text), hooks)
             }
             KeyBinding::ApplicationCommand(command) => {
                 self.apply_application_command(state, &command, key, hooks)

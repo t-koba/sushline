@@ -168,7 +168,7 @@ where
     pub(crate) kill_ring: KillRing,
     pub(crate) last_keyboard_macro: Option<std::sync::Arc<MacroInput>>,
     pub(crate) keyboard_macro_recording: Option<MacroInput>,
-    pub(crate) pending_macro_replay: MacroInput,
+    pub(crate) pending_macro_replay: Vec<MacroReplay>,
     pub(crate) search_memory: SearchMemory,
     pub(crate) last_char_search: Option<(CharSearchMode, char)>,
     pub(crate) last_vi_change: Option<std::sync::Arc<ViChange>>,
@@ -252,7 +252,7 @@ where
             kill_ring: KillRing::default(),
             last_keyboard_macro: None,
             keyboard_macro_recording: None,
-            pending_macro_replay: MacroInput::default(),
+            pending_macro_replay: Vec::new(),
             search_memory: SearchMemory::default(),
             last_char_search: None,
             last_vi_change: None,
@@ -408,7 +408,7 @@ where
     }
 
     fn has_queued_input(&self) -> bool {
-        !self.pending_macro_replay.bytes.is_empty()
+        !self.pending_macro_replay.is_empty()
             || !self.pending_input.bytes.is_empty()
             || !self.pending_events.is_empty()
     }

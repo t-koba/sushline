@@ -4443,6 +4443,14 @@ fn history_navigation_search_counts_and_out_of_range_match_like_bash() {
             0,
         ),
         (
+            "negative/back_prefix_from_newest_rejects_unrelated_draft",
+            "\"\\C-o\": history-search-backward",
+            b"draft\x10\x1b-1\x0f\r".as_slice(),
+            &["alpha", "beta"][..],
+            "beta",
+            1,
+        ),
+        (
             "negative/back_prefix_neg2_from_end_bells",
             "\"\\C-o\": history-search-backward",
             b"alpha\x1b-2\x0f\r".as_slice(),

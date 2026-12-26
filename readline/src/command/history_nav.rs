@@ -87,134 +87,64 @@ where
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
-            EditCommand::HistorySearchBackward => {
+            EditCommand::HistorySearchBackward | EditCommand::HistorySearchForward => {
                 let prefix = state.history_navigation_needle();
                 let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
                 let locale_lowercase = self.search_locale_lowercase(ignore_case);
+                let locale = locale_lowercase.as_ref();
                 let arg = state.take_numeric_arg().unwrap_or(1);
-                let count = arg.unsigned_abs() as usize;
-                let mut matched = false;
-                if arg < 0 {
-                    for _ in 0..count {
-                        let before_buffer = state.buffer.clone();
-                        let before_pos = self.history.where_history();
-                        if let Some(line) = history_prefix_forward_with_locale(
-                            &mut self.history,
-                            &prefix,
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                        ) {
-                            // An excessive repeat past the newest entry restores the
-                            // saved edit; after prior successes in this command,
-                            // stay at the newest match instead (Bash 5.3 PTY).
-                            if matched && self.history.where_history() >= self.history.len() {
-                                self.history.set_pos(before_pos);
-                                state.buffer = before_buffer;
-                                break;
-                            }
-                            self.replace_from_history(state, &line);
-                            matched = true;
-                        } else {
-                            if !matched {
-                                self.ding()?;
-                            }
-                            break;
-                        }
-                    }
+                let forward = (command == EditCommand::HistorySearchForward) != (arg < 0);
+                // Only the first backward step can leave the unsaved draft.
+                let mut draft = if !forward && arg != 0 {
+                    state.buffer.as_bytes().to_vec()
                 } else {
-                    let current = state.buffer.as_bytes().to_vec();
-                    for _ in 0..count {
-                        if let Some(line) = history_prefix_backward_with_locale(
-                            &mut self.history,
-                            &prefix,
-                            current.clone(),
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                        ) {
-                            self.replace_from_history(state, &line);
-                            matched = true;
-                        } else {
-                            if !matched {
-                                self.ding()?;
-                            }
-                            break;
-                        }
-                    }
-                }
-                // Successful nonempty prefix recalls set mark at the line end;
-                // preserve-point controls only point, not mark.
-                if matched && !prefix.is_empty() && self.history.current_index().is_some() {
-                    if !self.flag(BoolVariable::HistoryPreservePoint) {
-                        state.buffer.set_point(prefix.len());
-                    }
-                    state.mark = Some(state.buffer.len_bytes());
-                }
-                state.after_non_kill_command();
-                Ok(EditorOutcome::Continue)
-            }
-            EditCommand::HistorySearchForward => {
-                let prefix = state.history_navigation_needle();
-                let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
-                let locale_lowercase = self.search_locale_lowercase(ignore_case);
-                let arg = state.take_numeric_arg().unwrap_or(1);
-                let count = arg.unsigned_abs() as usize;
+                    Vec::new()
+                };
                 let mut matched = false;
-                if arg < 0 {
-                    let current = state.buffer.as_bytes().to_vec();
-                    for _ in 0..count {
-                        if let Some(line) = history_prefix_backward_with_locale(
-                            &mut self.history,
-                            &prefix,
-                            current.clone(),
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                        ) {
-                            self.replace_from_history(state, &line);
-                            matched = true;
-                        } else {
-                            if !matched {
-                                self.ding()?;
-                            }
-                            break;
-                        }
-                    }
-                } else {
-                    for _ in 0..count {
-                        let before_pos = self.history.where_history();
-                        if let Some(line) = history_prefix_forward_with_locale(
+                for _ in 0..arg.unsigned_abs() {
+                    let found = if forward {
+                        let before = self.history.where_history();
+                        history_prefix_forward_with_locale(
                             &mut self.history,
                             &prefix,
                             ignore_case,
-                            locale_lowercase.as_ref(),
-                        ) {
-                            // Do not load a nonmatching saved edit as a search
-                            // result. After prior successes, stop at the newest
-                            // match silently even if the saved edit matches.
+                            locale,
+                        )
+                        .filter(|line| {
+                            // Past the newest entry the backend returns the saved draft.
+                            // Only a first step can recall it, and only if it matches.
                             if self.history.where_history() >= self.history.len()
                                 && (matched
                                     || (state.history_entry_index.is_some()
                                         && !search_prefix_matches(
-                                            &line,
+                                            line,
                                             &prefix,
                                             ignore_case,
-                                            locale_lowercase.as_ref(),
+                                            locale,
                                         )))
                             {
-                                self.history.set_pos(before_pos);
-                                if !matched {
-                                    self.ding()?;
-                                }
-                                break;
+                                self.history.set_pos(before);
+                                return false;
                             }
-                            self.replace_from_history(state, &line);
-                            matched = true;
-                        } else {
-                            if !matched {
-                                self.ding()?;
-                            }
-                            break;
+                            true
+                        })
+                    } else {
+                        history_prefix_backward_with_locale(
+                            &mut self.history,
+                            &prefix,
+                            std::mem::take(&mut draft),
+                            ignore_case,
+                            locale,
+                        )
+                    };
+                    let Some(line) = found else {
+                        if !matched {
+                            self.ding()?;
                         }
-                    }
+                        break;
+                    };
+                    self.replace_from_history(state, &line);
+                    matched = true;
                 }
                 // Successful nonempty prefix recalls set mark at the line end;
                 // preserve-point controls only point, not mark.

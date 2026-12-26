@@ -35,6 +35,8 @@
   joined range import no longer makes `append_new_to_file` duplicate a
   continuation. Unix appends respect the umask for new files and preserve
   existing permissions.
+- With a negative count, `history-search-backward` now skips an unrelated
+  saved draft just like `history-search-forward`.
 - Repeating Meta-. past a missing numbered argument preserves the draft and
   continues through history. A negative repeat reverses the search direction
   until you reverse it again.

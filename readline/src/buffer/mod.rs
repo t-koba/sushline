@@ -10,7 +10,7 @@ pub(crate) use render::{
 };
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 use word::*;
-pub(crate) use word::{CompletionWordStartScan, WordBeforePointScan};
+pub(crate) use word::{CompletionWordStartScan, WordBeforePointScan, WordCase};
 
 /// GNU's forward boundary counts control scalars; render width deliberately
 /// reports them as zero, so that helper must not decide this command.
@@ -876,23 +876,6 @@ impl LineBuffer {
         {
             self.point = prev;
         }
-    }
-
-    fn replace_mapped_chars<F>(&mut self, start: usize, end: usize, mut f: F)
-    where
-        F: FnMut(usize, char) -> String,
-    {
-        let mut replacement = String::new();
-        for (idx, (_, ch)) in self
-            .chars_from(start)
-            .take_while(|(pos, _)| *pos < end)
-            .enumerate()
-        {
-            replacement.push_str(&f(idx, ch));
-        }
-        self.invalidate_len_chars();
-        self.bytes
-            .splice(start..end, replacement.as_bytes().iter().copied());
     }
 }
 

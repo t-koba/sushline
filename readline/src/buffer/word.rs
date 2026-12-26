@@ -1,4 +1,4 @@
-use super::LineBuffer;
+use super::{DecodedUnit, LineBuffer, decoded_units};
 
 /// GNU Readline's `whitespace` predicate for vi motions: raw space or tab.
 fn is_vi_whitespace(byte: u8) -> bool {
@@ -361,12 +361,10 @@ fn word_class_matcher(
     }
 }
 
-fn capitalize_word_char(index: usize, ch: char) -> String {
-    if index == 0 {
-        gnu_uppercase_char(ch).to_string()
-    } else {
-        gnu_lowercase_char(ch).to_string()
-    }
+pub(crate) enum WordCase {
+    Upper,
+    Lower,
+    Capitalize,
 }
 
 /// GNU's vi word boundary: whitespace or (ASCII) punctuation. Non-ASCII
@@ -906,56 +904,72 @@ impl LineBuffer {
 
     /// Upcase word.
     pub fn upcase_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
-        self.map_next_word_by(word_matcher(break_chars, unicode), |_, ch| {
-            gnu_uppercase_char(ch).to_string()
-        })
-    }
-
-    pub(crate) fn upcase_previous_words(
-        &mut self,
-        count: u32,
-        break_chars: Option<&str>,
-        unicode: bool,
-    ) -> bool {
-        self.map_previous_words_by(count, word_matcher(break_chars, unicode), |_, ch| {
-            gnu_uppercase_char(ch).to_string()
-        })
+        self.case_words(WordCase::Upper, 1, break_chars, unicode)
     }
 
     /// Downcase word.
     pub fn downcase_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
-        self.map_next_word_by(word_matcher(break_chars, unicode), |_, ch| {
-            gnu_lowercase_char(ch).to_string()
-        })
-    }
-
-    pub(crate) fn downcase_previous_words(
-        &mut self,
-        count: u32,
-        break_chars: Option<&str>,
-        unicode: bool,
-    ) -> bool {
-        self.map_previous_words_by(count, word_matcher(break_chars, unicode), |_, ch| {
-            gnu_lowercase_char(ch).to_string()
-        })
+        self.case_words(WordCase::Lower, 1, break_chars, unicode)
     }
 
     /// Capitalize word.
     pub fn capitalize_word(&mut self, break_chars: Option<&str>, unicode: bool) -> bool {
-        self.map_next_word_by(word_matcher(break_chars, unicode), capitalize_word_char)
+        self.case_words(WordCase::Capitalize, 1, break_chars, unicode)
     }
 
-    pub(crate) fn capitalize_previous_words(
+    pub(crate) fn case_words(
         &mut self,
-        count: u32,
-        break_chars: Option<&str>,
+        case: WordCase,
+        count: i32,
+        breaks: Option<&str>,
         unicode: bool,
     ) -> bool {
-        self.map_previous_words_by(
-            count,
-            word_matcher(break_chars, unicode),
-            capitalize_word_char,
-        )
+        let is_word = word_matcher(breaks, unicode);
+        // Replace the entire span once. For a negative count it ends at
+        // the original point, even when separators follow the last word.
+        let (mut start, mut end) = (self.point, self.point);
+        for _ in 0..count.unsigned_abs() {
+            if count < 0 {
+                let Some((prev, _)) = self.previous_word_bounds_by(start, is_word) else {
+                    break;
+                };
+                if prev == start {
+                    break;
+                }
+                start = prev;
+            } else {
+                let Some((_, next)) = self.next_word_bounds_by(end, is_word) else {
+                    break;
+                };
+                end = next;
+            }
+        }
+        if start == end {
+            return false;
+        }
+        let mut replacement = Vec::with_capacity(end - start);
+        let mut in_word = false;
+        for (_, _, unit) in decoded_units(&self.bytes[start..end]) {
+            match unit {
+                DecodedUnit::Raw(byte) => {
+                    replacement.push(byte);
+                    in_word = is_word(private_byte_char(byte));
+                }
+                DecodedUnit::Char(ch) => {
+                    let first = !in_word;
+                    in_word = is_word(ch);
+                    let mapped = match case {
+                        _ if !in_word => ch,
+                        WordCase::Upper => gnu_uppercase_char(ch),
+                        WordCase::Capitalize if first => gnu_uppercase_char(ch),
+                        _ => gnu_lowercase_char(ch),
+                    };
+                    replacement.extend_from_slice(mapped.encode_utf8(&mut [0; 4]).as_bytes());
+                }
+            }
+        }
+        self.replace_range_bytes(start, end, &replacement);
+        true
     }
 
     /// Transpose words.
@@ -1092,10 +1106,7 @@ impl LineBuffer {
         let Some(ch) = self.char_at_point() else {
             return false;
         };
-        let upper = gnu_uppercase_char(ch).to_string();
-        let lower = gnu_lowercase_char(ch).to_string();
-        let cased = gnu_cased(ch);
-        if !cased {
+        if !gnu_cased(ch) {
             // Skip one uncased cluster, ringing only at the line edge.
             let end = self.next_grapheme_boundary(self.point);
             if end == self.bytes.len() {
@@ -1104,30 +1115,17 @@ impl LineBuffer {
             self.point = end;
             return false;
         }
-        let replacement = if lower != ch.to_string() {
+        // GNU replaces the whole character, dropping any trailing marks.
+        let lower = gnu_lowercase_char(ch);
+        let replacement = if lower != ch {
             lower
         } else {
-            upper
+            gnu_uppercase_char(ch)
         };
-        if replacement.chars().count() != 1 {
-            let skip_end = self
-                .next_grapheme_boundary_checked(self.point)
-                .unwrap_or(self.point + ch.len_utf8());
-            if skip_end < self.bytes.len() {
-                self.point = skip_end;
-            }
-            return false;
-        }
-        // GNU maps the cased scalar at point but replaces its whole GNU
-        // character, dropping the combining marks or joiner that follow it.
-        let end = self
-            .next_grapheme_boundary_checked(self.point)
-            .unwrap_or_else(|| self.point + ch.len_utf8());
-        let replacement_len = replacement.len();
-        self.bytes
-            .splice(self.point..end, replacement.as_bytes().iter().copied());
-        if self.point + replacement_len < self.bytes.len() {
-            self.move_forward();
+        let start = self.point;
+        self.replace_char_at_point_bytes(replacement.encode_utf8(&mut [0; 4]).as_bytes());
+        if self.point == self.bytes.len() {
+            self.point = start;
         }
         false
     }
@@ -1827,36 +1825,6 @@ impl LineBuffer {
         self.point = self.skip_chars_back(self.point, |ch| !is_word(ch));
         self.point = self.skip_chars_back(self.point, is_word);
         self.point != start
-    }
-
-    fn map_next_word_by<P, F>(&mut self, is_word: P, f: F) -> bool
-    where
-        P: Fn(char) -> bool + Copy,
-        F: FnMut(usize, char) -> String,
-    {
-        let Some((start, end)) = self.next_word_bounds_by(self.point, is_word) else {
-            return false;
-        };
-        self.replace_mapped_chars(start, end, f);
-        self.point = end;
-        true
-    }
-
-    fn map_previous_words_by<P, F>(&mut self, count: u32, is_word: P, mut f: F) -> bool
-    where
-        P: Fn(char) -> bool + Copy,
-        F: FnMut(usize, char) -> String,
-    {
-        // Walk backwards without moving the editor's point.
-        let mut cursor = self.point;
-        for _ in 0..count {
-            let Some((start, end)) = self.previous_word_bounds_by(cursor, is_word) else {
-                break;
-            };
-            self.replace_mapped_chars(start, end, &mut f);
-            cursor = start;
-        }
-        cursor != self.point
     }
 
     fn next_word_bounds_by<F>(&self, from: usize, is_word: F) -> Option<(usize, usize)>

@@ -412,10 +412,20 @@ fn bash_readline_and_sushline_compose_meta_minus_and_meta_digits() {
 /// newer Rust alphabetic scalars stay outside a word, while accented letters
 /// and decimal digits remain inside it.
 #[test]
-fn emacs_word_class_follows_measured_glibc_alnum() {
+fn emacs_word_motion_and_case_follow_utf8_boundaries() {
     let inputrc = "set input-meta on\nset output-meta on\nset convert-meta off\n";
     let env = [("LC_ALL", "C.UTF-8")];
     let cases = [
+        (
+            "downcase_shortens_word",
+            "İZ xyz\x01\x1blX\r".as_bytes(),
+            b"izX xyz".as_slice(),
+        ),
+        (
+            "backward_downcase_lengthens_word",
+            "ȺZ\x1b-1\x1blX\r".as_bytes(),
+            "ⱥzX".as_bytes(),
+        ),
         (
             "newer_cyrillic_is_separator",
             "a\u{1c89}b\x01\x1b\x66X\r".as_bytes(),

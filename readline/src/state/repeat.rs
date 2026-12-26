@@ -1,5 +1,4 @@
 use super::EditorState;
-use crate::buffer::LineBuffer;
 
 pub(crate) fn repeat<F>(state: &mut EditorState, mut op: F)
 where
@@ -21,23 +20,6 @@ where
     let op: &mut dyn FnMut(&mut EditorState) = if arg < 0 { &mut reverse } else { &mut forward };
     for _ in 0..count {
         op(state);
-    }
-}
-
-pub(crate) fn repeat_case_word<F, R>(state: &mut EditorState, mut forward: F, reverse: R)
-where
-    F: FnMut(&mut LineBuffer) -> bool,
-    R: FnOnce(&mut LineBuffer, u32),
-{
-    let arg = state.take_numeric_arg().unwrap_or(1);
-    if arg < 0 {
-        reverse(&mut state.buffer, arg.unsigned_abs());
-    } else {
-        for _ in 0..arg {
-            if !forward(&mut state.buffer) {
-                break;
-            }
-        }
     }
 }
 

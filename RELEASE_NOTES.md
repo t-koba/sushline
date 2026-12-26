@@ -14,6 +14,8 @@
 
 ## Editing and completion
 
+- Changing word case keeps the cursor in the right place when a letter
+  changes UTF-8 length, and preserves non-UTF-8 bytes in the word.
 - Counted inserts, character deletions, word kills and Unix rubouts shift
   the rest of the draft just once, even with a large numeric argument.
   Ctrl-T and backward word motions no longer scan the whole line to find

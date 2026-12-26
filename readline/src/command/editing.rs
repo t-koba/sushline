@@ -85,19 +85,22 @@ where
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
-            EditCommand::CapitalizeWord => {
+            EditCommand::CapitalizeWord | EditCommand::DowncaseWord | EditCommand::UpcaseWord => {
+                use crate::buffer::WordCase;
                 state.record_undo();
                 let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
                     return Ok(EditorOutcome::Continue);
                 };
                 let unicode = !self.char_motion_is_bytewise();
-                repeat_case_word(
-                    state,
-                    |buffer| buffer.capitalize_word(word_breaks.as_deref(), unicode),
-                    |buffer, count| {
-                        buffer.capitalize_previous_words(count, word_breaks.as_deref(), unicode);
-                    },
-                );
+                let case = match command {
+                    EditCommand::DowncaseWord => WordCase::Lower,
+                    EditCommand::UpcaseWord => WordCase::Upper,
+                    _ => WordCase::Capitalize,
+                };
+                let count = state.take_numeric_arg().unwrap_or(1);
+                state
+                    .buffer
+                    .case_words(case, count, word_breaks.as_deref(), unicode);
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
@@ -107,22 +110,7 @@ where
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
-            EditCommand::DowncaseWord => {
-                state.record_undo();
-                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
-                    return Ok(EditorOutcome::Continue);
-                };
-                let unicode = !self.char_motion_is_bytewise();
-                repeat_case_word(
-                    state,
-                    |buffer| buffer.downcase_word(word_breaks.as_deref(), unicode),
-                    |buffer, count| {
-                        buffer.downcase_previous_words(count, word_breaks.as_deref(), unicode);
-                    },
-                );
-                state.after_non_kill_command();
-                Ok(EditorOutcome::Continue)
-            }
+
             EditCommand::QuotedInsert => {
                 // GNU reads |count| consecutive raw bytes for a negative
                 // quoted-insert count, inserting each one once. Positive
@@ -318,22 +306,7 @@ where
                 state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
-            EditCommand::UpcaseWord => {
-                state.record_undo();
-                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
-                    return Ok(EditorOutcome::Continue);
-                };
-                let unicode = !self.char_motion_is_bytewise();
-                repeat_case_word(
-                    state,
-                    |buffer| buffer.upcase_word(word_breaks.as_deref(), unicode),
-                    |buffer, count| {
-                        buffer.upcase_previous_words(count, word_breaks.as_deref(), unicode);
-                    },
-                );
-                state.after_non_kill_command();
-                Ok(EditorOutcome::Continue)
-            }
+
             EditCommand::Eof => {
                 if state.buffer.is_empty() && self.is_eof_key(key) {
                     Ok(EditorOutcome::Eof)

@@ -135,6 +135,11 @@ fn edits_words_and_horizontal_space() {
     assert!(b.capitalize_word(None, true));
     assert_eq!(b.as_string(), "ONE Two");
 
+    let mut raw = LineBuffer::from_bytes(b"a\xffb".to_vec());
+    raw.move_beginning();
+    assert!(raw.upcase_word(Some(" "), true));
+    assert_eq!(raw.as_bytes(), b"A\xffB");
+
     let mut b = LineBuffer::from("one two");
     b.move_end();
     assert!(b.transpose_words(None, true));
@@ -529,6 +534,12 @@ fn len_chars_cache_tracks_content_mutations() {
     assert_eq!(buffer.len_chars(), 2);
     buffer.kill_to_end();
     assert_eq!(buffer.len_chars(), 0);
+
+    let mut marked = LineBuffer::from("a\u{301}b");
+    marked.move_beginning();
+    assert_eq!(marked.len_chars(), 3);
+    marked.toggle_case_at_point(false);
+    assert_eq!(marked.len_chars(), 2);
 
     // Completing an incomplete trailing sequence keeps one character.
     let mut partial = LineBuffer::from_bytes(vec![0xe3, 0x81]);

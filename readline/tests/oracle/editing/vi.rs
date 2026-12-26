@@ -3966,6 +3966,18 @@ fn bash_and_sushline_vi_insert_redo_chains_and_counts() {
             0,
         ),
         ("append_then_append_dot_undo", "a1\x1ba2\x1b.u\r", "a12", 0),
+        (
+            "append_after_rubout",
+            "abc\x1bAXY\x7fZ\x1b0.\r",
+            "abcXZZ",
+            0,
+        ),
+        (
+            "append_after_word_kill",
+            "abc def\x1bAX Y\x17Z\x1b0.\r",
+            "abc defX ZZ",
+            0,
+        ),
         ("append_then_two_dots", "a1\x1ba2\x1b..\r", "a1222", 0),
     ];
     let batched = cases

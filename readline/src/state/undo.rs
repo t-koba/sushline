@@ -245,6 +245,14 @@ impl EditorState {
     }
 
     pub(super) fn record_deletion(&mut self, deleted: Vec<u8>) {
+        // A standalone deletion ends the insertion run repeated by vi dot.
+        // Replace-mode backspace instead restores its recorded overwrite step.
+        if !deleted.is_empty()
+            && !self.overwrite_tracking
+            && let Some(change) = &mut self.vi.vi_insert_change
+        {
+            change.text.clear();
+        }
         self.record_change(self.buffer.point(), deleted, Vec::new());
     }
 

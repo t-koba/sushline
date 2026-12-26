@@ -217,19 +217,6 @@ where
     }
 }
 
-/// FxHash-style mixing over 8-byte chunks: cheap, deterministic within a
-/// run, and used only for dedup membership (hits are verified exactly).
-fn dabbrev_word_hash(word: &[u8]) -> u64 {
-    const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
-    let mut hash = 0u64;
-    for chunk in word.chunks(8) {
-        let mut padded = [0u8; 8];
-        padded[..chunk.len()].copy_from_slice(chunk);
-        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(padded)).wrapping_mul(SEED);
-    }
-    hash ^ (word.len() as u64).wrapping_mul(SEED)
-}
-
 impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
@@ -260,26 +247,12 @@ where
         }
         let policy = HistoryExpansionPolicy::default();
         let mut matches = Vec::new();
-        let mut seen: HashSet<u64> = HashSet::new();
-        // Deduplicate by hash alone: a miss cannot be a duplicate (the hash
-        // is deterministic), and a hit verifies against the accepted words,
-        // so collisions stay exact while each accepted word is copied once.
+        let mut seen = HashSet::new();
         let mut consider = |word: &[u8]| {
-            if word.len() <= prefix.len() || !word.starts_with(&prefix) {
-                return;
+            if word.len() > prefix.len() && word.starts_with(&prefix) && !seen.contains(word) {
+                seen.insert(word.to_vec());
+                matches.push(CompletionCandidate::plain(word.to_vec()));
             }
-            let hash = dabbrev_word_hash(word);
-            if seen.contains(&hash) {
-                if matches
-                    .iter()
-                    .any(|candidate| candidate.replacement_bytes() == word)
-                {
-                    return;
-                }
-            } else {
-                seen.insert(hash);
-            }
-            matches.push(CompletionCandidate::plain(word.to_vec()));
         };
         // Count from the newest entry: a hook can trim the oldest entries by
         // reducing history-size. Skip discarded lines without revisiting others.
